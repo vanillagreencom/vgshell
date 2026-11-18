@@ -45,6 +45,7 @@
       { "shortcut": "toggle", "key": "SUPER+SPACE" }
     ],
     "layerRules": [
+      { "namespace": "^vgs:overlay$", "blur": true, "ignoreAlpha": 0.6 },
       { "namespace": "^vgs:overlay-glass$", "blur": true, "ignoreAlpha": 0.6 }
     ]
   }
