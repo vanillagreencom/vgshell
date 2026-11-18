@@ -58,7 +58,7 @@
       { "shortcut": "console", "key": "SUPER+ALT+C", "info": "Type to Jarvis in the console.\nIt also shows coding tasks and refused requests." }
     ],
     "layerRules": [
-      { "namespace": "^vgs:layer$", "blur": true, "ignoreAlpha": 0.6 }
+      { "namespace": "^vgs:layer-glass$", "blur": true, "ignoreAlpha": 0.6 }
     ]
   },
   "menu": {

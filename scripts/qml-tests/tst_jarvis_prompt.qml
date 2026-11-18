@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
 import Quickshell
 import qs.Commons
@@ -54,7 +55,7 @@ Item {
     Bubble { id: bubble; width: root.width; height: root.height; screen: ({ name: "unit" }); service: service }
 
     // The host window of a layer that has presented its first frame, on a
-    // compositor that presents every frame: each swap of the test window
+    // compositor that presents every frame: each swap of its source window
     // is submitted and then presented, as OverlaySurface forwards the
     // engine's feedback. The engine numbers no frame while presentation
     // is unavailable.
@@ -63,12 +64,13 @@ Item {
         property bool presented: true
         property bool visible: true
         property bool presentationAvailable: true
+        property Window sourceWindow: root.Window.window
         property int frames: 0
         signal feedbackSubmitted(int serial)
         signal feedbackPresented(int serial)
         signal feedbackDiscarded(int serial)
         property Connections swaps: Connections {
-            target: root.Window.window
+            target: presentedHost.sourceWindow
             function onFrameSwapped() {
                 if (!presentedHost.presentationAvailable) return;
                 presentedHost.frames++;
@@ -77,6 +79,9 @@ Item {
             }
         }
     }
+    // A second window, where the host maps the plates' own layer
+    // (LayerHost.qml `plateLayer`).
+    Window { id: plateWindow; width: 480; height: 640; visible: false; color: "transparent" }
     // A Bubble on a layer of its own size, at the window's top left.
     Component {
         id: sizedBubble
@@ -321,6 +326,34 @@ Item {
             compare(confirm.lock.locked, false, "Delete is available again");
             compare(displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item)).length, 0,
                 "the line leaves with the condition");
+        }
+
+        // A held request is acknowledged on the frames of the window that
+        // draws the plates, never on the frames of the layer the orb draws
+        // in: with the plates in a window that shows no frame, the orb's
+        // window draws and nothing is acknowledged; once the plates' window
+        // shows, its frames acknowledge the request.
+        function test_a_held_request_waits_for_the_plates_window() {
+            QsWindow.window = presentedHost;
+            const layer = createTemporaryObject(sizedBubble, root, { width: plateWindow.width, height: plateWindow.height, screen: { name: "unit" }, service: service });
+            verify(layer !== null, "the sized overlay builds");
+            try {
+                layer.plateLayer.parent = plateWindow.contentItem;
+                compare(layer.plateWindow, plateWindow, "the plates draw in their own window");
+                service.sessionState = root.held;
+                for (let frame = 0; frame < 5; frame++) verify(renderedFrame(root), "the orb's window draws");
+                verify(!acknowledgedOn(layer, "a"), "no frame of the orb's window acknowledges the request");
+                compare(layer.displayedHold, null, "nothing is displayed before the plates' window draws");
+                presentedHost.sourceWindow = plateWindow;
+                plateWindow.visible = true;
+                tryVerify(() => acknowledgedOn(layer, "a"), 2000, "a presented frame of the plates' window acknowledges the request");
+                layer.plateLayer.parent = layer;
+                compare(layer.displayedHold, null, "a move of the plates to another window starts over");
+            } finally {
+                layer.plateLayer.parent = layer;
+                plateWindow.visible = false;
+                presentedHost.sourceWindow = Qt.binding(() => root.Window.window);
+            }
         }
 
         // On a layer narrower than the prompt's width the prompt reflows to
