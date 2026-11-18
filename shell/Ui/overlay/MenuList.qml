@@ -41,8 +41,8 @@ Item {
 
     GlassSurface {
         anchors.fill: parent
+        surface: "menus"
         standard: Theme.menu
-        elevation: "tight"
     }
 
     Item {
