@@ -58,7 +58,7 @@
       { "shortcut": "console", "key": "SUPER+ALT+C", "info": "Type to Jarvis in the console.\nIt also shows coding tasks and refused requests." }
     ],
     "layerRules": [
-      { "namespace": "^vgs:layer$", "blur": true, "ignoreAlpha": 0.6 }
+      { "namespace": "^vgs:layer-glass$", "blur": true, "ignoreAlpha": 0.6 }
     ]
   },
   "menu": {
@@ -194,5 +194,6 @@
     "setup-home": { "script": "tui/setup-home.sh", "args": ["new"], "title": "Set up Jarvis home", "requires": ["gum", "node", "git", "kendex", "python3", "setpriv", "flock"] },
     "clone-home": { "script": "tui/setup-home.sh", "args": ["clone"], "title": "Use your Jarvis home from another computer", "requires": ["gum", "node", "git", "kendex", "python3", "setpriv", "flock"] }
   },
-  "appearance": "Appearance.js"
+  "appearance": "Appearance.js",
+  "glassMaterial": true
 }
