@@ -697,11 +697,9 @@ Item {
         // The state's name on a capsule of the plates' glass over the orb,
         // centred across it and standing below the middle square,
         // so the pointer resting on the middle, whose arrow hangs below its
-        // tip, does not cover it. It lies over the overlay, so it moves
-        // nothing. The orb draws
-        // under it in this window, so it draws solid, never a tint the
-        // orb would show through unblurred (GlassSurface.solidOnly). It
-        // fades as the icon capsule does.
+        // tip, does not cover it. It takes no layout space. The orb draws
+        // under it in this window, so the capsule must draw solid: the
+        // compositor cannot blur the orb through a translucent capsule.
         GlassSurface {
             id: namePlate
             objectName: "stateName"
@@ -722,7 +720,7 @@ Item {
                 x: root.look.name.paddingX
                 y: root.look.name.paddingY
                 role: "label"
-                color: root.look.ink.state
+                color: root.look.ink.name
                 text: root.stateName
                 textFormat: Text.PlainText
             }
