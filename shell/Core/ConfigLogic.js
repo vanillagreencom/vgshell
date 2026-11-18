@@ -62,7 +62,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 7 resets selected saved shortcuts to their new defaults.
 // Version 8 moves a former built-in and its settings to its own plugin.
 // Version 9 updates a saved copy of the previous default bar layout.
-var CONFIG_VERSION = 9;
+// Version 10 moves the glass choices to the Glass page's keys.
+var CONFIG_VERSION = 10;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -151,6 +152,15 @@ function configError(config) {
     if (config.builtinWidgetMigration !== undefined) {
         var claim = builtinWidgetMigrationClaim(config.builtinWidgetMigration);
         if (claim.error !== undefined) return claim.error;
+    }
+    if (config.glassSettingsMigration !== undefined) {
+        var glass = config.glassSettingsMigration;
+        if (!isPlainObject(glass) || typeof glass.field !== "string" || !SETTING_KEY_PATTERN.test(glass.field)
+            || glass.field === "id" || glass.field === "keys")
+            return "glassSettingsMigration.field must name a field";
+        if (!isPlainObject(glass.rows) || Object.keys(glass.rows).length === 0
+            || Object.keys(glass.rows).some(function (id) { return !PLUGIN_ID_PATTERN.test(id) || GLASS_ROW_SURFACES.indexOf(glass.rows[id]) === -1; }))
+            return "glassSettingsMigration.rows must map plugin ids to " + GLASS_ROW_SURFACES.join(" or ");
     }
     var bad;
     if (config.defaultBarV8 !== undefined) {
@@ -401,7 +411,7 @@ function migrateShortcutKeysV5(config, packageReviewSettingsSource, shortcutKeyM
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9].indexOf(config.version) === -1)) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -456,16 +466,96 @@ function migrateConfig(config, shipped) {
         out = widget.config;
         moved = moved || widget.migrated;
     }
-    if (shipped.defaultBarV8 !== undefined && isPlainObject(shipped.bar) && isPlainObject(shipped.bar.layout)
+    if ((config.version === undefined || config.version < 9) && shipped.defaultBarV8 !== undefined
+        && isPlainObject(shipped.bar) && isPlainObject(shipped.bar.layout)
         && isDefaultBarV8(out.bar, shipped.defaultBarV8)) {
         // Keep the saved Tailscale placement, which records that the VPN
         // split must not copy source settings or disablement over it (D110).
         out.bar.layout = clone(shipped.bar.layout);
         moved = true;
     }
-    if (config.version === undefined && !moved) return same;
+    var glass = migrateGlassV10(out, shipped.glassSettingsMigration);
+    if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
+    if (config.version === undefined && !moved && !glass.moved) return same;
     out.version = CONFIG_VERSION;
     return { config: out, migrated: true };
+}
+
+// The Glass page surfaces a plugin row's own glass choice moves to, as
+// shipped `glassSettingsMigration.rows` names them.
+var GLASS_ROW_SURFACES = ["launcher", "notifications"];
+// The surfaces the old `appearance.glass` "on" drew glass on, every
+// GlassSurface caller and Hyprland's windows, which the conversion keeps on
+// (ThemeLogic.GLASS_SURFACES). Jarvis already opts in by default.
+var GLASS_FORMER_REACH = ["windows", "tooltips", "flyouts", "menus", "launcher", "notifications", "dialogs", "indicators", "clipboard"];
+
+// Version 10: the old glass switch, the windows' choice and the shipped
+// plugin rows' own choices move to the Glass page's keys, and the old keys
+// go. `appearance.glass` "off" turns the main switch off and keeps each
+// surface's choice for when it turns on again. "on" keeps glass on every
+// surface it reached, and keeps each saved surface choice it overrode, an
+// off one, in `glassRememberedChoices`, which the page offers to restore.
+// Absent, each saved choice moves as it stands. An absent choice stays
+// absent, so a surface keeps its default; a destination already present
+// wins. A source of the wrong type refuses the conversion.
+function migrateGlassV10(out, migration) {
+    var moved = false;
+    if (out.appearance !== undefined && !isPlainObject(out.appearance))
+        return { error: "glass-source-type field=appearance" };
+    var appearance = isPlainObject(out.appearance) ? out.appearance : {};
+    var global = appearance.glass, windows = appearance.windowGlass;
+    if (global !== undefined && global !== "on" && global !== "off")
+        return { error: "glass-source-type field=appearance.glass" };
+    if (windows !== undefined && typeof windows !== "boolean")
+        return { error: "glass-source-type field=appearance.windowGlass" };
+    var surfaces = {};
+    if (windows !== undefined) surfaces.windows = windows ? "on" : "off";
+    if (migration !== undefined && Array.isArray(out.plugins)) {
+        // The layer merge uses the last row. Remove the retired field from
+        // every row without making a shadowed choice effective.
+        var seen = Object.create(null);
+        for (var i = out.plugins.length - 1; i >= 0; i--) {
+            var row = out.plugins[i];
+            if (!isPlainObject(row) || !hasOwn(migration.rows, row.id)) continue;
+            var last = !hasOwn(seen, row.id);
+            seen[row.id] = true;
+            if (!hasOwn(row, migration.field)) continue;
+            if (typeof row[migration.field] !== "boolean")
+                return { error: "glass-source-type field=" + row.id + "." + migration.field };
+            if (last && !hasOwn(surfaces, migration.rows[row.id])) surfaces[migration.rows[row.id]] = row[migration.field] ? "on" : "off";
+            delete row[migration.field];
+            moved = true;
+        }
+    }
+    var destination = function (key) {
+        if (appearance[key] !== undefined && !isPlainObject(appearance[key])) return null;
+        return isPlainObject(appearance[key]) ? appearance[key] : {};
+    };
+    var saved = destination("glassSurfaces"), remembered = destination("glassRememberedChoices");
+    if (saved === null) return { error: "glass-destination-type field=appearance.glassSurfaces" };
+    if (remembered === null) return { error: "glass-destination-type field=appearance.glassRememberedChoices" };
+    var chosen = {};
+    if (global === "on") {
+        GLASS_FORMER_REACH.forEach(function (surface) { chosen[surface] = "on"; });
+        Object.keys(surfaces).forEach(function (surface) {
+            if (surfaces[surface] === "off" && !hasOwn(remembered, surface)) remembered[surface] = "off";
+        });
+    } else {
+        chosen = surfaces;
+        if (global === "off" && !hasOwn(appearance, "glassEnabled")) appearance.glassEnabled = false;
+    }
+    Object.keys(chosen).forEach(function (surface) {
+        if (!hasOwn(saved, surface)) saved[surface] = chosen[surface];
+    });
+    if (Object.keys(saved).length > 0) appearance.glassSurfaces = saved;
+    if (Object.keys(remembered).length > 0) appearance.glassRememberedChoices = remembered;
+    if (global !== undefined || windows !== undefined) {
+        delete appearance.glass;
+        delete appearance.windowGlass;
+        moved = true;
+    }
+    if (Object.keys(appearance).length > 0) out.appearance = appearance;
+    return { moved: moved };
 }
 
 function packageReviewError(settings) {
