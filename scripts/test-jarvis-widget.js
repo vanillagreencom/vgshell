@@ -804,74 +804,74 @@ function approvalFrames(source, service = serviceSource) {
         state = result.state;
         return result.effects;
     };
-    const later = [];
     // An open, placed overlay on a layer whose compositor offers
     // presentation: `wanted` is Bubble's open state.
-    const host = { presentationAvailable: true };
-    const root = { wanted: true, visible: true, shown: true, presented: true, placed: true, displayedHold: null,
+    const plateHost = { presentationAvailable: true, presented: true };
+    const root = { wanted: true, visible: true, shown: true, overlayFits: true, placed: true, displayedHold: null,
         currentPlacement: { x: 16, width: 400 }, polishedPlacement: null, synchronizedPlacement: null, lastPlacement: null,
-        approvalFrames: [], synchronizedHold: null, submittedFrames: [], host,
+        approvalFrames: [], synchronizedHold: null, submittedFrames: [], plateHost,
         service: { shownApproval: (bubble, hold) => dispatch({ type: "shown", gen: hold.gen, op: hold.op, id: hold.id }) } };
     Object.defineProperty(root, "hold", { get: () => state.approval.kind === "held" ? state.approval : null });
     // QQuickWindow::update: a request for one more frame, made only while a
     // queued snapshot of the current hold waits and nothing is acknowledged.
     let frameRequested = false;
     const unusedCurrent = () => root.displayedHold === null && root.hold !== null && root.approvalFrames.some(frame =>
-        frame !== null && frame.id === root.hold.id && frame.gen === root.hold.gen && frame.digest === root.hold.digest);
-    root.Window = { window: { update: () => {
+        frame !== null && frame.id === root.hold.id && frame.gen === root.hold.gen
+            && frame.op === root.hold.op && frame.digest === root.hold.digest);
+    // The plates' own window, which the host lends: frames are asked of it
+    // alone.
+    root.plateWindow = { update: () => {
         assert.ok(unusedCurrent(), "a frame is requested only for an unused snapshot of the unacknowledged hold");
         frameRequested = true;
-    } } };
+    } };
     root.width = 800;
     root.height = 600;
     root.overlay = { x: 16, y: 16, width: 400, height: 300 };
     const approvalText = { x: 0, y: 0, width: 360, height: 40, implicitHeight: 40 };
     Object.defineProperty(approvalText, "text", { get: () => root.hold?.text ?? "" });
-    const ctx = vm.createContext({ root, approvalText, Qt: { callLater: fn => later.push(fn) } });
+    const ctx = vm.createContext({ root, approvalText });
     const evaluate = text => vm.runInContext("(function() { with(root) { return (" + text + "); } })", ctx);
     // The shipped bindings, evaluated like the callbacks, so a frame gates
     // on the column Bubble itself calls whole and the request's
-    // availability reads the host as Bubble reads it.
-    for (const name of ["approvalWhole", "presentationAvailable", "approvalUnavailable"]) {
+    // availability reads the plate host as Bubble reads it.
+    for (const name of ["approvalWhole", "platesPresented", "presentationAvailable", "approvalUnavailable"]) {
         const binding = [...source.matchAll(new RegExp("^    readonly property bool " + name + ": ([\\s\\S]*?)\\n(?=    \\S)", "gm"))];
-        if (name === "approvalWhole") assert.equal(binding.length, 1, "one shipped Bubble binding: " + name);
-        if (binding.length === 1) Object.defineProperty(root, name, { get: evaluate(binding[0][1]) });
+        assert.equal(binding.length, 1, "one shipped Bubble binding: " + name);
+        Object.defineProperty(root, name, { get: evaluate(binding[0][1]) });
     }
     const callbacks = [...source.matchAll(/^    function (approval\w+|rememberDrawnPlacement)\(([^)\n]*)\) \{\n[\s\S]*?^    \}/gm)];
     for (const [text, name] of callbacks) root[name] = vm.runInContext("(function() { with(root) { return (" + text + "); } })", ctx)();
     for (const name of ["approvalPolished", "approvalSynchronized"])
         assert.equal(typeof root[name], "function", "the callback reader finds the shipped " + name);
     // Each Connections block's handlers, by its target.
-    const handlers = { window: {}, host: {} };
-    const blocks = [...source.matchAll(/^    Connections \{\n        target: (root\.Window\.window|root\.host)\n([\s\S]*?)^    \}/gm)];
+    const handlers = {};
+    const blocks = [...source.matchAll(/^    Connections \{\n        target: root\.(Window\.window|host|plateWindow|plateHost)\n([\s\S]*?)^    \}/gm)];
     for (const [, target, body] of blocks) {
-        const table = handlers[target === "root.host" ? "host" : "window"];
+        const table = handlers[target] = {};
         const found = [...body.matchAll(/^        function (on\w+)\(([^)\n]*)\) \{ (.*) \}$/gm)];
         assert.equal(found.length, body.split("function on").length - 1, "the handler reader reads every " + target + " handler");
         for (const [, name, params, code] of found)
             table[name] = vm.runInContext("(function(" + params + ") { with(root) { " + code + " } })", ctx);
     }
     for (const name of ["onAfterAnimating", "onAfterSynchronizing"])
-        assert.equal(typeof handlers.window[name], "function", "the handler reader finds the shipped window " + name);
-    const flush = () => { while (later.length) later.shift()(); };
+        assert.equal(typeof handlers.plateWindow?.[name], "function", "the handler reader finds the shipped plate window " + name);
     const emit = (target, signal, ...args) => {
-        const handler = handlers[target]["on" + signal[0].toUpperCase() + signal.slice(1)];
+        const handler = handlers[target]?.["on" + signal[0].toUpperCase() + signal.slice(1)];
         if (handler !== undefined) handler(...args);
-        flush();
     };
     let serial = 0;
-    const polish = () => emit("window", "afterAnimating");
+    const polish = () => emit("plateWindow", "afterAnimating");
     // One frame's render-thread signals; it answers the frame's serial, or
     // null when the engine numbered none because presentation is unavailable.
     const render = () => {
-        emit("window", "afterSynchronizing");
-        const frame = host.presentationAvailable ? ++serial : null;
-        if (frame !== null) emit("host", "feedbackSubmitted", frame);
-        emit("window", "frameSwapped");
+        emit("plateWindow", "afterSynchronizing");
+        const frame = plateHost.presentationAvailable ? ++serial : null;
+        if (frame !== null) emit("plateHost", "feedbackSubmitted", frame);
+        emit("plateWindow", "frameSwapped");
         return frame;
     };
-    const present = frame => emit("host", "feedbackPresented", frame);
-    const discard = frame => emit("host", "feedbackDiscarded", frame);
+    const present = frame => emit("plateHost", "feedbackPresented", frame);
+    const discard = frame => emit("plateHost", "feedbackDiscarded", frame);
     const propose = id => dispatch({ type: "approval", gen: 1, op: 4, id, digest: id, purpose: "action",
         text: "Fixture action", physical: false, verb: "Confirm", destructive: false, tool: "fixture", timeoutMs: 1000, cancellable: false });
     const confirm = h => dispatch({ type: "confirm", gen: h.gen, id: h.id, digest: h.digest, source: "button" });
@@ -890,7 +890,10 @@ function approvalFrames(source, service = serviceSource) {
     discard(frame);
     assert.equal(state.approval.shownAt, null, "a discarded frame cannot acknowledge");
     polish();
-    present(render());
+    frame = render();
+    emit("host", "feedbackPresented", frame);
+    assert.equal(state.approval.shownAt, null, "feedback from the orb host cannot acknowledge the plate's request");
+    present(frame);
     assert.equal(state.approval.shownAt, 1000, "the presented frame that drew the request acknowledges it");
     at += Session.APPROVAL_DRAW_MS - 1;
     assert.equal(refusal(h), "early", "the draw interval counts from the presented frame");
@@ -906,11 +909,11 @@ function approvalFrames(source, service = serviceSource) {
     propose("third");
     present(frame);
     assert.equal(state.approval.shownAt, null, "a presented frame of a replaced request cannot acknowledge its successor");
-    root.presented = false;
+    plateHost.presented = false;
     polish();
     present(render());
-    assert.equal(state.approval.shownAt, null, "a hidden host cannot acknowledge");
-    root.presented = true;
+    assert.equal(state.approval.shownAt, null, "a plate host that has not presented cannot acknowledge");
+    plateHost.presented = true;
     // Service resolves one call, then the compositor fails while placing the
     // replacement card. Use its real reader and Bubble's real placement gate.
     let reply;
@@ -996,7 +999,7 @@ function approvalFrames(source, service = serviceSource) {
     dispatch({ type: "approval-cancel", gen: 1, id: "superseded" });
     root.displayedHold = null;
     assert.equal(root.approvalUnavailable, false, "no request, nothing to mark unavailable");
-    host.presentationAvailable = false;
+    plateHost.presentationAvailable = false;
     assert.equal(root.approvalUnavailable, false, "no request, nothing to mark unavailable without presentation");
     propose("fourth");
     assert.equal(root.approvalUnavailable, true, "a request without presentation reads unavailable for confirmation");
@@ -1004,7 +1007,7 @@ function approvalFrames(source, service = serviceSource) {
     assert.equal(render(), null, "the engine numbers no frame without presentation");
     at += 1000;
     assert.equal(refusal(root.hold), "early", "a request without presentation stays unconfirmable");
-    host.presentationAvailable = true;
+    plateHost.presentationAvailable = true;
     assert.equal(root.approvalUnavailable, false, "presentation returns the request to confirmation");
 
     // A static hidden bubble: Qt polished a frame it never synced, so the
@@ -1389,11 +1392,11 @@ const wholeNeedle = "\n        && approvalText.height >= approvalText.implicitHe
 assert.equal(bubble.split(wholeNeedle).length, 2, "one whole-column control match");
 assert.throws(() => approvalFrames(bubble.replace(wholeNeedle, "")), assert.AssertionError,
     "a frame that clips the request's column must fail the whole-column assertion");
-const requestNeedle = "if (!isCurrent(drawn) && approvalFrames.some(isCurrent)) root.Window.window.update();";
+const requestNeedle = "if (!isCurrent(drawn) && approvalFrames.some(isCurrent) && plateWindow !== null) plateWindow.update();";
 assert.equal(bubble.split(requestNeedle).length, 2, "one frame request control match");
 assert.throws(() => approvalFrames(bubble.replace(requestNeedle, "")), assert.AssertionError,
     "a swap that asks for no frame must fail the static hidden hold's acknowledgment");
-assert.throws(() => approvalFrames(bubble.replace(requestNeedle, "root.Window.window.update();")), assert.AssertionError,
+assert.throws(() => approvalFrames(bubble.replace(requestNeedle, "plateWindow.update();")), assert.AssertionError,
     "a frame asked for on every swap must fail the frame request bound");
 const discardNeedle = "function onFeedbackDiscarded(serial) { root.approvalDiscarded(serial); }";
 assert.equal(bubble.split(discardNeedle).length, 2, "one discard control match");
