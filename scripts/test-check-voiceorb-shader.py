@@ -45,7 +45,7 @@ EDITS = {
                  ("float ring =", "for (int i = 0; i < 5; ++i) { radius += pixel; }\n    float ring ="), "loop"),
     "radial-backdrop": (("vec3 rgb = ink * a;", "vec3 rgb = ink;"),
                         ("float m = min(", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float m = min("), "loop"),
-    "glass-lens": (("vec3(light);", "vec3(light) * 0.9;"),
+    "glass-lens": (("fragColor = colour * cover * qt_Opacity;", "fragColor = colour * cover * qt_Opacity * 0.9;"),
                    ("float depth =", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float depth ="), "loop"),
     "launcher-edge-light": (("glow * 0.22 * light;", "glow * 0.2 * light;"),
                             ("float light =", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float light ="), "loop"),
