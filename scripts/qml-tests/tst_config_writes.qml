@@ -199,6 +199,7 @@ Item {
                 { tag: "skipped Clock extraction", fields: { version: 7, bar: { id: bar.id, layout: Object.assign({}, layout, {
                     center: rows(["vgs.bar/center-clock"])
                 }) } }, replaceLayout: true },
+                { tag: "version 9 keeps an explicitly chosen old layout during glass conversion", fields: { version: 9, bar: bar }, replaceLayout: false },
                 { tag: "current file keeps an explicitly chosen old layout", fields: { version: Config.formatVersion, bar: bar }, replaceLayout: false }
             ];
         }

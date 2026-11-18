@@ -9,9 +9,7 @@ import qs.Ui
 import "plugins/vgs.voice" as Voice
 import "plugins/vgs.jarvis" as Jarvis
 import "plugins/vgs.jarvis/Appearance.js" as JarvisLook
-import "plugins/vgs.launcher" as Launcher
 import "plugins/vgs.launcher/Appearance.js" as LauncherLook
-import "plugins/vgs.notifications" as Notifications
 import "plugins/vgs.notifications/Appearance.js" as NotificationLook
 
 // One layer, no shell or plugin services, drawing the shader
@@ -40,23 +38,20 @@ import "plugins/vgs.notifications/Appearance.js" as NotificationLook
 // held request whose payload fills the room this output leaves under the
 // orb, in the overlay's look. The pass's cost grows with the plate's area,
 // so the largest plate bounds the others. launcher and notification-stack
-// are the glass each of those plugins draws today: GlassSurface's flat
-// form under the plugin's own EdgeLight, at rest, in its look. launcher
+// draw the shared GlassSurface with each plugin's card geometry. launcher
 // is the launcher's own card at its tallest, the share of the output its
 // look allows; a picker a caller sizes wider is not drawn.
 // notification-stack is as many toasts at their tallest as fill the
 // stack's room on this output, each with its edge light running, as a
-// stack draws them while the inbox is closed. The light's pass, like the
-// shadow under each card, grows with the cards' area, so the largest
-// card and the fullest stack bound the others. The stack's fade at its
-// scroll edges is not glass and is not drawn.
+// stack draws them while the inbox is closed. The pass grows with the
+// cards' area, so the largest card and the fullest stack bound the others.
 // The off scene keeps the same
 // animation and background; only the shader stops drawing, in each of
 // the scene's effects that draws it. In launcher and notification-stack
-// the off scene also hides each GlassSurface, so the reading is the
-// whole glass, the flat form and its edge light; these two scenes have
-// no costly scene. The scene selects the shader's own effect by its
-// pack, so a visual that holds a second effect still measures its own.
+// the off scene hides each GlassSurface, so the reading covers the whole
+// glass. These two scenes have no costly scene. The scene selects the
+// shader's own effect by its pack, so a visual with a second effect still
+// measures its own.
 ShellRoot {
     id: root
     property int frames: 0
@@ -67,8 +62,7 @@ ShellRoot {
     readonly property bool complete: frames >= 730
 
     readonly property var packs: ({ voiceorb: "voiceorb.frag.qsb", plasma: "plasma.frag.qsb",
-                                    "radial-backdrop": "radialbackdrop.frag.qsb", "glass-lens": "glasslens.frag.qsb",
-                                    launcher: "edgelight.frag.qsb", "notification-stack": "edgelight.frag.qsb" })
+                                    "radial-backdrop": "radialbackdrop.frag.qsb", "glass-lens": "glasslens.frag.qsb" })
     // The orb style and look a jarvis-orb scene draws, as the runner hands
     // them: empty and "0" for any other scene.
     readonly property string orbStyle: Quickshell.env("VGS_ORB_STYLE")
@@ -77,13 +71,13 @@ ShellRoot {
     readonly property bool motion: shader.startsWith("jarvis-orb-motion-")
 
     function plant(scene) {
+        if (root.pack === "") return;
         // A moving orb's effects are its orb's, inside the frame that moves it.
         const item = scene.moved || scene;
         // A GlassSurface builds its lens pass in a Loader.
         const effects = item.children.map(child => child instanceof Loader ? child.item : child).filter(child => child instanceof ShaderEffect);
         const drawn = effects.filter(child => String(child.fragmentShader).endsWith("/" + root.pack));
         if (root.shader === "radial-backdrop") effects.filter(child => !drawn.includes(child)).forEach(child => { child.visible = false; });
-        if (root.mode === "off") item.children.filter(child => child.glassSurface === true).forEach(child => { child.visible = false; });
         drawn.forEach(effect => {
             if (root.mode === "off") effect.visible = false;
             if (root.mode === "costly") effect.fragmentShader = Qt.resolvedUrl("costly-" + root.shader + ".frag.qsb");
@@ -190,53 +184,37 @@ ShellRoot {
     Component {
         id: plate
         GlassSurface {
-            readonly property var look: Theme.appearance(JarvisLook.TOKENS, JarvisLook.LIGHT)
+            readonly property var plateLook: Theme.appearance(JarvisLook.TOKENS, JarvisLook.LIGHT, { surface: "jarvis", clear: JarvisLook.CLEAR })
             // The request card's width, and the output's height less the
             // overlay's two margins, what the orb draws and the plates' gap.
             // The output is read from Quickshell: inside an Item `layer`
             // names the item's own layer, not the window above. A
             // ShellScreen's height is the screen's
             // (https://quickshell.org/docs/v0.3.1/types/Quickshell/ShellScreen/).
-            implicitWidth: look.layout.prompt + 2 * look.plate.card.paddingX
-            implicitHeight: Quickshell.screens[0].height - look.layout.margin - look.layout.bottom - Math.round(look.orb.reach * look.orb.size) - look.plate.gap
-            optIn: true
-            fill: look.plate.card.fill
-            standard: ({ background: look.plate.card.base, border: look.plate.card.border, radius: look.plate.card.radius })
-            elevation: "none"
-            lens: look.plate.lens
+            implicitWidth: plateLook.layout.prompt + 2 * plateLook.plate.card.paddingX
+            implicitHeight: Quickshell.screens[0].height - plateLook.layout.margin - plateLook.layout.bottom
+                - Math.round(plateLook.orb.reach * plateLook.orb.size) - plateLook.plate.gap
+            surface: "jarvis"
+            standard: ({ background: plateLook.plate.card.base, border: plateLook.plate.card.border, radius: plateLook.plate.card.radius })
         }
     }
     Component {
         id: launcherCard
         Item {
             id: launcher
-            readonly property var look: Theme.appearance(LauncherLook.TOKENS, LauncherLook.LIGHT)
-            // The room the card's shadow reaches past it on each side, so
-            // the layer holds the whole shadow, as the launcher's
-            // output-wide layer does. A RectangularShadow reaches `blur`
-            // plus `spread` past its item, moved by its offset
-            // (https://doc.qt.io/qt-6/qml-qtquick-effects-rectangularshadow.html).
-            readonly property real room: card.shadow.blur + Math.max(0, card.shadow.spread) + Math.abs(card.shadow.offsetY)
-            implicitWidth: card.width + 2 * room
-            implicitHeight: card.height + 2 * room
+            readonly property var look: Theme.appearance(LauncherLook.TOKENS, LauncherLook.LIGHT, { surface: "launcher", clear: LauncherLook.CLEAR })
+            implicitWidth: card.width
+            implicitHeight: card.height
             // Launcher.qml's card at rest: the look's width, and the
             // tallest share of the output its rows may fill.
             GlassSurface {
                 id: card
-                x: launcher.room
-                y: launcher.room
+                visible: root.mode !== "off"
                 width: launcher.look.card.width
                 height: Math.round(Quickshell.screens[0].height * launcher.look.card.tallest)
                 radius: Math.min(card.height / 2, launcher.look.card.radius)
-                optIn: true
-                fill: launcher.look.card.fill
+                surface: "launcher"
                 padding: launcher.look.card.padding
-                shadowCached: false
-            }
-            Launcher.EdgeLight {
-                look: launcher.look
-                follow: card
-                visible: card.drawn
             }
         }
     }
@@ -244,7 +222,7 @@ ShellRoot {
         id: toastStack
         Item {
             id: stack
-            readonly property var look: Theme.appearance(NotificationLook.TOKENS, NotificationLook.LIGHT)
+            readonly property var look: Theme.appearance(NotificationLook.TOKENS, NotificationLook.LIGHT, { surface: "notifications", clear: NotificationLook.CLEAR })
             // Stack.qml's top stack: the first card a slot's gap below the
             // stack's edge gap, each next one a card and a gap below it,
             // and as many whole cards as end above the far gap. Each card
@@ -252,35 +230,20 @@ ShellRoot {
             // tallest card.
             readonly property real pitch: look.card.maxHeight + look.card.gap
             readonly property int cards: Math.floor((implicitHeight - look.stack.edge - look.stack.far) / pitch)
-            // The scroll frame's width, whose side room holds the cards'
-            // shadows (CardScroll.qml).
+            // Keep the scroll frame's width and side room (CardScroll.qml).
             implicitWidth: look.card.width + 2 * look.stack.pad
             implicitHeight: Quickshell.screens[0].height
             Repeater {
-                id: plates
                 model: stack.cards
                 GlassSurface {
                     required property int index
+                    visible: root.mode !== "off"
                     x: stack.look.stack.pad
                     y: stack.look.stack.edge + stack.look.card.gap + index * stack.pitch
                     width: stack.look.card.width
                     height: stack.look.card.maxHeight
-                    radius: stack.look.radius.full
-                    optIn: true
-                    fill: stack.look.card.fill
-                    elevation: "tight"
-                    shadowCached: false
-                }
-            }
-            // The lights are the stack item's own children, as the scene
-            // finds its effects; each starts once its card exists.
-            Repeater {
-                model: plates.count
-                Notifications.EdgeLight {
-                    required property int index
-                    look: stack.look
-                    follow: plates.itemAt(index)
-                    visible: follow.drawn
+                    radius: stack.look.radius.card
+                    surface: "notifications"
                 }
             }
         }
