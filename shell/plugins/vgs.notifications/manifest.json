@@ -34,11 +34,9 @@
     "customEmoji": true,
     "slackPhotos": false,
     "position": "top-center",
-    "placement": "top",
-    "glass": true
+    "placement": "top"
   },
   "schema": {
-    "glass": {"type": "boolean", "label": "VGlass", "description": "Works only while [VGlass in Appearance > Windows](page:vgs.windows) is set to Each surface decides"},
     "slackPhotos": {"type": "boolean", "label": "Slack photos", "group": "Slack", "info": "Each Slack workspace needs its own User OAuth Token.\nUse Create Slack app on the workspace row to create one."},
     "duration": {"type": "number", "label": "Notification duration", "description": "Urgent notifications stay until you close them, and a sender can ask for more time", "min": 2, "max": 30, "step": 1, "unit": "seconds"},
     "position": {"type": "enum", "label": "Position", "options": [{"value": "top-left", "label": "Top left"}, {"value": "top-center", "label": "Top center"}, {"value": "top-right", "label": "Top right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom-center", "label": "Bottom center"}, {"value": "bottom-right", "label": "Bottom right"}]},
