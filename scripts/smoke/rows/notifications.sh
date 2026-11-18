@@ -47,6 +47,7 @@
 # loads: scripts/smoke/fixtures/plugins/acme.probe/* scripts/smoke/fixtures/devices/* scripts/smoke/fixtures/slack/* -- a fixture a harness function the row calls starts or reads
 # loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.notifications/* -- a load past a process the row runs, or a copy
 # loads: bin/lib/qml-library.js shell/Commons/PageReference.js shell/plugins/vgs.settings/Steps.js shell/plugins/vgs.settings/StatusLine.qml -- a load past a process the row runs, or a copy
+# loads: shell/Hosts/LayerHost.qml -- a run-time load: the toast host whose namespace the open stack observes
 set -euo pipefail
 # The row measures a row whose image is missing and the synthetic latency
 # controls refuse; a card measured while it is destroyed logs its settle.
@@ -546,6 +547,29 @@ first_id="$(notify smoke-app 0 "First toast" "A body with <b>markup</b> and <img
 expect_poll "a notification becomes a live toast" '["First toast"]' row_summaries live
 expect_poll "its layer surface shows on every screen" "$monitors" layer_count vgs:layer
 expect_poll "the toast is in the state file as on screen" '["First toast"]' live_summaries
+# A glass style chosen while the toast shows reaches it at once: under
+# Clear its layer remaps to the material namespace on every screen and
+# back, without the toast closing.
+note_shell_config="$home/.config/vgshell/shell.json"
+cp -p -- "$note_shell_config" "$sandbox/notifications-glass-style.json"
+note_glass_style() { # STYLE
+  user_config_write python3 - "$note_shell_config" "$1" <<'PYSTYLE'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc.setdefault("appearance", {})["glassStyle"] = sys.argv[2]
+print(json.dumps(doc))
+PYSTYLE
+}
+note_layers() { printf '%s %s\n' "$(layer_count vgs:layer-glass)" "$(layer_count vgs:layer)"; }
+note_glass_style clear
+expect_poll "Clear chosen while a toast shows remaps its layer on every screen" "$monitors 0" note_layers
+expect "the remapped toast stays live" '["First toast"]' row_summaries live
+note_glass_style dark
+expect_poll "Dark chosen while a toast shows remaps its layer back" "0 $monitors" note_layers
+cp -p -- "$sandbox/notifications-glass-style.json" "$note_shell_config.next"
+mv -T -- "$note_shell_config.next" "$note_shell_config"
+expect "the shell reads the configuration from before the glass styles" ok ipc shell reloadConfig
+expect_poll "the configuration from before the glass styles settles" true ipc smoke configSettled
 # The card's glass shader, read on the first card this shell draws, here
 # unless an earlier row drew one (notes_first_card).
 notes_first_card "the first toast"
