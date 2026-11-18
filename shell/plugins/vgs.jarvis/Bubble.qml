@@ -382,10 +382,6 @@ Item {
     readonly property bool iconsShown: !hidden && iconOpacity > 0
     readonly property var muteEntries: View.muteEntries(microphoneMute, voiceMuted)
     readonly property var menuEntries: View.presentationEntries(state)
-    function openMenu(x, y) {
-        menuUi.active = true;
-        menuUi.item.openAt(x, y);
-    }
     readonly property bool menuOpened: menuUi.item !== null && menuUi.item.opened
     // The open menu's entries, which scripts/smoke/rows/jarvis-bubble.sh
     // reads, [] while it is closed.
@@ -424,6 +420,15 @@ Item {
     function runEntry(entry) {
         if (service === null || entry.disabledReason) return;
         service.intent(entry.intent);
+    }
+
+    // A Menu must open against the window that received the tap. The
+    // overlay and its lent plates can live in different native windows.
+    function openMenu(item, point) {
+        if (menuOpened) return;
+        menuUi.parent = item;
+        menuUi.active = true;
+        menuUi.item.openAt(point.x, point.y);
     }
     // The state's name on a deliberate hover over the orb's middle: one of
     // the four names of the approved design (VGS-2593), acting reading as
@@ -761,7 +766,7 @@ Item {
         TapHandler {
             acceptedButtons: Qt.RightButton
             enabled: root.active
-            onTapped: eventPoint => root.openMenu(eventPoint.position.x, eventPoint.position.y)
+            onTapped: eventPoint => root.openMenu(overlay, eventPoint.position)
         }
 
         // The menu is built on the first right click and released once
@@ -823,6 +828,9 @@ Item {
         objectName: "plateRoot"
         width: root.width
         height: root.height
+        // Reparenting to the plate layer bypasses the overlay's own screen
+        // and placement gates. Keep both windows on the same visibility.
+        visible: root.visible
 
         Item {
             id: plateBox
@@ -831,6 +839,14 @@ Item {
             width: overlay.width
             height: overlay.height
             clip: overlay.clip
+
+            // pointer-cursor-exempt: a right click on plate text, which shows no control
+            // keyboard-path: the bar widget's menu holds the same actions
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                enabled: root.active && plateRoot.parent !== root
+                onTapped: eventPoint => root.openMenu(plateBox, eventPoint.position)
+            }
 
             // The words' card is as wide as the caption's column, so no word
             // moves its sides, and as tall as the lines shown, the newest at
@@ -939,7 +955,7 @@ Item {
                     iconName: entry.icon
                     onClicked: {
                         const anchor = more.mapToItem(plateBox, more.width, more.height);
-                        root.openMenu(anchor.x, anchor.y);
+                        root.openMenu(plateBox, anchor);
                     }
                 }
             }
@@ -1209,18 +1225,6 @@ Item {
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                }
-            }
-
-            // A right click on a plate opens the Jarvis menu, as one on the
-            // orb does; the box shares the overlay's coordinates.
-            // pointer-cursor-exempt: a right click on Jarvis's text, which shows no control
-            // keyboard-path: voice mute and Stop have shortcuts; the bar widget's menu holds the same system microphone action
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                enabled: root.active
-                onTapped: eventPoint => {
-                    root.openMenu(eventPoint.position.x, eventPoint.position.y);
                 }
             }
         }

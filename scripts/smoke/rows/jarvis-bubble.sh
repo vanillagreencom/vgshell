@@ -58,6 +58,7 @@
 # loads: scripts/qml_controls.py scripts/qml_source.py -- the row's mutation process reads these source locators
 # loads: shell/plugins/vgs.jarvis/Widget.qml shell/plugins/vgs.jarvis/Bubble.qml shell/plugins/vgs.jarvis/Service.qml shell/plugins/vgs.jarvis/Words.qml shell/plugins/vgs.jarvis/ParticleOrb.qml -- the mutation process reads these copied components
 # loads: shell/plugins/vgs.jarvis/backend/jarvisd.js shell/plugins/vgs.jarvis/backend/ChainedEngine.js -- the scripted fixture prepares these copied inputs
+# loads: shell/Hosts/LayerHost.qml -- a run-time load: the row observes the host that presents the lent plates
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_parent_tree="$jarvis_fixture_tree" jarvis_fixture_parent_shim="$jarvis_fixture_shim"
@@ -130,8 +131,10 @@ leak_notifications_setup || { fail "the bubble's notification holder cannot be a
 leak_name_wait org.freedesktop.Notifications shell || { fail "the bubble's notification name is not owned by this shell"; return 1; }
 
 jarvis_bubble_required_box() { # TYPE PROPERTY VALUE
-  local box
-  box="$(control_box vgs:layer vgs.jarvis "$@")" || { echo unreadable; return 1; }
+  local box namespace=vgs:layer
+  # Text and controls below or beside the orb live on the lent plate layer.
+  case "$1" in Answer|Label|RowButton|Words) namespace=vgs:layer-glass ;; esac
+  box="$(control_box "$namespace" vgs.jarvis "$@")" || { echo unreadable; return 1; }
   [[ $box == \[* ]] || { printf '%s\n' "$box"; return 1; }
   printf '%s\n' "$box"
 }
@@ -642,7 +645,7 @@ jarvis_bubble_click() { # LABEL
   read -r x y <<<"$point"
   hover "$x" "$y" || { fail "the pointer reaches the orb under the $1 button"; return 0; }
   expect_poll "the pointer on the orb shows the $1 button" 1 jarvis_bubble_buttons "$1"
-  if ! point="$(point_item vgs:layer vgs.jarvis RowButton label "$1")"; then
+  if ! point="$(point_item vgs:layer-glass vgs.jarvis RowButton label "$1")"; then
     fail "the labelled $1 button reports hover before click"
     printf 'jarvis-bubble: pointer-not-ready=%s\n' "$1"
     ipc smoke layerItems vgs.jarvis RowButton label,hovered,visible >&2 || true
@@ -755,7 +758,7 @@ jarvis_bubble_confirm_key() {
 }
 jarvis_bubble_answer_button() { # BUTTON
   local point x y
-  point="$(point_item vgs:layer vgs.jarvis Answer text "$1")" || return 1
+  point="$(point_item vgs:layer-glass vgs.jarvis Answer text "$1")" || return 1
   read -r x y <<<"$point" || return 1
   click "$x" "$y" || return 1
   jarvis_key_state approval
@@ -1237,7 +1240,9 @@ jarvis_bubble_motion_glass() { # on|off
 import json,os,sys
 path,value=sys.argv[1:]
 with open(path) as f: data=json.load(f)
-data.setdefault("appearance",{})["glass"]=value
+appearance=data.setdefault("appearance",{})
+appearance["glassEnabled"]=value=="on"
+appearance.setdefault("glassSurfaces",{}).update(jarvis="on",flyouts="on")
 with open(path+".next","w") as f: json.dump(data,f,indent=2); f.write("\n")
 os.replace(path+".next",path)
 print("ok")
@@ -1569,7 +1574,7 @@ jarvis_key_talk_up
 jarvis_key_stop
 
 jarvis_bubble_begin
-expect "losing the mapped host hides the indicator" ok ipc smoke layerWindowSet vgs.jarvis visible false
+expect "losing the mapped host hides the indicator" ok ipc smoke withdrawPresentedLayer vgs.jarvis visible
 jarvis_bubble_no_capture
 jarvis_key_talk_up
 jarvis_key_stop
@@ -1577,7 +1582,7 @@ jarvis_disable
 expect_poll "disable destroys the bubble registration" '[]' ipc smoke layerWindows vgs.jarvis
 jarvis_enable
 jarvis_bubble_begin
-expect "a screen loss reaches the content binding" ok ipc smoke layerWindowSet vgs.jarvis screen false
+expect "a screen loss reaches the content binding" ok ipc smoke withdrawPresentedLayer vgs.jarvis screen
 jarvis_bubble_no_capture
 expect_poll "no screen maps no bubble surface" 0 layer_count vgs:layer
 jarvis_key_talk_up
@@ -1822,7 +1827,7 @@ jarvis_bubble_control lost-host
 jarvis_rescan
 jarvis_enable
 jarvis_bubble_begin
-expect "control: the same host disappears after acquisition" ok ipc smoke layerWindowSet vgs.jarvis visible false
+expect "control: the same host disappears after acquisition" ok ipc smoke withdrawPresentedLayer vgs.jarvis visible
 expect "control: ignoring presentation fails lost-host capture teardown" 2 jarvis_bubble_loss_control
 jarvis_key_talk_up
 jarvis_key_stop
