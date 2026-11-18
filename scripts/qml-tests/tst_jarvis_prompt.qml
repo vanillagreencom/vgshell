@@ -356,6 +356,24 @@ Item {
             }
         }
 
+        // The plates' window maps only while a plate shows, and Quickshell
+        // hides the content item of a hidden window, so whether a plate
+        // shows cannot read the plates' own drawn visibility: a held request
+        // still asks for the window while the plates sit under a hidden item.
+        function test_hidden_plates_still_ask_for_their_window() {
+            const hiddenHost = createTemporaryQmlObject("import QtQuick; Item { visible: false }", root);
+            const layer = createTemporaryObject(sizedBubble, root, { width: plateWindow.width, height: plateWindow.height, screen: { name: "unit" }, service: service });
+            verify(layer !== null, "the sized overlay builds");
+            try {
+                layer.plateLayer.parent = hiddenHost;
+                service.sessionState = root.held;
+                verify(!layer.plateLayer.visible, "the hidden window hides its plates");
+                verify(layer.platesShown, "a held request asks for the plates' window while it is hidden");
+            } finally {
+                layer.plateLayer.parent = layer;
+            }
+        }
+
         // On a layer narrower than the prompt's width the prompt reflows to
         // the overlay's width: the question and the path draw whole inside
         // the layer before the request is acknowledged.
