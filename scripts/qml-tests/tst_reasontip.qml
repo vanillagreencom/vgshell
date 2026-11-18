@@ -284,7 +284,6 @@ Item {
             x: root.inset
             y: root.inset
             width: composer.content.width
-            level: "raised"
             text: "This voice takes speech only. Press the talk key to talk."
             linkText: "Voice settings"
         }

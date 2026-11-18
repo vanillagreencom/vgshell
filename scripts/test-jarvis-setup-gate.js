@@ -1054,7 +1054,9 @@ function verifyConsoleTalk(gate, consoleSource) {
         for (const key of ["Super+J", null, "Choose a key in [Settings](page:vgs.settings)"]) {
             const talk = gate.talkHint(hold, key) + ".";
             const line = scope.speechOnlyLine({ tone: "info", text: "Gemini Live" }, talk);
-            assert.ok(line.startsWith("Gemini Live ") && line.endsWith(" " + talk), hold + " " + key + ": the speech-only line ends with the talk sentence");
+            const ending = key === "Super+J" ? " " + talk : key === null
+                ? "\n[Set Talk key](page:vgs.jarvis/Settings/Keys)" : "\n[Set Talk key](page:vgs.settings)";
+            assert.equal(line, "Gemini Live takes speech only." + ending, hold + " " + key + ": speech-only repair links have their own action line");
         }
 }
 
@@ -3386,8 +3388,8 @@ try {
     for (const [label, needle, replacement] of [
         ["console-talk-line-fixed", 'readonly property string talkLine: Gate.talkHint(shell !== null && shell.settings.holdToTalk, spelledKeys.talk) + "."',
             'readonly property string talkLine: "Tap or hold " + spelledKeys.talk + ", then speak."'],
-        ["console-speech-line-drops-talk", 'return (route === undefined || route === null ? "This voice" : route.text) + " takes speech only. " + talk;',
-            'return (route === undefined || route === null ? "This voice" : route.text) + " takes speech only.";']]) {
+        ["console-speech-line-drops-talk", 'message + " " + talk',
+            'message']]) {
         assert.equal(consoleText.split(needle).length, 2, label + ": the text to replace occurs once");
         assert.throws(() => verifyConsoleTalk(load(file), consoleText.replace(needle, replacement)), assert.AssertionError, label + " must turn red");
         console.log("test-jarvis-setup-gate: control=" + label + " rejected=true");

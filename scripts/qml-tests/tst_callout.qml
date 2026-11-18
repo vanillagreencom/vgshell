@@ -4,8 +4,8 @@ import qs.Commons
 import qs.Ui
 import qs.Unit
 
-// The notice's fill is one surface step above its container in both
-// modes; only its icon takes a tone. Actions stay below the words, the
+// The notice reads its container's ground in both modes and blends its
+// shared fill over it; only its icon takes a tone. Actions stay below the words, the
 // opt-out keeps the right edge, and the X centres on the title line.
 // Each action has its keyboard path and its own signal. Plain text
 // supplied by another program creates no page link.
@@ -30,6 +30,29 @@ Item {
         Callout { width: 360 }
     }
 
+    Component {
+        id: panelMade
+        Item {
+            width: 360; height: 240
+            property alias notice: banner
+            property alias fill: plate.hintGround
+            Surface { id: plate; anchors.fill: parent; level: "raised" }
+            Pane {
+                anchors.fill: parent
+                Callout { id: banner; text: "A power problem" }
+            }
+        }
+    }
+    Component {
+        id: cardMade
+        Card {
+            width: 360
+            property alias notice: banner
+            readonly property color fill: color
+            Callout { id: banner; text: "An account problem" }
+        }
+    }
+
     TestCase {
         name: "callout"
         when: windowShown
@@ -46,9 +69,11 @@ Item {
         function plainBody(callout) { return lines(callout).children[2]; }
         function footer(callout) { return lines(callout).children[3]; }
         function linkRow(callout) { return footer(callout).children[0]; }
-        function link(callout) { return linkRow(callout).children[0]; }
+        function rowLinks(callout) { return Array.from(linkRow(callout).children).filter(child => child instanceof RowAction); }
+        function pageActions(callout) { return rowLinks(callout).slice(0, callout.message.actions.length); }
+        function link(callout) { return rowLinks(callout)[callout.message.actions.length]; }
         // Each of `links`, in order, past the Repeater that makes them.
-        function actions(callout) { return Array.from(linkRow(callout).children).filter(child => child instanceof RowAction && child !== link(callout)); }
+        function actions(callout) { return rowLinks(callout).slice(callout.message.actions.length + 1); }
         function dismissal(callout) { return footer(callout).children[1]; }
         function close(callout) { return callout.children[0].children[2]; }
         function colour(value) { return String(Qt.color(value)); }
@@ -64,8 +89,7 @@ Item {
             const rows = [];
             for (const theme of root.themes)
                 for (const tone of ["danger", "warning", "info"])
-                    for (const level of ["base", "raised"])
-                        rows.push({ tag: tone + " " + theme.tag + " " + level, tone: tone, theme: theme.tokens, level: level });
+                    rows.push({ tag: tone + " " + theme.tag, tone: tone, theme: theme.tokens });
             return rows;
         }
 
@@ -92,9 +116,9 @@ Item {
 
         function test_only_the_icon_takes_the_tone(data) {
             compare(UnitTheme.override(data.theme), "ok");
-            const callout = make({ level: data.level, tone: data.tone, iconName: "info", title: "A title", text: "Read the [guide](page:vgs.gallery) first.", linkText: "Open the guide", links: ["Show", "Stop"], dismissible: true, showDontShowAgain: true });
+            const callout = make({ tone: data.tone, iconName: "info", title: "A title", text: "Read the [guide](page:vgs.gallery) first.", linkText: "Open the guide", links: ["Show", "Stop"], dismissible: true, showDontShowAgain: true });
             const want = Theme.callout.tone[data.tone];
-            compare(colour(callout.color), colour(data.level === "raised" ? Theme.color.surfaceHover : Theme.color.surfaceRaised), "the fill");
+            compare(colour(callout.color), colour(Qt.tint(callout.ground.fill, Theme.callout.background)), "the fill");
             compare(callout.border.width, 0, "no border");
             compare(colour(icon(callout).color), colour(want.foreground));
             compare(colour(title(callout).color), colour(Theme.callout.title));
@@ -150,7 +174,7 @@ Item {
             compare(words.lineCount, 1);
             compare(footer(callout).visible, false);
             compare(callout.firstStop, words);
-            compare(colour(words.color), colour(Theme.callout.text));
+            compare(colour(words.color), colour(Theme.callout.title));
             compare(colour(words.linkColor), colour(Theme.callout.link.foreground));
             compare(words.mapToItem(callout, 0, 0).x, Theme.callout.padding + icon(callout).width + Theme.callout.iconGap, "the line clears its tone's icon");
             callout.linkText = "Turn VPN off";
@@ -166,20 +190,64 @@ Item {
             const callout = make({ text: "Notice available", plain: data.plain });
             const words = data.plain ? plainBody(callout) : body(callout);
             const drawn = data.plain ? words : words.children[0];
-            verify(drawn.font.weight > Theme.text.body.weight, "the message has stronger text weight than body copy");
+            compare(drawn.font.weight, Theme.text.body.weight, "a message with no title has regular weight");
+            compare(colour(drawn.color), colour(Theme.callout.title), "a message with no title takes the title ink");
             const centre = words.mapToItem(callout, 0, (words.height + words.inkAbove - words.inkBelow) / 2).y;
             const ratio = words.Screen.devicePixelRatio;
             const snapped = Math.round((centre - icon(callout).height / 2) * ratio) / ratio + icon(callout).height / 2;
             fuzzyCompare(icon(callout).mapToItem(callout, 0, icon(callout).height / 2).y, snapped, 0.01, "the icon shares the single line's ink centre on a device pixel");
+            callout.title = "A title";
+            compare(colour(drawn.color), colour(Theme.callout.text), "a message under a title takes the muted ink");
             callout.destroy();
+        }
+
+        function test_only_the_title_is_bold() {
+            for (const plain of [false, true]) {
+                const callout = make({ title: "A title", text: "A problem.\n[Change shortcut](page:vgs.launcher/Settings/Keys)", plain: plain, linkText: "Try again" });
+                compare(title(callout).font.weight, Theme.text.bodyStrong.weight);
+                const words = plain ? plainBody(callout) : body(callout).children[0];
+                compare(words.font.weight, Theme.text.body.weight, "the message and any inline page link are regular");
+                compare(link(callout).contentItem.children[1].font.weight, Theme.text.body.weight, "the bottom action is regular");
+                callout.destroy();
+            }
+        }
+
+        function test_the_ground_follows_the_container_data() { return root.themes; }
+        function test_the_ground_follows_the_container(data) {
+            compare(UnitTheme.override(data.tokens), "ok");
+            const original = root.Window.window.color;
+            // Keep the window distinct from the panel and card, so an
+            // ancestor-only read cannot pass the sibling-panel case.
+            root.Window.window.color = Theme.color.background;
+            const page = make({ text: "A settings problem" });
+            const panel = panelMade.createObject(root);
+            const card = cardMade.createObject(root);
+            verify(panel !== null && card !== null);
+            const cases = [{ notice: page, fill: root.Window.window.color }, panel, card];
+            const endpoint = data.tag === "dark" ? 1 : 0;
+            for (const item of cases) {
+                tryVerify(() => Qt.colorEqual(item.notice.ground.fill, item.fill), 1000, "the banner reads its actual ground: " + [item.notice.ground.fill, item.fill]);
+                const ground = Qt.color(item.fill);
+                const drawn = Qt.color(item.notice.color);
+                // Independent of the token expression and Qt.tint: the
+                // approved rule moves each channel 8% toward contrast.
+                for (const channel of ["r", "g", "b"])
+                    fuzzyCompare(drawn[channel], ground[channel] + (endpoint - ground[channel]) * 0.08, 1 / 255);
+                verify(!Qt.colorEqual(drawn, ground), "the Bluetooth arrangement cannot draw its panel's own fill");
+            }
+            page.destroy(); panel.destroy(); card.destroy();
+            root.Window.window.color = original;
         }
 
         function test_a_page_reference_wraps_before_its_words() {
             const callout = make({ text: "Change the shortcut in [Settings/Keys](page:vgs.launcher/Settings/Keys)." });
             const words = body(callout);
             linkMeasure.font = words.children[0].font;
-            linkMeasure.text = words.layout.text.slice(0, words.layout.links[0].start) + "Settings/";
-            const narrow = 2 * Theme.callout.padding + icon(callout).width + Theme.callout.iconGap + linkMeasure.advanceWidth;
+            const prefix = words.layout.text.slice(0, words.layout.links[0].start);
+            linkMeasure.text = prefix + "Settings/";
+            const partial = linkMeasure.advanceWidth;
+            linkMeasure.text = prefix + "Settings/Keys";
+            const narrow = 2 * Theme.callout.padding + icon(callout).width + Theme.callout.iconGap + (partial + linkMeasure.advanceWidth) / 2;
             callout.width = narrow;
             tryVerify(() => words.underlined.length === 1 && words.underlined[0].line > 0);
             compare(words.plain, "Change the shortcut in Settings/Keys.");
@@ -187,6 +255,64 @@ Item {
             tryVerify(() => words.underlined.length === 1 && words.underlined[0].line === 0);
             callout.width = narrow;
             tryVerify(() => words.underlined.length === 1 && words.underlined[0].line > 0);
+            callout.destroy();
+        }
+
+        function test_the_change_link_starts_its_own_line() {
+            const message = Reply.line("hyprland: SUPER+SPACE for vgs.launcher:toggle skipped: already bound by acme.other", [], () => ({ kind: "resolved", text: "Super+Space" }));
+            const callout = make({ text: message });
+            for (const width of [800, 240]) {
+                callout.width = width;
+                tryVerify(() => pageActions(callout).length === 1 && footer(callout).visible);
+                const action = pageActions(callout)[0];
+                tryVerify(() => action.mapToItem(callout, 0, 0).y >= body(callout).mapToItem(callout, 0, body(callout).height).y + Theme.callout.gap,
+                    1000, "the change action stands below the body, in the action row");
+                compare(body(callout).links.length, 0, "the body no longer draws the action");
+                compare(action.contentItem.children[1].font.weight, Theme.text.body.weight);
+                const pages = [];
+                callout.pageActivated.connect((page, tab) => pages.push([page, tab]));
+                mouseClick(action, action.width / 2, action.height / 2);
+                compare(JSON.stringify(pages), JSON.stringify([["vgs.launcher", "Settings/Keys"]]));
+            }
+            callout.destroy();
+        }
+
+        function test_moved_page_actions_share_the_footer_and_keep_their_routes_data() {
+            return [{ tag: "one row", width: 480, wrapped: false }, { tag: "wrapped row", width: 240, wrapped: true }];
+        }
+        function test_moved_page_actions_share_the_footer_and_keep_their_routes(data) {
+            const callout = make({ width: data.width, title: "Speech only", text: "A speech-only route.\n[Set Talk key](page:vgs.jarvis/Settings/Keys)",
+                linkText: "Voice settings", links: ["Show", "Stop"] });
+            tryVerify(() => pageActions(callout).length === 1 && actions(callout).length === 2);
+            const moved = pageActions(callout)[0];
+            const primary = link(callout);
+            if (data.wrapped) callout.width = 2 * Theme.callout.padding + icon(callout).width + Theme.callout.iconGap
+                + moved.width + Theme.rowAction.gap + primary.width + 1;
+            compare(body(callout).plain, "A speech-only route.");
+            compare(moved.parent, primary.parent, "moved and existing actions share the owner's action row");
+            tryVerify(() => moved.y === primary.y, 1000, "both first actions sit on the same row");
+            verify(moved.x + moved.width + Theme.rowAction.gap <= primary.x, "the moved action comes before the existing footer");
+            compare(linkRow(callout).placed.lines > 1, data.wrapped, "the same action row owns wrapping");
+            const pages = [];
+            const chosen = [];
+            let activated = 0;
+            callout.pageActivated.connect((page, tab) => pages.push([page, tab]));
+            callout.activated.connect(() => activated++);
+            callout.actionActivated.connect(index => chosen.push(index));
+            compare(callout.firstStop, moved);
+            moved.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Tab);
+            tryCompare(primary, "visualFocus", true);
+            keyClick(Qt.Key_Return);
+            for (const action of actions(callout)) {
+                keyClick(Qt.Key_Tab);
+                tryCompare(action, "visualFocus", true);
+                keyClick(Qt.Key_Return);
+            }
+            compare(JSON.stringify(pages), JSON.stringify([["vgs.jarvis", "Settings/Keys"]]));
+            compare(activated, 1, "the original footer keeps activated");
+            compare(JSON.stringify(chosen), JSON.stringify([0, 1]), "listed footer actions keep their original indices");
             callout.destroy();
         }
 
@@ -265,7 +391,7 @@ Item {
         // takes no stop for them.
         function test_a_plain_notice_draws_its_words_as_they_are() {
             compare(UnitTheme.override(root.themes[1].tokens), "ok");
-            const words = "Read the [guide](page:vgs.gallery) <b>now</b>.";
+            const words = "Read <b>now</b>.\n[Guide](page:vgs.gallery)";
             const callout = make({ plain: true, iconName: "info", title: "<b>A</b> title", text: words });
             compare(title(callout).textFormat, Text.PlainText, "the title draws its markup as characters");
             compare(body(callout).visible, false, "the linked text is not drawn");

@@ -22,6 +22,7 @@ Rectangle {
     // A plate a "clear" tooltip keeps off while a free place
     // exists (Tooltip obstacleKind).
     readonly property bool plate: true
+    readonly property color hintGround: floating && ground.item !== null ? ground.item.hintGround : color
 
     width: parent ? parent.width : implicitWidth
     implicitWidth: column.implicitWidth + 2 * contentInset

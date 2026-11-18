@@ -171,7 +171,6 @@ FocusScope {
             }
 
             Callout {
-                level: "raised"
                 visible: root.clearWaits
                 width: parent.width
                 tone: "info"
@@ -328,7 +327,6 @@ FocusScope {
             }
 
             Callout {
-                level: "raised"
                 visible: root.layerGlassIssue !== ""
                 width: parent.width
                 tone: root.layerGlass !== null && root.layerGlassConfigProblem === ""

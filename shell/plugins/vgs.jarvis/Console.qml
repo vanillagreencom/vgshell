@@ -640,7 +640,10 @@ FocusScope {
     // speech only (ROUTE, the Voice provider reading), saying how to talk
     // (TALK).
     function speechOnlyLine(route, talk) {
-        return (route === undefined || route === null ? "This voice" : route.text) + " takes speech only. " + talk;
+        const message = (route === undefined || route === null ? "This voice" : route.text) + " takes speech only.";
+        const repair = PageReference.parse(talk);
+        return repair.page === "" ? message + " " + talk
+            : message + "\n[Set Talk key](page:" + repair.page + (repair.tab === "" ? "" : "/" + repair.tab) + ")";
     }
 
     // Chat's line for REACH, the daemon's reading of this computer's role
@@ -655,16 +658,16 @@ FocusScope {
         if (reach === undefined || reach === null) return "";
         if (reach.kind === "main") return "This computer runs your main Jarvis.";
         if (reach.kind === "unavailable" && reach.cause === "no-home")
-            return "Jarvis cannot forward requests until you choose a [Home folder](page:vgs.jarvis/Settings/home).";
+            return "Jarvis cannot forward requests without a Home folder.\n[Choose home folder](page:vgs.jarvis/Settings/home)";
         const blocked = reach.host === "" ? "Jarvis cannot forward requests: " : "Jarvis cannot forward to " + reach.host + ": ";
         if (reach.cause === "package-old")
             return blocked + "the Jarvis package in your home folder is older than the version that forwards requests. A newer Jarvis package is necessary.";
         if (reach.cause === "package-unread")
             return blocked + "the Jarvis package in your home folder did not answer as expected.";
         if (reach.cause === "package")
-            return blocked + "the Jarvis package in your home folder has no session program. [Repair it in Setup](page:vgs.jarvis/Setup/sessionStart).";
+            return blocked + "the Jarvis package in your home folder has no session program.\n[Repair session](page:vgs.jarvis/Setup/sessionStart)";
         if (reach.cause === "not-set-up")
-            return blocked + "this home folder is not a Jarvis home yet. [Set it up in Home folder](page:vgs.jarvis/Setup/setupHome).";
+            return blocked + "this home folder is not a Jarvis home yet.\n[Set up home](page:vgs.jarvis/Setup/setupHome)";
         if (reach.kind === "unavailable")
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
@@ -821,6 +824,7 @@ FocusScope {
         anchors.fill: parent
         visible: !Theme.appearanceState.hyprland.glass
         color: Theme.surface.level.sunken.background
+        readonly property color hintGround: color
     }
 
     // The Needs you and History bodies, built once their tab shows or the
@@ -914,10 +918,10 @@ FocusScope {
             }
             Callout {
                 id: signInNotice
-                level: "raised"
                 visible: text !== ""
                 tone: "warning"
-                text: root.statusLook.statusTitle === undefined ? "" : root.statusLook.tooltipDetails[0]
+                text: root.statusLook.statusTitle === undefined ? ""
+                    : "Sign in to the AI app you want to use.\n[Choose AI model](page:vgs.jarvis/Settings/brain)"
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
             // The main Jarvis's reachability, in the fixed header so a long
@@ -937,7 +941,6 @@ FocusScope {
             Callout {
                 id: reachNotice
                 objectName: "mainReachNotice"
-                level: "raised"
                 readonly property var reach: root.values.mainReach
                 readonly property bool warns: reach !== undefined && reach !== null
                     && (reach.kind === "unavailable" || reach.kind === "satellite" && reach.cause !== "")
@@ -1144,13 +1147,11 @@ FocusScope {
                 }
                 Callout {
                     visible: root.asksState.kind === "unsupported"
-                    level: "raised"
                     plain: true
                     text: "Read and answer your questions in your Jarvis Slack channel."
                 }
                 Callout {
                     visible: root.asksState.kind === "unavailable"
-                    level: "raised"
                     tone: "warning"
                     iconName: "triangle-alert"
                     plain: true
@@ -1160,7 +1161,6 @@ FocusScope {
                 }
                 Callout {
                     visible: text !== ""
-                    level: "raised"
                     tone: "danger"
                     iconName: "circle-alert"
                     plain: true
@@ -1170,7 +1170,6 @@ FocusScope {
                 // is sending, with Retry while it waits for the person.
                 Callout {
                     visible: root.editingAsk === null && root.askRecoveryText !== ""
-                    level: "raised"
                     tone: root.askUnconfirmed ? "warning" : "info"
                     iconName: root.askUnconfirmed ? "triangle-alert" : "info"
                     plain: true
@@ -1325,7 +1324,7 @@ FocusScope {
             contentItem: Section {
                 id: taskColumn
                 title: "Coding tasks"
-                Callout { visible: root.problem !== ""; level: "raised"; tone: "danger"; iconName: "circle-alert"; plain: true; text: root.problem }
+                Callout { visible: root.problem !== ""; tone: "danger"; iconName: "circle-alert"; plain: true; text: root.problem }
                 GroupList {
                     id: taskGroups
                     width: parent.width
@@ -1405,7 +1404,6 @@ FocusScope {
                 Callout {
                     id: speechNotice
                     visible: root.speechOnly
-                    level: "raised"
                     tone: "info"
                     iconName: "info"
                     text: root.speechOnlyText
@@ -1416,7 +1414,6 @@ FocusScope {
                 // What the last message, Stop or memory answer could not do.
                 Callout {
                     visible: root.problem !== ""
-                    level: "raised"
                     tone: "danger"
                     iconName: "circle-alert"
                     plain: true

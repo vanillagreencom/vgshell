@@ -508,7 +508,7 @@ function voiceCheck(value, check, talk) {
 // TALK, its key as people read it, or null while no key is set:
 // the one sentence the Voice step, the bar and the console say it with.
 function talkHint(holdToTalk, talk) {
-    if (talk === null) return "Set the [Talk key](page:vgs.jarvis/Settings) in the Keys section";
+    if (talk === null) return "Set the [Talk key](page:vgs.jarvis/Settings/Keys) in the Keys section";
     if (Commons.PageReference.parse(talk).page !== "") return talk;
     return holdToTalk ? "Hold " + talk + " while you speak" : "Press " + talk + " to talk, then press again to finish speaking";
 }

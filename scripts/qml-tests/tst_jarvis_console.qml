@@ -1313,6 +1313,22 @@ Item {
             compare(collect(jarvisConsole, n => n.highlighted === true && n.visible, []).length, 0, "no row holds a selection");
         }
 
+        function test_sign_in_notice_opens_the_ai_model_field() {
+            const values = root.values({ gate: { kind: "down", reason: "unconfigured" } });
+            values.setupModel = { tone: "warning", text: "To do", action: "signIn",
+                hint: "Sign in first, then [choose it under AI model](page:vgs.jarvis/Settings)" };
+            const shell = root.shellWith(values);
+            const opened = [];
+            shell.surfaces.openPage = (page, tab) => opened.push([page, tab]);
+            jarvisConsole.shell = shell;
+            const notice = collect(jarvisConsole, n => n instanceof Callout && n.visible, [])[0];
+            verify(notice !== undefined);
+            verify(notice.firstStop instanceof RowAction, "the sign-in notice has a separate action");
+            notice.firstStop.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(opened, [["vgs.jarvis", "Settings/brain"]]);
+        }
+
         // The main Jarvis's reading, from the Jarvis package's own setting,
         // draws on Chat alone: a muted line while
         // it forwards or has not tried, and a warning notice in its place
@@ -1353,8 +1369,9 @@ Item {
             compare([reading.visible, notice.visible], [data.shown && !data.warning, data.shown && data.warning], "a warning shows as the notice, a reading as the line");
             if (data.warning) {
                 compare(notice.tone, "warning");
-                compare(notice.level, "raised");
-                compare(String(Qt.color(notice.color)), String(Qt.color(Theme.color.surfaceHover)));
+                const canvas = Theme.surface.level.sunken.background;
+                compare(String(Qt.color(notice.ground.fill)), String(Qt.color(canvas)), "the warning sits on the console canvas");
+                compare(String(Qt.color(notice.color)), String(Qt.color(Theme.composite(Theme.callout.background, canvas))));
             }
             const line = () => data.warning ? notice : reading;
             const links = (line().text.match(/\]\(([^)]*)\)/g) || []).map(link => link.slice(2, -1));

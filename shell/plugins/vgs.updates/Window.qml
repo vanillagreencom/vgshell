@@ -164,7 +164,6 @@ FocusScope {
                 // clears a restart-only result after the restart. Open last log
                 // is its action, so the notice has none.
                 Callout {
-                    level: "raised"
                     width: parent.width
                     visible: root.outcome !== null && root.outcome.ended !== "finished"
                     tone: visible && root.outcome.ended === "stopped" ? "warning" : "danger"
@@ -174,7 +173,6 @@ FocusScope {
                 }
                 Callout {
                     objectName: "updates-restart"
-                    level: "raised"
                     width: parent.width
                     // The repair outcome asks the user to finish updating before restarting.
                     visible: root.outcome?.remedy !== "update-all" && (title !== "" || text !== "")
