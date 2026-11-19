@@ -33,12 +33,11 @@ import "plugins/vgs.notifications/Appearance.js" as NotificationLook
 // move: it opens, rising the look's `orb.rise` over `orb.move` with
 // `orb.moveEasing` as Bubble.qml's `rest` does, speaks for one move's time
 // and closes the same way, over and over. The closed overlay hides, so the
-// next open starts at once. glass-lens is qs.Ui's GlassSurface in
-// the lens form as the largest plate Jarvis's overlay draws: the card of a
-// held request whose payload fills the room this output leaves under the
-// orb, in the overlay's look. The pass's cost grows with the plate's area,
-// so the largest plate bounds the others. launcher and notification-stack
-// draw the shared GlassSurface with each plugin's card geometry. launcher
+// next open starts at once. glass-lens draws one GlassSurface pass on a
+// Jarvis-sized plate: a held request filling the room under the orb. The
+// glass-lens ceiling applies only to that isolated scene.
+// The separate launcher and notification-stack scenes report off/on costs
+// for the shared GlassSurface with each plugin's card geometry. launcher
 // is the launcher's own card at its tallest, the share of the output its
 // look allows; a picker a caller sizes wider is not drawn.
 // notification-stack is as many toasts at their tallest as fill the
