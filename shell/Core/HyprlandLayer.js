@@ -2077,6 +2077,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     lines = lines.concat([""], padSweepLines());
     return {
         text: lines.join("\n") + "\n",
+        layerGlassApplication: { style: theme.glassStyle },
         plan: plan,
         conflicts: plan.conflicts,
         appearanceConflicts: switches.conflicts,
@@ -2134,8 +2135,9 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
 // completes; reloadOwner, `layer` for the layer writer and `wire` for a
 // Connect reload; reloaded, whether this run has asked Hyprland to reload,
 // failed reloads included, set by the first reload of either owner and
-// never cleared; trialHeld; fallbackHeld; reloadOwed, "" or the owner of
-// the reload a hold kept; consent, a tagged
+// never cleared; appliedText, the bytes acknowledged by a wired reload
+// (not merely on disk); trialHeld; fallbackHeld; reloadOwed, "" or the
+// owner of the reload a hold kept; consent, a tagged
 // state for the Hyprland wiring question.
 // Actions: `none`, `read`, `mkdir`, `write` (state.pending), `reload`,
 // `probe`, `checkDecline`, `ask`, `decline` and `wire`.
@@ -2151,11 +2153,19 @@ function initialState() {
         failure: "",
         reloadOwner: "",
         reloaded: false,
+        appliedText: null,
         trialHeld: false,
         fallbackHeld: false,
         reloadOwed: "",
         consent: { phase: "pending", queued: "", failure: "" }
     };
+}
+
+// OnDisk cannot stand in for appliedText: a hold may delay the reload
+// after the rename, and the reload may fail even when the file is current.
+function currentLayerApplied(state, text) {
+    return text !== null && state.phase === "idle" && !held(state) && !state.queuedForce
+        && state.reloadOwed === "" && state.failure === "" && state.appliedText === text && state.onDisk === text;
 }
 
 function withChanges(state, changes) {
@@ -2273,6 +2283,12 @@ function step(state, event, text) {
         return idleDecision(withChanges(state, { stale: true, failedText: state.pending }), event.failure, text, true);
     case "reloadDone":
         expectPhase(state, event, "reloading");
+        // The IPC handler calls reload before replying (Hyprland v0.57.1,
+        // src/ipc/s1/Commands.cpp); the Lua config emits config.reloaded
+        // before returning. State's subsequent configerrors read also
+        // has to pass: `ok` alone does not mean the Lua had no errors.
+        state = withChanges(state, { appliedText: event.failure === ""
+            && (state.reloadOwner === "wire" || state.consent.phase === "wired") ? state.onDisk : null });
         if (state.reloadOwner === "wire") {
             if (event.failure !== "")
                 return idleDecision(consentChanges(state, { phase: "asking", queued: "", failure: event.failure }), event.failure, text, true);
