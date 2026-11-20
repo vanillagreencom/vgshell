@@ -421,7 +421,7 @@ async function inside() {
     // over its budget is one of the status cautions, never a cause. No hello
     // follows an edit inside the folder, so a request made while the folder
     // holds the engine judges it again; any other request sends no status.
-    async function homeStatus(file) {
+    async function homeStatus(file, readFault = false) {
         const base = fs.realpathSync(process.env.HOME);
         const missing = path.join(base, "home-missing"), chosen = path.join(base, "home-chosen");
         const linked = path.join(base, "home-linked");
@@ -444,8 +444,7 @@ async function inside() {
         const frames = () => out.split("\n").slice(0, -1).map(line => JSON.parse(line));
         const statuses = () => frames().filter(frame => frame.type === "status").map(frame => frame.causes);
         const cautions = () => frames().filter(frame => frame.type === "status").map(frame => frame.cautions);
-        // The instructions row each judgement of the folder sends: the home's
-        // whole AGENTS.md.
+        // Read the actual stdout payload before any client-side filtering.
         const shown = () => frames().filter(frame => frame.type === "instructions").map(frame => frame.instructions);
         const instructions = () => shown().at(-1);
         // The start text's size each judgement sends: the home layers it
@@ -504,6 +503,7 @@ async function inside() {
             assert.deepEqual(instructions(), { kind: "unreadable" }, "a refused folder shows no instructions");
             await step([named("~/home-chosen")], [["home=not-set-up", ...others]]);
             await reachFor("~/home-chosen", "unavailable", "not-set-up");
+            assert.deepEqual(instructions(), { kind: "missing" }, "a chosen folder without AGENTS.md reports missing");
             // A home whose package and session program are there with a
             // starting file gone: Home.judge refuses it, yet the role is the
             // package's, read where session-control places the home, so a
@@ -527,19 +527,19 @@ async function inside() {
             // and a home Setup has set up meanwhile takes it. The daemon
             // reads the home it takes, so the folder stays in place.
             jarvisHome(chosen, tree);
-            await step([{ ...intent("say"), text: "fixture request" }, named("~/home-chosen")], [others, others]);
-            assert.deepEqual(instructions(), { kind: "text", lines: [fs.readFileSync(path.join(chosen, "AGENTS.md"), "utf8").trim()], more: false },
-                "the instructions are the home's whole AGENTS.md");
+            if (readFault) {
+                await step([named("~/home-chosen")], [others]);
+                assert.deepEqual(instructions(), { kind: "unreadable" }, "an instructions read error leaves the daemon able to answer Setup");
+                await step([named("~/home-chosen")], [others]);
+            } else {
+                await step([{ ...intent("say"), text: "fixture request" }, named("~/home-chosen")], [others, others]);
+            }
+            assert.deepEqual(instructions(), { kind: "set", overBudget: false }, "set instructions carry no file text");
             const bare = sizes().at(-1);
             fs.writeFileSync(path.join(chosen, "AGENTS.md"), "## Notes\nCalm.\n" + "x".repeat(8193) + "\n");
             await step([named("~/home-chosen")], [others]);
             assert.deepEqual(cautions().at(-1), ["guidance=agents-over-budget"], "an AGENTS.md over its budget is a caution of a ready folder");
-            // The Setup page shows the file's lines up to the protocol's
-            // bound (JarvisProtocol.js INSTRUCTIONS_LINES and _CHARS).
-            const Protocol = require(path.join(tree, "bin/lib/qml-library.js")).load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
-            assert.deepEqual(instructions(), { kind: "text", more: true,
-                lines: ["## Notes", "Calm."].concat(Array(Protocol.INSTRUCTIONS_LINES - 2).fill("x".repeat(Protocol.INSTRUCTIONS_CHARS))) },
-                "and shows every line from its first, each heading a line, up to the bound");
+            assert.deepEqual(instructions(), { kind: "set", overBudget: true }, "over-budget instructions carry no file text");
             // The layer is 8,283 bytes with its heading: about 2,110 tokens at
             // the recorded ratio. The upper bounds fail a size sent in bytes.
             const agentsTokens = layerTokens(sizes().at(-1), "home/AGENTS.md");
@@ -549,9 +549,12 @@ async function inside() {
             fs.writeFileSync(path.join(chosen, "AGENTS.md"), "# Short again\n\nCalm\u2028and brief.\n");
             await step([intent("talk-down"), named("~/home-chosen")], [others]);
             assert.deepEqual(cautions().at(-1), [], "a text back within its budget is no caution");
+            assert.deepEqual(instructions(), { kind: "set", overBudget: false }, "each judgement reads the instructions again");
+            fs.writeFileSync(path.join(chosen, "AGENTS.md"), " \n\t");
+            await step([named("~/home-chosen")], [others]);
+            assert.deepEqual(instructions(), { kind: "empty", overBudget: false }, "a blank file reports empty");
             await step([named("~/home-linked")], [["home=link", ...others]]);
-            assert.deepEqual(shown().slice(-2), [{ kind: "text", lines: ["# Short again", "Calm and brief."], more: false }, { kind: "unreadable" }],
-                "each judgement reads the file again, a pasted line separator as a space, and a refused folder shows none");
+            assert.deepEqual(instructions(), { kind: "unreadable" }, "a refused folder carries no instructions");
             assert.equal(sizeLayers(), "unreadable", "a refused folder has no size");
             assert.equal(fs.lstatSync(path.join(linked, "state")).isSymbolicLink(), true, "a refused folder keeps its link");
             await step([{ ...intent("say"), text: "fixture request" }, named("/etc/vgs-jarvis-home")], [["home=link", ...others], ["home=path", ...others]]);
@@ -619,8 +622,40 @@ async function inside() {
     await control("home-writes-nothing", "            Home.judge(folder);\n", "            require(\"node:fs\").mkdirSync(folder, { recursive: true }); Home.judge(folder);\n", homeStatus);
     await control("voices-write", 'write({ v: 1, type: "voices", gen: runner.state.gen, revision: context.revision, voices });', "void voices;", homeStatus);
     await control("voices-change-only", "if (signature === publishedVoices) return;", "", homeStatus);
-    await control("instructions-whole", 'try { instructions = Protocol.instructionsText(Home.read(homeFolder.state.path, "AGENTS.md", null).text); }',
-        'try { instructions = Protocol.instructionsText(Home.read(homeFolder.state.path, "AGENTS.md", null).text.split("\\n")[0]); }', homeStatus);
+    await control("instructions-file-text", 'process.stdout.write(wire + "\\n")',
+        'process.stdout.write((message.type === "instructions" && message.instructions.kind === "set" ? JSON.stringify({ ...message, instructions: { ...message.instructions, lines: [Home.read(homeFolder.path, "AGENTS.md", null).text] } }) : wire) + "\\n")',
+        homeStatus, error => error instanceof assert.AssertionError && error.message.startsWith("set instructions carry no file text"));
+    console.log("test-jarvis-daemon: control=instructions-file-text detected");
+    // Fail the first full read of the fixture instructions after the home
+    // judge has accepted it. The rest of Setup can still read the file.
+    const readError = name => {
+        const copy = daemonCopy(name);
+        const homeModule = path.join(path.dirname(copy), "Home.js");
+        const original = fs.readFileSync(homeModule, "utf8");
+        const bytesRead = "function bytes(fd, limit) {";
+        assert.equal(original.split(bytesRead).length, 2);
+        const planted = [
+            "let fixtureReadFailed = false;",
+            bytesRead,
+            '    if (limit === null && !fixtureReadFailed && fs.readlinkSync("/proc/self/fd/" + fd).endsWith("/home-chosen/AGENTS.md")) {',
+            "        fixtureReadFailed = true;",
+            '        throw Object.assign(new Error("fixture AGENTS.md read failed"), { code: "EIO", errno: -5, syscall: "read" });',
+            "    }"
+        ].join("\n");
+        fs.writeFileSync(homeModule, original.replace(bytesRead, planted));
+        return { copy, homeModule };
+    };
+    await homeStatus(readError("instructions-read-error").copy, true);
+    const bypass = readError("instructions-read-error-control");
+    const homeSource = fs.readFileSync(bypass.homeModule, "utf8");
+    const translation = 'if (typeof error.errno !== "number") throw error;\n            return fail("unreadable");';
+    assert.equal(homeSource.split(translation).length, 2);
+    fs.writeFileSync(bypass.homeModule, homeSource.replace(translation, "throw error;"));
+    await assert.rejects(() => homeStatus(bypass.copy, true),
+        error => error instanceof assert.AssertionError && error.message.includes("the daemon answers the hello:")
+            && error.message.includes("fixture AGENTS.md read failed"));
+    controls++;
+    console.log("test-jarvis-daemon: control=instructions-read-error detected");
     await control("reach-placed-setting", 'home: () => context.settings.home === "" ? null : context.settings.home,',
         'home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null,', homeStatus);
     await control("drift-selected", "        if (drift !== null) drift.select(homeFolder.state.kind === \"ready\" ? homeFolder.state.path : null);\n", "", homeStatus);

@@ -410,35 +410,25 @@ function startTextStep(size, causes, home, copy) {
     value.file = home.path + HOME_FILES[value.action];
     return value;
 }
-// The Instructions row from SHOWN, the daemon's instructions message, and
-// CAUSES, its last answer's, an optional Setup step: the home's whole
-// AGENTS.md as the row's lines, its non-blank lines up to the daemon's
-// bound (JarvisProtocol INSTRUCTIONS_LINES), with Edit; a last line says
-// when the file holds more. Without a home the row links the Home folder
-// field, and a home Jarvis cannot read defers to the Home folder step,
-// which says what to change. An AGENTS.md over its budget adds a line and
-// keeps the row's reading: Jarvis still reads it whole. COPY is Jarvis
-// main's name on a satellite, else null or absent (copyOf): there Edit is
-// withheld, since only Jarvis main changes the home.
-var INSTRUCTIONS_MORE = "More lines follow in the file";
-function instructionsRow(shown, causes, home, copy) {
-    var value = instructionsReading(shown, causes, home);
+// Only Jarvis main can edit the Home folder, so satellites withhold Edit.
+function instructionsRow(shown, home, copy) {
+    var value = instructionsReading(shown, home);
     if (copy === undefined || copy === null || value.action !== true) return value;
     return Object.assign({}, value, { action: false, hint: copyText(copy) });
 }
-function instructionsReading(shown, causes, home) {
+function instructionsReading(shown, home) {
     var file = homeReference("AGENTS.md", home, "/AGENTS.md");
-    var value = shown.kind === "text" ? { tone: "ok", text: "Set", hint: "From " + file + " in your Home folder", action: true,
-            lines: shown.more ? shown.lines.concat([INSTRUCTIONS_MORE]) : shown.lines.slice() }
+    var value = shown.kind === "set" ? { tone: "ok", text: "Set", hint: "From " + file + " in your Home folder", action: true }
         : shown.kind === "empty" ? { tone: "info", text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }
         : shown.kind === "none" ? { tone: "info", text: "No home folder", available: false,
             hint: "Choose where to keep your instructions with [Home folder](page:vgs.jarvis/Settings/home)" }
-        : shown.kind === "unreadable" ? { tone: "info", text: "Cannot be read", available: false,
+        : shown.kind === "unreadable" || shown.kind === "missing" ? { tone: "info",
+            text: shown.kind === "missing" ? "File is missing" : "Cannot be read", available: false,
             hint: "Complete the [Home folder](page:vgs.jarvis/Setup/setupHome) step first" }
         : null;
     if (value === null) throw new Error("jarvis-setup: instructions=" + shown.kind + " unexpected");
-    if (shown.kind === "text" && causes.indexOf("guidance=agents-over-budget") !== -1)
-        return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"].concat(value.lines),
+    if (shown.overBudget)
+        return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"],
             info: budgetInfo(["guidance=agents-over-budget"], home) });
     return value;
 }
@@ -465,6 +455,8 @@ function homeCaution(cause) {
 // folder, except on a satellite, COPY non-null, where nothing opens for
 // editing.
 function homeDone(causes, home, copy) {
+    if (home && home.kind === "empty") return { tone: "info", text: "No folder chosen", available: false,
+        hint: "Voice works without a [folder](page:vgs.jarvis/Settings/home), but Jarvis sessions need one" };
     var rules = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(VOICE_RULES, cause); });
     var ready = home && home.kind === "ready";
     var value = ready ? Object.assign({}, HOME_READY, { hint: homeReference("Home folder", home, "/") }) : HOME_READY;

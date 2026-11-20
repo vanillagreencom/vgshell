@@ -448,15 +448,22 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         write({ v: 1, type: "voices", gen: runner.state.gen, revision: context.revision, voices });
     }
 
-    // The home's whole AGENTS.md, the user's instructions, as the Settings
-    // page shows it, read again at each judgement: a hello follows the
-    // page's opening.
     function publishInstructions() {
-        let instructions = { kind: homeFolder.state.kind === "none" ? "none" : "unreadable" };
-        if (homeFolder.state.kind === "ready") {
-            try { instructions = Protocol.instructionsText(Home.read(homeFolder.state.path, "AGENTS.md", null).text); }
-            catch (error) {
-                if (!/^jarvis: home=[a-z-]{1,60}$/.test(error.message)) throw error;
+        let instructions = { kind: "unreadable" };
+        if (homeFolder.state.kind === "none") {
+            instructions = { kind: "none" };
+        } else if (homeFolder.state.kind === "ready" || homeFolder.state.cause === "home=not-set-up") {
+            try {
+                if (homeFolder.state.kind === "ready") {
+                    const { text } = Home.read(homeFolder.path, "AGENTS.md", null);
+                    instructions = { kind: text.trim() === "" ? "empty" : "set",
+                        overBudget: Buffer.byteLength(text) > Guidance.AGENTS_BUDGET };
+                } else if (Home.instructionsMissing(homeFolder.path)) {
+                    instructions = { kind: "missing" };
+                }
+            } catch (error) {
+                if (error.message === "jarvis: home=absent") instructions = { kind: "missing" };
+                else if (!/^jarvis: home=[a-z-]{1,60}$/.test(error.message)) throw error;
             }
         }
         write({ v: 1, type: "instructions", gen: runner.state.gen, revision: context.revision, instructions });

@@ -17,8 +17,6 @@ var FORWARD_CHARS = 32768;
 // Settings state carries them: PluginLogic's STATUS_LIST_MAX, STATUS_LABEL_MAX
 // and STATUS_TEXT_MAX bound each.
 var VOICES_MAX = 64;
-var INSTRUCTIONS_LINES = 24;
-var INSTRUCTIONS_CHARS = 200;
 // The readings of a home's package drift (backend/Drift.js KINDS): only
 // "behind" offers the update.
 var HOME_DRIFT = ["none", "checking", "current", "behind", "drift", "pending", "unknown", "kendex-missing", "malformed", "timeout", "failed"];
@@ -602,25 +600,6 @@ function replyWrite(value) {
             .indexOf(value.cause) !== -1;
 }
 
-// The `instructions` message's text for TEXT, the whole home AGENTS.md: each
-// non-blank line with what the status judge refuses as spaces, cut at a space into
-// pieces of at most INSTRUCTIONS_CHARS, the first INSTRUCTIONS_LINES of them;
-// `more` says pieces were left out. A text with no such line is "empty".
-function instructionsText(text) {
-    var pieces = [];
-    for (var line of String(text).split("\n")) {
-        var rest = line.replace(new RegExp(STATUS_UNPRINTABLE.source, "g"), " ").trim();
-        while (rest !== "") {
-            var piece = rest.slice(0, INSTRUCTIONS_CHARS);
-            if (piece.length < rest.length && piece.lastIndexOf(" ") > 0) piece = piece.slice(0, piece.lastIndexOf(" "));
-            pieces.push(piece);
-            rest = rest.slice(piece.length).trim();
-        }
-    }
-    if (pieces.length === 0) return { kind: "empty" };
-    return { kind: "text", lines: pieces.slice(0, INSTRUCTIONS_LINES), more: pieces.length > INSTRUCTIONS_LINES };
-}
-
 // Return the judged message, or throw a keyed protocol error.
 function forwardKey(value) {
     return typeof value === "string" && /^forward-[a-f0-9]{64}$/.test(value);
@@ -1015,14 +994,12 @@ function accept(line, direction) {
         keys(message, ["v", "type", "gen", "revision", "instructions"], "instructions");
         var shown = message.instructions;
         if (!object(shown)) fail("instructions");
-        if (shown.kind === "text") {
-            keys(shown, ["kind", "lines", "more"], "instructions");
-            if (!Array.isArray(shown.lines) || shown.lines.length < 1 || shown.lines.length > INSTRUCTIONS_LINES
-                    || !shown.lines.every(line => statusLine(line, INSTRUCTIONS_CHARS)) || typeof shown.more !== "boolean")
-                fail("instructions-lines");
+        if (shown.kind === "set" || shown.kind === "empty") {
+            keys(shown, ["kind", "overBudget"], "instructions");
+            if (typeof shown.overBudget !== "boolean") fail("instructions-budget");
         } else {
             keys(shown, ["kind"], "instructions");
-            if (["none", "empty", "unreadable"].indexOf(shown.kind) === -1) fail("instructions-kind");
+            if (["none", "missing", "unreadable"].indexOf(shown.kind) === -1) fail("instructions-kind");
         }
         break;
     case "home-drift":

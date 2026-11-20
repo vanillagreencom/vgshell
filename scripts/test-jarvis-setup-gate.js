@@ -2027,18 +2027,16 @@ function verifyOverBudget(gate, serviceSource) {
     const all = plain(readiness(gate, { kind: "answered", causes: ["setup=probe-timeout", ...cautions, "brain=unselected"] }));
     assert.deepEqual([all.setup.tone, all.setupHome.tone, all.setupHome.text, all.setupModel.tone], ["warning", "ok", "Done", "warning"],
         "texts over their budget beside a step to do: that step alone is open");
-    // The daemon's instructions message for each kind (JarvisProtocol
-    // instructionsText): the whole file's non-blank lines, headings
-    // included.
-    const text = { kind: "text", lines: ["# Jarvis", "Answer in short sentences.", "## Tools"], more: false };
-    for (const [label, shown, causes, want] of [
-        ["the whole file", text, [], ["ok", "Set", 3, "done"]],
-        ["a file with more lines than the message holds", { ...text, more: true }, [], ["ok", "Set", 4, "done"]],
-        ["a file over its budget", text, ["guidance=agents-over-budget"], ["ok", "Set", 4, "done"]],
-        ["a file beside another text over its budget", text, ["guidance=memory-over-budget"], ["ok", "Set", 3, "done"]],
-        ["an empty file", { kind: "empty" }, [], ["info", "Your instructions are empty", undefined, "todo"]],
-        ["no home", { kind: "none" }, [], ["info", "No home folder", undefined, "unavailable"]],
-        ["a home Jarvis cannot read", { kind: "unreadable" }, [], ["info", "Cannot be read", undefined, "unavailable"]]]) {
+    const set = { kind: "set", overBudget: false };
+    const empty = { kind: "empty", overBudget: false };
+    for (const [label, shown, want] of [
+        ["a file with instructions", set, ["ok", "Set", undefined, "done"]],
+        ["a file over its budget", { ...set, overBudget: true }, ["ok", "Set", ["Over the 8,192-byte budget"], "done"]],
+        ["an empty file", empty, ["info", "Your instructions are empty", undefined, "todo"]],
+        ["an empty file over its budget", { ...empty, overBudget: true }, ["info", "Your instructions are empty", ["Over the 8,192-byte budget"], "todo"]],
+        ["a missing file", { kind: "missing" }, ["info", "File is missing", undefined, "unavailable"]],
+        ["no home", { kind: "none" }, ["info", "No home folder", undefined, "unavailable"]],
+        ["a home Jarvis cannot read", { kind: "unreadable" }, ["info", "Cannot be read", undefined, "unavailable"]]]) {
         const values = {};
         const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
             assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, label + ": the Instructions row is accepted");
@@ -2046,39 +2044,36 @@ function verifyOverBudget(gate, serviceSource) {
             return "ok";
         } } };
         serviceCall(serviceSource, "publishInstructions", { shell, instructionsShown: shown, homePathRead: { kind: "ready", path: "/home/user/Fixture" },
-            setupAnswer: { kind: "answered", causes }, mainReach: { kind: "main" } }, gate);
+            mainReach: { kind: "main" } }, gate);
         const row = plain(values.instructions);
         const step = judge.statusRows(manifest, values).find(entry => entry.key === "instructions");
-        assert.deepEqual([row.tone, row.text, row.lines?.length, setupState.stepReading(step, jarvisOn, [])], want, label);
+        assert.deepEqual([row.tone, row.text, row.lines, setupState.stepReading(step, jarvisOn, [])], want, label);
         const offered = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, values, "instructions"));
-        assert.deepEqual(offered, shown.kind === "text" || shown.kind === "empty" ? { ok: true, kind: "tui", name: "edit-instructions" }
+        assert.deepEqual(offered, shown.kind === "set" || shown.kind === "empty" ? { ok: true, kind: "tui", name: "edit-instructions" }
             : { ok: false, answer: "refused: action=instructions reason=not-offered" }, label + ": Edit opens the whole file while there is one");
-        if (shown.kind === "text") {
-            const over = causes.includes("guidance=agents-over-budget") ? 1 : 0;
-            assert.deepEqual(row.lines.slice(over, over + shown.lines.length), shown.lines, label + ": every line of the file shows, headings included");
-            assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the home's AGENTS.md");
+        if (shown.kind === "set") {
+            assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the home’s AGENTS.md");
+            assert.match(row.hint, /^From .+ in your Home folder$/, label + ": the hint names the source of the instructions");
         }
         if (shown.kind === "empty") assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the empty file");
         if (shown.kind === "none") assert.deepEqual(settingLinks(row.hint), ["home"], label + ": the row links the Home folder setting");
-        if (shown.kind === "unreadable") assert.deepEqual([pageReference.parse(row.hint).page, pageReference.parse(row.hint).tab], ["vgs.jarvis", "Setup/setupHome"],
+        if (shown.kind === "unreadable" || shown.kind === "missing") assert.deepEqual([pageReference.parse(row.hint).page, pageReference.parse(row.hint).tab], ["vgs.jarvis", "Setup/setupHome"],
             label + ": the row defers to the Home folder step");
-        if (causes.includes("guidance=agents-over-budget")) {
+        if (shown.overBudget) {
             assert.equal(typeof row.info === "string" && row.info.length > 0, true, label + ": the Instructions caution has info");
             assert.equal(pageReference.file(pageReference.parse(row.info).page), "/home/user/Fixture/AGENTS.md", label + ": the Instructions caution links the chosen file");
         }
     }
     // On a satellite the row offers no Edit: only Jarvis main changes the
     // home, and the row says so.
-    for (const shown of [text, { kind: "empty" }]) {
-        const row = plain(gate.instructionsRow(shown, [], { kind: "ready", path: "/home/user/Fixture" }, "jarvis"));
+    for (const shown of [set, empty]) {
+        const row = plain(gate.instructionsRow(shown, { kind: "ready", path: "/home/user/Fixture" }, "jarvis"));
         assert.equal(judge.statusWrite(manifest, {}, "instructions", row).ok, true, shown.kind + " on a satellite: the row is accepted");
         assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { instructions: row }, "instructions")),
             { ok: false, answer: "refused: action=instructions reason=not-offered" }, shown.kind + " on a satellite: no Edit");
         assert.equal(row.hint, COPY_SENTENCE("jarvis"), shown.kind + " on a satellite: the row says where the home changes");
     }
-    // The row reads no section of the file: the retired missing-heading
-    // reading is no kind of the message.
-    assert.throws(() => gate.instructionsRow({ kind: "missing" }, [], { kind: "ready", path: "/home/user/Fixture" }), { message: "jarvis-setup: instructions=missing unexpected" });
+
 }
 
 // The Home folder step beside the home's package drift reading (D126,
@@ -2582,6 +2577,27 @@ function verifyVoiceChoices(gate, serviceSource) {
     }
 }
 
+function verifyNoHome(gate) {
+    const home = { kind: "empty" };
+    const ready = gate.readiness({ kind: "answered", causes: [] }, home);
+    const values = {
+        setupHome: plain(ready.setupHome),
+        instructions: plain(gate.instructionsRow({ kind: "none" }, home)),
+        sessionStart: plain(gate.sessionStart(false, { kind: "blocked", block: "no-home" }, "main"))
+    };
+    for (const [key, value] of Object.entries(values))
+        assert.equal(judge.statusWrite(manifest, {}, key, value).ok, true, key + ": the judge accepts the row with no Home folder");
+    const rows = judge.statusRows(manifest, values).filter(row => Object.hasOwn(values, row.key));
+    const keys = ["setupHome", "instructions", "sessionStart"];
+    const reading = key => setupState.stepReading(rows.find(row => row.key === key), jarvisOn, []);
+    assert.deepEqual(keys.map(reading), ["unavailable", "unavailable", "todo"], "no Home folder: the three rows agree");
+    assert.deepEqual(keys.map(key => values[key].action), [undefined, undefined, undefined], "no Home folder: none of these rows offers an action");
+    assert.deepEqual([values.setupHome.text, values.instructions.text], ["No folder chosen", "No home folder"]);
+    assert.deepEqual([oneSentence(values.setupHome.hint), settingLinks(values.setupHome.hint)], [true, ["home"]]);
+    assert.deepEqual([ready.setup.tone, ready.setupVoice.tone, setupState.setupNeeds(rows, [], jarvisOn)], ["ok", "ok", false],
+        "no Home folder: Voice is ready and Setup does not need attention");
+}
+
 function verify(gate) {
     verifyLocalSetup(gate);
     verifyHomeActions(gate, fs.readFileSync(serviceFile, "utf8"));
@@ -2591,6 +2607,7 @@ function verify(gate) {
     verifyRepliesRows(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyHomeDrift(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyHomeSetup(gate);
+    verifyNoHome(gate);
     verifyLimitPresentation(gate);
     verifySession(gate);
     verifyOneSessionJudgement(gate);
@@ -3169,7 +3186,7 @@ const CONTROLS = [
     ["a voice rules file not loaded holds its step", "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause) || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);",
         "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause);", "voice rules not loaded reads Ready"],
     ["a voice rules file not loaded adds no line", "if (rules.length === 0) return value;", "return value;", "voice rules not loaded reads Ready"],
-    ["the AGENTS.md line is dropped", 'return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"].concat(value.lines),\n            info: budgetInfo(["guidance=agents-over-budget"], home) });', "return value;", "a file over its budget"],
+    ["the AGENTS.md line is dropped", 'return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"],\n            info: budgetInfo(["guidance=agents-over-budget"], home) });', "return value;", "a file over its budget"],
     ["a wire-defect title overflows the chip", 'title: "Jarvis message error"', 'title: "Jarvis and its daemon could not understand each other"', "fits the Setup status chip"],
     ["a home cause marks no step", 'if (REQUIRED[step] === "setupHome") {', 'if (false) {'],
     ["a home text cause marks the voice step", 'guidance: "setupHome", ', 'guidance: "setupVoice", '],
@@ -3260,7 +3277,7 @@ const CONTROLS = [
     ["a missing kendex links no tools", '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT,', '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', "kendex-missing: the row links the required tools"],
     ["a satellite reply row hides where it is set", '        if (copy !== null) row.secondary = "Set on Jarvis main";\n', "", "a satellite: the reply choices say where they are set"],
     ["a satellite package row offers Update", "    if (copy === null) return value;\n    value.action = false;\n", "    if (copy === null) return value;\n", "on a satellite: the action the row offers"],
-    ["the instructions drop the file's first line", "lines: shown.more ? shown.lines.concat([INSTRUCTIONS_MORE]) : shown.lines.slice() }", "lines: shown.lines.slice(1) }", "the whole file"],
+    ["the Home folder reads Done without a selection", 'if (home && home.kind === "empty") return { tone: "info", text: "No folder chosen", available: false,', 'if (false) return { tone: "info", text: "No folder chosen", available: false,', "no Home folder: the three rows agree"],
     ["an empty file offers no Edit", 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }', 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", available: false }', "an empty file"],
     ["a folder that is no home offers no Set up", '    "home=not-set-up": { setup: true },\n', "", "home=not-set-up"],
     ["a main's home is never offered", 'return homeSetupRoute(main) === "clone" ? { tone: "warning", text: TO_DO, action: "clone", hint: HOME_CLONE }', 'return false ? { tone: "warning", text: TO_DO, action: "clone", hint: HOME_CLONE }', "beside a main: the step's action"],

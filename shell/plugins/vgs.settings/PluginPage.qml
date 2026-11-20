@@ -41,10 +41,9 @@ FocusScope {
     // offer, keeps the Turn on hint while it is off and never reads as
     // having no settings.
     readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && !keysDrawn && paneHolder === null && settingsRows.length === 0
-    // Whether the page draws its Keys section: the plugin has a bind,
-    // PluginLogic.bindRows', a declared key or a pad's. bin/lib/page-rows.js
-    // asks the same judge.
-    readonly property bool keysDrawn: row !== null && row.binds.length > 0
+    readonly property bool keysDrawn: row !== null && (row.binds.length > 0 || keyFields.length > 0)
+    readonly property var keyFields: row === null ? []
+        : row.fieldRows.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
     // Whether a field of the page holds an unsaved edit.
     readonly property bool dirty: unsaved.edited
 
@@ -126,7 +125,7 @@ FocusScope {
     readonly property var sections: {
         if (row === null) return [];
         const out = row.builtins.map(builtin => ({ group: builtin.name, keys: [], builtin: builtin }));
-        for (const field of row.fieldRows.filter(field => field.section !== "" && placed(field))) {
+        for (const field of row.fieldRows.filter(field => field.section !== "" && field.section !== "Keys" && placed(field))) {
             let section = out.find(s => s.group === field.section);
             if (section === undefined) {
                 section = { group: field.section, keys: [], builtin: null };
@@ -364,18 +363,19 @@ FocusScope {
     // holds as the core lends it (the manager row's `idleFields`).
     component ChoiceField: Column {
         id: choiceField
-        property string pluginId: ""
-        property string key: ""
+        required property string modelData
+        property string pluginId: page.row.id
+        property string key: modelData
         // The key a page reference names the row by (revealField).
         readonly property string fieldKey: key
-        property var spec: ({})
-        property var value
-        property var choices: []
-        property string problem: ""
-        property bool editable: true
-        property var edits: null
-        property var idleField: null
-        property bool reference: false
+        property bool reference: page.fieldRow(modelData).reference
+        property var idleField: page.idleFieldOf(modelData)
+        property var spec: reference ? ({}) : page.row.schema[modelData]
+        property var value: reference ? undefined : page.row.settings[modelData]
+        property var choices: page.row.settingChoices[modelData] || []
+        property string problem: reference ? page.panel.replyOf(page.row.id, modelData) : spec.problem === undefined ? "" : page.row.fieldProblems[modelData]
+        property bool editable: page.editable || reference
+        property var edits: unsaved
         // A key/value row: the row under it stands by ink (Field).
         readonly property bool keyValueRow: true
         // Whether the row's last shown line ends in sub-text, which takes
@@ -390,6 +390,12 @@ FocusScope {
         signal choicesWanted()
         signal addWanted()
         signal previewWanted(var value)
+        onApply: v => { if (page !== null && page.row !== null) page.writeField(key, idleField, v); }
+        onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(pluginId, link); }
+        onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
+        onChoicesWanted: if (page !== null && page.row !== null) page.panel.refreshChoices(pluginId, spec.optionsFrom)
+        onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
+        onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
         spacing: Theme.stack.row
         bottomPadding: Theme.subTextRoom(choiceField.subText, Positioner.index, Positioner.isLastItem, parent)
         // The editor stands as its field does: a key/value row whose
@@ -522,7 +528,9 @@ FocusScope {
     readonly property var revealPlace: {
         const none = { group: -1, key: -1, list: -1, keys: false };
         if (revealing === "" || revealTab !== "Settings") return none;
-        if (revealing === "Keys") return Object.assign(none, { keys: true });
+        const keyField = keyFields.indexOf(revealing);
+        if (revealing === "Keys" || keyField !== -1)
+            return Object.assign(none, { keys: true, key: keyField });
         for (let i = 0; i < sections.length; i++) {
             const key = sections[i].keys.indexOf(revealing);
             const list = (sections[i].lists || []).indexOf(revealing);
@@ -549,7 +557,9 @@ FocusScope {
         } else if (place.list !== -1) {
             settingsPage.ensure(listRows, place.list);
         } else if (place.keys) {
-            settingsPage.ensure(settingsPage.ensure(keysBlock).keyRows);
+            const section = settingsPage.ensure(keysBlock);
+            if (place.key !== -1) settingsPage.ensure(section.fieldRows, place.key);
+            else settingsPage.ensure(section.keyRows);
         }
     }
 
@@ -861,26 +871,7 @@ FocusScope {
                             model: ScriptModel {
                                 values: page.fields
                             }
-                            ChoiceField {
-                                required property string modelData
-                                width: switches.width
-                                pluginId: page.row.id
-                                key: modelData
-                                reference: page.fieldRow(modelData).reference
-                                idleField: page.idleFieldOf(modelData)
-                                spec: reference ? ({}) : page.row.schema[modelData]
-                                value: reference ? undefined : page.row.settings[modelData]
-                                choices: page.row.settingChoices[modelData] || []
-                                problem: reference ? page.panel.replyOf(page.row.id, modelData) : spec.problem === undefined ? "" : page.row.fieldProblems[modelData]
-                                editable: page.editable || reference
-                                edits: unsaved
-                                onApply: v => { if (page !== null && page.row !== null) page.writeField(key, idleField, v); }
-                                onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(pluginId, link); }
-                                onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
-                                onChoicesWanted: if (page !== null && page.row !== null) page.panel.refreshChoices(pluginId, spec.optionsFrom)
-                                onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
-                                onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
-                            }
+                            ChoiceField { width: switches.width }
                         }
                     }
 
@@ -933,26 +924,7 @@ FocusScope {
                                 id: fieldPart
                                 values: section.modelData.keys
                                 target: section.revealed ? page.revealPlace.key : -1
-                                ChoiceField {
-                                    required property string modelData
-                                    width: section.width
-                                    pluginId: page.row.id
-                                    key: modelData
-                                    reference: page.fieldRow(modelData).reference
-                                    idleField: page.idleFieldOf(modelData)
-                                    spec: reference ? ({}) : page.row.schema[modelData]
-                                    value: reference ? undefined : page.row.settings[modelData]
-                                    choices: page.row.settingChoices[modelData] || []
-                                    problem: reference ? page.panel.replyOf(page.row.id, modelData) : spec.problem === undefined ? "" : page.row.fieldProblems[modelData]
-                                    editable: page.editable || reference
-                                    edits: unsaved
-                                    onApply: v => { if (page !== null && page.row !== null) page.writeField(key, idleField, v); }
-                                    onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(pluginId, link); }
-                                    onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
-                                    onChoicesWanted: if (page !== null && page.row !== null) page.panel.refreshChoices(pluginId, spec.optionsFrom)
-                                    onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
-                                    onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
-                                }
+                                ChoiceField { width: section.width }
                             }
 
                             FirstView.Rows {
@@ -1057,16 +1029,24 @@ FocusScope {
                             id: keysSection
                             // The row a `Settings/Keys` reference shows.
                             readonly property string fieldKey: "Keys"
+                            readonly property Item fieldRows: keySettings
                             readonly property Item keyRows: keyPart
                             width: parent.width
                             title: "Keys"
                             referenceable: true
                             referenced: page.revealedRow === keysSection
-                            description: "Activate a shortcut field, then press the new keys"
+                            description: page.row !== null && page.row.binds.length > 0 ? "Activate a shortcut field, then press the new keys" : ""
                             // design-system.md § Copy: a line that states a time
                             // says why the limit exists.
-                            info: page.panel === null || !page.panel.capture ? ""
+                            info: page.row === null || page.row.binds.length === 0 || page.panel === null || !page.panel.capture ? ""
                                 : "Other shortcuts stop working while this field listens.\nIt stops after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds so your shortcuts work again."
+
+                            FirstView.Rows {
+                                id: keySettings
+                                values: page.keyFields
+                                target: page.revealPlace.keys ? page.revealPlace.key : -1
+                                ChoiceField { width: keysSection.width }
+                            }
 
                             // One shortcut a step, as a group's fields build.
                             FirstView.Rows {

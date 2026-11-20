@@ -56,7 +56,6 @@ AGENTS
       fail "the Jarvis home's reply choices are not written"
   fi
   jarvis_home_lease_on || fail "the Jarvis daemon's sandbox HOME lease is not written"
-  jarvis_home_setting "$config" "~/jarvis-instructions"
   expect "enabling vgs.jarvis is allowed" ok ipc shell setPluginEnabled vgs.jarvis true
   expect_poll "the Jarvis daemon answers hello without a restart" ready jarvis_started
   for _ in $(seq 1 25); do [[ $(notice_shown) != null ]] && break; sleep 0.2; done
@@ -65,6 +64,13 @@ AGENTS
   expect_poll "the Settings window maps for the Jarvis page" 1 settings_count
   expect "the window opens the Jarvis page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin vgs.jarvis
   expect_poll "the Jarvis page is shown" '"vgs.jarvis"' settings_page
+  if "$instructions"; then
+    page_setup
+    expect_poll "the Instructions row reports no Home folder" "No home folder" jarvis_status_text instructions
+    expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
+    jarvis_label_shot "jarvis-home-$1-no-folder" "$(jarvis_status_label setupHome)" 96
+  fi
+  jarvis_home_setting "$config" "~/jarvis-instructions"
   page_details
   expect_poll "the Jarvis page shows its daemon ready" True jarvis_page_ready
   # Read the daemon's own values before planting the two roles below.
@@ -168,7 +174,11 @@ const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "q
 const home = { kind: "ready", path: folder };
 const reach = role === "satellite" ? { kind: "satellite", host: "jarvis-main", reachable: true, cause: "", checkedAt: null } : { kind: "main" };
 const causes = ["guidance=agents-over-budget"];
-const shown = { kind: "text", lines: ["# Jarvis home"], more: false };
+// The same scene records both sides of the wire contract change.
+const protocol = load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
+const instructions = copy => typeof protocol.instructionsText === "function"
+    ? gate.instructionsRow({ kind: "text", lines: ["# Jarvis home"], more: false }, causes, home, copy)
+    : gate.instructionsRow({ kind: "set", overBudget: true }, home, copy);
 // A tree before the role row draws none.
 const rows = typeof gate.jarvisMain === "function" ? { jarvisMain: gate.jarvisMain(reach) } : {};
 if (typeof gate.packageStep === "function") {
@@ -177,7 +187,7 @@ if (typeof gate.packageStep === "function") {
         { layer: "home/skills", tokens: 1300 }, { layer: "home/MEMORY.md", tokens: 700 }, { layer: "home/state", tokens: 60 }] };
     const values = gate.readiness({ kind: "answered", causes }, home, undefined, copy);
     Object.assign(rows, { setup: values.setup, setupHome: values.setupHome, setupPackage: gate.packageStep("behind", true, copy),
-        startText: gate.startTextStep(size, causes, home, copy), instructions: gate.instructionsRow(shown, causes, home, copy) });
+        startText: gate.startTextStep(size, causes, home, copy), instructions: instructions(copy) });
     if (typeof gate.replyRows === "function") {
         const reading = { kind: "read", technical: "on", style: "friendly" };
         if (replyChoices === "true") rows.replyChoices = gate.replyRows(reading, copy, role === "main", null);
@@ -187,7 +197,7 @@ if (typeof gate.packageStep === "function") {
     // The Home folder step as the older Service.qml composed it: the
     // budget caution and the update on the one required step.
     const values = gate.readiness({ kind: "answered", causes }, home, undefined, role === "satellite");
-    Object.assign(rows, { setup: values.setup, instructions: gate.instructionsRow(shown, causes, home),
+    Object.assign(rows, { setup: values.setup, instructions: instructions(),
         setupHome: typeof gate.homeDrift === "function" ? gate.homeDrift(values.setupHome, "behind") : values.setupHome });
 }
 for (const [key, value] of Object.entries(rows)) console.log(key + "\t" + JSON.stringify(value));

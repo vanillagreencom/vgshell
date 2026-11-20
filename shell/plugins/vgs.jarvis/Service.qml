@@ -118,8 +118,7 @@ Item {
     // Survives daemon restarts and new conversations within this service.
     property var modelNotices: new Set()
     property var setupAnswer: ({ kind: "checking" })
-    // The daemon's last instructions message, null before one: its row
-    // follows the status after it too (SetupGate.instructionsRow).
+    // The daemon's last instructions reading, null before one arrives.
     property var instructionsShown: null
     // The daemon's last home-drift message, null before one. The Jarvis
     // package row shows it only while it ran for the folder the setting
@@ -1125,12 +1124,10 @@ Item {
     }
 
 
-    // The Instructions row from the last instructions message and the last
-    // status's causes, which say whether AGENTS.md is over its budget.
     function publishInstructions() {
         if (instructionsShown === null) return true;
         const reply = StatusPublication.write(shell.status, "instructions",
-            Gate.instructionsRow(instructionsShown, setupAnswer.kind === "answered" ? setupAnswer.causes : [], homePathRead, Gate.copyOf(mainReach)));
+            Gate.instructionsRow(instructionsShown, homePathRead, Gate.copyOf(mainReach)));
         if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
         return reply === "ok";
     }

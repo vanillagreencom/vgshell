@@ -427,6 +427,14 @@ function bytes(fd, limit) {
     return buffer.subarray(0, size);
 }
 
+// An incomplete Home folder can report a missing AGENTS.md without opening it.
+function instructionsMissing(home) {
+    const fd = hold(home);
+    try { return kindOf(fd, "AGENTS.md") === "absent"; }
+    catch { return fail("unreadable"); }
+    finally { fs.closeSync(fd); }
+}
+
 /**
  * Read ENTRY of the home as UTF-8 text of at most LIMIT bytes, or of any
  * size where LIMIT is null: {kind: "text", text}, or {kind: "too-large"};
@@ -436,7 +444,12 @@ function bytes(fd, limit) {
 function read(home, entry, limit) {
     // O_NONBLOCK: a FIFO in the file's place answers at once, as not a file.
     return within(home, entry, O_RDONLY | O_NONBLOCK, fd => {
-        const content = bytes(fd, limit);
+        let content;
+        try { content = bytes(fd, limit); }
+        catch (error) {
+            if (typeof error.errno !== "number") throw error;
+            return fail("unreadable");
+        }
         if (limit !== null && content.length > limit) return { kind: "too-large" };
         try { return { kind: "text", text: new TextDecoder("utf-8", { fatal: true }).decode(content) }; }
         catch { return fail("text"); }
@@ -848,4 +861,4 @@ function mailbox(home) {
     return held(home, MAILBOX, O_RDONLY | O_DIRECTORY, () => true) === true;
 }
 
-module.exports = { PACKAGE, SESSION_COMMAND, resolve, relativeHome, remembered, remember, offers, judge, packageInstalled, repairResult, guard, baseSet, read, declaration, skills, skill, note, notes, mailTool, mailbox, sessionCommand, settingsReader, directory };
+module.exports = { PACKAGE, SESSION_COMMAND, resolve, relativeHome, remembered, remember, offers, judge, packageInstalled, repairResult, guard, baseSet, read, instructionsMissing, declaration, skills, skill, note, notes, mailTool, mailbox, sessionCommand, settingsReader, directory };

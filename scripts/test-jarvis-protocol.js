@@ -90,7 +90,7 @@ const echoRefresh = { v: 1, type: "echo-cancel-refresh", gen: 0, revision: hello
 const homes = { v: 1, type: "homes", gen: 0, revision: hello.revision,
     homes: [{ id: "h012345abcdef", label: "~/Jarvis", value: "~/Jarvis" }], current: "~/Jarvis" };
 const voices = { v: 1, type: "voices", gen: 0, revision: hello.revision, voices: [{ label: "Heart, American English, female", value: "af_heart" }] };
-const instructions = { v: 1, type: "instructions", gen: 0, revision: hello.revision, instructions: { kind: "text", lines: ["Calm."], more: false } };
+const instructions = { v: 1, type: "instructions", gen: 0, revision: hello.revision, instructions: { kind: "set", overBudget: false } };
 const homeDrift = { v: 1, type: "home-drift", gen: 0, revision: hello.revision, home: "~/Jarvis", drift: { kind: "behind" } };
 const replies = { v: 1, type: "replies", gen: 0, revision: hello.revision, home: "~/Jarvis", replies: { kind: "read", technical: "off", style: "concise" } };
 // The start text's estimate: two home layers of the five, as an empty home
@@ -295,14 +295,10 @@ const cases = [
     ["instructions-kind", changed(instructions, { instructions: { kind: "granted" } }), "daemon", "instructions-kind"],
     // An AGENTS.md of any size shows: no kind says it is too long.
     ["instructions-too-large", changed(instructions, { instructions: { kind: "too-large" } }), "daemon", "instructions-kind"],
-    ["instructions-lines", changed(instructions, { instructions: { kind: "text", lines: Array(25).fill("Calm."), more: true } }), "daemon", "instructions-lines"],
-    ["instructions-control", changed(instructions, { instructions: { kind: "text", lines: ["Calm.\nBrief."], more: false } }), "daemon", "instructions-lines"],
-    // The status judge refuses these too: a line separator and a C1 control.
-    ["instructions-separator", changed(instructions, { instructions: { kind: "text", lines: ["Calm.\u2028Brief."], more: false } }), "daemon", "instructions-lines"],
-    ["instructions-c1", changed(instructions, { instructions: { kind: "text", lines: ["Calm.\u0085"], more: false } }), "daemon", "instructions-lines"],
-    ["instructions-empty-lines", changed(instructions, { instructions: { kind: "text", lines: [], more: false } }), "daemon", "instructions-lines"],
-    ["instructions-empty-line", changed(instructions, { instructions: { kind: "text", lines: [""], more: false } }), "daemon", "instructions-lines"],
-    ["instructions-more", changed(instructions, { instructions: { kind: "text", lines: ["Calm."], more: "yes" } }), "daemon", "instructions-lines"],
+    ["instructions-lines", changed(instructions, { instructions: { kind: "set", overBudget: false, lines: ["Fixture text."] } }), "daemon", "shape-instructions"],
+    ["instructions-budget", changed(instructions, { instructions: { kind: "set", overBudget: "yes" } }), "daemon", "instructions-budget"],
+    ["voice-separator", changed(voices, { voices: [{ label: "Calm.\u2028Brief.", value: "fixture" }] }), "daemon", "voice"],
+    ["voice-c1", changed(voices, { voices: [{ label: "Calm.\u0085", value: "fixture" }] }), "daemon", "voice"],
     // The package drift reading of one home, by kind alone.
     ["home-drift-direction", JSON.stringify(homeDrift), "shell", "direction-home-drift"],
     ["home-drift-kind", changed(homeDrift, { drift: { kind: "jarvis-behind" } }), "daemon", "home-drift-kind"],
@@ -645,8 +641,10 @@ assert.equal(Protocol.accept(changed(intent, { intent: "preview", voice: "marin"
 assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(say), "shell")), JSON.stringify(say));
 const multilineSay = changed(say, { text: "first line\nsecond line" });
 assert.equal(JSON.stringify(Protocol.accept(multilineSay, "shell")), multilineSay);
-for (const shown of [instructions, { ...instructions, instructions: { kind: "none" } }, { ...instructions, instructions: { kind: "empty" } },
-    { ...instructions, instructions: { kind: "unreadable" } }, voices, { ...voices, voices: [] },
+for (const shown of [
+    ...["set", "empty"].flatMap(kind => [false, true].map(overBudget => ({ ...instructions, instructions: { kind, overBudget } }))),
+    ...["none", "missing", "unreadable"].map(kind => ({ ...instructions, instructions: { kind } })),
+    voices, { ...voices, voices: [] },
     ...["none", "checking", "current", "behind", "drift", "pending", "unknown", "kendex-missing", "malformed", "timeout", "failed"].map(kind => ({ ...homeDrift, drift: { kind } })),
     { ...homeDrift, home: "", drift: { kind: "none" } },
     replies, { ...replies, home: "", replies: { kind: "none" } }, { ...replies, replies: { kind: "reading" } }, { ...replies, replies: { kind: "unread" } },
@@ -660,20 +658,7 @@ for (const shown of [instructions, { ...instructions, instructions: { kind: "non
 // Setup's opening asks for the home's drift with no field of its own.
 assert.equal(Protocol.accept(changed(intent, { intent: "home-drift" }), "shell").intent, "home-drift");
 assert.equal(Protocol.accept(changed(intent, { intent: "main-host-read" }), "shell").intent, "main-host-read");
-// The whole AGENTS.md as the wire carries it: blank lines dropped, a long
-// line cut at a space into pieces of 200, tabs as spaces, 24 pieces at most.
 {
-    const long = Array(60).fill("word").join(" ");
-    const section = Protocol.instructionsText("Calm\tand brief.\n\n" + long + " " + long + "\n" + Array(30).fill("Line.").join("\n"));
-    assert.deepEqual([section.lines[0], section.lines.length, section.more], ["Calm and brief.", 24, true]);
-    assert.ok(section.lines.slice(1, 3).every(line => line.length <= 200 && !line.startsWith(" ") && !line.endsWith(" ")), "a long line splits at a space");
-    assert.equal(section.lines.slice(1).join(" ").startsWith(long + " " + long), true, "no word is lost at a cut");
-    assert.equal(Protocol.accept(changed(instructions, { instructions: section }), "daemon").instructions.lines.length, 24);
-    assert.equal(JSON.stringify(Protocol.instructionsText("Brief.")), JSON.stringify({ kind: "text", lines: ["Brief."], more: false }));
-    assert.equal(JSON.stringify(Protocol.instructionsText(" \n\t\n")), JSON.stringify({ kind: "empty" }), "an AGENTS.md of blank lines is empty");
-    // What the status judge refuses becomes a space, so a pasted line
-    // separator never reaches Settings.
-    assert.equal(JSON.stringify(Protocol.instructionsText("Calm.\u2028Brief.\u0085")), JSON.stringify({ kind: "text", lines: ["Calm. Brief."], more: false }));
     // The copy of the status judge's rule is the judge's own.
     const SettingValues = load(path.join(__dirname, "../shell/Commons/SettingValues.js"));
     assert.equal(Protocol.STATUS_UNPRINTABLE.source, SettingValues.CONTROL_OR_SEPARATOR.source, "the wire refuses what the status judge refuses");
@@ -957,13 +942,11 @@ try {
         ["voices-duplicate", 'if (Object.prototype.hasOwnProperty.call(voiced, voice.value)) fail("voice-duplicate");', ';', "voices-duplicate"],
         ["instructions-direction", 'if (direction !== "daemon") fail("direction-instructions");', ';', "instructions-direction"],
         ["instructions-kind", 'fail("instructions-kind");', ';', "instructions-kind"],
-        ["instructions-lines", 'shown.lines.length > INSTRUCTIONS_LINES', 'false', "instructions-lines"],
-        ["instructions-control", '!shown.lines.every(line => statusLine(line, INSTRUCTIONS_CHARS))', 'false', "instructions-control"],
-        ["status-separators", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f]/;", "instructions-separator"],
-        ["status-c1", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f\\u2028\\u2029]/;", "instructions-c1"],
-        ["instructions-empty-lines", "shown.lines.length < 1 || ", "", "instructions-empty-lines"],
-        ["instructions-empty-line", "value.length >= 1 && value.length <= max && !STATUS_UNPRINTABLE", "value.length <= max && !STATUS_UNPRINTABLE", "instructions-empty-line"],
-        ["instructions-more", ' || typeof shown.more !== "boolean")', ")", "instructions-more"],
+        ["instructions-lines", 'keys(shown, ["kind", "overBudget"], "instructions");', ';', "instructions-lines"],
+        ["instructions-budget", 'fail("instructions-budget");', ';', "instructions-budget"],
+        ["status-separators", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f]/;", "voice-separator"],
+        ["status-c1", "\\u007f-\\u009f\\u2028\\u2029]/;", "\\u007f\\u2028\\u2029]/;", "voice-c1"],
+        ["voice-empty-label", "value.length >= 1 && value.length <= max && !STATUS_UNPRINTABLE", "value.length <= max && !STATUS_UNPRINTABLE", "voices-label"],
         ["home-drift-direction", 'if (direction !== "daemon") fail("direction-home-drift");', ';', "home-drift-direction"],
         ["home-drift-kind", 'if (HOME_DRIFT.indexOf(message.drift.kind) === -1) fail("home-drift-kind");', ';', "home-drift-kind"],
         ["home-drift-shape", 'keys(message.drift, ["kind"], "home-drift");', ';', "home-drift-package"],

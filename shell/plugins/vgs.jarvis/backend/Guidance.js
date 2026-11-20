@@ -188,4 +188,4 @@ function compose(engine, brainClass, language, home = null, replies = null) {
         withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices) });
 }
 
-module.exports = { compose, tokens };
+module.exports = { AGENTS_BUDGET, compose, tokens };

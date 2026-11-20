@@ -449,6 +449,32 @@ Item {
             releasePage(page, original);
         }
 
+        function test_keys_setting_precedes_the_shortcut_rows() {
+            const original = root.pageRow;
+            root.pageRow = Object.assign({}, original, {
+                schema: { holdToTalk: { type: "boolean", label: "Hold to talk", group: "Keys" } },
+                settings: { holdToTalk: false }
+            });
+            const page = createTemporaryObject(pluginPageComponent, root);
+            try {
+                verify(page !== null);
+                page.open(Qt.OtherFocusReason, "Settings/holdToTalk");
+                const switches = () => descendants(page).filter(child => child instanceof SettingField && child.key === "holdToTalk");
+                const sections = () => descendants(page).filter(child => child instanceof Section && child.title === "Keys");
+                tryVerify(() => switches().length === 1 && keyFields(page).length === 1);
+                compare(sections().length, 1);
+                const section = sections()[0];
+                const toggle = switches()[0];
+                const shortcut = keyFields(page)[0];
+                verify(descendants(section).includes(toggle) && descendants(section).includes(shortcut));
+                tryVerify(() => toggle.mapToItem(section, 0, toggle.height).y <= shortcut.mapToItem(section, 0, 0).y);
+                verify(page.revealedRow !== null && descendants(page.revealedRow).includes(toggle), "the setting link reveals it in Keys");
+            } finally {
+                if (page !== null) releasePage(page, original);
+                else root.pageRow = original;
+            }
+        }
+
         // Required steps and their keys share one section. All actions
         // are links; danger actions and the key list keep their dividers.
         function test_required_steps_and_keys_draw_links_and_hairlines() {
