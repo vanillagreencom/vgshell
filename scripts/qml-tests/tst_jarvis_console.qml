@@ -385,7 +385,11 @@ Item {
         }
 
         function test_approval_instruction_stays_visible_after_snoozing() {
-            const ask = { id: "approval", revision: "one", kind: "fleet-approval", what: "Approve the library display update",
+            const words = "Choose the sample cover for the library display, confirm that the updated illustration is ready for tomorrow morning, and check that the new caption fits beside the picture.";
+            const context = "**Context:** The sample uses synthetic data.";
+            const what = "**[DEMO-42](https://example.invalid/issues/synthetic-preview)**: " + words + "\n\n" + context;
+            const preview = "DEMO-42: " + words;
+            const ask = { id: "approval", revision: "one", kind: "fleet-approval", what: what,
                 askedBy: { id: "fleet", name: "Fleet" }, askedAt: new Date().toISOString(),
                 link: { label: "Slack thread", url: "https://slack.example.invalid/archives/C0000000000/p1700000000000000" },
                 threadRef: "thread:approval", state: "open", snoozedUntil: null, statusText: "Approve this request in its Slack thread.",
@@ -410,9 +414,23 @@ Item {
                     keyClick(Qt.Key_Return);
                     verify(jarvisConsole.snoozedExpanded);
                 }
-                const card = () => collect(jarvisConsole, n => n instanceof MessageRow && n.title === ask.what && n.visible, [])[0];
+                const card = () => collect(jarvisConsole, n => n instanceof MessageRow && n.linkText === ask.link.label && n.visible, [])[0];
                 tryVerify(() => card() !== undefined);
                 const message = card();
+                compare(message.title, preview);
+                const title = displayedTextItems(message).find(item => displayedText(item) === preview);
+                verify(title !== undefined);
+                compare(title.textFormat, Text.PlainText);
+                compare(title.maximumLineCount, 1);
+                compare(title.elide, Text.ElideRight);
+                tryVerify(() => title.truncated);
+                const opener = collect(message.parent, n => n instanceof RowAction && n.text === "Show full ask", [])[0];
+                opener.clicked();
+                compare(message.title, "");
+                const question = displayedTextItems(message).find(item => item.textFormat === Text.MarkdownText);
+                verify(question !== undefined);
+                compare(question.text, what);
+                opener.clicked();
                 compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
                 verify(message.linkControl.visible);
@@ -447,7 +465,7 @@ Item {
             jarvisConsole.shell = root.shellWith(values);
             jarvisConsole.tab = 1;
             wait(0);
-            const message = collect(jarvisConsole, n => n instanceof MessageRow && n.title === what, [])[0];
+            const message = collect(jarvisConsole, n => n instanceof MessageRow && n.title === "Choose the cover", [])[0];
             verify(message !== undefined && message.visible, "the ask draws its card");
             compare(message.timeText, "2h ago");
             collect(jarvisConsole, n => n instanceof RowAction && n.text === "Show full ask", [])[0].clicked();

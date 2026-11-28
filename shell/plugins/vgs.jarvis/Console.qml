@@ -200,6 +200,18 @@ FocusScope {
         }
         return (out + images(text.slice(at))).replace(/</g, "<\u2060").replace(/!\[/g, "!\u2060[");
     }
+    // Qt's getText returns plain characters from the hidden Markdown document.
+    // Parse only the first source line so Markdown cannot fold in the body.
+    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#getText-method
+    component AskPreview: TextEdit {
+        property string question: ""
+        property string plain: ""
+        visible: false
+        readOnly: true
+        textFormat: TextEdit.MarkdownText
+        text: root.inertMarkdown(question.split(/[\r\n\u2028\u2029]/, 1)[0])
+        onTextChanged: plain = getText(0, length)
+    }
     // Shows or hides one ask card's whole question. Its delegate is kept
     // per ask id (ScriptModel), so an open ask stays open across a refresh.
     // Accessible carries expandable and expanded, as a disclosure button's
@@ -1092,7 +1104,7 @@ FocusScope {
                                 padded: false
                                 sender: activeCard.live ? activeCard.ask.askedBy.name : ""
                                 timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
-                                title: activeCard.live && !activeOpener.open ? activeCard.ask.what : ""
+                                title: activeOpener.open ? "" : activePreview.plain
                                 titleLines: 1
                                 bodyText: !activeCard.live || activeCard.ask.statusText === undefined ? "" : activeCard.ask.statusText
                                 bodyComponent: activeOpener.open ? activeQuestion : null
@@ -1102,6 +1114,7 @@ FocusScope {
                                 actions: activeCard.live ? root.askActions(activeCard.ask) : []
                                 onSourceActivated: if (activeCard.live) root.openAskLink(activeCard.ask)
                                 onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
+                                AskPreview { id: activePreview; question: activeCard.live ? activeCard.ask.what : "" }
                             }
                             Component {
                                 id: activeQuestion
@@ -1128,7 +1141,7 @@ FocusScope {
                                 Accessible.description: snoozedCard.live ? "Returns " + root.when(Date.parse(snoozedCard.ask.snoozedUntil)) : ""
                                 sender: snoozedCard.live ? snoozedCard.ask.askedBy.name : ""
                                 timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
-                                title: snoozedCard.live && !snoozedOpener.open ? snoozedCard.ask.what : ""
+                                title: snoozedOpener.open ? "" : snoozedPreview.plain
                                 titleLines: 1
                                 bodyText: !snoozedCard.live || snoozedCard.ask.statusText === undefined ? "" : snoozedCard.ask.statusText
                                 bodyComponent: snoozedOpener.open ? snoozedQuestion : null
@@ -1137,6 +1150,7 @@ FocusScope {
                                 actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
                                 onSourceActivated: if (snoozedCard.live) root.openAskLink(snoozedCard.ask)
                                 onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
+                                AskPreview { id: snoozedPreview; question: snoozedCard.live ? snoozedCard.ask.what : "" }
                             }
                             Component {
                                 id: snoozedQuestion
