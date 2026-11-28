@@ -11,6 +11,7 @@
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: .agents/skills/jarvis/* bin/lib/account-folders.js bin/lib/anchored.js bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: scripts/fixtures/jarvis/home.js -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/backend/session-control.js -- the duplicate-start control edits its private helper copy
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_tree="" jarvis_fixture_shim="" jarvis_fixture_name="" jarvis_fixture_revision=""
@@ -18,23 +19,16 @@ jarvis_fixture_begin
 # Retained task observations can notify during the real daemon's session
 # checks. Give only this row's J09 lease a recorded command double, never
 # a host notify-send or a replacement in the shared command directory.
-python3 - "$sandbox/jarvis-world/standins" "$sandbox/jarvis-session-standins" \
-  "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Service.qml" "$smoke_log_dir/jarvis-session-notify.jsonl" <<'PYNOTIFY'
+python3 - "$sandbox/jarvis-world/standins" "$jarvis_fixture_shim/.jarvis-world-standins" \
+  "$smoke_log_dir/jarvis-session-notify.jsonl" <<'PYNOTIFY'
 from pathlib import Path
-import json,shutil,sys
-source,owned,service,record=map(Path,sys.argv[1:])
+import shutil,sys
+source,owned,record=map(Path,sys.argv[1:])
 shutil.copytree(source,owned)
 command=owned/"notify-send"
-assert not command.exists()
-command.write_text("#!/usr/bin/env python3\nimport json,sys\nwith open("+repr(str(record))+", 'a') as out:\n    out.write(json.dumps(sys.argv[1:])+'\\n')\n")
+with command.open("x") as out:
+    out.write("#!/usr/bin/env python3\nimport json,sys\nwith open("+repr(str(record))+", 'a') as out:\n    out.write(json.dumps(sys.argv[1:])+'\\n')\n")
 command.chmod(0o700)
-assert not service.is_symlink()
-text=service.read_text()
-needle=json.dumps(str(source))
-assert text.count(needle)==1
-changed=text.replace(needle,json.dumps(str(owned)))
-assert changed!=text
-service.write_text(changed)
 PYNOTIFY
 expected_errors+=("${dictation_absent_errors[@]}")
 # The session rows read the shell's ~/SmokeJarvis below; the daemon judges
@@ -248,14 +242,13 @@ expect_poll "a second shell start asks the package again" "$(session_start_words
 expect_poll "the row reads running after the second start" Running session_text
 expect "VGS itself starts no session" '[]' session_tmux
 
-jarvis_fixture_copy jarvis-session-twice "$jarvis_fixture_tree" "$jarvis_fixture_shim"
-if edit_tree jarvis-session-twice shell/plugins/vgs.jarvis/backend/session-control.js \
-    '        if (started === null) return failed;' \
-    '        await run(at, ["start", "--harness", who.harness, "--account", who.directory, "--mode", mode, "--origin", origin]);
-        if (started === null) return failed;'; then
+if jarvis_fixture_copy jarvis-session-twice "$jarvis_fixture_tree" "$jarvis_fixture_shim" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" jarvis-session-twice "$sandbox"; then
   session_answers "running existing" "running existing" "stopping stop-requested"
   session_shell_start "$sandbox/tree-jarvis-session-twice" twice
   expect_poll "control: a helper that asks twice reads two starts for one shell start" "$(session_start_words resume boot boot)" session_calls start
+else
+  fail "the duplicate-start control could not prepare its copy"
 fi
 
 session_answers "stopped ended" "running new-requested" "stopping stop-requested"

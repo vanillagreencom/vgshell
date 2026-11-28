@@ -28,10 +28,12 @@ QS_UI_POSITIONER_FLOOR = 10
 class Block:
     """One `{ }` block with the object type that opened it, when any."""
 
-    def __init__(self, type_name, line, parent):
+    def __init__(self, type_name, line, parent, open_at):
         self.type = type_name
         self.line = line
         self.parent = parent
+        self.open_at = open_at
+        self.close_at = None
         self.children = []
         self.own = []
         # The line of each character of `own`, for a rule that reports a
@@ -42,9 +44,9 @@ class Block:
         return "".join(self.own)
 
 
-def blocks(code):
+def blocks(code, *, strict=False):
     """Every block of `code`, after comments and string contents are blanked."""
-    root = Block(None, 0, None)
+    root = Block(None, 0, None, -1)
     found = []
     current = root
     line = 1
@@ -55,20 +57,25 @@ def blocks(code):
         if ch == "{":
             m = TYPE_BEFORE.search(code[segment_start:i])
             type_name, at = (m.group(1), line - code[segment_start + m.start(1):i].count("\n")) if m else (None, line)
-            block = Block(type_name, at, current)
+            block = Block(type_name, at, current, i)
             current.children.append(block)
             found.append(block)
             current = block
             segment_start = i + 1
         elif ch == "}":
             if current.parent is not None:
+                current.close_at = i
                 current = current.parent
+            elif strict:
+                raise ValueError(f"unmatched closing brace on line {line}")
             segment_start = i + 1
         else:
             if ch == ";":
                 segment_start = i + 1
             current.own.append(ch)
             current.own_lines.append(line)
+    if strict and current is not root:
+        raise ValueError(f"unclosed brace on line {current.line}")
     return found
 
 

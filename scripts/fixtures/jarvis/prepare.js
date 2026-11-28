@@ -1,4 +1,6 @@
 // Test-only service instrumentation. The shared J09 helper runs directly.
+// loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py -- the child process prepares the disposable QML launchers
+// loads: bin/vgshell-scan bin/lib/dbus_wire.py -- the daemon export supplies the source lexer's scanner and its local import
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -76,6 +78,11 @@ function freshSuite(tree, suite, root) {
         "bin/lib/judge-files.js", "scripts/fixtures/jarvis/engine.js", "scripts/fixtures/schema-check.js",
         "scripts/fixtures/jarvis-brain/openai-chat.schema.json", "scripts/fixtures/jarvis-brain/openai-chat-frames.js"])
         fs.copyFileSync(path.join(tree, file), path.join(clone, file));
+    if (suite === "daemon") {
+        for (const file of ["scripts/smoke/mutate.py", "scripts/qml_controls.py", "scripts/qml_source.py",
+            "bin/vgshell-scan", "bin/lib/dbus_wire.py"])
+            fs.copyFileSync(path.join(tree, file), path.join(clone, file));
+    }
     fs.cpSync(path.join(tree, "shell/plugins/vgs.jarvis/backend"), path.join(clone, "shell/plugins/vgs.jarvis/backend"),
         { recursive: true });
     for (const beside of ["AccountProviders.js", "manifest.json"])
@@ -115,28 +122,17 @@ function freshSuite(tree, suite, root) {
     console.log("fresh-suite: ok suite=" + suite + " control=missing-parent");
 }
 
-function gateDaemon(file, gate, seen) {
-    const source = fs.readFileSync(file, "utf8");
-    const start = '"use strict";';
-    const write = 'if (!process.stdout.write(wire + "\\n")) process.stdin.pause();';
-    assert.equal(source.split(start).length - 1, 1);
-    assert.equal(source.split(write).length - 1, 1);
-    const fixture = `
-const fixtureFs = require("node:fs");
-const fixtureGate = ${JSON.stringify(gate)};
-const fixtureSeen = ${JSON.stringify(seen)};
-const fixturePending = [];
-const fixtureTimer = setInterval(() => {
-    if (!fixtureFs.existsSync(fixtureGate)) return;
-    while (fixturePending.length) process.stdout.write(fixturePending.shift() + "\\n");
-}, 10); // Wait for the row's explicit gate, not a startup delay.
-process.stdin.once("end", () => clearInterval(fixtureTimer));
-function fixtureWrite(wire) {
-    fixtureFs.appendFileSync(fixtureSeen, wire + "\\n");
-    fixturePending.push(wire);
+function rewriteFixture(mutator, request, failure) {
+    const prepared = cp.spawnSync("python3", ["-I", "-B", mutator, ...request],
+        { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 60000, maxBuffer: 64 * 1024 });
+    if (prepared.error !== undefined) throw prepared.error;
+    if (prepared.status !== 0) process.stderr.write(prepared.stderr);
+    assert.equal(prepared.status, 0, failure);
 }
-`;
-    fs.writeFileSync(file, source.replace(start, start + fixture).replace(write, "fixtureWrite(wire);"));
+
+function gateDaemon(file, gate, seen) {
+    rewriteFixture(path.resolve(__dirname, "../../smoke/mutate.py"), ["--jarvis-gate-daemon", file, gate, seen],
+        "Jarvis daemon gate preparation failed");
 }
 
 function floorDaemon(file) {
@@ -317,114 +313,76 @@ process.stdout.write(JSON.stringify({ status: "clean", sections: [], snapshotAge
 }
 
 function service(sourceTree, tree, root) {
+    if ([sourceTree, tree, root].some(directory => directory.includes("\0")))
+        throw new Error("jarvis-prepare: path=nul");
     require("./keys-world.js").standins(path.join(root, "standins"));
     standins(path.join(root, "standins"));
     require("./accounts-world.js").standins(path.join(root, "standins"));
     kendexStandin(path.join(root, "standins"));
-    const launcher = path.join(sourceTree, "scripts/lib/jarvis-env.sh");
-    // Generated Process commands clear their environment. Carry the owned
-    // fixture scratch in argv before each J09 launcher, including the lease.
-    const commandStart = '["env", ' + JSON.stringify("JARVIS_TEST_SCRATCH_ROOT=" + root) + ', "bash", ';
     const lease = path.join(root, "lease.sh");
     // Bash gives an asynchronous command /dev/null on stdin. J09 starts
     // its namespace supervisor asynchronously, so carry the service pipe
     // as a descriptor and restore it only inside that namespace.
-    fs.writeFileSync(lease, '#!/bin/bash\nset -euo pipefail\nexec 3<&0\n' +
-        'exec bash "$1" "$2" -- bash -c \'exec node "$@" <&3 3<&-\' jarvis-lease "$3" --tree "$4"\n',
-        { mode: 0o700 });
-    const file = path.join(tree, "shell/plugins/vgs.jarvis/Service.qml");
-    if (!fs.existsSync(file)) return;
-    const source = fs.readFileSync(file, "utf8");
-    const needle = 'command: ["node", root.daemon, "--tree", Quickshell.shellDir + "/.."]';
-    assert.equal(source.split(needle).length - 1, 1, "Jarvis command instrumentation match");
-    const replacement = 'command: ' + commandStart + JSON.stringify(lease) + ', ' + JSON.stringify(launcher) + ', ' +
-        JSON.stringify(path.join(root, "standins")) + ', root.daemon, Quickshell.shellDir + "/.."]';
-    fs.writeFileSync(file, source.replace(needle, replacement));
-    const keys = path.join(tree, "shell/plugins/vgs.jarvis/Keys.qml");
-    const keysSource = fs.readFileSync(keys, "utf8");
-    const keysNeedle = 'command: ["node", root.program, "presence"]';
-    assert.equal(keysSource.split(keysNeedle).length - 1, 1, "key presence instrumentation match");
-    const keysCommand = 'command: ' + commandStart + JSON.stringify(launcher) + ', ' +
-        JSON.stringify(path.join(root, "standins")) + ', "--", "node", ' +
-        JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis/keys-world.js")) + ', root.program, ' +
-        JSON.stringify(path.join(root, "key-mode")) + ']';
-    if (!fs.existsSync(path.join(root, "key-mode")))
-        fs.writeFileSync(path.join(root, "key-mode"), "present\n");
-    fs.writeFileSync(keys, keysSource.replace(keysNeedle, keysCommand));
-    const local = path.join(tree, "shell/plugins/vgs.jarvis/LocalRuntime.qml");
-    const localSource = fs.readFileSync(local, "utf8");
-    const localNeedle = 'property var command: ["python3", "-I", program, "status"]';
-    assert.equal(localSource.split(localNeedle).length - 1, 1, "local status instrumentation match");
-    const localCommand = 'property var command: ' + commandStart + JSON.stringify(launcher) + ', ' +
-        JSON.stringify(path.join(root, "standins")) + ', "--", "python3", ' +
-        JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis-setup/status.py")) + ', ' +
-        JSON.stringify(path.join(root, "local-mode")) + ']';
-    if (!fs.existsSync(path.join(root, "local-mode")))
-        fs.writeFileSync(path.join(root, "local-mode"), "absent\n");
-    fs.writeFileSync(local, localSource.replace(localNeedle, localCommand));
-    // The Local voice setting's reader answers from a file the rows write,
-    // so no GPU or host memory is read. A --rev tree of
-    // scripts/sandbox-shots.sh older than that setting has no reader.
-    const tier = path.join(tree, "shell/plugins/vgs.jarvis/LocalTier.qml");
-    if (fs.existsSync(tier)) {
-        const tierSource = fs.readFileSync(tier, "utf8");
-        const tierNeedle = 'property var command: ["python3", "-I", program, "choices"]';
-        assert.equal(tierSource.split(tierNeedle).length - 1, 1, "local tier instrumentation match");
-        const tierCommand = 'property var command: ' + commandStart + JSON.stringify(launcher) + ', ' +
-            JSON.stringify(path.join(root, "standins")) + ', "--", "python3", ' +
-            JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis-setup/status.py")) + ', "--choices", ' +
-            JSON.stringify(path.join(root, "local-tiers.json")) + ']';
-        // A PX13-class laptop's answer with nothing set up.
-        if (!fs.existsSync(path.join(root, "local-tiers.json")))
-            fs.writeFileSync(path.join(root, "local-tiers.json"), JSON.stringify({ pick: "small", ready: null, choices: [
-                { value: "auto", label: "Auto: Small, English, quick setup, 685 MB" },
-                { value: "medium", label: "Medium: English, many voices, 968 MB" }] }) + "\n");
-        fs.writeFileSync(tier, tierSource.replace(tierNeedle, tierCommand));
+    fs.writeFileSync(lease, String.raw`#!/bin/bash
+set -euo pipefail
+exec 3<&0
+tree="$(cd -- "$4" && pwd -P)"
+commands="$tree.commands"
+seed="$commands/.jarvis-world-home"
+private_standins="$commands/.jarvis-world-standins"
+standins="$2"
+seed_name=""
+if [[ -e $commands || -L $commands ]]; then
+    [[ -d $commands && ! -L $commands && -O $commands ]] || { echo "jarvis-lease: commands=unsafe" >&2; exit 2; }
+fi
+if [[ -e $seed || -L $seed ]]; then
+    [[ -f $seed && ! -L $seed && -O $seed ]] || { echo "jarvis-lease: home=unsafe" >&2; exit 2; }
+    mapfile -t homes <"$seed"
+    [[ -v 'homes[0]' && ! -v 'homes[1]' && $homes =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
+        { echo "jarvis-lease: home=invalid" >&2; exit 2; }
+    seed_name="$homes"
+fi
+if [[ -e $private_standins || -L $private_standins ]]; then
+    [[ -d $private_standins && ! -L $private_standins && -O $private_standins ]] ||
+        { echo "jarvis-lease: standins=unsafe" >&2; exit 2; }
+    standins="$private_standins"
+fi
+exec bash "$1" "$standins" -- bash -c '
+    set -euo pipefail
+    if [[ -n $1 ]]; then
+        node -e "require(process.argv[1]).jarvisHome(process.env.HOME + \"/\" + process.argv[3], process.argv[2], { lock: false })" \
+            "$2/scripts/fixtures/jarvis/home.js" "$2" "$1"
+    fi
+    shift 2
+    exec node "$@" <&3 3<&-
+' jarvis-lease "$seed_name" "$tree" "$3" --tree "$4"
+`, { mode: 0o700 });
+    const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
+    const mutator = path.join(sourceTree, "scripts/smoke/mutate.py");
+    rewriteFixture(mutator, ["--jarvis-launchers", sourceTree, tree, root], "Jarvis launcher preparation failed");
+    if (!fs.existsSync(path.join(plugin, "Service.qml"))) return;
+
+    const defaults = {
+        "key-mode": "present\n",
+        "local-mode": "absent\n",
+        "browser-mode": "absent\n",
+        "account-mode": "signed-in\n"
+    };
+    // Archived trees can predate one of these setup readers.
+    if (fs.existsSync(path.join(plugin, "LocalTier.qml"))) {
+        defaults["local-tiers.json"] = JSON.stringify({ pick: "small", ready: null, choices: [
+            { value: "auto", label: "Auto: Small, English, quick setup, 685 MB" },
+            { value: "medium", label: "Medium: English, many voices, 968 MB" }
+        ] }) + "\n";
     }
-    // The Cloned voice reader answers from a file the rows write, so no
-    // model, recording or tier is judged. A --rev tree older than the
-    // cloned voice has no reader.
-    const clone = path.join(tree, "shell/plugins/vgs.jarvis/CloneRuntime.qml");
-    if (fs.existsSync(clone)) {
-        const cloneSource = fs.readFileSync(clone, "utf8");
-        const cloneNeedle = 'command: ["python3", "-I", program, "clone", "status"]';
-        assert.equal(cloneSource.split(cloneNeedle).length - 1, 1, "clone status instrumentation match");
-        const cloneCommand = 'command: ' + commandStart + JSON.stringify(launcher) + ', ' +
-            JSON.stringify(path.join(root, "standins")) + ', "--", "python3", ' +
-            JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis-setup/status.py")) + ', "--clone", ' +
-            JSON.stringify(path.join(root, "clone-status.json")) + ']';
-        // Nothing set up, beside no graphics card tier.
-        if (!fs.existsSync(path.join(root, "clone-status.json")))
-            fs.writeFileSync(path.join(root, "clone-status.json"), JSON.stringify({ tone: "info", text: "Not set up",
-                action: "setup", recording: false, tierReady: false }) + "\n");
-        fs.writeFileSync(clone, cloneSource.replace(cloneNeedle, cloneCommand));
+    if (fs.existsSync(path.join(plugin, "CloneRuntime.qml"))) {
+        defaults["clone-status.json"] = JSON.stringify({ tone: "info", text: "Not set up",
+            action: "setup", recording: false, tierReady: false }) + "\n";
     }
-    const browser = path.join(tree, "shell/plugins/vgs.jarvis/BrowserRuntime.qml");
-    const browserSource = fs.readFileSync(browser, "utf8");
-    const browserNeedle = 'command: ["node", program, "status"]';
-    assert.equal(browserSource.split(browserNeedle).length - 1, 1, "browser status instrumentation match");
-    const browserCommand = 'command: ' + commandStart + JSON.stringify(launcher) + ', ' +
-        JSON.stringify(path.join(root, "standins")) + ', "--", "node", ' +
-        JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis/browser-status.js")) + ', ' +
-        JSON.stringify(path.join(root, "browser-mode")) + ']';
-    if (!fs.existsSync(path.join(root, "browser-mode"))) fs.writeFileSync(path.join(root, "browser-mode"), "absent\n");
-    fs.writeFileSync(browser, browserSource.replace(browserNeedle, browserCommand));
-    const accounts = path.join(tree, "shell/plugins/vgs.jarvis/Accounts.qml");
-    const accountsSource = fs.readFileSync(accounts, "utf8");
-    const accountsNeedle = 'probe.command = ["node", program, "--tree", Quickshell.shellDir + "/..", "presence", JSON.stringify(Providers.keyPresence(name => Quickshell.env(name)))];';
-    assert.equal(accountsSource.split(accountsNeedle).length - 1, 1, "account discovery instrumentation match");
-    const accountsCommand = 'probe.command = ' + commandStart + JSON.stringify(launcher) + ', ' +
-        JSON.stringify(path.join(root, "standins")) + ', "--", "node", ' +
-        JSON.stringify(path.join(sourceTree, "scripts/fixtures/jarvis/accounts-world.js")) + ', program, ' +
-        JSON.stringify(path.join(root, "account-mode")) + ', Quickshell.shellDir + "/..", JSON.stringify(Providers.keyPresence(name => Quickshell.env(name)))];';
-    if (!fs.existsSync(path.join(root, "account-mode"))) fs.writeFileSync(path.join(root, "account-mode"), "signed-in\n");
-    // The page's model list read goes through the same world. A --rev tree
-    // of scripts/sandbox-shots.sh older than that read holds no such line.
-    const listNeedle = 'lister.command = ["node", program, "--tree", Quickshell.shellDir + "/..", "models", wanted];';
-    assert.ok(accountsSource.split(listNeedle).length - 1 <= 1, "model list instrumentation match");
-    const listCommand = accountsCommand.replace("probe.command", "lister.command")
-        .replace("JSON.stringify(Providers.keyPresence(name => Quickshell.env(name)))", '"models", wanted');
-    fs.writeFileSync(accounts, accountsSource.replace(accountsNeedle, accountsCommand).replace(listNeedle, listCommand));
+    for (const [name, value] of Object.entries(defaults)) {
+        const file = path.join(root, name);
+        if (!fs.existsSync(file)) fs.writeFileSync(file, value);
+    }
 }
 
 module.exports = { freshSuite, seedTaskEvents, shellState };

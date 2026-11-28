@@ -5,6 +5,7 @@
 // removing the inner network namespace reaches it, never the real network.
 // Missing host tools or namespaces exit 77, including during a control.
 // loads: shell/plugins/vgs.jarvis/* -- the controls copy the plugin files they list
+// loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py -- the generated launcher control reads commands through the structural editor
 "use strict";
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
@@ -19,8 +20,9 @@ const probe = path.join(__dirname, "fixtures/jarvis-env/probe.py");
 const systemPath = "/usr/bin:/usr/sbin:/bin:/sbin";
 class Unavailable extends Error {}
 
-function run(command, args, env, timeout = 60000) {
-    const result = cp.spawnSync(command, args, { env, cwd: env.HOME, encoding: "utf8", timeout, killSignal: "SIGTERM" });
+function run(command, args, env, timeout = 60000, options = {}) {
+    const result = cp.spawnSync(command, args,
+        { ...options, env, cwd: env.HOME, encoding: "utf8", timeout, killSignal: "SIGTERM" });
     if (result.error?.code === "ENOENT") throw new Unavailable("missing=" + command);
     if (result.error) throw result.error;
     if (result.signal) throw new Error("test-jarvis-env: child-signal=" + result.signal);
@@ -319,24 +321,41 @@ async function main() {
     }
 
     function generatedLaunchers() {
+        const checkout = path.resolve(__dirname, "..");
         const tree = path.join(root, "generated-tree");
         const plugin = "shell/plugins/vgs.jarvis";
         const scratch = path.join(root, "generated scratch's");
         const daemon = path.join(root, "generated-daemon.js");
+        const mutator = path.join(__dirname, "smoke/mutate.py");
+        const preparer = path.join(__dirname, "fixtures/jarvis/prepare.js");
         fs.writeFileSync(daemon, 'console.log(process.env.JARVIS_TEST_ROOT);\n');
         fs.mkdirSync(path.join(tree, plugin), { recursive: true });
         // Each explicit clearEnvironment Process the fixture generator rewrites.
-        const readers = [
-            ["Service.qml", "command:"], ["Keys.qml", "command:"],
-            ["LocalRuntime.qml", "property var command:"], ["LocalTier.qml", "property var command:"],
-            ["CloneRuntime.qml", "command:"], ["BrowserRuntime.qml", "command:"],
-            ["Accounts.qml", "probe.command ="], ["Accounts.qml", "lister.command ="]
-        ];
-        for (const file of new Set(readers.map(([file]) => file)))
+        const readers = {
+            service: "Service.qml", keys: "Keys.qml", local: "LocalRuntime.qml", tier: "LocalTier.qml",
+            clone: "CloneRuntime.qml", browser: "BrowserRuntime.qml", accounts: "Accounts.qml", models: "Accounts.qml"
+        };
+        for (const file of new Set(Object.values(readers)))
             fs.copyFileSync(path.join(__dirname, "..", plugin, file), path.join(tree, plugin, file));
-        const prepared = run(process.execPath,
-            [path.join(__dirname, "fixtures/jarvis/prepare.js"), path.resolve(__dirname, ".."), tree, scratch], env);
-        assert.equal(prepared.status, 0, prepared.stderr);
+        const decoy = '// command: ["node", root.daemon, "--tree", Quickshell.shellDir + "/.."]';
+        fs.appendFileSync(path.join(tree, plugin, readers.service), "\n" + decoy + "\n");
+        function prepare(fixtureTree, fixtureScratch) {
+            const result = run(process.execPath, [preparer, checkout, fixtureTree, fixtureScratch], env);
+            assert.equal(result.status, 0, result.stderr);
+        }
+        function readCommand(site, source) {
+            return run("python3", ["-I", "-B", mutator, "--jarvis-launcher-value", site], env,
+                undefined, { input: source, maxBuffer: 64 * 1024 });
+        }
+        function evaluate(expression, fixtureTree) {
+            return Array.from(vm.runInNewContext(expression, {
+                root: { daemon, program: "fixture-keys" }, program: "fixture-accounts", wanted: "fixture-account",
+                Quickshell: { shellDir: path.join(fixtureTree, "shell"), env: name => name === "FIXTURE_PRESENT" },
+                Providers: { keyPresence: present => ({ generated: present("FIXTURE_PRESENT") }) }
+            }));
+        }
+        prepare(tree, scratch);
+        assert.ok(fs.readFileSync(path.join(tree, plugin, readers.service), "utf8").includes(decoy));
         const cleared = { PATH: systemPath, HOME: env.HOME, XDG_RUNTIME_DIR: runtimeParent, VGS_TEST_RUN: "1" };
         function check(command) {
             const result = run(command[0], command.slice(1), cleared);
@@ -345,33 +364,229 @@ async function main() {
             assert.equal(path.dirname(allocated), fs.realpathSync(scratch));
             assert.equal(fs.existsSync(allocated), false, "generated launcher removes its J09 world");
         }
-        for (const [file, declaration] of readers) {
-            const lines = fs.readFileSync(path.join(tree, plugin, file), "utf8").split("\n")
-                .filter(line => line.trim().startsWith(declaration) && line.includes(JSON.stringify(helper)));
-            assert.equal(lines.length, 1, file + " " + declaration);
-            const expression = lines[0].slice(lines[0].indexOf("["), lines[0].lastIndexOf("]") + 1);
-            const command = vm.runInNewContext(expression, {
-                root: { daemon, program: "unused" }, program: "unused", wanted: "unused",
-                Quickshell: { shellDir: path.join(tree, "shell"), env: () => "" },
-                Providers: { keyPresence: () => ({}) }
+        function checkSessionLease(command) {
+            const name = "GeneratedHome";
+            const commands = tree + ".commands";
+            const seed = path.join(commands, ".jarvis-world-home");
+            const standins = path.join(commands, ".jarvis-world-standins");
+            const packageDir = path.join(tree, ".agents/skills/jarvis");
+            const homeFixture = path.join(tree, "scripts/fixtures/jarvis");
+            const seededDaemon = path.join(root, "seeded-daemon.js");
+            const input = "generated service pipe\n";
+            fs.mkdirSync(packageDir, { recursive: true });
+            fs.writeFileSync(path.join(packageDir, "fixture"), "seeded package\n");
+            fs.mkdirSync(homeFixture, { recursive: true });
+            fs.copyFileSync(path.join(__dirname, "fixtures/jarvis/home.js"), path.join(homeFixture, "home.js"));
+            fs.mkdirSync(commands);
+            fs.cpSync(path.join(scratch, "standins"), standins, { recursive: true });
+            fs.writeFileSync(path.join(standins, "jarvis-generated-standin"), '#!/usr/bin/env sh\nprintf "private-standin\\n"\n',
+                { flag: "wx", mode: 0o700 });
+            fs.writeFileSync(seed, name + "\n", { flag: "wx", mode: 0o600 });
+            fs.writeFileSync(seededDaemon, `
+const fs = require("node:fs");
+const path = require("node:path");
+const folder = path.join(process.env.HOME, ${JSON.stringify(name)});
+const fixture = fs.readFileSync(path.join(folder, ".agents/skills/jarvis/fixture"), "utf8");
+const locked = fs.existsSync(path.join(folder, ".kendex-lock.json"));
+const standin = require("node:child_process").execFileSync("jarvis-generated-standin", [], { encoding: "utf8" });
+const input = fs.readFileSync(0, "utf8");
+console.log(JSON.stringify({ home: process.env.HOME, allocated: process.env.JARVIS_TEST_ROOT,
+    fixture, locked, standin, input, args: process.argv.slice(2) }));
+`);
+            const launch = command.map(word => word === daemon ? seededDaemon : word);
+            const result = run(launch[0], launch.slice(1), cleared, undefined, { input });
+            assert.equal(result.status, 0, result.stderr);
+            const reading = JSON.parse(result.stdout);
+            assert.deepEqual(reading, {
+                home: path.join(reading.allocated, "home"), allocated: reading.allocated,
+                fixture: "seeded package\n", locked: false, standin: "private-standin\n", input,
+                args: ["--tree", path.join(tree, "shell") + "/.."]
             });
-            const separator = command.indexOf("--");
+            assert.equal(path.dirname(reading.allocated), fs.realpathSync(scratch));
+            assert.equal(fs.existsSync(reading.allocated), false, "session lease removes its J09 world");
+            assert.equal(fs.existsSync(path.join(cleared.HOME, name)), false, "session seed stays out of the outer home");
+            cases++;
+
+            fs.writeFileSync(seed, "../" + name + "\n");
+            const refused = run(launch[0], launch.slice(1), cleared);
+            assert.equal(refused.status, 2);
+            assert.equal(refused.stdout, "");
+            assert.match(refused.stderr, /^jarvis-lease: home=invalid$/m);
+            controls++;
+        }
+        const prefix = ["env", "JARVIS_TEST_SCRATCH_ROOT=" + scratch, "bash"];
+        const commands = [helper, path.join(scratch, "standins")];
+        const packageTree = path.join(tree, "shell") + "/..";
+        const status = path.join(__dirname, "fixtures/jarvis-setup/status.py");
+        const accounts = ["node", path.join(__dirname, "fixtures/jarvis/accounts-world.js"),
+            "fixture-accounts", path.join(scratch, "account-mode"), packageTree];
+        const payloads = {
+            keys: ["node", path.join(__dirname, "fixtures/jarvis/keys-world.js"), "fixture-keys", path.join(scratch, "key-mode")],
+            local: ["python3", status, path.join(scratch, "local-mode")],
+            tier: ["python3", status, "--choices", path.join(scratch, "local-tiers.json")],
+            clone: ["python3", status, "--clone", path.join(scratch, "clone-status.json")],
+            browser: ["node", path.join(__dirname, "fixtures/jarvis/browser-status.js"), path.join(scratch, "browser-mode")],
+            accounts: [...accounts, '{"generated":true}'],
+            models: [...accounts, "models", "fixture-account"]
+        };
+        for (const [site, file] of Object.entries(readers)) {
+            const extracted = readCommand(site, fs.readFileSync(path.join(tree, plugin, file)));
+            assert.equal(extracted.status, 0, extracted.stderr);
+            const command = evaluate(extracted.stdout, tree);
+            const service = site === "service";
+            assert.deepEqual(command, service
+                ? [...prefix, path.join(scratch, "lease.sh"), ...commands, daemon, packageTree]
+                : [...prefix, ...commands, "--", ...payloads[site]], site + " argv");
             // Preserve the generated launch boundary. Only the reader payload is
             // a scratch probe; Service exercises its real stdin lease as well.
-            if (separator >= 0) command.splice(separator + 1, command.length, "node", daemon);
+            if (!service) command.splice(command.indexOf("--") + 1, command.length, "node", daemon);
             check(command);
             cases++;
-            if (file === "Service.qml") {
+            if (service) {
                 const missingScratch = command.filter(word => !word.startsWith("JARVIS_TEST_SCRATCH_ROOT="));
                 assert.throws(() => check(missingScratch), assert.AssertionError);
                 controls++;
+                checkSessionLease(command);
             }
         }
-        console.log("  ok    generated-launchers control=missing-scratch");
+        // A generated copy with the shape used before the local-tier,
+        // cloned-voice and account-list readers were added.
+        const older = fs.mkdtempSync(path.join(root, "je-"));
+        const olderTree = path.join(older, "generated-tree");
+        const olderScratch = path.join(older, "generated scratch's");
+        const olderPlugin = path.join(olderTree, plugin);
+        fs.mkdirSync(olderPlugin, { recursive: true });
+        for (const site of ["keys", "local", "browser"])
+            fs.copyFileSync(path.join(checkout, plugin, readers[site]), path.join(olderPlugin, readers[site]));
+        const decoyProcess = 'Process { id: neighbor; command: ["neighbor"] }';
+        const reflowedService = `Item {
+    ${decoyProcess}
+    Process {
+        id: child
+        ${decoy}
+        command:
+            [
+                "node", root.daemon, "--tree",
+                Quickshell.shellDir + "/.."
+            ]
+    }
+}
+`;
+        const olderService = path.join(olderPlugin, readers.service);
+        const olderAccounts = path.join(olderPlugin, readers.accounts);
+        const appendedBrain = "probe.command = probe.command.concat([probeBrain]);";
+        fs.writeFileSync(olderService, reflowedService);
+        fs.writeFileSync(olderAccounts, `Item {
+    id: root
+    Process { id: probe }
+    function refresh() {
+        probe.command = /* launcher array */
+            ["node", program, "--tree", Quickshell.shellDir + "/..", "presence", {}];
+        ${appendedBrain}
+        probe.running = true;
+    }
+}
+`);
+        prepare(olderTree, olderScratch);
+        const preparedService = fs.readFileSync(olderService, "utf8");
+        assert.ok(preparedService.includes(decoy));
+        assert.ok(preparedService.includes(decoyProcess));
+        const extracted = readCommand("service", preparedService);
+        assert.equal(extracted.status, 0, extracted.stderr);
+        assert.deepEqual(evaluate(extracted.stdout, olderTree), ["env", "JARVIS_TEST_SCRATCH_ROOT=" + olderScratch,
+            "bash", path.join(olderScratch, "lease.sh"), helper, path.join(olderScratch, "standins"),
+            daemon, path.join(olderTree, "shell") + "/.."]);
+        const preparedAccounts = fs.readFileSync(olderAccounts, "utf8");
+        assert.ok(preparedAccounts.includes(`\n        ${appendedBrain}\n        probe.running = true;`));
+        const extractedAccounts = readCommand("accounts", preparedAccounts);
+        assert.equal(extractedAccounts.status, 0, extractedAccounts.stderr);
+        assert.deepEqual(evaluate(extractedAccounts.stdout, olderTree), ["env", "JARVIS_TEST_SCRATCH_ROOT=" + olderScratch,
+            "bash", helper, path.join(olderScratch, "standins"), "--", "node",
+            path.join(checkout, "scripts/fixtures/jarvis/accounts-world.js"), "fixture-accounts",
+            path.join(olderScratch, "account-mode"), path.join(olderTree, "shell") + "/..", '{"generated":true}']);
+        const arrayExpression = readCommand("accounts", preparedAccounts.replace(appendedBrain,
+            'probe.command = ["neighbor"].concat([probeBrain]);'));
+        assert.equal(arrayExpression.status, 0, arrayExpression.stderr);
+        assert.equal(arrayExpression.stdout, extractedAccounts.stdout);
+        const twoConstructors = readCommand("accounts", preparedAccounts.replace(appendedBrain,
+            'probe.command = ["ambiguous"];'));
+        assert.equal(twoConstructors.status, 2);
+        assert.match(twoConstructors.stderr, /locator=Item#root\.refresh\.assignment-probe\.command matches=2/);
+        const absentModels = readCommand("models", preparedAccounts);
+        assert.equal(absentModels.status, 2);
+        assert.match(absentModels.stderr, /locator=Item#root\.readList matches=0/);
+        const ambiguous = readCommand("service", reflowedService + 'Process { id: child; command: ["ambiguous"] }\n');
+        assert.equal(ambiguous.status, 2);
+        assert.match(ambiguous.stderr, /locator=Process#child matches=2/);
+        controls += 3;
+        console.log("  ok    generated-launchers controls=missing-scratch,invalid-session-home,archived-accounts,ambiguous-accounts");
+    }
+
+    function generatedOutputGate() {
+        const world = path.join(root, "gate world's");
+        const sandbox = path.join(world, "tmp/vgshell-smoke.generated");
+        const file = path.join(sandbox, "tree-jarvis-keys-generated/shell/plugins/vgs.jarvis/backend/jarvisd.js");
+        const gate = path.join(sandbox, "jarvis-key-startup-gate");
+        const seen = path.join(sandbox, "jarvis-key-startup-seen");
+        const before = String.raw`#!/usr/bin/env node
+// "use strict";
+'use strict' /* directive */ ;
+function decoy() { if (!process.stdout.write(wire + "\n")) process.stdin.pause(); }
+if (wrongVersion) { refuseVersion(); }
+else if (wrongArguments) { refuseArguments(); }
+else {
+    function write(message) {
+        const wire = JSON.stringify(message);
+        Protocol.accept(wire, "daemon");
+        if (process.stdout.writableLength + Buffer.byteLength(wire + "\n") > Protocol.MAX_LINE_BYTES) {
+            ioFailed("stdout", { code: "overflow" });
+            return;
+        }
+        if (!process.stdout /* backpressure */ .write(wire + "\n"))
+            process.stdin.pause();
+    }
+    process.stdin.on("end", () => release());
+}
+`;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, before);
+        const gateEnv = { ...env, VGSHELL_WORLD_ROOT: world };
+        const prepare = record => run("python3", ["-I", "-B", path.join(__dirname, "smoke/mutate.py"),
+            "--jarvis-gate-daemon", file, gate, record], gateEnv, undefined, { maxBuffer: 64 * 1024 });
+        const prepared = prepare(seen);
+        assert.equal(prepared.status, 0, prepared.stderr);
+        const result = fs.readFileSync(file, "utf8");
+        const needle = 'fixtureFs.appendFileSync(fixtureSeen, wire + "\\n");';
+        assert.ok(result.includes("'use strict' /* directive */ ;\nconst fixtureFs"));
+        assert.ok(result.includes("const fixtureGate = " + JSON.stringify(gate) + ";"));
+        assert.ok(result.includes("const fixtureSeen = " + JSON.stringify(seen) + ";"));
+        assert.ok(result.includes(String.raw`function decoy() { if (!process.stdout.write(wire + "\n")) process.stdin.pause(); }`));
+        assert.ok(result.includes('Protocol.accept(wire, "daemon");'));
+        assert.ok(result.includes('ioFailed("stdout", { code: "overflow" });\n            return;'));
+        assert.ok(result.includes("        fixtureWrite(wire);\n    }"));
+        assert.ok(result.includes(needle + "\n    fixturePending.push(wire);"));
+        assert.ok(result.includes('process.stdin.once("end", () => clearInterval(fixtureTimer));'));
+        assert.ok(result.includes('process.stdin.on("end", () => release());'));
+        assert.equal(fs.existsSync(seen), false);
+        cases++;
+
+        const ambiguous = before.replace("    function write(message) {",
+            "    function write(message) {}\n    function write(message) {");
+        fs.writeFileSync(file, ambiguous);
+        const refused = prepare(seen);
+        assert.equal(refused.status, 2);
+        assert.match(refused.stderr, /locator=JavaScript\.entry-else\.write matches=2/);
+        assert.equal(fs.readFileSync(file, "utf8"), ambiguous);
+        const outside = prepare(path.join(root, "jarvis-key-startup-seen"));
+        assert.equal(outside.status, 2);
+        assert.match(outside.stderr, /unsafe-path=jarvis-gate-records/);
+        assert.equal(fs.readFileSync(file, "utf8"), ambiguous);
+        controls += 2;
     }
 
     try {
         generatedLaunchers();
+        generatedOutputGate();
         const standinResult = cli(helper, standins, "jarvis-standin");
         socketRefusal(helper);
         socketEdge(helper);
