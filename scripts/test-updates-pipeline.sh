@@ -1863,8 +1863,9 @@ const [loader, source, page, fix, count, expected, aur] = process.argv.slice(2);
 const { load } = require(loader);
 const logic = load(source, { "qs.Commons 1.0": { PageReference: load(page) } });
 const probe = name => ({status: 0, stdout: fs.readFileSync(fix + "/" + name, "utf8"), stderr: ""});
-const snapshot = logic.normalizeSnapshot({pkg: probe("check-aur.json"), self: probe("self.json"),
-    plugins: {status: 0, stdout: "[]"}, themes: {status: 0, stdout: "[]"}}, 0);
+const sources = logic.normalizePkg(probe("check-aur.json"));
+sources.push(logic.normalizeSelf(probe("self.json"), 0, sources));
+const snapshot = {checkedAt: 0, sources, error: null};
 assert.equal(logic.pendingCount(snapshot), Number(count));
 const values = logic.publishValues(snapshot, false, 0, 1, null, aur);
 assert.equal(values.pending, Number(count));
@@ -2293,7 +2294,7 @@ red=0
 QUIET=1 row_record_whole
 record="$record_whole"
 check "the separate-appends record mutant fails row_record_whole" test "$red" -gt 0
-copy_with devel-double-build "$tree/bin/lib/self.js" 'if (helper === "paru" && aurDevelUpdate(pkg))' 'if (helper === "paru" && aurDevelUpdate(pkg) && false)'
+copy_with devel-double-build "$tree/bin/lib/self.js" 'if (helper === "paru" && aurDevelUpdate(pkg, aurResult))' 'if (helper === "paru" && aurDevelUpdate(pkg, aurResult) && false)'
 devel_control="$tmp/devel-control"
 cp -R -- "$tree" "$devel_control"
 cp -- "$copy" "$devel_control/bin/lib/self.js"

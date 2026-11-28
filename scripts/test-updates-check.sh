@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Controls for vgs.updates/bin/check: required argv, concurrent probes, the
-# lock's place beside the review root it never makes, and signal cleanup of
-# probe process groups.
+# Controls for vgs.updates/bin/check: required argv, streamed completion,
+# targeted retry, one AUR read, lock ownership and probe-group cleanup.
 # loads: shell/plugins/vgs.updates/* -- the world links the plugin files it lists
+# loads: bin/lib/owned-group.py bin/lib/judge-files.js bin/lib/engine.js -- the temporary install links the check and VGS judge's helpers
+# loads: bin/lib/self.js shell/Core/PackageManagers.js shell/Core/PackageReview.js -- the temporary install runs the real package and VGS decision code
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 check="$repo/shell/plugins/vgs.updates/bin/check"
@@ -10,8 +11,9 @@ root="$(mktemp -d)" || exit 1
 mkdir -p -- "$root/bin" "$root/state" "$root/runtime" "$root/home"
 mkdir -p -- "$root/bin/lib"
 ln -s -- "$repo/bin/lib/qml-library.js" "$root/bin/lib/qml-library.js"
-ln -s -- "$repo/bin/lib/owned-group.sh" "$root/bin/lib/owned-group.sh"
-ln -s -- "$repo/bin/lib/owned-group.py" "$root/bin/lib/owned-group.py"
+for lib in owned-group.py judge-files.js engine.js; do
+  ln -s -- "$repo/bin/lib/$lib" "$root/bin/lib/$lib"
+done
 mkdir -p -- "$root/shell/Commons"
 cp -- "$repo/shell/Commons/PageReference.js" "$root/shell/Commons/"
 trap 'chmod -R u+rwx -- "${root:?}" 2>/dev/null; rm -rf -- "${root:?}"' EXIT
@@ -47,14 +49,15 @@ wait_log_lines() {
   done
 }
 node_dir="$(dirname -- "$(node -e 'process.stdout.write(process.execPath)')")"
-run_env=(env -i HOME="$root/home" PATH="$node_dir:/usr/bin:/bin" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/runtime" LC_ALL=C)
+run_env=(env -i HOME="$root/home" PATH="$root/bin:$node_dir:/usr/bin:/bin" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+  XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/runtime" LC_ALL=C)
 cat >"$root/bin/vgshell" <<'VGSHELL'
 #!/usr/bin/env bash
 record="$XDG_STATE_HOME/vgshell/updates-test"
 mkdir -p -- "$record"
 printf '%s %s at=%s\n' "$1" "$2" "$(date +%s%N)" >>"$record/calls"
 case "$1 $2" in
-  'pkg check') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '[]\n' ;;
+  'pkg check') printf '%s\n' '{"kind":"start","sources":[]}'; sleep "${VGS_UPDATES_TEST_SLEEP:-0}" ;;
   'self status') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}\n' ;;
   'plugin outdated') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '[]\n' ;;
   'theme outdated') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '[]\n' ;;
@@ -74,6 +77,195 @@ start_ms=$(( $(date +%s%N) / 1000000 ))
 elapsed=$(( $(date +%s%N) / 1000000 - start_ms ))
 if [[ $elapsed -lt 3000 ]]; then ok "check runs independent probes concurrently"; else fail "check runs independent probes concurrently: elapsed=${elapsed}ms"; fi
 if [[ $(wc -l <"$root/state/vgshell/updates-test/calls") -eq 4 ]]; then ok "check runs four probes once"; else fail "check runs four probes once"; fi
+# Hold the system result until the check has delivered every other result.
+# The AUR producer runs the package table's real check against one paru
+# stand-in, and the VGS producer uses self.js's real report decision.
+# VGS-2650 gives finished sources 1 s to publish. The stand-ins record their
+# last action before exit on the same monotonic clock as the stdout reader.
+mkdir -p -- "$root/shell/Core"
+for module in PackageManagers.js PackageReview.js; do
+  ln -s -- "$repo/shell/Core/$module" "$root/shell/Core/$module"
+done
+cp -- "$repo/bin/lib/self.js" "$root/bin/lib/self.js"
+ln -s -- "$repo/bin/vgshell-pkg" "$root/bin/vgshell-pkg"
+cat >"$root/bin/mark-ended" <<'PY'
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+import time
+
+Path(os.environ["TEST_ROOT"], "ended-" + sys.argv[1]).write_text(str(time.monotonic_ns()))
+PY
+cat >"$root/bin/paru" <<'PARU'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# -eq 1 && $1 == -Qua ]]
+printf 'query\n' >>"$TEST_ROOT/paru.log"
+printf 'vgshell-git 0.1.0.r2.gaaaaaaa -> latest-commit\n'
+exec mark-ended aur
+PARU
+cat >"$root/bin/vgshell" <<'VGSHELL'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$TEST_ROOT/stream.log"
+case "$1 $2" in
+  'pkg check')
+    case "$*" in
+      'pkg check --stream')
+        printf '%s\n' '{"kind":"start","sources":["pacman","aur"]}'
+        vgshell-pkg check --stream --source aur | sed -u '1d'
+        IFS= read -r release <"$TEST_ROOT/release"
+        [[ $release == release ]]
+        printf '%s\n' '{"kind":"source","source":"pacman","row":{"source":"pacman","count":null,"packages":[],"checkedAt":1234,"error":"timeout=120"}}'
+        ;;
+      'pkg check --stream --source pacman')
+        printf '%s\n' '{"kind":"start","sources":["pacman"]}'
+        if [[ ${BAD_PKG_STREAM:-no} != yes ]]; then
+          printf '%s\n' '{"kind":"source","source":"pacman","row":{"source":"pacman","count":1,"packages":[{"name":"linux","old":"1","new":"2"}],"checkedAt":2345,"error":null}}'
+        fi
+        ;;
+      'pkg check --stream --source aur')
+        exec vgshell-pkg check --stream --source aur
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'self status')
+    [[ $* == 'self status --json --aur-result' ]]
+    exec node "$TEST_ROOT/bin/lib/self.js" report json 0.1.0 package vgshell-git 0.1.0.r2.gaaaaaaa pacman bbbbbbb "${VGS_INSTALLED_FILES_CHANGED:-true}" paru - --aur-result
+    ;;
+  'plugin settings') printf '%s\n' '{"aurCommand":""}' ;;
+  'plugin outdated'|'theme outdated')
+    printf '[]\n'
+    exec mark-ended "${1}s"
+    ;;
+  *) exit 2 ;;
+esac
+VGSHELL
+chmod 755 "$root/bin/vgshell" "$root/bin/paru" "$root/bin/mark-ended"
+mkfifo "$root/release"
+if "${run_env[@]}" TEST_ROOT="$root" python3 - "$check" "$root/bin/vgshell" "$root" <<'PY'
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+
+check, command, root = sys.argv[1:]
+root = Path(root)
+argv = [check, "--vgshell", command]
+status_path = root / "state/vgshell/updates/status.json"
+prior = status_path.read_bytes()
+gate = os.open(root / "release", os.O_RDWR)
+with subprocess.Popen(argv, stdout=subprocess.PIPE) as check_run:
+    pending = b""
+    events = []
+    seen = {}
+    received = {}
+    fd = check_run.stdout.fileno()
+    deadline = time.monotonic() + 10
+    try:
+        while set(seen) != {"aur", "vgs", "plugins", "themes"}:
+            assert select.select([fd], [], [], max(0, deadline - time.monotonic()))[0], seen
+            chunk = os.read(fd, 65536)
+            received_at = time.monotonic_ns()
+            assert chunk, seen
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                event = json.loads(line)
+                events.append(event)
+                if event["kind"] == "source":
+                    assert event["source"] not in seen
+                    seen[event["source"]] = event["row"]
+                    received[event["source"]] = received_at
+                else:
+                    assert event["kind"] == "start" and len(events) == 1
+        assert seen["aur"]["packages"][0]["name"] == "vgshell-git", seen
+        assert seen["vgs"]["note"] == {"kind": "aurUpgrade"}, seen
+        assert (root / "paru.log").read_text().splitlines() == ["query"]
+        for source in ("aur", "plugins", "themes"):
+            ended_at = int((root / ("ended-" + source)).read_text())
+            elapsed_ns = received[source] - ended_at
+            assert 0 <= elapsed_ns <= 1_000_000_000, f"{source}: received after {elapsed_ns / 1e6:.1f} ms, budget 1000 ms"
+            print(f"  {source}: received after {elapsed_ns / 1e6:.1f} ms, budget 1000 ms")
+        assert status_path.read_bytes() == prior
+        os.write(gate, b"release\n")
+        tail, _ = check_run.communicate(timeout=10)
+        assert check_run.returncode == 0
+    finally:
+        os.close(gate)
+        if check_run.poll() is None:
+            check_run.terminate()
+            try:
+                check_run.wait(timeout=7)
+            except subprocess.TimeoutExpired:
+                check_run.kill()
+                check_run.wait()
+events.extend(json.loads(line) for line in (pending + tail).splitlines())
+assert events[0] == {"kind": "start", "sources": ["pacman", "aur", "vgs", "plugins", "themes"]}
+pacman, done = events[-2:]
+assert pacman["source"] == "pacman" and pacman["row"]["error"] == "timeout=120", pacman
+before = json.loads(status_path.read_bytes())
+assert done == {"kind": "snapshot", "snapshot": before}, done
+
+retry = argv + ["--source", "pacman"]
+log = root / "stream.log"
+log.write_text("")
+failed = subprocess.run(retry, env=os.environ | {"BAD_PKG_STREAM": "yes"}, capture_output=True, timeout=10)
+assert failed.returncode != 0 and not any(json.loads(line)["kind"] == "snapshot" for line in failed.stdout.splitlines())
+assert json.loads(status_path.read_bytes()) == before
+assert log.read_text().splitlines() == ["pkg check --stream --source pacman"]
+log.write_text("")
+retried = subprocess.run(retry, capture_output=True, timeout=10, check=True)
+assert log.read_text().splitlines() == ["pkg check --stream --source pacman"]
+start, result, done = map(json.loads, retried.stdout.splitlines())
+assert start == {"kind": "start", "sources": ["pacman"]}, start
+assert result["row"]["packages"][0]["name"] == "linux", result
+after = json.loads(status_path.read_bytes())
+assert done == {"kind": "snapshot", "snapshot": after}, done
+assert after["checkedAt"] == before["checkedAt"]
+assert after["sources"] == [result["row"] if row["source"] == "pacman" else row for row in before["sources"]]
+
+# The cached VGS reading answered for an earlier candidate. A retry must
+# classify the current package candidate without refreshing that VGS row.
+cached = {**after, "sources": [
+    {**row, "count": None, "packages": [], "error": "timeout=120"} if row["source"] == "aur" else row
+    for row in after["sources"]
+]}
+status_path.write_text(json.dumps(cached))
+log.write_text("")
+paru_log = root / "paru.log"
+paru_log.write_text("")
+retried = subprocess.run(argv + ["--source", "aur"], env=os.environ | {"VGS_INSTALLED_FILES_CHANGED": "false"},
+                        capture_output=True, timeout=10, check=True)
+assert log.read_text().splitlines() == ["pkg check --stream --source aur", "self status --json --aur-result"]
+assert paru_log.read_text().splitlines() == ["query"]
+start, result, done = map(json.loads, retried.stdout.splitlines())
+assert start == {"kind": "start", "sources": ["aur"]}, start
+assert result["kind"] == "source" and result["source"] == "aur"
+assert result["row"]["count"] == 0 and result["row"]["packages"] == [] and result["row"]["error"] is None, result
+expected = {**cached, "sources": [result["row"] if row["source"] == "aur" else row for row in cached["sources"]]}
+assert json.loads(status_path.read_bytes()) == expected
+assert done == {"kind": "snapshot", "snapshot": expected}, done
+PY
+then
+  ok "the check publishes AUR, VGS and other results before the held source and retries only its timeout"
+else
+  fail "the check publishes AUR, VGS and other results before the held source and retries only its timeout"
+fi
+cat >"$root/bin/vgshell" <<'VGSHELL'
+#!/usr/bin/env bash
+case "$1 $2" in
+  'pkg check') printf '%s\n' '{"kind":"start","sources":[]}' ;;
+  'self status') printf '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}\n' ;;
+  'plugin outdated'|'theme outdated') printf '[]\n' ;;
+  *) exit 2 ;;
+esac
+VGSHELL
 # <runtime>/vgshell/updates belongs to bin/lib/pkg-review.js alone, which
 # repairs it in place for review-run (scripts/fixtures/pkg-review/
 # runtime-test.js). The check keeps its lock beside it and makes none. The
@@ -96,14 +288,14 @@ if [[ $got == 'exit=0 updates=no lock=yes' ]]; then ok "the check keeps its lock
 # NormalizeCheck.js and UpdatesLogic.js beside its bin/ folder.
 old_lock_plugin="$root/plugin-old-lock"
 mkdir -p -- "$old_lock_plugin/bin"
-for file in NormalizeCheck.js UpdatesLogic.js; do ln -s -- "$repo/shell/plugins/vgs.updates/$file" "$old_lock_plugin/$file"; done
-python3 - "$check" "$old_lock_plugin/bin/check" <<'PY'
+ln -s -- "$repo/shell/plugins/vgs.updates/UpdatesLogic.js" "$old_lock_plugin/UpdatesLogic.js"
+cp -- "$check" "$old_lock_plugin/bin/check"
+python3 - "$repo/shell/plugins/vgs.updates/NormalizeCheck.js" "$old_lock_plugin/NormalizeCheck.js" <<'PY'
 import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
-for old, new in (('lock_dir="$runtime_dir/vgshell"\n', 'lock_dir="$runtime_dir/vgshell/updates"\n'), ('lock="$lock_dir/updates-check.lock"', 'lock="$lock_dir/check.lock"')):
-    assert source.count(old) == 1, old
-    source = source.replace(old, new)
-pathlib.Path(sys.argv[2]).write_text(source)
+old = '"vgshell/updates-check.lock"'
+assert source.count(old) == 1
+pathlib.Path(sys.argv[2]).write_text(source.replace(old, '"vgshell/updates/check.lock"'))
 PY
 chmod 755 "$old_lock_plugin/bin/check"
 got="$(review_root_reading "$old_lock_plugin/bin/check" runtime-old-lock)"
@@ -111,9 +303,10 @@ if [[ $got == 'exit=0 updates=yes lock=no' ]]; then ok "control: a check that lo
 missing_tree="$root/missing-page-reference"
 mkdir -p -- "$missing_tree/bin/lib"
 ln -s -- "$repo/bin/lib/qml-library.js" "$missing_tree/bin/lib/qml-library.js"
+ln -s -- "$repo/bin/lib/judge-files.js" "$missing_tree/bin/lib/judge-files.js"
+cp -- "$root/bin/vgshell" "$missing_tree/bin/vgshell"
 module_status=0
-"${run_env[@]}" node "$repo/shell/plugins/vgs.updates/NormalizeCheck.js" "$missing_tree/bin/lib/qml-library.js" \
-  "$repo/shell/plugins/vgs.updates/UpdatesLogic.js" "$root/state" missing >"$root/module.out" 2>"$root/module.err" || module_status=$?
+"${run_env[@]}" "$check" --vgshell "$missing_tree/bin/vgshell" >"$root/module.out" 2>"$root/module.err" || module_status=$?
 if [[ $module_status == 2 ]] && grep -qxF "qml-library: refused: unreadable path=$missing_tree/shell/Commons/PageReference.js error=ENOENT" "$root/module.err"; then
   ok "normalizer refuses a missing page-reference module"
 else
@@ -121,15 +314,10 @@ else
 fi
 # D107: the check deletes the failed-rebuild record outcome.json replaced,
 # and no reader of it is left: the VGS row carries no note from it.
-record_dir="$root/record"
-mkdir -p -- "$record_dir"
-for name in pkg plugins themes; do printf '[]\n' >"$record_dir/.$name.rec.out"; done
-printf '{"version":"0.1.0","method":"package","package":"vgshell-git","current":"0.1.0.r2.gaaaaaaa","latest":"%s","behind":true,"step":"rebuild","reason":null,"error":null}\n' \
-  "$(printf 'b%.0s' {1..40})" >"$record_dir/.self.rec.out"
-for name in pkg self plugins themes; do printf '0\n' >"$record_dir/.$name.rec.status"; : >"$record_dir/.$name.rec.err"; done
+record_dir="$root/state/vgshell/updates"
 printf '{"current":"0.1.0.r2.gaaaaaaa","helper":"paru","exit":1,"conflict":"quickshell"}\n' >"$record_dir/rebuild-failed.json"
-got_note="$("${run_env[@]}" node "$repo/shell/plugins/vgs.updates/NormalizeCheck.js" "$root/bin/lib/qml-library.js" "$repo/shell/plugins/vgs.updates/UpdatesLogic.js" "$record_dir" rec |
-  node -e 'let t = ""; process.stdin.on("data", d => t += d).on("end", () => console.log(JSON.stringify(JSON.parse(t).sources.find(s => s.source === "vgs").note)))' || :)"
+"${run_env[@]}" "$check" --vgshell "$root/bin/vgshell" >"$root/migrated.out"
+got_note="$(node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).sources.find(s => s.source === "vgs").note)' "$record_dir/status.json")"
 if [[ ! -e $record_dir/rebuild-failed.json ]]; then ok "the check deletes the old failed-rebuild record"; else fail "the check deletes the old failed-rebuild record"; fi
 if [[ $got_note == null ]]; then ok "the VGS row carries no note from the old record"; else fail "the VGS row carries no note from the old record: $got_note"; fi
 # Process groups: each probe's vgshell leaves a grandchild in its group. TERM
@@ -139,6 +327,7 @@ cat >"$root/bin/vgshell" <<'VGSHELL'
 #!/usr/bin/env bash
 record="$XDG_STATE_HOME/vgshell/updates-test"
 mkdir -p -- "$record"
+[[ $1 != pkg ]] || printf '%s\n' '{"kind":"start","sources":[]}'
 (sleep 60) &
 echo "$!" >>"$record/grandchildren-$RUN"
 wait
@@ -176,6 +365,7 @@ cat >"$root/bin/vgshell" <<'VGSHELL'
 #!/usr/bin/env bash
 record="$XDG_STATE_HOME/vgshell/updates-test"
 mkdir -p -- "$record"
+[[ $1 != pkg ]] || printf '%s\n' '{"kind":"start","sources":[]}'
 echo "$$" >>"$record/delayed-$RUN"
 if [[ $1 == pkg ]]; then trap 'sleep 3; : >"$record/ack-$RUN"; exit 143' TERM; else trap 'exit 143' TERM; fi
 sleep 60 &
@@ -204,20 +394,18 @@ delayed_run() {
 }
 read -r shipped_left shipped_ack <<<"$(delayed_run shipped "$check")"
 if [[ $shipped_left -eq 0 && $shipped_ack == yes ]]; then ok "TERM waits for a probe's delayed shutdown"; else fail "TERM waits for a probe's delayed shutdown: left=$shipped_left ack=$shipped_ack"; fi
-mutant="$root/check-no-rewait"
-python3 - "$repo/bin/lib/owned-group.py" "$root/owner-no-rewait" "$check" "$mutant" <<'PY'
+python3 - "$repo/bin/lib/owned-group.py" "$root/owner-no-rewait" <<'PY'
 import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
 old = '    wait_for_children(grace, wakeup)'
 assert source.count(old) == 1
 pathlib.Path(sys.argv[2]).write_text(source.replace(old, '    pass'))
-check = pathlib.Path(sys.argv[3]).read_text()
-old = '-- "${vgshell%/*}/lib/owned-group.py"'
-assert check.count(old) == 1
-pathlib.Path(sys.argv[4]).write_text(check.replace(old, '-- "' + sys.argv[2] + '"'))
 PY
-chmod 755 "$mutant" "$root/owner-no-rewait"
-read -r mutant_left mutant_ack <<<"$(delayed_run mutant "$mutant")"
+chmod 755 "$root/owner-no-rewait"
+mv -- "$root/bin/lib/owned-group.py" "$root/owner-original"
+mv -- "$root/owner-no-rewait" "$root/bin/lib/owned-group.py"
+read -r mutant_left mutant_ack <<<"$(delayed_run mutant "$check")"
+mv -- "$root/owner-original" "$root/bin/lib/owned-group.py"
 if [[ $mutant_ack == no && $mutant_left -eq 0 ]]; then ok "control: without the owner re-wait responsive cleanup is cut short"; else fail "control: without the owner re-wait responsive cleanup is cut short: left=$mutant_left ack=$mutant_ack"; fi
 # A check stopped by INT sends every probe group TERM. The stand-in probe
 # notes each TERM it gets; the private owner resets inherited ignored
@@ -226,6 +414,7 @@ cat >"$root/bin/vgshell" <<'VGSHELL'
 #!/usr/bin/env bash
 record="$XDG_STATE_HOME/vgshell/updates-test"
 mkdir -p -- "$record"
+[[ $1 != pkg ]] || printf '%s\n' '{"kind":"start","sources":[]}'
 echo "$$" >>"$record/int-$RUN"
 trap ': >"$record/termed-$RUN-$$"; exit 143' TERM
 sleep 3 &

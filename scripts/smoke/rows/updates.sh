@@ -12,7 +12,8 @@
 #   `none`, with a PATH that holds the stand-ins under
 #   scripts/smoke/fixtures/updates-bin and the few tools vgshell needs, so
 #   bin/vgshell-pkg's own detection and parsers read stub output and no host
-#   package manager runs;
+#   package manager runs. The timeout case runs a copy of that package
+#   check with a shorter System timer outside the watched shell tree;
 # - every other verb runs the shipped vgshell with only the stand-in git ahead
 #   of the shell's PATH: it answers for this checkout and the plugin copy
 #   alone, so `self status` and `plugin outdated` reach no remote.
@@ -35,7 +36,10 @@
 # stale and current values, `hideWhenCurrent` hiding the widget only while
 # current, the tooltip's lines, the window's rows and a row's packages, the
 # argv each button hands the terminal, and Refresh starting one check of
-# the service. The window is read as every application window is
+# the service. A held System check leaves its previous count and packages
+# visible while the newly finished AUR result draws and only System spins.
+# A timed-out System check draws Retry, whose press reruns System alone.
+# The window is read as every application window is
 # (app_window_rows, scripts/smoke/app-window.sh). The pending, checking and
 # failed values come from real
 # checks; the stale and current ones are written through the service's own
@@ -66,7 +70,7 @@
 # without a run. Keep and dismissal start the update; VGS only starts it
 # after the held setup terminal ends. A saved answer starts it directly.
 # loads: scripts/smoke/rows/system-steps.sh -- state another row leaves
-# loads: bin/lib/connectivity.js bin/vgshell bin/vgshell-pkg bin/vgshell-system bin/lib/self.js bin/lib/pkg-file.js bin/lib/judge-files.js -- a load past a process the row runs, or a copy
+# loads: bin/lib/connectivity.js bin/vgshell bin/vgshell-pkg bin/vgshell-system bin/lib/self.js bin/lib/pkg-file.js bin/lib/judge-files.js shell/Core/PackageManagers.js -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
 set -euo pipefail
 updates_dir="$home/.config/vgshell/plugins/vgs.updates"
@@ -82,8 +86,36 @@ mkdir -p "$updates_dir" "$updates_state"
 updates_nm_state() { "${shell_env[@]}" busctl --system --json=short get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Connectivity | py_reply 'import json,sys; print(json.load(sys.stdin)["data"])'; }
 updates_nm_set() { "${shell_env[@]}" busctl --system call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.DBus.Mock UpdateProperties 'sa{sv}' org.freedesktop.NetworkManager 1 Connectivity u "$1" && echo ok; }
 updates_nm_original="$(updates_nm_state)"
-updates_restore_network() { updates_nm_set "$updates_nm_original" >/dev/null; }
-smoke_row_abandon=(updates_restore_network)
+updates_gate_fd=""
+updates_gate_start() {
+  mkfifo -- "$updates_state/checkupdates-release"
+  exec {updates_gate_fd}<>"$updates_state/checkupdates-release"
+}
+updates_gate_held() { if [[ -f $updates_state/checkupdates-held ]]; then echo held; else echo waiting; fi; }
+updates_gate_release() {
+  [[ -n $updates_gate_fd ]] || return 0
+  rm -f -- "$updates_state/checkupdates-release" "$updates_state/checkupdates-held"
+  printf 'release\n' >&"$updates_gate_fd"
+  exec {updates_gate_fd}>&-
+  updates_gate_fd=""
+}
+updates_timeout_root="$updates_state/pkg-short-timeout"
+updates_timeout_flag="$updates_state/short-timeout"
+updates_hiding="$home/.config/vgshell/plugins/vgs.updates-hide-smoke"
+updates_shipped_copy="$updates_state/normal-plugin"
+updates_restore_widget() {
+  [[ ! -d $updates_shipped_copy ]] || {
+    rm -rf -- "$updates_hiding"
+    mv -T -- "$updates_shipped_copy" "$updates_dir"
+  }
+}
+updates_abandon() {
+  updates_gate_release
+  updates_restore_widget
+  rm -f -- "$updates_state/more-paru" "$updates_timeout_flag"
+  updates_nm_set "$updates_nm_original" >/dev/null
+}
+smoke_row_abandon=(updates_abandon)
 expect "the Updates world has full connectivity" ok updates_nm_set 4
 cp -R "$repo/shell/plugins/vgs.updates/." "$updates_dir/"
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.updates')
@@ -109,21 +141,27 @@ updates_identity none opensuse-tumbleweed
 use_identity() { printf '%s\n' "$1" >"$updates_state/identity"; }
 use_identity arch
 
-# The wrapper the service copy runs as its vgshell. bin/check finds the core's
-# library loader beside the vgshell it is given, so the loader is linked in.
+# The wrapper the service copy runs as its vgshell. NormalizeCheck.js finds
+# the loader, file judge and group owner beside the vgshell it is given.
 updates_vgshell="$updates_state/vgshell-bin/vgshell"
 mkdir -p "$updates_state/vgshell-bin/lib" "$updates_state/shell/Commons"
 cp -- "$repo/shell/Commons/PageReference.js" "$updates_state/shell/Commons/"
 ln -sf -- "$repo/bin/lib/qml-library.js" "$updates_state/vgshell-bin/lib/qml-library.js"
-ln -sf -- "$repo/bin/lib/owned-group.sh" "$updates_state/vgshell-bin/lib/owned-group.sh"
+ln -sf -- "$repo/bin/lib/judge-files.js" "$updates_state/vgshell-bin/lib/judge-files.js"
 ln -sf -- "$repo/bin/lib/owned-group.py" "$updates_state/vgshell-bin/lib/owned-group.py"
 cat >"$updates_vgshell" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ \${1:-} == pkg ]]; then
   identity="$updates_state/identity-\$(<"$updates_state/identity")"
+  if [[ \${2:-} == check && -f "$updates_timeout_flag" ]]; then
+    shift # The package CLI still needs its check verb.
+    set -- node "$updates_timeout_root/bin/vgshell-pkg" "\$@"
+  else
+    set -- "$repo/bin/vgshell" "\$@"
+  fi
   exec unshare -rm "\$identity/bin/bash" -c 'mount --bind "\$1/os-release" /etc/os-release && export PATH="\$1/bin" && shift && exec "\$@"' \\
-    bash "\$identity" "$repo/bin/vgshell" "\$@"
+    bash "\$identity" "\$@"
 fi
 exec env PATH="$updates_state/git-bin:\$PATH" UPDATES_SMOKE_CHECKOUTS="$repo:$updates_dir" "$repo/bin/vgshell" "\$@"
 EOF
@@ -174,7 +212,16 @@ updates_keeps_failed_row() { updates_sources | py_reply 'import json,sys; r=json
 # SOURCE's [count, listed packages, more] in the accepted record.
 updates_listed() { updates_values | py_reply 'import json,sys; r=[s for s in json.load(sys.stdin).get("sources", []) if s["source"]==sys.argv[1]]; print(json.dumps([r[0]["count"], len(r[0]["packages"]), r[0]["more"]] if r else None))' "$1"; }
 # SOURCE's [count, packages] in status.json on disk.
-updates_cached() { python3 -c 'import json,sys; r=[s for s in json.load(open(sys.argv[1]))["sources"] if s["source"]==sys.argv[2]]; print(json.dumps([r[0]["count"], len(r[0]["packages"])] if r else None))' "$home/.local/state/vgshell/updates/status.json" "$1"; }
+updates_cached() { python3 -c 'import json,sys
+try:
+    with open(sys.argv[1]) as f:
+        rows=json.load(f)["sources"]
+    row=next((s for s in rows if s["source"] == sys.argv[2]), None)
+    print(json.dumps([row["count"], len(row["packages"])] if row is not None else None))
+except FileNotFoundError:
+    print("missing")
+except (OSError, ValueError, KeyError, TypeError):
+    print("unreadable")' "$home/.local/state/vgshell/updates/status.json" "$1"; }
 updates_idle() { updates_values | py_reply 'import json,sys; print("checking" if json.load(sys.stdin).get("checking") else "idle")'; }
 updates_status_rows() { settings_rows | py_reply 'import json,sys; rows=[p for p in json.load(sys.stdin) if p["id"]=="vgs.updates"][0]["status"]; print(json.dumps([[r["key"], r["report"]] for r in rows]))'; }
 updates_widget_section() { ipc shell listShellConfig | py_reply 'import json,sys; l=json.load(sys.stdin)["bar"]["layout"]; print(([s for s in ("left","center","right") if any(e["id"]=="vgs.updates" for e in l.get(s,[]))] + ["none"])[0])'; }
@@ -208,6 +255,7 @@ expect_poll "the first check publishes every source vgshell reports" \
   '[["pacman", 2, null], ["aur", 1, null], ["flatpak", 1, null], ["mise", 1, null], ["vgs", 1, null], ["plugins", 1, null], ["themes", 0, null]]' updates_sources
 expect "pending sums every source" 7 updates_field pending
 expect "the first check ran each package query once" "1 1 1 1" package_queries
+expect_poll "the first check finishes publishing its snapshot" idle updates_idle
 expect "status.json holds the same system rows" '[2, 2]' updates_cached pacman
 
 # Reads are not checks.
@@ -397,12 +445,13 @@ expect_poll "the remaining reboot notice rows started no check" STEADY checks_se
 expect "the Settings window closes" ok ipc shell hide window vgs.settings
 
 # Open and manual requests join the active check without redundant work.
-touch "$updates_state/slow-checkupdates"
+updates_gate_start
 before="$(checks)"
 expect "an on-demand check starts" started ipc vgs.updates invoke check ''
+expect_poll "System reaches the release gate" held updates_gate_held
 expect "a request during the check joins it" queued ipc vgs.updates invoke check ''
 expect "a third request during the check also joins it" queued ipc vgs.updates invoke check ''
-rm -f -- "$updates_state/slow-checkupdates"
+updates_gate_release
 expect_poll "the joined requests run only one check" "$((before + 1))" checks
 expect_poll "no redundant check follows" STEADY checks_settle_at "$((before + 1))"
 expect_poll "the service is idle after the joined check" idle updates_idle
@@ -412,6 +461,7 @@ touch "$updates_state/fail-checkupdates"
 expect "a check with a failing system source starts" started ipc vgs.updates invoke check ''
 expect_poll "the check state marks the failing source by typed source key" '["warning", ["pacman"]]' updates_failure_status
 expect "the failing source stays listed with no count" True updates_keeps_failed_row
+expect_poll "the check with a failing source ends" idle updates_idle
 rm -f -- "$updates_state/fail-checkupdates"
 
 # A list past the status ceiling: the record lists the first packages and
@@ -420,6 +470,7 @@ touch "$updates_state/many-checkupdates"
 expect "a check with 1400 system updates starts" started ipc vgs.updates invoke check ''
 expect_poll "the record lists the first packages and counts the rest" '[1400, 12, 1388]' updates_listed pacman
 expect "pending keeps the full count" 1405 updates_field pending
+expect_poll "the uncapped snapshot is committed" idle updates_idle
 expect "status.json keeps every package" '[1400, 1400]' updates_cached pacman
 rm -f -- "$updates_state/many-checkupdates"
 
@@ -1118,13 +1169,85 @@ expect_poll "the recovered AUR probe restores the pending state" '["pending", "r
 expect_poll "the service is idle after AUR recovery" idle updates_idle
 expect "the AUR failure window closes" ok ipc shell hide window vgs.updates
 
-# Checking: the spinner replaces the icon and the historical count is hidden.
-touch "$updates_state/slow-checkupdates"
+# Read the actual row accessories and displayed text while System is held.
+updates_drawn_progress() {
+  ipc smoke descendantGeometry window vgs.updates | py_reply 'import json,sys
+items=json.load(sys.stdin)
+def source(i):
+    while i != -1 and items[i]["type"] != "Disclosure":
+        i=items[i]["parent"]
+    return items[i].get("text") if i != -1 else None
+drawn=[(source(i),r) for i,r in enumerate(items) if r["visible"] and r["box"][2] > 0 and r["box"][3] > 0]
+def texts(label, kind):
+    return [r["text"] for name,r in drawn if name == label and r["type"] == kind]
+heading=next((r["words"] for name,r in drawn if name is None and (r.get("words") or "").startswith("Checking ")), None)
+print(json.dumps([heading, sorted(name for name,r in drawn if name and r["type"] == "Spinner"), texts("System", "Badge"), texts("AUR", "Badge"), texts("AUR", "RowAction")]))'
+}
+open_updates
+updates_gate_start
+touch "$updates_state/more-paru"
 expect "a held check starts" started ipc vgs.updates invoke check ''
+expect_poll "System reaches the release gate" held updates_gate_held
 expect_poll "a running check spins" '["checking", "refresh-cw", "calm", "", "accent"]' widget_view
 expect "the widget draws the spinner without the old count" '["spinner", null, ""]' widget_drawn
-rm -f -- "$updates_state/slow-checkupdates"
+expect_poll "AUR draws its new count and Update while only System spins with its old count" \
+  '["Checking system packages", ["System"], ["2"], ["2"], ["Update"]]' updates_drawn_progress
+expect "AUR draws both newly read packages before System ends" 2 updates_package_lines AUR
+click_in window:Updates window vgs.updates NavigationRow System || fail "the held System row could not be opened"
+expect_poll "the held System row still draws its previous packages" 2 updates_package_lines System
+updates_gate_release
 expect_poll "the service is idle after the held check" idle updates_idle
+rm -f -- "$updates_state/more-paru"
+
+# Shorten only pacman's timer in a copy of the real package check outside
+# the watched shell tree. A settled core edit leaves the running shell
+# owing a restart even if the file is restored (Registry.qml, vgshell-scan).
+mkdir -p -- "$updates_timeout_root/bin" "$updates_timeout_root/shell/Core"
+cp -- "$repo/bin/vgshell-pkg" "$updates_timeout_root/bin/"
+ln -s -- "$repo/bin/lib" "$updates_timeout_root/bin/lib"
+cp -- "$repo/shell/Core/PackageManagers.js" "$updates_timeout_root/shell/Core/"
+python3 - "$updates_timeout_root/shell/Core/PackageManagers.js" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1])
+assert not p.is_symlink()
+text=p.read_text()
+needle='argv: ["checkupdates"], exits: { "0": "updates", "2": "none" }, parser: "arrow", timeout: 120'
+assert text.count(needle) == 1
+p.write_text(text.replace(needle, needle.removesuffix("120") + "1"))
+PY
+updates_gate_start
+touch "$updates_timeout_flag"
+expect "a check that reaches the System timer starts" started ipc vgs.updates invoke check ''
+updates_source_error() { updates_sources | py_reply 'import json,sys; print(json.dumps(next((row[2] for row in json.load(sys.stdin) if row[0] == sys.argv[1]), None)))' "$1"; }
+expect_poll "the System timer reports a timeout" '"timeout=1"' updates_source_error pacman
+expect_poll "the timed-out check ends" idle updates_idle
+expect "the System stand-in was running when the timer fired" held updates_gate_held
+updates_gate_release
+rm -f -- "$updates_timeout_flag"
+updates_timeout_row() {
+  ipc smoke itemTexts window vgs.updates Disclosure | py_reply 'import json,sys
+rows=json.load(sys.stdin)
+print(next((json.dumps(["System packages did not answer within 1 second." in row, "Retry" in row]) for row in rows if "System" in row), "no-system-row"))'
+}
+expect_poll "the System row draws the timeout and Retry" '[true, true]' updates_timeout_row
+updates_other_results() {
+  updates_values | py_reply 'import json,sys
+rows=json.load(sys.stdin).get("sources", [])
+print(json.dumps([[s[k] for k in ("source", "count", "packages", "error", "checkedAt", "note")] for s in rows if s["source"] != "pacman"]))'
+}
+updates_retry_prior="$(updates_other_results)"
+updates_retry_calls="$(package_queries)"
+read -r updates_system_calls updates_aur_calls updates_flatpak_calls updates_mise_calls <<<"$updates_retry_calls"
+updates_gate_start
+click_in window:Updates window vgs.updates RowAction Retry || fail "the System Retry could not be pressed"
+expect_poll "Retry starts the System source" held updates_gate_held
+expect "other results remain during Retry" "$updates_retry_prior" updates_other_results
+updates_gate_release
+expect_poll "Retry ends with System's recovered packages" '[2, 2, 0]' updates_listed pacman
+expect_poll "the service is idle after Retry" idle updates_idle
+expect "only System ran again" "$((updates_system_calls + 1)) $updates_aur_calls $updates_flatpak_calls $updates_mise_calls" package_queries
+expect "other results remain after Retry" "$updates_retry_prior" updates_other_results
+expect "the Updates window closes after Retry" ok ipc shell hide window vgs.updates
 
 # Reopening offline reads Connectivity from the shared helper and keeps
 # the historical total without starting any package query.
@@ -1148,22 +1271,24 @@ widget_hide_when_current true
 expect_poll "the widget reads hideWhenCurrent" true widget_setting
 expect "hideWhenCurrent leaves a failed check shown" true widget_visible
 
-# Control: a copy of the widget's judge that hides on a failed check reads
-# hidden, so the readback above catches a widget that hides it.
-updates_logic="$updates_dir/UpdatesLogic.js"
-cp -- "$updates_logic" "$updates_state/UpdatesLogic.js.shipped"
+# The mutant keeps the plugin ID and cache but gets a fresh import directory.
+# The visibility reading must catch a widget that hides on a failed check.
+updates_mutant="$updates_state/hiding-plugin"
+cp -R -- "$updates_dir" "$updates_mutant"
 python3 -c '
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 needle = "hidden: hideWhenCurrent === true && state === \"current\""
 assert text.count(needle) == 1, text.count(needle)
-path.write_text(text.replace(needle, "hidden: hideWhenCurrent === true && state !== \"checking\""))' "$updates_logic"
+path.write_text(text.replace(needle, "hidden: hideWhenCurrent === true && state !== \"checking\""))' "$updates_mutant/UpdatesLogic.js"
 before="$(checks)"
+mv -T -- "$updates_dir" "$updates_shipped_copy"
+mv -T -- "$updates_mutant" "$updates_hiding"
 rescan "rescan after planting the hiding widget answers ok"
 expect_poll "the hiding widget reads the failed check" '["attention", "triangle-alert", "warning", "5", "warning"]' widget_view
 expect_poll "the control: a widget that hides on a failed check reads hidden" false widget_visible
-cp -- "$updates_state/UpdatesLogic.js.shipped" "$updates_logic"
+updates_restore_widget
 rescan "rescan after restoring the widget answers ok"
 expect_poll "the restored widget shows the failed check" true widget_visible
 expect_poll "the restored service publishes the failed check" '["attention", "triangle-alert", "warning", "5", "warning"]' widget_view

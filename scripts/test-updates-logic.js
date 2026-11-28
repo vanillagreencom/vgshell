@@ -65,6 +65,13 @@ function probe(value, status = 0, stderr = "") {
   return { status, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr };
 }
 
+function probeSnapshot(logic, probes, now) {
+  const sources = logic.normalizePkg(probes.pkg);
+  sources.push(logic.normalizeSelf(probes.self, now, sources),
+    logic.normalizeOutdated("plugins", probes.plugins, now), logic.normalizeOutdated("themes", probes.themes, now));
+  return { checkedAt: now, sources, error: null };
+}
+
 // Paru's request failure spelling: Morganamilo/paru issues 1473 and 1172.
 // A request can fail at DNS, connect or TLS; none proves DNS alone failed.
 function verifyProbeErrors(logic) {
@@ -112,7 +119,6 @@ function verify(logic) {
       ["compare=http status=403 url=u", "GitHub limits how often VGS may check."],
       ["compare=http status=502 url=u", "GitHub could not answer the update check."],
       ["fetch=failed", "The update source could not be reached."],
-      ["timeout=120", "The update check took too long."],
       ["unparseable pkg", "The update result could not be read."],
       ["spawn=failed", "The update check could not start."],
       ["helper-missing=checkupdates", "A tool needed for this check is missing."],
@@ -127,7 +133,7 @@ function verify(logic) {
     }
 
   const now = 1000000;
-  const snapshot = logic.normalizeSnapshot({
+  const snapshot = probeSnapshot(logic, {
     pkg: probe([
       { source: "pacman", count: 2, packages: [{ name: "linux", old: "1", new: "2" }], checkedAt: now - 10, error: null },
       { source: "aur", count: 1, packages: [{ name: "tool", old: "3", new: "4" }], checkedAt: now - 9, error: null },
@@ -194,7 +200,7 @@ function verify(logic) {
   // failure retry waits on a snapshot already stale.
   assert.equal(logic.nextTimerDelay({ checkedAt: now - 7, sources: [], error: null }, false, now, 6, now, true, true, null), 5);
   assert.equal(logic.nextTimerDelay({ checkedAt: now - 13, sources: [], error: null }, false, now, 6, now - 1000, true, true, null), logic.RETRY_AFTER_FAILURE_MS - 1000);
-  const many = logic.normalizeSnapshot({
+  const many = probeSnapshot(logic, {
     pkg: probe([{ source: "pacman", count: 3000, packages: Array.from({ length: 3000 }, (_, i) => ({ name: "pkg-" + i + "-".repeat(120), old: "1".repeat(120), new: "2".repeat(120) })), checkedAt: now, error: null }]),
     self: probe(SELF_CURRENT),
     plugins: probe([]),
@@ -219,7 +225,7 @@ function verify(logic) {
   same([migratedRow.updatable, migratedRow.badgeTone], [true, "accent"]);
   same(logic.snapshotFromObject({ checkedAt: now, sources: [{ source: "x", count: -1 }] }), { ok: false, error: "sources.0.count" });
 
-  const failedPlugins = logic.normalizeSnapshot({ pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([{ id: "bad", behind: null, head: null, upstream: null, error: "fetch=bad" }, { id: "good", behind: 3, head: "a", upstream: "b", error: null }]), themes: probe([]) }, now);
+  const failedPlugins = probeSnapshot(logic, { pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([{ id: "bad", behind: null, head: null, upstream: null, error: "fetch=bad" }, { id: "good", behind: 3, head: "a", upstream: "b", error: null }]), themes: probe([]) }, now);
   const pluginRow = failedPlugins.sources.find(s => s.source === "plugins");
   same([pluginRow.count, pluginRow.error], [1, "bad: fetch=bad"]);
   same(logic.checkState(failedPlugins, false, now, 6 * 60 * 60 * 1000, ""), { tone: "warning", text: "Plugins failed", hint: logic.errorText(pluginRow.error) });
@@ -230,15 +236,15 @@ function verify(logic) {
     ["symlink=/home/u/.config/vgshell/plugins/local", null, "ok"],
     ["fetch=local", "local: fetch=local", "warning"]
   ]) {
-    const checked = logic.normalizeSnapshot({ pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([{ id: "local", behind: null, head: null, upstream: null, error }]), themes: probe([]) }, now);
+    const checked = probeSnapshot(logic, { pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([{ id: "local", behind: null, head: null, upstream: null, error }]), themes: probe([]) }, now);
     const row = checked.sources.find(s => s.source === "plugins");
     same([row.count, row.packages, row.error], [0, [], expectedError], error);
     assert.equal(logic.checkState(checked, false, now, 6 * 60 * 60 * 1000, "").tone, tone, error);
     assert.equal(logic.windowRows(checked).find(s => s.source === "plugins").badgeTone, expectedError === null ? "neutral" : "warning", error);
   }
-  const noManager = logic.normalizeSnapshot({ pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([]), themes: probe([]) }, now);
+  const noManager = probeSnapshot(logic, { pkg: probe([]), self: probe(SELF_CURRENT), plugins: probe([]), themes: probe([]) }, now);
   same(noManager.sources.map(s => s.source), ["vgs", "plugins", "themes"]);
-  const failedPkg = logic.normalizeSnapshot({ pkg: probe("", 1, "vgshell: refused: lock=failed"), self: probe(SELF_CURRENT), plugins: probe([]), themes: probe([]) }, now);
+  const failedPkg = probeSnapshot(logic, { pkg: probe("", 1, "vgshell: refused: lock=failed"), self: probe(SELF_CURRENT), plugins: probe([]), themes: probe([]) }, now);
   same(failedPkg.sources[0], { source: "packages", label: "Packages", count: null, packages: [], checkedAt: null, error: "exit=1 lock=failed", note: null });
 
   assert.equal(logic.tuiRunEnded({}, {}), false);
@@ -279,7 +285,58 @@ function verify(logic) {
   for (const text of ["", "{", JSON.stringify(Object.assign({}, stopped, { ended: "ended" })), JSON.stringify({ ended: "failed", text: "" })])
     assert.equal(logic.runOutcome(text), null, "a malformed outcome is refused: " + text);
   verifyView(logic);
+  verifyStream(logic);
   verifySelf(logic);
+}
+
+function verifyStream(logic) {
+  const now = 1000;
+  const source = (id, count, name, error = null) =>
+    ({ source: id, count, packages: name === "" ? [] : [{ name, old: "1", new: "2" }], checkedAt: now, error });
+  const system = source("pacman", 2, "kernel");
+  const group = source("aur", 1, "older-tool");
+  const currentGroup = source("aur", 3, "new-tool");
+  const previous = { checkedAt: now - 1, sources: [system, group], error: null };
+  const frame = (reading, event, target = "", earlier = previous.sources) =>
+    logic.checkFrame(reading, JSON.stringify(event), earlier, target);
+  const publish = (reading, running = true, failure = "") =>
+    logic.publishValues(previous, running, now, 0, failure, "", "online", reading);
+  const rowView = reading => logic.windowRows(publish(reading)).map(row => [row.badge, row.lines, row.spinning, row.updatable]);
+  const starting = frame(null, { kind: "start", sources: ["pacman", "aur"] });
+  same(rowView(starting), [["2", ["kernel 1 → 2"], true, false], ["1", ["older-tool 1 → 2"], true, false]],
+    "previous results stay visible until their source answers");
+  const partial = frame(starting, { kind: "source", source: "aur", row: currentGroup });
+  same(rowView(partial), [["2", ["kernel 1 → 2"], true, false], ["3", ["new-tool 1 → 2"], false, true]],
+    "the finished source can update while the other source waits");
+  assert.equal(logic.windowSummaryText(publish(partial)), "Checking system packages");
+
+  const failure = logic.checkFrame(partial, "{", previous.sources, "");
+  const recovered = logic.windowRows(publish(logic.completedReadings(failure), false, failure.error));
+  same(recovered.map(row => [row.badge, row.spinning, row.updatable]), [["2", false, false], ["3", false, true]],
+    "an unreadable stream does not withdraw results it already delivered");
+  assert.match(frame(partial, { kind: "source", source: "aur", row: group }).error, /source$/);
+  assert.match(frame(partial, { kind: "snapshot", snapshot: previous }).error, /snapshot$/);
+
+  for (const [seconds, duration] of [[1, "1 second"], [120, "2 minutes"]]) {
+    const timeout = source("pacman", null, "", "timeout=" + seconds);
+    const values = { sources: [timeout, currentGroup] };
+    const rows = logic.windowRows(values);
+    same(rows.map(row => [row.retryable === true, row.updatable]), [[true, false], [false, true]]);
+    assert.equal(rows[0].detail, "System packages did not answer within " + duration + ".");
+    assert.equal(logic.retryableSource(values.sources, "pacman"), true);
+    assert.equal(logic.retryableSource(values.sources, "aur"), false);
+  }
+
+  const past = { checkedAt: now - 2, sources: [source("pacman", null, "", "timeout=120"), group], cached: true, error: null };
+  const target = "pacman";
+  const retry = frame(null, { kind: "start", sources: [target] }, target, past.sources);
+  const retryResult = frame(retry, { kind: "source", source: target, row: system }, target);
+  const finished = frame(retryResult, { kind: "snapshot", snapshot: { checkedAt: now, sources: [system, currentGroup], error: null } }, target);
+  assert.equal(finished.error, undefined);
+  const accepted = logic.checkSnapshot(past, finished, target);
+  same(accepted.sources.map(row => [row.source, row.count]), [["pacman", 2], ["aur", 1]],
+    "a reply to Retry changes only the selected source, even if another client updated the shared cache");
+  same([accepted.checkedAt, accepted.cached], [past.checkedAt, true], "a targeted answer does not advance the full-check clock");
 }
 
 // The VGS row from `vgshell self status --json`, through the snapshot file
@@ -306,7 +363,7 @@ function verifySelf(logic) {
   ];
   const seen = {};
   for (const [name, status, count, note, want] of rows) {
-    const snapshot = logic.normalizeSnapshot({ pkg: probe([]), self: probe(status), plugins: probe([]), themes: probe([]) }, now);
+    const snapshot = probeSnapshot(logic, { pkg: probe([]), self: probe(status), plugins: probe([]), themes: probe([]) }, now);
     const vgs = snapshot.sources.find(s => s.source === "vgs");
     same([vgs.count, vgs.note], [count, note], name);
     const reread = logic.parseSnapshotText(JSON.stringify(snapshot));
@@ -340,7 +397,7 @@ function verifySelf(logic) {
     ["the release package updates through the AUR command", "vgshell", "aur sync -u", "package-manager"],
     ["vgshell-git under an AUR command still needs a helper", "vgshell-git", "aur sync -u", "no-aur-helper"]
   ]) {
-    const snapshot = logic.normalizeSnapshot({ pkg: probe([]), self: probe(Object.assign({}, helperless, { package: pkg })), plugins: probe([]), themes: probe([]) }, now);
+    const snapshot = probeSnapshot(logic, { pkg: probe([]), self: probe(Object.assign({}, helperless, { package: pkg })), plugins: probe([]), themes: probe([]) }, now);
     same(snapshot.sources.find(s => s.source === "vgs").note, { kind: "reason", reason: "no-aur-helper" }, name + ": the snapshot keeps the status's reason");
     const values = logic.publishValues(logic.parseSnapshotText(JSON.stringify(snapshot)).snapshot, false, now, 6 * 60 * 60 * 1000, "", aurCommand);
     same(values.sources.find(s => s.source === "vgs").note, { kind: "reason", reason }, name);
@@ -653,11 +710,12 @@ const controls = [
   ["only a current widget hides", "hidden: hideWhenCurrent === true && state === \"current\"", "hidden: hideWhenCurrent === true && state !== \"checking\""],
   ["a warning or danger check draws attention", "case \"danger\": return \"attention\";", "case \"danger\": return \"current\";"],
   ["a running check spins", "if (v.checking === true) return \"checking\";", "if (false) return \"checking\";"],
+  ["a completed source stops spinning before the next source answers", "var spinning = v.checking === true && row.checking === true;", "var spinning = v.checking === true;"],
   ["pending needs a count", 'if (pendingOf(v) > 0) return "pending";', 'return "pending";'],
   ["a warning count takes the normal fill", "return tone === \"warning\" ? \"warning\" : \"normal\";", "return \"normal\";"],
   ["the badge is capped", "return count > BADGE_COUNT_MAX ? BADGE_COUNT_MAX + \"+\" : String(count);", "return String(count);"],
   ["the checked line reads the shared wording at now", "return \"Checked \" + timeText(lastCheck, now);", "return \"Checked \" + timeText(lastCheck, lastCheck);"],
-  ["a source with no count reads failed in the tooltip", "sources[i].count === null ? \"check failed\" : sources[i].count", "sources[i].count"],
+  ["a source with no count reads failed in the tooltip", 'var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";', "var value = row.count;"],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
   ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 && systemFirst ? SYSTEM_FIRST_TEXT : "" });', 'return Object.assign(badge, { updatable: true, detail: row.count > 0 && systemFirst ? SYSTEM_FIRST_TEXT : "" });'],
   ["a known failure cause is the row's detail", "detail: errorText(error, true) };", "detail: \"\" };"],
@@ -679,7 +737,7 @@ const controls = [
   ["the status's error decides the VGS row", "if (row.error !== null && row.error !== undefined) return sourceRow(\"vgs\", null, [], checkedAt, row.error);", ""],
   ["a reason makes the VGS note", "if (behind && row.reason !== null) note = { kind: \"reason\", reason: row.reason };", "if (false) note = null;"],
   ["helper setup keeps its own action through the snapshot", 'if (behind && row.step === "install-helper") note = { kind: "installHelper" };', 'if (false) note = null;'],
-  ["the snapshot keeps the note", "row.error === undefined ? null : row.error, row.note));", "row.error === undefined ? null : row.error, null));"],
+  ["the snapshot keeps the note", "count, row.packages, toMs(row.checkedAt), row.error, row.note)", "count, row.packages, toMs(row.checkedAt), row.error, null)"],
   ["the published row keeps the note", "var note = clone(row.note);", "var note = null;"],
   ["a reason offers no Update", "updatable: false, detail: SELF_REASON_TEXT[note.reason]", "updatable: true, detail: SELF_REASON_TEXT[note.reason]"],
   ["a compare of a commit GitHub lost names it", "[/\\bcompare=http status=404\\b/, ", "[/$^/, "],
@@ -691,7 +749,7 @@ const controls = [
   ["the check state names a new VGS version", 'text: newVersionNoted(snapshot.sources) ? "New VGS version" : "Up to date" };', 'text: "Up to date" };'],
   ["the summary names a new VGS version", 'case "newVersion": return "New VGS version";', 'case "newVersion": return "Up to date";'],
   ["a new VGS version draws the accent", 'newVersion: { icon: "refresh-cw", tone: "accent",', 'newVersion: { icon: "refresh-cw", tone: "calm",'],
-  ["the omitted packages read +N more", "more: !checking && typeof row.more === \"number\" && row.more > 0 ? \"+\" + row.more + \" more\" : \"\"", "more: \"\""],
+  ["the omitted packages read +N more", "more: typeof row.more === \"number\" && row.more > 0 ? \"+\" + row.more + \" more\" : \"\"", "more: \"\""],
   ["a checkout reads its commits behind", "if (typeof pkg.behind === \"number\") return", "if (false) return"],
   ["one source's update names its source", "return { name: \"update-source\", args: [source] };", "return { name: \"update-source\", args: [] };"],
   ["a first TUI state read counts no ended run", "if (previous === null) return false;", "if (false) return false;"],

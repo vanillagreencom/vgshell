@@ -10,7 +10,7 @@ import "../../shell/plugins/vgs.updates/UpdatesLogic.js" as Logic
 
 // Drive the production service, window and each separately observed status
 // write. Processes and startup reads finish only when the case answers them.
-// inputs: shell/plugins/vgs.updates/* shell/Hosts/SummonHost.qml shell/Core/Dispatch.js scripts/qml-tests/stand-ins/Process.qml scripts/qml-tests/stand-ins/FileView.qml
+// inputs: shell/plugins/vgs.updates/* shell/Hosts/SummonHost.qml shell/Core/Dispatch.js scripts/qml-tests/stand-ins/Process.qml scripts/qml-tests/stand-ins/SplitParser.qml scripts/qml-tests/stand-ins/FileView.qml
 Item {
     id: root
     width: 900
@@ -60,6 +60,25 @@ Item {
         }
         function checks() {
             return ProcessRegistry.processes.filter(row => row.running && row.command[0].endsWith("bin/check"));
+        }
+        // SplitParser's stand-in receives the same complete lines as the
+        // check process writes, independently of the exit signal.
+        function checkStart(check, sources) {
+            check.stdout.read(JSON.stringify({ kind: "start", sources: sources }));
+        }
+        function checkSource(check, row) {
+            check.stdout.read(JSON.stringify({ kind: "source", source: row.source, row: row }));
+        }
+        function checkComplete(check, result) {
+            check.stdout.read(JSON.stringify({ kind: "snapshot", snapshot: result }));
+            check.finish(0, 0, "", "");
+        }
+        function finishCheck(count) {
+            const check = process("bin/check");
+            const result = JSON.parse(snapshot(count));
+            checkStart(check, result.sources.map(row => row.source));
+            for (const row of result.sources) checkSource(check, row);
+            checkComplete(check, result);
         }
         function admission(value) { process("connectivity.js").finish(0, 0, JSON.stringify({ connectivity: value }), ""); }
         function startup(bootSeconds, bootId, savedRestart) {
@@ -233,8 +252,8 @@ Item {
             compare(displayedText(summary), data.summary);
             compare(summary.lineCount, 1);
         }
-        // The production footer stays one keyboard path; checking replaces
-        // a source badge with a bare spinner, not a spinner inside a badge.
+        // The footer stays one keyboard path, and the ongoing check adds
+        // its spinner beside the source's existing result.
         function test_flyout_footer_and_checking_row() {
             startup();
             view.width = 700; view.height = 700;
@@ -259,6 +278,7 @@ Item {
             }
             verify(reachedRefresh && reachedLog, "both icon actions take keyboard focus");
             view.open("{}"); admission(4);
+            checkStart(process("bin/check"), ["pacman"]);
             compare(refresh.lock.locked, true);
             verify(refresh.disabledReason !== "");
             wait(0);
@@ -269,7 +289,7 @@ Item {
             const badge = accessories.find(item => item.displayedText !== undefined && item.tone !== undefined);
             const spinner = accessories.find(item => item.running !== undefined && item.size !== undefined);
             verify(badge !== undefined && spinner !== undefined);
-            compare(badge.visible, false); compare(spinner.visible, true);
+            compare(badge.visible, true); compare(spinner.visible, true);
             compare(spinner.parent, badge.parent);
         }
         // Source diagnostics come from bin/check. Their rendered detail
@@ -278,7 +298,7 @@ Item {
             return [
                 { tag: "unknown", error: "exit=1 network down", detail: "" },
                 { tag: "absent", error: null, detail: "" },
-                { tag: "timeout", error: "timeout=120", detail: "The update check took too long." },
+                { tag: "timeout", error: "timeout=120", detail: "System packages did not answer within 2 minutes." },
                 { tag: "missing tool", error: "helper-missing=checkupdates", detail: "A tool needed for this check is missing." }
             ];
         }
@@ -319,7 +339,7 @@ Item {
             const footerTop = footer.mapToItem(view, 0, 0).y;
             verify(footerTop >= 0 && footerTop + footer.height <= view.height, "the footer stays inside the capped window");
         }
-        function test_open_waits_for_startup_and_never_unmasks_a_mixed_result() {
+        function test_open_waits_for_startup_and_shows_each_source_as_it_answers() {
             view.open("{}");
             compare(view.view.state, "checking", "the opening frame is masked before startup reads answer");
             // The independent last-run read may run while refresh admission waits.
@@ -330,24 +350,114 @@ Item {
             compare(checks().length, 0, "admission precedes every check");
             admission(4);
             compare(service.requestCheck("ipc"), "queued", "open/manual requests join this refresh");
+            const check = process("bin/check");
+            checkStart(check, ["pacman", "aur"]);
             const during = Logic.windowRows(root.values)[0];
-            compare([during.spinning, during.badge, during.lines.length, during.detail, during.more, during.updatable], [true, "", 0, "", "", false]);
+            compare([during.spinning, during.badge, during.lines.length, during.updatable], [true, "97", 1, false]);
             compare(Logic.widgetView(root.values, false).badge, "");
-            process("bin/check").finish(0, 0, snapshot(3), "");
+            const result = JSON.parse(snapshot(3));
+            const aur = { source: "aur", count: 1, packages: [{ name: "new-tool", old: "2", new: "3" }], checkedAt: result.checkedAt, error: null };
+            result.sources.push(aur);
+            checkSource(check, aur);
+            compare(view.rows.map(row => [row.source, row.spinning, row.badge, row.updatable]),
+                [["pacman", true, "97", false], ["aur", false, "1", true]], "only the unfinished source spins");
+            compare(view.rows[1].lines, ["new-tool 2 → 3"]);
+            compare(check.running, true);
+            checkSource(check, result.sources[0]);
+            checkComplete(check, result);
             compare(service.checking, false);
-            compare(root.values.pending, 3);
+            compare(root.values.pending, 4);
             compare(Logic.windowRows(root.values)[0].badge, "3");
             for (const values of root.observed) {
                 if (values.checking === true) {
                     compare(Logic.widgetView(values, false).badge, "");
-                    for (const row of Logic.windowRows(values))
-                        compare([row.spinning, row.badge, row.lines.length, row.updatable], [true, "", 0, false]);
                 } else if (values.admission === "online") {
-                    compare(values.pending, 3, "no publication exposes an old total as the new answer");
+                    compare(values.pending, 4, "the widget's next count belongs to the completed check");
                     compare(values.sources[0].count, 3);
                 }
             }
             compare(checks().length, 0, "joining did not queue a duplicate");
+        }
+        function test_retry_requires_a_committed_timeout() {
+            startup();
+            view.open("{}");
+            admission(4);
+            const timedOut = { source: "pacman", count: null, packages: [], checkedAt: Date.now(), error: "timeout=120" };
+            let check = process("bin/check");
+            checkStart(check, ["pacman", "aur"]);
+            checkSource(check, timedOut);
+            check.finish(1, 0, "", "");
+            compare(view.rows[0].detail, "System packages did not answer within 2 minutes.");
+            compare(view.rows[0].retryable, false, "the timeout was published but the check never committed it");
+            compare(root.facade.ipc.call("retry", "pacman"), "refused: check=source");
+            compare(requests(), 0);
+
+            view.refresh();
+            admission(4);
+            check = process("bin/check");
+            checkStart(check, ["pacman"]);
+            checkSource(check, timedOut);
+            checkComplete(check, { checkedAt: Date.now(), sources: [timedOut], error: null });
+            compare(view.rows[0].retryable, true);
+            compare(root.facade.ipc.call("retry", "pacman"), "started");
+            admission(4);
+            compare(process("bin/check").command.slice(-2), ["--source", "pacman"]);
+        }
+        function test_failed_retry_keeps_the_committed_result_data() {
+            return [
+                { tag: "missing executable", connectivity: 4, diagnostic: "reason=absent", detail: "A tool needed for this check is missing." },
+                { tag: "command failure", connectivity: 4, diagnostic: "unexpected", detail: "The retry failed." },
+                { tag: "offline", connectivity: 1, detail: "The retry could not start without an internet connection." },
+                { tag: "unreadable connectivity", connectivity: 0, detail: "VGS could not check internet access for the retry." }
+            ];
+        }
+        function test_failed_retry_keeps_the_committed_result(data) {
+            startup();
+            view.open("{}");
+            admission(4);
+            const result = JSON.parse(snapshot(3));
+            const timedOut = { source: "flatpak", count: null, packages: [], checkedAt: result.checkedAt, error: "timeout=120" };
+            result.sources.push(timedOut);
+            let check = process("bin/check");
+            checkStart(check, ["pacman", "flatpak"]);
+            for (const row of result.sources) checkSource(check, row);
+            checkComplete(check, result);
+            const state = root.values.checkState;
+            const oldSystem = root.values.sources[0];
+            const oldCadence = service.failedAt;
+
+            compare(root.facade.ipc.call("retry", "flatpak"), "started");
+            compare(view.rows[0].updatable, true, "retry admission keeps System available");
+            admission(data.connectivity);
+            if (data.connectivity === 4) {
+                check = process("bin/check");
+                checkStart(check, ["flatpak"]);
+                checkSource(check, Object.assign({}, timedOut, { error: data.diagnostic }));
+                compare(view.rows[1].retryable, true, "an uncommitted result cannot displace the original timeout");
+                check.finish(2, 0, "", data.diagnostic);
+            } else {
+                compare(checks().length, 0);
+            }
+            compare(service.checking, false);
+            compare(service.failedAt, oldCadence);
+            compare(root.values.admission, "online");
+            compare(root.values.checkState, state);
+            compare(root.values.sources[0], oldSystem);
+            compare(root.values.sources[1].error, "timeout=120");
+            compare(view.rows[0].updatable, true);
+            compare(view.rows[1].retryable, true);
+            compare(view.rows[1].detail, "Flatpak did not answer within 2 minutes. " + data.detail);
+
+            compare(root.facade.ipc.call("retry", "flatpak"), "started");
+            admission(4);
+            check = process("bin/check");
+            const repeated = Object.assign({}, timedOut, { error: "timeout=60" });
+            checkStart(check, ["flatpak"]);
+            checkSource(check, repeated);
+            checkComplete(check, Object.assign({}, result, { sources: [result.sources[0], repeated] }));
+            compare(view.rows[1].detail, "Flatpak did not answer within 1 minute.");
+            compare(view.rows[1].retryable, true);
+            compare(view.rows[0].updatable, true);
         }
         function test_offline_and_unavailable_never_start_a_check_data() {
             return [{ tag: "none", value: 1, state: "offline" }, { tag: "portal", value: 2, state: "offline" },
@@ -373,10 +483,10 @@ Item {
         function test_a_run_that_checked_starts_no_second_check() {
             startup(); view.open("{}"); admission(4);
             compare(root.facade.ipc.call("check", "run"), "queued", "the run's own check joins the open's refresh");
-            process("bin/check").finish(0, 0, snapshot(3), "");
+            finishCheck(3);
             compare(root.values.checking, true);
             compare(root.values.pending, 97, "a refresh the run's check joined is replaced, never published");
-            admission(4); process("bin/check").finish(0, 0, snapshot(2), "");
+            admission(4); finishCheck(2);
             compare(root.values.pending, 2);
             endRun(1);
             compare(service.checking, false, "the run's end starts no third check");
@@ -533,7 +643,7 @@ Item {
             readPackageLog(mesaUpgrade());
             finishRestartJudge("upgrade mesa\n", "reboot mesa\n");
             admission(4);
-            process("bin/check").finish(0, 0, snapshot(1), "");
+            finishCheck(1);
             endRun(1);
             const outcome = { version: 1, ended: "finished", title: "", text: "", remedy: "", endedAt: 1000 };
             process("outcome").finish(0, 0, JSON.stringify(outcome), "");
@@ -580,7 +690,7 @@ Item {
             log += completed(31);
             compare(root.facade.ipc.call("check", "run"), "started");
             readPackageLog(log);
-            admission(4); process("bin/check").finish(0, 0, snapshot(1), "");
+            admission(4); finishCheck(1);
             compare(service.checking, false, "the run's transactions start no second check");
             endRun(1);
             compare(requests(), 0, "the run's end starts no check");
@@ -603,7 +713,7 @@ Item {
             endRun(1);
             readPackageLog(log);
             compare(requests(), 1, "the TUI's end checks once");
-            admission(4); process("bin/check").finish(0, 0, snapshot(1), "");
+            admission(4); finishCheck(1);
             log += "[2026-11-21T05:50:40-0800] [PACMAN] synchronizing package lists\n";
             packageLogView(true).change();
             settle(true);
@@ -628,7 +738,7 @@ Item {
             if (data.ranCheck) {
                 compare(root.facade.ipc.call("check", "run"), "started");
                 readPackageLog(log);
-                admission(4); process("bin/check").finish(0, 0, snapshot(1), "");
+                admission(4); finishCheck(1);
                 compare(service.checking, false);
             }
             log += completed(40);
@@ -648,17 +758,22 @@ Item {
             packageLogView(true).change();
             settle(true);
             readPackageLog(log);
-            admission(4); process("bin/check").finish(0, 0, snapshot(3), "");
+            admission(4); finishCheck(3);
             compare(root.values.pending, 97, "the replaced result is never published");
             compare(requests(), 1, "the replacement starts");
         }
         // expected-log: updates: refused: status=test-unavailable -- planted publication failure
         function test_refused_publication_never_clears_the_mask() {
             startup(); view.open("{}"); admission(4);
+            const check = process("bin/check");
+            const result = JSON.parse(snapshot(3));
+            checkStart(check, ["pacman"]);
+            checkSource(check, result.sources[0]);
             root.refuseKey = "sources";
-            process("bin/check").finish(0, 0, snapshot(3), "");
+            checkComplete(check, result);
             compare(root.values.checking, true); compare(service.checking, true);
-            compare(Logic.windowRows(root.values)[0].badge, "");
+            compare(Logic.widgetView(root.values, false).badge, "");
+            compare(Logic.windowRows(root.values)[0].badge, "3");
         }
     }
 }

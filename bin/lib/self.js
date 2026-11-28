@@ -16,11 +16,12 @@
 //   self.js helper
 //       the binary of the AUR helper `vgshell pkg detect` finds, its `aur`
 //       overlay, or `-` with none
-//   self.js report text|json <version> <method> <package> <current> <manager> <latest> <behind> <helper> <error>
+//   self.js report text|json <version> <method> <package> <current> <manager> <latest> <behind> <helper> <error> [--aur-result]
 //       judge `behind`, the step an update takes and the reason none runs,
 //       and print the status; a behind paru git package also reads the
 //       package owner's AUR check to select its existing upgrade instead
-//       of a separate rebuild. <manager> is the package manager detect
+//       of a separate rebuild. With --aur-result it reads the already
+//       completed AUR row (or null when absent) on stdin. <manager> is the package manager detect
 //       printed, <behind> a checkout's count of upstream commits it lacks
 //       or vgshell-git's `changed` answer; `-` is an absent value
 //   self.js install <repository> <data-home> <root> <current> <shell-tree>
@@ -582,7 +583,22 @@ const AUR_PRIMARY = packageTable.managerRow("aur").requires;
 // structured result, never the helper's install table or its config.
 // https://github.com/Morganamilo/paru/blob/v2.2.0/src/query.rs
 // https://github.com/Morganamilo/paru/blob/v2.2.0/src/upgrade.rs
-function aurDevelUpdate(pkg) {
+function readAurResult() {
+    const query = childProcess.spawnSync(process.execPath,
+        [path.join(__dirname, "..", "vgshell-pkg"), "check", "--json", "--source", "aur"], { encoding: "utf8" });
+    if (query.error !== undefined) refuse("aur-check=failed error=" + query.error.code);
+    if (query.status !== 0) refuse("aur-check=failed exit=" + query.status, undefined, 1, query.stderr);
+    let rows;
+    try {
+        rows = JSON.parse(query.stdout);
+    } catch (e) {
+        refuse("aur-check=unreadable");
+    }
+    if (!Array.isArray(rows) || rows.length !== 1) refuse("aur-check=unreadable");
+    return rows[0];
+}
+
+function aurDevelUpdate(pkg, aurResult) {
     const text = run([path.join(__dirname, "..", "vgshell"), "plugin", "settings", "vgs.updates"], {}, "updates-settings=failed");
     let settings;
     try {
@@ -596,21 +612,12 @@ function aurDevelUpdate(pkg) {
     // canonical upgrade. An unknown custom command retains its original
     // argv and cannot promise that paru's pending devel target is built.
     if (words.length > 0 && require("./pkg-review.js").customMode(words) !== "table") return false;
-    const query = childProcess.spawnSync(process.execPath,
-        [path.join(__dirname, "..", "vgshell-pkg"), "check", "--json", "--source", "aur"], { encoding: "utf8" });
-    if (query.error !== undefined) refuse("aur-check=failed error=" + query.error.code);
-    if (query.status !== 0) refuse("aur-check=failed exit=" + query.status, undefined, 1, query.stderr);
-    let rows;
-    try {
-        rows = JSON.parse(query.stdout);
-    } catch (e) {
-        refuse("aur-check=unreadable");
-    }
-    if (!Array.isArray(rows) || rows.length !== 1 || rows[0] === null || rows[0].source !== "aur")
-        refuse("aur-check=unreadable");
-    const row = rows[0];
+    const row = aurResult === undefined ? readAurResult() : aurResult;
+    if (row === null) refuse("aur-check=unavailable");
+    if (row.source !== "aur") refuse("aur-check=unreadable");
     if (typeof row.error === "string") refuse("aur-check=" + row.error);
-    if (row.error !== null || !Array.isArray(row.packages) || row.count !== row.packages.length)
+    if (row.error !== null || !Array.isArray(row.packages) || row.count !== row.packages.length
+        || !row.packages.every(entry => entry !== null && typeof entry.name === "string" && typeof entry.new === "string"))
         refuse("aur-check=unreadable");
     return row.packages.some(entry => entry.name === pkg && entry.new === "latest-commit");
 }
@@ -624,26 +631,26 @@ function aurDevelUpdate(pkg) {
 // to update it, a package the system's packages update (the AUR helper's
 // upgrade for the AUR release package, the primary manager's elsewhere),
 // and a Nix tree its flake updates.
-function update(method, pkg, manager, helper) {
+function update(method, pkg, manager, helper, aurResult) {
     if (method === "checkout" || method === "curl") return { step: "self", reason: null };
     if (method === "nix") return { step: "none", reason: "nix" };
     if (method !== "package") throw new Error("self.js: method=" + method + " has no update step");
     if (manager === AUR_PRIMARY && pkg === "vgshell-git" && helper === null) return { step: "install-helper", reason: null };
     if (manager === AUR_PRIMARY && helper === null) return { step: "none", reason: "no-aur-helper" };
     if (manager === AUR_PRIMARY && pkg === "vgshell-git") {
-        if (helper === "paru" && aurDevelUpdate(pkg)) return { step: "aur-upgrade", reason: null };
+        if (helper === "paru" && aurDevelUpdate(pkg, aurResult)) return { step: "aur-upgrade", reason: null };
         return { step: "rebuild", reason: null };
     }
     return { step: "none", reason: "package-manager" };
 }
 
-function report(format, fields) {
+function report(format, fields, aurResult) {
     const [version, method, pkg, current, manager, latest, fact, helper, error] = fields.map(v => (v === "-" || v === "" ? null : v));
     const status = { version, method, package: pkg, current, latest, behind: null, step: null, reason: null, error };
     if (error === null) {
         try {
             status.behind = behind(method, pkg, current, latest, fact);
-            Object.assign(status, status.behind ? update(method, pkg, manager, helper) : { step: "none", reason: null });
+            Object.assign(status, status.behind ? update(method, pkg, manager, helper, aurResult) : { step: "none", reason: null });
         } catch (e) {
             if (!(e instanceof Refusal)) throw e;
             status.error = e.first;
@@ -687,10 +694,20 @@ if (require.main === module) main(() => {
         if (args.length !== 0) usage("helper-arguments=" + JSON.stringify(args));
         process.stdout.write((aurHelper() || "-") + "\n");
         return undefined;
-    case "report":
-        if (args.length !== 10 || !["text", "json"].includes(args[0])) usage("report-arguments=" + JSON.stringify(args));
-        report(args[0], args.slice(1));
+    case "report": {
+        if (!["text", "json"].includes(args[0]) || (args.length !== 10 && (args.length !== 11 || args[10] !== "--aur-result")))
+            usage("report-arguments=" + JSON.stringify(args));
+        let aurResult;
+        if (args.length === 11) {
+            try {
+                aurResult = JSON.parse(fs.readFileSync(0, "utf8"));
+            } catch (e) {
+                refuse("aur-check=unreadable");
+            }
+        }
+        report(args[0], args.slice(1, 10), aurResult);
         return undefined;
+    }
     case "migrate-curl-stage":
         if (args.length !== 3) usage("migrate-curl-stage-arguments=" + JSON.stringify(args));
         return migrateCurlStage(...args);

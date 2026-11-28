@@ -25,6 +25,13 @@ Item {
     // Startup, admission, execution and publication are one refresh lifetime.
     property string phase: "idle"
     readonly property bool checking: phase !== "idle"
+    property string checkSource: ""
+    property var checkStream: null
+    // A failed stream can still have delivered valid source results. They
+    // stay visible without advancing the last completed check or its timer.
+    property var partialReadings: null
+    // Retry errors belong to their committed source until it answers again.
+    property var retryFailures: ({})
     property string admission: "unknown"
     // Whether a run's end, its own check or its TUI's, arrived during a
     // refresh that may have read the packages before the run's last step:
@@ -143,6 +150,7 @@ Item {
             if (reply !== "ok") root.showUpdateRefusal(reply);
         });
         shell.ipc.handle("check", arg => root.requestCheck(arg === "run" ? "run" : "ipc"));
+        shell.ipc.handle("retry", source => root.retrySource(source));
         shell.ipc.handle("update-all", () => root.updateAll());
         shell.ipc.handle("reboot-notice-answer", choice => root.answerRebootNotice(choice));
         shell.ipc.handle("reboot-notice-dismissed", () => {
@@ -249,15 +257,29 @@ Item {
         if (cleared !== "ok") console.error("updates: " + cleared);
     }
 
-    function requestCheck(reason) {
+    function retrySource(source) {
+        if (checking) return "busy";
+        if (snapshot === null || !Logic.retryableSource(snapshot.sources, source)
+            || (partialReadings !== null && !Logic.retryableSource(partialReadings.rows, source)))
+            return "refused: check=source";
+        return requestCheck("retry", source);
+    }
+
+    function requestCheck(reason, source) {
         if (reason === "run") {
             runChecked = true;
             rebasePackageLog();
         }
         if (checking && phase !== "publishing") {
-            if (reason === "run" || reason === "tui" || reason === "log") queued = true;
+            if (!queued && (reason === "run" || reason === "tui" || reason === "log")) {
+                queued = true;
+                checkStream = null;
+                publishNow();
+            }
             return "queued";
         }
+        checkSource = source ?? "";
+        checkStream = null;
         phase = "startup";
         if (!publishNow()) {
             phase = "publishing";
@@ -275,10 +297,12 @@ Item {
     }
 
     function finishRefresh() {
-        // Keep the mask through the one replacement, including offline
-        // admission.
+        // A transaction or TUI completion replaces the check, keeping
+        // admission and unfinished results unpublished for the old run.
         if (queued) {
             queued = false;
+            checkSource = "";
+            checkStream = null;
             phase = "startup";
             beginAdmission();
             return;
@@ -308,17 +332,67 @@ Item {
         cadence.restart();
     }
 
-    function acceptText(text, cached) {
+    function acceptCache(text) {
         const judged = Logic.parseSnapshotText(text);
         if (!judged.ok) {
             console.warn("updates: cache refused: " + judged.error);
             return false;
         }
-        snapshot = Object.assign(judged.snapshot, { cached: cached });
+        snapshot = Object.assign(judged.snapshot, { cached: true });
         checkFailure = "";
         failedAt = -1;
-        if (cached) { publishNow(); schedule(); }
+        publishNow();
+        schedule();
         return true;
+    }
+
+    function takeCheckFrame(line) {
+        if (queued) return;
+        const previous = partialReadings !== null ? partialReadings.rows : snapshot === null ? [] : snapshot.sources;
+        checkStream = Logic.checkFrame(checkStream, line, previous, checkSource);
+        if (checkSource === "" && checkStream.error === undefined && checkStream.snapshot === null) publishNow();
+    }
+
+    function recordRetryFailure(reason) {
+        retryFailures = Object.assign({}, retryFailures, { [checkSource]: Logic.retryFailureText(reason) });
+    }
+
+    function finishCheck(done, stderr) {
+        if (!queued) {
+            const stream = checkStream;
+            if (done !== null && done.code === 0 && stream !== null && stream.error === undefined && stream.snapshot !== null) {
+                snapshot = Logic.checkSnapshot(snapshot, stream, checkSource);
+                if (checkSource === "") {
+                    partialReadings = null;
+                    failedAt = -1;
+                    checkFailure = "";
+                    retryFailures = {};
+                } else {
+                    if (partialReadings !== null) {
+                        const updated = Logic.completedReadings(stream);
+                        partialReadings = Object.assign(updated, { completed: partialReadings.completed.concat(updated.completed) });
+                    }
+                    const failures = Object.assign({}, retryFailures);
+                    delete failures[checkSource];
+                    retryFailures = failures;
+                }
+            } else {
+                const line = String(stderr || "").split("\n").find(line => line !== "") || "no-output";
+                const failure = done === null ? "start=failed"
+                    : done.code !== 0 ? "exit=" + done.code + " " + line
+                    : stream?.error ?? "unparseable check completion";
+                if (checkSource === "") {
+                    if (stream !== null && stream.completed?.length > 0)
+                        partialReadings = Logic.completedReadings(stream);
+                    checkFailure = failure;
+                    failedAt = Date.now();
+                } else {
+                    recordRetryFailure(failure);
+                }
+            }
+        }
+        checkStream = null;
+        finishRefresh();
     }
 
     function takeOutcome(outcome) {
@@ -410,8 +484,12 @@ Item {
     function publishNow(completed) {
         if (shell === null) return false;
         const notice = Logic.rebootNoticeValue(rebootStep);
-        const values = Object.assign(Logic.publishValues(snapshot, completed === true ? false : checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission),
-            { admission: admission, lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
+        // Retry keeps the last committed reading visible until its source
+        // result has a successful process exit and a committed snapshot.
+        const reading = checkSource === "" && checkStream?.rows !== undefined ? checkStream : partialReadings;
+        const retry = { source: checkSource, failures: retryFailures };
+        const values = Object.assign(Logic.publishValues(snapshot, completed !== true && checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission, reading, retry),
+            { lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
                 restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread } },
             { rebootNotice: notice, rebootNotices: Logic.rebootNoticeChoices(notice), rebootNoticeOwner: Logic.rebootNoticeOwnerValue(rebootStep) });
         const writes = Logic.statusWrites(reported, values);
@@ -436,7 +514,7 @@ Item {
         printErrors: false
         onLoaded: {
             root.cacheRead = true;
-            root.acceptText(text(), true);
+            root.acceptCache(text());
             root.maybeCheck();
         }
         onLoadFailed: error => {
@@ -621,13 +699,16 @@ Item {
             if (running) return;
             const done = completion;
             completion = null;
-            root.admission = Logic.connectivityAdmission(done, connectivityOut.text);
-            if (root.admission === "online") {
+            const connectivity = Logic.connectivityAdmission(done, connectivityOut.text);
+            if (root.checkSource === "") root.admission = connectivity;
+            if (connectivity === "online") {
                 root.phase = "check";
-                checkProc.command = [root.checkScript, "--vgshell", root.vgshellPath];
+                const command = [root.checkScript, "--vgshell", root.vgshellPath];
+                checkProc.command = root.checkSource === "" ? command : command.concat(["--source", root.checkSource]);
                 checkProc.running = true;
             } else {
-                root.failedAt = Date.now();
+                if (root.checkSource === "") root.failedAt = Date.now();
+                else if (!root.queued) root.recordRetryFailure(connectivity);
                 root.finishRefresh();
             }
         }
@@ -635,9 +716,11 @@ Item {
 
     // Process reports exited before running becomes false, after its
     // collectors finish (quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process).
+    // SplitParser sends each newline-delimited frame while the process runs:
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/SplitParser/
     Process {
         id: checkProc
-        stdout: StdioCollector { id: checkOut }
+        stdout: SplitParser { onRead: line => root.takeCheckFrame(line) }
         stderr: StdioCollector { id: checkErr }
         property var completion: null
         onExited: (code, status) => { completion = { code: code, status: status }; }
@@ -645,15 +728,7 @@ Item {
             if (running) return;
             const done = completion;
             completion = null;
-            if (done !== null && done.code === 0 && root.acceptText(checkOut.text, false)) {
-                root.checkFailure = "";
-                root.failedAt = -1;
-            } else {
-                const line = String(checkErr.text || "").split("\n").filter(l => l !== "")[0] || "no-output";
-                root.checkFailure = (done === null ? "start=failed" : "exit=" + done.code) + " " + line;
-                root.failedAt = Date.now();
-            }
-            root.finishRefresh();
+            root.finishCheck(done, checkErr.text);
         }
     }
 

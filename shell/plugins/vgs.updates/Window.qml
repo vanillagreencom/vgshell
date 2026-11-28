@@ -13,7 +13,8 @@ import "UpdatesLogic.js" as Logic
 // Package review settings, which opens the Packages page, so
 // the link takes no height from the sources. It draws the
 // status the service publishes and runs nothing itself: Refresh asks the
-// service's `check` through the plugin's own IPC. Update all asks
+// service's `check` through the plugin's own IPC. Retry checks the
+// one package source that timed out. Update all asks
 // that service to offer the reboot-notice choice before its TUI; a source
 // update and the log open their TUIs directly (UpdatesLogic.tuiRequest). The
 // window asks to be `size.panel.lg` wide and fits its content up to
@@ -34,6 +35,8 @@ FocusScope {
         : requestState === "failed" ? Object.assign({}, published, { checking: false, admission: "unavailable" }) : published
     readonly property var view: Logic.widgetView(values, false)
     readonly property var rows: Logic.windowRows(values)
+    readonly property bool waitingForSources: view.spinning && !rows.some(row => row.spinning)
+    readonly property string refreshDisabledReason: view.spinning ? "An update check is running. Wait for it to finish." : ""
     // How the last update run ended (UpdatesLogic.runOutcome), or null.
     readonly property var outcome: values.lastRun ?? null
     readonly property var restartReading: values.restartReading ?? ({})
@@ -65,7 +68,7 @@ FocusScope {
     function refresh() {
         requestState = "opening";
         // ipc.call invokes the registered handler synchronously (plugin API,
-        // IPC). Its first status write masks the old readings before return.
+        // IPC). Its first status write starts the refresh before return.
         const reply = answered(shell.ipc.call("check", ""));
         if (reply !== "started" && reply !== "queued") {
             requestState = "failed";
@@ -135,11 +138,11 @@ FocusScope {
                     spacing: Theme.control.gap
                     Spinner {
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: root.view.spinning
+                        visible: root.waitingForSources
                     }
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - (root.view.spinning ? Theme.spinner.size + parent.spacing : 0)
+                        width: parent.width - (root.waitingForSources ? Theme.spinner.size + parent.spacing : 0)
                         Label {
                             width: Math.min(implicitWidth, parent.width - checkedLabel.width)
                             role: "hint"
@@ -225,15 +228,14 @@ FocusScope {
                     // Unique details open with the row.
                     expanded: modelData.detail !== ""
                     Component.onCompleted: if (index === 0) sections.firstFocus = focusItem
-                    // The count stands beside an Update button only for a
-                    // source that can update.
+                    // A source keeps its last count until its check answers.
                     trailing: [
                         Badge {
                             anchors.verticalCenter: parent.verticalCenter
                             size: "md"
                             text: source.modelData.badge
                             tone: source.modelData.badgeTone
-                            visible: !source.modelData.spinning
+                            visible: text !== ""
                         },
                         Spinner {
                             anchors.verticalCenter: parent.verticalCenter
@@ -245,6 +247,13 @@ FocusScope {
                             visible: source.modelData.updatable
                             text: source.modelData.actionText === undefined ? "Update" : source.modelData.actionText
                             onClicked: root.run("source", source.modelData.source)
+                        },
+                        RowAction {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: source.modelData.retryable === true
+                            text: "Retry"
+                            disabledReason: root.refreshDisabledReason
+                            onClicked: root.answered(root.shell.ipc.call("retry", source.modelData.source))
                         }
                     ]
 
@@ -283,10 +292,6 @@ FocusScope {
             wrapMode: Text.Wrap
         }
 
-        Spinner {
-            visible: root.rows.length === 0 && root.view.spinning
-        }
-
         footer: [
             Row {
                 width: layout.contentWidth
@@ -305,7 +310,7 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     label: "Refresh"
                     iconName: "refresh-cw"
-                    disabledReason: root.view.spinning ? "An update check is running. Wait for it to finish." : ""
+                    disabledReason: root.refreshDisabledReason
                     onClicked: root.refresh()
                 }
                 IconButton {

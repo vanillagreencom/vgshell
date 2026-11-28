@@ -115,6 +115,11 @@ function parseProbeJson(name, probe) {
     }
 }
 
+function normalizePackageRow(row) {
+    if (!isPlainObject(row) || typeof row.source !== "string") return null;
+    return sourceRow(row.source, row.count === null ? null : Number(row.count), row.packages, toMs(row.checkedAt), row.error);
+}
+
 // `vgshell pkg check --json` rows, primary first. With no manager detected it
 // prints `[]`, so the snapshot holds only the VGS rows; a probe that failed
 // as a whole is one `packages` row carrying the failure.
@@ -122,13 +127,7 @@ function normalizePkg(probe) {
     var parsed = parseProbeJson("pkg", probe);
     if (!parsed.ok) return [sourceRow("packages", null, [], null, parsed.error)];
     if (!Array.isArray(parsed.value)) return [sourceRow("packages", null, [], null, "unparseable pkg")];
-    var out = [];
-    for (var i = 0; i < parsed.value.length; i++) {
-        var row = parsed.value[i];
-        if (!isPlainObject(row) || typeof row.source !== "string") continue;
-        out.push(sourceRow(row.source, row.count === null ? null : Number(row.count), row.packages, toMs(row.checkedAt), row.error === undefined ? null : row.error));
-    }
-    return out;
+    return parsed.value.map(normalizePackageRow).filter(function (row) { return row !== null; });
 }
 
 // The steps `vgshell self status` names an update by, each with the reasons
@@ -205,17 +204,6 @@ function normalizeOutdated(source, probe, checkedAt) {
     return sourceRow(source, count, packages, checkedAt, errors.length > 0 ? errors.join("; ") : null);
 }
 
-// PROBES holds the four probe results.
-function normalizeSnapshot(probes, now) {
-    var checkedAt = typeof now === "number" ? now : Date.now();
-    var sources = [];
-    sources = sources.concat(normalizePkg(probes.pkg));
-    sources.push(normalizeSelf(probes.self, checkedAt, sources));
-    sources.push(normalizeOutdated("plugins", probes.plugins, checkedAt));
-    sources.push(normalizeOutdated("themes", probes.themes, checkedAt));
-    return { checkedAt: checkedAt, sources: sources, error: null };
-}
-
 function parseSnapshotText(text) {
     var parsed;
     try {
@@ -244,13 +232,81 @@ function snapshotFromObject(value) {
     if (!Array.isArray(value.sources)) return { ok: false, error: "sources" };
     var sources = [];
     for (var i = 0; i < value.sources.length; i++) {
-        var row = value.sources[i];
-        if (!isPlainObject(row) || typeof row.source !== "string") return { ok: false, error: "sources." + i };
-        var count = row.count === null ? null : Number(row.count);
-        if (count !== null && (!isFinite(count) || Math.floor(count) !== count || count < 0)) return { ok: false, error: "sources." + i + ".count" };
-        sources.push(sourceRow(row.source, count, row.packages, toMs(row.checkedAt), row.error === undefined ? null : row.error, row.note));
+        var reading = snapshotRow(value.sources[i]);
+        if (reading.row === undefined) return { ok: false, error: "sources." + i + reading.error };
+        sources.push(reading.row);
     }
     return { ok: true, snapshot: { checkedAt: checkedAt, sources: sources, error: value.error === undefined ? null : value.error } };
+}
+
+function snapshotRow(row) {
+    if (!isPlainObject(row) || typeof row.source !== "string") return { error: "" };
+    var count = row.count === null ? null : Number(row.count);
+    if (count !== null && (!isFinite(count) || Math.floor(count) !== count || count < 0)) return { error: ".count" };
+    return { row: sourceRow(row.source, count, row.packages, toMs(row.checkedAt), row.error, row.note) };
+}
+
+// bin/check names its pending sources, completes each once, then returns
+// the snapshot it committed. Keep the previous result until its source
+// answers. A null row means the check found that source absent.
+function checkFrame(reading, text, previous, target) {
+    function refused(reason) { return Object.assign({}, reading, { error: "unparseable check " + reason }); }
+    if (reading !== null && reading.error !== undefined) return reading;
+    var frame;
+    try { frame = JSON.parse(text); }
+    catch (error) { return refused("frame"); }
+    if (!isPlainObject(frame)) return refused("frame");
+    if (reading === null) {
+        if (frame.kind !== "start" || !Array.isArray(frame.sources) || frame.sources.length === 0
+            || frame.sources.some(function (id, index) { return typeof id !== "string" || id === "" || frame.sources.indexOf(id) !== index; })
+            || (target !== "" && (frame.sources.length !== 1 || frame.sources[0] !== target))) return refused("start");
+        var rows = target === "" ? frame.sources.map(function (id) {
+            return previous.find(function (row) { return row.source === id; }) || sourceRow(id, null, [], null);
+        }) : previous;
+        return { pending: frame.sources, rows: rows, completed: [], snapshot: null };
+    }
+    if (reading.snapshot !== null) return refused("after-snapshot");
+    if (frame.kind === "snapshot") {
+        var judged = snapshotFromObject(frame.snapshot);
+        if (!judged.ok || reading.pending.length !== 0) return refused("snapshot");
+        var expected = reading.rows;
+        var actual = judged.snapshot.sources;
+        if (target !== "") {
+            expected = expected.filter(function (row) { return row.source === target; });
+            actual = actual.filter(function (row) { return row.source === target; });
+        }
+        if (!sameJson(actual, expected)) return refused("snapshot-results");
+        return Object.assign({}, reading, { snapshot: judged.snapshot });
+    }
+    if (frame.kind !== "source" || reading.pending.indexOf(frame.source) < 0) return refused("source");
+    var result = frame.row === null ? null : snapshotRow(frame.row).row;
+    if (frame.row !== null && (result === undefined || result.source !== frame.source)) return refused("row");
+    var aur = frame.aur === undefined ? null : snapshotRow(frame.aur).row;
+    if (frame.aur !== undefined && (frame.source !== "vgs" || aur === undefined || aur.source !== "aur" || reading.completed.indexOf("aur") < 0))
+        return refused("aur");
+    var next = replaceSource(reading.rows, frame.source, result);
+    if (aur !== null) next = replaceSource(next, "aur", aur);
+    return { pending: reading.pending.filter(function (id) { return id !== frame.source; }),
+        rows: next, completed: reading.completed.concat([frame.source]), snapshot: null };
+}
+
+function replaceSource(rows, id, replacement) {
+    return rows.map(function (row) { return row.source === id ? replacement : row; })
+        .filter(function (row) { return row !== null; });
+}
+
+function completedReadings(reading) {
+    return { rows: reading.rows.filter(function (row) {
+        return reading.pending.indexOf(row.source) < 0 || row.checkedAt !== null || row.count !== null || row.error !== null;
+    }), pending: null, completed: reading.completed };
+}
+
+// A source retry advances only that reading. Another client may have
+// refreshed the shared cache since this window read it.
+function checkSnapshot(previous, reading, target) {
+    if (target === "" || previous === null) return Object.assign({}, reading.snapshot, { cached: false });
+    var row = reading.rows.find(function (candidate) { return candidate.source === target; }) || null;
+    return Object.assign({}, previous, { sources: replaceSource(previous.sources, target, row) });
 }
 
 function pendingCount(snapshot) {
@@ -325,6 +381,15 @@ function errorText(reason, causeOnly) {
     return causeOnly === true ? "" : checkText(CHECK_FAILED[0], CHECK_FAILED[1], false);
 }
 
+function retryFailureText(reason) {
+    switch (reason) {
+    case "offline": return "The retry could not start without an internet connection.";
+    case "unavailable": return "VGS could not check internet access for the retry.";
+    case "start=failed": return "The retry could not start.";
+    default: return errorText(reason, true) || "The retry failed.";
+    }
+}
+
 // The window's sentence for HINT, a hint checkState wrote: the same cause
 // with the window's ending. The core's `state` value takes only its fixed
 // keys (PluginLogic STATUS_STATE_KEYS), so the window cannot receive the
@@ -359,8 +424,31 @@ function checkState(snapshot, checking, now, intervalMs, checkFailure, admission
 // `checking` is whether a check process runs: the widget's spinner reads
 // it, since the `info` tone of `checkState` also means "not checked".
 // AUR_COMMAND is the plugin's `aurCommand` setting as it stands now.
-function publishValues(snapshot, checking, now, intervalMs, checkFailure, aurCommand, admission) {
-    return { pending: pendingCount(snapshot), lastCheck: snapshot === null ? null : snapshot.checkedAt, checkState: checkState(snapshot, checking, now, intervalMs, checkFailure, admission), checking: checking === true, sources: snapshot === null ? [] : publishedSources(snapshot.sources, aurCommand) };
+function publishValues(snapshot, checking, now, intervalMs, checkFailure, aurCommand, admission, reading, retry) {
+    var current = reading && reading.rows !== undefined ? reading : null;
+    var rows = current !== null ? current.rows : snapshot === null ? [] : snapshot.sources;
+    var sources = publishedSources(rows, aurCommand);
+    var target = checking === true && retry !== undefined ? retry.source : "";
+    var state = checkState(snapshot, checking === true && target === "", now, intervalMs, checkFailure, admission);
+    var historical = target !== "" && lastKnown({ admission: admission, checkState: state });
+    sources.forEach(function (row) {
+        if (current !== null) {
+            if (checking === true && current.pending !== null) row.checking = current.pending.indexOf(row.source) >= 0;
+            if (current.completed.indexOf(row.source) >= 0) row.checked = true;
+        }
+        // Retry uses the committed cache; a timeout in an incomplete
+        // stream cannot authorize a targeted check from that cache.
+        if (packageTimeout(row) > 0) {
+            if (current !== null && (snapshot === null || !retryableSource(snapshot.sources, row.source))) row.retryBlocked = true;
+            if (retry !== undefined && hasOwn(retry.failures, row.source)) row.retryFailure = retry.failures[row.source];
+        }
+        if (target !== "") {
+            if (row.source === target) row.checking = true;
+            else if (!historical || (admission === "online" && row.checked === true)) row.checking = false;
+        }
+    });
+    return { pending: pendingCount({ sources: rows }), lastCheck: snapshot === null ? null : snapshot.checkedAt,
+        checkState: state, checking: checking === true, admission: admission, sources: sources };
 }
 
 // The shared helper already decodes NetworkManager's typed reply. Only
@@ -863,6 +951,11 @@ function summaryText(values) {
 // before an old check.
 function windowSummaryText(values, now, timeText) {
     var v = valuesOf(values);
+    if (v.checking === true) {
+        var pending = sourcesOf(v).filter(function (row) { return row.checking === true; })
+            .map(function (row) { return checkingName(row.source); });
+        if (pending.length > 0) return "Checking " + pending.join(", ");
+    }
     var total = sourcesOf(v).reduce(function (sum, row) { return sum + (sourceChipCount(row) ?? 0); }, 0);
     var summary = summaryText(Object.assign({}, v, { pending: total }));
     if (v.admission !== "offline" && v.admission !== "unavailable" && widgetState(values) === "attention") {
@@ -894,8 +987,11 @@ function widgetTooltip(values, now, timeText) {
     var checking = valuesOf(values).checking === true;
     var historical = lastKnown(values);
     if (historical) details.push("Last known results");
-    for (var i = 0; i < sources.length; i++)
-        details.push({ label: sources[i].label, value: checking ? "Checking" : sources[i].count === null ? "check failed" : sources[i].count });
+    for (var i = 0; i < sources.length; i++) {
+        var row = sources[i];
+        var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";
+        details.push({ label: row.label, value: value });
+    }
     details.push(checkedText(valuesOf(values).lastCheck, now, timeText, checking || historical));
     return { title: summaryText(values), details: details };
 }
@@ -929,12 +1025,43 @@ function sourceChipCount(row) {
 
 var SYSTEM_FIRST_TEXT = "System packages update first so package versions stay compatible.";
 
+function checkingName(source) {
+    var label = sourceLabel(source);
+    if (label === "System") return "system packages";
+    if (["Plugins", "Themes", "Verified packages", "Release packages"].indexOf(label) >= 0) return label.toLowerCase();
+    return label;
+}
+
+// PackageManagers.js owns the per-source limit and emits timeout=SECONDS
+// on expiry. Other probes' timeout diagnostics still use the error table.
+function packageTimeout(row) {
+    if (row.source === "packages" || row.source === "plugins" || row.source === "themes" || row.source === "vgs") return 0;
+    var timed = /^timeout=([1-9][0-9]*)$/.exec(String(row.error));
+    return timed === null ? 0 : Number(timed[1]);
+}
+
+function timeoutDetail(source, seconds) {
+    var label = sourceLabel(source);
+    var duration = seconds % 60 === 0 ? countText(seconds / 60, "minute") : countText(seconds, "second");
+    return (label === "System" ? "System packages" : label) + " did not answer within " + duration + ".";
+}
+
+function retryableSource(sources, id) {
+    return id !== "" && sources.some(function (row) { return row.source === id && packageTimeout(row) > 0; });
+}
+
 // A row's badge, Update and detail: an error first, then the VGS
 // row's note, then the count. The window wraps unique detail under the row.
 function rowReading(row) {
     var failed = row.count === null;
     var error = row.error === null || row.error === undefined ? "" : String(row.error);
     var count = sourceChipCount(row);
+    var timed = packageTimeout(row);
+    if (timed > 0) {
+        var detail = timeoutDetail(row.source, timed);
+        if (typeof row.retryFailure === "string" && row.retryFailure !== "") detail += " " + row.retryFailure;
+        return { badge: "Failed", badgeTone: "warning", updatable: false, retryable: true, detail: detail };
+    }
     if (error !== "") return { badge: failed ? "Failed" : badgeText(count), badgeTone: "warning", updatable: !failed && row.count > 0, detail: errorText(error, true) };
     if (failed) return { badge: "Failed", badgeTone: "neutral", updatable: false, detail: "" };
     var note = row.note === undefined ? null : row.note;
@@ -962,27 +1089,31 @@ function rowReading(row) {
 // with a count above zero offers its own Update, and the VGS row offers it
 // for a step that runs, also `aur-upgrade`, whose update the AUR row counts.
 function windowRows(values) {
-    var sources = sourcesOf(values);
+    var v = valuesOf(values);
+    var sources = sourcesOf(v);
+    var historical = lastKnown(v);
     var rows = [];
     for (var i = 0; i < sources.length; i++) {
         var row = sources[i];
         var reading = rowReading(row);
         var packages = Array.isArray(row.packages) ? row.packages : [];
-        var checking = valuesOf(values).checking === true;
-        var historical = lastKnown(values);
+        var spinning = v.checking === true && row.checking === true;
+        var actionable = v.checking === true ? row.checking === false
+            : !historical || (v.admission === "online" && row.checked === true);
         rows.push({
             key: row.source,
             source: row.source,
             label: row.label,
             icon: sourceIcon(row.source),
-            badge: checking ? "" : reading.badge,
-            spinning: checking,
+            badge: spinning && row.count === null && !row.error ? "" : reading.badge,
+            spinning: spinning,
             badgeTone: reading.badgeTone,
-            updatable: !checking && !historical && reading.updatable,
+            updatable: actionable && reading.updatable,
+            retryable: row.retryBlocked === true ? false : reading.retryable,
             actionText: reading.actionText,
-            detail: checking ? "" : reading.detail,
-            lines: checking ? [] : packages.map(packageLine),
-            more: !checking && typeof row.more === "number" && row.more > 0 ? "+" + row.more + " more" : ""
+            detail: reading.detail,
+            lines: packages.map(packageLine),
+            more: typeof row.more === "number" && row.more > 0 ? "+" + row.more + " more" : ""
         });
     }
     return rows;
