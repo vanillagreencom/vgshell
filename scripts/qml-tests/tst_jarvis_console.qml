@@ -44,6 +44,10 @@ Item {
     // outlives both real Console instances.
     // https://doc.qt.io/qt-6/qtqml-javascript-dynamicobjectcreation.html#deleting-objects-dynamically
     Component {
+        id: sizedConsoleComponent
+        Console {}
+    }
+    Component {
         id: recoveryConsoleComponent
         Console { anchors.fill: parent; Component.onDestruction: root.destroyedRecoveryConsoles++ }
     }
@@ -79,6 +83,55 @@ Item {
                 speechHint: displayedTextItems(jarvisConsole).find(n => n instanceof LinkText && n.text === jarvisConsole.speechOnlyText),
                 tabs: all.find(n => n.model !== undefined && Array.isArray(n.model) && n.model[0] === "Chat")
             };
+        }
+
+        // The card that draws the ask with ID in CONSOLE, and its row.
+        function askCard(console, id) {
+            return collect(console, n => n instanceof Card && n.visible && n.ask !== undefined && n.ask !== null && n.ask.id === id, [])[0];
+        }
+        function askRow(console, id) {
+            const card = askCard(console, id);
+            return card === undefined ? undefined : collect(card, n => n instanceof MessageRow, [])[0];
+        }
+        // The question ITEM draws: the shown LinkText of a question, the
+        // one that names it.
+        function askText(item) {
+            return collect(item, n => n instanceof LinkText && n.question !== undefined && n.visible, [])[0];
+        }
+        // The dialog CONSOLE shows.
+        function shownDialog(console) {
+            return collect(console, n => n instanceof Dialog && n.visible, [])[0];
+        }
+        // A press of WORDS, one link of LINK, where a drawn frame shows
+        // them: before the frame, a positioner may not yet have moved the
+        // controls declared after them off their place.
+        function clickWords(link, words) {
+            const index = link.links.findIndex(item => item.words === words);
+            verify(index !== -1, words + " is a link in " + JSON.stringify(link.plain));
+            tryVerify(() => link.underlined.some(span => span.index === index), 2000, "the words are laid out");
+            verify(renderedFrame(link), "the window draws the words");
+            const span = link.underlined.find(item => item.index === index);
+            mouseClick(link, (span.left + span.right) / 2, span.line * link.linePitch + link.linePitch / 2);
+        }
+        function ask(id, what) {
+            return { id: id, revision: "one", kind: "jarvis-ask", what: what, askedBy: { id: "jarvis", name: "Jarvis" },
+                askedAt: new Date().toISOString(), link: { label: "Slack thread", url: "https://slack.example.invalid/archives/C0/p1" },
+                state: "open", snoozedUntil: null,
+                actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
+        }
+        // CONSOLE on Needs you over the ACTIVE asks; the list it returns
+        // gathers each command the console starts.
+        function showAsks(console, active) {
+            const values = root.values({});
+            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", active: active, snoozed: [],
+                activeCount: active.length, snoozedCount: 0, activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
+            const opened = [];
+            const shell = root.shellWith(values);
+            shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
+            console.shell = shell;
+            console.tab = 1;
+            wait(0);
+            return opened;
         }
 
         function cleanup() {
@@ -164,7 +217,7 @@ Item {
             jarvisConsole.shell = shell;
             jarvisConsole.tab = 1;
             wait(0);
-            const row = collect(jarvisConsole, n => n instanceof MessageRow && n.title === ask.what, [])[0];
+            const row = askRow(jarvisConsole, ask.id);
             verify(row !== undefined);
             const action = row.actionAt(data.action === "reply" ? 0 : 2);
             action.forceActiveFocus(Qt.TabFocusReason);
@@ -330,7 +383,7 @@ Item {
             jarvisConsole.shell = publication([first, second]);
             jarvisConsole.tab = 1;
             wait(0);
-            const original = collect(jarvisConsole, n => n.title === "Choose first" && n.actionAt !== undefined, [])[0];
+            const original = askRow(jarvisConsole, "first");
             const button = original.actionAt(0);
             button.forceActiveFocus(Qt.TabFocusReason);
             verify(button.activeFocus);
@@ -338,8 +391,9 @@ Item {
                 { reply: { allowed: false, reason: "Jarvis is checking this ask." } }) });
             jarvisConsole.shell = publication([second, changed]);
             wait(0);
-            const updated = collect(jarvisConsole, n => n.title === changed.what && n.actionAt !== undefined, [])[0];
+            const updated = askRow(jarvisConsole, "first");
             compare(updated, original, "the canonical ask id keeps its row across reorder");
+            compare(askText(askCard(jarvisConsole, "first")).plain, changed.what, "the kept row draws the current question");
             compare(updated.actionAt(0), button);
             verify(button.activeFocus);
             compare(button.disabledReason, changed.actions.reply.reason);
@@ -366,7 +420,7 @@ Item {
             jarvisConsole.snoozedExpanded = true;
             jarvisConsole.tab = 1;
             wait(0);
-            const card = what => collect(jarvisConsole, n => n instanceof MessageRow && n.title === what, [])[0];
+            const card = what => askRow(jarvisConsole, what.slice("Choose ".length));
             const links = message => collect(message, n => n instanceof LinkText && n.visible && n.text === n.link, []);
             const linked = card("Choose linked");
             for (const [what, state] of [["Choose unposted", linked.stateText], ["Choose resting", "Snoozed"]]) {
@@ -417,20 +471,23 @@ Item {
                 const card = () => collect(jarvisConsole, n => n instanceof MessageRow && n.linkText === ask.link.label && n.visible, [])[0];
                 tryVerify(() => card() !== undefined);
                 const message = card();
-                compare(message.title, preview);
-                const title = displayedTextItems(message).find(item => displayedText(item) === preview);
-                verify(title !== undefined);
-                compare(title.textFormat, Text.PlainText);
-                compare(title.maximumLineCount, 1);
-                compare(title.elide, Text.ElideRight);
-                tryVerify(() => title.truncated);
-                const opener = collect(message.parent, n => n instanceof RowAction && n.text === "Show full ask", [])[0];
-                opener.clicked();
-                compare(message.title, "");
-                const question = displayedTextItems(message).find(item => item.textFormat === Text.MarkdownText);
-                verify(question !== undefined);
-                compare(question.text, what);
-                opener.clicked();
+                // Closed, the row reads the question's first line whole,
+                // with no mark and no address, and a More.. link after it.
+                const question = askText(message);
+                compare(question.plain, preview + " More..");
+                compare(question.links.map(item => item.words), ["DEMO-42", "More.."]);
+                clickWords(question, "DEMO-42");
+                verify(opened.length === 1 && opened.pop().includes("https://example.invalid/issues/synthetic-preview"), "the summary's link opens");
+                question.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_End);
+                keyClick(Qt.Key_Return);
+                compare(question.plain, "DEMO-42: " + words + "\n\nContext: The sample uses synthetic data.", "More.. shows the whole question");
+                const less = collect(message, n => n instanceof RowAction && n.text === "Show less" && n.visible, [])[0];
+                verify(less !== undefined);
+                tryCompare(less, "activeFocus", true, 1000, "the focus moves from the More.. link that went");
+                keyClick(Qt.Key_Return);
+                compare(question.plain, preview + " More..");
+                tryCompare(question, "activeFocus", true, 1000, "Show less returns the focus to the question");
                 compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
                 verify(message.linkControl.visible);
@@ -451,32 +508,144 @@ Item {
         }
 
         // An ask hours old reads its wait, not a clock time. Opened, it
-        // drops its one-line title and draws the whole question once, as
-        // Markdown in which no image or HTML tag can start, so drawing it
-        // loads nothing; an image reads as its alt text.
+        // draws the whole question once, from Markdown in which no image or
+        // HTML tag can start, so drawing it loads nothing; an image reads
+        // as its alt text.
         function test_an_open_ask_reads_its_wait_and_draws_its_question_without_images() {
             const what = "Choose the cover\n\n**Context:** the old one\n\n![the old cover](https://example.invalid/cover.png)\n\n"
                 + "<img src=\"file:///etc/hostname\">\n\n![the new cover][new]\n\n[new]: https://example.invalid/new.png";
-            const values = root.values({});
-            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", activeCount: 1, snoozedCount: 0, snoozed: [],
-                active: [{ id: "cover", revision: "one", kind: "jarvis-ask", what: what, askedBy: { id: "jarvis", name: "Jarvis" },
-                    askedAt: new Date(Time.now.getTime() - (2 * 60 + 5) * 60000).toISOString(), link: null, state: "open", snoozedUntil: null,
-                    actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } }] };
-            jarvisConsole.shell = root.shellWith(values);
-            jarvisConsole.tab = 1;
-            wait(0);
-            const message = collect(jarvisConsole, n => n instanceof MessageRow && n.title === "Choose the cover", [])[0];
+            const cover = Object.assign(ask("cover", what), { link: null, askedAt: new Date(Time.now.getTime() - (2 * 60 + 5) * 60000).toISOString() });
+            showAsks(jarvisConsole, [cover]);
+            const message = askRow(jarvisConsole, "cover");
             verify(message !== undefined && message.visible, "the ask draws its card");
             compare(message.timeText, "2h ago");
-            collect(jarvisConsole, n => n instanceof RowAction && n.text === "Show full ask", [])[0].clicked();
-            wait(0);
-            compare(message.title, "", "the open ask draws its question once, with no title over it");
-            const question = collect(message, n => n instanceof Label && n.textFormat === Text.MarkdownText, [])[0];
-            verify(question !== undefined && question.visible, "the open ask draws its question");
-            for (const alt of ["the old cover", "the new cover", "**Context:**"])
-                verify(question.text.indexOf(alt) !== -1, alt);
-            verify(!/!\[/.test(question.text), "no image can start: " + question.text);
-            verify(!/<[A-Za-z\/!?]/.test(question.text), "no HTML tag can start: " + question.text);
+            const question = askText(message);
+            compare(question.plain, "Choose the cover More..");
+            clickWords(question, "More..");
+            tryCompare(question, "plain", "Choose the cover\n\nContext: the old one\n\nthe old cover\n\n<⁠img src=\"file:///etc/hostname\">\n\nthe new cover");
+            compare(displayedTextItems(message).filter(item => item.question !== undefined).length, 1, "the open ask draws its question once");
+            const source = collect(question, n => n instanceof TextEdit && n.textFormat === TextEdit.MarkdownText, [])[0];
+            verify(source !== undefined, "Qt reads the question's Markdown");
+            verify(!/!\[/.test(source.text), "no image can start: " + source.text);
+            verify(!/<[A-Za-z\/!?]/.test(source.text), "no HTML tag can start: " + source.text);
+        }
+
+        // A question reads as Qt reads its Markdown, with no mark and no
+        // address: a list item keeps its bullet or its number, the items
+        // of one list stand a line apart and other blocks a blank line
+        // apart. A link opens only an http or https address, and only
+        // where its words name that one address wherever they stand.
+        function test_a_question_reads_as_text_with_its_web_links_data() {
+            const plan = "https://example.invalid/plan", issue = "https://linear.example.invalid/VGS-7";
+            return [
+                { tag: "emphasis-and-link", what: "**[VGS-7](" + issue + ")**: Choose *A* or `B`.", shown: "VGS-7: Choose A or B.", links: { "VGS-7": issue } },
+                { tag: "blocks", what: "Choose one\nof these\n\n- **A**: keep it\n- **B**: follow [the plan](" + plan + ")\n  - in full\n\n3. three\n4. four\n\nAnswer in Slack.",
+                    shown: "Choose one of these\n\n• A: keep it\n• B: follow the plan\n◦ in full\n\n3. three\n4. four\n\nAnswer in Slack.", links: { "the plan": plan } },
+                { tag: "other-schemes", what: "[Settings](page:vgs.jarvis/Settings) [passwd](file:///etc/passwd) [run](javascript:alert(1)) [mail](mailto:a@example.invalid)",
+                    shown: "Settings passwd run mail", links: {} },
+                { tag: "escaped-page-reference", what: "\\[Settings\\](page:vgs.jarvis/Settings)", shown: "[Settings](page:vgs.jarvis/Settings)", links: {} },
+                { tag: "repeated-link", what: "[VGS-7](" + issue + ") blocks [VGS-7](" + issue + ")", shown: "VGS-7 blocks VGS-7", links: { "VGS-7": issue } },
+                { tag: "two-addresses", what: "[the plan](" + plan + ") or [the plan](" + issue + ")", shown: "the plan or the plan", links: {} },
+                { tag: "words-also-unlinked", what: "Read [the plan](" + plan + "), then the plan again", shown: "Read the plan, then the plan again", links: {} }
+            ];
+        }
+        function test_a_question_reads_as_text_with_its_web_links(data) {
+            showAsks(jarvisConsole, [ask("question", data.what)]);
+            askRow(jarvisConsole, "question").actionAt(0).clicked();
+            const dialog = shownDialog(jarvisConsole);
+            verify(dialog !== undefined, "Reply shows its dialog");
+            const question = askText(dialog);
+            compare(question.plain, data.shown);
+            compare(JSON.stringify(Array.from(new Set(question.links.map(item => item.words + ":" + item.page)))),
+                JSON.stringify(Object.keys(data.links).map(words => words + ":")), "the drawn links are the cited words and no page");
+            compare(JSON.stringify(question.cited), JSON.stringify(data.links));
+        }
+
+        // A question's link opens its address in the browser from the row
+        // as it opens, the open row and both dialogs, by pointer and keys.
+        function test_a_question_link_opens_from_each_place_data() {
+            return ["closed", "open", "reply", "later"].map(place => ({ tag: place, place: place }));
+        }
+        function test_a_question_link_opens_from_each_place(data) {
+            const issue = "https://linear.example.invalid/VGS-7", plan = "https://example.invalid/plan";
+            const opened = showAsks(jarvisConsole, [ask("linked", "[VGS-7](" + issue + "): Choose A or B\n\nSee [the plan](" + plan + ").")]);
+            const row = askRow(jarvisConsole, "linked");
+            let holder = row;
+            if (data.place === "open") clickWords(askText(row), "More..");
+            if (data.place === "reply" || data.place === "later") {
+                row.actionAt(data.place === "reply" ? 0 : 2).clicked();
+                holder = shownDialog(jarvisConsole);
+                verify(holder !== undefined, "the action shows its dialog");
+            }
+            const question = askText(holder);
+            const words = data.place === "closed" ? "VGS-7" : "the plan";
+            tryVerify(() => question.links.some(item => item.words === words), 1000, words + " is a link");
+            clickWords(question, words);
+            compare(JSON.stringify(opened), JSON.stringify([["gio", "open", data.place === "closed" ? issue : plan]]), "the pointer opens the address");
+            if (data.place === "reply" || data.place === "later") {
+                // The dialog's own cycle: from its first stop Backtab
+                // reaches the question's links.
+                const field = data.place === "reply" ? collect(holder, n => n.placeholderText === "Write your reply", [])[0]
+                    : collect(holder, n => n instanceof DateField, [])[0].input;
+                field.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Backtab);
+                verify(question.activeFocus, "Backtab from the first control reaches the question's links");
+            } else {
+                question.forceActiveFocus(Qt.TabFocusReason);
+            }
+            keyClick(Qt.Key_Home);
+            keyClick(Qt.Key_Return);
+            compare(opened.length, 2, "Return opens the selected link");
+            compare(JSON.stringify(opened[1]), JSON.stringify(["gio", "open", issue]));
+        }
+
+        // Each dialog keeps a long question inside the console at its
+        // default size and at a small one: the question scrolls in its own
+        // area, the dialog stays inside the window, and the field and
+        // the buttons lie in view while the keys reach them.
+        function test_ask_dialogs_hold_a_long_question_data() {
+            return [
+                { tag: "reply-default", action: "reply", width: 760, height: 900 },
+                { tag: "later-default", action: "later", width: 760, height: 900 },
+                { tag: "reply-small", action: "reply", width: 480, height: 420 },
+                { tag: "later-small", action: "later", width: 480, height: 420 }
+            ];
+        }
+        function test_ask_dialogs_hold_a_long_question(data) {
+            const paragraph = "Choose whether the shell keeps the current layout for the Needs you tab or moves the actions under the question, and say what to change in either.";
+            const what = "**[VGS-7](https://linear.example.invalid/VGS-7)**: " + paragraph + "\n\n" + Array(12).fill(paragraph).join("\n\n");
+            root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: data.width, height: data.height });
+            const sized = root.recoveryConsole;
+            showAsks(sized, [ask("long", what)]);
+            askRow(sized, "long").actionAt(data.action === "reply" ? 0 : 2).clicked();
+            const dialog = shownDialog(sized);
+            verify(dialog !== undefined, "the action shows its dialog");
+            tryVerify(() => dialog.height > 0);
+            const box = dialog.mapToItem(sized, 0, 0);
+            verify(box.y >= 0 && box.y + dialog.height <= sized.height, "the dialog stays inside the console: " + box.y + "+" + dialog.height);
+            const question = askText(dialog);
+            let area = question.parent;
+            while (area.fadeExtent === undefined) area = area.parent;
+            verify(area.overflowing, "the long question scrolls in its own area");
+            verify(area.height < question.height);
+            const shown = item => {
+                let view = item.parent;
+                while (view !== null && (view.fadeExtent === undefined || view === area)) view = view.parent;
+                const at = item.mapToItem(view, 0, 0);
+                return at.y >= 0 && at.y + item.height <= view.height;
+            };
+            const controls = data.action === "reply"
+                ? [collect(dialog, n => n.placeholderText === "Write your reply", [])[0]]
+                : [collect(dialog, n => n instanceof DateField, [])[0].input, collect(dialog, n => n.accessibleLabel === "Return time", [])[0]];
+            const buttons = collect(dialog, n => n instanceof Button && (n.text === "Send reply" || n.text === "Snooze" || n.text === "Cancel"), []);
+            compare(buttons.length, 2);
+            tryVerify(() => controls[0].activeFocus, 1000, "the dialog's first control takes the focus");
+            for (const item of controls.concat(buttons)) {
+                if (!item.activeFocus) keyClick(Qt.Key_Tab);
+                verify(item.activeFocus, "Tab reaches " + (item.text || item.placeholderText || item.accessibleLabel || "the date"));
+                tryVerify(() => shown(item), 1000, "it lies in view");
+                if (data.height === 900) verify(controls.concat(buttons).every(shown), "at the default size the field and the buttons show together");
+            }
         }
 
         // Recovery names the ask its Retry acts on, for each

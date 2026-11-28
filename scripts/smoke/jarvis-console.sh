@@ -100,9 +100,17 @@ jarvis_asks_refresh() { ipc vgs.jarvis invoke owner-asks-refresh ''; }
 jarvis_asks_tab() { # Chat|Needs you|History
   click_item window:Jarvis window vgs.jarvis QQuickTabButton "$1"
 }
-jarvis_asks_action() { # ROW_TITLE ACTION
+jarvis_asks_action() { # QUESTION ACTION
   ipc smoke revealScopedText window vgs.jarvis MessageRow "$1" Button "$2" >/dev/null || return 1
   click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$1" Button "$2"
+}
+# `shown` while the shown ask row that draws QUESTION holds a shown TYPE
+# reading TEXT, else the probe's `absent`. An ask row draws its question in
+# its body and sets no title. The read scrolls nothing, so a poll can repeat it.
+jarvis_asks_row_shows() { # QUESTION TYPE TEXT
+  local box
+  box="$(ipc smoke scopedWindowGeometry window vgs.jarvis MessageRow "$1" "$2" "$3")" || return
+  [[ $box == absent ]] && echo absent || echo shown
 }
 jarvis_asks_badge() {
   ipc smoke itemValues "$(bar_key)" vgs.jarvis QQuickLoader objectName,active,item.text,item.displayedText | py_reply '
@@ -217,7 +225,7 @@ jarvis_asks_ui_path() {
   expect_poll "the tab badge excludes the snoozed ask" 2 jarvis_asks_tab_badge
   click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "showing the canonical snoozed asks failed"
   expect_poll "the snoozed asks show" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
-  expect_poll "the visible snoozed row uses the canonical state" '"Snoozed"' ipc smoke readMatchingDescendant window vgs.jarvis MessageRow title "Approve the update on px13" stateText
+  expect_poll "the visible snoozed row uses the canonical state" shown jarvis_asks_row_shows "Approve the update on px13" Badge Snoozed
   jarvis_asks_control --seed 3
   expect "the UI path restores its three asks" ok jarvis_asks_refresh
   expect_poll "the refresh publishes the restored counts" '[3, 0]' jarvis_asks_read counts

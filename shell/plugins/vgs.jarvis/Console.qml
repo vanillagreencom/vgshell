@@ -153,10 +153,13 @@ FocusScope {
         if (reply !== "ok") askProblem = unconfirmedRequest === null ? "This ask could not be sent. Refresh before trying again."
             : "The retry could not be sent. Your previous action is still unconfirmed.";
     }
-    function openAskLink(row) {
-        if (shell === null || row.link === null) return;
-        const reply = shell.run.detached(DesktopLaunch.open(row.link.url));
-        askProblem = reply === "ok" ? "" : "The original thread could not be opened.";
+    // An ask's own link and each link of its question open through here.
+    // URL is an http or https address: JarvisProtocol refuses any other
+    // for an ask's own link, and askLinks cites no other in a question.
+    function openAskLink(url) {
+        if (shell === null) return;
+        const reply = shell.run.detached(DesktopLaunch.open(url));
+        askProblem = reply === "ok" ? "" : "The link could not be opened.";
     }
     // A time in the shell's one wording, against the shared minute clock,
     // so a recent one reads as its age. A snooze names its return in a
@@ -200,40 +203,185 @@ FocusScope {
         }
         return (out + images(text.slice(at))).replace(/</g, "<\u2060").replace(/!\[/g, "!\u2060[");
     }
-    // Qt's getText returns plain characters from the hidden Markdown document.
-    // Parse only the first source line so Markdown cannot fold in the body.
+    // The words and links of EDIT, a hidden TextEdit that holds an ask's
+    // inert Markdown, as LinkText draws them: Qt reads the Markdown, so no
+    // mark and no address shows. In Qt 6.12 (qmltestrunner, 2026-11-28)
+    // getText gives one plain character per document position, blocks
+    // apart at U+2029, and getFormattedText gives one block's Markdown,
+    // which starts a list item with its marker, an ordered list's item with
+    // the list's first number:
     // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#getText-method
-    component AskPreview: TextEdit {
-        property string question: ""
-        property string plain: ""
-        visible: false
-        readOnly: true
-        textFormat: TextEdit.MarkdownText
-        text: root.inertMarkdown(question.split(/[\r\n\u2028\u2029]/, 1)[0])
-        onTextChanged: plain = getText(0, length)
+    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#getFormattedText-method
+    // A list item takes its bullet or number, and the items of one list
+    // stand a line break apart; other blocks stand a blank line apart. A
+    // run of spaces becomes one, as LinkText's styled label draws it.
+    // `spans` holds each run of characters under one link, as
+    // { start, end, url } in `text`.
+    function askReading(edit) {
+        const plain = edit.getText(0, edit.length);
+        const spans = [];
+        const numbers = [];
+        // The text as its characters, since the engine copies a string on
+        // each concatenation; `length` and `last` read it.
+        const out = [];
+        let length = 0;
+        let last = "";
+        const append = part => { out.push(part); length += part.length; last = part.charAt(part.length - 1); };
+        // The list the last block stood in, by its outermost marker, or "".
+        let list = "";
+        for (let start = 0, end = 0; end <= plain.length; end++) {
+            if (end < plain.length && plain.charCodeAt(end) !== 0x2029) continue;
+            const block = start;
+            start = end + 1;
+            if (plain.slice(block, end).trim() === "") continue;
+            const marker = /^( *)([-*+]|(\d+)[.)]) /.exec(edit.getFormattedText(block, end));
+            let prefix = "";
+            let joined = false;
+            if (marker === null) {
+                numbers.length = 0;
+                list = "";
+            } else {
+                const depth = marker[1].length;
+                numbers.length = Math.min(numbers.length, depth + 1);
+                if (marker[3] === undefined) {
+                    numbers[depth] = null;
+                    prefix = depth === 0 ? "\u2022 " : "\u25e6 ";
+                } else {
+                    const first = Number(marker[3]);
+                    const run = numbers[depth];
+                    numbers[depth] = { first: first, next: run && run.first === first ? run.next + 1 : first };
+                    prefix = numbers[depth].next + ". ";
+                }
+                joined = list !== "" && (depth > 0 || list === marker[2]);
+                if (depth === 0) list = marker[2];
+            }
+            append((length === 0 ? "" : joined ? "\n" : "\n\n") + prefix);
+            let span = null;
+            // TextEdit names a link by a point alone: the middle of the
+            // character, on its line, between its position and the next.
+            // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#linkAt-method
+            let here = edit.positionToRectangle(block);
+            for (let at = block; at < end; at++) {
+                const next = edit.positionToRectangle(at + 1);
+                const x = next.y === here.y && next.x > here.x ? (here.x + next.x) / 2 : here.x;
+                const y = here.y + here.height / 2;
+                here = next;
+                const character = plain.charCodeAt(at) === 0x2028 ? "\n" : /\s/.test(plain.charAt(at)) ? " " : plain.charAt(at);
+                if (character === " " && (length === 0 || last === " " || last === "\n")) continue;
+                const url = edit.linkAt(x, y);
+                if (url !== "" && span !== null && span.url === url && span.end === length) span.end++;
+                else span = url === "" ? null : { start: length, end: length + 1, url: url };
+                if (span !== null && span.start === length) spans.push(span);
+                append(character);
+            }
+        }
+        return { text: out.join(""), spans: spans };
     }
-    // Shows or hides one ask card's whole question. Its delegate is kept
-    // per ask id (ScriptModel), so an open ask stays open across a refresh.
+    // The words of TEXT that LinkText cites as links, each with its web
+    // address, from SPANS (askReading). LinkText draws every occurrence of
+    // a cited word and reports the word alone, so a word is cited only
+    // where each of its occurrences is a span to one http or https
+    // address, the rule JarvisProtocol holds for an ask's own link. Any
+    // other link reads as its words.
+    function askLinks(text, spans) {
+        const links = {};
+        const refused = {};
+        for (const span of spans) {
+            const words = text.slice(span.start, span.end);
+            if (refused[words] === true) continue;
+            const same = spans.filter(other => text.slice(other.start, other.end) === words);
+            const found = [];
+            for (let at = text.indexOf(words); at !== -1; at = text.indexOf(words, at + words.length)) found.push(at);
+            const cited = /^https?:\/\/[^\s]+$/.test(span.url) && same.every((other, index) => other.url === span.url && other.start === found[index])
+                && found.length === same.length;
+            if (cited) links[words] = span.url;
+            else { refused[words] = true; delete links[words]; }
+        }
+        return links;
+    }
+    // Whether QUESTION goes on past its first line.
+    function askContinues(question) {
+        return question.split(/[\r\n\u2028\u2029]/).slice(1).some(line => line.trim() !== "");
+    }
+    // An ask's question through the shared link component, with its links
+    // opening in the browser. A `summary` is the first source line alone,
+    // so Markdown cannot fold in the rest, with a More.. link after its
+    // last word while more follows, which emits `moreActivated`.
+    component AskText: LinkText {
+        id: askText
+        property string question: ""
+        property bool summary: false
+        property var reading: ({ text: "", spans: [] })
+        readonly property bool more: summary && root.askContinues(question)
+        readonly property var cited: root.askLinks(text, reading.spans)
+        signal moreActivated()
+        function read() { reading = root.askReading(source); }
+        // Words another program supplies name no page or file.
+        parseReferences: false
+        text: reading.text + (more ? (reading.text === "" ? "" : " ") + "More.." : "")
+        link: Object.keys(cited).concat(more ? ["More.."] : [])
+        wrapMode: Text.Wrap
+        onActivated: words => {
+            if (more && words === "More..") moreActivated();
+            else if (cited[words] !== undefined) root.openAskLink(cited[words]);
+        }
+        TextEdit {
+            id: source
+            visible: false
+            readOnly: true
+            textFormat: TextEdit.MarkdownText
+            text: root.inertMarkdown(askText.summary ? askText.question.split(/[\r\n\u2028\u2029]/, 1)[0] : askText.question)
+            onTextChanged: askText.read()
+            Component.onCompleted: askText.read()
+        }
+    }
+    // One ask card's question and instruction, in MessageRow's body.
+    // Closed, the card shows the question's first line; open, the whole
+    // question with Show less under it. CARD holds `open` and is kept per
+    // ask id (ScriptModel), so an open ask stays open across a refresh. The
+    // link that opened or closed it by the keys can go, so the keyboard
+    // focus moves with it.
     // Accessible carries expandable and expanded, as a disclosure button's
     // state: https://doc.qt.io/qt-6/qml-qtquick-accessible.html
-    component AskOpener: RowAction {
-        property bool open: false
-        text: open ? "Show less" : "Show full ask"
-        Accessible.expandable: true
-        Accessible.expanded: open
-        onClicked: open = !open
-    }
-    // An open ask's whole question, drawn once: its card drops the one-line
-    // title while open. A link opens nothing, since no handler takes
-    // linkActivated, so it reads as the text around it.
-    component AskQuestion: Label {
-        property string question: ""
+    component AskBody: Column {
+        id: askBody
+        property var card: null
+        readonly property var ask: card !== null && card.live ? card.ask : null
+        readonly property bool open: card !== null && card.open
         width: parent ? parent.width : 0
-        role: "body"
-        text: root.inertMarkdown(question)
-        textFormat: Text.MarkdownText
-        linkColor: color
-        wrapMode: Text.Wrap
+        spacing: Theme.row.lineGap
+        AskText {
+            id: question
+            width: parent.width
+            role: askBody.open ? "body" : "bodyStrong"
+            question: askBody.ask === null ? "" : askBody.ask.what
+            summary: !askBody.open
+            onMoreActivated: {
+                const reason = visualFocus ? focusReason : -1;
+                askBody.card.open = true;
+                if (reason !== -1) Qt.callLater(() => less.forceActiveFocus(reason));
+            }
+        }
+        RowAction {
+            id: less
+            visible: askBody.open
+            text: "Show less"
+            Accessible.expandable: true
+            Accessible.expanded: true
+            onClicked: {
+                const reason = visualFocus ? focusReason : -1;
+                askBody.card.open = false;
+                if (reason !== -1) Qt.callLater(() => question.forceActiveFocus(reason));
+            }
+        }
+        Label {
+            visible: text !== ""
+            width: parent.width
+            role: "body"
+            text: askBody.ask === null || askBody.ask.statusText === undefined ? "" : askBody.ask.statusText
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
     }
     // The one sentence for the ask and the action a pending or unconfirmed
     // REQUEST holds: what is being sent, or what Jarvis has not confirmed,
@@ -1097,6 +1245,7 @@ FocusScope {
                             required property var modelData
                             readonly property var ask: root.activeAsks.find(row => row.id === modelData)
                             readonly property bool live: ask !== undefined
+                            property bool open: false
                             visible: live
                             width: asksColumn.width
                             MessageRow {
@@ -1104,23 +1253,18 @@ FocusScope {
                                 padded: false
                                 sender: activeCard.live ? activeCard.ask.askedBy.name : ""
                                 timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
-                                title: activeOpener.open ? "" : activePreview.plain
-                                titleLines: 1
-                                bodyText: !activeCard.live || activeCard.ask.statusText === undefined ? "" : activeCard.ask.statusText
-                                bodyComponent: activeOpener.open ? activeQuestion : null
+                                bodyComponent: activeBody
                                 linkText: activeCard.live && activeCard.ask.link !== null ? activeCard.ask.link.label : ""
                                 stateText: activeCard.live ? root.askState(activeCard.ask) : ""
                                 stateTone: activeCard.live && activeCard.ask.state === "checking" ? "info" : "warning"
                                 actions: activeCard.live ? root.askActions(activeCard.ask) : []
-                                onSourceActivated: if (activeCard.live) root.openAskLink(activeCard.ask)
+                                onSourceActivated: if (activeCard.live && activeCard.ask.link !== null) root.openAskLink(activeCard.ask.link.url)
                                 onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
-                                AskPreview { id: activePreview; question: activeCard.live ? activeCard.ask.what : "" }
                             }
                             Component {
-                                id: activeQuestion
-                                AskQuestion { question: activeCard.live ? activeCard.ask.what : "" }
+                                id: activeBody
+                                AskBody { card: activeCard }
                             }
-                            AskOpener { id: activeOpener }
                         }
                     }
                     Repeater {
@@ -1131,6 +1275,7 @@ FocusScope {
                             required property var modelData
                             readonly property var ask: root.snoozedAsks.find(row => row.id === modelData)
                             readonly property bool live: ask !== undefined
+                            property bool open: false
                             visible: live
                             width: asksColumn.width
                             MessageRow {
@@ -1141,22 +1286,17 @@ FocusScope {
                                 Accessible.description: snoozedCard.live ? "Returns " + root.when(Date.parse(snoozedCard.ask.snoozedUntil)) : ""
                                 sender: snoozedCard.live ? snoozedCard.ask.askedBy.name : ""
                                 timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
-                                title: snoozedOpener.open ? "" : snoozedPreview.plain
-                                titleLines: 1
-                                bodyText: !snoozedCard.live || snoozedCard.ask.statusText === undefined ? "" : snoozedCard.ask.statusText
-                                bodyComponent: snoozedOpener.open ? snoozedQuestion : null
+                                bodyComponent: snoozedBody
                                 linkText: snoozedCard.live && snoozedCard.ask.link !== null ? snoozedCard.ask.link.label : ""
                                 stateText: "Snoozed"
                                 actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
-                                onSourceActivated: if (snoozedCard.live) root.openAskLink(snoozedCard.ask)
+                                onSourceActivated: if (snoozedCard.live && snoozedCard.ask.link !== null) root.openAskLink(snoozedCard.ask.link.url)
                                 onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
-                                AskPreview { id: snoozedPreview; question: snoozedCard.live ? snoozedCard.ask.what : "" }
                             }
                             Component {
-                                id: snoozedQuestion
-                                AskQuestion { question: snoozedCard.live ? snoozedCard.ask.what : "" }
+                                id: snoozedBody
+                                AskBody { card: snoozedCard }
                             }
-                            AskOpener { id: snoozedOpener }
                         }
                     }
                 }
@@ -1451,15 +1591,39 @@ FocusScope {
             width: Math.min(implicitWidth, parent.width - 2 * Theme.dialog.margin)
             availableHeight: parent.height - 2 * Theme.dialog.margin
             title: root.editingAction === "reply" ? "Reply to " + (root.editingAsk === null ? "" : root.editingAsk.askedBy.name) : "Show this ask later"
-            message: root.editingAsk === null ? "" : root.editingAsk.what
             initialFocus: root.editingAction === "reply" ? replyField : laterDate.input
-            tabItems: root.editingAction === "reply" ? [replyField, askSubmit, askCancel] : [laterDate.input, laterTime, askSubmit, askCancel]
+            // The question's links, then its scroll stop while it overflows,
+            // so a keyboard reaches all of a long question.
+            tabItems: (dialogQuestion.linked ? [dialogQuestion] : []).concat(questionScroll.overflowing ? [questionScroll.focusProxy] : [],
+                root.editingAction === "reply" ? [replyField, askSubmit, askCancel] : [laterDate.input, laterTime, askSubmit, askCancel])
             busy: root.pendingAsk !== ""
             actions: []
             onRejected: if (root.pendingAsk === "") root.closeAskEditor()
             Column {
                 width: parent.width
                 spacing: Theme.stack.page
+                // The question scrolls in its own area, at most half the
+                // dialog's height cap, so the field and the buttons under it
+                // stay in view while it scrolls; Dialog publishes no room
+                // left to its content. Under a short window the dialog's
+                // own body scrolls too. The area reaches its focus ring's
+                // room past the content's start edge, as a Pane's does, so
+                // the question starts at the field's edge.
+                ScrollArea {
+                    id: questionScroll
+                    x: -focusInset
+                    width: parent.width + focusInset
+                    // The question's own height, as the message box's draft
+                    // area takes it: the area's content height reads back
+                    // through this binding.
+                    height: Math.min(dialogQuestion.implicitHeight + 2 * focusInset, askDialog.maximumHeight / 2)
+                    keyboardScroll: true
+                    AskText {
+                        id: dialogQuestion
+                        width: questionScroll.contentWidth
+                        question: root.editingAsk === null ? "" : root.editingAsk.what
+                    }
+                }
                 TextArea {
                     id: replyField
                     visible: root.editingAction === "reply"
