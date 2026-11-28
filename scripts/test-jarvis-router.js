@@ -7,8 +7,10 @@ const { load } = require("../bin/lib/qml-library.js");
 const backend = path.join(tree, "shell/plugins/vgs.jarvis/backend");
 const routerFile = path.join(backend, "ToolRouter.js");
 const sessionFile = path.join(tree, "shell/plugins/vgs.jarvis/Session.js");
+const Protocol = load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
 const browserFixture = require("./fixtures/jarvis/browser.js");
 const Browser = require(path.join(backend, "Browser.js"));
+const Tools = require(path.join(backend, "Tools.js"));
 
 world(async () => {
     const Router = require(routerFile);
@@ -38,6 +40,7 @@ world(async () => {
     let controls = 0;
     function make(implementation = Router, session = Session, options = {}) {
         let at = 0, locked = false, transcript, readiness = true;
+        let profile = options.profile ?? "standard";
         const starts = [], answers = [], results = [], records = [];
         const timers = new Map();
         const directory = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "router-"));
@@ -46,7 +49,7 @@ world(async () => {
             ? fs.readFileSync(path.join(directory, "audit/2026-10-01.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : [];
         const ports = { ...unavailable(), transcript() {},
             capture: { open: (e, done) => done(), close: (e, done) => done(), collect: (e, done) => { transcript = done; } },
-            brain: { send() {}, cancel: (e, done) => {
+            brain: { send() {}, reset() {}, cancel: (e, done) => {
                 if (options.ackCancel !== false) done();
             }, close() {}, outcome: value => results.push(value) } };
         const runner = new SessionRunner(session, ports,
@@ -57,13 +60,20 @@ world(async () => {
             }, clear: timer => timers.delete(timer) }, () => {});
         let builds = 0;
         const denied = () => { builds++; return Denied.create(fixtures.roots); };
-        let target = { kind: "application", id: "editor" };
+        let target = { kind: "application", id: "editor", window: "0x123" };
+        let deliveryTarget;
+        const observe = (call, observed = target) => {
+            const chord = { modifiers: ["SUPER"], keycode: 38 };
+            if (options.observationRefusal !== undefined) return { refusal: options.observationRefusal };
+            return { target: observed, text: { effective: [] },
+                key: { request: call.args.chord, chord, effective: [], emitted: chord, emittedEffective: [] } };
+        };
         // The saved Always allow keys, and those a Yes with the box saved.
         let allowed = [];
         const saved = [];
         const router = implementation.create({ session, state: () => runner.state,
             dispatch: e => runner.dispatch(e), context: () => ({
-                profile: options.profile ?? "standard", locked, allowed, get denied() { return denied(); } }),
+                profile, locked, allowed, get denied() { return denied(); } }),
             audit, result: value => results.push(value), release: options.release, forwarding: options.forwarding,
             allow: (grant, label) => saved.push({ grant, label, rows: rows().length }) });
         Object.assign(ports, router.ports);
@@ -72,8 +82,18 @@ world(async () => {
             router.register(executor, { commands: ["hyprctl", "wtype", "wlrctl", "bwrap", "agent-browser", "grim"],
                 timeoutMs: 1000, cancellable: true,
                 ...(executor === "sandbox" ? { available: () => readiness } : {}),
-                observe: () => ({ target, text: { effective: [] } }),
-                start: (call, done) => {
+                observe: call => observe(call),
+                start: (call, done, authorize) => {
+                    if (Tools.refine(call).input !== null) {
+                        const prepared = authorize(observe(call));
+                        const permission = prepared.kind === "allow"
+                            ? authorize(observe(call, deliveryTarget ?? target)) : prepared;
+                        if (permission.kind !== "allow") { done({ outcome: "failed", content: permission.reason }); return; }
+                        if (options.preDeliveryRefusal !== undefined) {
+                            done({ outcome: "refused", reason: options.preDeliveryRefusal });
+                            return;
+                        }
+                    }
                     records.push(rows().at(-1));
                     starts.push(call);
                     answers.push(done);
@@ -95,12 +115,14 @@ world(async () => {
             op: runner.state.approval.op, id: runner.state.approval.id });
         const confirm = (extra = {}) => dispatch({ type: "confirm", gen: runner.state.gen, op: runner.state.approval.op,
             id: runner.state.approval.id, digest: runner.state.approval.digest, source: "key", ...extra });
+        const always = () => dispatch({ type: "always", gen: runner.state.gen, id: runner.state.approval.id,
+            digest: runner.state.approval.digest, always: true });
         const refusal = () => JSON.parse(results.at(-1).results[0].item.content);
         // These ports acquire no resource. A defective reducer can leave an
         // invalid hold; only the fixture's real audit writer needs release.
         cleanups.push(() => audit.close());
         return { runner, router, audit, directory, rows, starts, answers, results, records,
-            call, show, confirm, dispatch, refusal, newTurn, ready: value => { readiness = value; },
+            call, show, confirm, always, dispatch, refusal, newTurn, ready: value => { readiness = value; },
             deadlines: () => [...timers.values()].map(timer => timer.deadline),
             tick: value => {
                 at = value;
@@ -110,6 +132,8 @@ world(async () => {
                 due[1].fn();
             },
             time: value => { at = value; }, lock: value => { locked = value; }, target: value => { target = value; },
+            deliveryTarget: value => { deliveryTarget = value; },
+            profile: value => { profile = value; },
             allow: value => { allowed = value; }, saved,
             builds: () => builds };
     }
@@ -526,6 +550,26 @@ esac
             assert.deepEqual(w.refusal(), { kind: "refuse", reason: "session-locked" });
             assert.equal(w.results.at(-1).final, true);
         }],
+        ["safety-level-refusal", implementation => {
+            const w = make(implementation);
+            w.target({ kind: "terminal", id: "terminal", window: "0x234" });
+            assert.equal(w.call("input.text", text).kind, "refuse");
+            assert.equal(w.starts.length, 0);
+            assert.deepEqual(w.refusal(), { kind: "refuse", reason: "terminal-text", safetyLevel: "trusted",
+                message: "Typing into a terminal needs the Trusted safety level in Jarvis settings." });
+            assert.equal(w.rows().at(-1).refusal, "terminal-text");
+            assert.equal(w.audit.failures().at(-1).refusal, "terminal-text");
+            w.profile("trusted");
+            assert.equal(w.call("input.text", text).kind, "held");
+            assert.equal(w.runner.state.approval.physical, true);
+            assert.equal(w.starts.length, 0);
+
+            const locked = make(implementation);
+            locked.target({ kind: "terminal", id: "terminal", window: "0x234" });
+            locked.lock(true);
+            locked.call("input.text", text);
+            assert.deepEqual(locked.refusal(), { kind: "refuse", reason: "session-locked" });
+        }],
         ["hold", implementation => {
             const w = make(implementation); held(w);
             assert.equal(w.starts.length, 0);
@@ -565,12 +609,12 @@ esac
                 const browser = make(implementation);
                 browser.target({ kind: "site", id: "example.test", password: false });
                 assert.equal(browser.call("browser", args).digest,
-                    crypto.createHash("sha256").update('browser\n{"args":{"ref":"@e1","text":"literal"},"command":"fill"}').digest("hex"));
+                    crypto.createHash("sha256").update('browser\n{"args":{"ref":"@e1","text":"literal"},"command":"fill"}\n["site","example.test"]').digest("hex"));
             }
         }],
         ["typed-sentence", implementation => {
             const w = make(implementation, Session, { profile: "trusted" });
-            w.target({ kind: "terminal", id: "terminal" });
+            w.target({ kind: "terminal", id: "terminal", window: "0x234" });
             const exact = "printf '{text}'\nfixture only";
             w.call("input.text", { text: exact });
             assert.equal(w.runner.state.approval.text, "Type this exact text:\n" + exact);
@@ -608,7 +652,7 @@ esac
         }],
         ["approval-size", implementation => {
             const w = make(implementation, Session, { profile: "trusted" });
-            w.target({ kind: "terminal", id: "terminal" });
+            w.target({ kind: "terminal", id: "terminal", window: "0x234" });
             const label = "Type this exact text:\n";
             const textAtBound = "x".repeat(16384 - Buffer.byteLength(label));
             assert.equal(w.call("input.text", { text: textAtBound }).kind, "held");
@@ -732,7 +776,7 @@ esac
         }],
         ["voice-physical", (implementation, session = Session) => {
             const w = make(implementation, session, { profile: "trusted" });
-            w.target({ kind: "terminal", id: "terminal" });
+            w.target({ kind: "terminal", id: "terminal", window: "0x234" });
             w.call("input.text", text); w.show(); w.time(1700);
             w.confirm({ source: "voice", beganAt: 1000, idleAt: 0 });
             assert.equal(w.starts.length, 0);
@@ -765,11 +809,121 @@ esac
             fs.unlinkSync(folder);
         }],
         ["target-rejudge", implementation => {
-            const w = make(implementation);
-            w.call("input.text", text); w.show(); w.time(700);
-            w.target({ kind: "application", id: "other" }); w.confirm();
-            assert.equal(w.starts.length, 0);
-            assert.equal(w.refusal().reason, "policy-changed");
+            const editor = { kind: "application", id: "editor", window: "0x123" };
+            const terminal = { kind: "terminal", id: "terminal", window: "0x234" };
+            const site = { kind: "site", id: "https://one.example.test", password: false };
+            for (const [profile, tool, args, before, after] of [
+                ["cautious", "input.text", text, editor, { ...editor, window: "0x456" }],
+                ["cautious", "input.key", { chord: "SUPER+A" }, editor, { ...editor, window: "0x456" }],
+                ["cautious", "input.click", { x: 10, y: 20, button: "left" }, editor, { ...editor, window: "0x456" }],
+                ["cautious", "input.scroll", { x: 10, y: 20, direction: "down", steps: 1 }, editor, { ...editor, window: "0x456" }],
+                ["standard", "input.text", text, editor, { ...editor, id: "other" }],
+                ["trusted", "input.text", text, terminal, { ...terminal, window: "0x567" }],
+                ...["click", "fill", "submit"].map(command => ["cautious", "browser",
+                    { command, args: { ref: "@e1", ...(command === "fill" ? text : {}) } },
+                    site, { ...site, id: "https://two.example.test" }])
+            ]) {
+                for (const stage of ["target", "deliveryTarget"]) {
+                    const w = make(implementation, Session, { profile });
+                    w.target(before);
+                    assert.equal(w.call(tool, args).kind, "held");
+                    w.show(); w.time(700);
+                    w[stage](after);
+                    w.always(); w.confirm();
+                    assert.equal(w.starts.length, 0, `${tool} must refuse a changed ${stage}`);
+                    assert.deepEqual(w.refusal(), { kind: "refuse", reason: "input-target-changed" });
+                    assert.deepEqual(w.saved, []);
+                    const row = w.rows().at(-1);
+                    assert.equal(row.refusal, "input-target-changed");
+                    assert.equal(row.standing, undefined);
+                    for (const identity of [before.id, before.window, after.id, after.window].filter(Boolean))
+                        assert.equal(JSON.stringify(row).includes(`"${identity}"`), false);
+                    w.target(before); w.deliveryTarget(undefined);
+                    assert.equal(w.call(tool, args).kind, "held", "a refusal grants no scope");
+                }
+            }
+        }],
+        ["input-standing-grant", implementation => {
+            const w = make(implementation, Session, { profile: "trusted" });
+            w.target({ kind: "terminal", id: "terminal", window: "0x123" });
+            assert.equal(w.call("input.text", text).kind, "held");
+            w.show(); w.time(700); w.always(); w.confirm();
+            assert.equal(w.starts.length, 1);
+            assert.deepEqual(w.saved, [], "preparing input does not save approval before delivery");
+            w.answers[0]({ outcome: "unknown", content: "fixture delivered" });
+            assert.deepEqual(w.saved.map(row => row.grant), ["input.text:destructive:terminal=terminal"]);
+            assert.deepEqual(w.rows().at(-1).standing, ["input.text:destructive"]);
+            w.allow(w.saved.map(row => row.grant));
+            w.target({ kind: "terminal", id: "terminal", window: "0x456" });
+            assert.equal(w.call("input.text", text).kind, "proposed");
+            assert.equal(w.starts.length, 2);
+        }],
+        ["observation-refusal-audit", implementation => {
+            const History = load(path.join(tree, "shell/plugins/vgs.jarvis/History.js"), { "qs.Commons 1.0": {
+                PageReference: load(path.join(tree, "shell/Commons/PageReference.js")) } });
+            for (const [observationRefusal, recorded, explanatoryWord] of [
+                ["input-request:busy", "input-request-busy", "requests"],
+                ["input-request:refused", "input-request-refused", "desktop refused"],
+                ["input-request:timeout", "input-request-timeout", "in time"],
+                ["refused: input=overlap", "input-overlap", "overlap"],
+                ["refused: input=target", "input-target", "find a target"],
+                ["refused: input=unknown-application", "input-unknown-application", "application"],
+                ["refused: keymap=busy", "input-keymap-busy", "busy checking"],
+                ["refused: keymap=inactive", "input-keymap-inactive", "no longer available"],
+                ["refused: keymap=resolver-failed", "input-keymap-unavailable", "could not read"],
+                ["refused: keymap=layout-changed", "input-keymap-changed", "layout changed"],
+                ["password-target", "password-target", "password field"],
+                ["own-shortcut", "own-shortcut", "shortcut"],
+                ["input-size", "input-size", "too long"],
+                ["input-request:timeout fixture-private-detail", "action-refused", "refused this action"],
+                ["refused: input=overlap fixture-private-detail", "action-refused", "refused this action"]
+            ]) {
+                for (const phase of ["observationRefusal", "preDeliveryRefusal"]) {
+                    const w = make(implementation, Session, { [phase]: observationRefusal });
+                    assert.equal(w.call("input.text", text).kind, phase === "observationRefusal" ? "refuse" : "held");
+                    if (phase === "preDeliveryRefusal") { w.show(); w.time(700); w.always(); w.confirm(); }
+                    assert.equal(w.starts.length, 0);
+                    assert.deepEqual(w.saved, []);
+                    const rows = w.audit.failures();
+                    const frame = { v: 1, type: "audit-failures", gen: w.runner.state.gen, revision: "a".repeat(64), rows };
+                    const row = Protocol.accept(JSON.stringify(frame), "daemon").rows.at(-1);
+                    assert.equal(row.refusal, recorded);
+                    const body = History.problem(row).body;
+                    assert.ok(body.includes(explanatoryWord) && !body.includes(recorded) && !body.includes("fixture-private-detail"));
+                }
+            }
+        }],
+        ["browser-delivery-settles-grant", async implementation => {
+            const marker = path.join(process.env.XDG_DATA_HOME, "vgshell/jarvis/browser-ready.json");
+            fs.writeFileSync(marker, JSON.stringify({ version: "0.38.1" }));
+            try {
+                for (const [mode, outcome, acknowledged, reported] of [
+                    [{ failReadback: true }, "unknown", true, /browser received the input/],
+                    [{ rejectInput: true }, "unknown", false, /could not confirm whether/],
+                    [{ unacknowledgedInput: true }, "unknown", false, /could not confirm whether/],
+                    [{ inputAck: "@e3" }, "unknown", false, /could not confirm whether/]
+                ]) {
+                    browserFixture.mode(mode);
+                    const w = make(implementation, Session, { browser: Browser, profile: "cautious" });
+                    for (let n = 0; !w.router.offer().some(row => row.id === "browser"); n++) {
+                        assert.ok(n < 500);
+                        await new Promise(resolve => setTimeout(resolve, 10));
+                    }
+                    assert.equal(w.call("browser", { command: "click", args: { ref: "@e2" } }).kind, "held");
+                    w.show(); w.time(700); w.always(); w.confirm();
+                    for (let n = 0; w.results.length === 0; n++) {
+                        assert.ok(n < 500);
+                        await new Promise(resolve => setTimeout(resolve, 10));
+                    }
+                    assert.equal(browserFixture.calls().filter(row => row.args.includes("click")).length, 1);
+                    assert.deepEqual(w.saved.map(row => row.grant), acknowledged ? ["browser:input:site=https%3A//first.test"] : []);
+                    const result = w.results.at(-1);
+                    assert.equal(result.outcome, outcome);
+                    assert.match(result.results[0].item.content, reported);
+                    assert.doesNotMatch(result.results[0].item.content, /fixture-private-vendor-detail/);
+                    assert.deepEqual(w.rows().at(-1).standing, acknowledged ? ["browser:input"] : undefined);
+                }
+            } finally { fs.rmSync(marker, { force: true }); }
         }],
         ["audit-before", implementation => {
             for (const scoped of [false, true]) {
@@ -817,19 +971,37 @@ esac
             first.dispatch({ type: "close" }); first.newTurn();
             assert.equal(first.call("input.text", text).kind, "held", "a new conversation cannot inherit a grant");
         }],
+        ["delayed-conversation-grant", implementation => {
+            for (const save of [false, true]) {
+                const w = make(implementation);
+                assert.equal(w.call("input.text", text).kind, "held");
+                w.show(); w.time(700);
+                if (save) w.always();
+                w.confirm();
+                assert.equal(w.starts.length, 1);
+                const generation = w.runner.state.gen;
+                w.dispatch({ type: "new-conversation" });
+                assert.notEqual(w.runner.state.gen, generation);
+                w.answers[0]({ outcome: "unknown", content: "fixture delivered" });
+                assert.deepEqual(w.saved.map(row => row.grant), save ? ["application:editor"] : []);
+                w.newTurn();
+                w.allow(w.saved.map(row => row.grant));
+                assert.equal(w.call("input.text", text).kind, save ? "proposed" : "held");
+            }
+        }],
         ["grant-bound", implementation => {
             const w = make(implementation);
             for (let n = 0; n < 64; n++) {
-                w.target({ kind: "application", id: "fixture-" + n });
+                w.target({ kind: "application", id: "fixture-" + n, window: "0x123" });
                 assert.equal(w.call("input.text", text).kind, "held");
                 w.show(); w.time((n + 1) * 700); w.confirm();
                 assert.equal(w.starts.length, n + 1);
                 w.answers[n]({ outcome: "completed", content: "typed" });
             }
-            w.target({ kind: "application", id: "past-bound" });
+            w.target({ kind: "application", id: "past-bound", window: "0x123" });
             assert.equal(w.call("input.text", text).reason, "grant-limit");
             assert.equal(w.starts.length, 64);
-            w.target({ kind: "application", id: "fixture-0" });
+            w.target({ kind: "application", id: "fixture-0", window: "0x123" });
             assert.equal(w.call("input.text", text).kind, "proposed", "existing grants stay usable at the bound");
         }],
         ["taint", implementation => {
@@ -1197,6 +1369,8 @@ esac
             ["rejudge", "const fresh = judge(value);", "const fresh = value.decision;", "rejudge"],
             ["lazy-denied", "get denied() { return facts.denied; }, taint", "denied: facts.denied, taint", "lazy-denied"],
             ["audit-before", "audit.before(action, launch)", "({ before: (event, start) => ({ kind: 'started', value: start() }) }).before(action, launch)", "audit-before"],
+            ["safety-level-audit", 'record(value, "refuse", "cancelled", reason)',
+                'record(value, "refuse", "cancelled")', "safety-level-refusal"],
             ["audit-refusal", 'throw new Error("jarvis: audit=write cause=" + written.cause);',
                 'void written.cause;', "audit-refusal"],
             ["turn-identity", "s.gen !== turn.gen || s.turn.kind !== \"thinking\" || s.turn.gen !== turn.gen || s.turn.op !== turn.op",
@@ -1212,8 +1386,11 @@ esac
                 'void turnOp;\n        }', "taint"],
             ["outcomes", "record(value, value.decision.kind, e.outcome)", 'record(value, value.decision.kind, "unknown")', "outcome-lifetime"],
             ["grants", "grants.add(prior.scope);", "void prior.scope;", "grants"],
+            ["delayed-conversation-grant", "grants === conversationGrants", "true", "delayed-conversation-grant"],
             ["grant-bound", "grants.size >= GRANT_SCOPES", "(false && grants.size >= GRANT_SCOPES)", "grant-bound"],
-            ["target-rejudge", "fresh.scope === prior.scope", "(true || fresh.scope === prior.scope)", "target-rejudge"],
+            ["target-rejudge", "fresh.inputTarget !== prior.inputTarget", "false", "target-rejudge"],
+            ["typed-pre-delivery-refusal", 'answer?.outcome === "refused"', "false", "observation-refusal-audit"],
+            ["browser-grant-requires-ack", "answer.deliveryAcknowledged === true", "true", "browser-delivery-settles-grant"],
             ["digest", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + "{}"', "immutable-digest"],
             ["held-harness-kind", "id, tool: value.call.id,", 'id, tool: "harness.command",', "harness-approval"],
             ["held-harness-path", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + canonical({...value.call.args, write: []})', "harness-approval"],
@@ -1238,15 +1415,15 @@ esac
             ["forward-session-unavailable", "if (scoped && value.binding === null)", "if (false)", "fleet-forward"],
             ["forward-stop-cleanup", "value.cleanup ? audit.cleanup(cleanup, launch) : audit.before(action, launch)", "audit.before(action, launch)", "fleet-session-consent"],
             ["forward-stop-result", 'written.kind === "refuse" && !value.cleanup', 'written.kind === "refuse"', "fleet-session-consent"],
-            ["once-limit", 'if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, "turn-limit");', "", "fleet-request"],
+            ["once-limit", 'if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });', "", "fleet-request"],
             ["once-failed", ' && e.outcome !== "failed")', ")", "fleet-request"],
             ["once-turn", [['spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)', "spent.has(value.call.id)"],
                 ['spent.add(value.turn.gen + ":" + value.turn.op + ":" + value.call.id);', "spent.add(value.call.id);"],
                 ["            spent.clear();\n", ""]], null, "fleet-request"],
             ["final-timeout", 'const final = state().action.kind === "none";', "const final = true;", "timeout-and-cleanup"],
             ["final-field", 'outcome, final, kind: "tool-results",', 'outcome, final: false, kind: "tool-results",', "allow"],
-            ["unavailable-executor", 'if (value.executor === null) return refuse(value, "executor-unavailable");',
-                'if (false) return refuse(value, "executor-unavailable");', "unavailable-executor"],
+            ["unavailable-executor", 'if (value.executor === null) return refuse(value, { reason: "executor-unavailable" });',
+                'if (false) return refuse(value, { reason: "executor-unavailable" });', "unavailable-executor"],
             ["command-offer", "refined.command === null || executor.commands.includes(refined.command)",
                 "true", "offer"],
             ["harness-offer", "row.proposer === undefined && available(row) !== null", "available(row) !== null", "harness-offer"],
@@ -1308,7 +1485,8 @@ esac
             ["id-binding", "e.id !== approval.id", "(false && e.id !== approval.id)", "synthetic-id"],
             ["draw-ack", ": approval.shownAt === null ||", ": (false && approval.shownAt === null) ||", "early"],
             ["draw-delay", "e.at - approval.shownAt < APPROVAL_DRAW_MS", "(false && e.at - approval.shownAt < APPROVAL_DRAW_MS)", "early"],
-            ["voice-physical", 'e.source === "voice" && approval.physical', "false", "voice-physical"],
+            ["voice-physical", 'e.source === "voice" && approval.physical ? "voice-physical"',
+                'false ? "voice-physical"', "voice-physical"],
             ["accepted-once", 's.approval = { kind: "none" };\n        if (s.turn.kind === "thinking")', 's.approval = approval;\n        if (s.turn.kind === "thinking")', "replay"]
         ]) {
             qmlCopy(sessionFile, [[needle, replacement]], session =>

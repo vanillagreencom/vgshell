@@ -1035,10 +1035,10 @@ Item {
             Label {
                 id: unavailableLine
                 width: parent.width
-                visible: root.approvalUnavailable
+                visible: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
                 role: "hint"
                 color: root.look.ink.action
-                text: root.unavailableReason
+                text: root.approvalUnavailable ? root.unavailableReason : "Use the button or shortcut to approve."
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap

@@ -5,7 +5,7 @@ const Tools = require("./Tools.js");
 
 /** @typedef {{kind: "clean"}|{kind: "tainted"}} Taint */
 /** @typedef {import("./Tools.js").Effect} Effect */
-/** @typedef {{kind: "allow", effect: Effect, grant?: string}|{kind: "confirm", effect: Effect, physical: boolean, scope?: string, grant?: string, line?: string}|{kind: "refuse", reason: string}} Decision */
+/** @typedef {{kind: "allow", effect: Effect, grant?: string}|{kind: "confirm", effect: Effect, physical: boolean, scope?: string, grant?: string, line?: string}|{kind: "refuse", reason: string, safetyLevel?: "trusted", message?: string}} Decision */
 
 const PROFILES = {
     cautious: { read: "allow", reversible: "allow", input: "confirm", persistent: "confirm", exec: "confirm", external: "confirm", destructive: "physical" },
@@ -241,10 +241,7 @@ function decide(call, context) {
         const pairs = refined.paths.filter(([field]) => Object.hasOwn(refined.call.args, field))
             .flatMap(([field, role]) => [refined.call.args[field]].flat().map(file => [file, role]));
         const judged = denied.inspectPaths(pairs);
-        if (judged.kind === "refuse") {
-            const { file: _file, ...refusal } = judged;
-            return refusal;
-        }
+        if (judged.kind === "refuse") return { kind: "refuse", reason: judged.reason };
         const destructive = pairs.some(([, role], index) => {
             const target = judged.paths[index];
             return target.execution || role === "remove" || (role === "write" && target.exists);
@@ -254,7 +251,8 @@ function decide(call, context) {
     // A program's own command escapes Sandbox.js, as text typed at a terminal does.
     if (refined.unconfined) {
         if (context.profile === "trusted") effect = "destructive";
-        else return { kind: "refuse", reason: "unconfined-command" };
+        else return { kind: "refuse", reason: "unconfined-command", safetyLevel: "trusted",
+            message: "Running a command outside the sandbox needs the Trusted safety level in Jarvis settings." };
     }
     let scope = null;
     let target = null;
@@ -287,10 +285,6 @@ function decide(call, context) {
             if (key.emittedEffective.some(bound => sameChord(key.emitted, bound)))
                 return { kind: "refuse", reason: "jarvis-chord" };
         }
-        if (refined.input === "text" && input.target.kind === "terminal") {
-            if (context.profile !== "trusted") return { kind: "refuse", reason: "terminal-text" };
-            effect = "destructive";
-        }
         if (refined.input === "text") {
             if (!input.text || !Array.isArray(input.text.effective) || !input.text.effective.every(bound => chord(bound)
                     && Number.isSafeInteger(bound.codepoint) && bound.codepoint >= 0 && bound.codepoint <= 0x10ffff
@@ -302,6 +296,11 @@ function decide(call, context) {
                 .map(symbol => symbol === "\n" ? "\r" : symbol);
             if (input.text.effective.some(bound => textChord(bound, symbols)))
                 return { kind: "refuse", reason: "own-shortcut" };
+            if (input.target.kind === "terminal") {
+                if (context.profile !== "trusted") return { kind: "refuse", reason: "terminal-text", safetyLevel: "trusted",
+                    message: "Typing into a terminal needs the Trusted safety level in Jarvis settings." };
+                effect = "destructive";
+            }
         }
         target = { kind: input.target.kind, id: input.target.id };
         if (input.target.kind !== "terminal") scope = input.target.kind + ":" + input.target.id;
@@ -336,6 +335,14 @@ function decide(call, context) {
 // when every part is equal.
 function escaped(value) {
     return String(value).replace(/[%:=,|]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+}
+
+// The router binds an individual approval to the site or concrete window
+// Policy judged. A standing grant deliberately uses the broader id below.
+function inputApprovalTarget(target) {
+    if (target.kind === "site") return JSON.stringify([target.kind, target.id]);
+    if (typeof target.window !== "string" || target.window === "") return null;
+    return JSON.stringify([target.kind, target.id, target.window]);
 }
 
 /**
@@ -399,4 +406,4 @@ function grantKind(key) {
     return head === "application" || head === "site" ? head : head + ":" + second;
 }
 
-module.exports = { grantKind, grantLine, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };
+module.exports = { grantKind, grantLine, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };

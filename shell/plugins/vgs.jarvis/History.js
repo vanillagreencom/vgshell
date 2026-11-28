@@ -88,13 +88,48 @@ function problem(row) {
         identity: "The request changed before approval.",
         source: "This source could not authorize the action.",
         early: "The request was answered before it was shown.",
+        "input-request-busy": "The desktop had too many requests to check where the input would go.",
+        "input-request-refused": "The desktop refused the request to check where the input would go.",
+        "input-request-timeout": "The desktop did not answer in time to check where the input would go.",
+        "input-desktop-busy": "The desktop was already checking where input would go.",
+        "input-desktop-timeout": "The desktop took too long to check where the input would go.",
+        "input-observation": "Jarvis could not check where the input would go.",
+        "input-point": "Jarvis did not have a valid point on the screen.",
+        "input-layers": "Jarvis could not check which desktop surfaces were visible.",
+        "input-layer-output": "Jarvis could not identify the screen that would receive the input.",
+        "input-layer-shape": "Jarvis could not check where a desktop surface was on the screen.",
+        "input-window-shape": "Jarvis could not check where a window was on the screen.",
+        "input-overlap": "Windows overlap at that point. Jarvis could not tell which would receive the input.",
+        "input-target": "Jarvis could not find a target for the input.",
+        "input-unknown-application": "Jarvis could not identify the application that would receive the input.",
+        "input-identity": "Jarvis could not identify the destination for this approval.",
+        "input-target-changed": "The window or site changed before Jarvis sent the input.",
+        "input-cursor-unverified": "Jarvis could not verify the pointer’s position.",
+        "input-shortcuts-changed": "The desktop shortcuts changed while Jarvis checked the input.",
+        "input-keymap-busy": "The desktop was busy checking the keyboard layout.",
+        "input-keymap-inactive": "The keyboard layout was no longer available.",
+        "input-keymap-unavailable": "Jarvis could not read the keyboard layout.",
+        "input-keymap-changed": "The keyboard layout changed while Jarvis checked the input.",
+        "input-size": "The text was too long to type in one action.",
+        "input-daemon-unavailable": "The service that sends pointer input was unavailable.",
+        "own-shortcut": "This text could trigger one of Jarvis’s shortcuts.",
+        "jarvis-chord": "This key combination could trigger one of Jarvis’s shortcuts.",
+        "key-context": "Jarvis could not verify the key combination against the desktop shortcuts.",
+        "text-context": "Jarvis could not check which desktop shortcuts the text might trigger.",
+        "browser-target": "Jarvis could not identify the site for this browser action.",
+        "browser-reference": "Jarvis could not find the page element for this action.",
+        "desktop-target": "This input needs a desktop window.",
+        "protected-target": "Jarvis cannot send input to this protected window.",
+        "password-target": "Jarvis cannot enter input in a password field.",
+        "session-locked": "The desktop was locked.",
+        "terminal-input": "Jarvis cannot send keys or pointer input to a terminal.",
+        "terminal-text": "Typing into a terminal needs the Trusted safety level in Jarvis settings.",
+        "unconfined-command": "Running this command needs the Trusted safety level in Jarvis settings.",
         "voice-physical": "This approval needs your keyboard or pointer.",
         "voice-timing": "The spoken answer arrived outside the approval time."
     };
-    // The record keeps a cause only for a refused or withheld release and a
-    // failed voice stream (Audit.js); every other problem says that none was
-    // recorded and what is safe to do next.
-    var body = row.refusal !== null ? causes[row.refusal]
+    // Audit stores fixed cause codes. Unmapped codes still get safe display text.
+    var body = row.refusal !== null ? (causes[row.refusal] ?? "Jarvis refused this action.")
         : row.decision === "refuse" ? "Jarvis did not run this action and recorded no reason."
         : row.decision === "withhold" ? "Jarvis did not send the content and recorded no reason."
         : row.outcome === "failed" ? "The action started but did not finish. Jarvis recorded no cause."

@@ -930,16 +930,31 @@ const table = [
     ["approval-identity", logic => {
         const h = held(logic);
         const s = step(logic, h, callback("shown", h.approval, 50, { id: h.approval.id })).state;
-        for (const [extra, at, reason] of [
+        const earlyVoice = { source: "voice", beganAt: 51, idleAt: 0 };
+        for (const [extra, at, reason, pressNeeded = false] of [
             [{ id: "other" }, 750, "identity"], [{ digest: "b".repeat(64) }, 750, "identity"],
             [{ gen: s.gen + 1 }, 750, "identity"], [{ source: "model" }, 750, "source"],
-            [{}, 749, "early"], [{ source: "voice", beganAt: 1050, idleAt: 0 }, 1750, "voice-physical"]
+            [{}, 749, "early"], [earlyVoice, 749, "early", true],
+            [{ ...earlyVoice, op: s.approval.op + 1 }, 749, "identity"],
+            [{ ...earlyVoice, digest: "b".repeat(64) }, 749, "identity"],
+            [{ source: "voice", beganAt: 1050, idleAt: 0 }, 1750, "voice-physical", true]
         ]) {
             const r = confirm(logic, s, at, extra);
             assert.equal(r.effects.find(e => e.kind === "confirm-refused")?.reason, reason);
+            assert.equal(r.state.approval.pressNeeded, pressNeeded, "the current physical request's spoken Yes shows the press hint");
             assert.equal(has(r, "tool-start"), false);
             assert.equal(r.state.approval.kind, "held");
         }
+        const no = { id: s.approval.id, digest: s.approval.digest, source: "voice" };
+        const staleNo = step(logic, s, callback("approval-cancel", s.approval, 749, { ...no, digest: "b".repeat(64) }));
+        assert.deepEqual(staleNo.state.approval, s.approval, "a stale spoken No leaves the request and hint alone");
+        const denied = step(logic, s, callback("approval-cancel", s.approval, 749, no));
+        assert.deepEqual(denied.state.approval, { kind: "none" }, "a matching spoken No closes the request");
+        assert.equal(has(denied, "tool-start"), false);
+        const expired = confirm(logic, s, s.approval.deadline, earlyVoice);
+        assert.equal(expired.effects.find(e => e.kind === "confirm-refused")?.reason, "expired");
+        assert.deepEqual(expired.state.approval, { kind: "none" });
+        assert.equal(has(expired, "tool-start"), false);
         const accepted = confirm(logic, s, 750);
         assert.equal(accepted.state.action.kind, "running");
         assert.equal(accepted.effects.find(e => e.kind === "tool-start").confirmed, "key");
@@ -1040,6 +1055,9 @@ const table = [
     ["approval-timing", logic => {
         let s = held(logic, false);
         s = step(logic, s, callback("shown", s.approval, 2500, { id: s.approval.id })).state;
+        const early = confirm(logic, s, 3199, { source: "voice", beganAt: 2501, idleAt: 0 });
+        assert.equal(early.effects.find(e => e.kind === "confirm-refused")?.reason, "early");
+        assert.equal(early.state.approval.pressNeeded, false, "a request that allows voice shows no press hint");
         for (const extra of [{}, { beganAt: 2000, idleAt: 0 }, { beganAt: 3000, idleAt: 2001 }, { beganAt: 4500, idleAt: 0 }])
             assert.equal(confirm(logic, s, 4000, { source: "voice", ...extra }).effects.find(e => e.kind === "confirm-refused").reason, "voice-timing");
         assert.equal(confirm(logic, s, 4000, { source: "voice", beganAt: 3000, idleAt: 0 }).state.action.kind, "running");
@@ -1759,7 +1777,16 @@ const table = [
     }]
 ];
 
-for (const key of ["holdToTalk", "voiceProvider", "voice", "clonedVoice", "language", "brain", "model", "effort", "fallbacks", "customBaseUrl", "home", "policy", "cloudVision", "account", "voiceAccount"])
+table.push(["tool-safety-level-keeps-call", logic => {
+    const s = held(logic);
+    const change = step(logic, s, event("snapshot", 25, { locked: false, configured: true,
+        engine: s.engine.kind, settings: { ...s.settings, safetyLevel: "trusted" } }));
+    assert.equal(change.state.gen, s.gen);
+    assert.equal(change.state.approval.id, s.approval.id);
+    assert.equal(change.state.settings.safetyLevel, "trusted");
+}]);
+
+for (const key of ["holdToTalk", "voiceProvider", "voice", "clonedVoice", "language", "brain", "model", "effort", "fallbacks", "customBaseUrl", "home", "cloudVision", "account", "voiceAccount"])
     table.push(["settings-" + key, logic => {
         const s = held(logic);
         const value = key === "holdToTalk" ? false : key === "fallbacks" ? [{ brain: "changed" }] : "changed";

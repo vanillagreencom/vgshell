@@ -16,7 +16,8 @@ world(async () => {
         AGENT_BROWSER_PROFILE: "/fixture/profile", AGENT_BROWSER_CONFIG: "/fixture/config", VGSHELL_RUNNER_PID: "fixture" };
     const marker = path.join(environment.XDG_DATA_HOME, "vgshell/jarvis/browser-ready.json");
     const call = (command, args = {}) => ({ id: "browser", args: { command, args } });
-    const run = (owner, command, args = {}) => new Promise(resolve => owner.record.start(call(command, args), resolve));
+    const run = (owner, command, args = {}, authorize = () => ({ kind: "allow" })) =>
+        new Promise(resolve => owner.record.start(call(command, args), resolve, authorize));
     async function check(implementation, name, fixture, command, args, outcome, reason, changed) {
         mode(fixture);
         const owner = implementation.create({ environment });
@@ -31,7 +32,7 @@ world(async () => {
             }
             const answer = await run(owner, command, args);
             assert.equal(answer.outcome, outcome, name + ": " + answer.content);
-            assert.match(answer.content, reason, name);
+            assert.match(answer.reason ?? answer.content, reason, name);
             if (changed !== undefined)
                 assert.equal(calls().some(row => row.args.includes("click") || row.args.includes("fill")), false,
                     name + " changed target starts no input command");
@@ -44,16 +45,32 @@ world(async () => {
         ["click", {}, "click", { ref: "@e2" }, "completed", /fixture page/],
         ["fill", {}, "fill", { ref: "@e1", text: "literal value" }, "completed", /fixture page/],
         ["submit", { type: "submit" }, "submit", { ref: "@e3" }, "completed", /fixture page/],
-        ["password", { type: "password" }, "fill", { ref: "@e1", text: "private" }, "failed", /browser=password/],
-        ["reference", {}, "click", { ref: "@e999" }, "failed", /browser=reference/],
-        ["site-race", { attributeSite: "https://second.test/" }, "click", { ref: "@e2" }, "failed", /browser=target-changed/],
-        ["changed-click", {}, "click", { ref: "@e1" }, "failed", /browser=target-changed/, { type: "submit" }],
-        ["changed-fill", {}, "fill", { ref: "@e1", text: "literal value" }, "failed", /browser=target-changed/, { type: "submit" }],
+        ["password", { type: "password" }, "fill", { ref: "@e1", text: "private" }, "refused", /^password-target$/],
+        ["reference", {}, "click", { ref: "@e999" }, "refused", /^browser-reference$/],
+        ["site-race", { attributeSite: "https://second.test/" }, "click", { ref: "@e2" }, "refused", /^input-target-changed$/],
+        ["changed-click", {}, "click", { ref: "@e1" }, "refused", /^input-target-changed$/, { type: "submit" }],
+        ["changed-fill", {}, "fill", { ref: "@e1", text: "literal value" }, "refused", /^input-target-changed$/, { type: "submit" }],
+        ["readback-after-input", { failReadback: true }, "click", { ref: "@e2" }, "unknown", /Check the page/],
+        ["unacknowledged-input", { unacknowledgedInput: true }, "fill", { ref: "@e1", text: "fixture" }, "unknown", /Check the page/],
+        ["wrong-input-ack", { inputAck: "@e3" }, "click", { ref: "@e2" }, "unknown", /Check the page/],
+        ["negative-input-reply", { rejectInput: true }, "click", { ref: "@e2" }, "unknown", /Check the page/],
         ["redirect", { redirect: "file:///fixture/secret" }, "open", { url: "https://first.test/" }, "failed", /browser=page-url/],
         ["reply-json", { malformed: true }, "read", {}, "failed", /browser=reply-json/],
         ["command-failed", { fail: true }, "read", {}, "failed", /browser=command-failed/]
     ];
     for (const row of cases) await check(Browser, ...row);
+    async function finalAuthority(implementation) {
+        mode({});
+        const owner = implementation.create({ environment });
+        try {
+            const args = { ref: "@e2" };
+            owner.record.observe(call("click", args));
+            assert.deepEqual(await run(owner, "click", args, () => ({ kind: "refuse", reason: "session-locked" })),
+                { outcome: "refused", reason: "session-locked" });
+            assert.equal(calls().some(row => row.args.includes("click")), false);
+        } finally { owner.close(); }
+    }
+    await finalAuthority(Browser);
     // A command refused after a good launch leaves a browser that close still ends.
     await check(Browser, ...cases.find(row => row[0] === "command-failed"));
     assert.equal(calls().filter(row => row.args.at(-1) === "close").length, 1, "command-failed closes once");
@@ -607,12 +624,16 @@ module.exports = { spoken: [], select() {
     for (const category of ["eval", "upload", "download", "state", "network"])
         await control("deny-" + category, '"' + category + '"', '"fixture-' + category + '"', implementation => confinement(implementation, category));
     await control("output-bound", "bytes.length <= OUTPUT_BYTES", "true", bounded);
-    await control("password", "if (fresh.target.password) throw", "if (false) throw", one("password"));
-    await control("reference", "if (!ref || typeof ref.role !== \"string\") throw", "if (false) throw", one("reference"));
+    await control("password", "if (fresh.target.password) return", "if (false) return", one("password"));
+    await control("reference", "if (!ref || typeof ref.role !== \"string\") return", "if (false) return", one("reference"));
     await control("page-url", 'if (refined.kind !== "call") throw new Error("jarvis: browser=page-url");',
         'if (false) throw new Error("jarvis: browser=page-url");', one("redirect"));
     await control("target-race", "site !== page(before) ||", "false ||", one("site-race"));
     await control("observed-target", "JSON.stringify(fresh) !== JSON.stringify(observation)", "false", one("changed-click"));
+    await control("final-authority", 'if (permission.kind !== "allow") return', 'if (false) return', finalAuthority);
+    await control("readback-after-input", 'outcome: "unknown", content: "The browser received the input',
+        'outcome: "failed", content: "The browser received the input', one("readback-after-input"));
+    await control("input-acknowledgement", "acknowledgement !== args.ref", "false", one("wrong-input-ack"));
     await control("submit", 'type === "submit" || type === "image"', 'type === "fixture-submit" || type === "image"', implementation => {
         // textbox role isolates explicit type from the button default rule.
         mode({ type: "submit" }); const owner = implementation.create({ environment });

@@ -41,7 +41,7 @@ function diagnosticPayload(stderr) {
 const daemon = path.join(tree, "shell/plugins/vgs.jarvis/backend/jarvisd.js");
 const source = fs.readFileSync(daemon, "utf8");
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -242,7 +242,7 @@ async function inside() {
         assert.equal(published.length, 2, "the new refused confirmation publishes after the startup audit list");
         const action = actions.at(-1);
         assert.deepEqual(published.at(-1).rows.at(-1), { time: action.time, tool: action.tool, effect: action.effect,
-            decision: "refuse", outcome: "cancelled", refusal: null, cause: null });
+            decision: "refuse", outcome: "cancelled", refusal: "no-hold", cause: null });
     };
     await noHold(daemon);
     const brokenState = path.join(process.env.JARVIS_TEST_ROOT, "broken-audit-state");

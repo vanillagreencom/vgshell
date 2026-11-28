@@ -48,7 +48,8 @@ async function main() {
                 const x = data.cursor.x;
                 data.cursor = { y: data.cursor.y, get x() { options.beforeDelivery(); return x; } };
             }
-            const reply = () => queueMicrotask(() => done(options.unread || options.readbackFailure && observed > 1 ? { kind: "timeout" } : { kind: "answer", answer: "ok", data }));
+            const answer = kind === "input.observe" && moving && options.movedRefusal !== undefined ? options.movedRefusal : "ok";
+            const reply = () => queueMicrotask(() => done(options.unread || options.readbackFailure && observed > 1 ? { kind: "timeout" } : { kind: "answer", answer, data }));
             if (!heldOnce && moving && options.hold === kind) { heldOnce = true; heldReply = reply; signalHeld(); }
             else reply();
         };
@@ -166,7 +167,7 @@ async function main() {
         try {
             const record = await h.owner.ready(); const call = refined("input.click", { x: 50, y: 60, button: "left" });
             await record.observe(call); const answer = await h.run(call, record);
-            assert.equal(answer.outcome, "failed"); assert.equal(answer.content, reason);
+            assert.deepEqual(answer, { outcome: "refused", reason });
             assert.equal(h.writes().filter(([, args]) => args.includes("click")).length, 0);
         } finally { h.owner.close(); }
     }
@@ -175,6 +176,10 @@ async function main() {
     await control("fresh-target", 'JSON.stringify(input.target) !== JSON.stringify(prior.target)', 'false && JSON.stringify(input.target) !== JSON.stringify(prior.target)', module => moved(module, targetChange, "input-target-changed"));
     await moved(require(file), { constrained: true }, "input-cursor-unverified");
     await control("cursor-readback", 'input.cursor.x !== call.args.x || input.cursor.y !== call.args.y', 'false', module => moved(module, { constrained: true }, "input-cursor-unverified"));
+    const overlap = "refused: input=overlap";
+    await moved(require(file), { movedRefusal: overlap }, overlap);
+    await control("typed-post-move-refusal", "new InputRefusal(input.refusal)", "new Error(input.refusal)",
+        module => moved(module, { movedRefusal: overlap }, overlap));
     const fallback = make(undefined, { commands: ["ydotool"] }); const fallbackRecord = await fallback.owner.ready();
     assert.deepEqual(fallbackRecord.commands, ["ydotool"]);
     const click = refined("input.click", { x: 50, y: 60, button: "middle" }); await fallbackRecord.observe(click); await fallback.run(click, fallbackRecord);
@@ -311,7 +316,8 @@ async function routerEvidence() {
         runner.dispatch({ type: "snapshot", engine: "chained", locked: false, configured: true, settings: { holdToTalk: true } }); runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });
         runner.dispatch({ type: "talk-down" }); transcript("final", "fixture user");
         const route = () => router.route({ kind: "tool-call", id: "input-call", tool: "input.text", arguments: { text: "literal" } }, { gen: runner.state.gen, op: runner.state.turn.op });
-        return { runner, router, starts, route, resolve: () => answer({ target: { kind: "application", id: "editor" }, text: { effective: [] } }), advance: n => { at += n; } };
+        return { runner, router, starts, route, resolve: () => answer({ target: { kind: "application", id: "editor", window: "0xa1" },
+            text: { effective: [] } }), advance: n => { at += n; } };
     }
     const h = make(); const observed = h.route(); assert.equal(h.route().reason, "busy");
     h.resolve(); const hold = await observed; assert.equal(hold.kind, "held");

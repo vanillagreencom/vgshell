@@ -764,7 +764,6 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     audit = Audit.create({ state: context.directories.state, changed: auditFailures });
                     auditFailures(audit.failures());
                     fs.mkdirSync(context.directories.runtime, { recursive: true, mode: 0o700 });
-                    const profile = () => runner.state.settings.policy ?? "standard";
                     // A Yes with Always allow, audited, asks the shell to save
                     // the key in the plugin's alwaysAllow setting; only the
                     // shell writes settings (configuration.md).
@@ -773,7 +772,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     };
                     const router = ToolRouter.create({ session: Session, state: () => runner.state,
                         dispatch: event => runner.dispatch(event), audit,
-                        context: () => ({ profile: profile(), locked: context.locked, allowed: context.settings.alwaysAllow.map(row => row.grant),
+                        context: () => ({ profile: context.settings.safetyLevel, locked: context.locked, allowed: context.settings.alwaysAllow.map(row => row.grant),
                             get denied() { return deniedOrNull(); } }),
                         allow,
                         result: value => gate.deliver(value) || bridge.deliver(value) || runner.ports.brain.outcome(value),
@@ -786,7 +785,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         directory: context.directories.runtime, release: { prepare: (value, recipients) => engine.release.prepare(value, recipients) },
                         answered: (value, tool) => engine.brain.bridged(value, tool),
                         sent: (value, labels) => engine.brain.retained(value, labels) });
-                    gate = HarnessGate.create({ router, state: () => runner.state });
+                    gate = HarnessGate.create({ router, state: () => runner.state,
+                        refused: value => engine.brain.bridged(value) });
                     router.register("harness", gate.executor);
                     // Executor owners register only after their real probes.
                     Object.assign(runner.ports, router.ports);
@@ -892,7 +892,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     const state = context.directories.state;
                     engine = ChainedEngine.create({ session: Session, state: () => runner.state, audit, router,
                         accounts: () => new Accounts(state, process.env), request: requests.send,
-                        policy: () => ({ profile: profile(), cloudVision: context.settings.cloudVision }), fault,
+                        policy: () => ({ profile: "standard", cloudVision: context.settings.cloudVision }), fault,
                         captionLimit: Protocol.TRANSCRIPT_CHARS, dispatch: event => runner.dispatch(event), clock, configured, fatal,
                         log: line => diagnostic(line + "\n"),
                         modelUsed: choice => write({ v: 1, type: "model-fallback", gen: runner.state.gen, revision: context.revision, ...choice }),

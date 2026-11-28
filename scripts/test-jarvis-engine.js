@@ -109,8 +109,8 @@ function rig(kit, server, options = {}) {
         changes.emit("change");
     });
     const daemonSource = fs.readFileSync(path.join(kit.folder, "backend/jarvisd.js"), "utf8");
-    // A harness program's tool bridge takes the shipped daemon's result
-    // route and bridge wiring, so its answers reach the engine as in jarvisd.
+    // A harness program takes the shipped daemon's result route and wiring,
+    // so its bridge and native approval answers reach the engine as in jarvisd.
     const daemon = options.bridge ? vm.createContext({ runner, audit, router: null, engine: null, gate: null, bridge: null,
         context: { directories: { runtime: fs.mkdtempSync(path.join(process.env.XDG_RUNTIME_DIR, "b-")) } } }) : null;
     const result = daemon === null ? value => runner.ports.brain.outcome(value)
@@ -130,7 +130,8 @@ function rig(kit, server, options = {}) {
         daemon.router = router;
         daemon.bridge = backend("ToolBridge.js").create(shipped(daemonSource,
             /bridge = ToolBridge\.create\((\{[\s\S]*?\})\);\n/g, daemon, "bridge"));
-        daemon.gate = backend("HarnessGate.js").create({ router, state: () => runner.state });
+        daemon.gate = backend("HarnessGate.js").create(shipped(daemonSource,
+            /gate = HarnessGate\.create\((\{[\s\S]*?\})\);\n/g, daemon, "harness gate"));
     }
     // The callback stands in for a command-ready executor; it never starts hyprctl.
     router.register("compositor", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false, start(call, done) {
@@ -146,7 +147,7 @@ function rig(kit, server, options = {}) {
         executions.push(call);
         done({ outcome: "completed", content: "screen text", image: { type: "image/png", bytes: PNG } });
     } });
-    router.register("harness", { commands: [], timeoutMs: 30000, cancellable: false, start(call, done) {
+    router.register("harness", daemon?.gate.executor ?? { commands: [], timeoutMs: 30000, cancellable: false, start(call, done) {
         executions.push(call);
         done({ outcome: "completed", content: "harness acted" });
     } });
@@ -232,7 +233,7 @@ function rig(kit, server, options = {}) {
         return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
     };
     return { Session, runnerNow: runnerClock.now, runner, router, audio, audioClock, engine, audit, faults, failed, auditLines, executions, held, partials, captions, rows, configure,
-        state, workspace, server, advanceRunner, writes, timers, tasks, dictation, bridge: daemon?.bridge, saved,
+        state, workspace, server, advanceRunner, writes, timers, tasks, dictation, bridge: daemon?.bridge, harnessGate: daemon?.gate, saved,
         s: () => runner.state, observed,
         async close() {
             daemon?.bridge.close();
@@ -797,7 +798,7 @@ async function loadingTalk(server, ending = "ready", edits = []) {
     child.stdin.on("error", e => { if (e.code !== "EPIPE") throw e; });
     const send = fields => child.stdin.write(JSON.stringify({ v: 1, gen: s()?.gen ?? 0, revision: "a".repeat(64), ...fields }) + "\n");
     const hello = (locked = false) => send({ type: "hello", locked,
-        settings: { home: ending === "home-missing" ? "~/absent-" + path.basename(root) : "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: ending === "brain" || ending.startsWith("check-") ? "" : "fixture-account", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] },
+        settings: { home: ending === "home-missing" ? "~/absent-" + path.basename(root) : "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: ending === "brain" || ending.startsWith("check-") ? "" : "fixture-account", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] },
         keys: { talk: null, stop: null, confirm: null, deny: null, "confirm-always": null, console: null, "voice-mute": null }, directories: { state, data: root, runtime: process.env.XDG_RUNTIME_DIR } });
     const intent = name => send({ type: "intent", intent: name });
     const before = server.requests.length;
@@ -2080,6 +2081,29 @@ async function cases(kit, server, only = null, mutation = false) {
             launch.close();
         }
     }, { fleet: FLEET_ROW, bridge: true });
+
+    await run("harness-command-safety-refusal", async w => {
+        const first = await say(w, utterance("Run the fixture action."));
+        const streaming = gate();
+        server.replies.push([...pause(streaming), ...text("").slice(1)]);
+        await requested(w, first + 1, "the brain's reply streams");
+        const line = "Running a command outside the sandbox needs the Trusted safety level in Jarvis settings.";
+        const replies = [];
+        try {
+            for (const cwd of [w.workspace, "invalid-relative-directory"]) {
+                w.harnessGate.ask(w.s().gen, { tool: "harness.command", arguments: { command: "fixture action", cwd } }, {
+                    accept() { assert.fail("a refused request cannot start"); },
+                    decline() { replies.push("declined"); }
+                });
+            }
+        } finally { streaming.open(); }
+        assert.deepEqual(replies, ["declined", "declined"]);
+        await until(() => w.s().turn.kind === "none", "the turn completes");
+        await playOut(w);
+        assert.deepEqual(control.spoken, [line], "only the authoritative Safety level explanation is spoken");
+        assert.equal(assistantCaptions(w).filter(row => row[2] === "final").at(-1)[4], line);
+        assert.deepEqual(w.faults, []);
+    }, { actionApproval: true, bridge: true });
 
     // A short command takes the local fast path: one call through the real
     // router and audit, no brain request, a fixed spoken line, and an
@@ -4563,9 +4587,9 @@ async function groupTasks(root, server) {
     const auditKit = Fixture.copy(root);
     const auditFile = path.join(auditKit.folder, "backend/Audit.js");
     const auditSource = fs.readFileSync(auditFile, "utf8");
-    const auditNeedle = 'if (event.refusal !== undefined && (kind !== "release" || ![';
+    const auditNeedle = "!CONFIRM_REFUSALS.includes(refusal)";
     assert.equal(auditSource.split(auditNeedle).length, 2, "one refusal category control match");
-    fs.writeFileSync(auditFile, auditSource.replace(auditNeedle, 'if (false && (kind !== "release" || !['));
+    fs.writeFileSync(auditFile, auditSource.replace(auditNeedle, "(false && " + auditNeedle + ")"));
     await assert.rejects(() => cases(auditKit, server, "release-refusal", true), assert.AssertionError,
         "copying arbitrary refusal text must fail its sanitization assertion");
     console.log("control=release-refusal-category detected");

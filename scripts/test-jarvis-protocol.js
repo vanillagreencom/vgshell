@@ -11,7 +11,7 @@ const { freshSuite } = require("./fixtures/jarvis/prepare.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.jarvis/JarvisProtocol.js");
 const Protocol = load(file);
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: false, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden, incognito", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden, incognito", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -48,6 +48,10 @@ for (const weeklyOpenaiCap of [-1, 10001, "25", null])
     assert.throws(() => Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, weeklyOpenaiCap } }), "shell"), /weekly-openai-cap/);
 assert.deepEqual(Object.keys(manifest.settings).filter(key => !kept.includes(key)).concat(["sounds", "dictation"]).sort(), Object.keys(hello.settings).sort());
 assert.deepEqual([Object.keys(manifest.sounds), manifest.sounds.feedback.own !== undefined], [["feedback"], true]);
+assert.deepEqual([manifest.settings.safetyLevel, manifest.schema.safetyLevel.group,
+    manifest.schema.safetyLevel.options.map(option => option.value)], ["standard", "Safety", ["cautious", "standard", "trusted"]]);
+assert.throws(() => Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, safetyLevel: "unknown" } }), "shell"),
+    /protocol=safety-level/);
 assert.deepEqual([manifest.settings.cloudVision, manifest.schema.cloudVision.options.map(option => option.value)], ["ask", ["ask", "allow", "never"]]);
 assert.deepEqual([manifest.settings.memoryNotes, manifest.schema.memoryNotes.type, manifest.schema.memoryNotes.group,
     manifest.schema.memoryNotes.options.map(option => option.value)], ["ask", "enum", "Safety", ["ask", "save"]]);
@@ -784,6 +788,7 @@ try {
         assert.throws(() => check(load(copy)), assert.AssertionError, name + " must turn red");
         controls++;
     }
+    const settingsKeys = "keys(message.settings, [";
     const guards = [
         ["task-list-direction", 'if (direction !== "daemon") fail("direction-task-list");', "", "task-list-direction"],
         ["task-list-count", "message.rows.length > 16", "message.rows.length > 17", "task-list-count"],
@@ -804,7 +809,8 @@ try {
         ["audit-decision", "].indexOf(row.decision) === -1\n", "].indexOf(row.decision) < -1\n", "audit-decision"],
         ["audit-outcome", "].indexOf(row.outcome) === -1\n", "].indexOf(row.outcome) < -1\n", "audit-outcome"],
         ["audit-completed", '(["refuse", "withhold"].indexOf(row.decision) === -1 && ["failed", "unknown"].indexOf(row.outcome) === -1)', "false", "audit-completed"],
-        ["audit-refusal", "].indexOf(row.refusal) !== -1", "].indexOf(row.refusal) >= -1", "audit-refusal"],
+        ["audit-refusal", 'row.tool !== "release" && row.decision === "refuse" && typeof row.refusal',
+            'row.tool !== "release" && (true || row.decision === "refuse") && typeof row.refusal', "audit-refusal"],
         ["audit-cause", "].indexOf(row.cause) !== -1", "].indexOf(row.cause) >= -1", "audit-cause"],
         ...["audit-fault-text", "audit-fault-prefix"].map(example => [example,
             ' || typeof row.cause !== "string" || !/^[a-z-]+=[a-z0-9-]{1,60}$/.test(row.cause)', "", example]),
@@ -932,8 +938,8 @@ try {
         ["hello-direction", 'if (direction !== "shell") fail("direction-hello");', 'if (false) fail("direction-hello");', "hello-direction"],
         ["status-direction", 'if (direction !== "daemon") fail("direction-status");', 'if (false) fail("direction-status");', "status-direction"],
         ["shape", 'fail("shape-" + name);', ';', "hello-shape"],
-        ["settings-name", 'keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");',
-            'if (false) keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");', "extra-setting"],
+        ["settings-name", settingsKeys,
+            "if (false) " + settingsKeys, "extra-setting"],
         ["brain-type", 'typeof message.settings.brain !== "string"', 'false', "brain-setting"],
         ["model-type", 'typeof message.settings.model !== "string" || ', '', "model-type"],
         ["effort-type", ' || typeof message.settings.effort !== "string"', '', "effort-type"],
@@ -1037,8 +1043,8 @@ try {
         assert.equal(logic.memoryInboxEntries(Array(9).fill({ ...memoryEntry, text: "x".repeat(16 * 1024) })).length, 7));
     control("memory-inbox-filter-invalid", "if (!memoryEntryAccepted(entry)) continue;", "", logic =>
         assert.equal(logic.memoryInboxEntries([{ ...memoryEntry, problem: "other" }, memoryEntry]).length, 1));
-    control("unsupported-echo", 'keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");',
-        'if (false) keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");',
+    control("unsupported-echo", settingsKeys,
+        "if (false) " + settingsKeys,
         logic => {
             for (const row of cases.filter(row => row[0].startsWith("echo-setting-"))) rejected(logic, row);
         });

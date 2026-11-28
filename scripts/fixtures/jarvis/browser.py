@@ -61,6 +61,7 @@ if denied(action):
     print(json.dumps({'success': False, 'error': "Action '{}' denied by policy".format(action)}))
     sys.exit(1)
 url_path = home / ('fixture-url-' + session)
+input_marker = home / ('fixture-input-' + session)
 url = url_path.read_text() if url_path.exists() else 'https://first.test/page'
 # A launch failure answers every later command of the session, close included.
 if mode.get('missing'):
@@ -89,15 +90,24 @@ if command[0] == 'open':
 elif command == ['get', 'url']:
     data = {'url': mode.get('verifyUrl', url)}
 elif command[0] == 'snapshot':
+    if mode.get('failReadback') and input_marker.exists():
+        print('not json')
+        sys.exit(0)
     data = {'origin': mode.get('site', url), 'snapshot': mode.get('text', 'fixture page @e1 @e2 @e3'),
             'refs': {'e1': {'role': 'textbox', 'name': 'Name'}, 'e2': {'role': 'link', 'name': 'Next'},
                      'e3': {'role': 'button', 'name': 'Send'}}}
 elif command[:2] == ['get', 'attr']:
     data = {'origin': mode.get('attributeSite', mode.get('site', url)), 'value': mode.get('type', 'text')}
-elif command[0] == 'click':
-    data = {'clicked': command[1]}
-elif command[0] == 'fill':
-    data = {'filled': command[1]}
+elif command[0] in ('click', 'fill'):
+    if mode.get('rejectInput'):
+        print(json.dumps({'success': False, 'error': 'fixture-private-vendor-detail'}))
+        sys.exit(1)
+    if mode.get('unacknowledgedInput'):
+        print('not json')
+        sys.exit(0)
+    if mode.get('failReadback'):
+        input_marker.touch()
+    data = {'clicked' if command[0] == 'click' else 'filled': mode.get('inputAck', command[1])}
 elif command == ['close']:
     if mode.get('closeFail'):
         print(json.dumps({'success': False, 'error': 'close failed'})); sys.exit(0)

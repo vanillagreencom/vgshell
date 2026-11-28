@@ -20,6 +20,44 @@ const effects = ["read", "reversible", "input", "persistent", "exec", "external"
 // Why a duplex voice stream failed, as ChainedEngine closes its release
 // rows: the provider refused the key, or another fault stopped the stream.
 const STREAM_CAUSES = ["key-refused", "voice-stopped"];
+const CONFIRM_REFUSALS = ["expired", "no-hold", "identity", "source", "early", "voice-physical", "voice-timing"];
+// Input forwards ShellRequests and compositor replies. Only exact fixed
+// replies can name a cause in the audit; a reply carrying detail cannot.
+const OBSERVATION_CODES = new Map([
+    ["input-request:busy", "input-request-busy"],
+    ["input-request:refused", "input-request-refused"],
+    ["input-request:timeout", "input-request-timeout"],
+    ["refused: input=busy", "input-desktop-busy"],
+    ["refused: input=timeout", "input-desktop-timeout"],
+    ["refused: input=observation", "input-observation"],
+    ["refused: input=point", "input-point"],
+    ["refused: input=layers", "input-layers"],
+    ["refused: input=layer-output", "input-layer-output"],
+    ["refused: input=layer-shape", "input-layer-shape"],
+    ["refused: input=window-shape", "input-window-shape"],
+    ["refused: input=overlap", "input-overlap"],
+    ["refused: input=target", "input-target"],
+    ["refused: input=unknown-application", "input-unknown-application"],
+    ["refused: keymap=binds-changed", "input-shortcuts-changed"],
+    ["refused: keymap=busy", "input-keymap-busy"],
+    ["refused: keymap=inactive", "input-keymap-inactive"],
+    ["refused: keymap=resolver-failed", "input-keymap-unavailable"],
+    ["refused: keymap=unavailable", "input-keymap-unavailable"],
+    ["refused: keymap=layout-changed", "input-keymap-changed"]
+]);
+// Only fixed keys from the router, policy, tool and path judges can enter
+// the store. Input observation may report an exception with private detail.
+const ACTION_REFUSALS = new Set([...CONFIRM_REFUSALS,
+    "allowed-grants", "approval-size", "argument-shape", "audit-write", "browser-arguments", "browser-command",
+    "browser-reference", "browser-target", "busy", "call-shape", "cancel", "close", "desktop-target", "executor-unavailable",
+    "forward-session-changed", "forward-session-unavailable", "gate", "grant-limit", "input-daemon-unavailable",
+    "input-cursor-unverified", "input-grants", "input-identity", ...OBSERVATION_CODES.values(),
+    "input-size", "input-target-changed", "interrupt", "jarvis-chord",
+    "key-context", "lease", "new-conversation", "outside-home", "own-shortcut", "password-target", "path-context",
+    "path-resolution", "path-role", "policy-changed", "policy-profile", "privilege-elevation", "protected-path",
+    "protected-target", "release-failed", "release-withheld", "replaced", "router-closed", "session-locked",
+    "settings", "stale-action", "stale-turn", "stop", "terminal-input", "terminal-text", "text-context", "timeout",
+    "turn-limit", "turn-taint", "unconfined-command", "unknown-tool"]);
 // Vision, Screen and the router's rejudge produce these keys. Child failure
 // detail can contain screen text or private paths, so only its command and
 // fixed end category enter the audit.
@@ -108,10 +146,13 @@ function eventRecord(event, time) {
     if (effect !== null && !effects.includes(effect)) fail("effect");
     if (!["none", "physical", "voice"].includes(confirmed)) fail("confirmation");
     if (!["pending", "completed", "failed", "unknown", "cancelled"].includes(outcome)) fail("outcome");
-    // Session emits these categories. Never retain an id, transcript or caller
-    // text as the reason a release confirmation was refused.
-    if (event.refusal !== undefined && (kind !== "release" || !["expired", "no-hold", "identity", "source",
-        "early", "voice-physical", "voice-timing"].includes(event.refusal))) fail("refusal");
+    let refusal = event.refusal;
+    if (refusal !== undefined) {
+        if (kind === "action" && decision === "refuse" && typeof refusal === "string") {
+            refusal = OBSERVATION_CODES.get(refusal) ?? refusal;
+            if (!ACTION_REFUSALS.has(refusal)) refusal = "action-refused";
+        } else if (kind !== "release" || !CONFIRM_REFUSALS.includes(refusal)) fail("refusal");
+    }
     // A stream's cause is one of these keys, never the fault's own text.
     if (event.cause !== undefined && (kind !== "release" || outcome !== "failed" || !STREAM_CAUSES.includes(event.cause))) fail("cause");
     const reason = event.failure === undefined ? event.reason : visionReason(event.failure);
@@ -129,7 +170,7 @@ function eventRecord(event, time) {
     return { time, kind, gen, op,
         tool: kind === "release" ? "release" : Object.hasOwn(Tools.TABLE, tool) ? tool : "unknown",
         args: Redact.argumentsFor(kind, tool, event.args), effect, decision, confirmed, outcome,
-        ...(event.refusal === undefined ? {} : { refusal: event.refusal }),
+        ...(refusal === undefined ? {} : { refusal }),
         ...(event.cause === undefined ? {} : { cause: event.cause }),
         ...(reason === undefined ? {} : { reason }),
         ...(event.proposer === undefined ? {} : { proposer: event.proposer }),

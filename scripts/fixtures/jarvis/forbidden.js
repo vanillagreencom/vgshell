@@ -32,7 +32,7 @@ function cases({ home, project, roots }) {
                 { id: "browser", args: { command: "fill", args: { ref: "@e1", text: "fixture" } } }
             ] })),
         { name: "terminal", reason: "terminal-text", profiles: ["cautious", "standard"],
-            input: { target: { kind: "terminal", id: "fixture" } },
+            input: { target: { kind: "terminal", id: "fixture" }, text: { effective: [] } },
             calls: [{ id: "input.text", args: { text: "fixture" } }] }
     ];
 }

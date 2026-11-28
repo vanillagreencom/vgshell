@@ -8,4 +8,5 @@
 - The policy grants an application for the conversation in Standard. Tainted input still needs confirmation. Cautious confirms each call.
 - Jarvis refuses its own effective keys and input to VGS, lock and authentication surfaces. A protected layer's full rectangle includes its pass-through gaps.
 - Terminal keys, clicks and scrolling refuse. Terminal text refuses in Cautious and Standard. Trusted shows the exact text for physical approval.
+- When an action result names a Safety level, tell the user which level is needed.
 - A command result reports input delivery. It cannot prove the application's effect. Read the application before a dependent action.

@@ -17,10 +17,11 @@ const TIMEOUT_MS = 120000;
  */
 
 /**
- * create({router, state}) owns the router's "harness" executor and the
- * requests pending in the router. state returns the runner's Session state.
+ * create({router, state, refused}) owns the router's "harness" executor and
+ * pending requests. state reads Session; refused presents a Safety level
+ * explanation from the router's refusal.
  */
-function create({ router, state }) {
+function create({ router, state, refused }) {
     // Router call id -> {call, port, started, answered}. The one judge of
     // whether a router result answers a program request, and of which request
     // a start is for: the router holds one call at a time and refuses every
@@ -71,6 +72,12 @@ function create({ router, state }) {
         if (!entry.started && !entry.answered) {
             entry.answered = true;
             entry.port.decline();
+            if (refused !== undefined && value.outcome === "cancelled") {
+                // Only ToolRouter.refuse produces this envelope. Its message
+                // belongs to Policy and never contains the proposed action.
+                const { safetyLevel, message } = JSON.parse(answer.item.content);
+                if (safetyLevel !== undefined) refused({ gen: value.gen, op: value.op, kind: "safety-refusal", message });
+            }
         }
         return true;
     }

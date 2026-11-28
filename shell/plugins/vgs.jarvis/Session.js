@@ -7,7 +7,7 @@
 // speech session per conversation; its callbacks carry the session's gen/op.
 // A dictation engine is the chained engine whose final words come from the
 // core's dictation recording (D064).
-var SESSION_SETTINGS = ["holdToTalk", "voiceProvider", "voice", "clonedVoice", "language", "brain", "model", "effort", "fallbacks", "customBaseUrl", "home", "policy", "cloudVision", "account", "voiceAccount"];
+var SESSION_SETTINGS = ["holdToTalk", "voiceProvider", "voice", "clonedVoice", "language", "brain", "model", "effort", "fallbacks", "customBaseUrl", "home", "cloudVision", "account", "voiceAccount"];
 // A thinking turn's bound on a stalled brain: a running tool call holds it
 // past the call's own limit and a finished one starts a fresh interval, so a
 // brain that keeps working outlives one interval.
@@ -1038,7 +1038,7 @@ function reduce(state, e, restartFor) {
         s.approval = { kind: "held", purpose: purpose, gen: hold.gen, op: hold.op, id: e.id, digest: e.digest,
             deadline: e.at + APPROVAL_TIMEOUT_MS, shownAt: null, physical: e.physical,
             text: e.text, tool: e.tool, timeoutMs: e.timeoutMs, cancellable: e.cancellable,
-            brain: e.op, grantable: grantable, always: false, label: grantable ? e.label : "",
+            brain: e.op, grantable: grantable, always: false, pressNeeded: false, label: grantable ? e.label : "",
             verb: purpose === "action" ? e.verb ?? "Confirm" : "Confirm", destructive: purpose === "action" && e.destructive === true };
         // The held request has its own full interval. The scheduler selects
         // that interval, then thinking gets a fresh interval after a decision.
@@ -1075,7 +1075,10 @@ function reduce(state, e, restartFor) {
             // Clear the box only for the call that owns this answer.
             // A late voice transcript can still carry the previous hold.
             var matched = approval.kind === "held" && reason !== "identity";
-            if (matched) s.approval.always = false;
+            if (matched) {
+                s.approval.always = false;
+                if (e.source === "voice" && approval.physical) s.approval.pressNeeded = true;
+            }
             effect(s, effects, "confirm-refused", { reason: reason, id: e.id,
                 gen: matched ? approval.gen : s.gen, target: matched ? approval.brain : null,
                 purpose: matched ? approval.purpose : "action" });
@@ -1215,7 +1218,7 @@ var REGIONS = {
     playback: { idle: "", playing: "gen op source interruptible admission deadline",
         feedback: "gen op source cue admission deadline reply", flushing: "gen op reply" },
     action: { none: "", running: "gen op tool brain limit cancellation" }, cue: { none: "", pending: "cue" },
-    approval: { none: "", held: "purpose gen op id digest deadline shownAt physical text tool timeoutMs cancellable brain grantable always label verb destructive" },
+    approval: { none: "", held: "purpose gen op id digest deadline shownAt physical text tool timeoutMs cancellable brain grantable always label verb destructive pressNeeded" },
     fault: { none: "", error: "reason category", "voice-connection": "reason category" }, conversation: { ended: "", active: "purpose", interrupted: "purpose" },
     history: { current: "epoch", reset: "epoch reason" },
     input: { released: "", held: "since heard", conversation: "heard", check: "", "finishing-input": "source" },
@@ -1260,7 +1263,7 @@ function validate(s) {
                 if (!(f === "shownAt" && r[f] === null) && (!Number.isFinite(r[f]) || r[f] < 0)) return false;
             } else if (f === "timeoutMs") {
                 if (!Number.isFinite(r[f]) || r[f] <= 0) return false;
-            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive"].indexOf(f) !== -1) {
+            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded"].indexOf(f) !== -1) {
                 if (typeof r[f] !== "boolean") return false;
             } else if (f === "cancellation") {
                 if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;

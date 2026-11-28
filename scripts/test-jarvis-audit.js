@@ -158,6 +158,17 @@ world(() => {
         });
     }
     checkFailures(Audit);
+    const refusalState = state();
+    const actionRefusals = [["terminal-text", "terminal-text"], ["synthetic-private-detail", "action-refused"]];
+    withWriter(Audit, { state: refusalState }, writer => {
+        for (const [reason, expected] of actionRefusals) {
+            assert.equal(writer.record({ ...event, decision: "refuse", outcome: "cancelled", refusal: reason }).kind, "recorded");
+            assert.equal(records(refusalState).at(-1).refusal, expected);
+        }
+    });
+    withWriter(Audit, { state: refusalState }, writer => {
+        assert.deepEqual(writer.failures().map(row => row.refusal), actionRefusals.map(([, expected]) => expected));
+    });
     mutant(file, "failure seed whole file", "const buffer = Buffer.alloc(Math.min(stat.size, TAIL_BYTES));",
         "const buffer = Buffer.alloc(stat.size);", checkFailures);
     mutant(file, "failure list args", ": { time: record.time, tool: record.tool", ": { ...record, time: record.time, tool: record.tool", checkFailures);

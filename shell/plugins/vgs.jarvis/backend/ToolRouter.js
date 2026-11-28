@@ -116,12 +116,13 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     function proposer(value) { return value.proposer === undefined ? {} : { proposer: value.proposer }; }
 
     // A capture's facts (target box, size, hash) enter the audit; its image never does.
-    function record(value, decision, outcome) {
+    function record(value, decision, outcome, refusal) {
         const capture = value.answer?.capture;
         const failure = outcome === "failed" && Tools.TABLE[value.call.id]?.executor === "vision" ? value.answer?.content : undefined;
         return audit.record({ kind: "action", gen: value.turn.gen, op: value.turn.op,
             tool: value.call.id, args: value.call.args, effect: value.decision?.effect ?? null,
             decision, confirmed: value.confirmed ?? "none", outcome, ...proposer(value),
+            ...(refusal === undefined ? {} : { refusal }),
             ...(value.standing === undefined ? {} : { standing: [value.standing] }),
             ...(failure === undefined ? {} : { failure }),
             ...(capture === undefined ? {} : { capture }) });
@@ -169,19 +170,22 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         return { id: request.id, item: answer(JSON.stringify({ kind: "interrupted", outcome: progress }), []) };
     }
 
-    function refuse(value, reason, final = true) {
-        const written = record(value, "refuse", "cancelled");
-        const refusal = { kind: "refuse", reason: written.kind === "refuse" ? written.reason : reason };
+    function refuse(value, { reason, safetyLevel, message }, final = true) {
+        const written = record(value, "refuse", "cancelled", reason);
+        const refusal = written.kind === "refuse" ? { kind: "refuse", reason: written.reason }
+            : { kind: "refuse", reason, ...(safetyLevel === undefined ? {} : { safetyLevel, message }) };
         deliver(value, "cancelled", JSON.stringify(refusal), [], final);
         return refusal;
     }
 
     function decide(value, input) {
         const facts = context();
-        return Policy.decide(value.call, { profile: facts.profile, locked: facts.locked,
+        const decision = Policy.decide(value.call, { profile: facts.profile, locked: facts.locked,
             // A getter, so the snapshot is built only when Policy reads it.
             get denied() { return facts.denied; }, taint, grants: [...grants], allowed: facts.allowed, input,
             forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
+        if (value.refined.input === null || decision.kind === "refuse") return decision;
+        return { ...decision, inputTarget: Policy.inputApprovalTarget(input.target) };
     }
 
     function judge(value) {
@@ -192,10 +196,12 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     /**
      * Executor owners register once after confinement and command probes pass.
      * commands lists commands actually present. start(call, done, authorize) receives a
-     * frozen {id,args}; done is {outcome:"completed"|"failed"|"unknown",content,line?}.
+     * frozen {id,args}; done is {outcome:"completed"|"failed"|"unknown",content,line?}
+     * or an input executor's pre-delivery {outcome:"refused",reason}.
+     * Browser input reports deliveryAcknowledged only with a valid vendor acknowledgement.
      * Input executors supply observe(call) for fresh trusted target/key facts.
-     * They call synchronous authorize(input) after preparation replies and
-     * immediately before delivery. Other executors need no preparation callback.
+     * Desktop input calls synchronous authorize(input) during preparation.
+     * Both input executors call it immediately before delivery.
      * optional available() must return literal true at offer, route and start.
      * The guidance executor's optional topics() lists the help topics it can
      * read now, each one the help row's own rule admits, and its optional
@@ -257,31 +263,31 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (request.kind !== "tool-call" && request.kind !== "approval") throw new Error("jarvis: router=request-kind");
         if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))
             throw new Error("jarvis: router=proposer");
-        if (closed) return refuse(value, "router-closed");
+        if (closed) return refuse(value, { reason: "router-closed" });
         // Arriving calls cannot outrun Session's monotonic deadline judge.
         dispatch({ type: "deadline", gen: turn.gen, op: turn.op });
         const s = state();
         if (s.gen !== turn.gen || s.turn.kind !== "thinking" || s.turn.gen !== turn.gen || s.turn.op !== turn.op)
-            return refuse(value, "stale-turn");
+            return refuse(value, { reason: "stale-turn" });
         // pending reserves a proposal queued by a synchronous runner callback.
-        if (!session.canPropose(s) || pending !== null) return refuse(value, "busy");
+        if (!session.canPropose(s) || pending !== null) return refuse(value, { reason: "busy" });
         const row = typeof request.tool === "string" && Object.hasOwn(Tools.TABLE, request.tool) ? Tools.TABLE[request.tool] : null;
         if ((request.kind === "approval") !== (row !== null && row.proposer === "harness"))
-            return refuse(value, "unknown-tool");
+            return refuse(value, { reason: "unknown-tool" });
         const refined = Tools.refine(value.call);
-        if (refined.kind === "refuse") return refuse(value, refined.reason);
+        if (refined.kind === "refuse") return refuse(value, refined);
         value.call = refined.call;
         value.refined = refined;
         // One request a turn reaches the Jarvis session.
-        if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, "turn-limit");
+        if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });
         value.executor = available(refined);
-        if (value.executor === null) return refuse(value, "executor-unavailable");
+        if (value.executor === null) return refuse(value, { reason: "executor-unavailable" });
         // A row bound to the live session snapshots that binding once; every
         // later judge compares this snapshot, and authorize its currency.
         if (row.sessionGrant === true) {
             value.binding = forwarding();
             const scoped = value.call.args.scope === "session";
-            if (scoped && value.binding === null) return refuse(value, "forward-session-unavailable");
+            if (scoped && value.binding === null) return refuse(value, { reason: "forward-session-unavailable" });
             value.grantRequested = scoped && (forwardGrant === null || forwardGrant.binding !== value.binding);
         }
         const decision = judge(value);
@@ -297,7 +303,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 return judged;
             }).then(judged => resumed(value, judged), () => {
                 if (pending === value) pending = null;
-                return refuse(value, "release-failed");
+                return refuse(value, { reason: "release-failed" });
             });
         }
         if (decision instanceof Promise) {
@@ -315,16 +321,18 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         dispatch({ type: "deadline", gen: turn.gen, op: turn.op });
         const current = state();
         if (current.gen !== turn.gen || current.turn.kind !== "thinking" || current.turn.op !== turn.op)
-            return refuse(value, "stale-turn");
+            return refuse(value, { reason: "stale-turn" });
         return propose(value, decision);
     }
 
     function propose(value, decision) {
         const turn = value.turn;
         value.decision = decision;
-        if (decision.kind === "refuse") return refuse(value, decision.reason);
+        if (decision.kind === "refuse") return refuse(value, decision);
+        if (decision.kind === "confirm" && decision.inputTarget === null)
+            return refuse(value, { reason: "input-identity" });
         if (decision.scope !== undefined && !grants.has(decision.scope) && grants.size >= GRANT_SCOPES)
-            return refuse(value, "grant-limit");
+            return refuse(value, { reason: "grant-limit" });
         const id = crypto.randomUUID();
         value.id = id;
         pending = value;
@@ -337,11 +345,12 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             return { kind: "proposed", id };
         case "confirm": {
             const digest = crypto.createHash("sha256").update(value.call.id + "\n" + canonical(value.call.args)
+                + (decision.inputTarget === undefined ? "" : "\n" + decision.inputTarget)
                 + (value.binding === undefined ? "" : "\n" + canonical(value.binding))).digest("hex");
             const { text, verb } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
-            if (Buffer.byteLength(text) > RESULT_BYTES) { pending = null; return refuse(value, "approval-size"); }
+            if (Buffer.byteLength(text) > RESULT_BYTES) { pending = null; return refuse(value, { reason: "approval-size" }); }
             const written = record(value, "confirm", "pending");
-            if (written.kind === "refuse") { pending = null; return refuse(value, written.reason); }
+            if (written.kind === "refuse") { pending = null; return refuse(value, written); }
             dispatch({ type: "approval", ...proposal, digest, text, verb, destructive: decision.effect === "destructive", physical: decision.physical,
                 grantable: decision.grant !== undefined, label: decision.grant === undefined ? "" : decision.line });
             return { kind: "held", id, digest };
@@ -354,7 +363,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const value = pending;
         if (value === null || value.id !== e.id) throw new Error("jarvis: router=start-identity");
         if (available(value.refined) !== value.executor) {
-            value.refusal = "executor-unavailable";
+            value.refusal = { reason: "executor-unavailable" };
             done("failed");
             return;
         }
@@ -380,18 +389,21 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             return { kind: "refuse", reason: "forward-session-changed" };
         const prior = value.decision;
         const accepted = e.confirmed !== undefined;
+        if (fresh.kind === "refuse") return fresh;
+        if (accepted && prior.inputTarget !== undefined && fresh.inputTarget !== prior.inputTarget)
+            return { kind: "refuse", reason: "input-target-changed" };
         const authorized = fresh.kind === "allow" && fresh.effect === prior.effect
             || accepted && fresh.kind === "confirm" && fresh.effect === prior.effect
                 && fresh.physical === prior.physical && fresh.scope === prior.scope;
         if (!authorized) {
-            return { kind: "refuse", reason: fresh.kind === "refuse" ? fresh.reason : "policy-changed" };
+            return { kind: "refuse", reason: "policy-changed" };
         }
         return { kind: "allow" };
     }
 
     function startJudged(e, done, value, fresh) {
         const authority = authorize(value, e, fresh);
-        if (authority.kind === "refuse") { value.refusal = authority.reason; done("failed"); return; }
+        if (authority.kind === "refuse") { value.refusal = authority; done("failed"); return; }
         const prior = value.decision;
         const accepted = e.confirmed !== undefined;
         value.confirmed = !accepted ? "none" : e.confirmed === "voice" ? "voice" : "physical";
@@ -399,16 +411,27 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         // The standing grant this action goes under: a saved key that allowed
         // it, or the key the user's Yes with Always allow saves.
         const saves = accepted && e.always === true && prior.grant !== undefined;
+        const hasInput = value.refined.input !== null;
+        const savingKind = saves ? Policy.grantKind(prior.grant) : undefined;
         // The audit names only the key's kind, never its target or paths.
         if (fresh.kind === "allow" && fresh.grant !== undefined) value.standing = Policy.grantKind(fresh.grant);
-        else if (saves) value.standing = Policy.grantKind(prior.grant);
+        else if (!hasInput) value.standing = savingKind;
+        // sync replaces this set when the originating conversation ends.
+        const conversationGrants = grants;
+        const settleApproval = () => {
+            if (!accepted) return;
+            if (prior.scope !== undefined && grants === conversationGrants) grants.add(prior.scope);
+            if (saves) {
+                allow(prior.grant, prior.line);
+                value.standing = savingKind;
+            }
+        };
         const action = { kind: "action", gen: value.turn.gen, op: value.turn.op,
             tool: value.call.id, args: value.call.args, effect: fresh.effect, decision: prior.kind,
             ...(value.standing === undefined ? {} : { standing: [value.standing] }),
             confirmed: value.confirmed, outcome: "pending", ...proposer(value) };
         const launch = recorded => {
-            if (accepted && prior.scope !== undefined) grants.add(prior.scope);
-            if (saves) allow(prior.grant, prior.line);
+            if (!hasInput) settleApproval();
             try {
                 const origin = Tools.TABLE[value.call.id].origin === true
                     ? Object.freeze({ labels: Policy.labels([...conversationLabels]),
@@ -430,6 +453,11 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 }
                 value.executor.start(value.call, answer => {
                     if (closed) return;
+                    if (answer?.outcome === "refused" && hasInput && typeof answer.reason === "string" && answer.reason !== "") {
+                        value.refusal ??= { kind: "refuse", reason: answer.reason };
+                        done("failed");
+                        return;
+                    }
                     if (!answer || !["completed", "failed", "unknown"].includes(answer.outcome) || typeof answer.content !== "string"
                             || (answer.labels !== undefined && (!Array.isArray(answer.labels) || !answer.labels.every(label => typeof label === "string")))
                             || (answer.image !== undefined && (answer.outcome !== "completed" || answer.image === null
@@ -439,11 +467,15 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                     // whole. A clipped JSON result would silently lose links.
                     if (Tools.TABLE[value.call.id].structured === true && Buffer.byteLength(answer.content) > RESULT_BYTES)
                         answer = { outcome: "failed", content: "failed: The tool result is too large to return with all its sources." };
+                    // For browser input a lost acknowledgement leaves the outcome
+                    // unknown and cannot settle either kind of grant.
+                    if (hasInput && value.refusal === undefined && answer.outcome !== "failed"
+                            && (value.refined.input !== "browser" || answer.deliveryAcknowledged === true)) settleApproval();
                     value.answer = answer;
                     done(answer.outcome);
                 }, input => {
                     const answer = authorize(value, e, decide(value, input));
-                    if (answer.kind === "refuse") value.refusal = answer.reason;
+                    if (answer.kind === "refuse") value.refusal = answer;
                     return answer;
                 }, origin, confirmation);
             } catch (error) {
@@ -457,7 +489,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         value.cleanup = cleanup !== undefined;
         const admitted = value.cleanup ? audit.cleanup(cleanup, launch) : audit.before(action, launch);
         if (admitted.kind === "refuse") {
-            value.refusal = admitted.reason;
+            value.refusal = admitted;
             done("failed");
         }
     }
@@ -515,13 +547,13 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             },
             end(e) {
                 if (pending === null || pending.id !== e.id) throw new Error("jarvis: router=approval-identity");
-                refuse(pending, e.reason);
+                refuse(pending, e);
                 pending = null;
             },
             refused(e) {
                 const value = pending !== null && pending.id === e.id ? pending
                     : { turn: { gen: e.gen, op: e.op }, call: { id: "unknown", args: {} } };
-                const written = record(value, "refuse", "cancelled");
+                const written = record(value, "refuse", "cancelled", e.reason);
                 if (written.kind === "refuse")
                     throw new Error("jarvis: audit=write cause=" + written.cause);
             }

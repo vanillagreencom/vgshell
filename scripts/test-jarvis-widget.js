@@ -90,7 +90,7 @@ function verify(view) {
         ["cancelling", up({ turn: { kind: "cancelling", gen: 1, op: 4, deadline: 70 } }), "working", "info", "info", "Thinking", 0],
         ["speaking", up({ playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } }), "speaking", "accent", "success", "Speaking", 0],
         ["confirming", up({ approval: { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1", deadline: 90, shownAt: null,
-            physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, label: "" } }), "working", "info", "info", "Waiting for confirmation", 0],
+            physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "" } }), "working", "info", "info", "Waiting for confirmation", 0],
         ["acting", up({ action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } }), "working", "info", "info", "Running a task", 0],
         ["fault", up({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), "problem", "danger", "danger", "Problem", 1],
         ["audio fault", up({}, { audio: { tone: "danger", text: "capture-overflow" } }), "problem", "danger", "danger", "Problem", 1],
@@ -266,7 +266,7 @@ function verifyReplyCard(view) {
     const speaking = { playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } };
     const tool = { ...THINKING, action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
     const held = { ...THINKING, approval: { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1", deadline: 90, shownAt: null,
-        physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, label: "" } };
+        physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "" } };
     const fault = { fault: { kind: "error", reason: "brain=stream-error", category: "other" } };
     const spoken = { gen: 1, role: "assistant", text: "assistant 20" };
     // The judge runs in its library's own context; compare plain copies.

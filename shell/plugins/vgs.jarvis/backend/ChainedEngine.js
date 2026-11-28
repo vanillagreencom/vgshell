@@ -1690,7 +1690,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             "remember-delivered": "I sent that to Jarvis main to remember.",
             "remember-queued": "I'm holding that for Jarvis main and will send it." } };
     function callLine(c, turn, tool, value) {
-        const text = CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
+        const text = value.kind === "safety-refusal" ? value.message : CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
         if (text === undefined) return true;
         try {
             const speakable = Speakable.create(LANGUAGE);
@@ -2038,8 +2038,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (late.fast !== undefined) c.results.push(fastAccount(late.fast.e.text, late.call, value.outcome, item));
             else c.results.push(lateItem(late.call, value.outcome, item));
         },
-        // A harness program's call answered through the tool bridge while
-        // its reply streams; the bridge alone answers the program.
+        // The tool bridge and native approval gate answer the program. Jarvis
+        // presents their fixed lines while the program's reply streams.
         bridged(value, tool) {
             const c = conversation;
             const turn = c?.turn;

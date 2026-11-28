@@ -4,6 +4,8 @@
 const cp = require("node:child_process");
 const Tools = require("./Tools.js");
 
+class InputRefusal extends Error {}
+
 /** create({request,environment,commands}) owns command children and observations.
  * wtype's single-key map emits raw XKB code 9 (atx/wtype main.c upload_keymap).
  * Core also resolves that code in the global translation map: Hyprland resolves symbols against its
@@ -36,7 +38,7 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             if (closed) throw new Error("input-closed");
             if (checkpoint !== undefined) checkpoint();
             if (reply.kind !== "answer" || reply.answer !== "ok")
-                throw new Error(reply.kind === "answer" ? reply.answer : "input-request:" + reply.kind);
+                throw new InputRefusal(reply.kind === "answer" ? reply.answer : "input-request:" + reply.kind);
             return reply.data;
         });
     }
@@ -87,7 +89,7 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             input.target = fact.target; input.cursor = fact.cursor;
             observations.set(call, input);
             return input;
-        } catch (error) { return { refusal: error.message }; }
+        } catch (error) { return { refusal: error instanceof InputRefusal ? error.message : "input-observation" }; }
     }
     function argv(call, input) {
         const a = call.args;
@@ -108,19 +110,19 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
     }
     async function send(call, authorize) {
         let input = observations.get(call);
-        if (input === undefined || input.refusal !== undefined) throw new Error("input-unobserved");
+        if (input === undefined || input.refusal !== undefined) throw new InputRefusal("input-observation");
         if (typeof authorize !== "function") throw new Error("input-authority");
         const checkpoint = () => {
             const answer = authorize(input);
-            if (answer.kind !== "allow") throw new Error(answer.reason);
+            if (answer.kind !== "allow") throw new InputRefusal(answer.reason);
         };
         if (Tools.refine(call).input === "pointer") {
             await ask("compositor.moveCursor", [call.args.x, call.args.y], checkpoint);
             const prior = input;
             input = await observe(call, checkpoint);
-            if (input.refusal !== undefined) throw new Error(input.refusal);
-            if (JSON.stringify(input.target) !== JSON.stringify(prior.target)) throw new Error("input-target-changed");
-            if (input.cursor.x !== call.args.x || input.cursor.y !== call.args.y) throw new Error("input-cursor-unverified");
+            if (input.refusal !== undefined) throw new InputRefusal(input.refusal);
+            if (JSON.stringify(input.target) !== JSON.stringify(prior.target)) throw new InputRefusal("input-target-changed");
+            if (input.cursor.x !== call.args.x || input.cursor.y !== call.args.y) throw new InputRefusal("input-cursor-unverified");
         }
         const [name, args] = argv(call, input);
         checkpoint();
@@ -139,7 +141,11 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
         return { outcome: "unknown", content: "Input was sent. The application effect is not observable. " + detail };
     }
     const record = { commands: [], timeoutMs: 20000, cancellable: false, observe,
-        start(call, done, authorize) { send(call, authorize).then(done, error => done({ outcome: "failed", content: error.message })); } };
+        start(call, done, authorize) {
+            send(call, authorize).then(done, error => done(error instanceof InputRefusal
+                ? { outcome: "refused", reason: error.message }
+                : { outcome: "failed", content: error.message }));
+        } };
     return { record, ready: async () => { record.commands = await ready(); return record; },
         close() { closed = true; for (const child of children) child.kill("SIGKILL"); } };
 }

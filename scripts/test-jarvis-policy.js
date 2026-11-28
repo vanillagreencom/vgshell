@@ -292,6 +292,9 @@ world(() => {
     for (const profile of ["cautious", "standard"])
         for (const kind of ["clean", "tainted"])
             refuse(Policy, effects.input, { ...context, profile, input: terminal, taint: { kind } }, "terminal-text");
+    const blockedTerminal = { ...terminal, text: { effective: [{ keycode: 9, modifiers: [], codepoint: 0 }] } };
+    assert.deepEqual(Policy.decide(effects.input, { ...context, input: blockedTerminal }),
+        { kind: "refuse", reason: "own-shortcut" });
     for (const kind of ["clean", "tainted"])
         assert.deepEqual(Policy.decide(effects.input, { ...context, profile: "trusted", input: terminal, taint: { kind } }),
             asks("destructive", true, "input.text:destructive:terminal=org.example.Terminal", "Type any text in org.example.Terminal"));
@@ -406,7 +409,8 @@ world(() => {
     control("path-context", 'return { kind: "refuse", reason: "path-context" };',
         'return { kind: "allow", effect: "read" };',
         logic => refuse(logic, effects.read, { ...context, denied: null }, "path-context"));
-    control("denied-answer", 'if (judged.kind === "refuse") {', 'if (false) {',
+    control("denied-answer", 'if (judged.kind === "refuse") return { kind: "refuse", reason: judged.reason };',
+        'if (judged.kind === "refuse") return { kind: "allow", effect: "read" };',
         logic => refuse(logic, call("files.read", { path: path.join(home, ".ssh", "absent") }), context, "protected-path"));
     control("lazy-snapshot", "if (refined.paths.length > 0) {", "if (void context.denied, refined.paths.length > 0) {", unread);
     control("execution-write", 'target.execution || role === "remove"', 'false || role === "remove"',
@@ -489,8 +493,8 @@ world(() => {
                 refuse(logic, action, { ...context, profile: "trusted",
                     input: { ...terminal, key }, grants: ["terminal:org.example.Terminal"] }, "terminal-input");
         });
-    control("terminal-physical", 'effect = "destructive";\n        }\n        if (refined.input === "text") {',
-        'effect = "input";\n        }\n        if (refined.input === "text") {',
+    control("terminal-physical", 'effect = "destructive";\n            }\n        }',
+        'effect = "input";\n            }\n        }',
         logic => assert.deepEqual(bare(logic.decide(effects.input, { ...context, profile: "trusted", input: terminal })), bare(expected("destructive", "physical"))));
     control("path-list", "[refined.call.args[field]].flat()", "[[refined.call.args[field]].flat()[0]]", harnessCases);
     control("unconfined-refusal", 'if (context.profile === "trusted") effect = "destructive";',

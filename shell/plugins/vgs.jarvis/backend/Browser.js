@@ -139,7 +139,9 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
         try { reply = JSON.parse(result.stdout); } catch { reply = null; }
         if (reply === null || typeof reply !== "object")
             return { kind: "silent", key: "reply-json", text: [size, result.stderr].filter(Boolean).join("\n") };
-        if (result.status !== 0 || reply.success !== true) {
+        if (typeof reply.success !== "boolean" || reply.success && result.status !== 0)
+            return { kind: "silent", key: "reply-shape", text: [size, result.stderr].filter(Boolean).join("\n") };
+        if (!reply.success) {
             const error = typeof reply.error === "string" ? reply.error : null;
             // v0.38.1 browser launch reports this cause. No other failure installs.
             return { kind: "refused", key: error?.startsWith("Chrome not found.") ? "missing" : "command-failed",
@@ -176,10 +178,12 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
     // The child stays in active until it exits, so close() can kill it.
     function spawn(argv) {
         return new Promise(resolve => {
-            active = cp.execFile("agent-browser", [...prefix, ...argv], options(), (error, stdout, stderr) => {
+            const child = cp.execFile("agent-browser", [...prefix, ...argv], options(), (error, stdout, stderr) => {
                 active = null;
-                resolve({ error: error && !Number.isInteger(error.code) ? error : null, status: error ? error.code : 0, stdout, stderr });
+                resolve({ error: error && !Number.isInteger(error.code) ? error : null, status: error ? error.code : 0,
+                    stdout, stderr, started: child.pid !== undefined });
             });
+            active = child;
         });
     }
     function run(argv) {
@@ -220,11 +224,11 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
         if (!["click", "fill", "submit"].includes(command)) return undefined;
         const before = snapshot();
         const ref = before.data.refs[args.ref.slice(1)];
-        if (!ref || typeof ref.role !== "string") throw new Error("jarvis: browser=reference");
+        if (!ref || typeof ref.role !== "string") return { refusal: "browser-reference" };
         const attribute = run(["get", "attr", args.ref, "type"]);
         const site = page(attribute);
         if (site !== page(before) || !(attribute.data.value === null || typeof attribute.data.value === "string"))
-            throw new Error("jarvis: browser=target-changed");
+            return { refusal: "input-target-changed" };
         const type = (attribute.data.value ?? "").toLowerCase();
         const submit = command === "submit" || command === "click" && (type === "submit" || type === "image"
             || ref.role === "button" && type !== "button");
@@ -232,9 +236,9 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
     }
     function observe(call) {
         try { observation = inspect(call); return observation; }
-        catch { observation = null; return undefined; }
+        catch { observation = null; return { refusal: "input-observation" }; }
     }
-    async function execute(call) {
+    async function execute(call, authorize) {
         const { command, args } = narrow(call);
         if (closed) throw new Error("jarvis: browser=closed");
         // A cold browser start runs off the daemon's event loop, where cancel can kill it.
@@ -243,24 +247,46 @@ function create({ environment, commandMs = COMMAND_MS, log = null }) {
             if (closed) throw new Error("jarvis: browser=closed");
             settle(result);
         }
-        if (["click", "fill", "submit"].includes(command)) {
-            const fresh = inspect(call);
-            if (fresh.target.password) throw new Error("jarvis: browser=password");
-            if (observation === null || JSON.stringify(fresh) !== JSON.stringify(observation))
-                throw new Error("jarvis: browser=target-changed");
+        if (command === "open") page(decode(await spawn(["open", args.url])));
+        if (command === "open" || command === "read") return { outcome: "completed", content: content(snapshot()) };
+
+        let fresh;
+        try { fresh = inspect(call); }
+        catch { return { outcome: "refused", reason: "input-observation" }; }
+        if (fresh.refusal !== undefined) return { outcome: "refused", reason: fresh.refusal };
+        if (fresh.target.password) return { outcome: "refused", reason: "password-target" };
+        if (observation === null || JSON.stringify(fresh) !== JSON.stringify(observation))
+            return { outcome: "refused", reason: "input-target-changed" };
+        if (typeof authorize !== "function") throw new Error("jarvis: browser=input-authority");
+        const permission = authorize(fresh);
+        if (permission.kind !== "allow") return { outcome: "refused", reason: permission.reason };
+
+        const argv = command === "fill" ? ["fill", args.ref, args.text] : ["click", args.ref];
+        const result = await spawn(argv);
+        const unconfirmed = { outcome: "unknown",
+            content: "Jarvis could not confirm whether the browser received the input. Check the page for the result." };
+        let reply;
+        try { reply = decode(result); }
+        catch (error) {
+            // A vendor error can follow dispatch. Only a child that never
+            // started proves this command could not have delivered input.
+            if (!result.started) throw error;
+            return unconfirmed;
         }
-        const argv = command === "open" ? ["open", args.url] : command === "read" ? null
-            : command === "fill" ? ["fill", args.ref, args.text] : ["click", args.ref];
-        if (argv !== null) {
-            const result = decode(await spawn(argv));
-            // Open or input can redirect to a non-web document. Refuse its content.
-            if (command === "open") page(result);
+        // The v0.38.1 native action handlers echo the requested selector
+        // in clicked or filled only on success (cli/src/native/actions.rs).
+        const acknowledgement = command === "fill" ? reply.data.filled : reply.data.clicked;
+        if (acknowledgement !== args.ref) return unconfirmed;
+        // Readback may fail or reach a non-web document after delivery.
+        try { return { outcome: "completed", content: content(snapshot()), deliveryAcknowledged: true }; }
+        catch {
+            return { outcome: "unknown", content: "The browser received the input, but Jarvis could not read the result. Check the page.",
+                deliveryAcknowledged: true };
         }
-        return content(snapshot());
     }
     const record = { commands: ["agent-browser"], timeoutMs: commandMs * 5 + 1000, cancellable: true, observe,
-        start(call, done) {
-            void execute(call).then(text => done({ outcome: "completed", content: text }),
+        start(call, done, authorize) {
+            void execute(call, authorize).then(done,
                 error => done({ outcome: "failed", content: error.message }));
         },
         cancel() { close(); } };
@@ -347,7 +373,7 @@ function install({ router, environment, home = () => null, main = () => true, an
             observe(call) {
                 try { return owner().record.observe(call); } catch { return undefined; }
             },
-            start(call, done) { owner().record.start(call, done); },
+            start(call, done, authorize) { owner().record.start(call, done, authorize); },
             cancel() { clear(); } });
         guidance.enableBrowser();
         registered = true;

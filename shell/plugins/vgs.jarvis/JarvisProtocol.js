@@ -566,7 +566,7 @@ function accept(line, direction) {
     case "hello":
         if (direction !== "shell") fail("direction-hello");
         keys(message, ["v", "type", "gen", "settings", "directories", "revision", "locked", "keys"], "hello");
-        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");
+        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");
         if (!Array.isArray(message.settings.alwaysAllow) || message.settings.alwaysAllow.length > ALLOW_MAX
                 || JSON.stringify(grantList(message.settings.alwaysAllow)) !== JSON.stringify(message.settings.alwaysAllow)) fail("always-allow");
         if (typeof message.settings.weeklyOpenaiCap !== "number" || !Number.isFinite(message.settings.weeklyOpenaiCap)
@@ -592,6 +592,7 @@ function accept(line, direction) {
         }
         if (typeof message.settings.holdToTalk !== "boolean") fail("hold-to-talk");
         if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) fail("task-terminal");
+        if (["cautious", "standard", "trusted"].indexOf(message.settings.safetyLevel) === -1) fail("safety-level");
         if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) fail("cloud-vision");
         if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) fail("memory-notes");
         if (typeof message.settings.privateWindows !== "string"
@@ -777,7 +778,10 @@ function accept(line, direction) {
                     || ["allow", "confirm", "refuse", "send", "ask", "withhold"].indexOf(row.decision) === -1
                     || ["pending", "completed", "failed", "unknown", "cancelled"].indexOf(row.outcome) === -1
                     || (["refuse", "withhold"].indexOf(row.decision) === -1 && ["failed", "unknown"].indexOf(row.outcome) === -1)
-                    || !(row.refusal === null || ["expired", "no-hold", "identity", "source", "early", "voice-physical", "voice-timing"].indexOf(row.refusal) !== -1)
+                    || !(row.refusal === null || row.tool === "release"
+                        && ["expired", "no-hold", "identity", "source", "early", "voice-physical", "voice-timing"].includes(row.refusal)
+                        || row.tool !== "release" && row.decision === "refuse" && typeof row.refusal === "string"
+                            && /^[a-z][a-z0-9-]{0,59}$/.test(row.refusal))
                     || !(row.cause === null || ["key-refused", "voice-stopped"].indexOf(row.cause) !== -1)) fail("audit-row");
         }
         break;

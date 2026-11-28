@@ -6,6 +6,7 @@
 # model/since publication at these existing boundaries. The Setup tab
 # draws the Home folder and Jarvis session labels where the screenshot
 # scenes' jarvis_label_shot finds them, by displayed words alone.
+# Settings shows the default Safety level and saves a more cautious choice.
 # No latency ceiling. Reads poll once per nested IPC round trip.
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: .agents/skills/jarvis/* bin/lib/account-folders.js bin/lib/anchored.js bin/lib/qml-library.js -- a load past a process the row runs, or a copy
@@ -204,9 +205,34 @@ session_label_drawn() { # KEY
 for key in setupHome sessionStart; do
   expect_poll "the Setup tab draws the $key label by its words alone" drawn session_label_drawn "$key"
 done
+
+session_safety_choice() {
+  ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"vgs.jarvis","key":"safetyLevel"}' | py_reply '
+import json, sys
+reply = sys.stdin.read().strip()
+if reply in ("absent", "no-select"):
+    print(reply)
+else:
+    choice = json.loads(reply)
+    print(json.dumps([[option["value"] for option in choice["model"]], choice["value"], choice["shown"], choice["enabled"]]))
+'
+}
+session_saved_safety() {
+  python3 -c 'import json,sys; row=next(r for r in json.load(open(sys.argv[1]))["plugins"] if r["id"] == "vgs.jarvis"); print(row.get("safetyLevel", "absent"))' "$session_config"
+}
+settings_tab_click Settings || fail "the click on the Settings tab failed"
+expect_poll "the Jarvis page shows Settings" Settings settings_tab_text
+expect "the fixture has no saved Safety level" absent session_saved_safety
+expect_poll "Safety level offers all three levels and shows Standard by default" \
+  '[["cautious", "standard", "trusted"], "standard", "Standard", true]' session_safety_choice
+expect "the Settings control chooses Cautious" chosen ipc smoke invokeInstance window vgs.settings chooseField \
+  '{"id":"vgs.jarvis","key":"safetyLevel","index":0}'
+expect_poll "Settings saves the Cautious value to the user file" cautious session_saved_safety
+expect_poll "Safety level shows the saved Cautious choice" \
+  '[["cautious", "standard", "trusted"], "cautious", "Cautious", true]' session_safety_choice
 settings_page_close vgs.jarvis
 
-session_set '{"startAtBoot": true}'
+session_set '{"startAtBoot": true, "safetyLevel": null}'
 expect "the configuration reloads with the setting on" ok ipc shell reloadConfig
 expect_poll "turned on in a running shell, the row reads the next boot" "Starts at the next boot" session_text
 expect "the page is offered both session choices" '["resume", "new"]' session_modes
