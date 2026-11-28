@@ -1130,6 +1130,7 @@ FocusScope {
                                 timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
                                 title: snoozedCard.live && !snoozedOpener.open ? snoozedCard.ask.what : ""
                                 titleLines: 1
+                                bodyText: !snoozedCard.live || snoozedCard.ask.statusText === undefined ? "" : snoozedCard.ask.statusText
                                 bodyComponent: snoozedOpener.open ? snoozedQuestion : null
                                 linkText: snoozedCard.live && snoozedCard.ask.link !== null ? snoozedCard.ask.link.label : ""
                                 stateText: "Snoozed"

@@ -87,6 +87,7 @@ Item {
                 root.recoveryConsole = null;
             }
             jarvisConsole.closeAskEditor();
+            jarvisConsole.snoozedExpanded = false;
             jarvisConsole.visible = true;
             wait(0);
             ShortcutLabels.names = root.savedShortcutNames;
@@ -381,6 +382,54 @@ Item {
             compare(opened.length, 1, "the linked card opens its link");
             verify(JSON.stringify(opened[0]).indexOf(link.url) !== -1);
             jarvisConsole.snoozedExpanded = false;
+        }
+
+        function test_approval_instruction_stays_visible_after_snoozing() {
+            const ask = { id: "approval", revision: "one", kind: "fleet-approval", what: "Approve the library display update",
+                askedBy: { id: "fleet", name: "Fleet" }, askedAt: new Date().toISOString(),
+                link: { label: "Slack thread", url: "https://slack.example.invalid/archives/C0000000000/p1700000000000000" },
+                threadRef: "thread:approval", state: "open", snoozedUntil: null, statusText: "Approve this request in its Slack thread.",
+                actions: { reply: { allowed: true, reason: "" }, done: { allowed: false, reason: "Approve in Slack." }, later: { allowed: true, reason: "" } } };
+            const snoozed = Object.assign({}, ask, { revision: "two", state: "snoozed", snoozedUntil: new Date(Date.now() + 3600000).toISOString() });
+            const opened = [];
+            for (const row of [ask, snoozed]) {
+                const resting = row === snoozed;
+                const values = root.values({});
+                values.ownerAsks = { kind: "ready", homeId: "home", revision: row.revision,
+                    active: resting ? [] : [row], snoozed: resting ? [row] : [], activeCount: resting ? 0 : 1, snoozedCount: resting ? 1 : 0,
+                    activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
+                const shell = root.shellWith(values);
+                shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
+                jarvisConsole.shell = shell;
+                jarvisConsole.tab = 1;
+                wait(0);
+                if (resting) {
+                    const toggle = findChild(jarvisConsole, "showSnoozed");
+                    verify(toggle !== null && toggle.visible);
+                    toggle.forceActiveFocus(Qt.TabFocusReason);
+                    keyClick(Qt.Key_Return);
+                    verify(jarvisConsole.snoozedExpanded);
+                }
+                const card = () => collect(jarvisConsole, n => n instanceof MessageRow && n.title === ask.what && n.visible, [])[0];
+                tryVerify(() => card() !== undefined);
+                const message = card();
+                compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
+                verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
+                verify(message.linkControl.visible);
+                compare(displayedText(message.linkControl), ask.link.label);
+                message.linkControl.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Return);
+                verify(opened.length === 1 && opened.pop().includes(ask.link.url), "the link opens the original thread");
+                tryVerify(() => message.actionAt(0) != null);
+                const reply = message.actionAt(0);
+                verify(reply.visible && reply.text === "Reply");
+                reply.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Return);
+                compare(jarvisConsole.editingAsk, row);
+                compare(jarvisConsole.editingAction, "reply");
+                jarvisConsole.closeAskEditor();
+                wait(0);
+            }
         }
 
         // An ask hours old reads its wait, not a clock time. Opened, it

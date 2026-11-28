@@ -142,9 +142,24 @@ function client(extra = {}) {
     assert.equal(c.current().snoozedCount, 1);
     assert.equal(c.current().snoozed[0].id, "fleet-update");
     assert.equal(c.current().snoozed[0].state, "snoozed");
+
+    const oldPage = c.current();
+    assert.notEqual(oldPage.activeNextCursor, null);
+    control("--verify", folder, "ask-3");
+    control("--verify", folder, "fleet-update");
+    await c.owner.page("active", oldPage.activeNextCursor, oldPage.revision);
+    assert.equal(c.current().kind, "unavailable");
+    assert.match(c.current().cause, /changed.*Refresh/, "a stale continuation tells the owner how to reload the list");
+    await c.owner.refresh();
+    assert.equal(c.current().kind, "ready");
+    assert.deepEqual([c.current().activeCursor, c.current().snoozedCursor], [null, null]);
+    assert.deepEqual(c.current().active.map(row => row.id), ["jarvis-briefing", "ask-4", "ask-5"]);
+    assert.deepEqual(c.current().snoozed, [], "Refresh also reads the current snoozed page");
+
     for (const mode of ["unavailable", "malformed"]) {
         control("--mode", folder, mode); await c.owner.refresh();
         assert.equal(c.current().kind, "unavailable", "unread source never becomes empty success");
+        if (mode === "unavailable") assert.match(c.current().cause, /package cannot provide asks/);
         assert.equal(Object.hasOwn(c.current(), "activeCount"), false);
     }
     control("--mode", folder, "ready"); await c.owner.refresh();

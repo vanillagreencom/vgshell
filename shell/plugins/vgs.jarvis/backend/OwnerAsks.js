@@ -123,13 +123,16 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     }
 
     async function read(token, expectedRevision) {
+        const listChanged = "Your asks changed while the page was read. Press Refresh to start again.";
         const pages = {};
         for (const view of ["active", "snoozed"]) {
             const cursor = cursors[view];
             const result = await command(token, "list", ["--view", view, ...(cursor === null ? [] : ["--cursor", cursor])]);
             if (!live(token)) return;
             if (result.kind !== "value") {
-                show({ kind: "unavailable", cause: "The selected Jarvis package cannot provide asks." });
+                // The package can reject a stale cursor (KEN-5920). Refresh
+                // clears both cursors and reads the current first pages.
+                show({ kind: "unavailable", cause: cursor === null ? "The selected Jarvis package cannot provide asks." : listChanged });
                 return;
             }
             try { pages[view] = Protocol.ownerAsksPage(result.value, view, cursor); }
@@ -143,7 +146,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         const a = pages.active, s = pages.snoozed;
         if (a.homeId !== s.homeId || a.revision !== s.revision || a.activeCount !== s.activeCount || a.snoozedCount !== s.snoozedCount
                 || expectedRevision !== null && a.revision !== expectedRevision) {
-            show({ kind: "unavailable", cause: "Your asks changed while the page was read. Press Refresh to start again." });
+            show({ kind: "unavailable", cause: listChanged });
             return;
         }
         show({ kind: "ready", homeId: a.homeId, revision: a.revision, observedAt: a.observedAt,
