@@ -131,6 +131,9 @@ function verify(view) {
         assert.deepEqual(links([line]).map(link => [link.page, link.tab]), targets, label + ": the pages that change it");
     }
     assert.ok(view.inputLine({ kind: "silent", device: "fixture microphone" }).includes("fixture microphone"), "the silent line names its microphone");
+    const defaultMic = view.inputLine({ kind: "silent", device: "fixture microphone" }, true);
+    assert.deepEqual(links([defaultMic]).map(link => [link.page, link.tab]), [["vgs.sound", ""]],
+        "dictation links to the Sound page that owns its microphone");
     assert.throws(() => view.inputLine({ kind: "loud" }), "an unknown reading refuses");
     const demand = Session.reduce(Session.reduce(Session.initial(), { type: "snapshot", at: 0,
         locked: false, configured: true, settings: {}, engine: "chained" }).state, { type: "hidden", at: 1 }).state;

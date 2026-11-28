@@ -822,11 +822,18 @@ Item {
                 role: "body"
                 color: root.look.ink.action
                 linkColor: root.look.ink.link
-                text: !root.hidden && root.state !== null && !root.micMuted ? View.inputLine(root.state.sound) : ""
+                text: !root.hidden && root.state !== null && !root.micMuted ? View.inputLine(root.state.sound, root.state.engine.kind === "dictation") : ""
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 onPageActivated: (page, tab) => {
-                    if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab);
+                    if (root.service === null || root.service.shell === null) return;
+                    const shell = root.service.shell;
+                    if (page === "vgs.sound") {
+                        // System Settings owns the device controls. openPage opens plugin settings.
+                        const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.system",
+                            '{"pane":"vgs.sound"}']);
+                        if (reply !== "ok") console.warn("jarvis: open Sound " + reply);
+                    } else shell.surfaces.openPage(page, tab);
                 }
             }
             // The fault's action, its page reference drawn as a link that

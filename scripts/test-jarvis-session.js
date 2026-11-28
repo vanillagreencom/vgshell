@@ -731,14 +731,25 @@ const table = [
         for (const engine of ["chained", "dictation", "duplex"]) for (const hold of [false, true]) {
             let s = listening(logic, hold, engine, { sounds: true });
             const bound = s.quiet.deadline;
-            const early = step(logic, s, callback("deadline", s.quiet, bound - 1));
-            assert.equal(early.state.conversation.kind, "active");
-            assertNoConversationCue(early.state);
+            const openedAt = bound - logic.CONVERSATION_QUIET_MS;
+            const recorder = s.capture;
+            for (const at of [openedAt + 15001, openedAt + 60001, bound - 1]) {
+                const early = step(logic, s, callback("deadline", s.quiet, at));
+                s = early.state;
+                assert.deepEqual([logic.phaseOf(s), s.conversation.kind, s.fault.kind], ["listening", "active", "none"],
+                    engine + " stays listening at " + (at - openedAt) + " ms");
+                assert.deepEqual(s.capture, recorder, "silence keeps the original recorder open");
+                assert.equal(logic.indicatorWanted(s), true);
+                assert.equal(s.quiet.deadline, bound, "silence does not extend the quiet deadline");
+                assert.deepEqual(early.effects, []);
+                assertNoConversationCue(s);
+            }
             const r = step(logic, s, callback("deadline", s.quiet, bound));
             assert.deepEqual([r.state.conversation.kind, r.state.fault.kind, r.state.quiet.kind], ["ended", "none", "none"]);
             assert.equal(has(r, "capture-close"), true);
             assert.equal(has(r, "playback-start"), false, "quiet close awaits capture acknowledgment");
             const closed = step(logic, r.state, callback("capture-closed", r.state.capture, bound + 1));
+            assert.equal(logic.indicatorWanted(closed.state), false, "the orb closes without waiting for the cue to finish");
             assert.equal(closed.state.playback.cue, "stop", "quiet close has normal closing cue");
             assert.equal(has(closed, "playback-start"), true);
             s = step(logic, closed.state, callback("played", closed.state.playback, bound + 2)).state;

@@ -1523,9 +1523,28 @@ world(async () => {
         }
     }
 
-    // An unanswered native input stays a conversation, without idle PCM or
-    // an adapter silence fault. Session's quiet-close policy has its own suite.
+    // Exercise a continuously listening socket as well as a released
+    // recording whose final native result has yet to arrive.
     async function quietInput(kit, P = REALTIME) {
+        const quiet = await starting(kit, { protocol: P, holdToTalk: false });
+        P.go(quiet.conn);
+        await quiet.conn.sync();
+        const capture = quiet.w.state.capture;
+        const bound = quiet.w.state.quiet.deadline;
+        assert.equal(bound - quiet.w.clock.now(), 30 * 60 * 1000);
+        for (const at of [15001, 60001, bound - 1]) {
+            quiet.w.clock.advance(at - quiet.w.clock.now());
+            await quiet.conn.sync();
+            assert.deepEqual([quiet.w.phase, quiet.w.state.conversation.kind, quiet.w.state.fault.kind, quiet.conn.ended],
+                ["listening", "active", "none", false]);
+            assert.deepEqual(quiet.w.state.capture, capture, "silence keeps the original recorder open");
+            assert.equal(P.sent(quiet.conn).length, 0, "the adapter sends no generated audio while listening");
+        }
+        quiet.w.clock.advance(1);
+        await until(() => quiet.conn.ended && quiet.w.state.capture.kind === "closed", "quiet expiry closes the recorder and socket");
+        assert.deepEqual([quiet.w.state.conversation.kind, quiet.w.state.fault.kind, quiet.w.delegations.length], ["ended", "none", 0]);
+        assert.equal(kit.Session.indicatorWanted(quiet.w.state), false, "quiet expiry dismisses the orb");
+        assert.equal(P.sent(quiet.conn).length, 0);
         const { w, conn } = await running(kit, { protocol: P });
         const before = Buffer.from(P.sent(conn));
         await elapse(w, 61000);
