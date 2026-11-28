@@ -1,9 +1,8 @@
 // A Jarvis home as Setup leaves one (D126), for suites that need a ready
 // home: the Jarvis package as kendex installs it, copied from the tree's
 // own kendex install at .agents/skills/jarvis, kendex's lock naming it, and
-// the starting files the package's init writes
-// (.agents/skills/jarvis/references/home-layout.md § Initialize, kendex
-// 6c00d3e19). Nothing here installs or initializes.
+// the starting files the jarvis package's home initialization writes
+// (kendex 6c00d3e19). Nothing here installs or initializes.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");

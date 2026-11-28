@@ -143,11 +143,10 @@ function real(folder) {
     return path.join(fs.realpathSync(at), ...below);
 }
 
-// Refuse a FOLDER that lies inside another project's work tree: kendex
-// add there installs into that project
-// (.agents/skills/jarvis/references/home-layout.md § Initialize), and
-// Setup never converts a project. FOLDER may not exist yet; its real path
-// is the one compared and named.
+// Refuse a FOLDER that lies inside another project's work tree. During
+// the jarvis package's home initialization, kendex add can target that
+// project, and Setup never converts a project. Compare and report the
+// real path even when FOLDER does not exist yet.
 function outsideProjects(folder) {
     const own = real(folder);
     let at = own;
@@ -227,7 +226,7 @@ async function initialize(folder, env, signal) {
     if (result.code !== 0) fail("init-refused cause=exit=" + result.code);
     let report = null;
     try { report = JSON.parse(result.stdout); } catch {}
-    // .agents/skills/jarvis/references/home-layout.md § Initialize: v, home, created, kept
+    // The jarvis package's init report contains v, home, created, kept
     // and settings.
     if (report === null || typeof report !== "object" || report.v !== 1
             || !Array.isArray(report.created) || !Array.isArray(report.kept)) fail("init-unaccepted");

@@ -23,8 +23,7 @@ const denied = path.join(path.dirname(file), "Denied.js");
 
 // Where kendex renders the jarvis skill in a home.
 const RENDER = ".agents/skills/jarvis";
-// The starting files the package's init writes
-// (.agents/skills/jarvis/references/home-layout.md § Initialize).
+// The starting files the jarvis package's home initialization writes.
 const STARTING = ["AGENTS.md", "memory/MEMORY.md", "state"];
 // Every entry below a folder, links and scratch files included.
 function listing(folder) {

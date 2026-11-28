@@ -5,7 +5,7 @@
 // record their argv in HOME/fleet-calls and write what the real ones would
 // write in a home, without a download: kendex's add writes the package the
 // way `kendex add --bundle jarvis` lays it out, and init the starting files
-// .agents/skills/jarvis/references/home-layout.md § Initialize names
+// the jarvis package's home initialization names
 // (kendex 6c00d3e19). Each case is named, so that a control runs only the
 // case its guard holds.
 "use strict";

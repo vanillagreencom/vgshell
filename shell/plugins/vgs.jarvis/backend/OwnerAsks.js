@@ -7,9 +7,8 @@ const SessionCommand = require("./SessionCommand.js");
 const COMMAND_MS = 15000;
 const OUTPUT_BYTES = 128 * 1024;
 // Periodic reads pick up cross-machine changes; they are not a latency
-// claim. With the console open a read is at most a minute old, the package's
-// own reuse window for an unchanged list (COLLECTION_SECONDS, 60 s, in
-// .agents/skills/jarvis/references/owner-asks.md § Pages), so a shorter
+// claim. With the console open a read is at most a minute old, matching the
+// jarvis package's 60-second reuse window for an unchanged list. A shorter
 // period would only rerun the package to answer the same collection. With it
 // closed the list is not on screen, so the read slows to five minutes. A Chat
 // open and Refresh read at once either way.

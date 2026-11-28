@@ -453,7 +453,7 @@ Kendex workflow policy VGS keeps (KEN-3470):
 
 - VGS hosts code on GitHub and tracks work in Linear: the GitHub and Linear skills stay available to the generic planning, management, research and implementation agents, tpm and frontend included, when their task uses those services. (catalog-declarations-10)
 - Linear, orch and project-management share one state-role map: the VGS team's live state names and lifecycle roles (Backlog, Todo, In Progress, In Review, Verifying, Done and Canceled where the team uses those names) in planning, audit, cycle, roadmap, activation, completion and research-completion operations. Read the live issue and its team's states before a transition. Verifying is post-merge evidence work. (LIN-027, ORCH-M09, PM-038)
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 
 ## Tracker policy: Linear is canonical; GitHub Issues is intake-only
 
@@ -481,7 +481,7 @@ project-management = """
 Kendex workflow policy VGS keeps (KEN-3470):
 
 - Linear, orch and project-management share one state-role map: the VGS team's live state names and lifecycle roles (Backlog, Todo, In Progress, In Review, Verifying, Done and Canceled where the team uses those names) in planning, audit, cycle, roadmap, activation, completion and research-completion operations. Read the live issue and its team's states before a transition. Verifying is post-merge evidence work. (LIN-027, ORCH-M09, PM-038)
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 
 ## Linear projects
 
@@ -597,7 +597,7 @@ Problems with a kendex-owned skill go through `kendex report`; check ownership i
 
 Kendex workflow policy VGS keeps (KEN-3470):
 
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 
 ## VGS review policy
 
@@ -611,7 +611,7 @@ Problems with a kendex-owned skill go through `kendex report`; check ownership i
 
 Kendex workflow policy VGS keeps (KEN-3470):
 
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 
 ## UI evidence (KEN-3470: CQ33)
 
@@ -636,12 +636,12 @@ Problems with a kendex-owned skill go through `kendex report`; check ownership i
 Kendex workflow policy VGS keeps (KEN-3470):
 
 - Linear, orch and project-management share one state-role map: the VGS team's live state names and lifecycle roles (Backlog, Todo, In Progress, In Review, Verifying, Done and Canceled where the team uses those names) in planning, audit, cycle, roadmap, activation, completion and research-completion operations. Read the live issue and its team's states before a transition. Verifying is post-merge evidence work. (LIN-027, ORCH-M09, PM-038)
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 - A worktree or Pi session in an explicitly recorded orch lane leaves kendex refresh and apply to the overseer in the base checkout after merge; an ordinary linked worktree keeps its own project resolution and complete drift repair guidance, and a linked Git directory alone is not a lane record. After an authorized documentation rewrite changes kendex-owned inputs, use that refresh and verification route and respect a launched lane's refresh restriction. (hook-session-drift-check-04, pi-hooks-M01, DW22)
 
 ## VGS orchestration policy (KEN-3470)
 
-- Before selecting work or setting the lane target, follow `.agents/skills/project-management/SKILL.md` § Work priority.
+- Before selecting work or setting the lane target, follow the project-management package's work priority.
 - Use the configured owner communication routes. Send a decision request or critical notice to Slack and chat. Keep a voice reply on its call. Send progress reports to open text media, not the phone. Reply in the owner message thread. Route questions from an unattended lane through lane-mail. (ORCH-D22)
 - Owner reports link each item to its live tracker issue URL, taken from the tracker response for the VGS workspace. Do not build a URL from another workspace or show an unlinked issue identifier. (ORCH-D25)
 - Claude capacity entries measured on this fleet: fable and opus names, claude-sonnet-5 and claude-sonnet-5-5 use 1000000; claude-haiku-4-5 and claude-haiku-4-5-20251001 use 200000. A different provider or model needs its own declared or measured capacity. (ORCH-M07)
