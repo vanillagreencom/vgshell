@@ -19,7 +19,7 @@ Work targets main. Direct pushes and immediate PR merges are allowed. Do not wai
 
 Kendex workflow policy VGS keeps (KEN-3470):
 
-- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, per `.agents/skills/project-management/SKILL.md` § Disposition. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
+- In implementation, planned and review-created issues and review findings, the numeric estimate is the project-management package's relative size class, and the time beside an item is one nonstop-hours-to-merge figure, as the project-management package sets out. Reassess the estimate when implementation changes the scope. (DV17, ORCH-M22, RV20)
 
 ## VGS review policy
 
