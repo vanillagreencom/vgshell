@@ -1,7 +1,7 @@
 import QtQuick
 import qs.Commons
 
-// FormRow allocates settings inputs, up to the shared input maximum. Outside
+// FormRow allocates settings inputs and chooses the applicable maximum. Outside
 // a row a control keeps its caller's width, such as a panel-wide tile group,
 // never under its minimum. Qt layouts honour attached bounds; Items do not.
 // Bind row allocations directly. Otherwise a property action bounds the
@@ -35,7 +35,7 @@ QtObject {
     onAllocationChanged: if (allocation === null) Qt.callLater(constrain)
 
     function constrain() {
-        if (!ready || target === null || allocation !== null) return;
+        if (!ready || target === null || allocation !== null || (rowSlot !== null && inputOwner !== null)) return;
         const boundedWidth = rowSlot === null ? Math.max(target.minimumWidth, target.width) : Math.min(target.maximumWidth, target.width);
         if (target.width !== boundedWidth) {
             correction.value = boundedWidth;
@@ -52,7 +52,7 @@ QtObject {
         target: root.target
         property: "width"
         when: root.ready && root.target !== null && root.allocation !== null
-        value: root.target === null || root.allocation === null ? 0 : Math.min(root.target.maximumWidth, root.allocation)
+        value: root.allocation ?? 0
     }
 
     property Connections allocationWatch: Connections {

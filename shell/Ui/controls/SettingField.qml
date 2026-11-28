@@ -77,6 +77,9 @@ Column {
         : (customVisible ? customField : primary).subText
     // A key/value row: the row under it stands by ink (Field).
     readonly property bool keyValueRow: true
+    // The list editor places Remove after the same value column the
+    // primary and numeric editors receive.
+    readonly property real valueEnd: primary.valueX + primary.valueWidth
     signal apply(var value)
     signal openLink(var link)
     signal openPage(string page, string tab)
@@ -245,7 +248,10 @@ Column {
 
         Loader {
             id: loader
-            width: parent.width
+            // An explicit Loader width sizes its item too. A toggle keeps
+            // its own width inside the allocated value column.
+            // https://doc.qt.io/qt-6/qml-qtquick-loader.html#loader-sizing-behavior
+            width: sourceComponent === toggle ? implicitWidth : parent.width
             sourceComponent: root.numeric ? null
                 : root.spec.type === "boolean" ? toggle
                 : root.spec.type === "enum" || root.spec.optionsFrom !== undefined ? choice

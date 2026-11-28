@@ -77,7 +77,8 @@ Item {
                 }
                 if (row === null) continue;
                 inputs.push(input);
-                const width = Math.min(row.valueRoom, Theme.control.maxWidth);
+                const cap = row.labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth;
+                const width = Math.min(row.width - row.valueX, cap);
                 tryCompare(input, "width", width);
                 compare(input.mapToItem(row, 0, 0).x, row.valueX);
                 verify(input.width <= row.valueRoom);

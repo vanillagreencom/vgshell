@@ -368,14 +368,18 @@ Item {
         when: windowShown
 
         function init() { UnitTheme.reset(); }
-        function test_a_titled_body_can_fill_its_room() {
-            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { id: p; width: 240; height: 200; title: "System"; Column { objectName: "filledBody"; width: p.contentWidth; height: p.bodyRoom; FormRow { width: parent.width; label: "Level"; Slider {} } } }', root);
+        function test_a_titled_body_can_fill_its_room_data() {
+            return [{ tag: "inline", width: 360, inline: true }, { tag: "stacked", width: 240, inline: false }];
+        }
+        function test_a_titled_body_can_fill_its_room(data) {
+            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { id: p; width: ' + data.width + '; height: 200; title: "System"; Column { objectName: "filledBody"; width: p.contentWidth; height: p.bodyRoom; FormRow { width: parent.width; label: "Level"; Slider {} } } }', root);
             verify(renderedFrame(made));
             const filled = body(made).children.find(item => item.objectName === "filledBody");
             verify(filled !== undefined);
             compare(filled.mapToItem(made, 0, filled.height).y, made.height - made.contentInset);
             const gap = made.headerBodyGap;
-            verify(gap < Theme.stack.titleSpace, "the first key removes its centring space");
+            if (data.inline) verify(gap < Theme.stack.titleSpace, "the first inline key removes its centring space");
+            else compare(gap, Theme.stack.titleSpace, "a stacked label starts at the row's top");
             // A resize can exhaust bodyRoom before the positioner polishes.
             // The title boundary keeps that positioner's first key, without
             // reading back the height which this very gap assigns.

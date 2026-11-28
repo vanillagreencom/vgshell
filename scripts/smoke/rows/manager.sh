@@ -382,7 +382,7 @@ expect "the two bounded numbers draw sliders" 2 sliders
 # setting fields and KEYS key rows and every inline field it shows, the
 # switches included, leaves equal insets around the content box, starts a
 # field label on the content edge and its control `field.labelWidth` plus
-# `field.labelGap` past that, caps its width at `control.maxWidth`, puts
+# `field.labelGap` past that, caps its width at `field.maxWidth`, puts
 # section headers on the content edge and leaves the scroll bar inside
 # the whole column's right inset. Unit mutations in tst_pane, tst_scroll
 # and tst_spacing are the controls for these geometry rules. `[]` is the pass.
@@ -394,7 +394,7 @@ page_alignment() {
   inset="$(ipc smoke themeValue inset.window)" || return
   ring_width="$(ipc smoke themeValue focusRing.width)" || return
   ring_offset="$(ipc smoke themeValue focusRing.offset)" || return
-  max_width="$(ipc smoke themeValue control.maxWidth)" || return
+  max_width="$(ipc smoke themeValue field.maxWidth)" || return
   ring=$((ring_width + ring_offset))
   python3 - "$rows" "$label_w" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
 import json, sys
@@ -413,7 +413,7 @@ def visible(j):
         j = rows[j]["parent"]
     return True
 def right(r): return r["box"][0] + r["box"][2]
-def mid_y(r): return r["box"][1] + r["box"][3] / 2
+def first_centre(r): return r.get("firstLineCentre", r["box"][1] + r["box"][3] / 2)
 def check(name, got, want):
     if abs(got - want) > 1: out.append("%s=%.2f want=%.2f" % (name, got, want))
 def field_label(r):
@@ -483,9 +483,7 @@ for n, i in enumerate(fields):
     check(name + ".label.x", label["box"][0], content_left)
     check(name + ".control.x", slot["box"][0], content_left + label_w + label_gap)
     check(name + ".control.right", right(slot), box_right)
-    check(name + ".label.y", mid_y(label), mid_y(values[0]))
-    # A value drawn with leading below its glyphs is centred as a box and
-    # not as text.
+    if label["words"]: check(name + ".label.y", first_centre(label), first_centre(values[0]))
     for j, r in enumerate(rows):
         if r["type"] in ("TextField", "DraftField", "Select") and inside(j, i) and visible(j): check(name + "." + r["type"] + ".right", right(r), box_right)
         if r["type"] == "Slider" and inside(j, i):

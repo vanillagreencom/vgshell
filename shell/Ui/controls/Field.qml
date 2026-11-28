@@ -3,8 +3,8 @@ import qs.Commons
 import qs.Ui
 
 // A labelled control with a hint and an error line: the control goes in
-// the body, `label` above it (or beside it when `inline` holds, in a
-// FormRow, which owns the key/value row's geometry), `hint` under it, and
+// the body, `label` above it (or in the shared FormRow when `inline`
+// holds), `hint` under it, and
 // `error` in the hint's place in the error colour while it is set.
 // `hintLink`, when set, names words of the hint drawn as a link, which
 // the pointer, Return, Enter and Space activate through
@@ -80,6 +80,7 @@ Column {
     // its children.
     readonly property real bodyWidth: width - leftPadding - rightPadding
     readonly property real valueX: leftPadding + controlRow.valueX
+    readonly property real valueWidth: controlRow.valueWidth
     readonly property bool subText: lines.length > 0 || output.length > 0 || hintLine.text !== ""
     // A row a key/value row under it is spaced from by ink; a column that
     // holds rows of one setting, such as a SettingField, declares it too.
@@ -215,7 +216,7 @@ Column {
             color: root.error !== "" ? Theme.color.danger : root.hintTone === "warning" ? Theme.color.warning : Theme.text.hint.color
             x: controlRow.valueX
             y: hintSlot.shift + hintSlot.textTop + hintSlot.linesHeight
-            width: parent.width - x
+            width: root.inline ? root.valueWidth : parent.width - x
             wrapMode: Text.Wrap
             onActivated: root.hintLinkActivated()
             onPageActivated: (page, tab) => root.hintPageActivated(page, tab)
@@ -225,7 +226,7 @@ Column {
             id: subLines
             x: hintLine.x
             y: hintSlot.shift + hintSlot.textTop
-            width: parent.width - x
+            width: hintLine.width
             spacing: Theme.field.gap
 
             Repeater {
@@ -244,7 +245,7 @@ Column {
                 role: "code"
                 text: root.output.join("\n")
                 color: Theme.color.textMuted
-                width: subLines.width
+                width: hintSlot.width - subLines.x
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             }
         }

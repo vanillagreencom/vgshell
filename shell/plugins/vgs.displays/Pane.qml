@@ -609,6 +609,7 @@ FocusScope {
                             warning: entry.modelData.outputs.length === 0 ? "Not placed" : ""
 
                             Flow {
+                                readonly property real firstLineHeight: screenSelect.height
                                 width: screenField.valueRoom
                                 spacing: Theme.stack.inline
 

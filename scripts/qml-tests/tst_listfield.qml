@@ -9,9 +9,9 @@ import "../../shell/plugins/vgs.settings"
 // A Settings list field (ListField): each item shows its declared fields
 // and its Remove, the trash mark alone, and never its storage key, the
 // `name` the field writes for it. Remove sends the list without that item,
-// stands `stack.inline` after the first field's value and centres on it,
-// and its trash ink ends where a flat setting's select beside the list
-// ends, whether that value fills the value column or stops at its widest.
+// stands `stack.inline` after the first field's value when there is room
+// or below the item's fields otherwise. The list's values share the edges
+// of the page's other inputs.
 // Add still keys a new item by the lowest whole number no item names, and
 // the list it sends is one the manager's judge accepts and writes as a list.
 Item {
@@ -124,23 +124,34 @@ Item {
             compare(root.writes[0], [{ name: "7", kind: "a", wide: false }]);
         }
 
-        function test_remove_stands_after_the_first_value_and_centres_on_it_data() {
-            return [{ tag: "a value that fills the column", width: 480 }, { tag: "a value at its widest", width: 1000 }];
+        function test_remove_keeps_the_fields_full_width_data() {
+            return [
+                { tag: "stacked rows", width: 280, start: 0, inputWidth: 280, below: true },
+                { tag: "inline without trailing room", width: 480, start: 164, inputWidth: 316, below: true },
+                { tag: "capped with trailing room", width: 1000, start: 164, inputWidth: 392, below: false }
+            ];
         }
-        function test_remove_stands_after_the_first_value_and_centres_on_it(data) {
+        function test_remove_keeps_the_fields_full_width(data) {
             list.width = data.width;
             tryCompare(groups(), "length", 2);
             for (const group of groups()) {
-                const value = select(fields(group)[0]);
+                const editors = fields(group);
+                const value = select(editors[0]);
                 verify(value !== undefined, "the first field draws its select");
+                tryCompare(value, "width", data.inputWidth);
+                compare(value.mapToItem(list, 0, 0).x, data.start);
+                compare(box(value).right, box(select(flat)).right, "the list's field ends beside the flat setting");
                 const remove = removes(group)[0];
-                tryVerify(() => Math.abs(box(remove).x - (box(value).right + Theme.stack.inline)) < 0.5, 1000,
-                          "Remove starts at " + box(remove).x + ", the value ends at " + box(value).right);
-                verify(Math.abs(box(remove).centre - box(value).centre) <= 1, "Remove centres at " + box(remove).centre + ", the value at " + box(value).centre);
-                const mark = descendants(remove).find(child => child instanceof Icon && shown(child));
-                const inkEnd = box(mark).x + mark.painted[2];
-                const edge = box(select(flat)).right;
-                verify(Math.abs(inkEnd - edge) < 0.5, "the trash ink ends at " + inkEnd + ", a flat select at " + edge);
+                if (data.below) {
+                    compare(remove.mapToItem(list, 0, 0).x, 0);
+                    const last = editors[editors.length - 1];
+                    verify(box(remove).y >= box(last).y + last.height + Theme.field.gap, "Remove stands below the last field");
+                    verify(remove.y + remove.height <= group.height, "the item holds the action");
+                } else {
+                    compare(box(remove).x, box(value).right + Theme.stack.inline);
+                    fuzzyCompare(box(remove).centre, box(value).centre, 1, "Remove centres on the first field");
+                    verify(remove.x + remove.width <= group.width, "the trailing action fits inside the item");
+                }
             }
         }
 

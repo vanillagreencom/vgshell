@@ -5,9 +5,9 @@ import qs.Ui
 
 // The editor of one `list` schema entry (Pads.js): one group per item, each
 // of its fields drawn by SettingField as the page draws a flat entry, with
-// its Remove, the trash mark alone (RowAction's `removesItem`), right after
-// the first field's value, its ink ending where the page's other values
-// end, and an Add action, which appends an item of the
+// its Remove, the trash mark alone (RowAction's `removesItem`), after
+// the first field's value when there's room or below the item otherwise,
+// and an Add action, which appends an item of the
 // entry's `defaults` under the lowest whole number no item names. That
 // number is the item's storage key and names nothing the user chose, so no
 // row draws it.
@@ -39,11 +39,6 @@ Column {
 
     readonly property var items: Array.isArray(value) ? value : []
     readonly property var fields: spec.items === undefined ? [] : Object.keys(spec.items)
-    // How far right of an item's left edge a field's value ends at most:
-    // FormRow's value column, from the label column's end, bounded by
-    // `control.maxWidth`, inside the field's `field.paddingX`.
-    readonly property real valueEnd: Theme.field.paddingX + Theme.field.labelWidth + Theme.field.labelGap + Theme.control.maxWidth
-
     width: parent === null ? implicitWidth : parent.width
     spacing: Theme.stack.row
 
@@ -85,29 +80,21 @@ Column {
                 values: root.items
                 objectProp: "name"
             }
-            // One item: its fields in a column, and Remove beside it on the
-            // first field's row, so the column keeps its rows and the ink
-            // spacing between them. GroupList reads the column's ink.
+            // Allocate the full item width to every field before placing
+            // Remove. The action never decides whether the fields stack.
             Item {
                 id: itemGroup
                 required property var modelData
                 required property int index
-                // Where the page's other values end in the item: the
-                // value column's end inside the field's padding, at most
-                // `valueEnd`. The trash ink ends there, not Remove's square,
-                // whose hit target and focus ring reach past it on the right.
-                readonly property real controlEnd: Math.min(width - Theme.field.paddingX, root.valueEnd)
-                // Where the trash mark's ink ends, from Remove's left edge.
-                readonly property real inkEnd: remove.width - remove.glyphEnd
-                // Every field's value ends `stack.inline` before Remove, so
-                // the item's values end on one edge.
-                readonly property real fieldWidth: Math.max(0, controlEnd - inkEnd - Theme.stack.inline + Theme.field.paddingX)
+                readonly property Item firstField: itemFields.children.find(child => child instanceof SettingField) ?? null
+                readonly property real removeStart: firstField === null ? width : firstField.valueEnd + Theme.stack.inline
+                readonly property bool removeBelow: removeStart + remove.width > width - Theme.field.paddingX
                 width: groups.width
-                implicitHeight: itemFields.height
+                implicitHeight: Math.max(itemFields.height, remove.y + remove.height)
 
                 readonly property alias removeAction: remove
                 readonly property real inkAbove: Theme.inkAbove(itemFields)
-                readonly property real inkBelow: Theme.inkBelow(itemFields)
+                readonly property real inkBelow: height - Math.max(itemFields.height - Theme.inkBelow(itemFields), remove.y + remove.height - remove.inkBelow)
 
                 Column {
                     id: itemFields
@@ -118,7 +105,7 @@ Column {
                         model: root.fields
                         SettingField {
                             required property string modelData
-                            width: itemGroup.fieldWidth
+                            width: itemFields.width
                             key: modelData
                             spec: root.spec.items[modelData]
                             value: itemGroup.modelData[modelData]
@@ -132,13 +119,10 @@ Column {
                     }
                 }
 
-                // It centres in the first field's row box, `row.height` for
-                // a label of one line, as FormRow centres a control, and
-                // starts `stack.inline` after where that field's value ends.
                 RowAction {
                     id: remove
-                    x: itemGroup.controlEnd - itemGroup.inkEnd
-                    y: Math.round((Theme.row.height - height) / 2)
+                    x: itemGroup.removeBelow ? Theme.field.paddingX : itemGroup.removeStart
+                    y: itemGroup.removeBelow ? itemFields.height + Theme.field.gap : Math.round((Theme.row.height - height) / 2)
                     text: "Remove"
                     removesItem: true
                     enabled: root.editable

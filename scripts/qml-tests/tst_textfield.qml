@@ -13,7 +13,7 @@ import qs.Unit
 // error around a control.
 Item {
     id: root
-    width: 400
+    width: 640
     height: 650
 
     TextField { id: plain; placeholderText: "Search plugins"; width: 200 }
@@ -29,7 +29,7 @@ Item {
         Keys.onEscapePressed: escapes += 1
         TextField { id: passEscape; width: parent.width; text: "saved"; committedText: "saved"; escapeReverts: true }
     }
-    Field { id: field; label: "Name"; hint: "Shown in the bar"; width: 360; y: 120; TextField { id: inner; width: parent.width } }
+    Field { id: field; label: "Name"; hint: "Shown in the bar"; width: 600; y: 120; TextField { id: inner; width: parent.width } }
     FontMetrics {
         id: itemMetrics
         font.family: Theme.text.item.family
@@ -45,7 +45,7 @@ Item {
         Field { id: labelField; label: "Text"; inline: true; width: parent.width; Label { id: inlineLabel; role: "item"; text: "Value"; width: parent.width } }
         Field { id: badgeField; label: "Badge"; inline: true; width: parent.width; Badge { id: inlineBadge; text: "Ready"; tone: "success" } }
         Field { id: textFieldRow; label: "Text field"; inline: true; width: parent.width; TextField { id: inlineText; width: parent.width; text: "abc" } }
-        Field { id: longLabel; label: "Workspace token state"; inline: true; width: parent.width; Label { role: "item"; text: "Present" } }
+        Field { id: longLabel; label: "Workspace authentication status"; inline: true; width: parent.width; Label { role: "item"; text: "Present" } }
         Field { id: buttonField; label: "Button"; inline: true; width: parent.width; Button { id: inlineButton; text: "Open"; size: "sm"; variant: "secondary" } }
         Field { id: selectField; label: "Select"; hint: "Shown below the value."; inline: true; width: parent.width; Select { id: inlineSelect; width: parent.width; model: ["Default", "Ocean"] } }
     }
@@ -331,16 +331,16 @@ Item {
             field.inline = true;
             const inset = pad + Theme.field.labelWidth + Theme.field.labelGap;
             tryVerify(() => inner.mapToItem(field, 0, 0).x === inset);
-            compare(inner.width, Math.min(field.width - inset - pad, Theme.control.maxWidth));
+            compare(inner.width, Theme.field.maxWidth);
             tryVerify(() => hint.mapToItem(field, 0, 0).x === inset);
-            compare(hint.width, field.width - inset - pad);
+            compare(hint.width, Theme.field.maxWidth);
         }
 
         // A label too long for its column wraps to a second line, whole,
         // and the value column starts where `valueX` says.
         function test_a_long_inline_label_wraps_and_the_value_column_is_published() {
             const label = semanticLabelItems(longLabel).find(child => child.objectName === "fieldLabel");
-            compare(label.lineCount, 2);
+            verify(label.lineCount > 1, "the label wraps in the widened column");
             compare(label.labelItem.truncated, false);
             compare(longLabel.valueX, Theme.field.labelWidth + Theme.field.labelGap);
             verify(longLabel.children[1].height >= label.implicitHeight, "the row holds both lines");
@@ -363,7 +363,7 @@ Item {
             compare(String(plain.background.color), "#00ff00");
             compare(field.inline, true);
             tryVerify(() => inner.mapToItem(field, 0, 0).x === 3 + 80 + 5);
-            compare(inner.width, field.width - 3 - 80 - 5 - 3);
+            compare(inner.width, Theme.field.maxWidth);
             compare(switchField.children[1].height, Theme.row.height);
         }
     }

@@ -566,7 +566,7 @@ Item {
             return [
                 { tag: "one line", hint: "The manual", link: "manual", lines: 1 },
                 { tag: "last of two", hint: "The manual, a manual", link: "manual", lines: 2 },
-                { tag: "first of two", hint: "The manual, then the hint", link: "manual", lines: 2 },
+                { tag: "first of two", hint: "The manual, then a hint", link: "manual", lines: 2 },
                 { tag: "whole hint", hint: "The manual", link: "The manual", lines: 1 }
             ];
         }

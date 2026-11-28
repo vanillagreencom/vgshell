@@ -51,7 +51,7 @@ Item {
         FormRow { id: wrapped; width: parent.width; label: "Scroll"; warning: "A message too long for one line of the value column wraps inside it and never runs under the label column"; Switch { id: wrappedToggle; size: "sm" } }
         FormRow { id: bare; width: parent.width; label: "Hidden"; labelColumn: false; Rectangle { id: thin; width: parent.width; height: 8; color: "transparent" } }
         FormRow { id: bareWarned; width: parent.width; labelColumn: false; warning: "Refused"; Rectangle { id: thinWarned; width: parent.width; height: 8; color: "transparent" } }
-        FormRow { id: acted; width: parent.width; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: undo; width: 90; height: 30; color: "transparent" } Switch { id: actedToggle; size: "sm" } }
+        FormRow { id: acted; width: 700; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: undo; width: 90; height: 30; color: "transparent" } Switch { id: actedToggle; size: "sm" } }
         FormRow { id: actedQuiet; width: parent.width; label: "Speed"; action: Rectangle { id: quietUndo; width: 90; height: 30; color: "transparent" } Switch { size: "sm" } }
         FormRow { id: cramped; width: 2 * Theme.field.labelWidth + Theme.field.labelGap + Theme.stack.inline + crampedUndo.width - 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: crampedUndo; width: 90; height: 30; color: "transparent" } Switch { id: crampedToggle; size: "sm" } }
         FormRow { id: roomy; width: cramped.width + 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: roomyUndo; width: 90; height: 30; color: "transparent" } Switch { id: roomyToggle; size: "sm" } }
@@ -389,9 +389,9 @@ Item {
         function test_an_action_sits_on_the_message_line_at_the_end_edge() {
             const message = messageOf(acted);
             verify(undo.height > message.height, "the action is no taller than the message");
-            compare(undo.mapToItem(acted, 0, 0).x + undo.width, acted.width, "the action ends on the row's end edge");
+            compare(undo.mapToItem(acted, 0, 0).x + undo.width, acted.valueX + Theme.field.maxWidth, "the action ends on the field's end edge");
             compare(xIn(message, acted), acted.valueX);
-            compare(message.width, acted.width - acted.valueX - undo.width - Theme.stack.inline, "the message runs under the action");
+            compare(message.width, Theme.field.maxWidth - undo.width - Theme.stack.inline, "the message runs up to the action");
             compare(message.y, messageTop(actedToggle, acted));
             compare(acted.height, message.y + message.height + room(), "the row grows for a taller action");
             fuzzyCompare(centreIn(message, acted), centreIn(undo, acted), 1, "the message leaves the action's line");
@@ -417,10 +417,10 @@ Item {
         function test_a_hidden_action_takes_no_room() {
             const message = messageOf(acted);
             undo.visible = false;
-            compare(message.width, acted.width - acted.valueX);
+            compare(message.width, Theme.field.maxWidth);
             compare(acted.height, messageTop(actedToggle, acted) + message.height + room());
             undo.visible = true;
-            compare(message.width, acted.width - acted.valueX - undo.width - Theme.stack.inline);
+            compare(message.width, Theme.field.maxWidth - undo.width - Theme.stack.inline);
         }
 
         // An action taller than the message, such as a RowAction in the
@@ -482,7 +482,7 @@ Item {
         function test_a_theme_moves_the_columns() {
             compare(UnitTheme.override({ field: { labelWidth: 80, labelGap: 5, gap: 9 }, row: { height: 44 } }), "ok");
             compare(xIn(choice, filled), 85);
-            compare(choice.width, Math.min(filled.width - 85, Theme.control.maxWidth));
+            compare(choice.width, Math.min(filled.width - 85, Theme.field.maxWidth));
             compare(plain.height, 44);
             compare(xIn(messageOf(warned), warned), 85);
             compare(messageOf(warned).y, inkEnd(speed, warned) + 9);

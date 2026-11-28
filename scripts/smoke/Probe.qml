@@ -3128,12 +3128,19 @@ Scope {
             const items = root.descendants(item);
             return root.json(items.map(child => {
                 const at = child.mapToGlobal(0, 0);
-                return Object.assign(root.displayedFacts(child), {
+                const facts = root.displayedFacts(child);
+                const label = facts.semanticLabel ? child.labelItem : undefined;
+                const firstLineCentre = label !== undefined && typeof label.capCentre === "number"
+                    ? label.mapToGlobal(0, label.capCentre).y
+                    : child.firstLineHeight > 0 ? at.y + child.firstLineHeight / 2 : undefined;
+                return Object.assign(facts, {
                     type: root.typeName(child),
                     box: [at.x, at.y, child.width, child.height],
                     implicit: [child.implicitWidth, child.implicitHeight],
                     minimumWidth: child.minimumWidth,
                     maximumWidth: child.maximumWidth,
+                    labelColumn: child.objectName === "fieldRow" ? child.labelColumn : undefined,
+                    firstLineCentre: firstLineCentre,
                     parent: items.indexOf(child.parent),
                     name: child.objectName,
                     visible: child.visible,
@@ -3788,8 +3795,9 @@ Scope {
                 const actual = shortcut ? root.descendants(input).find(child => input.typing
                     ? child.escapeReverts === true : String(child).indexOf("QQuickAbstractButton") === 0) : input;
                 if (actual === undefined) return "input-box-absent";
+                const cap = row.labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth;
                 inputs.push({ type: root.typeName(input), label: row.label, box: box(actual),
-                    allocation: Math.min(row.valueRoom, Theme.control.maxWidth), start: row.valueX,
+                    allocation: Math.min(row.valueRoom, cap), start: row.valueX,
                     shortcut: shortcut, editable: shortcut && input.editable, toolsBelow: shortcut && input.toolsBelow === true,
                     tools: !shortcut ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
                     caps: !shortcut ? [] : root.descendants(input).filter(child => root.matchesType(child, "Kbd") && root.visibleInTree(child)).map(box) });

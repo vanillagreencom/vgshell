@@ -580,7 +580,8 @@ Item {
             // The list page hides once the page has slid in, where the
             // pointer reaches the label.
             tryVerify(() => !descendants(window).find(item => item instanceof ListPage).visible);
-            mouseClick(mark[0]);
+            const box = mark[0].linkBox;
+            mouseClick(mark[0], box.x + box.width / 2, box.y + box.height / 2);
             tryVerify(() => mark[0].infoOpen, 1000, "the key's help label opens its dialog");
             mark[0].closeInfo();
             tryVerify(() => !mark[0].infoOpen);
@@ -602,7 +603,8 @@ Item {
             const mark = semanticLabelItems(line).filter(child => child.info !== "");
             compare(mark.length, 1, "the line draws its help label");
             tryVerify(() => !descendants(window).find(item => item instanceof ListPage).visible);
-            mouseClick(mark[0]);
+            const box = mark[0].linkBox;
+            mouseClick(mark[0], box.x + box.width / 2, box.y + box.height / 2);
             tryVerify(() => mark[0].infoOpen, 1000, "the label opens its dialog");
             const link = helpParagraphs(mark[0], root).find(item => item.linked);
             verify(link !== undefined, "the dialog draws the page reference as a link");

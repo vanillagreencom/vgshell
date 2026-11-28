@@ -419,7 +419,7 @@ var TOKENS = {
         twoLineHeight: length(56),
         paddingX: length("{space.lg}"),
         gap: length("{space.lg}"),
-        labelWidth: length(140),
+        labelWidth: length(152),
         lineGap: length("{space.xs}")
     },
 
@@ -725,9 +725,11 @@ var TOKENS = {
     // `paddingX` defaults to zero because a field's label is unboxed text
     // on its container's content edge; a theme may indent field rows by
     // moving it. `gap` stacks the label, the control and the hint;
-    // `labelGap` is the gap after an inline label.
+    // `labelGap` is the gap after an inline label. The minimum decides
+    // when it stacks, and the maximum caps the shared row's value column.
     field: {
         minWidth: step(32),
+        maxWidth: step(98),
         inline: flag(false),
         paddingX: length(0),
         labelWidth: length("{row.labelWidth}"),

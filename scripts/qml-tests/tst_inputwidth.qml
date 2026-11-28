@@ -127,7 +127,7 @@ Item {
             const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Value'; Row { objectName: 'values'; width: parent.width; Item { width: 20; height: 20 } } }", parent);
             const values = findChild(row, "values");
             verify(values !== null);
-            compare(values.width, Theme.control.maxWidth);
+            compare(values.width, Theme.field.maxWidth);
         }
 
         function test_row_allocates_inputs_without_caller_widths_data() {
@@ -139,19 +139,30 @@ Item {
             verify(row !== null);
             const input = findChild(row, "input");
             verify(input !== null);
-            compareWidth(input, Theme.control.maxWidth);
-            compare(input.mapToItem(row, 0, 0).x, row.valueX);
-            row.width = row.valueX + Theme.field.minWidth / 2;
-            compareWidth(input, Theme.field.minWidth / 2);
-            row.width = 2000;
-            compareWidth(input, Theme.control.maxWidth);
+            const inner = ["DateField", "PathField"].includes(data.type)
+                ? input.children.find(child => child instanceof TextField) : null;
+            verify(inner !== undefined);
+            const labelEnd = Theme.field.labelWidth + Theme.field.labelGap;
+            const minimum = Theme.field.minWidth;
+            for (const [room, start, expected] of [
+                [2000, labelEnd, Theme.field.maxWidth],
+                [labelEnd + minimum, labelEnd, minimum],
+                [labelEnd + minimum - 1, 0, labelEnd + minimum - 1],
+                [minimum / 2, 0, minimum / 2],
+                [2000, labelEnd, Theme.field.maxWidth]
+            ]) {
+                row.width = room;
+                compareWidth(input, expected);
+                if (inner !== null) compareWidth(inner, expected);
+                compare(input.mapToItem(row, 0, 0).x, start);
+            }
         }
 
         function test_row_keeps_compact_switch_and_external_shortcut_tools() {
             const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Keys'; ShortcutField { objectName: 'input'; keys: ['SUPER+CTRL+ALT+SHIFT+PAGEDOWN'] } }", parent);
             const input = findChild(row, "input");
             verify(input !== null);
-            compareWidth(input, Theme.control.maxWidth);
+            compareWidth(input, Theme.field.maxWidth);
             const pending = [input];
             let box = null;
             const tools = [];
@@ -162,7 +173,7 @@ Item {
                 for (const child of at.children) pending.push(child);
             }
             verify(box !== null && tools.length >= 2);
-            compareWidth(box, Theme.control.maxWidth);
+            compareWidth(box, Theme.field.maxWidth);
             tryVerify(() => tools.every(tool => tool.mapToItem(input, 0, 0).x >= box.width));
             row.width = row.valueX + Theme.field.minWidth;
             compareWidth(box, Theme.field.minWidth);
@@ -196,7 +207,7 @@ Item {
             verify(row !== null);
             const input = findChild(row, "input");
             verify(input !== null);
-            compareWidth(input, Theme.control.maxWidth);
+            compareWidth(input, Theme.field.maxWidth);
             input.narrowest = input.width;
             input.observeWidth = true;
             const bar = input.slider;
@@ -204,7 +215,7 @@ Item {
             const y = bar.height / 2;
             mousePress(bar, x, y);
             mouseRelease(bar, x, y);
-            compare(input.narrowest, Theme.control.maxWidth, "a growing readout never shrinks the row's box during the press");
+            compare(input.narrowest, Theme.field.maxWidth, "a growing readout never shrinks the row's box during the press");
             fuzzyCompare(input.savedValue, data.expected, data.tolerance, "the original pointer position saves the requested value");
         }
 
@@ -217,13 +228,15 @@ Item {
             verify(row !== null);
             const input = findChild(row, "input");
             verify(input !== null);
-            compareWidth(input, Theme.control.maxWidth);
+            const callerOwnsWidth = ["Button", "IconButton", "ToggleButton"].includes(data.type);
+            const wide = callerOwnsWidth || data.minimum === Theme.field.minWidth ? Theme.field.maxWidth : Theme.control.maxWidth;
+            compareWidth(input, wide);
             compare(input.mapToItem(row, 0, 0).x, row.valueX);
             const minimumAllocation = Math.max(Theme.field.minWidth, input.minimumWidth);
             row.width = row.valueX + minimumAllocation;
             compareWidth(input, minimumAllocation);
             row.width = 2000;
-            compareWidth(input, Theme.control.maxWidth);
+            compareWidth(input, wide);
 
             if (data.minimum === Theme.field.minWidth) {
                 const outside = createTemporaryQmlObject("import QtQuick; Item { width: 240; height: 100 }", parent);

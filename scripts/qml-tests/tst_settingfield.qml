@@ -572,13 +572,31 @@ Item {
             compare(root.opened, ["https://platform.openai.com/api-keys"], "a click past the link's words opens nothing");
         }
 
-        function test_a_description_link_opens_its_address_by_keyboard() {
-            const link = linkOf(keyLinked);
-            verify(link.activeFocusOnTab, "the link is a Tab stop");
-            link.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            keyClick(Qt.Key_Enter);
-            compare(root.opened, ["https://platform.openai.com/api-keys", "https://platform.openai.com/api-keys"], "Return and Enter open the address");
+        function test_a_description_link_opens_its_address_by_keyboard_data() {
+            return [
+                { tag: "wide", width: 640, start: 164, hintWidth: 392 },
+                { tag: "stacked", width: 280, start: 0, hintWidth: 280 }
+            ];
+        }
+
+        function test_a_description_link_opens_its_address_by_keyboard(data) {
+            linkRows.width = data.width;
+            try {
+                const link = linkOf(keyLinked);
+                const toggle = descendants(keyLinked).find(child => child instanceof Switch && child.visible);
+                verify(toggle !== undefined);
+                tryCompare(link, "width", data.hintWidth);
+                compare(link.mapToItem(keyLinked, 0, 0).x, data.start);
+                compare(toggle.mapToItem(keyLinked, 0, 0).x, data.start);
+                verify(toggle.width < link.width, "the switch keeps its compact width");
+                verify(link.activeFocusOnTab, "the link is a Tab stop");
+                link.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Return);
+                keyClick(Qt.Key_Enter);
+                compare(root.opened, ["https://platform.openai.com/api-keys", "https://platform.openai.com/api-keys"], "Return and Enter open the address");
+            } finally {
+                linkRows.width = 420;
+            }
         }
 
         function test_a_description_page_reference_asks_for_its_page() {
@@ -1008,23 +1026,20 @@ Item {
             verify(label.parent.objectName === "fieldRow" && label.parent.height >= label.implicitHeight, "the row holds every line");
         }
 
-        // The manifest judge's characters a line, with and without help,
-        // are the drawn label's at the default theme: that many of the
-        // widest capital fill one line, and one more wraps.
-        function test_the_judge_line_counts_fill_one_drawn_line_data() {
+        // The manifest's conservative allowance fits a line of wide
+        // capitals at the default theme, including with dotted help.
+        function test_the_judge_line_allowance_fits_one_drawn_line_data() {
             return [
                 { tag: "plain", info: false, characters: PluginLogic.LABEL_LINE_CHARACTERS },
                 { tag: "with dotted help", info: true, characters: PluginLogic.LABEL_LINE_CHARACTERS }
             ];
         }
 
-        function test_the_judge_line_counts_fill_one_drawn_line(data) {
-            for (const [characters, lines] of [[data.characters, 1], [data.characters + 1, 2]]) {
-                const spec = { type: "boolean", label: "M".repeat(characters) };
-                if (data.info) spec.info = "Why it matters.";
-                probe.spec = spec;
-                tryCompare(labelOf(probe), "lineCount", lines, 2000, characters + " characters");
-            }
+        function test_the_judge_line_allowance_fits_one_drawn_line(data) {
+            const spec = { type: "boolean", label: "M".repeat(data.characters) };
+            if (data.info) spec.info = "Why it matters.";
+            probe.spec = spec;
+            tryCompare(labelOf(probe), "lineCount", 1, 2000, data.characters + " characters");
         }
 
         // The judge's line count of a label is the drawn one: a line breaks

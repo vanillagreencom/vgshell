@@ -2,12 +2,10 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// The one key/value row: a label column `field.labelWidth` wide, then the
-// control slot, `field.labelGap` after the column, bounded by
-// `control.maxWidth`. The control stays on the value column's start edge. The row box is `row.height` tall unless its label wraps or its
-// control is taller, so every key/value row of a page shares one height. A
-// one-line label is placed by capital height, a label of more lines is
-// centred, and the control is centred by its box. A control taller than the
+// A key/value row fits the label column and field side by side when the
+// available width admits both. A narrow row places the field below its
+// label. The field stops at `field.maxWidth`; the label uses its first
+// line to align with an inline control. A control taller than the
 // row is one of two cases. One that is a single box, such as a text area,
 // grows the row box, and a one-line label centres on
 // that box. One that wraps into lines, such as RowActions,
@@ -41,7 +39,7 @@ import qs.Ui
 // capitals are for a state the user must act on now, with the action beside
 // it. `action` is one
 // control for the message, such as a RowAction that undoes what the message
-// names: it draws on the message's line, on the row's end edge, only while
+// names: it draws on the message's line at the value column's end, only while
 // the row has a message, and the message wraps `stack.inline` before it.
 // It centres on the message and keeps the message's height: an action
 // taller than the message overhangs it and does not count in `inkBelow`,
@@ -54,7 +52,7 @@ import qs.Ui
 // (Theme.subTextRoom); a key/value row stands by ink.
 // A hidden action takes no room. While
 // `labelColumn` is false the row draws no label and keeps
-// no row height: the control takes the bounded allocation at its own height, as a
+// no row height: the control takes the standalone allocation at its own height, as a
 // Field whose label stands above its control does. `valueX` is where the
 // value column starts, for content that belongs under it, and
 // `valueBottom` where the value's box ends in the row, for content under
@@ -179,11 +177,16 @@ Item {
     readonly property real shift: placed === root ? inkTop : 0
     property alias action: actionSlot.data
     readonly property Item actionItem: actionSlot.visibleChildren.length > 0 ? actionSlot.visibleChildren[0] : null
-    readonly property bool actionBelow: actionItem !== null && valueRoom - actionItem.width - Theme.stack.inline < Theme.field.labelWidth
+    readonly property bool actionBelow: actionItem !== null && messageRoom - actionItem.width - Theme.stack.inline < Theme.field.labelWidth
     readonly property real actionRoom: actionItem === null || actionBelow ? 0 : actionItem.width + Theme.stack.inline
     readonly property real messageLine: actionBelow ? message.height + Theme.field.gap + actionItem.height : message.height
-    readonly property real valueX: labelColumn ? Theme.field.labelWidth + Theme.field.labelGap : 0
+    readonly property real labelRoom: Theme.field.labelWidth + Theme.field.labelGap
+    readonly property bool stacked: labelColumn && width < labelRoom + Theme.field.minWidth
+    readonly property real valueX: labelColumn && !stacked ? labelRoom : 0
     readonly property real valueRoom: Math.max(0, width - valueX)
+    readonly property real valueLimit: labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth
+    readonly property real valueWidth: Math.min(valueRoom, valueLimit)
+    readonly property real messageRoom: labelColumn ? valueWidth : valueRoom
     readonly property real valueBottom: shift + slotTop + slot.height
     // Where the control's drawn ink ends in the slot, read as lineBelow()
     // reads the slot: a Label by its font, any other control as drawn. An
@@ -211,13 +214,15 @@ Item {
     // The row box, the end of the message's line and the room under the
     // lower of the two, each from the row box's top, so the space above it
     // reads none of them.
-    readonly property real boxHeight: labelColumn ? Math.max(Theme.row.height, labelText.implicitHeight, slot.childrenRect.height) : slot.childrenRect.height
+    readonly property real controlHeight: labelColumn && !stacked ? Math.max(Theme.row.height, slot.height) : slot.height
+    readonly property real labelHeight: labelColumn && label !== "" ? labelText.implicitHeight : 0
+    readonly property real boxHeight: Math.max(controlHeight, slotTop + slot.height, labelTop + labelHeight)
     readonly property real messageBottom: warning === "" ? boxHeight : messageTop + messageLine
     readonly property real ownHeight: Math.max(boxHeight, messageBottom) + subTextRoom
     // Where the label and the control start in the row box.
-    readonly property real labelTop: labelText.lineCount > 1 ? Math.round((boxHeight - labelText.implicitHeight) / 2) : labelText.topForCapCenter(labelBox)
-    readonly property real slotTop: labelColumn ? Math.round((boxHeight - slot.height) / 2) : 0
-    readonly property real labelBox: labelText.lineCount > 1 || controlFirstLine === 0 ? boxHeight : controlFirstLine
+    readonly property real labelTop: labelHeight === 0 || stacked ? 0
+        : Math.max(0, controlFirstLine === 0 ? labelText.topForCapCenter(controlHeight) : slotTop + labelText.topForCapCenter(controlFirstLine))
+    readonly property real slotTop: stacked && labelHeight > 0 ? labelHeight + Theme.field.gap : Math.round((controlHeight - slot.height) / 2)
     // The first line of a control that wraps into lines, 0 beside a control of one box.
     readonly property real controlFirstLine: {
         for (const child of slot.children) {
@@ -320,7 +325,7 @@ Item {
     // Smoke rows read this hook to verify all key/value rows use one
     // height without depending on the private tree shape.
     objectName: "fieldRow"
-    implicitWidth: slot.x + Math.max(Theme.field.minWidth, Math.min(Theme.control.maxWidth, slot.childrenRect.width))
+    implicitWidth: (labelColumn ? labelRoom : 0) + Math.max(Theme.field.minWidth, Math.min(valueLimit, slot.childrenRect.width))
     implicitHeight: shift + ownHeight
 
     InfoButton {
@@ -331,7 +336,9 @@ Item {
         referenced: root.referenced && visible
         info: root.dialogText
         visible: root.labelColumn
-        width: Theme.field.labelWidth
+        width: root.stacked ? root.valueWidth : Theme.field.labelWidth
+        // Wrap prefers word boundaries and keeps an overlong word inside
+        // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
         y: root.shift + root.labelTop
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
@@ -344,7 +351,7 @@ Item {
         readonly property real inputWidth: width
         readonly property real availableWidth: root.valueRoom
         x: root.valueX
-        width: Math.min(root.valueRoom, Theme.control.maxWidth)
+        width: root.valueWidth
         height: childrenRect.height
         y: root.shift + root.slotTop
     }
@@ -358,7 +365,7 @@ Item {
         visible: root.warning !== ""
         x: slot.x
         y: root.shift + root.messageTop
-        width: root.valueRoom - root.actionRoom
+        width: root.messageRoom - root.actionRoom
         wrapMode: Text.Wrap
         onActivated: words => root.warningLinkActivated(words)
         onPageActivated: (page, tab) => root.warningPageActivated(page, tab)
@@ -367,7 +374,7 @@ Item {
     Item {
         id: actionSlot
         visible: message.visible
-        x: root.actionBelow ? slot.x : root.width - width
+        x: root.actionBelow ? slot.x : slot.x + root.messageRoom - width
         y: root.shift + (root.actionBelow ? root.messageBottom - height : root.messageBottom - root.messageLine + Math.round((root.messageLine - height) / 2))
         width: root.actionItem === null ? 0 : root.actionItem.width
         height: root.actionItem === null ? 0 : root.actionItem.height

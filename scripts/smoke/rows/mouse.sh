@@ -162,15 +162,25 @@ mouse_input_widths() {
   ipc smoke descendantGeometry window vgs.mouse | py_reply '
 import json, math, sys
 rows = json.load(sys.stdin)
-inputs = [r for r in rows if r["visible"] and "maximumWidth" in r and r["box"][2] > 0]
-if not any(r["type"] == "Slider" for r in inputs):
+field_min, field_max = map(float, sys.argv[1:])
+def maximum(row):
+    if row.get("minimumWidth", 0) >= field_min:
+        at = row["parent"]
+        while at >= 0:
+            if rows[at].get("name") == "fieldRow":
+                if rows[at].get("labelColumn"): return field_max
+                break
+            at = rows[at]["parent"]
+    return row["maximumWidth"]
+inputs = [(row, maximum(row)) for row in rows if row["visible"] and "maximumWidth" in row and row["box"][2] > 0]
+if not any(row["type"] == "Slider" for row, _ in inputs):
     print("missing")
-elif any(not math.isfinite(r["maximumWidth"]) or r["maximumWidth"] <= 0 for r in inputs):
+elif any(not math.isfinite(limit) or limit <= 0 for _, limit in inputs):
     print("unbounded")
-elif any(r["box"][2] > r["maximumWidth"] for r in inputs):
+elif any(row["box"][2] > limit for row, limit in inputs):
     print("oversized")
 else:
-    print("bounded")'
+    print("bounded")' "$mouse_input_min" "$mouse_input_max"
 }
 mouse_wide_window() {
   ipc smoke instanceGeometry window vgs.system | py_reply 'import json,sys; r=json.load(sys.stdin); print(r[2] > 2 * float(sys.argv[1]))' "$mouse_input_max"
@@ -193,7 +203,8 @@ with open(path + ".tmp", "w") as out:
 os.replace(path + ".tmp", path)
 PYWIDTH
 expect_poll "the wide window token is published" 2000 ipc smoke themeValue size.window.width
-mouse_input_max="$(ipc smoke themeValue control.maxWidth)" || fail "the input maximum is unreadable"
+mouse_input_min="$(ipc smoke themeValue field.minWidth)" || fail "the input minimum is unreadable"
+mouse_input_max="$(ipc smoke themeValue field.maxWidth)" || fail "the input maximum is unreadable"
 mouse_input_oversize="$(python3 -c 'import sys; print(int(float(sys.argv[1])) + 4)' "$mouse_input_max")" || fail "the oversized width is unreadable"
 expect "the Mouse page opens in wide Settings" ok ipc shell summon window vgs.system '{"pane":"vgs.mouse"}'
 expect_poll "wide Settings mounts Mouse" '["vgs.mouse"]' window_panes

@@ -354,7 +354,9 @@ Item {
             ];
         }
         function test_a_hint_keeps_its_distance_from_the_value(data) {
-            compare(labelOf(data.field).lineCount, data.lines);
+            const label = labelOf(data.field);
+            compare(label.lineCount, data.lines);
+            fuzzyCompare(label.labelItem.mapToItem(data.chip, 0, label.labelItem.capCentre).y, data.chip.height / 2, 1, "the first label line aligns with the value");
             same(() => hintGap(data.field, data.chip), Theme.field.gap, "the hint under the chip");
             same(() => hintGap(data.field, data.chip), hintGap(oneLineLabel, oneLineChip), "the one-line row's hint distance");
         }
