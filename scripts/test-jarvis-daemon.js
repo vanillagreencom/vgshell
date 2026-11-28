@@ -1360,16 +1360,17 @@ async function inside() {
         };
         const firstTalk = () => conversation(file, async w => {
             assert.equal(w.last().state.gate.kind, "up", "scripted first Talk requires its ready engine");
-            const cues = effects("feedback-start"), opens = effects("capture-open");
+            const starts = effects("feedback-start"), stops = effects("feedback-stop"), opens = effects("capture-open");
             w.send("talk-down");
             await w.wait(m => m.phase === "listening");
-            assert.equal(effects("feedback-start"), cues + 1, "first Talk completes the scripted start cue");
-            assert.equal(effects("capture-open"), opens + 1, "first Talk opens one capture after its cue");
+            assert.equal(effects("feedback-start"), starts, "first Hold starts silently");
+            assert.equal(effects("capture-open"), opens + 1, "first Hold opens one capture");
             await w.holdUp();
             await w.wait(m => m.phase === "thinking");
             assert.equal(effects("playback-start"), 0, "the basic fixture keeps its assistant reply gated");
             await w.closeTalk(lifecycleGates);
             await w.wait(m => m.state.conversation.kind === "ended" && m.state.playback.kind === "idle");
+            assert.equal(effects("feedback-stop"), stops, "the empty recording closes silently");
         }, true, 0, "", null, true, {}, true);
         await firstTalk();
         fs.writeFileSync(file, source);

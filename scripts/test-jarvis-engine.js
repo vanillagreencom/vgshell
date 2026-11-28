@@ -1334,13 +1334,14 @@ async function cases(kit, server, only = null, mutation = false) {
 
     await run("feedback-start", async w => {
         control.utterances.push(utterance(""));
+        w.runner.dispatch({ type: "voice-mute-toggle" });
         w.runner.dispatch({ type: "talk-down" });
         const owner = w.s().playback;
         assert.equal(owner.kind, "feedback");
         await until(() => w.writes.length !== 0, "the start sound reaches the stand-in player");
         assert.equal(w.s().capture.kind, "closed", "no microphone overlaps the start sound");
         assert.equal(control.frames, 0);
-        assert.equal(w.writes.some(write => write.pcm.some(byte => byte !== 0)), true, "the start sound is audible PCM");
+        assert.equal(w.writes.some(write => write.pcm.some(byte => byte !== 0)), true, "the start sound stays audible with voice mute on");
         w.runner.dispatch({ type: "stop" });
         assert.equal(w.s().playback.op, owner.op, "Stop leaves a startup cue alone");
         await playOut(w);
@@ -1352,7 +1353,7 @@ async function cases(kit, server, only = null, mutation = false) {
         w.runner.dispatch({ type: "close" });
         w.runner.dispatch({ type: "played", gen: owner.gen, op: owner.op });
         assert.notEqual(w.s().capture.kind, "open", "a late completion cannot reopen the closed call");
-    }, { sounds: true });
+    }, { sounds: true, holdToTalk: false });
 
     for (const trigger of ["close", "lock", "settings"]) {
         await run("feedback-stop-" + trigger, async w => {
@@ -1372,7 +1373,7 @@ async function cases(kit, server, only = null, mutation = false) {
             assert.equal(control.frames, 0);
             assert.deepEqual(control.spoken, []);
             assert.deepEqual(w.faults, []);
-        }, { sounds: true });
+        }, { sounds: true, holdToTalk: false });
     }
 
     // One spoken exchange with Sounds on: no tone and no filler line plays
@@ -1413,7 +1414,7 @@ async function cases(kit, server, only = null, mutation = false) {
     }, { sounds: true });
 
     // Voice mute silences Jarvis's spoken words only: a voice preview and the
-    // start sound still reach the player, and the reply keeps its written
+    // stop sound still reach the player, and the reply keeps its written
     // count.
     await run("voice-mute-spoken-only", async w => {
         const kinds = (from, keep = () => true) => [...new Set(w.writes.slice(from).filter(keep).map(write => write.pcm.every(byte => byte === 0) ? "silence"
@@ -1432,9 +1433,13 @@ async function cases(kit, server, only = null, mutation = false) {
         await until(() => w.s().turn.kind === "none", "the brain finishes independently of playback");
         await playOut(w);
         assert.equal(w.audio.lastPlayback.writtenFrames, 4 * Fixture.WORD_FRAMES, "a muted reply keeps its written count");
-        assert.deepEqual(kinds(turnFrom), ["silence", "tone"], "the start sound plays; the spoken words are silence");
+        assert.deepEqual(kinds(turnFrom), ["silence"], "only the muted reply writes during a held exchange");
         const reply = w.writes.at(-1).source;
         assert.deepEqual(kinds(turnFrom, write => write.source === reply), ["silence"], "the spoken reply's source is silence");
+        const stopFrom = w.writes.length;
+        w.runner.dispatch({ type: "close" });
+        await playOut(w);
+        assert.deepEqual(kinds(stopFrom), ["tone"], "the stop sound stays audible with voice mute on");
         assert.deepEqual(w.faults, []);
     }, { sounds: true });
 
@@ -2926,7 +2931,7 @@ async function cases(kit, server, only = null, mutation = false) {
         await playOut(w);
         assert.equal(w.audio.lastPlayback.writtenFrames, 4080);
         assert.equal(w.audio.capture, null, "the stop cue keeps no capture alive");
-    }, { ...dictating, sounds: true });
+    }, { ...dictating, sounds: true, holdToTalk: false });
 
     // Each end that drops the utterance cancels its recording: no stop, and
     // no words reach the brain.

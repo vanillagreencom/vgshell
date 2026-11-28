@@ -106,7 +106,7 @@ const tests = [
     ...["start", "line"].map(cue => ["feedback-deadline-" + cue, (impl, session = Session) => {
         const w = world(impl, false, session);
         if (cue === "line") thinking(w);
-        w.dispatch("snapshot", { locked: false, engine: "chained", configured: true, settings: { holdToTalk: true, sounds: true } });
+        w.dispatch("snapshot", { locked: false, engine: "chained", configured: true, settings: { holdToTalk: cue !== "start", sounds: true } });
         if (cue === "start") w.dispatch("talk-down");
         else {
             w.dispatch("feedback", { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op, cue: "line" });

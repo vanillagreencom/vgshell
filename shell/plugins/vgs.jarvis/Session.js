@@ -178,7 +178,7 @@ function previewConversation(s) {
 
 function end(s, effects, at, reason, stopTool) {
     var soundedClose = s.conversation.kind !== "ended" && !previewConversation(s) && s.settings.sounds === true && s.fault.kind === "none"
-        && ["lease", "gate", "settings", "voice-unavailable", "brain-failed"].indexOf(reason) === -1;
+        && (reason === "close" || reason === "idle");
     s.cue = soundedClose ? { kind: "pending", cue: "stop" } : { kind: "none" };
     s.orbSize = { kind: "normal" };
     s.quiet = { kind: "none" };
@@ -198,10 +198,10 @@ function end(s, effects, at, reason, stopTool) {
     if (stopTool) requestToolCancel(s, effects);
 }
 
-// D146: ending a call by hand retires its context even while cancellation drains.
-function closeCall(s, effects, at) {
+// D146: a call the user ends retires its context even while cancellation drains.
+function closeCall(s, effects, at, reason) {
     if (!canClose(s)) return;
-    end(s, effects, at, "close", true);
+    end(s, effects, at, reason, true);
     closeBrain(s, effects);
     resetHistory(s, null);
     s.fault = { kind: "none" };
@@ -218,7 +218,7 @@ function finishInput(s, effects, at) {
         return;
     }
     if (["opening", "open"].indexOf(s.capture.kind) === -1) {
-        closeCall(s, effects, at);
+        closeCall(s, effects, at, "recording-ended");
         return;
     }
     s.input = { kind: "finishing-input", source: s.capture.op };
@@ -397,7 +397,6 @@ function promotePreview(s, effects, at) {
     closeSpeech(s, effects, "abort");
     s.conversation = { kind: "active", purpose: "conversation" };
     userConversation(s);
-    if (s.settings.sounds === true) s.cue = { kind: "pending", cue: "start" };
 }
 
 // One thinking turn of the conversation's brain owner. A relay turn holds the
@@ -466,7 +465,7 @@ function reconcile(s, effects, at) {
     }
 }
 
-function start(s, effects, mode, at) {
+function start(s, effects, mode, at, soundStart = false) {
     if (!canEngage(s)) return;
     promotePreview(s, effects, at);
     if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) end(s, effects, at, "talk", false);
@@ -474,7 +473,12 @@ function start(s, effects, mode, at) {
         s.gen++;
         s.conversation = { kind: "active", purpose: "conversation" };
         userConversation(s);
-        if (s.settings.sounds === true) s.cue = { kind: "pending", cue: "start" };
+        if (soundStart && s.settings.sounds === true) s.cue = { kind: "pending", cue: "start" };
+        if (mode === "held") {
+            // A successor hold can preempt the retired call's closing tone.
+            s.cue = { kind: "none" };
+            if (s.playback.kind === "feedback" && s.playback.cue === "stop") flushPlayback(s, effects);
+        }
     } else if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
     s.input = mode === "held" ? { kind: "held", since: at, heard: false } : { kind: "conversation", heard: false };
     activity(s, at);
@@ -539,7 +543,7 @@ function interrupt(s, effects, at) {
 // what is left of that conversation so the press starts a new one.
 function recover(s, effects, at) {
     if (s.fault.kind === "none" || s.gate.kind !== "up") return;
-    closeCall(s, effects, at);
+    closeCall(s, effects, at, "recovery");
 }
 
 // A press within the debounce interval is a bounce, not a press: it
@@ -551,9 +555,9 @@ function toggle(s, effects, at) {
     recover(s, effects, at);
     if (!canEngage(s)) return;
     s.toggleAt = at;
-    if (s.conversation.kind === "ended") start(s, effects, "conversation", at);
+    if (s.conversation.kind === "ended") start(s, effects, "conversation", at, true);
     else if (!previewConversation(s) && phaseOf(s) === "listening") finishInput(s, effects, at);
-    else closeCall(s, effects, at);
+    else closeCall(s, effects, at, "close");
 }
 
 function expire(s, effects, at, restartFor) {
@@ -745,7 +749,7 @@ function reduce(state, e, restartFor) {
         }
         break;
     case "close":
-        closeCall(s, effects, e.at);
+        closeCall(s, effects, e.at, "close");
         break;
     case "new-conversation": {
         var open = s.conversation.kind !== "ended" && !previewConversation(s);
@@ -848,7 +852,7 @@ function reduce(state, e, restartFor) {
         s.capture = { kind: "closed" };
         if (s.engine.kind === "duplex" && s.input.kind === "finishing-input") {
             if (typeof e.speech !== "boolean") throw new Error("jarvis: session=capture-speech");
-            if (!e.speech) closeCall(s, effects, e.at);
+            if (!e.speech) closeCall(s, effects, e.at, "recording-ended");
         }
         break;
     case "partial":
@@ -870,7 +874,7 @@ function reduce(state, e, restartFor) {
             if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
             if (String(e.text).trim() === "") {
                 s.turn = { kind: "none" };
-                if (s.input.kind === "finishing-input") closeCall(s, effects, e.at);
+                if (s.input.kind === "finishing-input") closeCall(s, effects, e.at, "recording-ended");
                 break;
             }
             commitUserText(s, effects, e.text, e.at, e.op);
@@ -1154,7 +1158,7 @@ function reduce(state, e, restartFor) {
             break;
         }
         if (s.input.kind !== "finishing-input" || s.input.source !== e.capture) { stale(s); break; }
-        if (e.empty) closeCall(s, effects, e.at);
+        if (e.empty) closeCall(s, effects, e.at, "recording-ended");
         else { s.input = releasedInput(s); activity(s, e.at); }
         break;
     case "speech-input-discarded":
