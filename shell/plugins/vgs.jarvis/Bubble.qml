@@ -71,12 +71,16 @@ Item {
         polishedPlacement = null;
         synchronizedPlacement = null;
     }
-    readonly property bool presented: wanted && visible && host !== null && host.presented === true
-        && overlay.width > 0 && overlay.height > 0 && overlay.x >= 0 && overlay.y >= 0
+    readonly property bool overlayFits: overlay.width > 0 && overlay.height > 0 && overlay.x >= 0 && overlay.y >= 0
         && overlay.width <= width && overlay.height + look.layout.bottom <= height
+    readonly property bool presented: wanted && visible && host !== null && host.presented === true && overlayFits
     // A capture shows only on an orb a pointer can use: one at least as
     // wide as one of its own icon buttons.
-    readonly property bool capturePresented: presented && !hidden && orb.visible && orb.width >= icons.width
+    readonly property bool orbFits: orb.width >= icons.width
+    // LayerHost samples draw eligibility at polish, before presentation
+    // has been acknowledged for the frame.
+    readonly property bool captureIndicatorDrawn: wanted && visible && overlayFits && !hidden && orb.visible && orbFits
+    readonly property bool capturePresented: presented && !hidden && orb.visible && orbFits
     readonly property var liveHold: state !== null && state.approval.kind === "held" ? state.approval : null
     // A new card can arrive while an orb already stands beside the console.
     // Keep that orb in place until the card's own geometry is known. A card
@@ -146,9 +150,8 @@ Item {
     // The frames the engine numbered that drew a hold, oldest first, as
     // { serial, hold }, until the compositor answers them.
     property var submittedFrames: []
-    // The layer asks the compositor about its frames only while a request
-    // waits (LayerHost, OverlaySurface): each answer costs a protocol
-    // object per frame.
+    // Keep feedback enabled while an approval waits, even after LayerHost
+    // has acknowledged a frame for the current capture indicator state.
     readonly property bool presentationWanted: hold !== null
     readonly property bool presentationAvailable: host !== null && host.presentationAvailable === true
     // Without the compositor's answer no frame can acknowledge the request,

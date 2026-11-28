@@ -7,6 +7,8 @@
 # Content that stops showing while a popup holds the keyboard grab, the
 # Gallery's Select list or the bar's calendar, keeps its surface mapped,
 # undrawn, until the popup closes, so the popup's keys stay in it.
+# Presentation state polls once per nested IPC round trip. The control
+# withholds the compositor's reply while Qt still swaps the layer frame.
 # loads: shell/Hosts/LayerHost.qml shell/Hosts/AppWindow.qml shell/Hosts/SummonPopup.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
 set -euo pipefail
 layers_dir="$home/.config/vgshell/plugins/acme.layers"
@@ -339,3 +341,149 @@ expect "disabling the layers fixture is allowed" ok ipc shell setPluginEnabled a
 expect_poll "a disabled plugin's layer surfaces are gone" 0 layer_count vgs:layer
 expect "a disabled plugin holds no layer" '[]' lent_layers
 expect "a disabled plugin holds no layers capability" null lent holders.layers
+
+# Exercise the real host on a drawn fixture. A disposable copy stands in
+# at the feedback boundary: let the compositor's reply through, withhold
+# it, or deliver a discard for the same serial. Only the swap control
+# reinstates the old admission behavior.
+layer_presentation_original="$shell_tree"
+layer_presentation_log="$smoke_log_dir/layers-presentation.log"
+copy_tree layers-presentation "$layer_presentation_original"
+python3 - "$sandbox/tree-layers-presentation/shell/Hosts/OverlaySurface.qml" "$layers_dir/Service.qml" <<'PYFEEDBACK'
+from pathlib import Path
+import sys
+
+surface, fixture = map(Path, sys.argv[1:])
+
+def replace(source, old, new):
+    assert source.count(old) == 1, old
+    return source.replace(old, new)
+
+assert not surface.is_symlink() and not fixture.is_symlink()
+source = surface.read_text()
+changed = replace(source,
+    "    PresentationFeedback.onPresented: serial => surface.feedbackPresented(serial)",
+    """    PresentationFeedback.onPresented: serial => {
+        const item = surface.content;
+        if (item === undefined || item === null || item.feedbackMode === undefined || item.feedbackMode === "presented")
+            surface.feedbackPresented(serial);
+        else if (item.feedbackMode === "discarded")
+            surface.feedbackDiscarded(serial);
+        if (item !== undefined && item !== null && item.feedbackMode !== undefined)
+            item.noteFeedback(serial);
+    }
+    Connections {
+        target: surface.inputWindow
+        function onFrameSwapped() {
+            const item = surface.content;
+            if (item !== undefined && item !== null && item.feedbackMode === "swapped"
+                    && item.firstFeedbackSerial > 0 && item.captureIndicatorDrawn) {
+                surface.frameIndicatorDrawn = item.captureIndicatorDrawn;
+                surface.framePresented = true;
+            }
+        }
+    }""")
+assert changed != source
+surface.write_text(changed)
+
+source = fixture.read_text()
+changed = replace(source, "import QtQuick\n", "import QtQuick\nimport Quickshell\n")
+changed = replace(changed, "    property bool shown: true",
+    '''    property bool shown: true
+    property bool indicatorShown: true
+    property string feedbackMode: ""
+    property string feedbackReceipt: ""
+    property int replayedFeedback: 0
+    signal replayFeedback()''')
+changed = replace(changed, "            id: layer",
+    """            id: layer
+            readonly property string feedbackMode: root.feedbackMode
+            readonly property bool captureIndicatorDrawn: leftPad.visible
+            readonly property var feedbackWindow: QsWindow.window
+            property int firstFeedbackSerial: 0
+            function noteFeedback(serial) {
+                if (firstFeedbackSerial === 0) firstFeedbackSerial = serial;
+                root.feedbackReceipt = feedbackMode;
+            }
+            Connections {
+                target: root
+                function onReplayFeedback() {
+                    if (layer.firstFeedbackSerial === 0 || layer.feedbackWindow === null) return;
+                    layer.feedbackWindow.feedbackPresented(layer.firstFeedbackSerial);
+                    root.replayedFeedback++;
+                }
+            }""")
+changed = replace(changed,
+    'id: leftPad\n                    width: 80\n                    height: 40\n                    color: "transparent"',
+    'id: leftPad\n                    width: 80\n                    height: 40\n                    visible: root.indicatorShown\n                    color: "white"')
+changed = replace(changed, '        shell.ipc.handle("draw", () => {',
+    """        shell.ipc.handle("feedback", mode => {
+            if (root.release !== null) return "held";
+            root.feedbackReceipt = "";
+            root.feedbackMode = mode;
+            return "ok";
+        });
+        shell.ipc.handle("indicator", state => {
+            root.feedbackMode = state === "shown" ? "absent" : "presented";
+            root.indicatorShown = state === "shown";
+            return "ok";
+        });
+        shell.ipc.handle("replay", () => {
+            root.replayedFeedback = 0;
+            root.replayFeedback();
+            return root.replayedFeedback > 0 ? "ok" : "no-feedback";
+        });
+        shell.ipc.handle("draw", () => {""")
+assert changed != source
+fixture.write_text(changed)
+PYFEEDBACK
+
+layer_capture_refusal() {
+  (failures=0 behaviour_failures=0
+   expect "the layer without a successful receipt stays unready for capture" '[false]' layer_presented >"$sandbox/layer-presentation-refusal.log"
+   echo "$failures")
+}
+row_log_read "$smoke_row_name: original shell log" "$instance_log"
+stop_shell
+start_shell "$sandbox/tree-layers-presentation" "$layer_presentation_log"
+expect "the presentation fixture enables" ok ipc shell setPluginEnabled acme.layers true
+expect_poll "the presentation fixture service is built" True record_exists acme.layers
+for layer_feedback_case in 'presented [true]' 'absent [false]' 'discarded [false]' 'swapped [true]'; do
+  read -r layer_feedback_mode layer_feedback_expected <<<"$layer_feedback_case"
+  expect "prepare $layer_feedback_mode feedback for a new layer" ok layered feedback "$layer_feedback_mode"
+  expect "draw the layer for $layer_feedback_mode feedback" ok layered draw
+  expect_poll "the layer maps for $layer_feedback_mode feedback" "$monitors" layer_count vgs:layer
+  expect_poll "the compositor supplied the serial used by $layer_feedback_mode feedback" "\"$layer_feedback_mode\"" read_layers feedbackReceipt
+  expect_poll "Qt's observer attaches to that layer" ok ipc smoke watchLayerFrames acme.layers
+  layer_frame_request="$(ipc smoke layerFrameRequest)"
+  if [[ ! $layer_frame_request =~ ^pending:([1-9][0-9]*)$ ]]; then
+    fail "the observer could not request layer frames: $layer_frame_request"
+    exit 1
+  fi
+  layer_frame_request_id="${BASH_REMATCH[1]}"
+  expect_poll "Qt swaps the layer frame during $layer_feedback_mode feedback" ready ipc smoke layerFrameStatus "$layer_frame_request_id"
+  expect_poll "the host's capture readiness after $layer_feedback_mode feedback" "$layer_feedback_expected" layer_presented
+  case "$layer_feedback_mode" in
+    absent)
+      expect "absent feedback passes the refusal assertion" 0 layer_capture_refusal
+      expect "hide the capture indicator without hiding its layer" ok layered indicator hidden
+      expect_poll "the layer can present without drawing a capture indicator" '[true]' layer_presented
+      expect "show the capture indicator again" ok layered indicator shown
+      expect "deliver the withheld feedback from before the indicator was hidden" ok layered replay
+      expect "the same window still holds the indicator" ready ipc smoke layerFrameStatus "$layer_frame_request_id"
+      expect "the old serial leaves capture refused" 0 layer_capture_refusal ;;
+    discarded)
+      expect "discarded feedback passes the refusal assertion" 0 layer_capture_refusal ;;
+    swapped)
+      expect "control: frameSwapped acknowledgment fails the same refusal assertion" 1 layer_capture_refusal ;;
+  esac
+  expect "release the observer's presentation window" absent ipc smoke watchLayerFrames ""
+  expect "release the $layer_feedback_mode layer" ok layered undraw
+  expect_poll "the $layer_feedback_mode layer unmaps" 0 layer_count vgs:layer
+done
+expect "disable the presentation fixture" ok ipc shell setPluginEnabled acme.layers false
+expect_poll "the presentation fixture service is gone" False record_exists acme.layers
+row_log_read "$smoke_row_name: presentation control log" "$instance_log"
+stop_shell
+cp -- "$repo/scripts/smoke/fixtures/plugins/acme.layers/Service.qml" "$layers_dir/Service.qml"
+start_shell "$layer_presentation_original" "$smoke_log_dir/layers-return.log"

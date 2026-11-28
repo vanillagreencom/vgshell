@@ -49,12 +49,25 @@ Scope {
                     property Item content: null
                     property var targetScreen: onScreen.modelData
                     property bool framePresented: false
+                    property bool frameIndicatorDrawn: false
+                    property int frameEpoch: 0
+                    // As in BarHost, only the eligible suffix needs a snapshot.
+                    property double pendingPolishes: 0
+                    property double eligiblePolishes: 0
+                    property var polishedFrame: null
+                    property var synchronizedFrame: null
+                    property var submittedFrames: new Map()
+                    readonly property var frameWindow: contentItem.Window.window
+                    readonly property bool captureIndicatorDrawn: content !== null && content.captureIndicatorDrawn === true
+                    readonly property bool framePending: mapped && presentationAvailable && !presented
                     readonly property bool shown: content !== null && (content.shown === undefined || content.shown === true)
                     // Mapped past `shown` while a grab is open; set only by
                     // a grab or a map, never by the drop of `shown`.
                     property bool held: false
                     readonly property bool hiding: held && !shown
-                    readonly property bool presented: !hiding && visible && backingWindowVisible && framePresented
+                    readonly property bool mapped: !hiding && visible && backingWindowVisible && screen === targetScreen
+                    readonly property bool presented: mapped && presentationAvailable && framePresented
+                        && frameIndicatorDrawn === captureIndicatorDrawn
                     // The screen name the content was built on, kept while the
                     // screen itself reads null during teardown.
                     property string builtOn: ""
@@ -62,7 +75,7 @@ Scope {
                     inset: 0
                     inputAll: !hiding && content !== null && content.inputAll === true
                     inputItems: !hiding && content !== null && content.inputItems !== undefined ? content.inputItems : []
-                    presentationWanted: content !== null && content.presentationWanted === true
+                    presentationWanted: framePending || (content !== null && content.presentationWanted === true)
                     screen: targetScreen
                     // `shown` is independent of Item.visible, which inherits
                     // the hidden host and cannot request that host's map.
@@ -76,19 +89,74 @@ Scope {
                     Component.onCompleted: build()
                     Component.onDestruction: drop()
                     onVisibleChanged: {
-                        framePresented = false;
+                        invalidateFrame();
                         if (visible && OverlayState.grabs > 0) held = true;
                     }
-                    onHidingChanged: framePresented = false
-                    onBackingWindowVisibleChanged: framePresented = false
-                    onContentChanged: framePresented = false
+                    onHidingChanged: invalidateFrame()
+                    onBackingWindowVisibleChanged: invalidateFrame()
+                    onPresentationAvailableChanged: invalidateFrame()
+                    onContentChanged: invalidateFrame()
+                    onScreenChanged: invalidateFrame()
+                    onCaptureIndicatorDrawnChanged: invalidateFrame()
+                    onFramePendingChanged: if (framePending) Qt.callLater(requestFrame)
+                    onFrameWindowChanged: {
+                        pendingPolishes = 0;
+                        synchronizedFrame = null;
+                        invalidateFrame();
+                    }
+
+                    function invalidateFrame() {
+                        frameEpoch++;
+                        // A queued sync still consumes an older polish slot.
+                        eligiblePolishes = 0;
+                        polishedFrame = null;
+                        submittedFrames.clear();
+                        framePresented = false;
+                        if (framePending) Qt.callLater(requestFrame);
+                    }
+
+                    function requestFrame() {
+                        if (framePending && frameWindow !== null) frameWindow.update();
+                    }
 
                     Connections {
-                        target: win.content !== null ? win.content.Window.window : null
-                        function onFrameSwapped() {
-                            if (win.visible && win.backingWindowVisible) win.framePresented = true;
+                        target: win.frameWindow
+                        // As in BarHost, the engine queues the serial after
+                        // Qt 6.12 syncs the polished scene. An older snapshot
+                        // cannot admit an orb that started drawing since.
+                        function onAfterAnimating() {
+                            const item = win.content;
+                            win.pendingPolishes++;
+                            win.polishedFrame = win.framePending && item !== null && item.visible && item.width > 0 && item.height > 0
+                                ? { epoch: win.frameEpoch, indicatorDrawn: win.captureIndicatorDrawn } : null;
+                            win.eligiblePolishes = win.polishedFrame === null ? 0 : win.eligiblePolishes + 1;
+                        }
+                        function onAfterSynchronizing() {
+                            win.synchronizedFrame = win.pendingPolishes > 0 && win.pendingPolishes === win.eligiblePolishes
+                                ? win.polishedFrame : null;
+                            if (win.pendingPolishes > 0) win.pendingPolishes--;
+                            if (win.synchronizedFrame !== null) win.eligiblePolishes--;
                         }
                     }
+                    onFeedbackSubmitted: serial => {
+                        if (!framePending) return;
+                        const drawn = synchronizedFrame;
+                        if (drawn !== null && drawn.epoch === frameEpoch) submittedFrames.set(serial, drawn);
+                        else if (eligiblePolishes > 0) requestFrame();
+                    }
+                    // Qt 6.12's QML notifier calls handlers in connection
+                    // order. This handler is connected before build()
+                    // creates the content and its approval feedback handler.
+                    // https://code.qt.io/cgit/qt/qtdeclarative.git/tree/src/qml/qml/qqmlnotifier.cpp?h=6.12
+                    onFeedbackPresented: serial => {
+                        const drawn = submittedFrames.get(serial);
+                        if (drawn === undefined || drawn.epoch !== frameEpoch
+                                || drawn.indicatorDrawn !== captureIndicatorDrawn || !framePending) return;
+                        submittedFrames.clear();
+                        frameIndicatorDrawn = drawn.indicatorDrawn;
+                        framePresented = true;
+                    }
+                    onFeedbackDiscarded: serial => submittedFrames.delete(serial)
 
                     Connections {
                         target: Layers

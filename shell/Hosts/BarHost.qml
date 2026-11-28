@@ -48,22 +48,46 @@ Item {
             // QsWindow's visible and backingWindowVisible are distinct;
             // windowTransform invalidates its non-reactive item mapping.
             // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
-            // As in LayerHost and Bubble's approval handshake, polish,
-            // sync and swap travel in order. Never acknowledge GUI state
-            // that changed after that frame's polish.
+            // Qt 6.12 polishes before syncing. The sync and engine's
+            // submitted callback queue from the render thread in order.
+            // A skipped sync leaves an older snapshot, which cannot
+            // acknowledge a newer epoch.
+            // https://doc.qt.io/qt-6/qquickwindow.html#afterSynchronizing
+            // PresentationFeedback comes from VGS engine 5 (VGS-2641).
             property int frameEpoch: 0
+            property bool framePublished: false
             // Keep the publication address while a removed screen becomes null.
             property string observationHost: ""
             property var observedWidgets: []
-            property var frames: []
+            // Count all unmatched polishes and their eligible suffix. Only
+            // the suffix needs a snapshot, with equivalent rows in this epoch.
+            property double pendingPolishes: 0
+            property double eligiblePolishes: 0
+            property var polishedFrame: null
             property var synchronizedFrame: null
+            property var submittedFrames: new Map()
+            readonly property var frameWindow: contentItem.Window.window
+            readonly property bool feedbackAvailable: PresentationFeedback.available
             readonly property var candidates: observeItems()
             readonly property string candidateKey: JSON.stringify(candidates)
+            readonly property bool framePending: feedbackAvailable && candidates.length > 0 && !framePublished
+            PresentationFeedback.enabled: framePending
+            PresentationFeedback.onSubmitted: serial => barWindow.frameSubmitted(serial)
+            PresentationFeedback.onPresented: serial => barWindow.framePresented(serial)
+            PresentationFeedback.onDiscarded: serial => submittedFrames.delete(serial)
             onCandidateKeyChanged: invalidateFrame()
             readonly property var covers: observeCovers()
             onCoversChanged: Layers.setBarCovers(observationHost, covers)
             onVisibleChanged: invalidateFrame()
             onBackingWindowVisibleChanged: invalidateFrame()
+            onScreenChanged: invalidateFrame()
+            onFeedbackAvailableChanged: invalidateFrame()
+            onFramePendingChanged: if (framePending) Qt.callLater(requestFrame)
+            onFrameWindowChanged: {
+                pendingPolishes = 0;
+                synchronizedFrame = null;
+                invalidateFrame();
+            }
             Component.onCompleted: {
                 observationHost = host.hostKey;
                 widgetSetChanged();
@@ -75,7 +99,17 @@ Item {
 
             function invalidateFrame() {
                 frameEpoch++;
+                // An in-flight sync still consumes an older polish slot.
+                eligiblePolishes = 0;
+                polishedFrame = null;
+                submittedFrames.clear();
                 Layers.setBarFrame(observationHost, []);
+                framePublished = false;
+                if (framePending) Qt.callLater(requestFrame);
+            }
+
+            function requestFrame() {
+                if (framePending && frameWindow !== null) frameWindow.update();
             }
 
             // The rows of Plugins.built for the core's bar widgets on this bar.
@@ -155,24 +189,32 @@ Item {
             }
 
             function framePolished() {
-                frames.push({ epoch: frameEpoch, rows: candidates });
+                pendingPolishes++;
+                polishedFrame = framePending ? { epoch: frameEpoch, rows: candidates } : null;
+                eligiblePolishes = polishedFrame === null ? 0 : eligiblePolishes + 1;
             }
             function frameSynchronized() {
-                synchronizedFrame = frames.length === 0 ? null : frames.shift();
+                synchronizedFrame = pendingPolishes > 0 && pendingPolishes === eligiblePolishes ? polishedFrame : null;
+                if (pendingPolishes > 0) pendingPolishes--;
+                if (synchronizedFrame !== null) eligiblePolishes--;
             }
-            function frameSwapped() {
+            function frameSubmitted(serial) {
+                if (!framePending) return;
                 const drawn = synchronizedFrame;
-                if (drawn === null) return;
-                Qt.callLater(() => {
-                    if (drawn.epoch !== frameEpoch || !visible || !backingWindowVisible) return;
-                    Layers.setBarFrame(observationHost, drawn.rows);
-                });
+                if (drawn !== null && drawn.epoch === frameEpoch) submittedFrames.set(serial, drawn);
+                else if (eligiblePolishes > 0) requestFrame();
+            }
+            function framePresented(serial) {
+                const drawn = submittedFrames.get(serial);
+                if (drawn === undefined || drawn.epoch !== frameEpoch || !framePending) return;
+                submittedFrames.clear();
+                framePublished = true;
+                Layers.setBarFrame(observationHost, drawn.rows);
             }
             Connections {
-                target: slot.instance !== null ? slot.instance.Window.window : null
+                target: barWindow.frameWindow
                 function onAfterAnimating() { barWindow.framePolished(); }
                 function onAfterSynchronizing() { barWindow.frameSynchronized(); }
-                function onFrameSwapped() { barWindow.frameSwapped(); }
             }
             Connections {
                 target: Plugins

@@ -1003,40 +1003,90 @@ for (const [label, needle, replacement, error = assert.AssertionError] of [
 }
 function barFrames(source) {
     const later = [], publications = [];
-    const ctx = vm.createContext({ frameEpoch: 0, frames: [], synchronizedFrame: null, candidates: [],
-        visible: true, backingWindowVisible: true, observationHost: "bar:focused", host: { hostKey: "bar:focused" },
+    let frameRequests = 0;
+    const ctx = vm.createContext({ frameEpoch: 0, pendingPolishes: 0, eligiblePolishes: 0,
+        polishedFrame: null, synchronizedFrame: null, submittedFrames: new Map(),
+        framePublished: false, feedbackAvailable: true, candidates: [], observationHost: "bar:focused",
+        frameWindow: { update() { frameRequests++; } },
         Layers: { setBarFrame: (host, rows) => publications.push(copy(rows)) },
         Qt: { callLater: fn => later.push(fn) } });
-    for (const name of ["invalidateFrame", "whole", "framePolished", "frameSynchronized", "frameSwapped"]) {
+    ctx.barWindow = ctx;
+    for (const name of ["invalidateFrame", "requestFrame", "whole", "framePolished", "frameSynchronized", "frameSubmitted", "framePresented"]) {
         const found = [...source.matchAll(new RegExp("^            function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^            \\}", "gm"))];
         assert.equal(found.length, 1, name + ": one shipped host callback");
         ctx[name] = vm.runInContext("(" + found[0][0] + ")", ctx);
     }
+    const pending = source.match(/^            readonly property bool framePending: (.*)$/m);
+    assert.ok(pending, "the reader found the presentation request binding");
+    Object.defineProperty(ctx, "framePending", { get: vm.runInContext("() => (" + pending[1] + ")", ctx) });
+    const window = {}, feedback = {};
+    for (const [, name, body] of source.matchAll(/^                function on(AfterAnimating|AfterSynchronizing|FrameSwapped)\(\) \{ (.*) \}$/gm))
+        window[name] = vm.runInContext("() => { " + body + " }", ctx);
+    for (const [, name, expression] of source.matchAll(/^            PresentationFeedback\.on(Submitted|Presented|Discarded): (.*)$/gm))
+        feedback[name] = vm.runInContext("(" + expression + ")", ctx);
     const flush = () => { while (later.length) later.shift()(); };
-    const row = { plugin: "fixture.indicator", revision: "a", output: "focused", key: "1", dot: "success" };
-    ctx.candidates = [row];
-    ctx.framePolished();
-    assert.deepEqual(publications, [], "existence and polish grant no presentation");
-    ctx.frameSynchronized();
-    assert.deepEqual(publications, [], "sync without swap grants nothing");
-    ctx.frameSwapped();
-    flush();
-    assert.deepEqual(publications.at(-1), [row]);
-    for (const change of ["widget removed", "bar unmapped", "badge disappeared", "new generation", "wrong output"]) {
-        ctx.framePolished();
-        ctx.frameSynchronized();
-        ctx.frameSwapped();
-        ctx.candidates = [];
+    const swap = () => { window.FrameSwapped?.(); flush(); };
+    const submit = serial => {
+        window.AfterAnimating();
+        window.AfterSynchronizing();
+        feedback.Submitted(serial);
+        swap();
+    };
+    const changeCandidates = rows => {
+        ctx.candidates = rows;
         ctx.invalidateFrame();
         flush();
-        assert.deepEqual(publications.at(-1), [], change + ": an old queued frame cannot re-grant");
-        ctx.candidates = [{ ...row, key: change }];
-        ctx.framePolished();
-        ctx.frameSynchronized();
-        ctx.frameSwapped();
-        flush();
+    };
+    const row = { plugin: "fixture.indicator", revision: "a", output: "focused", key: "1", dot: "success" };
+    ctx.candidates = [row];
+    window.AfterAnimating();
+    assert.deepEqual(publications, [], "existence and polish grant no presentation");
+    window.AfterSynchronizing();
+    assert.deepEqual(publications, [], "synchronization grants no presentation");
+    feedback.Submitted(1);
+    assert.deepEqual(publications, [], "submission grants no presentation");
+    swap();
+    assert.deepEqual(publications, [], "a swapped frame without feedback grants no presentation");
+    feedback.Presented(99);
+    assert.deepEqual(publications, [], "a presentation for an unknown serial grants nothing");
+    feedback.Discarded(1);
+    assert.deepEqual(publications, [], "discarded feedback grants nothing");
+    feedback.Presented(1);
+    assert.deepEqual(publications, [], "a discarded serial cannot later be acknowledged");
+    assert.equal(frameRequests, 0, "waiting or discarded feedback schedules no additional render");
+    submit(2);
+    feedback.Presented(2);
+    assert.deepEqual(publications.at(-1), [row]);
+    let serial = 2;
+    for (const change of ["widget removed", "bar unmapped", "badge disappeared", "new generation", "wrong output"]) {
+        changeCandidates([row]);
+        const stale = ++serial;
+        submit(stale);
+        if (change === "bar unmapped") ctx.feedbackAvailable = false;
+        changeCandidates([]);
+        feedback.Presented(stale);
+        assert.deepEqual(publications.at(-1), [], change + ": an old submitted frame cannot re-grant");
+        ctx.feedbackAvailable = true;
+        changeCandidates([{ ...row, key: change }]);
+        submit(++serial);
+        feedback.Presented(stale);
+        assert.deepEqual(publications.at(-1), [], change + ": the old serial stays withdrawn after a fresh submission");
+        feedback.Presented(serial);
         assert.deepEqual(publications.at(-1), copy(ctx.candidates));
     }
+    // Qt can skip sync after polish, for example when beginFrame fails.
+    // A queued old sync still consumes an older slot after invalidation.
+    changeCandidates([row]);
+    window.AfterAnimating();
+    changeCandidates([{ ...row, key: "after skipped sync" }]);
+    const requestsBeforeSync = frameRequests;
+    submit(++serial);
+    feedback.Presented(serial);
+    assert.deepEqual(publications.at(-1), [], "a new polish cannot stand in for an older sync");
+    assert.equal(frameRequests, requestsBeforeSync + 1, "an older sync requests a frame for the unused current polish");
+    submit(++serial);
+    feedback.Presented(serial);
+    assert.deepEqual(publications.at(-1), copy(ctx.candidates), "the current snapshot can admit after the old slot drains");
     // Qt's mapToItem is the dependency here, not another geometry judge.
     // These synthetic, untransformed items map by their parent offsets.
     const item = (parent, extra = {}) => ({ parent, x: 0, y: 0, width: 40, height: 24,
@@ -1073,8 +1123,10 @@ function barFrames(source) {
     assert.equal(ctx.whole(target, item(null)), false, "foreign item is not this widget's indicator");
 }
 barFrames(barHost);
+const syncHandler = "function onAfterSynchronizing() { barWindow.frameSynchronized(); }";
 for (const [needle, replacement] of [
-    ["drawn.epoch !== frameEpoch || ", ""],
+    [syncHandler, syncHandler + "\n                function onFrameSwapped() { barWindow.framePresented(barWindow.submittedFrames.keys().next().value); }"],
+    ["pendingPolishes === eligiblePolishes", "eligiblePolishes > 0"],
     ["!at.visible || ", ""]
 ]) {
     assert.equal(barHost.split(needle).length, 2, "one host presentation control target");
