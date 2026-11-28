@@ -281,6 +281,29 @@ expect_poll "Network's pane is mounted" shown net_shown window
 expect "the pane receives its payload" '{"source":"smoke"}' ipc smoke readInstance window vgs.network payload
 expect_poll "the pane owns one scan lease" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 
+# Auto-join still writes the mock device while the header remains closed.
+# The scope rejects the old layout, where the switch is below the row.
+net_wifi_autojoin() { net_snapshot | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["wifiAutoconnect"]))'; }
+net_wifi_autojoin_click() {
+  local rect x y
+  rect="$(ipc smoke scopedWindowGeometry window vgs.network NavigationRow 'Wi-Fi device' Switch 'Auto-join')" || return 1
+  [[ $rect == \[* ]] || return 1
+  read -r x y < <(at_centre 'window:System Settings' "$rect") || return 1
+  hover "$((x + 1))" "$y" || return 1
+  click "$x" "$y"
+}
+if net_autojoin="$(net_wifi_autojoin)" && [[ $net_autojoin == true || $net_autojoin == false ]]; then
+  if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
+  ipc smoke revealScopedText window vgs.system NavigationRow 'Wi-Fi device' Switch 'Auto-join' | py_reply 'import json,sys; json.load(sys.stdin)' || fail "Auto-join did not scroll into view"
+  net_wifi_autojoin_click || fail "the Wi-Fi device row has no clickable Auto-join switch"
+  expect_poll "Auto-join writes the Wi-Fi device" "$net_inverted" net_wifi_autojoin
+  expect "Auto-join leaves the details closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
+  net_wifi_autojoin_click || fail "the Auto-join setting could not be restored"
+  expect_poll "Auto-join is restored" "$net_autojoin" net_wifi_autojoin
+else
+  fail "the Wi-Fi device did not report its Auto-join setting"
+fi
+
 # The table reads the actual core probe -> service status -> shared Select
 # path. The terminal stands in for every requested system operation.
 net_dns_undo_offer() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; value=json.load(sys.stdin).get("dnsDefault"); print("unreported" if value is None else value.get("action", "inactive"))'; }

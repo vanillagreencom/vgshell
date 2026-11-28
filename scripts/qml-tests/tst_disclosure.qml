@@ -8,7 +8,9 @@ import qs.Unit
 // a click on its row, or Space on the focused row, shows the content under
 // the row and turns the chevron up, and a second click hides it again; a
 // click on a control among its trailing items reaches that control and
-// toggles nothing; a row that cannot expand draws no chevron, keeps no
+// toggles nothing. Links below the secondary line remain available with
+// the details closed and have their own pointer and keyboard paths.
+// A row that cannot expand draws no chevron, keeps no
 // chevron room, and a click on it shows nothing.
 Item {
     id: root
@@ -33,6 +35,9 @@ Item {
         trailing: [
             Button { id: action; text: "Update"; size: "sm"; anchors.verticalCenter: parent.verticalCenter }
         ]
+        secondaryActions: [
+            RowAction { id: link; text: "Review"; size: "sm"; visible: false }
+        ]
         Label { id: line; role: "code"; text: "linux 6.1 → 6.2" }
         DeviceList {
             id: nested
@@ -42,6 +47,7 @@ Item {
         }
     }
     SignalSpy { id: actions; target: action; signalName: "clicked" }
+    SignalSpy { id: links; target: link; signalName: "clicked" }
 
     UnitCase {
         name: "disclosure"
@@ -60,9 +66,11 @@ Item {
             disclosure.expanded = false;
             disclosure.expandable = true;
             nested.visible = false;
+            link.visible = false;
             cursor.disarm();
             mouseMove(root, 390, 390);
             actions.clear();
+            links.clear();
         }
 
         function test_starts_hidden() {
@@ -162,6 +170,27 @@ Item {
         function test_a_trailing_control_takes_its_own_click() {
             mouseClick(action);
             compare(actions.count, 1);
+            compare(disclosure.expanded, false);
+        }
+
+        function test_secondary_link_draws_under_the_text_and_acts_with_details_closed() {
+            const header = row();
+            const restingHeight = header.height;
+            link.visible = true;
+            verify(renderedFrame(disclosure));
+            verify(header.height > restingHeight, "the link has space in the header");
+            compare(disclosure.height, header.height);
+            const secondaryLine = header.contentItem.children[1].children.find(child => child.role === "itemHint");
+            compare(link.mapToItem(header, 0, 0).x, header.textStart);
+            verify(link.mapToItem(secondaryLine, 0, 0).y >= secondaryLine.height, "the link is below the secondary line");
+            link.nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Tab);
+            verify(link.activeFocus, "Tab reaches the link in the header");
+            keyClick(Qt.Key_Return);
+            compare(links.count, 1);
+            compare(disclosure.expanded, false);
+            mouseClick(link);
+            compare(links.count, 2);
             compare(disclosure.expanded, false);
         }
     }

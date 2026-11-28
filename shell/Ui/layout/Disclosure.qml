@@ -9,8 +9,9 @@ import qs.Ui
 // that cannot expand draws no chevron and keeps no chevron room, so
 // trailing items end on the row's content edge. The
 // content stacks under the row and takes no height while hidden. A control
-// among the trailing items takes its own click, so pressing it toggles
-// nothing. While `expandable` is false, as
+// among the trailing items or `secondaryActions` takes its own click,
+// so pressing it leaves the details alone. The secondary actions remain
+// in the header while the details are closed. While `expandable` is false, as
 // for a row with nothing to show, the row draws no chevron and takes no
 // click, plate or pointing hand (ListItem.clickable). The content starts at
 // the row's text column, the row's padding plus its icon and icon gap, and
@@ -24,6 +25,7 @@ Column {
 
     property alias text: row.text
     property alias secondary: row.secondary
+    property alias secondaryActions: row.secondaryActions
     property alias info: row.info
     property alias iconName: row.iconName
     // A shared corner count over the icon, "" for none; it takes no row room.

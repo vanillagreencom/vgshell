@@ -237,6 +237,8 @@ FocusScope {
         property string label: ""
         property string stateLine: ""
         property string glyph: "network"
+        property bool wifi: false
+        readonly property bool showWifiControls: wifi && root.expanded
         readonly property bool shouldOpen: device !== "" && root.openDetails === device
 
         width: parent.width
@@ -250,6 +252,32 @@ FocusScope {
             Spinner {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: details.expanded && root.detailStateFor(details.device) === "loading" && root.detailRowsFor(details.device).length === 0
+            },
+            Switch {
+                objectName: "network-autojoin"
+                anchors.verticalCenter: parent.verticalCenter
+                size: "sm"
+                visible: details.showWifiControls
+                text: "Auto-join"
+                checked: !!root.network.wifiAutoconnect
+                enabled: !!root.network.writable
+                onClicked: root.action("autoconnect", { interface: details.device })
+            }
+        ]
+        secondaryActions: [
+            RowAction {
+                text: "Forget"
+                size: "sm"
+                visible: details.showWifiControls
+                enabled: root.selected !== null && root.selected.known && !root.busy
+                onClicked: root.action("forget", root.selected)
+            },
+            RowAction {
+                text: "Share QR code"
+                size: "sm"
+                visible: details.showWifiControls
+                enabled: Logic.shareable(root.selected)
+                onClicked: root.share(root.selected)
             }
         ]
         onExpandedChanged: {
@@ -466,25 +494,8 @@ FocusScope {
                     label: "Wi-Fi device"
                     stateLine: root.network.wifiInterface
                     glyph: "wifi"
+                    wifi: true
                 }
-            }
-            Field {
-                width: parent.width
-                visible: root.expanded
-                label: "Auto-join"
-                inline: true
-                control: Switch {
-                    objectName: "network-autojoin"
-                    size: "sm"
-                    checked: !!root.network.wifiAutoconnect
-                    enabled: !!root.network.writable
-                    onClicked: { root.action("autoconnect", { interface: root.network.wifiInterface }); }
-                }
-            }
-            RowActions {
-                visible: root.expanded
-                RowAction { text: "Forget"; enabled: root.selected !== null && root.selected.known && !root.busy; onClicked: root.action("forget", root.selected) }
-                RowAction { text: "Share QR code"; enabled: Logic.shareable(root.selected); onClicked: root.share(root.selected) }
             }
         }
         Section {
@@ -526,10 +537,10 @@ FocusScope {
         Section {
             width: parent.width
             visible: root.expanded
-            title: "Address lookups"
+            title: "DNS"
             Field {
                 width: parent.width
-                label: "DNS provider"
+                label: "Provider"
                 inline: true
                 hint: root.dns.disabledReason || root.dns.hint
                 info: "Choose who looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes and enter your own servers.\nNetwork default restores the servers VGS replaced."

@@ -1243,6 +1243,23 @@ print("%s\t%d\t%d\t%d\t%d" % (sys.argv[1], left, top, math.ceil((x + w) * s) - l
     fail "shot $1: its item box is unreadable: $2"
   fi
 }
+# The crop of items fully inside their own scroll viewport, in output
+# coordinates. The probe reports all input boxes in window coordinates.
+shot_scroll_crop() { # SURFACE VIEW_JSON WINDOW_BOX...
+  local origin
+  origin="$(surface_box "$1")" || return
+  shift
+  python3 -c 'import json,sys
+origin, view, *items = map(json.loads, sys.argv[1:])
+vx,vy,vw,vh = view["box"]
+left = min(x for x,y,w,h in items)
+top = min(y for x,y,w,h in items)
+right = max(x+w for x,y,w,h in items)
+bottom = max(y+h for x,y,w,h in items)
+if any(w <= 0 or h <= 0 for x,y,w,h in items) or not (left >= vx-.5 and top >= vy-.5 and right <= vx+vw+.5 and bottom <= vy+vh+.5):
+    sys.exit("item boxes outside the measured viewport: " + json.dumps({"view":view["box"],"items":items}))
+print(json.dumps([origin[0]+left,origin[1]+top,right-left,bottom-top]))' "$origin" "$@"
+}
 centre_of() { python3 -c 'import json,sys; t=sys.argv[1]; r=json.loads(t) if t.startswith("[") else None; print("%d %d" % (r[0] + r[2] / 2, r[1] + r[3] / 2) if r else "none")' "$1"; }
 # hover_on LABEL HOST ID TYPE TEXT [SURFACE]: the pointer on the centre of
 # that item, held until the item reports the pointer over it twice in a
@@ -9635,6 +9652,7 @@ scene_network() { # MODE
   device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
   expect "the network shot has a saved fake profile" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" prepare
   expect "the network shot has two wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" wired
+  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.0.2.2/24' -t device show wlan0
   device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nIP4.ADDRESS[1]:192.0.2.10/24\nIP4.GATEWAY:192.0.2.1' -t device show enp10s0
   expect "Network enables for its shot" ok ipc shell setPluginEnabled vgs.network true
   expect "System enables for the network shot" ok ipc shell setPluginEnabled vgs.system true
@@ -9643,12 +9661,20 @@ scene_network() { # MODE
   expect_poll "Network's pane reads the saved mock" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
   park_pointer
   take "network-$1-pane"
-  local dns_case dns_want dns_notice
+  expect "the Wi-Fi device details are closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
+  network_shot_wifi_take "$1" closed || return
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not open"
+  expect_poll "the Wi-Fi device details show their fake address" '{"visible":true,"rows":[["GENERAL.DEVICE","wlan0"],["IP4.ADDRESS[1]","192.0.2.2/24"]]}' ipc smoke networkDetails window
+  network_shot_wifi_take "$1" open || return
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not close"
+  expect_poll "the Wi-Fi device details close after the shot" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
+  local dns_case dns_want dns_notice dns_label='DNS provider'
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Provider"'; then dns_label=Provider; fi
   while IFS='|' read -r dns_case dns_want; do
     if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
       network_dns_refresh "$dns_case"
       expect_poll "DNS $dns_case: the captured probe selects the shared field" "$dns_want" network_dns_reading
-      ipc smoke revealText window vgs.system Field 'DNS provider' >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
+      ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
     else
       # The before revision has no DNS field. Frame the same bottom part
       # of Network, where the field is added above the Bar section.
@@ -9676,7 +9702,7 @@ DNSCAPTURES
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
     network_dns_refresh default
     expect_poll "DNS choices: network default is selected" '["default", "default", 2, false, false]' network_dns_reading
-    ipc smoke revealText window vgs.system Field 'DNS provider' >/dev/null || fail "DNS choices: the field did not scroll into view"
+    ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS choices: the field did not scroll into view"
     click_in 'window:System Settings' window vgs.network Select 'Network default' || fail "DNS choices: the list did not open"
     expect_poll "DNS choices: the list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
     park_pointer
@@ -9694,7 +9720,7 @@ DNSCAPTURES
       network_dns_refresh "$dns_case"
       if [[ $dns_case == *foreign ]]; then dns_want='["foreign", "", -1, false, true]'; else dns_want='["partial", "", -1, false, true]'; fi
       expect_poll "DNS $dns_case: the notice starts from an unmatched reading" "$dns_want" network_dns_reading
-      ipc smoke revealText window vgs.system Field 'DNS provider' >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
+      ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
       click_in 'window:System Settings' window vgs.network Select '' || fail "DNS $dns_case: the list did not open"
       expect_poll "DNS $dns_case: the notice choice list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
       type_keys -k Home -k Down -k Down -k Return
@@ -11385,6 +11411,34 @@ network_shot_shown() {
 }
 network_shot_other_reveal() { ipc smoke revealText window vgs.system Button 'Other Network…' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 network_shot_cancel_reveal() { ipc smoke revealText window vgs.system Button Cancel | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
+network_shot_wifi_take() { # MODE open|closed
+  local name="network-$1-wifi-device-$2" surface='window:System Settings'
+  local reveal view crop label
+  local -a boxes=()
+  # System Settings has separate navigation and content viewports. Reveal
+  # the section heading in its own view, then read that view for the crop.
+  if ! reveal="$(ipc smoke revealText window vgs.system SectionHeader 'Wi-Fi options')" || [[ ! $reveal =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    fail "shot $name: Wi-Fi options did not scroll into view: ${reveal:-no reply}"
+    return 1
+  fi
+  view="$(ipc smoke viewHolding window vgs.system 'Wi-Fi options')" || { fail "shot $name: the Wi-Fi viewport was unreadable"; return 1; }
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network SectionHeader 'Wi-Fi options')") || return 1
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network "$disclosure_row" 'Wi-Fi device')") || return 1
+  for label in 'Forget' 'Share QR code'; do
+    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network RowAction "$label")") || return 1
+  done
+  if [[ $2 == open ]]; then
+    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network Field 'IP4.ADDRESS[1]')") || return 1
+  fi
+  if [[ $view != \{* ]] || ! crop="$(shot_scroll_crop "$surface" "$view" "${boxes[@]}")"; then
+    fail "shot $name: Wi-Fi options did not fit its viewport"
+    return 1
+  fi
+  record_item "$name" "$crop"
+  # At a tall viewport the closed pose can match the Network pane shot.
+  # Take a fresh settled frame after verifying the target and its crop.
+  if [[ $2 == closed ]]; then shot_last_hash="" take "$name"; else take "$name"; fi
+}
 network_shot_reveal() { ipc smoke revealText window vgs.system "$disclosure_row" enp10s0 | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 network_shot_panel() {
   local box

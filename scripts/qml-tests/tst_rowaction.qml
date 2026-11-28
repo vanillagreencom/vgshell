@@ -70,6 +70,7 @@ Item {
     }
     RowAction { id: locked; x: 40; y: 310; text: "Add account"; disabledReason: root.reason }
     RowAction { id: signOut; x: 200; y: 120; text: "Sign out"; tone: "danger"; markName: "log-out" }
+    RowAction { id: small; x: 280; y: 120; text: "Review"; size: "sm" }
     RowAction { id: alone; x: 200; y: 170; text: "Remove Documents"; removesItem: true }
     SignalSpy { id: aloneClicks; target: alone; signalName: "clicked" }
     SignalSpy { id: clicks; target: action; signalName: "clicked" }
@@ -113,6 +114,10 @@ Item {
         function colour(value) { return String(Qt.color(value)); }
         function reasonTip(control) { return control.lock.children.map(child => child.item).find(item => item && item.objectName === "disabledReasonTip") || null; }
         function markTip(control) { return control.children.map(child => child.item).find(item => item && item.objectName === "removesItemTip") || null; }
+
+        function test_small_action_draws_one_pixel_smaller_at_the_default_size() {
+            compare(label(small).font.pixelSize, label(action).font.pixelSize - 1);
+        }
 
         // The device rows from `from` to `to` that hold ink in the columns
         // [columns[0], columns[1]) of a grab on black.

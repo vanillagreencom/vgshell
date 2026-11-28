@@ -5,7 +5,8 @@ import qs.Ui
 import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
 // The action of one key/value row, such as a setup step beside its chip:
-// its text in the body role, sentence case, drawn as a link with no
+// its text in the body role, or the smaller dismissal-link role for
+// `size: "sm"`, drawn as a sentence-case link with no
 // fill, no box and no side padding, so the text starts on the
 // control's own edge and a row puts it on its value column. `tone` names a
 // group of `Theme.rowAction.tone`, `accent` or `danger`; an unknown name is
@@ -67,6 +68,7 @@ T.Button {
     id: root
 
     property string tone: "accent"
+    property string size: "md"
     property bool focusPreview: false
     property string disabledReason: ""
     // The Lucide name of a danger action's mark, "" for the trash mark. It
@@ -137,7 +139,7 @@ T.Button {
             visible: !root.removesItem
             x: root.marked ? mark.width + Theme.rowAction.iconGap : 0
             y: parent.half - capCentre
-            role: "body"
+            role: root.size === "sm" ? "calloutDismiss" : "body"
             text: root.text
             color: root.foreground
             width: Math.min(implicitWidth, root.availableWidth - x)

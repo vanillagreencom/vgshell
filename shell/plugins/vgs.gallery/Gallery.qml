@@ -1504,7 +1504,19 @@ Item {
                             secondary: "2 updates"
                             iconName: "package"
                             expanded: true
-                            trailing: [ Badge { text: "2"; tone: "accent"; anchors.verticalCenter: parent.verticalCenter } ]
+                            trailing: [
+                                Switch {
+                                    size: "sm"
+                                    checked: true
+                                    text: "Auto-update"
+                                    Accessible.name: "Automatic updates"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            ]
+                            secondaryActions: [
+                                RowAction { text: "Review updates"; size: "sm" },
+                                RowAction { text: "View history"; size: "sm" }
+                            ]
                             Label { role: "code"; text: "linux 6.1 -> 6.2" }
                             Label { role: "code"; text: "mesa 25.1 -> 25.2" }
                         }

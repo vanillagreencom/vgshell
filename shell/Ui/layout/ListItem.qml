@@ -13,6 +13,8 @@ import qs.Ui
 // `listItem.height`. The template owns the click and `highlighted`; a
 // plain row takes no keyboard focus. A composite list owns the keyboard and
 // writes its one selection.
+// `secondaryActions` puts links under the secondary line at the text
+// edge. The icon and trailing controls stay beside the summary above them.
 //
 // A row of a list that declares a ListCursor names it in `cursor`: the
 // cursor then draws the plate and travels to the row while the pointer is
@@ -69,6 +71,9 @@ T.ItemDelegate {
     property string secondary: ""
     property string secondaryTone: ""
     property bool secondaryWraps: false
+    // Visual children in Item.data belong to the RowActions positioner.
+    // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
+    property alias secondaryActions: actions.data
     property alias trailing: trailingRow.data
     // Visual children in data belong to the icon, including overlays:
     // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
@@ -101,7 +106,7 @@ T.ItemDelegate {
     readonly property real inkAbove: drawsNoBox ? contentInkAbove() : 0
     readonly property real inkBelow: drawsNoBox ? contentInkBelow() : 0
 
-    implicitWidth: leftPadding + rightPadding + (iconName !== "" ? Theme.icon.size.md + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
+    implicitWidth: leftPadding + implicitContentWidth + rightPadding
     implicitHeight: Math.max((secondary !== "" ? Theme.listItem.twoLineHeight : Theme.listItem.height) + secondaryLabel.addedHeight, implicitContentHeight + topPadding + bottomPadding)
     padding: Theme.listItem.paddingY
     leftPadding: sidePadding
@@ -125,7 +130,8 @@ T.ItemDelegate {
     }
 
     contentItem: Item {
-        implicitWidth: (icon.visible ? icon.width + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
+        readonly property real summaryOffset: actions.height > 0 ? -(actions.height + lines.spacing) / 2 : 0
+        implicitWidth: (root.iconName !== "" ? icon.width + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth, actions.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
         implicitHeight: Math.max(icon.implicitHeight, lines.implicitHeight, trailingRow.implicitHeight)
 
         Icon {
@@ -135,7 +141,7 @@ T.ItemDelegate {
             size: Theme.icon.size.md
             color: root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + title.topForLeadingIcon(height, lines.y) - (parent.height - height) / 2 : 0
+            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + title.topForLeadingIcon(height, lines.y) - (parent.height - height) / 2 : parent.summaryOffset
         }
         Column {
             id: lines
@@ -180,13 +186,20 @@ T.ItemDelegate {
                 maximumLineCount: root.secondaryWraps ? 2 : undefined
                 elide: Text.ElideRight
             }
+            // Column omits a zero-height child, so an empty slot leaves
+            // the two-line row's spacing alone.
+            // https://doc.qt.io/qt-6/qml-qtquick-column.html#details
+            RowActions {
+                id: actions
+                width: parent.width
+            }
         }
         Row {
             id: trailingRow
             spacing: Theme.listItem.gap
             x: parent.width - width
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: root.trailingOnTitle ? root.titleCentre - parent.height / 2 : 0
+            anchors.verticalCenterOffset: root.trailingOnTitle ? root.titleCentre - parent.height / 2 : parent.summaryOffset
         }
     }
 

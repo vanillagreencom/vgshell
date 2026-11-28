@@ -90,7 +90,7 @@ Item {
             const reason = unavailable.reason;
             const causes = {
                 "resolved-inactive": "The system resolver is stopped. Start it before choosing a DNS provider.",
-                "resolv-conf-not-stub": "Address lookups bypass the system resolver. Connect them to it before choosing a DNS provider.",
+                "resolv-conf-not-stub": "DNS queries bypass the system resolver. Restore the system resolver before changing providers.",
                 "foreign-dropin": "The resolver has settings made outside VGS. Remove those settings before choosing a DNS provider.",
                 "networkmanager-missing": "NetworkManager is not installed. Install it before choosing a DNS provider.",
                 "networkmanager-inactive": "NetworkManager is stopped. Start it before choosing a DNS provider.",
