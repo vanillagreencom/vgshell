@@ -30,12 +30,9 @@ import qs.Ui
 // shows. Under a rounded corner the list is cut to the window's rounded
 // interior (ListMask), so a row scrolled part way past an edge stays inside
 // the curve. The control draws like a text field; the template owns its
-// click, hover and focus. A choice wider than the control wraps onto
-// further lines and never elides, as an entry of the list does (MenuItem):
-// the control grows by those lines, its first line and the chevron stand
-// where a one-line choice's do, and `firstLineHeight` keeps its row's label
-// beside that line (FormRow). A line breaks only at a space
-// (LineBreak.atSpaces); the accessible name is the plain text. Page Up and
+// click, hover and focus. The closed control elides a long choice on one
+// line. Its accessible name and its open list keep the whole choice.
+// List entries can wrap at spaces (MenuItem). Page Up and
 // Page Down in the open list step by one-line entries, so over wrapped
 // entries a page moves fewer. With nothing to choose the list never opens, so
 // no popup repeats what the closed control says, and nothing promises it
@@ -112,7 +109,7 @@ T.AbstractButton {
     Component.onDestruction: share(false)
     readonly property color outline: focusRing.visible || list.visible ? Theme.textField.focus : hovered ? Theme.textField.hover
         : quiet ? "transparent" : Theme.textField.borderColor
-    readonly property real sidePadding: Theme.controlPadding(Theme.textField.paddingX, Theme.textField.radius, Math.max(Theme.textField.height, height), implicitContentHeight)
+    readonly property real sidePadding: Theme.controlPadding(Theme.textField.paddingX, Theme.textField.radius, Math.max(Theme.textField.height, height), shown.lineBox)
     // The list's top inset inside its window, and its bottom inset with
     // `listCover` added; its side inset is the border.
     readonly property real listInset: Theme.menuListInset(list.width)
@@ -176,12 +173,7 @@ T.AbstractButton {
     }
 
     implicitWidth: quiet ? implicitContentWidth + leftPadding + rightPadding : Theme.size.panel.sm / 2
-    // A wrapped choice keeps a one-line choice's room above its first line
-    // and under its last.
-    readonly property real lineInset: Math.max(0, (Theme.textField.height - shown.lineBox) / 2)
-    // The first line's height while the choice wraps, 0 otherwise.
-    readonly property real firstLineHeight: shown.lineCount > 1 ? Theme.textField.height : 0
-    implicitHeight: Math.max(Theme.textField.height, implicitContentHeight + 2 * lineInset)
+    implicitHeight: Theme.textField.height
     leftPadding: sidePadding
     rightPadding: sidePadding + Theme.icon.size.sm + Theme.textField.gap
     hoverEnabled: !lockState.locked
@@ -190,7 +182,7 @@ T.AbstractButton {
     PointerCursor { enabled: root.opens }
     focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : Theme.opacity.disabled
-    Accessible.name: showsEmpty ? emptyText : showsPlaceholder ? placeholderText : currentText
+    Accessible.name: shown.text
     onClicked: if (list.visible) list.visible = false; else openList()
     Keys.onPressed: event => { event.accepted = lockState.locked ? lockState.takeKey(event) : closedNav.handle(event); }
 
@@ -206,12 +198,16 @@ T.AbstractButton {
 
     contentItem: Label {
         id: shown
-        spaceWrappedText: root.showsEmpty ? root.emptyText : root.showsPlaceholder ? root.placeholderText : root.currentText
+        text: root.showsEmpty ? root.emptyText : root.showsPlaceholder ? root.placeholderText : root.currentText
+        // Qt elides plain text at the given width and keeps the source text
+        // for the accessible name. https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        maximumLineCount: 1
         role: "item"
         color: root.showsEmpty || root.showsPlaceholder ? Theme.textField.placeholder : root.quiet ? Theme.color.textMuted : shown.typography.color
         opacity: lockState.fade
         verticalAlignment: Text.AlignVCenter
-        wrapMode: Text.Wrap
     }
 
     indicator: Icon {

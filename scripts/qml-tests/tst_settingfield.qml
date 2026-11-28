@@ -1387,31 +1387,24 @@ Item {
             return cover;
         }
 
-        // Full hinting rounds each glyph's advance, so a measure taken at
-        // another rendering than the label's ends its lines elsewhere.
-        function test_a_long_value_reads_in_full_in_its_closed_select_data() {
-            return [{ tag: "1x", scale: 1 }, { tag: "2x", scale: 2 },
-                { tag: "1x full hinting", scale: 1, hinting: Font.PreferFullHinting }, { tag: "2x full hinting", scale: 2, hinting: Font.PreferFullHinting }];
+        function test_a_long_value_elides_at_one_line_height_data() {
+            return [{ tag: "1x", scale: 1 }, { tag: "2x", scale: 2 }];
         }
 
-        // A value too long for its select reads in full: the control
-        // draws the whole value on as many lines as it needs and elides
-        // nothing, its chevron and its row's label stay beside the first
-        // line, a screen reader reads the plain value, and no line breaks
-        // after a hyphen, where a reader would take the break for a space.
-        function test_a_long_value_reads_in_full_in_its_closed_select(data) {
+        function test_a_long_value_elides_at_one_line_height(data) {
             const cover = longAt(data.scale);
             const select = selectOf(cover.long);
             const shown = select.contentItem;
-            if (data.hinting !== undefined) shown.font.hintingPreference = data.hinting;
-            readsInFull(shown, root.longCodex, "the closed select");
-            verify(shown.contentHeight <= shown.height + 0.5, "the control holds every line: " + shown.contentHeight + " in " + shown.height);
+            verify(renderedFrame(cover));
+            compare(select.height, Theme.textField.height, "the long value holds the one-line control height");
+            compare(shown.lineCount, 1, "the closed select shows one line");
+            verify(shown.truncated, "the value is elided");
             compare(select.Accessible.name, root.longCodex, "a screen reader reads the plain value");
             const chevron = select.indicator.y + select.indicator.height / 2;
-            fuzzyCompare(chevron, Theme.textField.height / 2, 1, "the chevron stands beside the first line");
+            fuzzyCompare(chevron, select.height / 2, 1, "the chevron stands beside the value");
             const label = labelOf(cover.long);
             const middle = label.mapToItem(select, 0, label.height / 2).y;
-            verify(middle >= 0 && middle <= Theme.textField.height, "the label stands beside the value's first line: " + middle);
+            verify(middle >= 0 && middle <= select.height, "the label stands beside the value: " + middle);
         }
 
         function test_a_long_value_reads_in_full_in_the_open_list_data() {
@@ -1451,33 +1444,6 @@ Item {
                 // including when a glyph assertion stops this case early.
                 closeSelectPopup(select);
             }
-        }
-
-        function test_each_line_draws_where_it_was_broken_data() {
-            return [{ tag: "default hinting", hinting: Font.PreferDefaultHinting }, { tag: "full hinting", hinting: Font.PreferFullHinting }];
-        }
-
-        // At every width the closed select breaks a value where it then
-        // draws it: no line of words it hands its label wraps again, which
-        // could break after a hyphen; only a word wider than the control
-        // wraps. Full hinting rounds each glyph's advance, so a measure
-        // taken at another rendering than the label's ends a line that
-        // then overflows and wraps.
-        function test_each_line_draws_where_it_was_broken(data) {
-            const cover = longAt(1);
-            const select = selectOf(cover.long);
-            const shown = select.contentItem;
-            shown.font.hintingPreference = data.hinting;
-            const bad = [];
-            const widths = new Set();
-            for (let width = 240; width <= 720; width += 2) {
-                cover.rows.width = width;
-                widths.add(shown.width);
-                const broken = rewrapped(shown);
-                if (broken.length > 0) bad.push(shown.width + ": " + broken.join(" / "));
-            }
-            verify(widths.size > 100, "the sweep lays the value out at many widths: " + widths.size);
-            compare(bad, [], "each line draws where it was broken");
         }
 
         function test_a_hyphen_moves_no_line_data() {
@@ -1523,13 +1489,11 @@ Item {
                 compare(baseline(pair[0]), baseline(pair[1]), "\"" + pair[0] + "\" stands on the line of \"" + pair[1] + "\"");
         }
 
-        // The rows above and under a select that wraps stand `stack.page`
-        // from it by ink, as every key/value row does (design-system §
-        // Layout): the control grows the row, and the next row moves down.
+        // The rows around an elided choice keep the same ink gap as other
+        // key/value rows (design-system § Layout).
         function test_rows_around_a_long_value_stand_one_step_apart_by_ink() {
             const cover = createTemporaryObject(coveredLong, root);
             verify(cover !== null);
-            verify(selectOf(cover.long).contentItem.lineCount > 1, "the value wraps");
             verify(renderedFrame(cover));
             const img = grabImage(root);
             const width = cover.rows.width;
