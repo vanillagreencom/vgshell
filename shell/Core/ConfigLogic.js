@@ -61,7 +61,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 6 retires a conversation mode and its private microphone key.
 // Version 7 resets selected saved shortcuts to their new defaults.
 // Version 8 moves a former built-in and its settings to its own plugin.
-var CONFIG_VERSION = 8;
+// Version 9 updates a saved copy of the previous default bar layout.
+var CONFIG_VERSION = 9;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -152,6 +153,18 @@ function configError(config) {
         if (claim.error !== undefined) return claim.error;
     }
     var bad;
+    if (config.defaultBarV8 !== undefined) {
+        var predecessor = config.defaultBarV8;
+        if (!isPlainObject(predecessor) || Object.keys(predecessor).length !== 2
+            || typeof predecessor.id !== "string" || predecessor.id === ""
+            || !isPlainObject(predecessor.layout) || Object.keys(predecessor.layout).length !== SECTIONS.length)
+            return "defaultBarV8 must name a bar id and its complete layout";
+        for (var b = 0; b < SECTIONS.length; b++) {
+            var zone = SECTIONS[b];
+            bad = stringListError(predecessor.layout[zone], "defaultBarV8.layout." + zone);
+            if (bad !== "") return bad;
+        }
+    }
     if (config.plugins !== undefined && (bad = idRowsError(config.plugins, "plugins")) !== "")
         return bad;
     if (config.plugins !== undefined) {
@@ -388,7 +401,7 @@ function migrateShortcutKeysV5(config, packageReviewSettingsSource, shortcutKeyM
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8].indexOf(config.version) === -1)) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -437,10 +450,20 @@ function migrateConfig(config, shipped) {
             });
         });
     }
-    var widget = migrateBuiltinWidgetV8(out, shipped.builtinWidgetMigration);
-    if (widget.error !== undefined) return { config: config, migrated: false, error: widget.error };
-    if (config.version === undefined && !moved && !widget.migrated) return same;
-    out = widget.config;
+    if (config.version === undefined || config.version < 8) {
+        var widget = migrateBuiltinWidgetV8(out, shipped.builtinWidgetMigration);
+        if (widget.error !== undefined) return { config: config, migrated: false, error: widget.error };
+        out = widget.config;
+        moved = moved || widget.migrated;
+    }
+    if (shipped.defaultBarV8 !== undefined && isPlainObject(shipped.bar) && isPlainObject(shipped.bar.layout)
+        && isDefaultBarV8(out.bar, shipped.defaultBarV8)) {
+        // Keep the saved Tailscale placement, which records that the VPN
+        // split must not copy source settings or disablement over it (D110).
+        out.bar.layout = clone(shipped.bar.layout);
+        moved = true;
+    }
+    if (config.version === undefined && !moved) return same;
     out.version = CONFIG_VERSION;
     return { config: out, migrated: true };
 }
@@ -626,6 +649,20 @@ function migrateBuiltinWidgetV8(config, migration) {
     if (!savedSettings && !pluginReferenced(config, migration.formerId)) return same;
     var moved = migratePlugins(config, { [migration.formerId]: claim.to }, [claim]);
     return { config: moved.config, migrated: moved.renamed || moved.split };
+}
+
+// A copied default can omit the bar id. Other bar data is a customization.
+function isDefaultBarV8(bar, predecessor) {
+    if (!isPlainObject(bar) || !isPlainObject(bar.layout) || (hasOwn(bar, "id") && bar.id !== predecessor.id)) return false;
+    if (Object.keys(bar).some(function (key) { return key !== "id" && key !== "layout"; })
+        || Object.keys(bar.layout).length !== SECTIONS.length) return false;
+    return SECTIONS.every(function (section) {
+        var entries = bar.layout[section];
+        var ids = predecessor.layout[section];
+        return Array.isArray(entries) && entries.length === ids.length && entries.every(function (entry, index) {
+            return isPlainObject(entry) && Object.keys(entry).length === 1 && entry.id === ids[index];
+        });
+    });
 }
 
 // Merge the shipped defaults with the user file. Every top-level key in the

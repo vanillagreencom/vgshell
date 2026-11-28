@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "packageReviewSettingsSource": "vgs.updates",
   "conversationSettingsMigration": {
     "id": "vgs.jarvis",
@@ -14,6 +14,15 @@
     "formerId": "vgs.bar/center-clock",
     "to": "vgs.clock",
     "keys": ["clockFormat", "calendarUrl", "openWith"]
+  },
+  "defaultBarV8": {
+    "id": "vgs.bar",
+    "layout": {
+      "left": ["vgs.launcher", "vgs.workspaces", "vgs.tray", "vgs.local-sync"],
+      "center": ["vgs.clock"],
+      "right": ["vgs.sudo", "vgs.tailscale", "vgs.vpn", "vgs.network", "vgs.bluetooth",
+        "vgs.sound", "vgs.displays", "vgs.keyboard", "vgs.settings"]
+    }
   },
   "shortcutKeyMigrations": [
     { "id": "vgs.jarvis", "shortcut": "talk", "from": "SUPER+code:108", "to": "SUPER+code:44" },
@@ -35,24 +44,39 @@
         { "id": "vgs.launcher" },
         { "id": "vgs.workspaces" },
         { "id": "vgs.tray" },
-        { "id": "vgs.local-sync" }
+        { "id": "vgs.capture" },
+        { "id": "vgs.local-sync" },
+        { "id": "vgs.google-drive" },
+        { "id": "vgs.ai-usage" },
+        { "id": "vgs.settings" }
       ],
-      "center": [{ "id": "vgs.clock" }],
+      "center": [
+        { "id": "vgs.agent-warden" },
+        { "id": "vgs.clock" },
+        { "id": "vgs.sudo" }
+      ],
       "right": [
-        { "id": "vgs.sudo" },
-        { "id": "vgs.tailscale" },
-        { "id": "vgs.vpn" },
-        { "id": "vgs.network" },
+        { "id": "vgs.sysmon" },
+        { "id": "vgs.traffic" },
+        { "id": "vgs.jarvis" },
+        { "id": "vgs.voice" },
+        { "id": "vgs.displays" },
         { "id": "vgs.bluetooth" },
         { "id": "vgs.sound" },
-        { "id": "vgs.displays" },
-        { "id": "vgs.keyboard" },
-        { "id": "vgs.settings" }
+        { "id": "vgs.tailscale" },
+        { "id": "vgs.network" },
+        { "id": "vgs.updates" }
       ]
     }
   },
   "manager": { "id": "vgs.settings" },
-  "plugins": [{ "id": "vgs.mouse" }],
+  "plugins": [
+    { "id": "vgs.keyboard" },
+    { "id": "vgs.mouse" },
+    { "id": "vgs.power" },
+    { "id": "vgs.remote-desktop" },
+    { "id": "vgs.vpn" }
+  ],
   "disabledPlugins": [],
   "welcome": {
     "keys": [

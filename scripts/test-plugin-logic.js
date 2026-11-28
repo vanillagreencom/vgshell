@@ -190,6 +190,7 @@ function unplacedMounts(ctx, check) {
 }
 
 function conversationMigration(configLogic, check) {
+    const currentVersion = configLogic.CONFIG_VERSION;
     const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
     const descriptor = shipped.conversationSettingsMigration;
     const migrate = config => configLogic.migrateConfig(config, shipped);
@@ -218,7 +219,7 @@ function conversationMigration(configLogic, check) {
                 if (version !== undefined) user.version = version;
                 const before = JSON.stringify(user), got = migrate(user), row = got.config.plugins[0];
                 const label = "conversation migration: " + name + " version=" + version + " mute=" + JSON.stringify(mute);
-                check(label, [got.migrated, got.error, got.config.version, row.holdToTalk, Object.hasOwn(row, "mode"), Object.hasOwn(row.keys, "mute"), row.voiceProvider, row.keys.talk, row.keys.custom, row.keep], [true, undefined, 8, hold, false, false, provider, "SUPER+F8", null, false]);
+                check(label, [got.migrated, got.error, got.config.version, row.holdToTalk, Object.hasOwn(row, "mode"), Object.hasOwn(row.keys, "mute"), row.voiceProvider, row.keys.talk, row.keys.custom, row.keep], [true, undefined, currentVersion, hold, false, false, provider, "SUPER+F8", null, false]);
                 check(label + " unrelated", [got.config.plugins[1], got.config.disabledPlugins, got.config.unrelated], [user.plugins[1], user.disabledPlugins, user.unrelated]);
                 check(label + " unchanged input", JSON.stringify(user), before);
                 check(label + " current once", migrate(got.config), { config: got.config, migrated: false });
@@ -237,7 +238,7 @@ function conversationMigration(configLogic, check) {
     }
     const injected = { version: 5, conversationSettingsMigration: { ...descriptor, id: "acme.other" }, plugins: [{ id: "acme.other", mode: "hold", keys: { mute: null } }] };
     check("conversation migration: user cannot redirect authority", migrate(injected).config.plugins, injected.plugins);
-    const current = { version: 8, plugins: [{ id: "vgs.jarvis", holdToTalk: true, keys: { talk: null, custom: "ALT+F8" } }] };
+    const current = { version: currentVersion, plugins: [{ id: "vgs.jarvis", holdToTalk: true, keys: { talk: null, custom: "ALT+F8" } }] };
     check("conversation migration: current identity", migrate(current), { config: current, migrated: false });
 }
 
@@ -363,6 +364,7 @@ function systemValueActions(ctx, check) {
 }
 
 function suite(ctx, configLogic, check) {
+    const currentVersion = configLogic.CONFIG_VERSION;
     systemValueActions(ctx, check);
     keyClashResets(ctx, check);
     conversationMigration(configLogic, check);
@@ -1462,7 +1464,7 @@ function suite(ctx, configLogic, check) {
     const stageRecord = (plugins, config) => {
         const manifests = Object.create(null);
         for (const [id, stages] of plugins) manifests[id] = stageOwner(id, stages);
-        return ctx.idleStages(manifests, plugins.map(p => p[0]), config || { version: 8, plugins: [] });
+        return ctx.idleStages(manifests, plugins.map(p => p[0]), config || { version: currentVersion, plugins: [] });
     };
     const stageRows = record => record.stages.map(s => [s.stage, s.plugin, s.seconds, s.before]);
     for (const [name, plugins, want] of [
@@ -1487,8 +1489,8 @@ function suite(ctx, configLogic, check) {
     const contested = stageRecord([["acme.b", { lock: [60] }], ["acme.a", { lock: [600] }]]);
     check("idleStages: the later declarer of a stage is a problem", contested.problems.map(p => p.plugin), ["acme.b"]);
     check("idleStages: the record is frozen", Object.isFrozen(contested.stages) && Object.isFrozen(contested.stages[0]) && Object.isFrozen(contested.stages[0].before), true);
-    check("idleStages: a plugin not enabled owns no stage", stageRows(ctx.idleStages({ "acme.a": stageOwner("acme.a", { lock: [60] }) }, [], { version: 8, plugins: [] })), []);
-    const unfit = stageRecord([["acme.a", { dim: [60], lock: [120] }]], { version: 8, plugins: [{ id: "acme.a", lockSeconds: "soon" }] });
+    check("idleStages: a plugin not enabled owns no stage", stageRows(ctx.idleStages({ "acme.a": stageOwner("acme.a", { lock: [60] }) }, [], { version: currentVersion, plugins: [] })), []);
+    const unfit = stageRecord([["acme.a", { dim: [60], lock: [120] }]], { version: currentVersion, plugins: [{ id: "acme.a", lockSeconds: "soon" }] });
     check("idleStages: a stored time that does not fit leaves its stage out", stageRows(unfit), [["dim", "acme.a", 60, []]]);
     check("idleStages: a stored time that does not fit is a problem", unfit.problems.map(p => p.plugin), ["acme.a"]);
     // The bundled owners, read from their shipped manifests: their defaults
@@ -1497,11 +1499,11 @@ function suite(ctx, configLogic, check) {
     for (const id of ["vgs.displays", "vgs.lock", "vgs.screensaver", "vgs.power"])
         bundledStages[id] = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(PLUGINS_DIR, id, "manifest.json"), "utf8")), "/p").manifest;
     const bundledRows = config => ctx.idleStages(bundledStages, Object.keys(bundledStages), config).stages.map(s => [s.stage, s.plugin, s.setting, s.seconds, s.before]);
-    check("idleStages: the bundled defaults read no before", bundledRows({ version: 8, plugins: [] }),
+    check("idleStages: the bundled defaults read no before", bundledRows({ version: currentVersion, plugins: [] }),
         [["dim", "vgs.displays", "dimAfterSeconds", 120, []], ["screensaver", "vgs.screensaver", "idleSeconds", 150, []], ["lock", "vgs.lock", "idleLockSeconds", 150, []], ["displayOff", "vgs.power", "displayOffSeconds", 450, []], ["sleep", "vgs.power", "sleepAfterSeconds", 0, []]]);
-    check("idleStages: the bundled lock set to Never reads 0", bundledRows({ version: 8, plugins: [{ id: "vgs.lock", idleLockSeconds: 0 }, { id: "vgs.screensaver", idleSeconds: 600 }] }),
+    check("idleStages: the bundled lock set to Never reads 0", bundledRows({ version: currentVersion, plugins: [{ id: "vgs.lock", idleLockSeconds: 0 }, { id: "vgs.screensaver", idleSeconds: 600 }] }),
         [["dim", "vgs.displays", "dimAfterSeconds", 120, []], ["screensaver", "vgs.screensaver", "idleSeconds", 600, []], ["lock", "vgs.lock", "idleLockSeconds", 0, []], ["displayOff", "vgs.power", "displayOffSeconds", 450, ["screensaver"]], ["sleep", "vgs.power", "sleepAfterSeconds", 0, []]]);
-    check("idleStages: stored lock and display-off times override the bundled defaults", bundledRows({ version: 8, plugins: [{ id: "vgs.lock", idleLockSeconds: 300 }, { id: "vgs.power", displayOffSeconds: 600 }] }),
+    check("idleStages: stored lock and display-off times override the bundled defaults", bundledRows({ version: currentVersion, plugins: [{ id: "vgs.lock", idleLockSeconds: 300 }, { id: "vgs.power", displayOffSeconds: 600 }] }),
         [["dim", "vgs.displays", "dimAfterSeconds", 120, []], ["screensaver", "vgs.screensaver", "idleSeconds", 150, []], ["lock", "vgs.lock", "idleLockSeconds", 300, []], ["displayOff", "vgs.power", "displayOffSeconds", 600, []], ["sleep", "vgs.power", "sleepAfterSeconds", 0, []]]);
     // idleSettingRows refusals: [name, rows, the manifest's own stages,
     // capabilities, the refusal's path, null for accepted].
@@ -1555,14 +1557,14 @@ function suite(ctx, configLogic, check) {
         const manifests = Object.create(null);
         for (const [id, stages] of plugins) manifests[id] = stageOwner(id, stages);
         const enabled = plugins.filter(p => p[2] !== false).map(p => p[0]);
-        const cfg = config || { version: 8, plugins: [] };
+        const cfg = config || { version: currentVersion, plugins: [] };
         return ctx.idleSettingFields(manifests, enabled, cfg, ctx.idleStages(manifests, enabled, cfg).stages);
     };
     const fieldOf = field => [field.plugin, field.reason, field.setting, field.value, field.immediately];
     for (const [name, plugins, config, stage, want] of [
         ["the enabled owner with Immediately at the screensaver's time", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, true] }]], null, "lock",
             ["acme.lock", "", "lockSeconds", 300, 150]],
-        ["a stored Never keeps its 0", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, true] }]], { version: 8, plugins: [{ id: "acme.lock", lockSeconds: 0 }] }, "lock",
+        ["a stored Never keeps its 0", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, true] }]], { version: currentVersion, plugins: [{ id: "acme.lock", lockSeconds: 0 }] }, "lock",
             ["acme.lock", "", "lockSeconds", 0, 150]],
         ["a screensaver turned off offers no Immediately", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, false] }]], null, "lock",
             ["acme.lock", "", "lockSeconds", 300, 0]],
@@ -1586,7 +1588,7 @@ function suite(ctx, configLogic, check) {
     check("idleSettingFields: the answer is frozen", Object.isFrozen(lockAndSaver) && Object.isFrozen(lockAndSaver.lock) && Object.isFrozen(lockAndSaver.lock.spec), true);
     const revised = Object.create(null);
     revised["acme.lock"] = Object.assign({}, stageOwner("acme.lock", { lock: [300] }), { __sourceDir: "/p/acme.lock", __revision: 1 });
-    const identityAt = (manifest, revision) => ctx.idleSettingFields({ "acme.lock": Object.assign({}, manifest, { __revision: revision }) }, ["acme.lock"], { version: 8, plugins: [] }, []).lock.identity;
+    const identityAt = (manifest, revision) => ctx.idleSettingFields({ "acme.lock": Object.assign({}, manifest, { __revision: revision }) }, ["acme.lock"], { version: currentVersion, plugins: [] }, []).lock.identity;
     check("idleSettingFields: a new revision of the owner's manifest is a new identity", identityAt(revised["acme.lock"], 1) === identityAt(revised["acme.lock"], 2), false);
     check("idleSettingFields: one revision keeps its identity", identityAt(revised["acme.lock"], 1), identityAt(revised["acme.lock"], 1));
     const offLock = settingFields([["acme.lock", { lock: [300] }, false]]);
@@ -1890,13 +1892,15 @@ function suite(ctx, configLogic, check) {
     check("the core's config/requirements.json passes the requirements judge", ctx.requirementsError(JSON.parse(fs.readFileSync(CORE_REQUIREMENTS, "utf8"))), "");
 
     // Installed builds can start after a newer build converted this file.
+    const newerVersion = currentVersion + 1;
+    const versionError = `version must be ${currentVersion}`;
     for (const [name, config, state, version] of [
-        ["newer", { version: 9, plugins: "unknown format" }, "newer", 9],
-        ["current", { version: 8 }, "loaded", undefined],
+        ["newer", { version: newerVersion, plugins: "unknown format" }, "newer", newerVersion],
+        ["current", { version: currentVersion }, "loaded", undefined],
         ["unversioned", {}, "loaded", undefined],
-        ["damaged current", { version: 8, plugins: false }, "malformed", undefined],
-        ["fractional", { version: 8.5 }, "malformed", undefined],
-        ["string", { version: "8" }, "malformed", undefined],
+        ["damaged current", { version: currentVersion, plugins: false }, "malformed", undefined],
+        ["fractional", { version: currentVersion + 0.5 }, "malformed", undefined],
+        ["string", { version: String(currentVersion) }, "malformed", undefined],
         ["null version", { version: null }, "malformed", undefined],
         ["non-object", null, "malformed", undefined]
     ]) {
@@ -1914,12 +1918,12 @@ function suite(ctx, configLogic, check) {
     // the error text.
     const configRows = [
         ["an empty object passes", {}, ""],
-        ["every key of the table, well formed, passes", { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "a.b" }], center: [], right: [] } }, plugins: [{ id: "a.c", x: 1 }], disabledPlugins: ["a.d"], disabledTargets: ["foot"] }, ""],
+        ["every key of the table, well formed, passes", { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "a.b" }], center: [], right: [] } }, plugins: [{ id: "a.c", x: 1 }], disabledPlugins: ["a.d"], disabledTargets: ["foot"] }, ""],
         ["a key outside the table is carried", { unrelated: { any: 1 } }, ""],
         ["a list is not a config", [], "config must be an object"],
         ["null is not a config", null, "config must be an object"],
-        ["version 1", { version: 1 }, "version must be 8"],
-        ["version 9", { version: 9 }, "version must be 8"],
+        ["historical version", { version: 1 }, versionError],
+        ["newer version", { version: newerVersion }, versionError],
         ["plugins not a list", { plugins: {} }, "plugins must be a list"],
         ["a plugins row without an id", { plugins: [{ id: "a.b" }, { x: 1 }] }, "plugins.1 must be an object with a string id"],
         ["a plugins row that is a string", { plugins: ["a.b"] }, "plugins.0 must be an object with a string id"],
@@ -1976,55 +1980,55 @@ function suite(ctx, configLogic, check) {
     // of its id, where the row's own value wins. No row reads a manifest, so
     // a plugin that is not installed moves the same way.
     const v1 = (layout, rest) => Object.assign({ version: 1, bar: { id: "vgs.bar", layout: layout } }, rest || {});
-    const v2 = (layout, rest) => Object.assign({ version: 8, bar: { id: "vgs.bar", layout: layout } }, rest || {});
+    const currentBarConfig = (layout, rest) => Object.assign({ version: currentVersion, bar: { id: "vgs.bar", layout: layout } }, rest || {});
     const migrateRows = [
         ["a key the row lacks moves into the row",
             v1({ left: [], center: [{ id: "a.b", format: "HH:mm" }], right: [] }, { plugins: [{ id: "a.b", other: 1 }] }),
-            v2({ left: [], center: [{ id: "a.b" }], right: [] }, { plugins: [{ id: "a.b", other: 1, format: "HH:mm" }] }), true, ""],
+            currentBarConfig({ left: [], center: [{ id: "a.b" }], right: [] }, { plugins: [{ id: "a.b", other: 1, format: "HH:mm" }] }), true, ""],
         ["the row's value wins over the entry's",
             v1({ left: [{ id: "a.b", format: "entry", size: 3 }], center: [], right: [] }, { plugins: [{ id: "a.b", format: "row" }] }),
-            v2({ left: [{ id: "a.b" }], center: [], right: [] }, { plugins: [{ id: "a.b", format: "row", size: 3 }] }), true, ""],
+            currentBarConfig({ left: [{ id: "a.b" }], center: [], right: [] }, { plugins: [{ id: "a.b", format: "row", size: 3 }] }), true, ""],
         ["a row the file lacks is appended",
             v1({ right: [{ id: "a.b", on: true }] }, { plugins: [{ id: "z.z" }] }),
-            v2({ right: [{ id: "a.b" }] }, { plugins: [{ id: "z.z" }, { id: "a.b", on: true }] }), true, ""],
+            currentBarConfig({ right: [{ id: "a.b" }] }, { plugins: [{ id: "z.z" }, { id: "a.b", on: true }] }), true, ""],
         ["a file with no plugins key gains the row",
             v1({ right: [{ id: "a.b", on: true }] }),
-            v2({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), true, ""],
+            currentBarConfig({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), true, ""],
         ["of two entries with one id, the first in section order wins",
             v1({ right: [{ id: "a.b", k: "right" }], left: [{ id: "a.b", k: "left", only: "left" }] }),
-            v2({ right: [{ id: "a.b" }], left: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", k: "left", only: "left" }] }), true, ""],
+            currentBarConfig({ right: [{ id: "a.b" }], left: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", k: "left", only: "left" }] }), true, ""],
         ["of two entries with one id in one section, the first wins",
             v1({ center: [{ id: "a.b", k: "first" }, { id: "c.d" }, { id: "a.b", k: "second", later: 2 }] }),
-            v2({ center: [{ id: "a.b" }, { id: "c.d" }, { id: "a.b" }] }, { plugins: [{ id: "a.b", k: "first", later: 2 }] }), true, ""],
+            currentBarConfig({ center: [{ id: "a.b" }, { id: "c.d" }, { id: "a.b" }] }, { plugins: [{ id: "a.b", k: "first", later: 2 }] }), true, ""],
         ["every section moves, each entry into its own row",
             v1({ left: [{ id: "l.l", a: 1 }], center: [{ id: "c.c", b: 2 }], right: [{ id: "r.r", c: [3] }] }),
-            v2({ left: [{ id: "l.l" }], center: [{ id: "c.c" }], right: [{ id: "r.r" }] }, { plugins: [{ id: "l.l", a: 1 }, { id: "c.c", b: 2 }, { id: "r.r", c: [3] }] }), true, ""],
+            currentBarConfig({ left: [{ id: "l.l" }], center: [{ id: "c.c" }], right: [{ id: "r.r" }] }, { plugins: [{ id: "l.l", a: 1 }, { id: "c.c", b: 2 }, { id: "r.r", c: [3] }] }), true, ""],
         ["a plugin that is not installed moves the same way, keys included",
             v1({ right: [{ id: "gone.plugin", keys: { toggle: "SUPER+G" }, mode: "x" }] }),
-            v2({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", keys: { toggle: "SUPER+G" }, mode: "x" }] }), true, ""],
+            currentBarConfig({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", keys: { toggle: "SUPER+G" }, mode: "x" }] }), true, ""],
         ["every other key stays as it was",
             v1({ left: [{ id: "a.b", n: 1 }] }, { disabledPlugins: ["c.d"], unrelated: { keep: true }, appearance: { motion: false } }),
-            v2({ left: [{ id: "a.b" }] }, { disabledPlugins: ["c.d"], unrelated: { keep: true }, appearance: { motion: false }, plugins: [{ id: "a.b", n: 1 }] }), true, ""],
-        ["a version 1 file with nothing to move takes version 2",
-            { version: 1, plugins: [{ id: "a.b", x: 1 }] }, { version: 8, plugins: [{ id: "a.b", x: 1 }] }, true, ""],
+            currentBarConfig({ left: [{ id: "a.b" }] }, { disabledPlugins: ["c.d"], unrelated: { keep: true }, appearance: { motion: false }, plugins: [{ id: "a.b", n: 1 }] }), true, ""],
+        ["a version 1 file with nothing to move takes the current version",
+            { version: 1, plugins: [{ id: "a.b", x: 1 }] }, { version: currentVersion, plugins: [{ id: "a.b", x: 1 }] }, true, ""],
         ["a version 1 file with no bar key moves nothing",
-            { version: 1, disabledPlugins: [] }, { version: 8, disabledPlugins: [] }, true, ""],
+            { version: 1, disabledPlugins: [] }, { version: currentVersion, disabledPlugins: [] }, true, ""],
         ["an unversioned file with a key in an entry is migrated",
-            { bar: { layout: { right: [{ id: "a.b", on: false }] } } }, { bar: { layout: { right: [{ id: "a.b" }] } }, plugins: [{ id: "a.b", on: false }], version: 8 }, true, ""],
+            { bar: { layout: { right: [{ id: "a.b", on: false }] } } }, { bar: { layout: { right: [{ id: "a.b" }] } }, plugins: [{ id: "a.b", on: false }], version: currentVersion }, true, ""],
         ["an unversioned file with nothing to move is left as it is",
             { bar: { layout: { right: [{ id: "a.b" }] } } }, { bar: { layout: { right: [{ id: "a.b" }] } } }, false, ""],
         ["a current file is left as it is",
-            v2({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), v2({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), false, ""],
+            currentBarConfig({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), currentBarConfig({ right: [{ id: "a.b" }] }, { plugins: [{ id: "a.b", on: true }] }), false, ""],
         ["a current file with a key in an entry is left for the judge",
-            v2({ right: [{ id: "a.b", on: true }] }), v2({ right: [{ id: "a.b", on: true }] }), false, "bar.layout.right.0 has key \"on\" beside its id; a setting belongs in its plugins[] row"],
+            currentBarConfig({ right: [{ id: "a.b", on: true }] }), currentBarConfig({ right: [{ id: "a.b", on: true }] }), false, "bar.layout.right.0 has key \"on\" beside its id; a setting belongs in its plugins[] row"],
         ["version 2 does not repeat the layout conversion",
-            { version: 2, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, { version: 8, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, true, "bar.layout.right.0 has key \"on\" beside its id; a setting belongs in its plugins[] row"],
+            { version: 2, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, { version: currentVersion, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, true, "bar.layout.right.0 has key \"on\" beside its id; a setting belongs in its plugins[] row"],
         ["a later version is left for the judge",
-            { version: 9, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, { version: 9, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, false, "version must be 8, got 9"],
+            { version: newerVersion, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, { version: newerVersion, bar: { layout: { right: [{ id: "a.b", on: true }] } } }, false, `${versionError}, got ${newerVersion}`],
         ["a version 1 entry that is no object is left for the judge",
-            v1({ center: ["a.b", { id: "c.d", k: 1 }] }), v2({ center: ["a.b", { id: "c.d" }] }, { plugins: [{ id: "c.d", k: 1 }] }), true, "bar.layout.center.0 must be an object with a string id"],
+            v1({ center: ["a.b", { id: "c.d", k: 1 }] }), currentBarConfig({ center: ["a.b", { id: "c.d" }] }, { plugins: [{ id: "c.d", k: 1 }] }), true, "bar.layout.center.0 must be an object with a string id"],
         ["a version 1 plugins key that is no list is left for the judge",
-            v1({ right: [{ id: "a.b", on: true }] }, { plugins: {} }), v2({ right: [{ id: "a.b", on: true }] }, { plugins: {} }), true, "plugins must be a list"],
+            v1({ right: [{ id: "a.b", on: true }] }, { plugins: {} }), currentBarConfig({ right: [{ id: "a.b", on: true }] }, { plugins: {} }), true, "plugins must be a list"],
         ["a list is left for the judge", [], [], false, "config must be an object"],
     ];
     for (const [name, user, want, migrated, verdict] of migrateRows) {
@@ -2080,7 +2084,7 @@ function suite(ctx, configLogic, check) {
         }
     }
     const currentKeys = { version: 4, plugins: [{ id: "vgs.jarvis", keys: { talk: "SUPER+code:108" } }] };
-    check("current-version deliberate shortcut edits stay intact", configLogic.migrateConfig(currentKeys, shortcutContext), { config: { ...currentKeys, version: 8 }, migrated: true });
+    check("current-version deliberate shortcut edits stay intact", configLogic.migrateConfig(currentKeys, shortcutContext), { config: { ...currentKeys, version: currentVersion }, migrated: true });
     const keyChangesV5 = [
         { id: "vgs.jarvis", shortcut: "voice-mute", from: "SUPER+ALT+code:44", to: "SUPER+CTRL+M", targetVersion: 5 },
         { id: "vgs.jarvis", shortcut: "stop", from: "SUPER+ALT+PERIOD", to: "SUPER+CTRL+X", targetVersion: 5 },
@@ -2130,7 +2134,7 @@ function suite(ctx, configLogic, check) {
         const before = JSON.stringify(user);
         const result = configLogic.migrateConfig(user, shortcutContext);
         const label = "version 7 shortcut migration: " + version;
-        check(label, result, { config: { ...user, version: 8, plugins: [
+        check(label, result, { config: { ...user, version: currentVersion, plugins: [
             { id: "vgs.power", keys: { "power-menu": "SUPER+CTRL+code:119", other: "ALT+F8" } },
             { id: "vgs.screensaver", keys: { start: "SUPER+SHIFT+code:119" } },
             unrelated,
@@ -2138,12 +2142,14 @@ function suite(ctx, configLogic, check) {
         check(label + " leaves input unchanged", JSON.stringify(user), before);
         check(label + " runs once", configLogic.migrateConfig(result.config, shortcutContext), { config: result.config, migrated: false });
         const later = { ...user, version: 8 };
-        check(label + " respects later edits", configLogic.migrateConfig(later, shortcutContext), { config: later, migrated: false });
+        check(label + " respects format 8 edits", configLogic.migrateConfig(later, shortcutContext), {
+            config: { ...later, version: currentVersion }, migrated: true,
+        });
     }
     const explicitUnbind = { version: 6, plugins: [{ id: "vgs.power", keys: { "power-menu": null } }, { id: "vgs.screensaver" }] };
     check("version 7 shortcut migration preserves an unbind and an absent key",
         configLogic.migrateConfig(explicitUnbind, shortcutContext),
-        { config: { ...explicitUnbind, version: 8 }, migrated: true });
+        { config: { ...explicitUnbind, version: currentVersion }, migrated: true });
     const defaults = [
         ["vgs.jarvis", { talk: ["SUPER+code:44"], "voice-mute": ["SUPER+CTRL+M"], stop: ["SUPER+CTRL+X"], confirm: ["SUPER+CTRL+Y"], console: ["SUPER+ALT+C"] }],
         ["vgs.voice", { toggle: [null], tap: ["code:108", "code:105"], talk: ["F9"] }],
@@ -2247,7 +2253,7 @@ function suite(ctx, configLogic, check) {
     // `plugin add` asks for still holds and the plugin stays off.
     {
         const installed = declaring("acme.drive", ["acme.foo"]);
-        const leftover = { version: 8, plugins: [{ id: "acme.foo", x: 1 }] };
+        const leftover = { version: currentVersion, plugins: [{ id: "acme.foo", x: 1 }] };
         const claims = ctx.formerIdClaims(scanOrder([installed]), claimSource);
         const renamed = configLogic.renamePlugins(leftover, claims.renames);
         check("formerIdClaims: an installed claim of a leftover row renames nothing", renamed, { config: leftover, renamed: false });
@@ -2266,7 +2272,7 @@ function suite(ctx, configLogic, check) {
     const splits = [{ from: "acme.source", to: "acme.split", keys: ["keep", "count"] }];
     const sourceRow = { id: "acme.source", keep: false, count: 0, retired: 9, keys: { toggle: "SUPER+S" } };
     const splitRows = [
-        ["no source reference still records the split", { version: 8 }, { version: 8, plugins: [{ id: "acme.split" }] }],
+        ["no source reference still records the split", { version: currentVersion }, { version: currentVersion, plugins: [{ id: "acme.split" }] }],
         ["source settings copy only declared keys, including falsy values", { plugins: [sourceRow] }, { plugins: [sourceRow, { id: "acme.split", keep: false, count: 0 }] }],
         ["a disable alone also gains the marker", { disabledPlugins: ["acme.source"] }, { disabledPlugins: ["acme.source", "acme.split"], plugins: [{ id: "acme.split" }] }],
         ["every placement copies immediately before its source", { bar: { layout: { left: [{ id: "acme.source" }], center: [{ id: "acme.other" }, { id: "acme.source" }], right: [{ id: "acme.source" }, { id: "acme.source" }] } } }, { bar: { layout: { left: [{ id: "acme.split" }, { id: "acme.source" }], center: [{ id: "acme.other" }, { id: "acme.split" }, { id: "acme.source" }], right: [{ id: "acme.split" }, { id: "acme.source" }, { id: "acme.split" }, { id: "acme.source" }] } }, plugins: [{ id: "acme.split" }] }],
@@ -2300,7 +2306,7 @@ function suite(ctx, configLogic, check) {
     check("splitPlugins: enabling the target survives a re-read", configLogic.splitPlugins(enabledSplit, splits).config.disabledPlugins, ["acme.source"]);
     const firstWrite = ctx.withEnabled(null, Object.assign({}, plain, { id: "acme.source" }), false, {});
     const marked = configLogic.splitPlugins(firstWrite, splits, true).config;
-    check("splitPlugins: missing file then source disable survives restart", configLogic.splitPlugins(marked, splits).config, { version: 8, disabledPlugins: ["acme.source"], plugins: [{ id: "acme.split" }] });
+    check("splitPlugins: missing file then source disable survives restart", configLogic.splitPlugins(marked, splits).config, { version: currentVersion, disabledPlugins: ["acme.source"], plugins: [{ id: "acme.split" }] });
 
     // renamePlugins rows: [name, user file, rename map, want file, want
     // renamed]. A plugins[] row, a disabledPlugins entry and a layout entry
@@ -2309,23 +2315,23 @@ function suite(ctx, configLogic, check) {
     const driveRenames = { "vgs.cloud-sync": "vgs.google-drive" };
     const renameRows = [
         ["vgs.cloud-sync enabled, disabled and placed becomes vgs.google-drive in the same places",
-            v2({ left: [{ id: "a.b" }], center: [], right: [{ id: "c.d" }, { id: "vgs.cloud-sync" }] }, { plugins: [{ id: "a.b" }, { id: "vgs.cloud-sync", x: 1 }], disabledPlugins: ["c.d", "vgs.cloud-sync"] }), driveRenames,
-            v2({ left: [{ id: "a.b" }], center: [], right: [{ id: "c.d" }, { id: "vgs.google-drive" }] }, { plugins: [{ id: "a.b" }, { id: "vgs.google-drive", x: 1 }], disabledPlugins: ["c.d", "vgs.google-drive"] }), true],
+            currentBarConfig({ left: [{ id: "a.b" }], center: [], right: [{ id: "c.d" }, { id: "vgs.cloud-sync" }] }, { plugins: [{ id: "a.b" }, { id: "vgs.cloud-sync", x: 1 }], disabledPlugins: ["c.d", "vgs.cloud-sync"] }), driveRenames,
+            currentBarConfig({ left: [{ id: "a.b" }], center: [], right: [{ id: "c.d" }, { id: "vgs.google-drive" }] }, { plugins: [{ id: "a.b" }, { id: "vgs.google-drive", x: 1 }], disabledPlugins: ["c.d", "vgs.google-drive"] }), true],
         ["a former id placed in every section is renamed in each",
-            v2({ left: [{ id: "acme.old" }], center: [{ id: "acme.old" }], right: [{ id: "acme.old" }] }), { "acme.old": "acme.new" },
-            v2({ left: [{ id: "acme.new" }], center: [{ id: "acme.new" }], right: [{ id: "acme.new" }] }), true],
+            currentBarConfig({ left: [{ id: "acme.old" }], center: [{ id: "acme.old" }], right: [{ id: "acme.old" }] }), { "acme.old": "acme.new" },
+            currentBarConfig({ left: [{ id: "acme.new" }], center: [{ id: "acme.new" }], right: [{ id: "acme.new" }] }), true],
         ["a former id in disabledPlugins alone is renamed",
-            { version: 8, disabledPlugins: ["acme.old"] }, { "acme.old": "acme.new" }, { version: 8, disabledPlugins: ["acme.new"] }, true],
+            { version: currentVersion, disabledPlugins: ["acme.old"] }, { "acme.old": "acme.new" }, { version: currentVersion, disabledPlugins: ["acme.new"] }, true],
         ["an id of a plugin that is not installed stays",
-            v2({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", x: 1 }], disabledPlugins: ["gone.plugin"] }), { "acme.old": "acme.new" },
-            v2({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", x: 1 }], disabledPlugins: ["gone.plugin"] }), false],
+            currentBarConfig({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", x: 1 }], disabledPlugins: ["gone.plugin"] }), { "acme.old": "acme.new" },
+            currentBarConfig({ right: [{ id: "gone.plugin" }] }, { plugins: [{ id: "gone.plugin", x: 1 }], disabledPlugins: ["gone.plugin"] }), false],
         ["an empty map renames nothing",
-            { version: 8, disabledPlugins: ["acme.old"] }, {}, { version: 8, disabledPlugins: ["acme.old"] }, false],
+            { version: currentVersion, disabledPlugins: ["acme.old"] }, {}, { version: currentVersion, disabledPlugins: ["acme.old"] }, false],
         ["every other key naming a former id stays",
-            { version: 8, sounds: { "acme.old": { ping: "pop" } }, manager: { id: "acme.old" }, bar: { id: "acme.old" }, welcome: { keys: [{ id: "acme.old", shortcut: "S", text: "t" }] } }, { "acme.old": "acme.new" },
-            { version: 8, sounds: { "acme.old": { ping: "pop" } }, manager: { id: "acme.old" }, bar: { id: "acme.old" }, welcome: { keys: [{ id: "acme.old", shortcut: "S", text: "t" }] } }, false],
+            { version: currentVersion, sounds: { "acme.old": { ping: "pop" } }, manager: { id: "acme.old" }, bar: { id: "acme.old" }, welcome: { keys: [{ id: "acme.old", shortcut: "S", text: "t" }] } }, { "acme.old": "acme.new" },
+            { version: currentVersion, sounds: { "acme.old": { ping: "pop" } }, manager: { id: "acme.old" }, bar: { id: "acme.old" }, welcome: { keys: [{ id: "acme.old", shortcut: "S", text: "t" }] } }, false],
         ["a row or entry that is no object is left for the judge",
-            v2({ right: ["acme.old"] }, { plugins: ["acme.old"] }), { "acme.old": "acme.new" }, v2({ right: ["acme.old"] }, { plugins: ["acme.old"] }), false],
+            currentBarConfig({ right: ["acme.old"] }, { plugins: ["acme.old"] }), { "acme.old": "acme.new" }, currentBarConfig({ right: ["acme.old"] }, { plugins: ["acme.old"] }), false],
         ["a list is left for the judge", [], { "acme.old": "acme.new" }, [], false],
     ];
     for (const [name, user, renames, want, renamed] of renameRows) {
@@ -2334,7 +2340,7 @@ function suite(ctx, configLogic, check) {
         check("renamePlugins leaves its input: " + name, JSON.stringify(user), before);
     }
 
-    const shipped = { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "vgs.workspaces" }], center: [{ id: "vgs.clock" }], right: [] } }, plugins: [{ id: "acme.svc", x: 1 }], disabledPlugins: [] };
+    const shipped = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "vgs.workspaces" }], center: [{ id: "vgs.clock" }], right: [] } }, plugins: [{ id: "acme.svc", x: 1 }], disabledPlugins: [] };
 
     // effectiveConfig rows: [name, user, path, want]
     const mergeRows = [
@@ -2514,7 +2520,7 @@ function suite(ctx, configLogic, check) {
         ["restores the fixed item at its default before automatic widgets", "vgs.bar/fixed-item", { left: [], center: [{ id: "acme.extra" }], right: [] },
             { left: [], center: [{ id: "vgs.bar/fixed-item" }, { id: "acme.extra" }], right: [] }],
     ]) {
-        const user = { version: 8, bar: { id: "vgs.bar", layout }, plugins: [{ id: "vgs.bar", hidden: true }], disabledPlugins: [], unrelated: { keep: true } };
+        const user = { version: currentVersion, bar: { id: "vgs.bar", layout }, plugins: [{ id: "vgs.bar", hidden: true }], disabledPlugins: [], unrelated: { keep: true } };
         const restored = ctx.withPlaced(user, manifests["vgs.bar"], true, user, id, builtinDefaults);
         check("builtin default restore: " + name, restored, Object.assign({}, user, { bar: { id: "vgs.bar", layout: expected } }));
         check("builtin restore twice is once: " + name, ctx.withPlaced(restored, manifests["vgs.bar"], true, restored, id, builtinDefaults), restored);
@@ -2558,8 +2564,8 @@ function suite(ctx, configLogic, check) {
 
     // withEnabled rows: [name, user, effective, id, enabled, path, want].
     // `effective` is the merged configuration the manager reads presence from.
-    const placedClock = { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "vgs.workspaces" }], center: [{ id: "vgs.clock" }], right: [] } }, plugins: [{ id: "vgs.clock", format: "HH:mm:ss" }] };
-    const listedSvc = { version: 8, plugins: [{ id: "acme.svc", x: 1 }] };
+    const placedClock = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "vgs.workspaces" }], center: [{ id: "vgs.clock" }], right: [] } }, plugins: [{ id: "vgs.clock", format: "HH:mm:ss" }] };
+    const listedSvc = { version: currentVersion, plugins: [{ id: "acme.svc", x: 1 }] };
     const withRows = [
         ["disable preserves inherited disabled plugins", null, Object.assign({}, shipped, { disabledPlugins: ["vgs.clock"] }), "acme.svc", false, "disabledPlugins", ["vgs.clock", "acme.svc"]],
         ["enable removes only its inherited disabled entry", null, Object.assign({}, shipped, { disabledPlugins: ["vgs.clock", "acme.svc"] }), "acme.svc", true, "disabledPlugins", ["vgs.clock"]],
@@ -2584,7 +2590,7 @@ function suite(ctx, configLogic, check) {
         ["disable third-party service keeps its row", listedSvc, configLogic.effectiveConfig(shipped, listedSvc), "acme.svc", false, "plugins", [{ id: "acme.svc", x: 1 }]],
         ["disable third-party service lists it", listedSvc, configLogic.effectiveConfig(shipped, listedSvc), "acme.svc", false, "disabledPlugins", ["acme.svc"]],
         ["enable first-party service does not list it in plugins", { disabledPlugins: ["vgs.svc"] }, shipped, "vgs.svc", true, "plugins", undefined],
-        ["writes version 8", null, shipped, "acme.svc", true, "version", 8],
+        ["writes the current version", null, shipped, "acme.svc", true, "version", currentVersion],
         ["enable bar sets it active", null, shipped, "acme.bar", true, "bar.id", "acme.bar"],
         ["enable bar seeds the layout from the effective bar", null, shipped, "acme.bar", true, "bar.layout.center.0.id", "vgs.clock"],
         ["enable the active bar changes nothing but the disabled list", { disabledPlugins: ["vgs.bar"] }, shipped, "vgs.bar", true, "bar", undefined],
@@ -2620,8 +2626,8 @@ function suite(ctx, configLogic, check) {
     for (const [name, config, id, want] of placedRefusalRows) check("placedRefusal: " + name, ctx.placedRefusal(config, manifests[id], "vgs.bar"), want);
 
     // withPlaced rows: [name, user, effective, id, placed, path, want].
-    const placedBoth = { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }], center: [{ id: "vgs.clock" }], right: [{ id: "acme.both" }] } } };
-    const placedPanel = { version: 8, bar: { id: "vgs.bar", layout: { left: [], center: [{ id: "vgs.clock" }], right: [{ id: "vgs.widgetpanel" }] } } };
+    const placedBoth = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }], center: [{ id: "vgs.clock" }], right: [{ id: "acme.both" }] } } };
+    const placedPanel = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [], center: [{ id: "vgs.clock" }], right: [{ id: "vgs.widgetpanel" }] } } };
     const inheritedDisabled = Object.assign({}, shipped, { disabledPlugins: ["vgs.workspaces"] });
     const placeRows = [
         ["place puts the widget in its default section", null, shipped, "acme.both", true, "bar.layout.right", [{ id: "acme.both" }]],
@@ -2632,7 +2638,7 @@ function suite(ctx, configLogic, check) {
         ["place a placed widget changes nothing", placedBoth, configLogic.effectiveConfig(shipped, placedBoth), "acme.both", true, "bar", placedBoth.bar],
         ["place keeps the user's disabled list", { disabledPlugins: ["vgs.svc"] }, configLogic.effectiveConfig(shipped, { disabledPlugins: ["vgs.svc"] }), "acme.both", true, "disabledPlugins", ["vgs.svc"]],
         ["place writes no inherited disabled list", null, inheritedDisabled, "acme.both", true, "disabledPlugins", undefined],
-        ["place writes version 8", null, shipped, "acme.both", true, "version", 8],
+        ["place writes the current version", null, shipped, "acme.both", true, "version", currentVersion],
         ["unplace removes every entry in every section and keeps other widgets", placedBoth, configLogic.effectiveConfig(shipped, placedBoth), "acme.both", false, "bar.layout", { left: [], center: [{ id: "vgs.clock" }], right: [] }],
         ["unplace keeps the bar id", placedBoth, configLogic.effectiveConfig(shipped, placedBoth), "acme.both", false, "bar.id", "vgs.bar"],
         ["unplace seeds the user bar from the effective bar", null, shipped, "vgs.clock", false, "bar.layout", { left: [{ id: "vgs.workspaces" }], center: [], right: [] }],
@@ -2662,14 +2668,14 @@ function suite(ctx, configLogic, check) {
     check("withPlaced does not alias the user file on place", (() => { const u = { bar: { layout: { left: [], center: [], right: [] } } }; ctx.withPlaced(u, manifests["acme.both"], true, configLogic.effectiveConfig(shipped, u)); return u.bar.layout.right; })(), []);
     // A third-party plugin whose only kind is bar-widget: unplacing lists a
     // row, it still reads disabled, and the disabled list stays the user's.
-    const placedWidget = { version: 8, disabledPlugins: ["vgs.svc"], bar: { id: "vgs.bar", layout: { left: [], center: [{ id: "vgs.clock" }], right: [{ id: "acme.widget" }] } } };
+    const placedWidget = { version: currentVersion, disabledPlugins: ["vgs.svc"], bar: { id: "vgs.bar", layout: { left: [], center: [{ id: "vgs.clock" }], right: [{ id: "acme.widget" }] } } };
     const unplacedWidget = ctx.withPlaced(placedWidget, manifests["acme.widget"], false, configLogic.effectiveConfig(shipped, placedWidget));
     check("withPlaced: unplace a third-party widget-only plugin lists it", unplacedWidget.plugins, [{ id: "acme.widget" }]);
     check("withPlaced: unplace a third-party widget-only plugin keeps the user's disabled list", unplacedWidget.disabledPlugins, ["vgs.svc"]);
     check("withPlaced: a third-party widget-only plugin reads disabled once unplaced", ctx.isEnabled(configLogic.effectiveConfig(shipped, unplacedWidget), manifests["acme.widget"], "vgs.bar"), false);
 
     // moveRefusal rows: [name, config, id, section, index, want].
-    const movedConfig = { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }], center: [{ id: "vgs.clock" }], right: [] } } };
+    const movedConfig = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }], center: [{ id: "vgs.clock" }], right: [] } } };
     const moveRefusalRows = [
         ["a placed widget may move", movedConfig, "acme.both", "right", 0, ""],
         ["a service has no widget", movedConfig, "acme.svc", "right", 0, "refused: moved=acme.svc reason=no-bar-widget"],
@@ -2684,7 +2690,7 @@ function suite(ctx, configLogic, check) {
 
     // Entries hold their ids alone, so each row tells two entries of one id
     // apart by where they stand.
-    const moveUser = { version: 8, bar: { id: "vgs.bar", layout: {
+    const moveUser = { version: currentVersion, bar: { id: "vgs.bar", layout: {
         left: [{ id: "vgs.workspaces" }, { id: "acme.both" }, { id: "acme.widget" }],
         center: [{ id: "vgs.clock" }, { id: "acme.both" }],
         right: []
@@ -2703,7 +2709,7 @@ function suite(ctx, configLogic, check) {
     for (const [name, user, effective, from, section, index, want] of moveRows)
         check("withMoved: " + name, ctx.withMoved(user, manifests["acme.both"], from, section, index, effective).bar.layout, want);
     check("withMoved: a move keeps the plugins row", ctx.withMoved(moveUser, manifests["acme.both"], { section: "left", nth: 0 }, "right", 0, moveEffective).plugins, [{ id: "acme.both", label: "row" }]);
-    const duplicateMoveUser = { version: 8, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }, { id: "vgs.workspaces" }, { id: "acme.both" }], center: [], right: [] } } };
+    const duplicateMoveUser = { version: currentVersion, bar: { id: "vgs.bar", layout: { left: [{ id: "acme.both" }, { id: "vgs.workspaces" }, { id: "acme.both" }], center: [], right: [] } } };
     check("withMoved: from nth 1 moves the second copy", ctx.withMoved(duplicateMoveUser, manifests["acme.both"], { section: "left", nth: 1 }, "right", 0, configLogic.effectiveConfig(shipped, duplicateMoveUser)).bar.layout,
         { left: [both, ws], center: [], right: [both] });
     check("withMoved: seeds the user bar from the effective bar", ctx.withMoved(null, manifests["vgs.clock"], null, "right", 0, shipped).bar.layout.right, [{ id: "vgs.clock" }]);
@@ -3073,7 +3079,7 @@ function suite(ctx, configLogic, check) {
         ["updates the user row in place", { plugins: [{ id: "acme.tune", size: 4 }, { id: "b.c" }] }, shippedTune, "plugins", [{ id: "acme.tune", size: 4, label: "new" }, { id: "b.c" }]],
         ["leaves a placed widget's layout entry alone", { bar: { id: "vgs.bar", layout: { left: [], center: [], right: [{ id: "acme.tune" }] } } }, tunePlaced, "bar.layout.right", [{ id: "acme.tune" }]],
         ["seeds no bar key", null, tunePlaced, "bar", undefined],
-        ["writes version 8", null, tunePlaced, "version", 8],
+        ["writes the current version", null, tunePlaced, "version", currentVersion],
     ];
     for (const [name, user, effective, p, want] of settingRows) {
         check("withSetting: " + name, dig(ctx.withSetting(user, tunable, "label", "new", effective), p), want);
@@ -3087,14 +3093,14 @@ function suite(ctx, configLogic, check) {
         ["leaves the layout alone", labelled, "bar.layout", { left: [{ id: "acme.tune" }], center: [{ id: "b.c" }], right: [] }],
         ["a file with no row seeds none", null, "plugins", undefined],
         ["a file with no bar seeds none", null, "bar", undefined],
-        ["writes version 8", null, "version", 8],
+        ["writes the current version", null, "version", currentVersion],
     ];
     for (const [name, user, p, want] of unsetRows) {
         check("withoutSetting: " + name, dig(ctx.withoutSetting(user, tunable, "label"), p), want);
     }
     // Both ordinary writers must filter the row they update, and keep every
     // other row and key intact.
-    const savedTune = { version: 8, extra: "kept", plugins: [
+    const savedTune = { version: currentVersion, extra: "kept", plugins: [
         { id: "acme.tune", label: "p", size: 0, on: false, retired: "old", keys: { toggle: "SUPER+A" } },
         { id: "acme.gone", retired: "unrelated" }
     ], bar: { layout: { left: [{ id: "acme.tune" }], center: [], right: [] } } };
@@ -3195,7 +3201,7 @@ function suite(ctx, configLogic, check) {
     }
 
     // withKey rows: [name, user, effective, shortcut, key, path, want]
-    const keyRow = { version: 8, plugins: [{ id: "acme.keys", x: 1, keys: { toggle: "SUPER+K" } }] };
+    const keyRow = { version: currentVersion, plugins: [{ id: "acme.keys", x: 1, keys: { toggle: "SUPER+K" } }] };
     const keyRows = [
         ["a key is written normalised into a new row", null, {}, "toggle", "ctrl+super+k", "plugins", [{ id: "acme.keys", keys: { toggle: "SUPER+CTRL+K" } }]],
         ["Settings writes a normalized keycode", null, {}, "toggle", "shift+super+CODE:00108", "plugins", [{ id: "acme.keys", keys: { toggle: "SUPER+SHIFT+code:108" } }]],
@@ -3208,19 +3214,19 @@ function suite(ctx, configLogic, check) {
         ["a reset of the last entry removes keys", { plugins: [{ id: "acme.keys", keys: { toggle: "SUPER+K" } }] }, {}, "toggle", undefined, "plugins", [{ id: "acme.keys" }]],
         ["a reset no row needs writes no row", null, {}, "toggle", undefined, "plugins", undefined],
         ["a reset seeds from an effective row that holds the entry", null, keyRow, "toggle", undefined, "plugins", [{ id: "acme.keys", x: 1 }]],
-        ["writes version 8", null, {}, "toggle", "SUPER+K", "version", 8],
+        ["writes the current version", null, {}, "toggle", "SUPER+K", "version", currentVersion],
     ];
     for (const [name, user, effective, shortcut, key, p, want] of keyRows) {
         check("withKey: " + name, dig(ctx.withKey(user, keyed, shortcut, key, effective), p), want);
     }
     // withAppearance rows: [name, user, effective, key, value, want file]
     const appearanceRows = [
-        ["a value is written into a new file", null, {}, "windowRadius", 12, { version: 8, appearance: { windowRadius: 12 } }],
-        ["a value joins the user's others and leaves other keys", { version: 8, plugins: [{ id: "a.b" }], appearance: { motion: false } }, {}, "windowRadius", "hyprland", { version: 8, plugins: [{ id: "a.b" }], appearance: { motion: false, windowRadius: "hyprland" } }],
-        ["a value replaces the user's", { appearance: { windowRadius: 4 } }, {}, "windowRadius", 8, { appearance: { windowRadius: 8 }, version: 8 }],
-        ["the user key is seeded from the effective one", null, { appearance: { motion: false } }, "windowRadius", 6, { version: 8, appearance: { motion: false, windowRadius: 6 } }],
-        ["an unset removes the member alone", { appearance: { windowRadius: 4, motion: true } }, {}, "windowRadius", undefined, { appearance: { motion: true }, version: 8 }],
-        ["an unset of the last member removes the key", { version: 8, appearance: { windowRadius: 4 } }, {}, "windowRadius", undefined, { version: 8 }],
+        ["a value is written into a new file", null, {}, "windowRadius", 12, { version: currentVersion, appearance: { windowRadius: 12 } }],
+        ["a value joins the user's others and leaves other keys", { version: currentVersion, plugins: [{ id: "a.b" }], appearance: { motion: false } }, {}, "windowRadius", "hyprland", { version: currentVersion, plugins: [{ id: "a.b" }], appearance: { motion: false, windowRadius: "hyprland" } }],
+        ["a value replaces the user's", { appearance: { windowRadius: 4 } }, {}, "windowRadius", 8, { appearance: { windowRadius: 8 }, version: currentVersion }],
+        ["the user key is seeded from the effective one", null, { appearance: { motion: false } }, "windowRadius", 6, { version: currentVersion, appearance: { motion: false, windowRadius: 6 } }],
+        ["an unset removes the member alone", { appearance: { windowRadius: 4, motion: true } }, {}, "windowRadius", undefined, { appearance: { motion: true }, version: currentVersion }],
+        ["an unset of the last member removes the key", { version: currentVersion, appearance: { windowRadius: 4 } }, {}, "windowRadius", undefined, { version: currentVersion }],
     ];
     for (const [name, user, effective, key, value, want] of appearanceRows) {
         check("withAppearance: " + name, ctx.withAppearance(user, effective, key, value), want);
@@ -3327,19 +3333,19 @@ function suite(ctx, configLogic, check) {
 
     // soundEdit rows: [name, user, effective, event, value, want]
     const soundEditRows = [
-        ["a choice is written into a new file", null, {}, "ping", "pop", { ok: true, user: { version: 8, sounds: { "acme.svc": { ping: "pop" } } } }],
-        ["off is written", null, {}, "ping", "", { ok: true, user: { version: 8, sounds: { "acme.svc": { ping: "" } } } }],
-        ["a choice joins the plugin's others and leaves other keys", { version: 8, plugins: [{ id: "a.b" }], sounds: { "acme.svc": { quiet: "ping" }, "acme.other": { x: "pop" } } }, {}, "ping", "pop", { ok: true, user: { version: 8, plugins: [{ id: "a.b" }], sounds: { "acme.svc": { quiet: "ping", ping: "pop" }, "acme.other": { x: "pop" } } } }],
-        ["the user key is seeded from the effective one", null, { sounds: { "acme.other": { x: "pop" } } }, "ping", "pop", { ok: true, user: { version: 8, sounds: { "acme.other": { x: "pop" }, "acme.svc": { ping: "pop" } } } }],
-        ["the default removes the choice alone", { sounds: { "acme.svc": { ping: "pop", quiet: "ping" } } }, {}, "ping", "chime", { ok: true, user: { sounds: { "acme.svc": { quiet: "ping" } }, version: 8 } }],
-        ["the default of the plugin's last choice removes its object", { version: 8, sounds: { "acme.svc": { ping: "pop" }, "acme.other": { x: "pop" } } }, {}, "ping", "chime", { ok: true, user: { version: 8, sounds: { "acme.other": { x: "pop" } } } }],
-        ["the default of the last choice removes the key", { version: 8, sounds: { "acme.svc": { ping: "pop" } } }, {}, "ping", "chime", { ok: true, user: { version: 8 } }],
-        ["an own event is turned off", null, {}, "tone", "", { ok: true, user: { version: 8, sounds: { "acme.svc": { tone: "" } } } }],
+        ["a choice is written into a new file", null, {}, "ping", "pop", { ok: true, user: { version: currentVersion, sounds: { "acme.svc": { ping: "pop" } } } }],
+        ["off is written", null, {}, "ping", "", { ok: true, user: { version: currentVersion, sounds: { "acme.svc": { ping: "" } } } }],
+        ["a choice joins the plugin's others and leaves other keys", { version: currentVersion, plugins: [{ id: "a.b" }], sounds: { "acme.svc": { quiet: "ping" }, "acme.other": { x: "pop" } } }, {}, "ping", "pop", { ok: true, user: { version: currentVersion, plugins: [{ id: "a.b" }], sounds: { "acme.svc": { quiet: "ping", ping: "pop" }, "acme.other": { x: "pop" } } } }],
+        ["the user key is seeded from the effective one", null, { sounds: { "acme.other": { x: "pop" } } }, "ping", "pop", { ok: true, user: { version: currentVersion, sounds: { "acme.other": { x: "pop" }, "acme.svc": { ping: "pop" } } } }],
+        ["the default removes the choice alone", { sounds: { "acme.svc": { ping: "pop", quiet: "ping" } } }, {}, "ping", "chime", { ok: true, user: { sounds: { "acme.svc": { quiet: "ping" } }, version: currentVersion } }],
+        ["the default of the plugin's last choice removes its object", { version: currentVersion, sounds: { "acme.svc": { ping: "pop" }, "acme.other": { x: "pop" } } }, {}, "ping", "chime", { ok: true, user: { version: currentVersion, sounds: { "acme.other": { x: "pop" } } } }],
+        ["the default of the last choice removes the key", { version: currentVersion, sounds: { "acme.svc": { ping: "pop" } } }, {}, "ping", "chime", { ok: true, user: { version: currentVersion } }],
+        ["an own event is turned off", null, {}, "tone", "", { ok: true, user: { version: currentVersion, sounds: { "acme.svc": { tone: "" } } } }],
         ["a sound the set lacks is refused", null, {}, "ping", "gong", { ok: false, answer: "refused: sound=ping reason=value" }],
         ["a value that is no string is refused", null, {}, "ping", true, { ok: false, answer: "refused: sound=ping reason=value" }],
         ["a core sound for an own event is refused", null, {}, "tone", "pop", { ok: false, answer: "refused: sound=tone reason=value" }],
         ["an undeclared event is refused", null, {}, "gong", "pop", { ok: false, answer: "refused: sound=gong reason=undeclared" }],
-        ["a held event's choice writes no file", { version: 8 }, {}, "relay", "", { ok: true, held: true }],
+        ["a held event's choice writes no file", { version: currentVersion }, {}, "relay", "", { ok: true, held: true }],
         ["a held event's choice is judged first", null, {}, "relay", "pop", { ok: false, answer: "refused: sound=relay reason=value" }],
     ];
     for (const [name, user, effective, event, value, want] of soundEditRows) check("soundEdit: " + name, ctx.soundEdit(user, effective, noisy, "acme.svc", event, value), want);
@@ -3630,6 +3636,7 @@ function openRoutes(ctx, check, bundled) {
 const CLOCK_MIGRATION_CASE = "Clock migration: the moved built-in keeps its section, index and saved settings";
 
 function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved = false) {
+    const currentVersion = configLogic.CONFIG_VERSION;
     const bar = bundled["vgs.bar"], clock = bundled["vgs.clock"];
     const manifests = { [bar.id]: bar, [clock.id]: clock };
     const migrate = config => configLogic.migrateConfig(config, shipped);
@@ -3645,7 +3652,7 @@ function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved =
     const barRow = { id: bar.id, ...settings, hidden: true };
     const clockRow = { ...current, ...settings };
     const saved = { version: 7, bar: layout([former]), plugins: [barRow], disabledPlugins: [bar.id] };
-    const expected = { ...saved, version: 8, bar: layout([current]), plugins: [barRow, clockRow] };
+    const expected = { ...saved, version: currentVersion, bar: layout([current]), plugins: [barRow, clockRow] };
     const before = JSON.stringify(saved);
     const moved = migrate(saved);
     check(CLOCK_MIGRATION_CASE, moved, { config: expected, migrated: true });
@@ -3684,8 +3691,8 @@ function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved =
 
     const hidden = { ...saved, bar: layout([]) };
     for (const [name, input, want] of [
-        ["with settings", hidden, { ...hidden, version: 8, plugins: [barRow, clockRow] }],
-        ["with defaults", { ...hidden, plugins: [] }, { ...hidden, version: 8, plugins: [] }],
+        ["with settings", hidden, { ...hidden, version: currentVersion, plugins: [barRow, clockRow] }],
+        ["with defaults", { ...hidden, plugins: [] }, { ...hidden, version: currentVersion, plugins: [] }],
     ]) {
         const result = migrate(input);
         check("Clock migration: a hidden built-in " + name + " stays unplaced", result, { config: want, migrated: true });
@@ -3696,7 +3703,7 @@ function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved =
         ], [false, true, false]);
     }
     check("Clock migration: an explicit former disable follows Clock", migrate({ ...hidden, disabledPlugins: [former.id] }), {
-        config: { ...hidden, version: 8, plugins: [barRow, clockRow], disabledPlugins: [clock.id] }, migrated: true,
+        config: { ...hidden, version: currentVersion, plugins: [barRow, clockRow], disabledPlugins: [clock.id] }, migrated: true,
     });
     check("Clock migration: a former row keeps its saved empty choice", migrate({ ...saved, plugins: [barRow, { ...former, openWith: "" }] }), {
         config: { ...expected, plugins: [barRow, { ...current, openWith: "", clockFormat: settings.clockFormat, calendarUrl: settings.calendarUrl }] },
@@ -3707,9 +3714,9 @@ function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved =
     const explicitDisable = { ...saved, disabledPlugins: [bar.id, clock.id] };
     const explicitPlace = { ...saved, bar: layout([current]) };
     for (const [name, input, want] of [
-        ["settings row", explicitRow, { ...explicitRow, version: 8, bar: layout([current]) }],
-        ["disabled entry", explicitDisable, { ...explicitDisable, version: 8, bar: layout([current]) }],
-        ["placement", explicitPlace, { ...explicitPlace, version: 8 }],
+        ["settings row", explicitRow, { ...explicitRow, version: currentVersion, bar: layout([current]) }],
+        ["disabled entry", explicitDisable, { ...explicitDisable, version: currentVersion, bar: layout([current]) }],
+        ["placement", explicitPlace, { ...explicitPlace, version: currentVersion }],
     ]) check("Clock migration: a chosen Clock " + name + " prevents copying Bar settings", migrate(input), { config: want, migrated: true });
 }
 
@@ -3728,6 +3735,19 @@ const shippedConfig = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "con
         if (!r.ok) throw new Error("bundled manifest refused: " + file + ": " + r.error);
         bundled[r.manifest.id] = r.manifest;
     }
+    const firstConfig = configLogic.effectiveConfig(shippedConfig, null);
+    const newWidgets = logic.firstPresence(bundled, firstConfig);
+    const started = newWidgets.length === 0 ? firstConfig
+        : configLogic.effectiveConfig(shippedConfig, logic.withFirstPresence(null, bundled, firstConfig));
+    const defaultLayout = logic.effectiveLayout(started, bundled, shippedConfig.bar.id);
+    report("first discovery preserves the shipped bar order and leaves unplaced widgets off the bar", {
+        newWidgets,
+        zones: defaultLayout,
+    }, {
+        newWidgets: [],
+        zones: Object.fromEntries(configLogic.SECTIONS.map(zone => [zone, shippedConfig.bar.layout[zone]])),
+    });
+
     const layout = right => ({ id: "vgs.bar", layout: { left: [], center: [], right: right } });
     const user = { version: 8, bar: layout([{ id: "c.d" }, { id: "vgs.cloud-sync" }]), plugins: [{ id: "vgs.cloud-sync", x: 1 }], disabledPlugins: ["c.d", "vgs.cloud-sync"] };
     const want = { version: 8, bar: layout([{ id: "c.d" }, { id: "vgs.google-drive" }]), plugins: [{ id: "vgs.google-drive", x: 1 }], disabledPlugins: ["c.d", "vgs.google-drive"] };

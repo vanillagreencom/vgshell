@@ -300,88 +300,120 @@ else
   fail "buildCount unreadable"
 fi
 
-# Declaration and effective placement use one independent expected contract.
-# Runtime reads permit first-presence additions outside the requested group.
-fresh_want='{"left":["vgs.launcher","vgs.workspaces","vgs.tray","vgs.local-sync"],"center":["vgs.clock"],"right":["vgs.sudo","vgs.tailscale","vgs.vpn","vgs.network","vgs.bluetooth","vgs.sound","vgs.displays","vgs.keyboard","vgs.settings"]}'
+# The independent default contract covers all three sections and every mount.
+fresh_want='{"left":["vgs.launcher","vgs.workspaces","vgs.tray","vgs.capture","vgs.local-sync","vgs.google-drive","vgs.ai-usage","vgs.settings"],"center":["vgs.agent-warden","vgs.clock","vgs.sudo"],"right":["vgs.sysmon","vgs.traffic","vgs.jarvis","vgs.voice","vgs.displays","vgs.bluetooth","vgs.sound","vgs.tailscale","vgs.network","vgs.updates"]}'
 fresh_bar_declared() {
   py_reply 'import json,sys
 config=json.load(sys.stdin); want=json.loads(sys.argv[1])
-layout={s:[e["id"] for e in config["bar"]["layout"][s]] for s in want}
+layout={s:[e["id"] for e in entries] for s,entries in config["bar"]["layout"].items()}
 mouse=any(e["id"]=="vgs.mouse" for e in config["plugins"])
 print(layout==want and mouse and "vgs.mouse" not in config["disabledPlugins"])' "$fresh_want" <"$1"
 }
+# The active monitors name the expected hosts. Each read includes every
+# mounted section entry, whether or not its widget participates in layout.
+fresh_bar_mounts() {
+  local key state
+  while IFS= read -r key; do
+    state="$(ipc smoke barParticipationGeometry "$key")" || return 1
+    printf '%s %s\n' "$key" "$state"
+  done <<<"$fresh_hosts"
+}
 fresh_bar_placement() {
-  local config records
-  config="$(ipc shell listShellConfig)" && records="$(ipc shell built)" || return 1
-  py_reply 'import json,sys
-config,records,want=json.load(sys.stdin),json.loads(sys.argv[1]),json.loads(sys.argv[3])
-requested={i for ids in want.values() for i in ids}
-layout={s:[e["id"] for e in config["bar"]["layout"][s]] for s in want}
-ordered={s:[i for i in layout[s] if i in requested] for s in want}
-bars=[[r["id"] for r in rows if r["origin"]=="plugin" or r["kind"]=="bar-widget"] for key,rows in records.items() if key.startswith("bar:")]
-built=len(bars)==int(sys.argv[2]) and bool(bars) and all(all(ids.count(i)==1 for i in requested) and "vgs.mouse" not in ids for ids in bars)
-print("placed" if ordered==want and layout["left"][:1]==["vgs.launcher"] and all("vgs.mouse" not in ids for ids in layout.values()) and built else json.dumps({"ordered":ordered,"layout":layout,"bars":bars}))' "$records" "$monitors" "$fresh_want" <<<"$config"
+  local config records mounts
+  config="$(ipc shell listShellConfig)" && records="$(ipc shell built)" && mounts="$(fresh_bar_mounts)" || return 1
+  py_dumps "$config" "$records" "$mounts" "$fresh_hosts" "$fresh_want" <<'PYPLACED'
+import json, sys
+config, records = (json.loads(value) for value in sys.argv[1:3])
+observations = dict(line.split(" ", 1) for line in sys.argv[3].splitlines())
+hosts = sys.argv[4].splitlines()
+want = json.loads(sys.argv[5])
+saved_layout = config.get("bar", {}).get("layout")
+if saved_layout is None or any(state == "absent" for state in observations.values()):
+    print("unsettled")
+    sys.exit()
+layout = {section: [entry["id"] for entry in entries] for section, entries in saved_layout.items()}
+all_ids = sorted(ident for ids in layout.values() for ident in ids)
+bars = {host: sorted(row["id"] for row in rows if row["origin"] == "plugin" or row["kind"] == "bar-widget")
+        for host, rows in records.items() if host.startswith("bar:")}
+mounts = {host: {section["section"]: [entry["id"] if entry["present"] else None for entry in section["entries"]]
+                 for section in json.loads(state)["sections"]} for host, state in observations.items()}
+settled = (set(bars) == set(mounts) == set(hosts) and all(ids == all_ids for ids in bars.values())
+           and all(sections == layout for sections in mounts.values()))
+# A control rejects only a different layout the runtime actually mounted.
+print(("placed" if layout == want else "deviation") if settled
+      else json.dumps({"layout": layout, "mounts": mounts, "bars": bars}))
+PYPLACED
 }
-fresh_bar_complete() { local state; state="$(fresh_bar_placement)" || return 1; [[ $state == placed ]] && echo True || echo False; }
-# Read actual boxes, including unrelated widgets, rather than record order.
+# Compare actual item x positions in their section, on every monitor.
+# A zone can scroll its content under another section. The local content
+# boxes still have an order, and only their intersection with the zone's
+# viewport can be seen. Hidden and zero-sized widgets have no drawn order.
 fresh_bar_rendered() {
-  local records hosts key id section box visible rows="" ids
-  records="$(ipc shell built)" || return 1
-  hosts="$(py_reply 'import json,sys; print(" ".join(k for k in json.load(sys.stdin) if k.startswith("bar:")))' <<<"$records")" || return 1
-  [[ -n $hosts ]] || { echo absent; return; }
-  for key in $hosts; do
-    box="$(ipc smoke instanceGeometry "$key" vgs.bar)" || return 1
-    rows+="$key bar $box"$'\n'
-    for section in left center right; do
-      box="$(ipc smoke barSectionGeometry "$key" "$section")" || return 1
-      rows+="$key $section $box"$'\n'
-    done
-    ids="$(py_reply 'import json,sys; print(" ".join(r["id"] for r in json.load(sys.stdin)[sys.argv[1]] if r["origin"]=="plugin" or r["kind"]=="bar-widget"))' "$key" <<<"$records")" || return 1
-    for id in $ids; do
-      box="$(ipc smoke instanceGeometry "$key" "$id")" && visible="$(ipc smoke readInstance "$key" "$id" visible)" || return 1
-      rows+="$key $id $visible $box"$'\n'
-    done
-  done
-  py_reply 'import json,sys
-want=json.loads(sys.argv[1]); hosts={}; failures=[]
-for line in sys.stdin:
-    fields=line.strip().split(" ",2)
-    if len(fields)!=3: continue
-    host,key,value=fields; rows=hosts.setdefault(host,{})
-    if key in ("bar","left","center","right"):
-        rows[key]=json.loads(value) if value.startswith("[") else None
-    else:
-        visible,box=value.split(" ",1); rows[key]=(visible=="true",json.loads(box) if box.startswith("[") else None)
-def inside(box,parent):
-    return box is not None and parent is not None and box[0]>=parent[0]-1 and box[1]>=parent[1]-1 and box[0]+box[2]<=parent[0]+parent[2]+1 and box[1]+box[3]<=parent[1]+parent[3]+1
-for host,rows in hosts.items():
-    if any(rows.get(s) is None for s in ("bar","left","center","right")): failures.append(host+":missing-section"); continue
-    for section,ids in want.items():
-        drawn=[]
-        for ident in ids:
-            visible,box=rows.get(ident,(False,None))
-            if box is None: failures.append(ident+":missing"); continue
-            # Every placed widget must construct a readable box. Its
-            # plugin owns visibility; only visible widgets enter draw/order.
-            if not visible: continue
-            if box[2]<=0 or box[3]<=0: failures.append(ident+":not-drawn"); continue
-            if not inside(box,rows[section]) or not inside(box,rows["bar"]): failures.append(ident+":outside-section")
-            drawn.append((box[0],ident))
-        expected=[ident for ident in ids if rows.get(ident,(False,None))[0]]
-        if [ident for _,ident in sorted(drawn)]!=expected: failures.append(section+":order")
-    launcher=rows.get("vgs.launcher",(False,None))[1]
-    if launcher is not None:
-        for ident,value in rows.items():
-            if ident in ("bar","left","center","right"): continue
-            visible,box=value
-            if visible and box is not None and box[2]>0 and inside(box,rows["left"]) and box[0]<launcher[0]-1: failures.append(ident+":before-launcher")
-print("drawn" if len(hosts)==int(sys.argv[2]) and not failures else json.dumps({"hosts":list(hosts),"failures":failures}))' "$fresh_want" "$monitors" <<<"$rows"
+  local mounts
+  mounts="$(fresh_bar_mounts)" || return 1
+  py_dumps "$mounts" "$fresh_want" <<'PYDRAWN'
+import json, sys
+want = json.loads(sys.argv[2])
+failures = []
+for line in sys.argv[1].splitlines():
+    host, state = line.split(" ", 1)
+    if state == "absent":
+        failures.append([host, "bar", "absent"])
+        continue
+    bar = json.loads(state)
+    if not bar["shown"] or not bar["windowVisible"]:
+        failures.append([host, "bar", "hidden"])
+        continue
+    sections = {section["section"]: section for section in bar["sections"]}
+    for name, ids in want.items():
+        section = sections.get(name)
+        if section is None:
+            failures.append([host, name, "absent"])
+            continue
+        entries = {row["id"]: row for row in section["entries"] if row["present"]}
+        if any(ident not in entries or entries[ident]["box"] is None for ident in ids):
+            failures.append([host, name, "missing-widget"])
+            continue
+        drawn = [(row["box"][0], row["box"][2], ident) for ident, row in entries.items()
+                 if row["visible"] and row["box"][2] > 0 and row["box"][3] > 0]
+        ordered = sorted(drawn)
+        participating = {ident for _, _, ident in drawn}
+        if ([ident for _, _, ident in ordered] != [ident for ident in ids if ident in participating]
+                or any(x + width > next_x + 0.5 for (x, width, _), (next_x, _, _) in zip(ordered, ordered[1:]))):
+            failures.append([host, name, "order"])
+        if any(x < -0.5 or x + width > section["width"] + 0.5 for x, width, _ in drawn):
+            failures.append([host, name, "outside-section"])
+        drop = section["drop"]
+        view = drop.get("view", drop)
+        if not any(min(drop["x"] + x + width, view["x"] + view["width"]) -
+                   max(drop["x"] + x, view["x"]) > 0.5 for x, width, _ in drawn):
+            failures.append([host, name, "empty-viewport"])
+print("drawn" if not failures else json.dumps(failures))
+PYDRAWN
 }
-fresh_bar_drawn() { local state; state="$(fresh_bar_rendered)" || return 1; [[ $state == drawn ]] && echo True || echo False; }
+fresh_bar_left_reordered() {
+  fresh_bar_rendered | py_reply 'import json,sys; print(any(section=="left" and reason=="order" for _,section,reason in json.load(sys.stdin)))'
+}
 fresh_restore() {
-  cp -- "$fresh_settled" "$home/.config/vgshell/shell.json.tmp"
-  mv -T -- "$home/.config/vgshell/shell.json.tmp" "$home/.config/vgshell/shell.json"
-  expect_poll "the full settled automatic placement profile returns" placed fresh_bar_placement
+  user_config_restore "$fresh_settled" || return
+  expect_poll "the entire shipped placement returns" placed fresh_bar_placement
+  expect "the restored profile retains its original bytes" "" cmp -s -- "$fresh_settled" "$home/.config/vgshell/shell.json"
+}
+# Write a sandbox override only for the control. The settled user file
+# inherits its bar, so start each edit with the shipped layout.
+fresh_clock_edit() { # move|unplace
+  user_config_write python3 - "$fresh_settled" "$repo/config/shell.json" "$1" <<'PYCLOCK'
+import json, sys
+saved, shipped, action = sys.argv[1:]
+config = json.load(open(saved))
+config["bar"] = json.load(open(shipped))["bar"]
+layout = config["bar"]["layout"]
+entry = next(e for e in layout["center"] if e["id"] == "vgs.clock")
+layout["center"].remove(entry)
+if action == "move":
+    layout["right"].insert(0, entry)
+json.dump(config, sys.stdout)
+PYCLOCK
 }
 # The HID fake holds each report a set wrote, which its call log does not
 # carry. The fresh profile's displays service writes the XDR, by a set or
@@ -422,6 +454,7 @@ PY
 fresh_xdr() { hid_fake_call hidraw0 0xC0074807 01000000000000 | py_reply 'import json,sys; print(json.load(sys.stdin)["data"])'; }
 fresh_restore_files() {
   local index
+  default_set_world_restore "$sandbox/default-set-world" || return
   rm -rf -- "${devices_dir:?}/calls" "${shim:?}" || return
   cp -a -- "$fresh_history/calls" "$devices_dir/calls" || return
   cp -a -- "$fresh_history/shim" "$shim" || return
@@ -438,9 +471,16 @@ fresh_restore_files() {
   fi
   user_config_restore "$fresh_saved"
 }
+fresh_stop_tray() {
+  [[ -n ${fresh_tray_pid:-} ]] || return 0
+  kill -TERM "$fresh_tray_pid" 2>/dev/null || true
+  wait "$fresh_tray_pid" 2>/dev/null || true
+  fresh_tray_pid=""
+}
 fresh_abandon() {
   local restored status=0
   stop_shell || return
+  fresh_stop_tray
   if ! restored="$(fresh_hid restore "$fresh_history/hid.reports")" || [[ $restored != restored ]]; then
     printf 'bar-controls: HID fixture restore failed [%s]\n' "$restored" >&2
     status=1
@@ -481,48 +521,38 @@ if [[ $bar_devices_ready == true ]]; then
   spawn "$sandbox/bar-fresh-tray.log" env -i PATH="$PATH" HOME="$home" DBUS_SESSION_BUS_ADDRESS="unix:path=$rt_dir/bus" python3 "$source_repo/scripts/smoke/fixtures/tray/mock-sni.py" "$sandbox/bar-fresh-tray.calls"
   fresh_tray_pid="$spawn_pid"
   start_shell "$repo" "$sandbox/qs-bar-fresh.log" || fail "the fresh profile shell starts"
-  expect_poll "the fresh bar preserves requested order and automatic widgets" placed fresh_bar_placement
-  geometry expect_poll "the fresh bar draws Launcher, workspaces, tray, Local Sync and clock in order" drawn fresh_bar_rendered
+  fresh_hosts="$(hypr -j monitors | py_reply 'import json,sys; print("\n".join("bar:"+row["name"] for row in json.load(sys.stdin)))')" || return
+  [[ -n $fresh_hosts ]] || { fail "the fresh profile has no active monitors"; return 1; }
+  expect_poll "the fresh bars mount the exact shipped widgets in section order" placed fresh_bar_placement
+  geometry expect_poll "the fresh bars draw their visible widgets in section order" drawn fresh_bar_rendered
   expect "Mouse stays enabled off the fresh bar" True plugin_enabled vgs.mouse
+  expect "the settled fresh profile still inherits its bar" False python3 -c 'import json,sys; print("bar" in json.load(open(sys.argv[1])))' "$home/.config/vgshell/shell.json"
   fresh_settled="$sandbox/bar-fresh-settled.json"
   cp -- "$home/.config/vgshell/shell.json" "$fresh_settled"
   for fresh_missing in vgs.settings vgs.sound; do
     expect "control: $fresh_missing can leave the fresh bar" ok ipc shell setPluginPlaced "$fresh_missing" false
-    expect_poll "control: placement rejects a bar missing $fresh_missing" False fresh_bar_complete
+    expect_poll "control: placement rejects a bar missing $fresh_missing" deviation fresh_bar_placement
     fresh_restore
   done
-  expect "control: Sound can move before VPN" ok ipc shell movePluginWidget vgs.sound right 0
-  expect_poll "control: placement rejects the wrong right order" False fresh_bar_complete
+  expect "control: Sound can move before System Monitor" ok ipc shell movePluginWidget vgs.sound right 0
+  expect_poll "control: placement rejects the wrong right order" deviation fresh_bar_placement
   fresh_restore
   expect "control: Launcher can move after workspaces" ok ipc shell movePluginWidget vgs.launcher left 1
-  expect_poll "control: typed placement rejects Launcher after workspaces" False fresh_bar_complete
-  geometry expect_poll "control: rendered placement rejects Launcher after workspaces" False fresh_bar_drawn
+  expect_poll "control: typed placement rejects Launcher after workspaces" deviation fresh_bar_placement
+  geometry expect_poll "control: rendered placement rejects Launcher after workspaces" True fresh_bar_left_reordered
   fresh_restore
   fresh_snapshot="$(ipc smoke rememberBarWidgets "$(bar_key)")" || fail "the fresh identity snapshot is unreadable"
   expect "the fresh snapshot includes the Workspaces and Clock instances" True py_reply 'import json,sys; ids=json.load(sys.stdin); print({"vgs.workspaces","vgs.clock"} <= set(ids))' <<<"$fresh_snapshot"
-  python3 - "$home/.config/vgshell/shell.json" <<'PYREAD'
-import json,os,sys
-path=sys.argv[1]; config=json.load(open(path)); layout=config["bar"]["layout"]
-entry=next(e for e in layout["center"] if e["id"]=="vgs.clock")
-layout["center"]=[e for e in layout["center"] if e["id"]!="vgs.clock"]
-layout["right"].insert(0,entry)
-with open(path+".tmp","w") as out: json.dump(config,out)
-os.replace(path+".tmp",path)
-PYREAD
-  expect_poll "control: placement rejects the clock in another section" False fresh_bar_complete
+  fresh_clock_edit move
+  expect_poll "control: placement rejects the clock in another section" deviation fresh_bar_placement
   expect "Clock section transfer keeps every object" '[]' ipc smoke barWidgetIdentities
   expect "the fresh identity snapshot is released" ok ipc smoke forgetBarWidgets
   fresh_restore
-  python3 - "$home/.config/vgshell/shell.json" <<'PY'
-import json,os,sys
-path=sys.argv[1]; config=json.load(open(path)); config["bar"]["layout"]["center"]=[e for e in config["bar"]["layout"]["center"] if e["id"]!="vgs.clock"]
-with open(path+".tmp","w") as out: json.dump(config,out)
-os.replace(path+".tmp",path)
-PY
-  expect_poll "control: placement rejects a missing Clock widget" False fresh_bar_complete
+  fresh_clock_edit unplace
+  expect_poll "control: placement rejects a missing Clock widget" deviation fresh_bar_placement
   fresh_restore
   expect "control: enabled Mouse can be placed" ok ipc shell setPluginPlaced vgs.mouse true
-  expect_poll "control: placement rejects any Mouse placement" False fresh_bar_complete
+  expect_poll "control: placement rejects any Mouse placement" deviation fresh_bar_placement
   fresh_restore
   geometry expect_poll "rendered placement returns after all controls" drawn fresh_bar_rendered
   # A widget dragged off the bar. While the press holds it off the bar,
@@ -666,7 +696,16 @@ print(json.dumps(out))' "$offbar_start" <<<"$rows"
   offbar_bar="$(surface_box vgs:bar)" || fail "the bar's box is unreadable for the off-bar drags"
   read -r offbar_bx offbar_by offbar_bw offbar_bh < <(py_reply 'import json,sys; print(*[int(v) for v in json.load(sys.stdin)])' <<<"$offbar_bar") || fail "the bar's box is unreadable: $offbar_bar"
   offbar_far=$((offbar_by + 2 * offbar_bh + 40))
-  offbar_right="$(ipc shell listShellConfig | py_reply 'import json,sys; print(json.load(sys.stdin)["bar"]["layout"]["right"][-1]["id"])')" || fail "the right section's last widget is unreadable"
+  offbar_right="$(ipc smoke barParticipationGeometry "$offbar_key" | py_reply 'import json,sys
+right=next(s for s in json.load(sys.stdin)["sections"] if s["section"]=="right")
+drop=right["drop"]; shown=drop.get("shown",drop); whole=[]
+for entry in right["entries"]:
+    if not entry["present"] or not entry["visible"]: continue
+    x,_,width,height=entry["box"]; x+=drop["x"]
+    if width>0 and height>0 and x>=shown["x"]-0.5 and x+width<=shown["x"]+shown["width"]+0.5:
+        whole.append((x,entry["id"]))
+print(max(whole)[1] if whole else "absent")')" || return
+  [[ $offbar_right != absent ]] || { fail "the right viewport shows no whole widget for the off-bar drags"; return 1; }
   offbar_right_x="$(ipc smoke instanceGeometry "$offbar_key" "$offbar_right" | py_reply 'import json,sys; b=json.load(sys.stdin); print(int(b[0]+b[2]/2))')" || fail "the right section's last widget has no box"
   offbar_drag "the rightmost widget held far below its own slot" "$offbar_right" -24 "$offbar_right_x" "$offbar_far" || fail "the drag of the rightmost widget below its own slot completes"
   geometry expect "a release far below its own slot asks to remove the rightmost widget, and the widget and the question stay where the drag started for 2 s" '[]' offbar_still "$offbar_right"
@@ -827,16 +866,18 @@ print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=
   # zone_planted names those placed.
   zone_plant() {
     zone_planted="$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(json.dumps(r[:int(sys.argv[2])] if sys.argv[2] else r))' "$zone_right" "${1:-}")" || return 1
-    python3 - "$home/.config/vgshell/shell.json" "$zone_planted" "$zone_right" <<'PYZONE'
+    python3 - "$home/.config/vgshell/shell.json" "$zone_planted" "$zone_right" "$fresh_want" <<'PYZONE'
 import json, os, sys
 path, right, owner = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
 config = json.load(open(path))
-# A widget off the layout with a plugins row stays off the bar, as the
-# owner's Passwordless Sudo does; with none, first presence places it.
+left, center = ["vgs.launcher", "vgs.workspaces", "vgs.tray"], ["vgs.clock"]
+# Keep every intentionally omitted widget off the bar when a zone
+# control restarts the shell and first presence runs again.
+defaults = [ident for ids in json.loads(sys.argv[4]).values() for ident in ids]
 rows = config.setdefault("plugins", [])
 held = {r["id"] for r in rows}
-rows += [{"id": i} for i in owner + ["vgs.sudo"] if i not in right and i not in held]
-entries = [{"id": i} for i in right]
+placed = set(left + center + right)
+rows += [{"id": i} for i in dict.fromkeys(owner + defaults) if i not in placed and i not in held]
 for pid, values in (("vgs.sysmon", {"cpuTemperature": True, "gpuTemperature": True, "showSwap": True, "showMemory": True, "memoryUnit": "percent", "layout": "One line"}),
                     ("vgs.traffic", {"layout": "One line"})):
     if pid not in right: continue
@@ -845,8 +886,8 @@ for pid, values in (("vgs.sysmon", {"cpuTemperature": True, "gpuTemperature": Tr
         row = {"id": pid}
         rows.append(row)
     row.update(values)
-config["bar"] = {"id": "vgs.bar", "layout": {"left": [{"id": "vgs.launcher"}, {"id": "vgs.workspaces"}, {"id": "vgs.tray"}],
-                                             "center": [{"id": "vgs.clock"}], "right": entries}}
+config["bar"] = {"id": "vgs.bar", "layout": {section: [{"id": ident} for ident in ids]
+                                             for section, ids in (("left", left), ("center", center), ("right", right))}}
 with open(path + ".tmp", "w") as out:
     json.dump(config, out)
 os.replace(path + ".tmp", path)
@@ -1368,8 +1409,7 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   # 400 + 30 % of the XDR's 400..50000, 15280, little-endian after report id 1.
   expect_poll "the fresh profile's set reaches the HID fake" 01b03b00000000 fresh_xdr
   stop_shell
-  kill -TERM "$fresh_tray_pid" 2>/dev/null || true
-  wait "$fresh_tray_pid" 2>/dev/null || true
+  fresh_stop_tray
   expect "the HID fake's reports return to what the fresh profile found" restored fresh_hid restore "$fresh_history/hid.reports"
   expect "the XDR answers the report it held before the fresh profile" "$fresh_xdr_before" fresh_xdr
   fresh_restore_files

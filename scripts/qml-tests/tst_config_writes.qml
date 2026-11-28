@@ -17,7 +17,7 @@ Item {
 
     // In the writer's own form, so a write that returns the file to it
     // writes the bytes the file held before.
-    readonly property string baseText: JSON.stringify({ version: 8 }, null, 2) + "\n"
+    readonly property string baseText: JSON.stringify({ version: Config.formatVersion }, null, 2) + "\n"
 
     // Adds `nested` once the outer write's `outer` arrives.
     Component {
@@ -130,18 +130,19 @@ Item {
             fail("no package review compare reader");
         }
 
-        // expected-log: newer: version=9 supported=8 -- an installed build refuses a newer build's file
+        // expected-log: newer: version= -- an installed build refuses a newer build's file
         function test_newer_file_is_exposed_and_never_written() {
             Config.user = null;
             Config.userText = null;
             Config.publish();
-            const bytes = "{\"version\":9,\"plugins\":\"unknown format\"}\n";
+            const newerVersion = Config.formatVersion + 1;
+            const bytes = JSON.stringify({ version: newerVersion, plugins: "unknown format" }) + "\n";
             finishNextRead(Config.userPath, bytes);
             compare(Config.userState, "newer");
-            compare(Config.newerVersion, 9);
+            compare(Config.newerVersion, newerVersion);
             compare(Config.user, null);
-            compare(Config.effective, { version: 8 });
-            verify(Config.writeUser({ version: 8, lost: true }) !== "ok");
+            compare(Config.effective, { version: Config.formatVersion });
+            verify(Config.writeUser({ version: Config.formatVersion, lost: true }) !== "ok");
             compare(view(Config.userPath).content, bytes);
         }
 
@@ -157,7 +158,7 @@ Item {
             first[first.indexOf(120)] = 255;
             finishNextRead(Config.userPath, ' \r\n{ "version":3, "note":"\ufffd"}\r\n', new Uint8Array(first).buffer);
             compare(Config.userState, "loaded");
-            compare(Config.user.version, 8);
+            compare(Config.user.version, Config.formatVersion);
             compare(Array.from(new Uint8Array(copy.diskData)), first);
             verify(Config.preConversionPresent);
             finishNextRead(Config.userPath, Config.userText);
@@ -165,7 +166,70 @@ Item {
             const second = '\t{"version":3,"note":"next"}\n';
             finishNextRead(Config.userPath, second);
             compare(Array.from(new Uint8Array(copy.diskData)), bytesOf(second));
-            fileHolds({ version: 8, note: "next" });
+            fileHolds({ version: Config.formatVersion, note: "next" });
+        }
+
+        function defaultBarV8() {
+            return { id: "vgs.bar", layout: {
+                left: ["vgs.launcher", "vgs.workspaces", "vgs.tray", "vgs.local-sync"],
+                center: ["vgs.clock"],
+                right: ["vgs.sudo", "vgs.tailscale", "vgs.vpn", "vgs.network", "vgs.bluetooth",
+                    "vgs.sound", "vgs.displays", "vgs.keyboard", "vgs.settings"]
+            } };
+        }
+
+        function test_saved_default_bar_conversion_data() {
+            const predecessor = defaultBarV8();
+            const rows = ids => ids.map(id => ({ id: id }));
+            const layout = { left: rows(predecessor.layout.left), center: rows(predecessor.layout.center), right: rows(predecessor.layout.right) };
+            const bar = { id: predecessor.id, layout: layout };
+            return [
+                { tag: "copied default", fields: { bar: bar }, replaceLayout: true, splitClaim: true },
+                { tag: "copied default using implicit bar id", fields: { bar: { layout: layout } }, replaceLayout: true },
+                { tag: "different bar id", fields: { bar: { id: "acme.bar", layout: layout } }, replaceLayout: false },
+                { tag: "one different widget", fields: { bar: { id: bar.id, layout: Object.assign({}, layout, {
+                    center: rows(["acme.widget"])
+                }) } }, replaceLayout: false },
+                { tag: "user-provided predecessor cannot overwrite the bar", fields: {
+                    defaultBarV8: { id: "acme.bar", layout: predecessor.layout },
+                    bar: { id: "acme.bar", layout: layout }
+                }, replaceLayout: false },
+                { tag: "other bar metadata", fields: { bar: Object.assign({}, bar, { keep: false }) }, replaceLayout: false },
+                { tag: "no saved bar", fields: {}, replaceLayout: false },
+                { tag: "skipped Clock extraction", fields: { version: 7, bar: { id: bar.id, layout: Object.assign({}, layout, {
+                    center: rows(["vgs.bar/center-clock"])
+                }) } }, replaceLayout: true },
+                { tag: "current file keeps an explicitly chosen old layout", fields: { version: Config.formatVersion, bar: bar }, replaceLayout: false }
+            ];
+        }
+
+        function test_saved_default_bar_conversion(row) {
+            const shippedBar = { id: "vgs.bar", layout: { left: [{ id: "vgs.capture" }], center: [{ id: "vgs.clock" }], right: [{ id: "vgs.tailscale" }] } };
+            const shipped = { version: Config.formatVersion, bar: shippedBar, defaultBarV8: defaultBarV8(),
+                builtinWidgetMigration: { formerId: "vgs.bar/center-clock", to: "vgs.clock", keys: ["clockFormat"] } };
+            const saved = Object.assign({ version: 8, plugins: [{ id: "vgs.clock", clockFormat: "HH:mm" }, { id: "vgs.vpn", choice: false }],
+                disabledPlugins: ["vgs.vpn"], unrelated: { keep: true } }, row.fields);
+            const want = Object.assign({}, saved, { version: Config.formatVersion });
+            if (row.replaceLayout) want.bar = Object.assign({}, saved.bar, { layout: shippedBar.layout });
+            const writes = saved.version === Config.formatVersion ? 0 : 1;
+            let saves = 0;
+            const counted = () => { saves += 1; };
+            try {
+                finishNextRead(Config.shippedPath, JSON.stringify(shipped));
+                if (row.splitClaim) Config.adoptRenames({}, [{ from: "vgs.vpn", to: "vgs.tailscale", keys: ["choice"] }]);
+                watched(Config.userPath).saved.connect(counted);
+                finishNextRead(Config.userPath, JSON.stringify(saved));
+                compare(Config.userState, "loaded");
+                compare(Config.user, want);
+                fileHolds(want);
+                compare(Config.effective.bar, want.bar === undefined ? shippedBar : want.bar);
+                compare(saves, writes);
+                finishNextRead(Config.userPath, Config.userText);
+                compare(saves, writes);
+            } finally {
+                watched(Config.userPath).saved.disconnect(counted);
+                finishNextRead(Config.shippedPath, root.baseText);
+            }
         }
 
         // expected-log: config: pre-conversion copy not saved: -- both the reported and false-success failures
@@ -175,11 +239,11 @@ Item {
                 ["reported", "retry"], ["lost", "retry"],
                 ["reported", "restore"], ["lost", "restore"]
             ];
-            const accepted = { version: 8, disabledPlugins: ["acme.off"], bar: { layout: { right: [{ id: "acme.kept" }] } } };
+            const accepted = { version: Config.formatVersion, disabledPlugins: ["acme.off"], bar: { layout: { right: [{ id: "acme.kept" }] } } };
             const acceptedBytes = JSON.stringify(accepted) + "\n";
             for (const [kind, recovery] of cases) {
                 finishNextRead(Config.userPath, acceptedBytes);
-                const converted = { version: 8, disabledPlugins: [], bar: { layout: { right: [{ id: "acme.other-" + kind + "-" + recovery }] } } };
+                const converted = { version: Config.formatVersion, disabledPlugins: [], bar: { layout: { right: [{ id: "acme.other-" + kind + "-" + recovery }] } } };
                 const bytes = JSON.stringify(Object.assign({}, converted, { version: 3 })) + "\n";
                 // A lost write must find stale bytes, never a prior row's
                 // successful retry of the same source.
@@ -191,7 +255,7 @@ Item {
                 compare(Config.user, converted);
                 compare(Config.effective, converted);
                 compare(view(Config.userPath).content, bytes);
-                verify(Config.writeUser({ version: 8, lost: true }) !== "ok");
+                verify(Config.writeUser({ version: Config.formatVersion, lost: true }) !== "ok");
                 compare(view(Config.userPath).content, bytes);
                 finishNextRead(Config.userPath, recovery === "retry" ? bytes : acceptedBytes);
                 compare(Config.userState, "loaded");
@@ -214,7 +278,7 @@ Item {
         }
 
         function test_package_review_write_preserves_absence_and_other_settings() {
-            const user = { version: 8, packages: { elevate: "doas", review: { agent: "codex", command: "" } }, unrelated: { keep: true } };
+            const user = { version: Config.formatVersion, packages: { elevate: "doas", review: { agent: "codex", command: "" } }, unrelated: { keep: true } };
             const bytes = JSON.stringify(user);
             finishNextRead(Config.userPath, bytes);
             const reader = compareReader();
@@ -232,7 +296,7 @@ Item {
             for (const saved of [undefined, false, true]) {
                 const row = { id: manifest.id };
                 if (saved !== undefined) row.twoWaySync = saved;
-                const user = { version: 8, plugins: [row, { id: "acme.other", keep: true }], unrelated: 7 };
+                const user = { version: Config.formatVersion, plugins: [row, { id: "acme.other", keep: true }], unrelated: 7 };
                 const bytes = JSON.stringify(user);
                 finishNextRead(Config.userPath, bytes);
                 reader.blockingError = 0;
@@ -251,7 +315,7 @@ Item {
             const reader = compareReader();
             const bytes = Config.userText;
             reader.blockingError = 0;
-            reader.blockingContent = JSON.stringify({ version: 8, plugins: [{ id: manifest.id, twoWaySync: true }] });
+            reader.blockingContent = JSON.stringify({ version: Config.formatVersion, plugins: [{ id: manifest.id, twoWaySync: true }] });
             verify(Config.writeSettingIfAbsent(manifest, "twoWaySync", false) !== "ok");
             compare(Config.userText, bytes);
             reader.blockingError = FileViewError.PermissionDenied;
@@ -271,7 +335,7 @@ Item {
             view(Config.userPath).failRead(FileViewError.FileNotFound);
             reader.blockingError = FileViewError.FileNotFound;
             compare(Config.writeSettingIfAbsent(manifest, "twoWaySync", false), "ok");
-            fileHolds({ version: 8, plugins: [{ id: manifest.id, twoWaySync: false }] });
+            fileHolds({ version: Config.formatVersion, plugins: [{ id: manifest.id, twoWaySync: false }] });
             watched(Config.userPath).read();
             view(Config.userPath).failRead(FileViewError.FileNotFound);
             view(Config.userPath).failNextWrite = 28;
@@ -282,15 +346,15 @@ Item {
             reader.blockingError = 0;
             reader.blockingContent = root.baseText;
             compare(Config.writeSettingIfAbsent(manifest, "twoWaySync", false), "ok");
-            fileHolds({ version: 8, plugins: [{ id: manifest.id, twoWaySync: false }] });
+            fileHolds({ version: Config.formatVersion, plugins: [{ id: manifest.id, twoWaySync: false }] });
         }
 
         function test_retired_shortcuts_use_shipped_migration_data_and_write_current_values() {
             const replacements = [{ id: "acme.keys", shortcut: "talk", from: "SUPER+code:108", to: "SUPER+code:30" }];
             try {
-                finishNextRead(Config.shippedPath, JSON.stringify({ version: 8, shortcutKeyMigrations: replacements }));
+                finishNextRead(Config.shippedPath, JSON.stringify({ version: Config.formatVersion, shortcutKeyMigrations: replacements }));
                 finishNextRead(Config.userPath, JSON.stringify({ version: 3, plugins: [{ id: "acme.keys", keys: { talk: "super+CODE:00108", mute: null }, keep: true }] }));
-                const want = { version: 8, plugins: [{ id: "acme.keys", keys: { talk: "SUPER+code:30", mute: null }, keep: true }] };
+                const want = { version: Config.formatVersion, plugins: [{ id: "acme.keys", keys: { talk: "SUPER+code:30", mute: null }, keep: true }] };
                 compare(Config.user, want);
                 fileHolds(want);
                 finishNextRead(Config.userPath, JSON.stringify(want));
@@ -308,12 +372,12 @@ Item {
             let saves = 0;
             const counted = () => { saves += 1; };
             try {
-                finishNextRead(Config.shippedPath, JSON.stringify({ version: 8, shortcutKeyMigrations: replacements }));
+                finishNextRead(Config.shippedPath, JSON.stringify({ version: Config.formatVersion, shortcutKeyMigrations: replacements }));
                 watched(Config.userPath).saved.connect(counted);
                 finishNextRead(Config.userPath, JSON.stringify({ version: 4, plugins: [
                     { id: "acme.keys", keys: { talk: "SUPER+code:108", toggle: "super+ctrl+x", custom: null }, keep: false }
                 ] }));
-                const want = { version: 8, plugins: [
+                const want = { version: Config.formatVersion, plugins: [
                     { id: "acme.keys", keys: { talk: "SUPER+code:108", toggle: null, custom: null }, keep: false }
                 ] };
                 compare(Config.user, want);
@@ -347,11 +411,11 @@ Item {
         function test_conversation_conversion_is_written_once_from_shipped_authority() {
             const migration = { id: "acme.talk", mode: "mode", holdToTalk: "holdToTalk", modeValues: { hold: true, toggle: false, always: false }, voiceProvider: "voiceProvider", voiceAccount: "voiceAccount", retiredKey: "mute" };
             const old = { version: 5, plugins: [{ id: "acme.talk", mode: "always", voiceProvider: "auto", voiceAccount: "saved", keys: { talk: "ALT+F8", mute: ["SUPER+J", "ALT+F7"], custom: null }, keep: false }], disabledPlugins: ["acme.talk"], unrelated: 7 };
-            const want = { version: 8, plugins: [{ id: "acme.talk", voiceProvider: "local", voiceAccount: "saved", keys: { talk: "ALT+F8", custom: null }, keep: false, holdToTalk: false }], disabledPlugins: ["acme.talk"], unrelated: 7 };
+            const want = { version: Config.formatVersion, plugins: [{ id: "acme.talk", voiceProvider: "local", voiceAccount: "saved", keys: { talk: "ALT+F8", custom: null }, keep: false, holdToTalk: false }], disabledPlugins: ["acme.talk"], unrelated: 7 };
             let saves = 0;
             const counted = () => { saves += 1; };
             try {
-                finishNextRead(Config.shippedPath, JSON.stringify({ version: 8, conversationSettingsMigration: migration }));
+                finishNextRead(Config.shippedPath, JSON.stringify({ version: Config.formatVersion, conversationSettingsMigration: migration }));
                 watched(Config.userPath).saved.connect(counted);
                 finishNextRead(Config.userPath, JSON.stringify(old));
                 compare(Config.user, want);
@@ -377,8 +441,8 @@ Item {
         function init() {
             finishNextRead(Config.userPath, "{\"version\": 6, \"reset\": true}\n");
             finishNextRead(Config.userPath, root.baseText);
-            compare(Config.user, { version: 8 });
-            compare(Config.effective, { version: 8 });
+            compare(Config.user, { version: Config.formatVersion });
+            compare(Config.effective, { version: Config.formatVersion });
         }
 
         // No case's rename map reaches the next case's reads.
@@ -396,7 +460,7 @@ Item {
             Config.adoptRenames({ "acme.old": "acme.new" });
             watched(Config.userPath).saved.disconnect(counted);
             compare(saves, 1);
-            const renamed = { version: 8, disabledPlugins: ["acme.new"], bar: { layout: { right: [{ id: "acme.new" }] } } };
+            const renamed = { version: Config.formatVersion, disabledPlugins: ["acme.new"], bar: { layout: { right: [{ id: "acme.new" }] } } };
             fileHolds(renamed);
             compare(Config.user, renamed);
             compare(Config.effective, renamed);
@@ -407,8 +471,8 @@ Item {
             Config.adoptRenames({ "acme.old": "acme.new" });
             finishNextRead(Config.userPath, "{\"version\": 6, \"disabledPlugins\": [\"acme.old\"]}\n");
             compare(disabled.seen, [["acme.new"]]);
-            fileHolds({ version: 8, disabledPlugins: ["acme.new"] });
-            compare(Config.effective, { version: 8, disabledPlugins: ["acme.new"] });
+            fileHolds({ version: Config.formatVersion, disabledPlugins: ["acme.new"] });
+            compare(Config.effective, { version: Config.formatVersion, disabledPlugins: ["acme.new"] });
         }
 
         // expected-log: config: user file not written at -- the planted write failure
@@ -418,19 +482,19 @@ Item {
             view(Config.userPath).failNextWrite = 28;
             Config.adoptRenames({ "acme.old": "acme.new" });
             verify(Config.saveError !== "", "saveError=" + Config.saveError);
-            compare(Config.user, { version: 8, disabledPlugins: ["acme.new"] });
-            compare(Config.effective, { version: 8, disabledPlugins: ["acme.new"] });
+            compare(Config.user, { version: Config.formatVersion, disabledPlugins: ["acme.new"] });
+            compare(Config.effective, { version: Config.formatVersion, disabledPlugins: ["acme.new"] });
         }
 
         readonly property var splitClaims: [{ from: "acme.source", to: "acme.split", keys: ["keep"] }]
 
         function test_split_after_rename_writes_once_and_repeated_reads_do_nothing() {
-            finishNextRead(Config.userPath, JSON.stringify({ version: 8, disabledPlugins: ["acme.old"], plugins: [{ id: "acme.old", keep: false, retired: 1 }] }));
+            finishNextRead(Config.userPath, JSON.stringify({ version: Config.formatVersion, disabledPlugins: ["acme.old"], plugins: [{ id: "acme.old", keep: false, retired: 1 }] }));
             let saves = 0;
             const counted = () => { saves += 1; };
             watched(Config.userPath).saved.connect(counted);
             Config.adoptRenames({ "acme.old": "acme.source" }, splitClaims);
-            const want = { version: 8, disabledPlugins: ["acme.source", "acme.split"], plugins: [{ id: "acme.source", keep: false, retired: 1 }, { id: "acme.split", keep: false }] };
+            const want = { version: Config.formatVersion, disabledPlugins: ["acme.source", "acme.split"], plugins: [{ id: "acme.source", keep: false, retired: 1 }, { id: "acme.split", keep: false }] };
             fileHolds(want);
             Config.adoptRenames({ "acme.old": "acme.source" }, splitClaims);
             finishNextRead(Config.userPath, JSON.stringify(want));
@@ -445,9 +509,9 @@ Item {
             let saves = 0;
             const counted = () => { saves += 1; };
             watched(Config.userPath).saved.connect(counted);
-            const bytes = JSON.stringify({ version: 8, disabledPlugins: ["acme.source"] });
+            const bytes = JSON.stringify({ version: Config.formatVersion, disabledPlugins: ["acme.source"] });
             finishNextRead(Config.userPath, bytes);
-            const want = { version: 8, disabledPlugins: ["acme.source", "acme.split"], plugins: [{ id: "acme.split" }] };
+            const want = { version: Config.formatVersion, disabledPlugins: ["acme.source", "acme.split"], plugins: [{ id: "acme.split" }] };
             compare(disabled.seen, [["acme.source", "acme.split"]]);
             fileHolds(want);
             // A later external edit can again predate this declaration.
@@ -462,8 +526,8 @@ Item {
             watched(Config.userPath).read();
             view(Config.userPath).failRead(FileViewError.FileNotFound);
             compare(Config.userState, "absent");
-            compare(Config.writeUser({ version: 8, disabledPlugins: ["acme.source"] }), "ok");
-            const want = { version: 8, disabledPlugins: ["acme.source"], plugins: [{ id: "acme.split" }, { id: "acme.another" }] };
+            compare(Config.writeUser({ version: Config.formatVersion, disabledPlugins: ["acme.source"] }), "ok");
+            const want = { version: Config.formatVersion, disabledPlugins: ["acme.source"], plugins: [{ id: "acme.split" }, { id: "acme.another" }] };
             fileHolds(want);
             finishNextRead(Config.userPath, JSON.stringify(want));
             compare(Config.effective, want);
@@ -471,22 +535,22 @@ Item {
 
         function test_write_from_a_write_handler_keeps_both() {
             const adds = createTemporaryObject(addsComponent, root);
-            compare(Config.writeUser({ version: 8, outer: 1 }), "ok");
+            compare(Config.writeUser({ version: Config.formatVersion, outer: 1 }), "ok");
             compare(adds.answers, ["ok"]);
-            fileHolds({ version: 8, outer: 1, nested: 2 });
-            compare(Config.user, { version: 8, outer: 1, nested: 2 });
-            compare(Config.effective, { version: 8, outer: 1, nested: 2 });
+            fileHolds({ version: Config.formatVersion, outer: 1, nested: 2 });
+            compare(Config.user, { version: Config.formatVersion, outer: 1, nested: 2 });
+            compare(Config.effective, { version: Config.formatVersion, outer: 1, nested: 2 });
         }
 
         function test_write_back_to_the_earlier_bytes_is_written() {
             const clears = createTemporaryObject(clearsComponent, root);
             for (const round of [1, 2]) {
-                compare(Config.writeUser({ version: 8, notice: "round-" + round }), "ok");
+                compare(Config.writeUser({ version: Config.formatVersion, notice: "round-" + round }), "ok");
                 compare(clears.answers.length, round);
                 compare(clears.answers[round - 1], "ok");
-                fileHolds({ version: 8 });
-                compare(Config.user, { version: 8 });
-                compare(Config.effective, { version: 8 });
+                fileHolds({ version: Config.formatVersion });
+                compare(Config.user, { version: Config.formatVersion });
+                compare(Config.effective, { version: Config.formatVersion });
             }
         }
 
@@ -494,9 +558,9 @@ Item {
             const reads = createTemporaryObject(readsComponent, root);
             finishNextRead(Config.userPath, "{\"version\": 6, \"read\": 1}\n");
             compare(reads.answers, ["ok"]);
-            fileHolds({ version: 8, read: 1, nested: 2 });
-            compare(Config.user, { version: 8, read: 1, nested: 2 });
-            compare(Config.effective, { version: 8, read: 1, nested: 2 });
+            fileHolds({ version: Config.formatVersion, read: 1, nested: 2 });
+            compare(Config.user, { version: Config.formatVersion, read: 1, nested: 2 });
+            compare(Config.effective, { version: Config.formatVersion, read: 1, nested: 2 });
         }
 
         // The warning is taken by ignoreWarning, which fails the case when
@@ -507,14 +571,14 @@ Item {
             turn.triggered.connect(seen);
             ignoreWarning(/^config: publish did not settle: repeats=16 file=.* writer=expression for onCountChanged@.*tst_config_writes\.qml:/);
             turn.start();
-            compare(Config.writeUser({ version: 8, count: 0 }), "ok");
+            compare(Config.writeUser({ version: Config.formatVersion, count: 0 }), "ok");
             verify(counts.writes > 1 && counts.writes < counts.cap, "writes=" + counts.writes);
             tryVerify(() => turn.writesSeen >= 0, 5000);
             verify(turn.writesSeen < counts.cap, "writes=" + turn.writesSeen);
             tryCompare(counts, "writes", counts.cap, 5000);
-            fileHolds({ version: 8, count: counts.cap });
-            compare(Config.user, { version: 8, count: counts.cap });
-            compare(Config.effective, { version: 8, count: counts.cap });
+            fileHolds({ version: Config.formatVersion, count: counts.cap });
+            compare(Config.user, { version: Config.formatVersion, count: counts.cap });
+            compare(Config.effective, { version: Config.formatVersion, count: counts.cap });
             turn.triggered.disconnect(seen);
         }
     }

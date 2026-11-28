@@ -14,6 +14,8 @@ The bar shows plugin widgets at the top of each screen.
 
 ## Setup
 
+When updating, a saved copy of the previous default bar layout switches to the new default, which leaves VPN and Keyboard out of the bar. To put either widget back, right-click an empty spot where you want it, choose **Manage widgets**, and turn on **VPN** or **Keyboard**.
+
 | Setting | What it changes |
 | --- | --- |
 | Hide top bar | Hides the bar on every screen. |
