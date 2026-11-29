@@ -482,19 +482,20 @@ themes_click_item() {
     exit 1
   )
 }
-# Whether the panel draws the enabled item TYPE reading TEXT: shown or
-# absent. A running apply disables the rows and a running catalog action
-# the buttons.
-themes_item_shown() { [[ $(ipc smoke itemGeometry panel vgs.themes "$1" "$2") != absent ]] && echo shown || echo absent; }
+# Both Probe readers look up the same visible, enabled item. For a
+# NavigationRow, revealText also scrolls it into view on that reading.
+# A running apply disables the rows and a running catalog action the buttons.
+themes_item_shown() { [[ $1 != absent ]] && echo shown || echo absent; }
 # themes_item_ready TYPE TEXT: 0 once themes_item_shown reads shown,
 # polled every 0.2 s for smoke_poll_bound_ms; a list item is revealed in
 # its view at each reading. 1 when it never shows, with no click.
 themes_item_ready() {
-  local _
+  local _ reading reader=itemGeometry
+  [[ $1 != NavigationRow ]] || reader=revealText
   smoke_poll_tries 200
   for _ in $(seq 1 "$smoke_poll_n"); do
-    if [[ $1 == NavigationRow ]]; then ipc smoke revealText panel vgs.themes NavigationRow "$2" >/dev/null || true; fi
-    [[ $(themes_item_shown "$1" "$2") == shown ]] && return 0
+    reading="$(ipc smoke "$reader" panel vgs.themes "$1" "$2")" || return
+    [[ $(themes_item_shown "$reading") == shown ]] && return 0
     sleep 0.2
   done
   printf 'themes-click: refused item=[%s %s] shown=absent\n' "$1" "$2" >&2
@@ -504,7 +505,6 @@ themes_item_ready() {
 # shows.
 click_row() {
   themes_item_ready NavigationRow "$1" || return 1
-  ipc smoke revealText panel vgs.themes NavigationRow "$1" >/dev/null || true
   themes_click_item NavigationRow "$1"
 }
 # Whether the panel draws a label reading TEXT: True or False.

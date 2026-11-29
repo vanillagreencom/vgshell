@@ -608,23 +608,33 @@ expect_poll "the page change back returns the body to its top" '[0]' page_top
 # metadata and single optional tool fit without a cue, so the cue reads both
 # ways. The control gives the judge a client one pixel shorter than its
 # measured last row, without a cue: the judge reads it cut.
-# fit_state: the Plugins client as [x, y, w, h], its height target, the
-# window's implicitHeight, and where the shown page ends (Probe paneEnd),
-# as one object; a state word while one is absent.
-fit_state() {
+# fit_settled SNAPSHOT: read the Plugins client, its target height and
+# where the shown page ends. Keep the reading for the geometry judge
+# only once the client, target and content heights agree.
+fit_settled() {
   local client target
   client="$(one_window Plugins)" || return
   [[ $client == \[* ]] || { printf 'client-%s\n' "$client"; return; }
   target="$(ipc smoke readInstance window vgs.settings implicitHeight)" || return
   [[ $target =~ ^[0-9]+$ ]] || { printf 'target-%s\n' "$target"; return; }
-  ipc smoke paneEnd window vgs.settings | py_reply 'import json,sys; print(json.dumps({"client": json.loads(sys.argv[1]), "target": int(sys.argv[2]), "end": json.load(sys.stdin)}))' "$client" "$target"
+  ipc smoke paneEnd window vgs.settings | py_reply '
+import json, pathlib, sys
+client, target, end = json.loads(sys.argv[1]), int(sys.argv[2]), json.load(sys.stdin)
+h, content = client[3], end["height"]
+if h == target == content:
+    pathlib.Path(sys.argv[3]).write_text(json.dumps({"client": client, "target": target, "end": end}))
+    print("settled")
+else:
+    print(json.dumps([h, target, content]))' "$client" "$target" "$1"
 }
-# fit_settled: `settled` once the client is its target and the window's
-# content is the client's height, else those three. An odd height change
-# asks the exact height: the resize and the move go as one request, so no
-# half-pixel top reaches a configure.
-fit_settled() { fit_state | py_reply 'import json,sys; d=json.load(sys.stdin); h=d["client"][3]; e=d["end"]; print("settled" if h == d["target"] and e["height"] == h else json.dumps([h, d["target"], e["height"]]))'; }
-# fit_judge READING [HEIGHT CUE]: one plugin's Details from its fit_state
+fit_poll() { # LABEL, sets fit_reading
+  local snapshot="$sandbox/settings-fit.json" before="$failures"
+  fit_reading=unread
+  : >"$snapshot" || { fail "$1: the settled reading file could not be prepared"; return; }
+  expect_poll "$1" settled fit_settled "$snapshot" || return
+  if [[ $failures == "$before" && -s $snapshot ]]; then fit_reading="$(<"$snapshot")"; fi
+}
+# fit_judge READING [HEIGHT CUE]: one plugin's settled Details reading
 # READING: `fits` when its last row ends inside the window's height, `cued`
 # when it ends below it and the bottom cue shows, else `cut`. HEIGHT and
 # CUE stand in for the window's height and its cue, for the control.
@@ -640,25 +650,25 @@ fit_field() { printf '%s\n' "$1" | py_reply 'import json,sys; d=json.load(sys.st
 # fit_change BEFORE AFTER: [same top-left, same width, target height] from
 # BEFORE's client to AFTER's, independent of which tab is taller.
 fit_change() { printf '%s\n' "$2" | py_reply 'import json,sys; a=json.loads(sys.argv[1])["client"]; d=json.load(sys.stdin); b=d["client"]; print(json.dumps([a[:2] == b[:2], a[2] == b[2], b[3] == d["target"]]))' "$1"; }
-fit_client() { fit_state | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["client"]))'; }
+fit_client() { printf '%s\n' "$1" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["client"]))'; }
 for vpn_page in vgs.tailscale vgs.vpn; do
 expect "the window opens the VPN page" ok ipc smoke invokeInstance window vgs.settings openPlugin "$vpn_page"
 expect_poll "the VPN page opens on Settings" 0 settings_tab
-expect_poll "the window takes the VPN Settings height" settled fit_settled
-vpn_settings="$(fit_state)" || vpn_settings=unread
+fit_poll "the window takes the VPN Settings height"
+vpn_settings="$fit_reading"
 [[ $vpn_settings == \{* ]] || fail "the window's VPN Settings reading: got $vpn_settings"
 settings_details
-expect_poll "the window takes the VPN Details height" settled fit_settled
-vpn_details="$(fit_state)" || vpn_details=unread
+fit_poll "the window takes the VPN Details height"
+vpn_details="$fit_reading"
 [[ $vpn_details == \{* ]] || fail "the window's VPN Details reading: got $vpn_details"
 expect "VPN Details takes its target height at the same top-left and width" '[true, true, true]' fit_change "$vpn_settings" "$vpn_details"
 vpn_cut_height="$(printf '%s\n' "$vpn_details" | py_reply 'import json,sys; print(json.load(sys.stdin)["end"]["lastRowBottom"] - 1)')" || vpn_cut_height=unread
 expect "control: VPN Details in a client shorter than its last row without a cue is cut" cut fit_judge "$vpn_details" "$vpn_cut_height" false
 settings_tab_click Settings || fail "the click on VPN's Settings tab failed"
 expect_poll "VPN's Settings tab shows again" 0 settings_tab
-expect_poll "the window takes the VPN Settings height again" settled fit_settled
-vpn_settings_box="$(printf '%s\n' "$vpn_settings" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["client"]))')" || vpn_settings_box=unread
-expect "the window returns to the VPN Settings box" "$vpn_settings_box" fit_client
+fit_poll "the window takes the VPN Settings height again"
+vpn_settings_box="$(fit_client "$vpn_settings")" || vpn_settings_box=unread
+expect "the window returns to the VPN Settings box" "$vpn_settings_box" fit_client "$fit_reading"
 done
 fit_ids="$(settings_rows | py_reply 'import json,sys; print(" ".join(r["id"] for r in json.load(sys.stdin)))')" || fit_ids=""
 [[ " $fit_ids " == *" vgs.windows "* && " $fit_ids " == *" acme.bare "* && " $fit_ids " == *" acme.settings-scroll "* && " $fit_ids " == *" acme.probe "* && " $fit_ids " == *" vgs.settings "* ]] || { fail "the manager's geometry inventory lacks a required plugin: got $fit_ids"; return 1; }
@@ -674,8 +684,7 @@ for fit_id in $fit_ids; do
     cp -- "$smoke_log_dir/settings-inputs-$fit_id.json" "$smoke_log_dir/settings-inputs-control-$fit_id.json" || { fail "the settings input control reading could not be retained"; return 1; }
   fi
   settings_details
-  expect_poll "the window takes $fit_id's Details height" settled fit_settled
-  fit_reading="$(fit_state)" || fit_reading=unread
+  fit_poll "the window takes $fit_id's Details height"
   [[ $fit_id == acme.settings-scroll ]] && overflow_details="$fit_reading"
   [[ $fit_id == acme.bare ]] && bare_details="$fit_reading"
   fit_verdict="$(fit_judge "$fit_reading")" || fit_verdict=unread

@@ -815,15 +815,24 @@ python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-bubble-routes \
   "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_bubble_parent_gates" "$jarvis_key_gates"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" --held-approvals "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" --chained-engine "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
+# Distinct alphabetic words wrap beyond the last three lines at the widest
+# bubble without clipping a word. Fewer words take fewer real reveal steps.
+jarvis_bubble_reply='scripted reply adventurous conservationists photograph multicolored hummingbirds alongside endangered butterflies '
+jarvis_bubble_reply+='while documenting speckled caterpillars transparent dragonflies and iridescent damselflies near windswept headlands '
+jarvis_bubble_reply+='overlooking sheltered waterways between mountainous archipelagos before thunderstorms gather overhead'
 # The scripted preparer emitted this private sibling module beside the
-# daemon. Enrich its receipt with the state at the actual capture open.
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" <<'PY'
+# daemon. Give its chained driver the bubble's expected reply and enrich
+# its capture receipt with the state at the actual open.
+python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" "$jarvis_bubble_reply" <<'PY'
 from pathlib import Path
-import sys
+import json, sys
 p=Path(sys.argv[1]); assert not p.is_symlink()
 s=p.read_text(); needle='record("capture-open", e);'
 assert s.count(needle)==1
 changed=s.replace(needle, 'record("capture-open", { ...e, visibility: state().visibility, barIndicator: state().barIndicator, indicator: state().indicator });')
+reply_needle='const REPLY = ["scripted reply"].concat(ALPHABET, ALPHABET.slice().reverse()).join(" ");'
+assert s.count(reply_needle)==1
+changed=changed.replace(reply_needle, 'const REPLY = ' + json.dumps(sys.argv[2]) + ';')
 assert changed!=s
 p.write_text(changed)
 PY
@@ -971,8 +980,6 @@ expect_poll "the client below Jarvis has keyboard focus again" '["smoke.other", 
 
 # The chained engine says no filler before "scripted utterance"'s reply, so
 # the caption carries the reply alone.
-jarvis_bubble_reply="$("$node_bin" -e 'process.stdout.write(require(process.argv[1]).REPLY)' "$source_repo/scripts/fixtures/jarvis/scripted.js")" ||
-  fail "the scripted reply is readable"
 jarvis_bubble_begin
 jarvis_key_gate partial
 expect_poll "a partial leaves the utterance collecting" collecting jarvis_key_state turn
