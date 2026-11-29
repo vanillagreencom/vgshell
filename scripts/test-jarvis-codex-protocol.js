@@ -4,8 +4,8 @@
 // (fixtures/jarvis-codex/app-server.schema.json); every line it narrows comes
 // from the sanitized 0.160.0 recording in fixtures/jarvis-codex/recorded.ndjson,
 // made 2026-10-02 against a loopback model stub with no account, or is a
-// synthetic refusal row. Its feature list is codex-cli 0.171.0's reading for
-// a Jarvis thread, captured on 2026-11-21 with no account.
+// synthetic refusal row. Its feature list is codex-cli 0.172.0's reading for
+// a Jarvis thread, captured on 2026-11-29 with no account.
 // Mutants run in J09.
 "use strict";
 const { assert, fs, path, tree, world, mutant } = require("./fixtures/jarvis/policy.js");
