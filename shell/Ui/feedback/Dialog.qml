@@ -42,6 +42,11 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // when it leaves the key unaccepted, and Escape rejects while `modal`
 // holds. While `busy` holds, every action is disabled, a Spinner turns
 // beside them, and no key and no press answers.
+//
+// `bodyRoom` is the height the content can take under the cap, Pane's own:
+// it reads no height of the content, so an item sized from it, such as a
+// long question that scrolls above a field, fills what the header, the
+// rest of the content and the actions leave without a binding loop.
 FocusScope {
     id: root
 
@@ -59,6 +64,7 @@ FocusScope {
     readonly property var entries: dismissable(actions.map(entryOf))
     readonly property int acceptIndex: entries.findIndex(entry => entry.role === "accept")
     readonly property int focusIndex: entries.findIndex(entry => entry.focused)
+    readonly property alias bodyRoom: pane.bodyRoom
     readonly property real maximumHeight: {
         const height = availableHeight > 0 ? availableHeight : root.screenHeight();
         return height > 0 ? height * Theme.dialog.maxHeightShare : Theme.size.panel.maxHeight;

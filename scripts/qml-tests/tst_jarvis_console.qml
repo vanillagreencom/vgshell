@@ -111,7 +111,9 @@ Item {
             tryVerify(() => link.underlined.some(span => span.index === index), 2000, "the words are laid out");
             verify(renderedFrame(link), "the window draws the words");
             const span = link.underlined.find(item => item.index === index);
-            mouseClick(link, (span.left + span.right) / 2, span.line * link.linePitch + link.linePitch / 2);
+            // A Markdown text's spans hold their own line's top and height.
+            const y = span.top !== undefined ? span.top + span.height / 2 : span.line * link.linePitch + link.linePitch / 2;
+            mouseClick(link, (span.left + span.right) / 2, y);
         }
         function ask(id, what) {
             return { id: id, revision: "one", kind: "jarvis-ask", what: what, askedBy: { id: "jarvis", name: "Jarvis" },
@@ -472,21 +474,22 @@ Item {
                 tryVerify(() => card() !== undefined);
                 const message = card();
                 // Closed, the row reads the question's first line whole,
-                // with no mark and no address, and a More.. link after it.
+                // with no mark and no address, and a More.. link a no-break
+                // space after it.
                 const question = askText(message);
-                compare(question.plain, preview + " More..");
+                compare(question.plain, preview + "\u00a0More..");
                 compare(question.links.map(item => item.words), ["DEMO-42", "More.."]);
                 clickWords(question, "DEMO-42");
                 verify(opened.length === 1 && opened.pop().includes("https://example.invalid/issues/synthetic-preview"), "the summary's link opens");
                 question.forceActiveFocus(Qt.TabFocusReason);
                 keyClick(Qt.Key_End);
                 keyClick(Qt.Key_Return);
-                compare(question.plain, "DEMO-42: " + words + "\n\nContext: The sample uses synthetic data.", "More.. shows the whole question");
+                compare(question.plain, "DEMO-42: " + words + "\u2029Context: The sample uses synthetic data.", "More.. shows the whole question");
                 const less = collect(message, n => n instanceof RowAction && n.text === "Show less" && n.visible, [])[0];
                 verify(less !== undefined);
                 tryCompare(less, "activeFocus", true, 1000, "the focus moves from the More.. link that went");
                 keyClick(Qt.Key_Return);
-                compare(question.plain, preview + " More..");
+                compare(question.plain, preview + "\u00a0More..");
                 tryCompare(question, "activeFocus", true, 1000, "Show less returns the focus to the question");
                 compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
@@ -520,33 +523,34 @@ Item {
             verify(message !== undefined && message.visible, "the ask draws its card");
             compare(message.timeText, "2h ago");
             const question = askText(message);
-            compare(question.plain, "Choose the cover More..");
+            compare(question.plain, "Choose the cover\u00a0More..");
             clickWords(question, "More..");
-            tryCompare(question, "plain", "Choose the cover\n\nContext: the old one\n\nthe old cover\n\n<⁠img src=\"file:///etc/hostname\">\n\nthe new cover");
+            tryCompare(question, "plain", "Choose the cover\u2029Context: the old one\u2029the old cover\u2029<\u2060img src=\"file:///etc/hostname\">\u2029the new cover");
             compare(displayedTextItems(message).filter(item => item.question !== undefined).length, 1, "the open ask draws its question once");
             const source = collect(question, n => n instanceof TextEdit && n.textFormat === TextEdit.MarkdownText, [])[0];
             verify(source !== undefined, "Qt reads the question's Markdown");
-            verify(!/!\[/.test(source.text), "no image can start: " + source.text);
-            verify(!/<[A-Za-z\/!?]/.test(source.text), "no HTML tag can start: " + source.text);
+            const fed = question.inertMarkdown(question.text);
+            verify(!/!\[/.test(fed), "no image can start: " + fed);
+            verify(!/<[A-Za-z\/!?]/.test(fed), "no HTML tag can start: " + fed);
         }
 
         // A question reads as Qt reads its Markdown, with no mark and no
-        // address: a list item keeps its bullet or its number, the items
-        // of one list stand a line apart and other blocks a blank line
-        // apart. A link opens only an http or https address, and only
-        // where its words name that one address wherever they stand.
+        // address: its characters are the document's, blocks apart at
+        // U+2029, a soft line break a space, and a list item's bullet or
+        // number drawn beside it, not among them. A link opens only an
+        // http or https address, each where it stands.
         function test_a_question_reads_as_text_with_its_web_links_data() {
             const plan = "https://example.invalid/plan", issue = "https://linear.example.invalid/VGS-7";
             return [
-                { tag: "emphasis-and-link", what: "**[VGS-7](" + issue + ")**: Choose *A* or `B`.", shown: "VGS-7: Choose A or B.", links: { "VGS-7": issue } },
+                { tag: "emphasis-and-link", what: "**[VGS-7](" + issue + ")**: Choose *A* or `B`.", shown: "VGS-7: Choose A or B.", links: [["VGS-7", issue]] },
                 { tag: "blocks", what: "Choose one\nof these\n\n- **A**: keep it\n- **B**: follow [the plan](" + plan + ")\n  - in full\n\n3. three\n4. four\n\nAnswer in Slack.",
-                    shown: "Choose one of these\n\n• A: keep it\n• B: follow the plan\n◦ in full\n\n3. three\n4. four\n\nAnswer in Slack.", links: { "the plan": plan } },
+                    shown: "Choose one of these\u2029A: keep it\u2029B: follow the plan\u2029in full\u2029three\u2029four\u2029Answer in Slack.", links: [["the plan", plan]] },
                 { tag: "other-schemes", what: "[Settings](page:vgs.jarvis/Settings) [passwd](file:///etc/passwd) [run](javascript:alert(1)) [mail](mailto:a@example.invalid)",
-                    shown: "Settings passwd run mail", links: {} },
-                { tag: "escaped-page-reference", what: "\\[Settings\\](page:vgs.jarvis/Settings)", shown: "[Settings](page:vgs.jarvis/Settings)", links: {} },
-                { tag: "repeated-link", what: "[VGS-7](" + issue + ") blocks [VGS-7](" + issue + ")", shown: "VGS-7 blocks VGS-7", links: { "VGS-7": issue } },
-                { tag: "two-addresses", what: "[the plan](" + plan + ") or [the plan](" + issue + ")", shown: "the plan or the plan", links: {} },
-                { tag: "words-also-unlinked", what: "Read [the plan](" + plan + "), then the plan again", shown: "Read the plan, then the plan again", links: {} }
+                    shown: "Settings passwd run mail", links: [] },
+                { tag: "escaped-page-reference", what: "\\[Settings\\](page:vgs.jarvis/Settings)", shown: "[Settings](page:vgs.jarvis/Settings)", links: [] },
+                { tag: "repeated-link", what: "[VGS-7](" + issue + ") blocks [VGS-7](" + issue + ")", shown: "VGS-7 blocks VGS-7", links: [["VGS-7", issue], ["VGS-7", issue]] },
+                { tag: "two-addresses", what: "[the plan](" + plan + ") or [the plan](" + issue + ")", shown: "the plan or the plan", links: [["the plan", plan], ["the plan", issue]] },
+                { tag: "words-also-unlinked", what: "Read [the plan](" + plan + "), then the plan again", shown: "Read the plan, then the plan again", links: [["the plan", plan]] }
             ];
         }
         function test_a_question_reads_as_text_with_its_web_links(data) {
@@ -555,10 +559,9 @@ Item {
             const dialog = shownDialog(jarvisConsole);
             verify(dialog !== undefined, "Reply shows its dialog");
             const question = askText(dialog);
-            compare(question.plain, data.shown);
-            compare(JSON.stringify(Array.from(new Set(question.links.map(item => item.words + ":" + item.page)))),
-                JSON.stringify(Object.keys(data.links).map(words => words + ":")), "the drawn links are the cited words and no page");
-            compare(JSON.stringify(question.cited), JSON.stringify(data.links));
+            tryCompare(question, "plain", data.shown);
+            compare(JSON.stringify(question.links.map(item => [item.words, item.url])), JSON.stringify(data.links), "the drawn links are the web links where they stand");
+            for (const item of question.links) compare(question.plain.slice(item.start, item.end), item.words, "a link's span holds its words");
         }
 
         // A question's link opens its address in the browser from the row

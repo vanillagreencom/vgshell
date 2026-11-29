@@ -4,7 +4,10 @@ import qs.Commons
 import qs.Ui
 
 // One message or ask: a fixed avatar, name and time, then its text. A
-// source link stands apart from the small secondary buttons that answer it.
+// source link stands apart from the small secondary buttons that answer it:
+// at the right end of their line while it fits there `stack.page` clear of
+// them, else on its own line under them, and alone under the text in a row
+// with no buttons.
 // Buttons take { id, label, disabledReason }; each keeps the shared reason,
 // keyboard and focus behavior. The row itself takes no click or focus.
 // The avatar draws only while `initials` or `avatarIcon` names one; without
@@ -212,26 +215,24 @@ Item {
             width: parent.width
             sourceComponent: root.bodyComponent
         }
-        LinkText {
-            id: sourceLink
-            visible: root.linkText !== ""
-            width: parent.width
-            text: root.linkText
-            link: root.linkText
-            wrapMode: Text.Wrap
-            onActivated: root.sourceActivated()
-            // A label that resembles a page reference cannot replace the
-            // original source destination the caller holds.
-            onPageActivated: (page, tab) => root.sourceActivated()
-        }
         Item {
-            visible: root.actions.length > 0
+            id: answers
+            readonly property bool hasButtons: root.actions.length > 0
+            readonly property bool hasLink: root.linkText !== ""
+            // The buttons' one-line width and the link's unwrapped width
+            // read no width of this item, so the choice holds no loop.
+            readonly property bool linkBeside: hasButtons && hasLink
+                && buttons.lineWidth + Theme.stack.page + sourceLink.implicitWidth <= width
+            readonly property real top: hasButtons ? Theme.stack.inline : 0
+            readonly property real line: linkBeside ? Math.max(buttons.implicitHeight, sourceLink.height) : buttons.implicitHeight
+            visible: hasButtons || hasLink
             width: parent.width
-            implicitHeight: buttons.implicitHeight + Theme.stack.inline
+            implicitHeight: hasLink && !linkBeside ? sourceLink.y + sourceLink.height : top + line
             RowActions {
                 id: buttons
-                y: Theme.stack.inline
-                width: parent.width
+                visible: answers.hasButtons
+                y: answers.top + (answers.line - implicitHeight) / 2
+                width: answers.linkBeside ? lineWidth : parent.width
                 gap: Theme.stack.page
                 Repeater {
                     id: actionItems
@@ -250,6 +251,22 @@ Item {
                         onClicked: root.actionTriggered(actionData.id)
                     }
                 }
+            }
+            // After the buttons, so Tab reaches it in the order it reads.
+            LinkText {
+                id: sourceLink
+                visible: answers.hasLink
+                width: answers.linkBeside ? implicitWidth : parent.width
+                x: answers.linkBeside ? parent.width - width : 0
+                y: answers.linkBeside ? answers.top + (answers.line - height) / 2
+                    : answers.hasButtons ? answers.top + buttons.implicitHeight + Theme.row.lineGap : 0
+                text: root.linkText
+                link: root.linkText
+                wrapMode: Text.Wrap
+                onActivated: root.sourceActivated()
+                // A label that resembles a page reference cannot replace the
+                // original source destination the caller holds.
+                onPageActivated: (page, tab) => root.sourceActivated()
             }
         }
     }

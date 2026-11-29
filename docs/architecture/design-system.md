@@ -127,6 +127,7 @@ A private control or literal drawing value creates a second style system that th
 - Link page, tab and section references through the shared page-reference form, a plugin's Keys section as `Settings/Keys`, and file and folder references through `PageReference.fileReference`, never a private opener (owner, Slack 1792189443). `scripts/test-page-reference.js` checks routing; `scripts/check-user-commands.py` checks page references.
 - Give user-facing limits, sizes, counts and times help that explains why (owner, Slack 1792189443). Draw help as a dotted underline on the label through `InfoButton`, with no icon or help copy on hover. The label takes its own focus and click, separate from a toggle or other setting control, and opens the screen-centred `ModalDialog` (owner, Slack 1794964461.459499). `scripts/qml-tests/tst_infobutton.qml` checks the independent label; nested surface checks hold the modal path.
 - Use shared link components, never Qt anchors or font underlining (owner, Slack 1792451091; Jarvis decisions 1792464386-2557738-17858 and 1792451829-3591639-28142). `scripts/check-design-tokens.py` checks forbidden forms.
+- Draw formatted text that another program supplies, such as an ask's Markdown, through `LinkText`'s `markdown` mode, never a Markdown `Text` or `TextEdit` of its own. Qt draws its own anchor in the application palette's link colour, and the mode keeps every link LinkText's, opens web addresses alone and loads nothing. `scripts/qml-tests/tst_linktext.qml` checks the mode; review holds its use.
 
 ### Settings pages
 

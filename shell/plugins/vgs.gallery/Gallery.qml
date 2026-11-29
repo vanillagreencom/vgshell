@@ -743,6 +743,18 @@ Item {
                     }
                 }
                 LinkText { width: parent.width; role: "body"; text: "Open hyprland.lua to inspect the line VGS adds."; link: "hyprland.lua" }
+                // The Markdown mode over text another program supplies:
+                // emphasis, a list, two web links and a page link that reads
+                // as its words; then a summary with its trailing link, the
+                // ring previewed on it.
+                LinkText {
+                    width: parent.width
+                    role: "body"
+                    markdown: true
+                    wrapMode: Text.Wrap
+                    text: "Choose how the **briefing** reads. Read the [draft notes](https://example.invalid/notes) or the [voice samples](https://example.invalid/voices).\n\n- **A**: keep the *current* voice\n- **B**: open with the calendar\n\nThe [Settings page](page:vgs.settings) reads as its words."
+                }
+                LinkText { width: parent.width; role: "bodyStrong"; markdown: true; wrapMode: Text.Wrap; text: "Choose how the **briefing** reads."; trailingLink: "More.."; focusPreview: true }
                 EmptyState { width: parent.width; iconName: "search-x"; text: "No plugin matches \"zzqx\""; actionText: "Clear search" }
                 Section {
                     width: parent.width

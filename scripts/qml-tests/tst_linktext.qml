@@ -6,7 +6,7 @@ import qs.Ui
 Item {
     id: root
     width: 420
-    height: 760
+    height: 900
 
     function labelOf(item) { return item.children[0]; }
 
@@ -172,6 +172,8 @@ Item {
         Window { width: 640; height: 120; color: "black" }
     }
     Component { id: lastLineLink; LinkText { width: 180; wrapMode: Text.Wrap } }
+    // Markdown another program supplies, under the fixed rows.
+    Component { id: markdownLink; LinkText { y: 720; width: 360; markdown: true; wrapMode: Text.Wrap } }
 
     TestCase {
         name: "linktext"
@@ -664,6 +666,127 @@ Item {
             compare(inlineActivated.count, 0, "the words before the link do not activate it");
             mouseClick(inline, inline.linkBox.x + inline.linkBox.width / 2, inline.height / 2);
             compare(inlineActivated.count, 1, "the link's words activate it");
+        }
+
+        // The Markdown mode's drawn document: its TextEdit twin.
+        function markdownTwin(item) { return item.children.find(child => child instanceof TextEdit); }
+        function made(text, trailing) {
+            const item = markdownLink.createObject(root, { text: text, trailingLink: trailing === undefined ? "" : trailing });
+            tryVerify(() => item.plain !== "" || text === "", 1000, "the Markdown is read");
+            return item;
+        }
+        function clickLink(item, words) {
+            const index = item.links.findIndex(link => link.words === words);
+            verify(index !== -1, words + " is a link in " + JSON.stringify(item.plain));
+            tryVerify(() => item.underlined.some(span => span.index === index), 1000, "the words are laid out");
+            const span = item.underlined.find(span => span.index === index);
+            mouseClick(item, (span.left + span.right) / 2, span.top + span.height / 2);
+        }
+
+        // Qt reads the Markdown: no mark and no address shows, blocks stand
+        // apart at U+2029 and a list's markers are drawn, not characters.
+        // A link to an http or https address is a link where it stands;
+        // a page, a file or a script reads as its words, and an image or a
+        // tag loads nothing.
+        function test_markdown_reads_as_formatted_text_with_web_links_data() {
+            const plan = "https://example.invalid/plan";
+            return [
+                { tag: "emphasis-and-list", text: "**Bold** and *italic*\n\n- one\n- two", plain: "Bold and italic\u2029one\u2029two", links: [] },
+                { tag: "heading", text: "# Title\n\nBody", plain: "Title\u2029Body", links: [] },
+                { tag: "web-link", text: "See [the plan](" + plan + ").", plain: "See the plan.", links: [["the plan", plan]] },
+                { tag: "bold-link", text: "**[VGS-7](" + plan + ")**: choose", plain: "VGS-7: choose", links: [["VGS-7", plan]] },
+                { tag: "other-schemes", text: "[page](page:vgs.settings) [file](file:///etc/passwd) [run](javascript:alert(1))", plain: "page file run", links: [] },
+                { tag: "image", text: "![the cover](https://example.invalid/cover.png) stays", plain: "the cover stays", links: [] },
+                { tag: "tag", text: "<b>bold</b>", plain: "<\u2060b>bold<\u2060/b>", links: [] }
+            ];
+        }
+        function test_markdown_reads_as_formatted_text_with_web_links(data) {
+            const item = made(data.text);
+            compare(item.plain, data.plain);
+            compare(JSON.stringify(item.links.map(link => [link.words, link.url])), JSON.stringify(data.links));
+            for (const link of item.links) compare(item.plain.slice(link.start, link.end), link.words, "a link's span holds its words");
+            verify(markdownTwin(item).visible, "the document draws");
+            verify(!labelOf(item).visible, "the plain label does not");
+            item.destroy();
+        }
+
+        // Qt's anchor would draw in the palette's link colour: the drawn
+        // document holds none, so every link is LinkText's own.
+        function test_markdown_draws_no_qt_anchor() {
+            const item = made("Read [one](https://example.invalid/1) and [two](page:vgs.settings), then [three](https://example.invalid/3).");
+            const twin = markdownTwin(item);
+            for (let at = 0; at < item.plain.length; at++) {
+                const box = twin.positionToRectangle(at);
+                compare(twin.linkAt(box.x + 1, box.y + box.height / 2), "", "no anchor at " + at);
+            }
+            compare(item.links.length, 2);
+            tryVerify(() => item.underlined.length >= 2, 1000, "each web link has its own underline");
+            item.destroy();
+        }
+
+        function test_markdown_links_activate_their_address_by_pointer_and_keys() {
+            const item = made("Read [one](https://example.invalid/1) and [two](https://example.invalid/2).");
+            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"addressActivated\" }", root);
+            spy.target = item;
+            const words = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"activated\" }", root);
+            words.target = item;
+            clickLink(item, "two");
+            compare(spy.count, 1);
+            compare(spy.signalArguments[0][0], "https://example.invalid/2");
+            item.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Home);
+            keyClick(Qt.Key_Return);
+            compare(spy.signalArguments[1][0], "https://example.invalid/1", "Return opens the selected link");
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Space);
+            compare(spy.signalArguments[2][0], "https://example.invalid/2", "an arrow moves to the next link");
+            compare(words.count, 0, "a web link emits its address alone");
+            spy.destroy();
+            words.destroy();
+            item.destroy();
+        }
+
+        // The trailing words follow the last word a no-break space apart,
+        // as a link that emits them, and follow their own changes.
+        function test_markdown_trailing_link_follows_the_last_word() {
+            const item = made("Choose A or B", "More..");
+            compare(item.plain, "Choose A or B\u00a0More..");
+            compare(JSON.stringify(item.links.map(link => [link.words, link.url])), JSON.stringify([["More..", ""]]));
+            const words = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"activated\" }", root);
+            words.target = item;
+            item.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(words.count, 1);
+            compare(words.signalArguments[0][0], "More..");
+            item.linkColor = "#123456";
+            tryCompare(item, "plain", "Choose A or B\u00a0More..");
+            compare(item.links.length, 1, "a new colour reads the document again once");
+            item.trailingLink = "";
+            tryCompare(item, "plain", "Choose A or B");
+            compare(item.links.length, 0);
+            item.text = "Choose [C](https://example.invalid/c)";
+            tryCompare(item, "plain", "Choose C");
+            compare(item.links.length, 1);
+            words.destroy();
+            item.destroy();
+        }
+
+        // Ask text loads nothing: an image becomes its alt text, and a word
+        // joiner after every "<" and every "![" keeps a tag, an autolink or
+        // an image from starting, code included.
+        function test_inert_markdown_starts_no_image_or_tag_data() {
+            return [
+                { tag: "inline-image", text: "![alt](https://example.invalid/a.png)", want: "alt" },
+                { tag: "reference-image", text: "![alt][cover]\n\n[cover]: https://example.invalid/a.png", want: "alt\n\n[cover]: https://example.invalid/a.png" },
+                { tag: "undefined-reference", text: "![alt][none]", want: "!\u2060[alt][none]" },
+                { tag: "html", text: "<img src=\"file:///etc/hostname\">", want: "<\u2060img src=\"file:///etc/hostname\">" },
+                { tag: "autolink", text: "<https://example.invalid>", want: "<\u2060https://example.invalid>" },
+                { tag: "code-span", text: "`![a](b)`", want: "`!\u2060[a](b)`" },
+                { tag: "escaped", text: "\\![alt](u)", want: "\\!\u2060[alt](u)" }
+            ];
+        }
+        function test_inert_markdown_starts_no_image_or_tag(data) {
+            compare(linked.inertMarkdown(data.text), data.want);
         }
     }
 }

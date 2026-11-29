@@ -155,7 +155,8 @@ FocusScope {
     }
     // An ask's own link and each link of its question open through here.
     // URL is an http or https address: JarvisProtocol refuses any other
-    // for an ask's own link, and askLinks cites no other in a question.
+    // for an ask's own link, and LinkText's Markdown mode makes a link of
+    // no other in a question.
     function openAskLink(url) {
         if (shell === null) return;
         const reply = shell.run.detached(DesktopLaunch.open(url));
@@ -172,168 +173,26 @@ FocusScope {
         const seconds = Math.max(0, Math.floor((Time.now.getTime() - at) / 1000));
         return seconds < 60 ? "just now" : Duration.format(seconds, 1) + " ago";
     }
-    // Ask text as Markdown that loads nothing. Qt draws a Markdown image,
-    // and an <img> in the raw HTML GitHub's dialect passes through, by
-    // loading its source from the network or a file:
-    // https://doc.qt.io/qt-6/qml-qtquick-text.html#textFormat-prop
-    // Outside fenced code and code spans, found as best it can, an inline
-    // image, and a full, collapsed or shortcut one whose label a definition
-    // names, becomes its alt text. Safety rests on the last step alone,
-    // over the whole text: a word joiner, U+2060, follows every "<" and
-    // every "!" before "[", so no tag, HTML block, autolink or image can
-    // start, and code keeps its characters, since the joiner is a default
-    // ignorable that draws nothing:
-    // https://www.unicode.org/reports/tr44/#Default_Ignorable_Code_Point
-    function inertMarkdown(text) {
-        const label = key => key.trim().replace(/\s+/g, " ").toLowerCase();
-        const defined = {};
-        text.replace(/^ {0,3}\[((?:[^\[\]\\]|\\.)+)\]:/gm, (all, name) => { defined[label(name)] = true; return all; });
-        const escaped = (prose, at) => at > 0 && prose[at - 1] === "\\";
-        const images = prose => prose
-            .replace(/!\[((?:[^\[\]\\]|\\.|\[[^\[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/g,
-                (all, alt, at, whole) => escaped(whole, at) ? all : alt)
-            .replace(/!\[((?:[^\[\]\\]|\\.|\[[^\[\]]*\])*)\](?:\[((?:[^\[\]\\]|\\.)*)\])?/g,
-                (all, alt, name, at, whole) => !escaped(whole, at) && defined[label(name ? name : alt)] ? alt : all);
-        const code = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:\n {0,3}\1[`~]*[ \t]*(?=\n|(?![\s\S]))|(?![\s\S]))|(`+)(?!`)[\s\S]*?[^`]\2(?!`)/gm;
-        let out = "";
-        let at = 0;
-        for (let found = code.exec(text); found !== null; found = code.exec(text)) {
-            out += images(text.slice(at, found.index)) + found[0];
-            at = code.lastIndex;
-        }
-        return (out + images(text.slice(at))).replace(/</g, "<\u2060").replace(/!\[/g, "!\u2060[");
-    }
-    // The words and links of EDIT, a hidden TextEdit that holds an ask's
-    // inert Markdown, as LinkText draws them: Qt reads the Markdown, so no
-    // mark and no address shows. In Qt 6.12 (qmltestrunner, 2026-11-28)
-    // getText gives one plain character per document position, blocks
-    // apart at U+2029, and getFormattedText gives one block's Markdown,
-    // which starts a list item with its marker, an ordered list's item with
-    // the list's first number:
-    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#getText-method
-    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#getFormattedText-method
-    // A list item takes its bullet or number, and the items of one list
-    // stand a line break apart; other blocks stand a blank line apart. A
-    // run of spaces becomes one, as LinkText's styled label draws it.
-    // `spans` holds each run of characters under one link, as
-    // { start, end, url } in `text`.
-    function askReading(edit) {
-        const plain = edit.getText(0, edit.length);
-        const spans = [];
-        const numbers = [];
-        // The text as its characters, since the engine copies a string on
-        // each concatenation; `length` and `last` read it.
-        const out = [];
-        let length = 0;
-        let last = "";
-        const append = part => { out.push(part); length += part.length; last = part.charAt(part.length - 1); };
-        // The list the last block stood in, by its outermost marker, or "".
-        let list = "";
-        for (let start = 0, end = 0; end <= plain.length; end++) {
-            if (end < plain.length && plain.charCodeAt(end) !== 0x2029) continue;
-            const block = start;
-            start = end + 1;
-            if (plain.slice(block, end).trim() === "") continue;
-            const marker = /^( *)([-*+]|(\d+)[.)]) /.exec(edit.getFormattedText(block, end));
-            let prefix = "";
-            let joined = false;
-            if (marker === null) {
-                numbers.length = 0;
-                list = "";
-            } else {
-                const depth = marker[1].length;
-                numbers.length = Math.min(numbers.length, depth + 1);
-                if (marker[3] === undefined) {
-                    numbers[depth] = null;
-                    prefix = depth === 0 ? "\u2022 " : "\u25e6 ";
-                } else {
-                    const first = Number(marker[3]);
-                    const run = numbers[depth];
-                    numbers[depth] = { first: first, next: run && run.first === first ? run.next + 1 : first };
-                    prefix = numbers[depth].next + ". ";
-                }
-                joined = list !== "" && (depth > 0 || list === marker[2]);
-                if (depth === 0) list = marker[2];
-            }
-            append((length === 0 ? "" : joined ? "\n" : "\n\n") + prefix);
-            let span = null;
-            // TextEdit names a link by a point alone: the middle of the
-            // character, on its line, between its position and the next.
-            // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#linkAt-method
-            let here = edit.positionToRectangle(block);
-            for (let at = block; at < end; at++) {
-                const next = edit.positionToRectangle(at + 1);
-                const x = next.y === here.y && next.x > here.x ? (here.x + next.x) / 2 : here.x;
-                const y = here.y + here.height / 2;
-                here = next;
-                const character = plain.charCodeAt(at) === 0x2028 ? "\n" : /\s/.test(plain.charAt(at)) ? " " : plain.charAt(at);
-                if (character === " " && (length === 0 || last === " " || last === "\n")) continue;
-                const url = edit.linkAt(x, y);
-                if (url !== "" && span !== null && span.url === url && span.end === length) span.end++;
-                else span = url === "" ? null : { start: length, end: length + 1, url: url };
-                if (span !== null && span.start === length) spans.push(span);
-                append(character);
-            }
-        }
-        return { text: out.join(""), spans: spans };
-    }
-    // The words of TEXT that LinkText cites as links, each with its web
-    // address, from SPANS (askReading). LinkText draws every occurrence of
-    // a cited word and reports the word alone, so a word is cited only
-    // where each of its occurrences is a span to one http or https
-    // address, the rule JarvisProtocol holds for an ask's own link. Any
-    // other link reads as its words.
-    function askLinks(text, spans) {
-        const links = {};
-        const refused = {};
-        for (const span of spans) {
-            const words = text.slice(span.start, span.end);
-            if (refused[words] === true) continue;
-            const same = spans.filter(other => text.slice(other.start, other.end) === words);
-            const found = [];
-            for (let at = text.indexOf(words); at !== -1; at = text.indexOf(words, at + words.length)) found.push(at);
-            const cited = /^https?:\/\/[^\s]+$/.test(span.url) && same.every((other, index) => other.url === span.url && other.start === found[index])
-                && found.length === same.length;
-            if (cited) links[words] = span.url;
-            else { refused[words] = true; delete links[words]; }
-        }
-        return links;
-    }
     // Whether QUESTION goes on past its first line.
     function askContinues(question) {
         return question.split(/[\r\n\u2028\u2029]/).slice(1).some(line => line.trim() !== "");
     }
-    // An ask's question through the shared link component, with its links
-    // opening in the browser. A `summary` is the first source line alone,
-    // so Markdown cannot fold in the rest, with a More.. link after its
-    // last word while more follows, which emits `moreActivated`.
+    // An ask's question through LinkText's Markdown mode, which draws it
+    // formatted, with no mark and no address, and its web links opening in
+    // the browser. A `summary` is the first source line alone, so Markdown
+    // cannot fold in the rest, with a More.. link after its last word
+    // while more follows, which emits `moreActivated`.
     component AskText: LinkText {
-        id: askText
         property string question: ""
         property bool summary: false
-        property var reading: ({ text: "", spans: [] })
         readonly property bool more: summary && root.askContinues(question)
-        readonly property var cited: root.askLinks(text, reading.spans)
         signal moreActivated()
-        function read() { reading = root.askReading(source); }
-        // Words another program supplies name no page or file.
-        parseReferences: false
-        text: reading.text + (more ? (reading.text === "" ? "" : " ") + "More.." : "")
-        link: Object.keys(cited).concat(more ? ["More.."] : [])
+        markdown: true
+        text: summary ? question.split(/[\r\n\u2028\u2029]/, 1)[0] : question
+        trailingLink: more ? "More.." : ""
         wrapMode: Text.Wrap
-        onActivated: words => {
-            if (more && words === "More..") moreActivated();
-            else if (cited[words] !== undefined) root.openAskLink(cited[words]);
-        }
-        TextEdit {
-            id: source
-            visible: false
-            readOnly: true
-            textFormat: TextEdit.MarkdownText
-            text: root.inertMarkdown(askText.summary ? askText.question.split(/[\r\n\u2028\u2029]/, 1)[0] : askText.question)
-            onTextChanged: askText.read()
-            Component.onCompleted: askText.read()
-        }
+        onActivated: words => { if (words === "More..") moreActivated(); }
+        onAddressActivated: url => root.openAskLink(url)
     }
     // One ask card's question and instruction, in MessageRow's body.
     // Closed, the card shows the question's first line; open, the whole
@@ -1600,12 +1459,18 @@ FocusScope {
             actions: []
             onRejected: if (root.pendingAsk === "") root.closeAskEditor()
             Column {
+                id: askContent
+                // What the controls under the question take, each with the
+                // gap before it.
+                readonly property real below: [replyField, laterChoice, askNotice, askButtons]
+                    .reduce((sum, item) => sum + (item.visible ? item.height + spacing : 0), 0)
                 width: parent.width
                 spacing: Theme.stack.page
-                // The question scrolls in its own area, at most half the
-                // dialog's height cap, so the field and the buttons under it
-                // stay in view while it scrolls; Dialog publishes no room
-                // left to its content. Under a short window the dialog's
+                // The question scrolls in its own area, which takes the room
+                // the dialog has left once the controls under it have
+                // theirs (Dialog.bodyRoom), so the field and the buttons
+                // stay in view while it scrolls. It keeps one row's height
+                // at least; under a window too short for that, the dialog's
                 // own body scrolls too. The area reaches its focus ring's
                 // room past the content's start edge, as a Pane's does, so
                 // the question starts at the field's edge.
@@ -1616,7 +1481,7 @@ FocusScope {
                     // The question's own height, as the message box's draft
                     // area takes it: the area's content height reads back
                     // through this binding.
-                    height: Math.min(dialogQuestion.implicitHeight + 2 * focusInset, askDialog.maximumHeight / 2)
+                    height: Math.min(dialogQuestion.implicitHeight + 2 * focusInset, Math.max(Theme.row.height, askDialog.bodyRoom - askContent.below))
                     keyboardScroll: true
                     AskText {
                         id: dialogQuestion
@@ -1633,6 +1498,7 @@ FocusScope {
                     readOnly: root.pendingAsk !== "" || root.unconfirmedRequest !== null
                 }
                 Column {
+                    id: laterChoice
                     visible: root.editingAction === "later"
                     width: parent.width
                     spacing: Theme.stack.page
@@ -1642,8 +1508,9 @@ FocusScope {
                 }
                 // The editor hides the list's recovery notice, so it names
                 // the action Jarvis has not confirmed itself.
-                Label { visible: text !== ""; width: parent.width; role: "hint"; text: root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+                Label { id: askNotice; visible: text !== ""; width: parent.width; role: "hint"; text: root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
                 RowActions {
+                    id: askButtons
                     Button {
                         id: askSubmit
                         text: root.editingAction === "reply" ? "Send reply" : "Snooze"
