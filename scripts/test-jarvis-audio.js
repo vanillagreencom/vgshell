@@ -762,9 +762,8 @@ async function inside() {
                 settings: { ...w.runner.state.settings, holdToTalk: false } });
             w.dispatch("talk-down");
             await until(() => w.runner.state.capture.kind === "open", "conversation capture opens");
-            w.dispatch("final", { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op, text: "fixture" });
-            await until(() => w.runner.state.capture.kind === "open", "conversation capture reopens after final");
             const sink = w.audio.feed;
+            w.dispatch("final", { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op, text: "fixture" });
             w.dispatch("play", { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op, interruptible: true });
             source.write(Buffer.alloc(480));
             await until(() => w.audio.playback !== null && w.audio.playback.kind === "feeding",

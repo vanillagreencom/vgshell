@@ -2336,28 +2336,27 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(w.executions.map(call => call.id), ["vision.screen"]);
     });
 
-    // An unchecked conversation reopens capture while thinking; that
-    // utterance is not the next turn's, which binds its own capture.
     await run("toggle-turns", async w => {
         control.utterances.push(utterance("First turn.", [], null, { afterFrames: 3 }),
-            utterance("unbound while thinking", [], null, { afterFrames: 1 }),
             utterance("Second turn.", [], null, { afterFrames: 3 }),
             utterance("never ends", [], null, { afterFrames: 100000 }));
         const before = server.requests.length;
-        const thinkingCapture = gate();
-        server.replies.push([...pause(thinkingCapture), ...text("One.").slice(1)], text("Two."));
+        const reply = gate();
+        server.replies.push([...pause(reply), ...text("One.").slice(1)], text("Two."));
         w.runner.dispatch({ type: "talk-down" });
-        const body = await requested(w, before + 1, "the first toggle turn");
-        assert.deepEqual(user(body), ["First turn."]);
-        await playOut(w);
-        await until(() => control.utterances.length === 2, "capture reopens while the brain thinks");
-        thinkingCapture.open();
+        try {
+            const body = await requested(w, before + 1, "the first toggle turn");
+            assert.deepEqual(user(body), ["First turn."]);
+            await playOut(w);
+            await until(() => w.s().capture.kind !== "closing", "the first recorder acknowledges closure");
+            assert.equal(w.s().capture.kind, "closed");
+            assert.equal(control.finals, 1);
+        } finally { reply.open(); }
         await replyPlays(w, "the first reply speaks");
         await playOut(w);
-        // The final reaches a bound collection in the same tick, so a turn
-        // still collecting after every final was delivered never sends it.
+        // A final that leaves the turn collecting did not reach the brain.
         const next = await requested(w, before + 2, "the second toggle turn",
-            () => control.finals === 3 && w.s().turn.kind === "collecting");
+            () => control.finals === 2 && w.s().turn.kind === "collecting");
         assert.equal(user(next).at(-1), "Second turn.");
         assert.ok(control.detections.length > 0 && control.detections.every(value => value === true),
             "toggle sends local turn-detection admission to each utterance");
@@ -2622,34 +2621,25 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.ok(w.rows().some(row => row.kind === "release" && row.confirmed === "voice" && row.decision === "send"));
     }, {fixture: {recipients: [{kind: "network", provider: "scripted-voice", account: "fixture", origin: "http://192.0.2.1:9"}]}});
 
-    // LocalSpeech finishes on EOF. Indicator loss can close Toggle capture,
-    // then a re-shown indicator opens an unbound capture while the brain waits.
-    await run("voice-toggle-reopened", async w => {
-        control.utterances.push(utterance("Read my clipboard."), utterance("Yes."), utterance("Yes."));
-        const blocked = gate();
+    await run("voice-toggle-held-answer", async w => {
+        control.utterances.push(utterance("Read my clipboard.", [], null, { afterFrames: 3 }),
+            utterance("Yes."), utterance("Yes."));
         const first = server.requests.length;
-        server.replies.push([...pause(blocked), ...calls({ id: "toggle_voice", name: "clipboard_read", arguments: {} }).slice(1)], text(""));
+        server.replies.push(calls({ id: "toggle_voice", name: "clipboard_read", arguments: {} }), text(""));
         w.runner.dispatch({ type: "talk-down" });
-        await until(() => w.s().capture.kind === "open", "toggle capture opens");
-        w.runner.dispatch({ type: "indicator", gen: w.s().gen, shown: false, bar: "gone" });
-        await requested(w, first + 1, "EOF final starts the thinking turn");
-        await until(() => w.s().capture.kind === "closed", "indicator loss closes capture");
-        w.runner.dispatch({ type: "indicator", gen: w.s().gen, shown: true, bar: "gone" });
-        // Half duplex: the acknowledgement plays out before capture opens.
-        await playOut(w);
-        await until(() => w.s().capture.kind === "open", "indicator re-show opens thinking capture");
-        const prior = w.s().capture.op;
-        blocked.open();
-        await w.observed(() => w.s().approval.kind === "held", "release arrives after the reopened capture");
+        await w.observed(() => w.s().approval.kind === "held", "release holds the request");
         const h = w.s().approval;
+        await playOut(w);
+        await until(() => w.s().capture.kind === "open", "toggle listens for the held answer");
+        const prior = w.s().capture.op;
+        w.advanceRunner(1);
         w.runner.dispatch({ type: "shown", gen: h.gen, op: h.op, id: h.id });
         w.advanceRunner(1100);
         w.runner.dispatch({ type: "talk-down" });
-        await until(() => (w.s().capture.kind === "open" && w.s().capture.op !== prior)
-            || w.s().input.kind === "held" && w.s().capture.kind === "open", "Talk admits its answer capture");
-        assert.notEqual(w.s().capture.op, prior, "Talk replaces the capture that predates the hold");
-        assert.equal(w.s().approval.id, h.id, "earlier audio cannot release the hold");
-        assert.equal(server.requests.length, first + 1, "earlier Yes starts no brain turn or transfer");
+        await until(() => w.s().input.kind === "held" && w.s().capture.kind === "open", "Talk admits its answer capture");
+        assert.notEqual(w.s().capture.op, prior, "Talk replaces the automatic answer capture");
+        assert.equal(w.s().approval.id, h.id, "audio taken before display cannot release the hold");
+        assert.equal(server.requests.length, first + 1);
         release(w);
         const body = await requested(w, first + 2, "fresh Toggle answer releases the result");
         assert.equal(body.messages.find(m => m.role === "tool").content, "clipboard words");
@@ -2843,27 +2833,6 @@ async function cases(kit, server, only = null, mutation = false) {
 
     // Automatic input reopens without a collection while the brain thinks.
     // Its adapter protocol fault keeps the same permanent cause.
-    await run("unbound-partial-revision", async w => {
-        const held = gate();
-        const malformed = utterance("x", [], [
-            { kind: "partial", text: "a", rev: 2 }, { kind: "partial", text: "b", rev: 1 }]);
-        try {
-            control.utterances.push(utterance("First turn.", [], null, { afterFrames: 3 }), malformed);
-            const before = server.requests.length;
-            server.replies.push(pause(held));
-            w.runner.dispatch({ type: "talk-down" });
-            await requested(w, before + 1, "the first automatic-input turn");
-            // Its bad revision cannot cancel the request before this read.
-            malformed.afterFrames = 0;
-            await playOut(w);
-            await until(() => w.s().fault.kind === "error", "unbound transcription keeps its keyed failure");
-            assert.equal(w.s().fault.reason, "engine=transcript-revision");
-            assert.equal(w.s().fault.category, "other");
-            assert.equal(w.s().restart.kind, "none");
-            assert.equal(server.requests.length, before + 1, "a malformed unbound utterance is never sent");
-        } finally { held.open(); }
-    }, { holdToTalk: false });
-
     // Closing during capture retires the transcription without a final.
     await run("close-capture", async w => {
         control.utterances.push(utterance("private words", ["private"]));
@@ -3061,29 +3030,27 @@ async function cases(kit, server, only = null, mutation = false) {
         await until(() => w.s().turn.kind === "none", "the turn completes");
     }, dictating);
 
-    // Toggle reopens the capture while Jarvis thinks; no turn takes it, so it
-    // records nothing, and the next turn's capture records again.
     await run("dictation-toggle-second-turn", async w => {
         control.utterances.push(utterance("First turn.", [], null, { afterFrames: 3 }),
-            utterance("unbound while thinking", [], null, { afterFrames: 1 }),
             utterance("Second turn.", [], null, { afterFrames: 3 }),
             utterance("never ends", [], null, { afterFrames: 100000 }));
         w.dictation.text = "First turn.";
         const before = server.requests.length;
-        const thinkingCapture = gate();
-        server.replies.push([...pause(thinkingCapture), ...text("One.").slice(1)], text("Two."));
+        const reply = gate();
+        server.replies.push([...pause(reply), ...text("One.").slice(1)], text("Two."));
         w.runner.dispatch({ type: "talk-down" });
-        assert.deepEqual(user(await requested(w, before + 1, "the first toggle turn")), ["First turn."]);
-        await playOut(w);
-        await until(() => control.utterances.length === 2 && control.finals === 2, "the capture reopened while the brain thinks ends");
-        await turn();
-        assert.deepEqual(w.dictation.calls, ["dictation.start", "dictation.stop"], "the capture no turn takes records nothing");
-        w.dictation.text = "Second turn.";
-        thinkingCapture.open();
+        try {
+            assert.deepEqual(user(await requested(w, before + 1, "the first toggle turn")), ["First turn."]);
+            await playOut(w);
+            await until(() => w.s().capture.kind !== "closing", "the first recorder acknowledges closure");
+            assert.equal(w.s().capture.kind, "closed");
+            assert.deepEqual(w.dictation.calls, ["dictation.start", "dictation.stop"]);
+            w.dictation.text = "Second turn.";
+        } finally { reply.open(); }
         await replyPlays(w, "the first reply speaks");
         await playOut(w);
         const next = await requested(w, before + 2, "the second toggle turn",
-            () => control.finals === 3 && w.s().turn.kind === "collecting");
+            () => control.finals === 2 && w.s().turn.kind === "collecting");
         assert.equal(user(next).at(-1), "Second turn.");
         assert.deepEqual(w.dictation.calls, ["dictation.start", "dictation.stop", "dictation.start", "dictation.stop"]);
     }, { ...dictating, holdToTalk: false });
@@ -3163,7 +3130,7 @@ async function cases(kit, server, only = null, mutation = false) {
             assert.equal(late.state.fault.kind, "none", "a cancelled held answer cannot fault the conversation");
             release(w);
         }
-        await until(() => w.s().fault.kind === "error", "the unbound answer retains its producer failure");
+        await until(() => w.s().fault.kind === "error", "the held answer retains its producer failure");
         await until(() => w.s().capture.kind === "closed", "the failed answer releases capture");
         assert.deepEqual([w.s().fault.reason, w.s().fault.category, w.s().restart.kind], [reason, category, "none"]);
         assert.equal(w.s().approval.kind, "none", "the failed answer releases the held approval");
@@ -4434,8 +4401,6 @@ async function groupPlants(root, server) {
             "if (c.live !== null && turn.relay || turn.labels.size === 0) return;", "fast-path-barge-in"],
         ["fast-late", 'if (turn.phase === "fast" && turn.routing !== null) c.late.set(', "if (false) c.late.set(", "fast-path-interrupted"],
         ["history-taint", "router.observe(turn, labels);", "void reply;", "history-taint"],
-        ["toggle-adoption", 'c.unbound !== null && c.unbound.state === "running" ? c.unbound : null',
-            "c.unbound", "toggle-turns"],
         ["toggle-detection", 'transcribe(frames, { detect: e.mode !== "hold" })',
             'transcribe(frames, { detect: false })', "toggle-turns"],
         ["speech-gates-brain", 'if (event.reason === "tool-calls") next(c, turn);\n                    else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
@@ -4454,8 +4419,6 @@ async function groupPlants(root, server) {
         ["history-reset-retained", "function forgetBrain() {\n", "function forgetBrain() {\n        return;\n", "history-reset-closed"],
         ["history-consent-skipped", "if (c.historyLabels.size !== 0) {", "if (false) {", "history-resume-release"],
         ["readable-backpressure", "if (!readable.push(step.value)) await wanted.wait();", "readable.push(step.value);", "backpressure"],
-        ["unbound-loses-keyed-cause", 'else if (capturing) dispatch({ type: "capture-failed", gen: e.gen, op: e.op, reason });',
-            'else if (false) dispatch({ type: "capture-failed", gen: e.gen, op: e.op, reason });', "unbound-partial-revision"],
         ["collection-loses-keyed-cause", 'if (bound) collection.failed(reason);', 'if (bound) collection.failed("provider-disconnected");', "partial-revision"],
         ["partial-revision", "event.rev <= rev", "false", "partial-revision"],
         ["end-aborts-transcription", "            if (utterance) utterance.abort();", "            void utterance;", "close-capture"],
@@ -4493,7 +4456,6 @@ async function groupPlants(root, server) {
             "                if (record.end !== null) finish(record.end);\n", "", "dictation-pending-" + trigger]),
         ["dictation-stop-refusal-read-empty", 'settle(ok(result) ? { kind: "text", text: result.data.text } : { kind: "failed", cause: dictationFault(result) });',
             'settle({ kind: "text", text: ok(result) ? result.data.text : "" });', "dictation-stop-refused"],
-        ["dictation-unbound-records", "                if (utterance.answers) utterance.begin();", "                utterance.begin();", "dictation-toggle-second-turn"],
         ["dictation-refusal-unheard", "            failedInput(result.cause);", "            void result;", "dictation-held-failure-failed"],
         ["dictation-held-completion-lost", '            else if (answer !== null) {', '            else if (answer !== null && !sink.destroyed) {', "dictation-held-failure-terminal"],
         ...["failed-turn-fresh-brain", "failover-exhausted-starts-primary"].map(scenario => ["failed-turn-keeps-brain-" + scenario,
@@ -4572,9 +4534,9 @@ async function groupTasks(root, server) {
     const closeNeedle = '                closeCapture(s, effects);\n                start(s, effects, "held", e.at);';
     assert.equal(sessionSource.split(closeNeedle).length, 2, "one held-answer capture control match");
     fs.writeFileSync(sessionFile, sessionSource.replace(closeNeedle, '                start(s, effects, "held", e.at);'));
-    await assert.rejects(() => cases(toggleKit, server, "voice-toggle-reopened", true), assert.AssertionError,
-        "retaining a prior Toggle capture must fail the fresh-answer assertion");
-    console.log("control=voice-toggle-reopened detected");
+    await assert.rejects(() => cases(toggleKit, server, "voice-toggle-held-answer", true), assert.AssertionError,
+        "retaining the automatic answer capture must fail the fresh-answer assertion");
+    console.log("control=voice-toggle-held-answer detected");
     controls++;
     for (const [name, needle, replacement, scenario] of [
         // A card that cuts the line it arrives over, as before.
