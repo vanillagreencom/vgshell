@@ -778,6 +778,180 @@ Item {
             item.destroy();
         }
 
+        function test_plain_rtl_wrapping_follows_the_drawn_alignment() {
+            const words = "שלום".repeat(18);
+            const item = lastLineLink.createObject(root, { y: 720, width: 360, text: words, link: words, role: "item" });
+            verify(item.underlined.length > 1, "the Hebrew filename wraps");
+            const span = item.underlined[item.underlined.length - 1];
+            verify(span.left > 10, "the last line is right aligned");
+            fuzzyCompare(span.right, item.width, 1);
+            const y = (span.line + 0.5) * item.linePitch;
+            compare(item.linkAt(10, y), -1, "the gap before the last line does not act");
+            compare(item.linkAt(item.width - 10, y), 0, "the glyphs at the right edge act");
+            item.destroy();
+        }
+
+        function test_plain_linked_label_measures_its_last_line() {
+            const item = lastLineLink.createObject(root, { y: 720, width: 360,
+                text: "Read the notes in\nhyprland.lua", link: "hyprland.lua" });
+            compare(item.lastLineStart, item.drawn.indexOf("hyprland.lua"));
+            compare(item.labelItem.lastLine, "hyprland.lua");
+            compare(item.underlined[0].line, 1);
+            item.destroy();
+        }
+
+        function test_plain_adjacent_hebrew_links_keep_their_own_words() {
+            const labels = ["שלום", "עולם"];
+            const item = lastLineLink.createObject(root, { y: 720, width: 360,
+                text: "Read " + labels.join(" ") + " today." });
+            item.link = labels;
+            const twin = item.children.find(child => child instanceof TextEdit && !child.visible);
+            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"activated\" }", root);
+            spy.target = item;
+            compare(item.links.map(link => link.words), labels);
+            const starts = labels.map(words => item.drawn.indexOf(words));
+            const xAt = at => twin.positionToRectangle(at).x;
+            const lineY = item.linePitch / 2;
+            const start = xAt(starts[0]), end = xAt(starts[1] + labels[1].length);
+            compare(item.underlined.length, 2);
+            for (let index = 0; index < labels.length; index++) {
+                const right = index === 0 ? end : xAt(starts[1]);
+                const left = index === 0 ? xAt(starts[0] + labels[0].length) : start;
+                const span = item.underlined[index];
+                verify(span.left < span.right);
+                fuzzyCompare(span.left, left, 1);
+                fuzzyCompare(span.right, right, 1);
+                mouseClick(item, (left + right) / 2, lineY);
+                compare(spy.count, index + 1);
+                compare(spy.signalArguments[index][0], labels[index]);
+                fuzzyCompare(item.linkBox.x, left, 1);
+                fuzzyCompare(item.linkBox.x + item.linkBox.width, right, 1);
+            }
+            verify(item.underlined[1].right <= item.underlined[0].left);
+            spy.destroy();
+            item.destroy();
+        }
+
+        function test_markdown_adjacent_hebrew_links_keep_their_own_words() {
+            const labels = ["שלום", "עולם"];
+            const addresses = ["https://example.invalid/1", "https://example.invalid/2"];
+            const item = made("Read [" + labels[0] + "](" + addresses[0] + ") [" + labels[1] + "](" + addresses[1] + ") today.");
+            const page = markdownTwin(item);
+            const starts = [5, 10];
+            const xAt = at => page.positionToRectangle(at).x;
+            const runLeft = xAt(starts[0]), runRight = xAt(starts[1] + labels[1].length);
+            const line = page.positionToRectangle(0);
+            const y = line.y + line.height / 2;
+            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"addressActivated\" }", root);
+            spy.target = item;
+            compare(JSON.stringify(item.links.map(link => [link.words, link.url])),
+                JSON.stringify(labels.map((label, index) => [label, addresses[index]])));
+            compare(item.underlined.length, 2);
+            verify(!/<a(?:\s|>)/.test(page.getFormattedText(0, page.length)), "the document has no native anchors");
+
+            let clicks = 0;
+            const widths = [];
+            for (let index = 0; index < labels.length; index++) {
+                const words = labels[index], start = starts[index];
+                // The surrounding Latin carets give the outer edges of
+                // the Hebrew run. Inside it, the glyphs run right to left.
+                const right = index === 0 ? runRight : xAt(start);
+                const left = index === 0 ? xAt(start + words.length) : runLeft;
+                const span = item.underlined.find(candidate => candidate.index === index);
+                widths.push(right - left);
+                verify(span.left < span.right, "the link's span increases in visual order");
+                compare(span.top, line.y);
+                fuzzyCompare(span.right, right, 1);
+                fuzzyCompare(span.left, left, 1);
+                let edge = right;
+                for (let at = 0; at < words.length; at++) {
+                    const next = at + 1 < words.length ? xAt(start + at + 1) : left;
+                    const x = (edge + next) / 2;
+                    compare(item.linkAt(x, y), index, "the character belongs to " + words);
+                    compare(page.linkAt(x, y), "", "the drawn character has no native anchor");
+                    mouseClick(item, x, y);
+                    compare(spy.count, ++clicks);
+                    compare(spy.signalArguments[clicks - 1][0], addresses[index]);
+                    edge = next;
+                }
+            }
+            verify(item.underlined[1].right <= item.underlined[0].left, "the links' pointer spans do not overlap");
+            compare(item.linkAt((xAt(9) + xAt(10)) / 2, y), -1, "the space between the links has no owner");
+
+            spy.clear();
+            item.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Home);
+            fuzzyCompare(item.linkBox.x, item.underlined[0].left, 1);
+            fuzzyCompare(item.linkBox.x + item.linkBox.width, item.underlined[0].right, 1);
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Right);
+            fuzzyCompare(item.linkBox.x, item.underlined[1].left, 1);
+            fuzzyCompare(item.linkBox.x + item.linkBox.width, item.underlined[1].right, 1);
+            keyClick(Qt.Key_Return);
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Return);
+            compare(spy.count, 3);
+            compare(spy.signalArguments[0][0], addresses[0]);
+            compare(spy.signalArguments[1][0], addresses[1]);
+            compare(spy.signalArguments[2][0], addresses[0]);
+
+            // Wrap after the first label. Qt's caret at its first logical
+            // character can then be on the far side of the displayed word.
+            item.width = runLeft + widths[0] + (xAt(9) - xAt(10)) + 2;
+            compare(item.underlined.length, 2);
+            verify(item.underlined[0].top < item.underlined[1].top, "the labels are on different lines");
+            for (let index = 0; index < labels.length; index++) {
+                const span = item.underlined[index];
+                fuzzyCompare(span.right - span.left, widths[index], 1, "wrapping keeps every glyph");
+            }
+            spy.destroy();
+            item.destroy();
+        }
+
+        function test_markdown_short_hebrew_link_can_be_far_from_its_logical_caret() {
+            const address = "https://example.invalid/1";
+            const item = made("Read [ש](" + address + ")לום today.");
+            const page = markdownTwin(item);
+            const left = page.positionToRectangle(6).x;
+            const right = page.positionToRectangle(9).x;
+            const line = page.positionToRectangle(0);
+            const y = line.y + line.height / 2;
+            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"addressActivated\" }", root);
+            spy.target = item;
+            compare(item.links.length, 1);
+            compare(item.underlined.length, 1);
+            fuzzyCompare(item.underlined[0].left, left, 1);
+            fuzzyCompare(item.underlined[0].right, right, 1);
+            mouseClick(item, (left + right) / 2, y);
+            compare(spy.count, 1);
+            compare(spy.signalArguments[0][0], address);
+            spy.destroy();
+            item.destroy();
+        }
+
+        function test_markdown_arabic_ligatures_keep_their_link_data() {
+            return [
+                { tag: "entire-label", labels: ["لا", "كتاب"] },
+                { tag: "inside-label", labels: ["كتاب", "السلام"] }
+            ];
+        }
+
+        function test_markdown_arabic_ligatures_keep_their_link(data) {
+            const [first, second] = data.labels;
+            const address1 = "https://example.invalid/1", address2 = "https://example.invalid/2";
+            const item = made("Read [" + first + "](" + address1 + ") [" + second + "](" + address2 + ") today.");
+            const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"addressActivated\" }", root);
+            spy.target = item;
+            compare(JSON.stringify(item.links.map(link => link.words)), JSON.stringify(data.labels));
+            clickLink(item, first);
+            clickLink(item, second);
+            compare(spy.count, 2);
+            compare(spy.signalArguments[0][0], address1);
+            compare(spy.signalArguments[1][0], address2);
+            spy.destroy();
+            item.destroy();
+        }
+
         // The trailing words follow the last word a no-break space apart,
         // as a link that emits them, and follow their own changes.
         function test_markdown_trailing_link_follows_the_last_word() {

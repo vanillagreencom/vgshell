@@ -86,6 +86,8 @@ T.Control {
     // control is complete, before which there is nothing to read.
     property bool rewriting: false
     property bool built: false
+    property string markdownHitText: ""
+    readonly property string plainHitText: !markdown && linked ? plainAnchors(drawn) : ""
     // The drawn document's line box and the gap between its blocks.
     readonly property real lineBox: label.lineBox
     readonly property real blockGap: Theme.space.sm
@@ -155,7 +157,7 @@ T.Control {
     // box waits for a run that lies inside the text; the twin has no
     // position past its end.
     readonly property rect linkBox: linked && !rewriting && shapedLength === drawn.length && run[1] > run[0] && run[1] <= drawn.length
-        ? (markdown ? markdownBox(page.contentWidth, page.contentHeight, page.lineCount) : wordsBox(twin.contentWidth, twin.contentHeight, twin.lineCount))
+        ? (markdown ? markdownBox() : wordsBox(twin.contentWidth, twin.contentHeight, twin.lineCount))
         : Qt.rect(0, 0, width, height)
     readonly property real ringBelow: linkBox.y + linkBox.height + Theme.focusRing.offset + Theme.focusRing.width - height
     // Each occurrence's span on each line it is laid out on, as
@@ -163,9 +165,11 @@ T.Control {
     // the pointer reaches the words and where a hovered one is underlined.
     // The Markdown mode's lines are not evenly pitched, so its spans hold
     // their line's `top` and `height` in place of a usable `line`.
-    readonly property var underlined: linked && !rewriting && shapedLength === drawn.length
-        ? (markdown ? markdownSpans(page.contentWidth, page.contentHeight, page.lineCount) : wordSpans(twin.contentWidth, twin.contentHeight, twin.lineCount))
-        : []
+    readonly property var underlined: {
+        if (!linked || rewriting || shapedLength !== drawn.length || twin.length !== drawn.length) return [];
+        return visualSpans(twin.contentWidth, twin.contentHeight, twin.lineCount, twin.width,
+            twin.font, twin.wrapMode, twin.effectiveHorizontalAlignment, Screen.devicePixelRatio);
+    }
     // The length of the document that lays out `drawn`: the Markdown
     // mode's drawn page, else the plain twin.
     readonly property int shapedLength: markdown ? page.length : twin.length
@@ -195,6 +199,25 @@ T.Control {
             end = item.end;
         }
         return out + htmlEscaped(plain.slice(end));
+    }
+
+    // Preserve text positions, including the forced wraps and ring gaps
+    // that the Label draws, in the invisible twin's formatted text.
+    function plainAnchors(plain) {
+        const alignment = label.effectiveHorizontalAlignment;
+        const align = alignment === Qt.AlignRight ? "right" : alignment === Qt.AlignHCenter ? "center"
+            : alignment === Qt.AlignJustify ? "justify" : "left";
+        // An HTML block's physical alignment avoids TextEdit's own
+        // RTL alignment conversion (Qt 6.12 updateDefaultTextOption).
+        let out = '<p align="' + align + '" style="margin:0;white-space:pre-wrap">';
+        let end = 0;
+        for (let index = 0; index < layout.links.length; index++) {
+            const item = layout.links[index];
+            out += htmlEscaped(plain.slice(end, item.start));
+            out += hitLink(htmlEscaped(plain.slice(item.start, item.end)), index);
+            end = item.end;
+        }
+        return out + htmlEscaped(plain.slice(end)) + "</p>";
     }
 
     // Where the glyphs against index `end` of `drawn` stop.
@@ -267,65 +290,112 @@ T.Control {
         const top = Math.floor(label.baselineOffset + first * linePitch + underline.tightBoundingRect(held).y);
         const height = Math.ceil(underlineBottom(last)) - top;
         if (last !== first) return Qt.rect(0, top, width, height);
-        const left = Math.round(from.x);
-        return Qt.rect(left, top, Math.round(from.x + underline.advanceWidth(held)) - left, height);
+        let left = Infinity, right = -Infinity;
+        for (const span of underlined) {
+            if (span.index !== currentLink) continue;
+            left = Math.min(left, span.left);
+            right = Math.max(right, span.right);
+        }
+        if (left === Infinity) return Qt.rect(0, 0, width, root.height);
+        const end = layout.links[currentLink].end;
+        if (end < run[1]) {
+            const mark = twin.positionToRectangle(end);
+            const after = twin.positionToRectangle(run[1]);
+            if (mark.y === from.y && after.y === from.y) {
+                left = Math.min(left, mark.x, after.x);
+                right = Math.max(right, mark.x, after.x);
+            }
+        }
+        return Qt.rect(Math.round(left), top, Math.round(right) - Math.round(left), height);
     }
 
     function lineOf(r, twinHeight, twinLines) {
         return Math.floor((r.y + r.height / 2) / (twinLines > 0 ? twinHeight / twinLines : 1));
     }
 
-    function wordSpans(twinWidth, twinHeight, twinLines) {
-        const spans = [];
-        for (let index = 0; index < layout.links.length; index++) {
-            const item = layout.links[index];
-            let span = null;
-            for (let i = item.start; i < item.end; i++) {
-                const glyph = twin.positionToRectangle(i);
-                const line = lineOf(glyph, twinHeight, twinLines);
-                const right = glyph.x + underline.advanceWidth(drawn.charAt(i));
-                if (span !== null && span.line === line) {
-                    span.right = right;
-                } else {
-                    span = { line: line, left: glyph.x, right: right, index: index };
-                    spans.push(span);
-                }
+    // The invisible twin assigns synthetic anchors to the same shaped
+    // text. Qt hit-tests the glyph clusters, including ligatures and bidi
+    // boundaries (Qt 6.12 QTextDocumentLayout, ExactHit). Search only
+    // lines touched by a link, and use the same spans for input and focus.
+    function visualSpans(contentWidth, contentHeight, lineCount, twinWidth, font, wrap, alignment, scale) {
+        const lines = new Map();
+        for (const link of layout.links) {
+            for (let at = link.start; at < link.end; at++) {
+                const caret = twin.positionToRectangle(at);
+                lines.set(caret.y, caret.height);
             }
         }
-        return spans;
-    }
-
-    // The Markdown mode's spans and ring box, read from the drawn document
-    // itself: a line's top is its cursor rectangle's, and its baseline the
-    // label font's ascent below it, the font every link's words take.
-    function markdownSpans(twinWidth, twinHeight, twinLines) {
         const spans = [];
-        for (let index = 0; index < layout.links.length; index++) {
-            const item = layout.links[index];
-            let span = null;
-            for (let i = item.start; i < item.end; i++) {
-                const glyph = page.positionToRectangle(i);
-                const right = glyph.x + underline.advanceWidth(drawn.charAt(i));
-                if (span !== null && span.top === glyph.y) {
-                    span.right = right;
-                } else {
-                    span = { line: -1, left: glyph.x, right: right, index: index, top: glyph.y, height: glyph.height };
-                    spans.push(span);
+        // Even the only caret of a short link can be elsewhere in a
+        // directional run. Search the line at device-pixel resolution.
+        const step = 1 / Math.max(1, scale);
+        // TextEdit.contentWidth includes overflow (Qt 6.12). A plain,
+        // left-aligned document has no text offset beyond that width.
+        const scanWidth = !markdown && alignment === TextEdit.AlignLeft ? contentWidth : twinWidth;
+        for (const [top, lineHeight] of lines) {
+            const firstSpan = spans.length;
+            const y = top + lineHeight / 2;
+            const left = -step;
+            const right = Math.ceil(scanWidth / step) * step + step;
+            let owner = "";
+            let edge = left;
+            for (let x = left + step; x <= right; x += step) {
+                const hit = twin.linkAt(x, y);
+                if (hit === owner) continue;
+                let lo = x - step, hi = x;
+                while (hi - lo > 0.015625) {
+                    const mid = (lo + hi) / 2;
+                    if (twin.linkAt(mid, y) === owner) lo = mid;
+                    else hi = mid;
                 }
+                if (owner !== "") spans.push({ line: -1, left: edge, right: hi, top: top, height: lineHeight, index: Number(owner.slice(4)) });
+                owner = hit;
+                edge = hi;
+            }
+            if (owner !== "") spans.push({ line: -1, left: edge, right: right, top: top, height: lineHeight, index: Number(owner.slice(4)) });
+            if (spans.length > firstSpan) {
+                const last = spans[spans.length - 1];
+                const tail = twin.positionAt(last.right + 0.03125, y);
+                // Qt clips exact hits at the natural text width, which
+                // omits the wrap space even when bidi draws it before
+                // the rightmost glyph. Restore that space's advance.
+                if (drawn.charAt(tail) === " " && twin.positionToRectangle(tail + 1).y > top
+                    && twin.positionToRectangle(tail).x <= last.left
+                    && twin.positionAt(twinWidth + 0.5, y) === tail)
+                    last.right = Math.min(twinWidth, last.right + underline.advanceWidth(" "));
             }
         }
-        return spans;
+        spans.sort((a, b) => a.index - b.index || a.top - b.top || a.left - b.left);
+        return markdown ? spans : spans.map(span => ({
+            left: span.left, right: span.right, index: span.index,
+            line: lineOf({ y: span.top, height: span.height }, contentHeight, lineCount)
+        }));
     }
 
-    function markdownBox(twinWidth, twinHeight, twinLines) {
-        const from = page.positionToRectangle(run[0]);
-        const to = page.positionToRectangle(run[1] - 1);
-        const held = drawn.slice(run[0], run[1]);
-        const top = Math.floor(from.y + underline.ascent + underline.tightBoundingRect(held).y);
-        const bottom = Math.ceil(to.y + underline.ascent + underlineOffset + underlineThickness);
-        if (to.y !== from.y) return Qt.rect(0, top, width, bottom - top);
-        const left = Math.round(from.x);
-        return Qt.rect(left, top, Math.round(from.x + underline.advanceWidth(held)) - left, bottom - top);
+    function markdownBox() {
+        let first = Infinity, last = -Infinity, left = Infinity, right = -Infinity;
+        for (const span of underlined) {
+            if (span.index !== currentLink) continue;
+            first = Math.min(first, span.top);
+            last = Math.max(last, span.top);
+            left = Math.min(left, span.left);
+            right = Math.max(right, span.right);
+        }
+        if (first === Infinity) return Qt.rect(0, 0, width, height);
+        const words = drawn.slice(run[0], run[1]);
+        const top = Math.floor(first + underline.ascent + underline.tightBoundingRect(words).y);
+        const bottom = Math.ceil(last + underline.ascent + underlineOffset + underlineThickness);
+        if (first !== last) return Qt.rect(0, top, width, bottom - top);
+        const end = layout.links[currentLink].end;
+        if (end < run[1]) {
+            const mark = twin.positionToRectangle(end);
+            const after = twin.positionToRectangle(run[1]);
+            if (mark.y === first && after.y === first) {
+                left = Math.min(left, mark.x, after.x);
+                right = Math.max(right, mark.x, after.x);
+            }
+        }
+        return Qt.rect(Math.round(left), top, Math.round(right) - Math.round(left), bottom - top);
     }
 
     // Text as Markdown that loads nothing. Qt draws a Markdown image,
@@ -381,6 +451,10 @@ T.Control {
             : "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + asReferences(words) + "</font>";
         return "<span style=\"white-space: pre-wrap\">" + inner + "</span>";
     }
+    function hitLink(markup, index) {
+        return "<a href=\"vgs:" + index + "\" style=\"text-decoration:none\">" + markup + "</a>";
+    }
+
     // HTML, Qt's own export of the page, with every block on `lineBox`,
     // as a fixed line height, and `blockGap` under each block but the
     // last, in place of the margins Markdown gave it. Qt's export opens
@@ -415,25 +489,33 @@ T.Control {
         return out + marked.slice(at);
     }
 
-    // The runs of the twin's characters that lie under one link, as
-    // { start, end, url }. TextEdit names a link by a point alone: the
-    // middle of the character, on its line, between its position and the
-    // next. A block or line separator is never a link's character.
-    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#linkAt-method
-    function anchorRuns(plain) {
+    // Qt exports an anchor around each linked format fragment
+    // (QTextHtmlExporter::emitFragment, Qt 6.12). Tag those fragments
+    // for the rich-text import so its own UTF-16 positions identify the
+    // runs, including characters sharing a glyph and spaces at a wrap.
+    function anchorRuns(plain, html) {
+        let marker = "\uE000\uE001";
+        while (plain.includes(marker)) marker = "\uE000" + marker;
+        const urls = [];
+        const entities = { amp: "&", quot: "\"", lt: "<", gt: ">" };
+        const tagged = html.replace(/<a href="([^"]*)"(?: title="[^"]*")?>([\s\S]*?)<\/a>/g, (all, url, words) => {
+            urls.push(url.replace(/&(amp|quot|lt|gt);/g, (match, name) => entities[name]));
+            return marker + words + marker;
+        });
+        page.text = spaced(tagged);
+        const text = page.getText(0, page.length);
         const runs = [];
-        let here = page.positionToRectangle(0);
-        for (let at = 0; at < plain.length; at++) {
-            const next = page.positionToRectangle(at + 1);
-            const x = next.y === here.y && next.x > here.x ? (here.x + next.x) / 2 : here.x;
-            const url = /[\u2028\u2029]/.test(plain.charAt(at)) ? "" : page.linkAt(x, here.y + here.height / 2);
-            here = next;
-            if (url === "") continue;
-            const last = runs[runs.length - 1];
-            if (last !== undefined && last.url === url && last.end === at) last.end = at + 1;
-            else runs.push({ start: at, end: at + 1, url: url });
+        let end = 0;
+        for (const url of urls) {
+            const start = text.indexOf(marker, end);
+            end = text.indexOf(marker, start + marker.length) + marker.length;
+            if (start < 0 || end < start + 2 * marker.length) {
+                page.text = spaced(html.replace(/<\/?a(?:\s[^>]*)?>/g, ""));
+                return { runs: [], marker: marker };
+            }
+            runs.push({ start: start, end: end, url: url });
         }
-        return runs;
+        return { runs: runs, marker: marker };
     }
 
     // Read the Markdown into the drawn page, then take each link's anchor
@@ -461,6 +543,7 @@ T.Control {
         if (!markdown) {
             if (reading.text !== "" || reading.links.length > 0) reading = ({ text: "", links: [] });
             if (page.text !== "") page.text = "";
+            markdownHitText = "";
             return;
         }
         rewriting = true;
@@ -471,28 +554,41 @@ T.Control {
         page.textFormat = TextEdit.MarkdownText;
         page.text = inertMarkdown(text);
         const plain = page.getText(0, page.length);
-        const runs = anchorRuns(plain);
+        page.textFormat = TextEdit.RichText;
+        const tagged = anchorRuns(plain, page.getFormattedText(0, page.length));
+        const runs = tagged.runs, markerLength = tagged.marker.length;
         const found = [];
+        for (let i = 0; i < runs.length; i++) {
+            const run = runs[i];
+            if (!/^https?:\/\/\S+$/i.test(run.url)) continue;
+            const start = run.start - 2 * i * markerLength;
+            const end = run.end - 2 * (i + 1) * markerLength;
+            const last = found[found.length - 1];
+            if (last !== undefined && last.url === run.url && last.end === start) {
+                last.end = end;
+                last.words = plain.slice(last.start, end);
+            } else found.push({ start: start, end: end, words: plain.slice(start, end), page: "", tab: "", url: run.url });
+            run.index = found.length - 1;
+        }
         for (let i = runs.length - 1; i >= 0; i--) {
             const run = runs[i];
-            const words = plain.slice(run.start, run.end);
-            const web = /^https?:\/\/\S+$/i.test(run.url);
+            const words = page.getText(run.start + markerLength, run.end - markerLength);
             page.remove(run.start, run.end);
-            page.insert(run.start, web ? verbatim(words, linkColor) : verbatim(words));
-            if (web) found.unshift({ start: run.start, end: run.end, words: words, page: "", tab: "", url: run.url });
+            page.insert(run.start, run.index === undefined ? verbatim(words) : hitLink(verbatim(words, linkColor), run.index));
         }
         const join = trailingLink === "" || plain === "" ? "" : "\u00a0";
-        if (trailingLink !== "") page.insert(page.length, verbatim(join + trailingLink, linkColor));
-        page.textFormat = TextEdit.RichText;
-        page.text = spaced(page.getFormattedText(0, page.length));
+        if (trailingLink !== "") page.insert(page.length, verbatim(join) + hitLink(verbatim(trailingLink, linkColor), found.length));
+        const hitText = spaced(page.getFormattedText(0, page.length));
+        markdownHitText = found.length > 0 || trailingLink !== "" ? hitText : "";
+        page.text = hitText.replace(/<\/?a(?:\s[^>]*)?>/g, "");
         const read = page.getText(0, page.length);
-        rewriting = false;
         const loose = value => value.replace(/\u00a0/g, " ");
         const same = loose(read) === loose(plain + join + trailingLink);
         if (!same) console.error("LinkText: markdown-rewrite=mismatch");
         const trailing = trailingLink === "" || !loose(read).endsWith(loose(join + trailingLink)) ? []
             : [{ start: read.length - trailingLink.length, end: read.length, words: trailingLink, page: "", tab: "", url: "" }];
         reading = { text: read, links: (same ? found : []).concat(trailing) };
+        rewriting = false;
     }
 
     function onWords(x, y) {
@@ -541,17 +637,24 @@ T.Control {
     function topForCapCenter(box) { return label.topForCapCenter(box); }
     function capTop() { return label.capTop(); }
 
-    // positionAt reads layout through a method, so follow its inputs and
-    // layout notifications explicitly, as the link boxes above do.
-    // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#positionAt-method
+    // A visual edge may be the end of an RTL line. Use the final
+    // caret's row to find its first logical character.
     readonly property int lastLineStart: {
+        void twin.text;
         void twin.font;
         void twin.wrapMode;
-        void twin.horizontalAlignment;
+        void twin.effectiveHorizontalAlignment;
         void twin.contentWidth;
         void twin.lineCount;
-        return !root.markdown && !label.truncated && twin.text === drawn && twin.length === drawn.length && twin.width === label.width
-            ? twin.positionAt(0, twin.contentHeight - 1) : -1;
+        if (root.markdown || label.truncated || twin.length !== drawn.length || twin.width !== label.width) return -1;
+        const top = twin.positionToRectangle(drawn.length).y;
+        let first = 0, last = drawn.length;
+        while (first < last) {
+            const middle = Math.floor((first + last) / 2);
+            if (twin.positionToRectangle(middle).y < top) first = middle + 1;
+            else last = middle;
+        }
+        return first;
     }
 
     // An occurrence inside running text is underlined at rest, so the
@@ -638,8 +741,8 @@ T.Control {
         selectByMouse: false
         width: label.width
         color: label.color
-        textFormat: TextEdit.PlainText
-        text: root.markdown ? "" : root.drawn
+        textFormat: root.markdown || root.linked ? TextEdit.RichText : TextEdit.PlainText
+        text: root.markdown ? root.markdownHitText : root.linked ? root.plainHitText : root.drawn
         font: label.font
         wrapMode: label.wrapMode
         horizontalAlignment: label.horizontalAlignment

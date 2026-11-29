@@ -77,7 +77,8 @@ fixed geometry is what a placement row measures:
                      onLinkHovered` handler of a Connections, and a
                      `linkActivated.connect` or `linkHovered.connect` call,
                      which such an anchor needs; a link is a LinkText or a
-                     RowAction
+                     RowAction. Only shell/Ui/feedback/LinkText.qml may
+                     contain anchor markup for its private hit-test twin
 A value that is more than one literal, such as `2 * inset`, is layout and
 passes. Comments are blanked and strings kept, through scripts/qml_source.py.
 Rhythm rule, on the settings surfaces: the file each plugin's manifest names
@@ -604,7 +605,7 @@ def icon_button_backgrounds(path, text, shared):
     return lines
 
 
-def check_tree(root, table, literal, looks, surfaces, settings, findings, notices, shared_icon_button):
+def check_tree(root, table, literal, looks, surfaces, settings, findings, notices, shared_icon_button, shared_link_text):
     """Check every source file under `root`; answer the file count.
     `settings` are the settings surfaces among them; `shared_icon_button` is
     qs.Ui's IconButton.qml."""
@@ -651,6 +652,10 @@ def check_tree(root, table, literal, looks, surfaces, settings, findings, notice
             if m.group(1) in surfaces:
                 (findings if literal == "finding" else notices).append(f"glass-bypass {path}:{number} Theme.{m.group(1)}.background")
         for rule, detail in literal_findings(line, ("Theme.",) if look is None else ("Theme.", "look.")):
+            # LinkText parses anchors and hit-tests its invisible twin.
+            # It strips the anchors from the document it draws.
+            if path == shared_link_text and rule == "link-unshared" and detail.lower().startswith("<a"):
+                continue
             (findings if literal == "finding" else notices).append(f"{rule} {path}:{number} {detail}")
         if path in settings:
             for m in GAP_BINDING.finditer(line):
@@ -668,6 +673,7 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     repo = os.path.abspath(args.repo)
     shell = os.path.join(repo, "shell")
+    shared_link_text = os.path.join(shell, "Ui", "feedback", "LinkText.qml")
     templates = os.path.join(repo, ".agents", "skills", "vgs-plugin", "templates")
     fixtures = os.path.join(repo, "scripts", "smoke", "fixtures", "plugins")
     # root -> how a literal rule is reported there (a finding, a notice, or
@@ -693,7 +699,8 @@ def main(argv):
             if plugins is not None:
                 for path, number, property_name in settings_input_widths(settings):
                     (findings if literal == "finding" else notices).append(f"settings-input-width {path}:{number} {property_name}")
-            files += check_tree(root, table, literal, looks, surfaces, settings, findings, notices, os.path.join(shell, "Ui", "controls", ICON_BUTTON + ".qml"))
+            files += check_tree(root, table, literal, looks, surfaces, settings, findings, notices,
+                                os.path.join(shell, "Ui", "controls", ICON_BUTTON + ".qml"), shared_link_text)
     except Unreadable as exc:
         print(f"check-design-tokens: unreadable: {exc.path}: {exc.strerror}")
         return 2
