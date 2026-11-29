@@ -385,25 +385,34 @@ T.Control {
     // as a fixed line height, and `blockGap` under each block but the
     // last, in place of the margins Markdown gave it. Qt's export opens
     // each paragraph, list item, heading and code block with its own tag
-    // and style; `white-space: pre-wrap` keeps a heading's runs of spaces
-    // as its stylesheet keeps a paragraph's. CSS properties:
+    // and style, and a list item with two style attributes; `white-space:
+    // pre-wrap` keeps a heading's runs of spaces as its stylesheet keeps a
+    // paragraph's. CSS properties:
     // https://doc.qt.io/qt-6/richtext-html-subset.html
+    // The export marks its selection with <!--StartFragment-->, inside the
+    // first block's tag, and Qt's import reads only what follows the mark,
+    // so with the marks kept the first block takes none of its style
+    // (qmltestrunner on the offscreen platform, Qt 6.12.1, 2026-11-29: that
+    // block's lines stepped 19 px while the list items' stepped 24).
     function spaced(html) {
+        const marked = html.replace(/<!--(Start|End)Fragment-->/g, "");
         const block = /<(p|li|pre|h[1-6])((?:\s[^>]*)?)>/g;
         const found = [];
-        for (let match = block.exec(html); match !== null; match = block.exec(html)) found.push(match);
+        for (let match = block.exec(marked); match !== null; match = block.exec(marked)) found.push(match);
         let out = "";
         let at = 0;
         for (let i = 0; i < found.length; i++) {
             const match = found[i];
             const rules = "margin-top:0px; margin-bottom:" + (i === found.length - 1 ? 0 : blockGap) + "px; line-height:" + lineBox
                 + "px; -qt-line-height-type:fixed; white-space:pre-wrap;";
-            const kept = /\sstyle="([^"]*)"/.exec(match[2]);
-            const style = kept === null ? "" : kept[1].replace(/(margin-top|margin-bottom|line-height|-qt-line-height-type|white-space)\s*:[^;]*;?/g, "");
-            out += html.slice(at, match.index) + "<" + match[1] + match[2].replace(/\sstyle="[^"]*"/, "") + " style=\"" + style + " " + rules + "\">";
+            const styles = /\sstyle="([^"]*)"/g;
+            let style = "";
+            for (let kept = styles.exec(match[2]); kept !== null; kept = styles.exec(match[2])) style += kept[1] + ";";
+            style = style.replace(/(margin-top|margin-bottom|line-height|-qt-line-height-type|white-space)\s*:[^;]*;?/g, "");
+            out += marked.slice(at, match.index) + "<" + match[1] + match[2].replace(/\sstyle="[^"]*"/g, "") + " style=\"" + style + " " + rules + "\">";
             at = match.index + match[0].length;
         }
-        return out + html.slice(at);
+        return out + marked.slice(at);
     }
 
     // The runs of the twin's characters that lie under one link, as
