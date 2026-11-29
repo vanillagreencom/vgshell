@@ -216,8 +216,14 @@ FocusScope {
 
     // An item that takes Tab focus moves the focus along Qt's own chain
     // before the key reaches the dialog, out of it on Backtab; the dialog's
-    // cycle moves it instead.
-    Binding { target: root.initialFocus; property: "activeFocusOnTab"; value: false; when: root.modal && root.initialFocus !== null }
+    // cycle moves it instead. Qt refuses activeFocusOnTab false on the
+    // active focus item and logs it (QQuickItem::setActiveFocusOnTab; Qt
+    // 6.12 qmltestrunner, 2026-11-28), and `tabItems` can change while one
+    // of the content items holds the focus, which rebuilds every Binding
+    // below. So a Binding holds off while its item has the focus and
+    // applies once the focus leaves it; the dialog's own Tab handlers below
+    // take the key from a focused item either way.
+    Binding { target: root.initialFocus; property: "activeFocusOnTab"; value: false; when: root.modal && root.initialFocus !== null && !root.initialFocus.activeFocus }
     Instantiator {
         model: root.tabItems
         delegate: Binding {
@@ -225,7 +231,7 @@ FocusScope {
             target: modelData
             property: "activeFocusOnTab"
             value: false
-            when: root.modal
+            when: root.modal && !modelData.activeFocus
         }
     }
     Keys.onReturnPressed: pressFocused()
