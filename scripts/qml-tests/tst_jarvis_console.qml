@@ -643,16 +643,6 @@ Item {
             const buttons = collect(dialog, n => n instanceof Button && (n.text === "Send reply" || n.text === "Snooze" || n.text === "Cancel"), []);
             compare(buttons.length, 2);
             tryVerify(() => controls[0].activeFocus, 1000, "the dialog's first control takes the focus");
-            // Pane publishes its paddings a turn after it reads the body's
-            // ink (ClearingInset's settle, through Qt.callLater), and the
-            // question sized from bodyRoom follows. Between the two, its view
-            // has the new height while the body still holds the old one. That
-            // state is never drawn, since Qt polishes before it renders. So
-            // the checks below read the window once its layout holds still
-            // across one poll.
-            const layout = () => JSON.stringify([dialog.height].concat(controls.concat(buttons).map(item => [item.mapToItem(dialog, 0, 0).y, item.height])));
-            let seen = "";
-            tryVerify(() => { const now = layout(); const still = now === seen; seen = now; return still; }, 2000, "the window's layout settles");
             for (const item of controls.concat(buttons)) {
                 if (!item.activeFocus) keyClick(Qt.Key_Tab);
                 verify(item.activeFocus, "Tab reaches " + (item.text || item.placeholderText || item.accessibleLabel || "the date"));
