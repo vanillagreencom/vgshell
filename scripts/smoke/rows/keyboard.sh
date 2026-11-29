@@ -3,11 +3,13 @@
 # the widget's source contract: only the core owns the transport.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Core/HyprlandLayer.qml shell/Hosts/SummonPopup.qml shell/Ui/layout/SurfaceHeight.qml shell/Hosts/SummonLayer.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py -- loads past the mutation process the row runs
+# loads: shell/Core/Compositor.qml shell/Core/HyprlandState.qml shell/plugins/vgs.keyboard/Service.qml -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs[.]keyboard')
 keyboard_file="$home/.config/vgshell/shell.json"
 keyboard_saved="$sandbox/shell-before-keyboard.json"
-keyboard_copy="$home/.config/vgshell/plugins/vgs.keyboard"
+keyboard_control_source=
 cp -- "$keyboard_file" "$keyboard_saved"
 keyboard_option() { hypr -j getoption "$1" | py_reply 'import json,sys; value=json.load(sys.stdin).get(sys.argv[1]); print(json.dumps("" if value == "[[EMPTY]]" else value))' "$2"; }
 keyboard_keymaps() { hypr -j devices | py_reply 'import json,sys; print(json.dumps(sorted({k["active_keymap"] for k in json.load(sys.stdin).get("keyboards", [])})))'; }
@@ -33,7 +35,10 @@ keyboard_wait() {
   return 1
 }
 keyboard_editor_keys() {
-  keyboard_wait || return 1
+  # Only the panel control binds this mode for its input attempt.
+  if [[ ${keyboard_input_mode:-wait} != omit-wait ]]; then
+    keyboard_wait || return 1
+  fi
   type_keys "$@" || { fail "keyboard-input: status=type-failed target=window:vgs.system"; return 1; }
 }
 # These logs hold expected failures from subshell controls, whose
@@ -95,21 +100,36 @@ keyboard_input_options() {
   done
 }
 keyboard_saved_options="$(keyboard_input_options)"
+keyboard_release_control() {
+  [[ -n $keyboard_control_source ]] || return 0
+  release_plugin_control vgs.keyboard "$keyboard_control_source" || return
+  keyboard_control_source=
+}
 # The row shares its sandbox with later rows, including after a timeout.
 # Its saved file and input options belong to the same cleanup path.
 keyboard_restore() {
-  expect "Keyboard closes its System window during restore" ok ipc shell hide window vgs.system
-  expect "Keyboard closes its panel during restore" ok ipc shell hide panel vgs.keyboard
-  expect_poll "Keyboard leaves no System window during restore" 0 window_count 'System Settings'
-  expect_poll "Keyboard leaves no panel during restore" 0 keyboard_panels
-  expect_poll "Keyboard unmaps its panel during restore" 0 layer_count vgs:panel
+  local status=0
+  expect "Keyboard closes its System window during restore" ok ipc shell hide window vgs.system || status=1
+  expect "Keyboard closes its panel during restore" ok ipc shell hide panel vgs.keyboard || status=1
+  expect_poll "Keyboard leaves no System window during restore" 0 window_count 'System Settings' || status=1
+  expect_poll "Keyboard leaves no panel during restore" 0 keyboard_panels || status=1
+  expect_poll "Keyboard unmaps its panel during restore" 0 layer_count vgs:panel || status=1
+  if [[ -n $keyboard_control_source ]]; then
+    if keyboard_release_control; then
+      rescan "rescan removes the abandoned Keyboard control" || status=1
+    else
+      fail "keyboard-restore: status=control-release-failed"
+      status=1
+    fi
+  fi
   if ! cp -- "$keyboard_saved" "$keyboard_file.tmp" || ! mv -T -- "$keyboard_file.tmp" "$keyboard_file"; then
     fail "keyboard-restore: status=file-failed"
     return 1
   fi
-  expect "Keyboard restores the row's configuration" ok ipc shell reloadConfig
-  expect "Keyboard reloads its starting system options" ok hypr reload config-only
-  expect_poll "Keyboard restores its starting input options" "$keyboard_saved_options" keyboard_input_options
+  expect "Keyboard restores the row's configuration" ok ipc shell reloadConfig || status=1
+  expect "Keyboard reloads its starting system options" ok hypr reload config-only || status=1
+  expect_poll "Keyboard restores its starting input options" "$keyboard_saved_options" keyboard_input_options || status=1
+  return "$status"
 }
 keyboard_transport_contract() {
   python3 -c 'import pathlib,sys; source=pathlib.Path(sys.argv[1]).read_text(); print("ok" if "hyprctl" not in source and "shell.hyprland.switchKeyboardLayout(\"next\")" in source else "direct")' "$1/Widget.qml"
@@ -185,7 +205,24 @@ keyboard_variant_hidden_check() { expect "the Variants row hides without a confl
 keyboard_variant_warning() { keyboard_variant_row warning | py_reply 'import json,sys; print("shown" if json.load(sys.stdin) else "hidden")'; }
 expect_poll "the variants have no config conflict" '""' keyboard_variant_row messageKind
 keyboard_variant_hidden_check
-keyboard_wait || { keyboard_restore; return 0; }
+# The timeout control reenters this row with its Bash-local fixture mode.
+if [[ -n ${keyboard_timeout_mode:-} ]]; then
+  expect "the timeout-row control opens its panel" ok ipc shell summon panel vgs.keyboard '{}'
+  expect_poll "the timeout-row control maps its panel" 1 layer_count vgs:panel
+  click_in vgs:panel panel vgs.keyboard DeviceRow 'English (US)' || { fail "the timeout-row control focuses its panel"; keyboard_restore; return 0; }
+  expect_poll "the timeout-row control gives the panel the keyboard" true ipc smoke windowFocused panel vgs.keyboard
+  expect_poll "the timeout-row control reads the System keyboard leave" false window_keyboard vgs.system
+fi
+keyboard_wait || {
+  if [[ ${keyboard_timeout_mode:-} != omitted ]]; then keyboard_restore; fi
+  return 0
+}
+# A broken panel plant must still stop before the rest of the row.
+if [[ -n ${keyboard_timeout_mode:-} ]]; then
+  fail "keyboard-timeout-control: status=not-rejected"
+  keyboard_restore
+  return 0
+fi
 ok "the System window holds the keyboard before editor input"
 
 # Hold the real panel mapped and focused. The same input driver must stop
@@ -196,29 +233,17 @@ click_in vgs:panel panel vgs.keyboard DeviceRow 'English (US)' || { fail "the ke
 expect_poll "the keyboard-holder control gives the panel the keyboard" true ipc smoke windowFocused panel vgs.keyboard
 expect_poll "the System window reads the keyboard leave before the control" false window_keyboard vgs.system
 keyboard_reject_panel() {
-  local status=0 count
-  (failures=0 behaviour_failures=0; "$1" -k End) >"$sandbox/keyboard-input-$1.log" || status=$?
+  local keyboard_input_mode="$1" status=0 count
+  (failures=0 behaviour_failures=0; keyboard_editor_keys -k End) >"$sandbox/keyboard-input-$1.log" || status=$?
   if [[ $status != 1 ]]; then echo "accepted status=$status"; return; fi
   count="$(grep -cE 'keyboard-input: status=timeout target=window:vgs.system holder=panel:vgs.keyboard window_keyboard=false panel_keyboard=true$' "$sandbox/keyboard-input-$1.log")" || return 1
   if [[ $count == 1 ]]; then echo rejected; else echo "timeouts=$count"; fi
 }
-expect "a mapped panel stops editor input at the keyboard-holder wait" rejected keyboard_reject_panel keyboard_editor_keys
-keyboard_control_log <"$sandbox/keyboard-input-keyboard_editor_keys.log"
-declare -f keyboard_editor_keys >"$sandbox/keyboard-input-driver.sh"
-python3 - "$sandbox/keyboard-input-driver.sh" "$sandbox/keyboard-input-no-wait.sh" <<'PYNOWAIT'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-name = 'keyboard_editor_keys ()'
-wait = '    keyboard_wait || return 1;'
-assert text.count(name) == 1 and text.count(wait) == 1
-changed = text.replace(name, 'keyboard_editor_keys_unchecked ()').replace(wait, '    if false; then keyboard_wait || return 1; fi;')
-assert changed != text
-pathlib.Path(sys.argv[2]).write_text(changed)
-PYNOWAIT
-source "$sandbox/keyboard-input-no-wait.sh"
+expect "a mapped panel stops editor input at the keyboard-holder wait" rejected keyboard_reject_panel wait
+keyboard_control_log <"$sandbox/keyboard-input-wait.log"
 keyboard_rejection_control() {
   (failures=0 behaviour_failures=0
-   expect "a mapped panel stops editor input at the keyboard-holder wait" rejected keyboard_reject_panel keyboard_editor_keys_unchecked >"$sandbox/keyboard-input-control.log"
+   expect "a mapped panel stops editor input at the keyboard-holder wait" rejected keyboard_reject_panel omit-wait >"$sandbox/keyboard-input-control.log"
    echo "$failures")
 }
 expect "control: removing the wait fails the same keyboard-holder assertion" 1 keyboard_rejection_control
@@ -377,22 +402,21 @@ keyboard_variant_hidden_check
 keyboard_variant_check
 expect "the Keyboard source pane closes before its control" ok ipc shell hide window vgs.system
 expect "Keyboard disables before its source control" ok ipc shell setPluginEnabled vgs.keyboard false
-mkdir -p "$keyboard_copy"
-cp -R "$repo/shell/plugins/vgs.keyboard/." "$keyboard_copy/"
-python3 - "$keyboard_copy/KeyboardControls.qml" "$keyboard_file" <<'PYSOURCE'
-import json,os,pathlib,sys
-path=pathlib.Path(sys.argv[1]);text=path.read_text()
-old='        onUseHyprlandValue: root.useHyprlandValue(setting)'
-assert text.count(old)==1
-path.write_text(text.replace(old,'        onUseHyprlandValue: {}'))
-text=path.read_text()
-old='            visible: messageKind === "config" || messageKind === "overridden"'
-assert text.count(old)==1
-path.write_text(text.replace(old,'            visible: true'))
-path=sys.argv[2];doc=json.load(open(path))
-for row in doc.get("plugins",[]):
-    if row.get("id")=="vgs.keyboard":row["repeatRate"]=200
-json.dump(doc,open(path+".tmp","w"));os.replace(path+".tmp",path)
+smoke_row_abandon=(keyboard_restore)
+publish_plugin_control keyboard-source-unset vgs.keyboard keyboard_control_source ||
+  { fail "could not publish the keyboard-source-unset control"; return 1; }
+python3 - "$keyboard_file" <<'PYSOURCE'
+import json, os, sys
+
+path = sys.argv[1]
+with open(path) as source:
+    doc = json.load(source)
+for row in doc.get("plugins", []):
+    if row.get("id") == "vgs.keyboard":
+        row["repeatRate"] = 200
+with open(path + ".tmp", "w") as output:
+    json.dump(doc, output)
+os.replace(path + ".tmp", path)
 PYSOURCE
 rescan "rescan discovers the Keyboard source control"
 expect "the source control values reload" ok ipc shell reloadConfig
@@ -410,19 +434,12 @@ expect "control: omitting unset fails the same source checks" 1 keyboard_source_
 keyboard_control_log <"$sandbox/keyboard-source-control.log"
 expect "the source control pane closes" ok ipc shell hide window vgs.system
 expect "Keyboard disables after its source control" ok ipc shell setPluginEnabled vgs.keyboard false
-rm -rf -- "${keyboard_copy:?}"
+keyboard_release_control
 rescan "rescan removes the Keyboard source control"
 # A second disposable publication keeps the unset action and removes only
 # the variants focus handoff, so the same focus check must fail.
-mkdir -p "$keyboard_copy"
-cp -R "$repo/shell/plugins/vgs.keyboard/." "$keyboard_copy/"
-python3 - "$keyboard_copy/KeyboardControls.qml" <<'PYFOCUS'
-import pathlib,sys
-path=pathlib.Path(sys.argv[1]);text=path.read_text()
-old='if (key === "variants") sourceList.forceActiveFocus();'
-assert text.count(old)==1
-path.write_text(text.replace(old,'if (false) sourceList.forceActiveFocus();'))
-PYFOCUS
+publish_plugin_control keyboard-variant-focus vgs.keyboard keyboard_control_source ||
+  { fail "could not publish the keyboard-variant-focus control"; return 1; }
 keyboard_set_sources us intl
 rescan "rescan discovers the variants focus control"
 expect "the variants focus control values reload" ok ipc shell reloadConfig
@@ -437,7 +454,7 @@ expect "control: omitting the variants focus handoff fails the same focus check"
 keyboard_control_log <"$sandbox/keyboard-variant-focus-control.log"
 expect "the variants focus control pane closes" ok ipc shell hide window vgs.system
 expect "Keyboard disables after its variants focus control" ok ipc shell setPluginEnabled vgs.keyboard false
-rm -rf -- "${keyboard_copy:?}"
+keyboard_release_control
 rescan "rescan removes the variants focus control"
 hypr_lua_restore keyboard-source || fail "the Keyboard source config restores"
 expect "the Keyboard config reloads after its source control" ok hypr reload config-only
@@ -450,19 +467,10 @@ keyboard_pointer_modifiers panel vgs.keyboard vgs:panel 'compose:ralt,grp:alt_sh
 expect "the Keyboard panel closes" ok ipc shell hide panel vgs.keyboard
 expect_poll "the Keyboard panel is gone" 0 keyboard_panels
 expect "disabling Keyboard before its control is allowed" ok ipc shell setPluginEnabled vgs.keyboard false
-cp -R -- "$repo/shell/plugins/vgs.keyboard" "$keyboard_copy"
 # Control: remove only the new action. The widget still builds, switches
 # layouts and offers System settings, but the same menu opener cannot run.
-python3 - "$keyboard_copy/Widget.qml" <<'PYNOPANEL'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-needle = '        { label: "Keyboard Controls", icon: "keyboard", action: () => widget.toggleControls() },\n'
-assert text.count(needle) == 1
-changed = text.replace(needle, '')
-assert changed != text
-path.write_text(changed)
-PYNOPANEL
+publish_plugin_control keyboard-absent-menu-action vgs.keyboard keyboard_control_source ||
+  { fail "could not publish the keyboard-absent-menu-action control"; return 1; }
 rescan "rescan discovers the absent-action Keyboard control"
 keyboard_set_sources us,de ',nodeadkeys'
 expect "the absent-action control layout reloads" ok ipc shell reloadConfig
@@ -477,16 +485,9 @@ else ok "control: removing the action fails the same menu opener"; fi
 expect "control: the absent action builds no typed Keyboard panel" absent ipc smoke readDescendant panel vgs.keyboard KeyboardControls sources
 type_keys -k Escape || fail "closing the absent-action menu failed"
 expect "disabling the absent-action control is allowed" ok ipc shell setPluginEnabled vgs.keyboard false
-cp -- "$repo/shell/plugins/vgs.keyboard/Widget.qml" "$keyboard_copy/Widget.qml"
-python3 - "$keyboard_copy/Widget.qml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-needle = 'shell.hyprland.switchKeyboardLayout("next")'
-assert text.count(needle) == 1
-text = text.replace('import QtQuick\n', 'import QtQuick\nimport Quickshell\n', 1)
-path.write_text(text.replace(needle, '(Quickshell.execDetached(["hyprctl", "switchxkblayout", "all", "next"]), "ok")'))
-PY
+keyboard_release_control
+publish_plugin_control keyboard-direct-hyprctl vgs.keyboard keyboard_control_source ||
+  { fail "could not publish the keyboard-direct-hyprctl control"; return 1; }
 rescan "rescan discovers the direct-hyprctl Keyboard control"
 keyboard_set_sources us,de ',nodeadkeys'
 expect "the control layout reloads" ok ipc shell reloadConfig
@@ -496,11 +497,12 @@ expect_poll "the control widget is visible before its click" true ipc smoke read
 expect_poll "the control widget code is US" '"US"' keyboard_active_code
 click_item "$(bar_key)" vgs.keyboard BarItem US || fail "clicking the control widget failed"
 expect_poll "control: direct hyprctl changes the keymap" '["German (no dead keys)"]' keyboard_keymaps
-expect "control: the source contract rejects the direct transport" direct keyboard_transport_contract "$keyboard_copy"
+expect "control: the source contract rejects the direct transport" direct keyboard_transport_contract "$keyboard_control_source"
 expect "disabling the control is allowed" ok ipc shell setPluginEnabled vgs.keyboard false
-rm -rf -- "${keyboard_copy:?}"
+keyboard_release_control
 rescan "rescan restores the shipped Keyboard plugin"
 keyboard_restore
+smoke_row_abandon=()
 
 
 # Remove the plugin's handler in fresh copies so only the post-switch core
@@ -520,15 +522,9 @@ keyboard_completion_setup() {
 keyboard_completion_check() { expect_poll "the completion read publishes the switched source" '["DE", "German (no dead keys)", 2]' keyboard_active_fields; }
 keyboard_completion_control() { (failures=0 behaviour_failures=0; keyboard_completion_check >"$sandbox/keyboard-completion-control.log"; echo "$failures"); }
 for keyboard_fixture in keyboard-no-layout-event keyboard-no-completion; do
-  copy_tree "$keyboard_fixture"
-  edit_tree "$keyboard_fixture" shell/plugins/vgs.keyboard/Service.qml \
-    'root.layoutEvent = Logic.layoutValue(root.devices, root.catalog, args[0], args[1], root.layoutEvent);' \
-    $'return;\n            root.layoutEvent = Logic.layoutValue(root.devices, root.catalog, args[0], args[1], root.layoutEvent);'
-  edit_tree "$keyboard_fixture" shell/Core/HyprlandState.qml \
-    $'            } else if (event.name === "activelayout") {\n                root.readDevices();' \
-    $'            } else if (event.name === "activelayout") {\n                return;\n                root.readDevices();'
-  if [[ $keyboard_fixture == keyboard-no-completion ]]; then
-    edit_tree "$keyboard_fixture" shell/Core/Compositor.qml 'root.keyboardLayoutSwitched();' 'if (false) root.keyboardLayoutSwitched();'
+  if ! copy_tree "$keyboard_fixture" || ! python3 -B "$repo/scripts/smoke/mutate.py" "$keyboard_fixture" "$sandbox"; then
+    fail "the $keyboard_fixture completion fixture could not prepare its copy"
+    continue
   fi
   stop_shell
   start_shell "$sandbox/tree-$keyboard_fixture" "$sandbox/$keyboard_fixture.log" || fail "the completion fixture starts"
@@ -562,8 +558,9 @@ keyboard_cleanup_state() {
   fi
 }
 keyboard_timeout_row() {
+  local keyboard_timeout_mode="$1"
   (failures=0 behaviour_failures=0
-   source "$sandbox/keyboard-timeout-$1.sh" >"$sandbox/keyboard-timeout-$1.log"
+   source "$repo/scripts/smoke/rows/keyboard.sh" >"$sandbox/keyboard-timeout-$1.log"
    echo "$failures")
 }
 keyboard_cleanup_check() { expect "a stopped Keyboard row restores its starting file, windows and options" restored keyboard_cleanup_state; }
@@ -573,27 +570,6 @@ keyboard_cleanup_control() {
    echo "$failures")
 }
 for keyboard_cleanup_fixture in restored omitted; do
-  python3 - "$repo/scripts/smoke/rows/keyboard.sh" "$sandbox/keyboard-timeout-$keyboard_cleanup_fixture.sh" "$keyboard_cleanup_fixture" <<'PYCLEANUP'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-wait = 'keyboard_wait || { keyboard_restore; return 0; }\n'
-assert text.count(wait) == 1
-plant = '''expect "the timeout-row control opens its panel" ok ipc shell summon panel vgs.keyboard '{}'
-expect_poll "the timeout-row control maps its panel" 1 layer_count vgs:panel
-click_in vgs:panel panel vgs.keyboard DeviceRow 'English (US)' || { fail "the timeout-row control focuses its panel"; keyboard_restore; return 0; }
-expect_poll "the timeout-row control gives the panel the keyboard" true ipc smoke windowFocused panel vgs.keyboard
-expect_poll "the timeout-row control reads the System keyboard leave" false window_keyboard vgs.system
-'''
-replacement = wait if sys.argv[3] == 'restored' else 'keyboard_wait || { if false; then keyboard_restore; fi; return 0; }\n'
-# Stop the copy at the tested return so a failed plant cannot enter the
-# row's later controls or recursively source another copy.
-changed = text.split(wait, 1)[0] + plant + replacement + '''fail "keyboard-timeout-control: status=not-rejected"
-keyboard_restore
-return 0
-'''
-assert changed != text
-pathlib.Path(sys.argv[2]).write_text(changed)
-PYCLEANUP
   expect "the $keyboard_cleanup_fixture cleanup fixture stops on one keyboard timeout" 1 keyboard_timeout_row "$keyboard_cleanup_fixture"
   grep -F 'keyboard-input: status=timeout' "$sandbox/keyboard-timeout-$keyboard_cleanup_fixture.log" | keyboard_control_log
   if [[ $keyboard_cleanup_fixture == restored ]]; then

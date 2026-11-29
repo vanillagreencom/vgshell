@@ -10,6 +10,7 @@
 # Presentation state polls once per nested IPC round trip. The control
 # withholds the compositor's reply while Qt still swaps the layer frame.
 # loads: shell/Hosts/LayerHost.qml shell/Hosts/AppWindow.qml shell/Hosts/SummonPopup.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py shell/Hosts/OverlaySurface.qml -- the presentation control reaches these through the shared mutation writer
 set -euo pipefail
 layers_dir="$home/.config/vgshell/plugins/acme.layers"
 mkdir -p "$layers_dir"
@@ -349,44 +350,35 @@ expect "a disabled plugin holds no layers capability" null lent holders.layers
 layer_presentation_original="$shell_tree"
 layer_presentation_log="$smoke_log_dir/layers-presentation.log"
 copy_tree layers-presentation "$layer_presentation_original"
-python3 - "$sandbox/tree-layers-presentation/shell/Hosts/OverlaySurface.qml" "$layers_dir/Service.qml" <<'PYFEEDBACK'
+python3 -B "$repo/scripts/smoke/mutate.py" layers-presentation "$sandbox"
+
+# The fixture supplies mode, indicator and replay through its own IPC. Its
+# staged file is installed only after every fixture edit succeeds.
+layer_feedback_stock="$sandbox/layers-feedback-stock.qml"
+layer_feedback_staged="$sandbox/layers-feedback-staged.qml"
+[[ -f $layers_dir/Service.qml && ! -L $layers_dir/Service.qml ]] || {
+  fail "the Layers presentation fixture needs a regular service file"
+  return 1
+}
+cp -p -- "$layers_dir/Service.qml" "$layer_feedback_stock"
+layer_restore_feedback_fixture() {
+  cp -p -- "$layer_feedback_stock" "$layer_feedback_staged" &&
+    mv -T -- "$layer_feedback_staged" "$layers_dir/Service.qml"
+}
+smoke_row_abandon=(layer_restore_feedback_fixture)
+cp -p -- "$layer_feedback_stock" "$layer_feedback_staged"
+python3 - "$layer_feedback_stock" "$layer_feedback_staged" <<'PYFEEDBACK'
 from pathlib import Path
 import sys
 
-surface, fixture = map(Path, sys.argv[1:])
+stock, staged = map(Path, sys.argv[1:])
 
 def replace(source, old, new):
     assert source.count(old) == 1, old
     return source.replace(old, new)
 
-assert not surface.is_symlink() and not fixture.is_symlink()
-source = surface.read_text()
-changed = replace(source,
-    "    PresentationFeedback.onPresented: serial => surface.feedbackPresented(serial)",
-    """    PresentationFeedback.onPresented: serial => {
-        const item = surface.content;
-        if (item === undefined || item === null || item.feedbackMode === undefined || item.feedbackMode === "presented")
-            surface.feedbackPresented(serial);
-        else if (item.feedbackMode === "discarded")
-            surface.feedbackDiscarded(serial);
-        if (item !== undefined && item !== null && item.feedbackMode !== undefined)
-            item.noteFeedback(serial);
-    }
-    Connections {
-        target: surface.inputWindow
-        function onFrameSwapped() {
-            const item = surface.content;
-            if (item !== undefined && item !== null && item.feedbackMode === "swapped"
-                    && item.firstFeedbackSerial > 0 && item.captureIndicatorDrawn) {
-                surface.frameIndicatorDrawn = item.captureIndicatorDrawn;
-                surface.framePresented = true;
-            }
-        }
-    }""")
-assert changed != source
-surface.write_text(changed)
-
-source = fixture.read_text()
+assert not stock.is_symlink() and not staged.is_symlink()
+source = stock.read_text()
 changed = replace(source, "import QtQuick\n", "import QtQuick\nimport Quickshell\n")
 changed = replace(changed, "    property bool shown: true",
     '''    property bool shown: true
@@ -435,8 +427,9 @@ changed = replace(changed, '        shell.ipc.handle("draw", () => {',
         });
         shell.ipc.handle("draw", () => {""")
 assert changed != source
-fixture.write_text(changed)
+staged.write_text(changed)
 PYFEEDBACK
+mv -T -- "$layer_feedback_staged" "$layers_dir/Service.qml"
 
 layer_capture_refusal() {
   (failures=0 behaviour_failures=0
@@ -458,7 +451,7 @@ for layer_feedback_case in 'presented [true]' 'absent [false]' 'discarded [false
   layer_frame_request="$(ipc smoke layerFrameRequest)"
   if [[ ! $layer_frame_request =~ ^pending:([1-9][0-9]*)$ ]]; then
     fail "the observer could not request layer frames: $layer_frame_request"
-    exit 1
+    return 1
   fi
   layer_frame_request_id="${BASH_REMATCH[1]}"
   expect_poll "Qt swaps the layer frame during $layer_feedback_mode feedback" ready ipc smoke layerFrameStatus "$layer_frame_request_id"
@@ -485,5 +478,6 @@ expect "disable the presentation fixture" ok ipc shell setPluginEnabled acme.lay
 expect_poll "the presentation fixture service is gone" False record_exists acme.layers
 row_log_read "$smoke_row_name: presentation control log" "$instance_log"
 stop_shell
-cp -- "$repo/scripts/smoke/fixtures/plugins/acme.layers/Service.qml" "$layers_dir/Service.qml"
+layer_restore_feedback_fixture
+smoke_row_abandon=()
 start_shell "$layer_presentation_original" "$smoke_log_dir/layers-return.log"

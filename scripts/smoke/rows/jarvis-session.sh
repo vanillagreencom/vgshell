@@ -11,7 +11,7 @@
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: .agents/skills/jarvis/* bin/lib/account-folders.js bin/lib/anchored.js bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: scripts/fixtures/jarvis/home.js -- a fixture a harness function the row calls starts or reads
-# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/backend/session-control.js -- the duplicate-start control edits its private helper copy
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/backend/session-control.js shell/plugins/vgs.jarvis/SessionStart.qml -- the launcher controls edit their private copies
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_tree="" jarvis_fixture_shim="" jarvis_fixture_name="" jarvis_fixture_revision=""
@@ -269,16 +269,16 @@ session_refuse() { # LABEL
   session_set '{"home": null}'
   expect "$1: the configuration reloads with no home folder" ok ipc shell reloadConfig
 }
-jarvis_fixture_copy jarvis-session-follows "$jarvis_fixture_tree" "$jarvis_fixture_shim"
-if edit_tree jarvis-session-follows shell/plugins/vgs.jarvis/SessionStart.qml \
-    '        if (answer.kind === "answer" && answer.unapplied !== undefined) unapplied = answer.unapplied;' \
-    '        if (answer.kind === "answer" && answer.unapplied !== undefined) { unapplied = answer.unapplied; sessionHome = current.home; }'; then
+if jarvis_fixture_copy jarvis-session-follows "$jarvis_fixture_tree" "$jarvis_fixture_shim" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" jarvis-session-follows "$sandbox"; then
   session_answers "running existing" "running existing" "stopping stop-requested"
   session_shell_start "$sandbox/tree-jarvis-session-follows" follows
   expect_poll "control: the copy reads the running session" '["~/SmokeJarvis", ""]' session_held
   session_refuse control
   expect_poll "control: a service that follows a refused selection holds the new home" '["", "no-home"]' session_held
   session_set '{"home": "~/SmokeJarvis"}'
+else
+  fail "the refused-home control could not prepare its copy"
 fi
 
 session_model="claude-opus-4-1"
@@ -293,8 +293,7 @@ session_live_named
 session_shell_start "$jarvis_fixture_tree" named
 expect_poll "a live session's model and start time show on the row" "$session_named" session_lines
 jarvis_fixture_copy jarvis-session-unnamed "$jarvis_fixture_tree" "$jarvis_fixture_shim"
-if edit_tree jarvis-session-unnamed shell/plugins/vgs.jarvis/backend/session-control.js \
-    '...Object.fromEntries(["model", "since"]' '...Object.fromEntries([]'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" jarvis-session-unnamed "$sandbox"; then
   session_live_named
   session_shell_start "$sandbox/tree-jarvis-session-unnamed" unnamed
   expect_poll "control: the copy reads the running session" Running session_text

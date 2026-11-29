@@ -2,7 +2,7 @@
 # one command it needs and two optional ones. It reuses the stand-in
 # xdg-terminal-exec harness.sh's terminal_stand_in
 # wrote, which records the argv the core's TUI launch hands the terminal
-# and runs the core's command as `true`, and the harness's helpers. A stand-in bin/vgshell-pkg answers detection with pacman and
+# and runs the named package fixtures through the presenter. A stand-in bin/vgshell-pkg answers detection with pacman and
 # paru, whatever the host runs. The notice is the core's, with the Plugins
 # window closed throughout. Rows: `vgshell plugin add` raises the notice
 # through pluginInstalled, which maps one surface on the focused monitor
@@ -60,6 +60,8 @@
 # loads: bin/lib/pkg-review-settings.sh bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/NoticeHost.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/plugins/acme.bare/* scripts/smoke/fixtures/plugins/acme.status/* scripts/fixtures/pkg-review/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/fixtures/failing-install.js scripts/smoke/fixtures/package-check-install.js -- fixtures the harness terminal starts
+# loads: bin/lib/pkg-retry.js scripts/fixtures/pkg/check-failure/paru-check-only.out -- loads past the stand-in terminal
 set -euo pipefail
 leak_plugin_setup acme.layers false || { fail "notices: fixture precondition failed"; return 1; }
 needs_src="$sandbox/src/acme.needs"
@@ -71,45 +73,61 @@ if needs_git init -q && needs_git add -A && needs_git commit -q -m fixture; then
 # Detection answers through bin/vgshell-pkg, which the shell and the add's
 # judge both run under node; each stand-in is swapped in whole.
 pkg_real="$sandbox/vgshell-pkg.real"
-cp -- "$repo/bin/vgshell-pkg" "$pkg_real"
+cp -p -- "$repo/bin/vgshell-pkg" "$pkg_real"
 # The core presenter delegates its real requirement argv into the common
 # package owner in an isolated stand-in world, before its end record. Keep
 # detection fixtures and requirement postchecks owned by this row.
-notice_review_tree="$sandbox/notice-review-owner"
 mkdir -p "$notice_review_tree/bin"
 cp -- "$pkg_real" "$notice_review_tree/bin/vgshell-pkg"
 # The file-manager launcher re-enters its own package endpoint. Keep its
 # library with that endpoint while the row replaces the detection owner.
 cp -R -- "$repo/bin/lib" "$notice_review_tree/bin/lib"
 for entry in shell config packaging; do ln -s "$repo/$entry" "$notice_review_tree/$entry"; done
-cp -- "$tui_terminal" "$sandbox/notice-terminal-before"
-install_fails="$sandbox/install-fails"
-notice_check_mode="$sandbox/notice-check-mode"
-notice_check_proof="$sandbox/notice-check.jsonl"
-python3 - "$tui_terminal" "$repo/scripts/fixtures/pkg-review/route-owner.js" "$notice_review_tree/bin/vgshell-pkg" "$sandbox/notice-review.jsonl" "$repo/scripts/smoke/fixtures/failing-install.js" "$install_fails" "$repo/scripts/smoke/fixtures/package-check-install.js" "$notice_check_mode" "$notice_check_proof" "$shim/vgs-smoke-old" <<'PY_NOTICE'
-import pathlib, sys, shlex
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle='if [[ $window == yes ]]; then\n'
-assert text.count(needle)==2
-node_args=' '.join(shlex.quote(s) for s in ['/usr/bin/node',sys.argv[2],'--surface','success','--owner',sys.argv[3],'--proof',sys.argv[4]])
-fail_args=' '.join(shlex.quote(s) for s in ['/usr/bin/node',sys.argv[5]])
-check_args=' '.join(shlex.quote(s) for s in ['/usr/bin/node',sys.argv[7],sys.argv[8],sys.argv[9],sys.argv[10]])
-addition='''if [[ $key == core/requirements-install || $key == core/requirements-update || $key == core/requirements-retry ]]; then
-  bridge=('''+node_args+''' --route "$key" "${@:4}")
-  if [[ -e '''+shlex.quote(sys.argv[6])+''' ]]; then bridge=('''+fail_args+''' "${@:4}"); fi
-  if [[ -e '''+shlex.quote(sys.argv[8])+''' ]]; then bridge=('''+check_args+''' "${@:2}"); fi
-  if [[ -e $hold ]]; then
-    run[${#run[@]}-3]+='; shift; exec "$@"'
-    run+=("${bridge[@]}")
-  else
-    unset 'run[-1]'
-    run+=("${bridge[@]}")
+notice_pkg_owned=true
+notice_needs_owned=false
+notice_floor_owned=false
+notice_retry_may_write=false
+notice_pkg_restore() {
+  [[ $notice_pkg_owned == true ]] || return 0
+  cp -p -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg" || return
+  notice_pkg_owned=false
+}
+notice_terminal_restore() {
+  local status=0
+  terminal_stand_in || status=1
+  rm -f -- "$install_fails" "$notice_check_mode" || status=1
+  release_runs || status=1
+  return "$status"
+}
+notice_needs_restore() {
+  [[ $notice_needs_owned == true ]] || return 0
+  rm -f -- "${shim:?}/vgs-smoke-needs" || return
+  notice_needs_owned=false
+}
+notice_floor_restore() {
+  [[ $notice_floor_owned == true ]] || return 0
+  # The presenter can outlive a failed row. A retry that already read
+  # success mode can still publish the version command after mode removal.
+  if [[ $notice_retry_may_write == true ]]; then
+    local failures_before="$failures"
+    local ipc_timeout_log="$sandbox/rows/notices.abandon-ipc-timeout.log"
+    : >"$ipc_timeout_log" || return
+    expect_poll "the retry releases the version command before restoration" idle key_idle core/requirements-retry || return
+    [[ $failures == "$failures_before" ]] || return 1
   fi
-fi
-'''
-p.write_text(text.replace(needle,addition+needle,1))
-PY_NOTICE
-cp -- "$tui_terminal" "$sandbox/notice-check-terminal"
+  rm -f -- "${shim:?}/vgs-smoke-old" "${shim:?}/vgs-smoke-old.next" "${old_gate:?}" || return
+  notice_floor_owned=false
+}
+notice_abandon() {
+  local status=0
+  notice_terminal_restore || status=1
+  notice_needs_restore || status=1
+  notice_floor_restore || status=1
+  notice_pkg_restore || status=1
+  return "$status"
+}
+smoke_row_abandon=(notice_abandon)
+terminal_stand_in notice-review
 pkg_stub '{"primary":{"id":"pacman","binary":"pacman"},"overlays":[{"id":"aur","binary":"paru"}],"sources":[]}'
 
 # Whether plugin ID's own offers rest, in the notices core's lending record.
@@ -468,6 +486,11 @@ forget_record
 type_keys -k Return || fail "sending Return failed"
 expect_poll "the second Install reaches the terminal" "$(install_words vgs-smoke-needs-pkg)" recorded
 expect_poll "the second install runs" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], true]" notice_shown
+if [[ -e $shim/vgs-smoke-needs || -L $shim/vgs-smoke-needs ]]; then
+  fail "notices: vgs-smoke-needs is already present in the shim"
+  false
+fi
+notice_needs_owned=true
 printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-needs"; chmod 755 "$shim/vgs-smoke-needs"
 rescan "a rescan while the install's terminal is open starts"
 expect_poll "that scan finds the installed command" '"present"' needs_state
@@ -488,7 +511,7 @@ expect "disabling acme.other is allowed" ok ipc shell setPluginEnabled acme.othe
 other_removed() { local out; out="$("${shell_env[@]}" "$repo/bin/vgshell" plugin remove --yes acme.other 2>>"$sandbox/ipc.log")" || return 1; printf '%s\n' "${out%%$'\n'*}"; }
 expect "acme.other is removed" "ok removed=acme.other" other_removed
 expect_poll "acme.other leaves the list" False plugin_known acme.other
-rm -f -- "$shim/vgs-smoke-needs"
+notice_needs_restore
 rescan "a rescan after the command goes starts"
 expect_poll "the removed command is missing again" '"missing"' needs_state
 expect_poll "the capability lists the removed command again" '["vgs-smoke-needs","vgs-smoke-extra","vgs-smoke-unmapped"]' needs missing
@@ -560,6 +583,13 @@ run_end_figure() { # LABEL KEY
   fi
 }
 floor_shown='["acme.floor", ["vgs-smoke-old"], ["vgs-smoke-old"]'
+for path in "$shim/vgs-smoke-old" "$shim/vgs-smoke-old.next" "$old_gate"; do
+  if [[ -e $path || -L $path ]]; then
+    fail "notices: the version fixture already has a file at $path"
+    false
+  fi
+done
+notice_floor_owned=true
 old_version 1.9.0 || fail "the stand-in below the floor is not written"
 rescan "a rescan after adding acme.floor starts"
 expect_poll "acme.floor is discovered" True plugin_known acme.floor
@@ -813,6 +843,7 @@ expect_poll "the next press starts the ordinary tests-enabled batch" "$(update_w
 expect_run_end "the next ordinary attempt returns" core/requirements-update
 expect_poll "the next ordinary attempt supplies a fresh available retry" '["aur", "vgs-smoke-old-aur", "available"]' notice_package_state
 notice_origin="$(python3 -c 'import json,sys; rows=[json.loads(s) for s in open(sys.argv[1])]; print(rows[-1]["run"])' "$notice_check_proof")" || fail "the fresh origin is unreadable"
+notice_retry_may_write=true
 printf '%s\n' success >"$notice_check_mode"
 expect_poll "the fresh retry notice holds the keyboard" true ipc smoke noticeFocused
 forget_record
@@ -833,7 +864,7 @@ expect "disabling acme.floor is allowed" ok ipc shell setPluginEnabled acme.floo
 floor_removed() { local out; out="$("${shell_env[@]}" "$repo/bin/vgshell" plugin remove --yes acme.floor 2>>"$sandbox/ipc.log")" || return 1; printf '%s\n' "${out%%$'\n'*}"; }
 expect "acme.floor is removed" "ok removed=acme.floor" floor_removed
 expect_poll "acme.floor leaves the list" False plugin_known acme.floor
-rm -f -- "${shim:?}/vgs-smoke-old" "${old_gate:?}"
+notice_floor_restore
 
 # A detection that fails: the notice lists the commands with no package
 # and offers Close alone.
@@ -850,14 +881,15 @@ expect_poll "the notice without an install holds the keyboard" true ipc smoke no
 type_keys -k Escape || fail "sending Escape failed"
 expect_poll "Escape closes the notice without an install" 0 layer_count vgs:notice
 
-cp -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg"
+notice_pkg_restore
 expect "disabling the needs fixture is allowed" ok ipc shell setPluginEnabled acme.needs false
 remove_out() { local out; out="$("${shell_env[@]}" "$repo/bin/vgshell" plugin remove --yes acme.needs 2>>"$sandbox/ipc.log")" || return 1; printf '%s\n' "${out%%$'\n'*}"; }
 expect "the needs fixture is removed" "ok removed=acme.needs" remove_out
 expect_poll "the removed fixture leaves the list" False plugin_known acme.needs
 
-cp -- "$sandbox/notice-terminal-before" "$tui_terminal"
-python3 - "$sandbox/notice-review.jsonl" "$repo/scripts/fixtures/pkg-review/route-owner.js" "$notice_review_tree/bin/vgshell-pkg" <<'PY_NOTICE_PROOF'
+notice_terminal_restore
+smoke_row_abandon=()
+python3 - "$notice_review_proof" "$repo/scripts/fixtures/pkg-review/route-owner.js" "$notice_review_tree/bin/vgshell-pkg" <<'PY_NOTICE_PROOF'
 import json,subprocess,sys
 rows=[json.loads(line) for line in open(sys.argv[1])]
 assert any(r['args'][:2]==['run','install'] for r in rows),rows

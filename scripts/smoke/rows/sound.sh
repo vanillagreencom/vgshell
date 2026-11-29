@@ -66,13 +66,15 @@
 # loads: bin/vgshell -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/PaneHost.qml shell/Hosts/LayerHost.qml shell/Core/HyprlandLayer.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/devices/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- a load past a process the row runs, or a copy
 set -euo pipefail
 devices_ready sound || return 0
 
 snd_file="$home/.config/vgshell/shell.json"
 snd_saved="$sandbox/shell-before-sound.json"
 snd_copy="$home/.config/vgshell/plugins/vgs.sound"
-snd_settings_copy="$home/.config/vgshell/plugins/vgs.settings"
+snd_control_module=
+snd_settings_control_source=
 snd_system_copy="$home/.config/vgshell/plugins/vgs.system"
 snd_spawns="$sandbox/sound-spawns.calls"
 snd_recorded=(wpctl pw-cli pw-cat pw-metadata pamixer amixer)
@@ -83,7 +85,7 @@ snd_system_was="$(plugin_enabled vgs.system)" || fail "vgs.system's enabled stat
 snd_sound_was="$(plugin_enabled vgs.sound)" || fail "vgs.sound's enabled state is unreadable"
 expect "disabling Sound before its row is allowed" ok ipc shell setPluginEnabled vgs.sound false
 expect_poll "Sound starts the row disabled" False plugin_enabled vgs.sound
-expect "no user copy of vgs.sound is installed" no bash -c '[[ -e $1 ]] && echo yes || echo no' _ "$snd_copy"
+expect "no user copy of vgs.sound is installed" no bash -c '[[ -e $1 || -L $1 ]] && echo yes || echo no' _ "$snd_copy"
 
 # Readings. snd_audio PATH: one value of devices_audio's object, by a
 # Python subscript such as ["defaults"]["sink"]. snd_volume NAME: that
@@ -269,23 +271,6 @@ snd_mic_toggle() { # LABEL TYPE_KEYS_ARGS...
 snd_inputs='[{"index":42,"sink":1,"properties":{"application.name":"Smoke Player","node.name":"smoke-player"}},{"index":43,"sink":1,"properties":{"application.name":"EasyEffects","node.name":"ee_soe_output_level"}},{"index":44,"sink":1,"properties":{"application.name":"pipewire","node.name":"vgs-smoke-equalizer.output","node.link-group":"filter-chain-smoke"}},{"index":45,"sink":1,"properties":{"node.name":"alsa_playback.speaker-test"}}]'
 snd_list='[["--format=json", "list", "sink-inputs"]'
 
-# snd_plugin_copy FILE OLD NEW...: a user copy of vgs.sound with each OLD,
-# which must occur once in FILE, replaced by NEW.
-snd_plugin_copy() {
-  rm -rf -- "${snd_copy:?}"
-  cp -R -- "$repo/shell/plugins/vgs.sound" "$snd_copy"
-  expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.sound at ')
-  python3 - "$snd_copy" "$@" <<'PY'
-import os, sys
-root, edits = sys.argv[1], sys.argv[2:]
-for i in range(0, len(edits), 3):
-    path = os.path.join(root, edits[i])
-    text = open(path).read()
-    assert text.count(edits[i + 1]) == 1, edits[i + 1]
-    open(path, "w").write(text.replace(edits[i + 1], edits[i + 2]))
-PY
-}
-
 snd_page_text='System Settings is not available. Turn it on in [Plugins](page:vgs.system).'
 snd_page_click() {
   local rect spans link_box layer pitch x y last="" settled=false
@@ -353,9 +338,42 @@ expected_errors+=('WARN qml: sound panel: pane ')
 # The recorders: each name in the shell's PATH directory records its argv
 # as one JSON line, then runs the host's command when there is one.
 : >"$snd_spawns"
+snd_owned_recorders=()
+snd_remove_recorders() {
+  local name
+  for name in "${snd_owned_recorders[@]}"; do rm -f -- "${shim:?}/$name" || return; done
+  snd_owned_recorders=()
+}
+snd_release_settings_control() {
+  [[ -n $snd_settings_control_source ]] || return 0
+  release_plugin_control vgs.settings "$snd_settings_control_source" || return
+  snd_settings_control_source=
+}
+snd_release_control() {
+  [[ -n $snd_control_module ]] || return 0
+  release_plugin_control vgs.sound "$snd_control_module" || return
+  snd_control_module=
+}
+snd_abandon() {
+  local status=0
+  if [[ -n $snd_settings_control_source ]]; then
+    if snd_release_settings_control; then rescan "rescan drops the abandoned Settings copy"; else status=1; fi
+  fi
+  if [[ -n $snd_control_module ]]; then
+    if snd_release_control; then rescan "rescan drops the abandoned Sound copy"; else status=1; fi
+  fi
+  snd_remove_recorders || status=1
+  user_config_restore "$snd_saved" || status=1
+  return "$status"
+}
+smoke_row_abandon=(snd_abandon)
 for snd_name in "${snd_recorded[@]}"; do
-  [[ ! -e $shim/$snd_name ]] || fail "the shell's PATH directory already holds $snd_name"
+  if [[ -e $shim/$snd_name || -L $shim/$snd_name ]]; then
+    fail "the shell's PATH directory already holds $snd_name"
+    return 1
+  fi
   snd_real="$(PATH="$shell_start_path" command -v -- "$snd_name" || true)"
+  snd_owned_recorders+=("$snd_name")
   {
     printf '#!/usr/bin/env bash\n'
     printf 'python3 -c %q "$0" "$@" >>%q\n' 'import json,os,sys; print(json.dumps([os.path.basename(sys.argv[1])] + sys.argv[2:]))' "$snd_spawns"
@@ -624,17 +642,9 @@ settings_page_close vgs.sound
 snd_row_set keys -
 expect "the configuration reloads with the manifest's keys" ok ipc shell reloadConfig
 expect_poll "resetting the microphone key suppresses its occupied default again" "$snd_free_binds" snd_binds
-rm -rf -- "${snd_settings_copy:?}"
-cp -R -- "$repo/shell/plugins/vgs.settings" "$snd_settings_copy"
+publish_plugin_control sound-keep-conflicting-key vgs.settings snd_settings_control_source ||
+  { fail "could not publish the sound-keep-conflicting-key control"; return 1; }
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings at ')
-python3 - "$snd_settings_copy/KeyField.qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-old = "            onClicked: root.remove(root.keys.indexOf(root.found.key))"
-assert text.count(old) == 1, old
-open(path, "w").write(text.replace(old, "            onClicked: root.applyKey(root.found.key)"))
-PY
 rescan "rescan picks the Settings copy"
 settings_page_open vgs.sound
 expect_poll "control: the copy's microphone mute key names the user's bind" "$snd_user_hint" key_field vgs.sound mic-mute conflict
@@ -646,7 +656,7 @@ settings_press --type RowAction "Use my binding" || fail "control: the click on 
 expect_poll "control: the copy's Use my binding writes the key in effect" '"XF86AUDIOMICMUTE"' snd_key mic-mute
 expect_poll "control: a Use my binding that sends the key in effect leaves the shortcut bound" stayed snd_stays "$snd_all_binds" snd_binds
 settings_page_close vgs.sound
-rm -rf -- "${snd_settings_copy:?}"
+snd_release_settings_control
 rescan "rescan drops the Settings copy"
 snd_row_set keys -
 expect "the configuration reloads without the control's key" ok ipc shell reloadConfig
@@ -677,20 +687,8 @@ expect_poll "Down lowers the speakers behind the filter and leaves the filter's 
 expect "System hides" ok ipc shell hide window vgs.system
 
 # Controls on one user copy of the plugin, each defect reaching one rule.
-snd_plugin_copy \
-  SoundControls.qml 'onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)' 'onPageActivated: (page, tab) => {}' \
-  Widget.qml 'return answered("mute", shell.ipc.call("mute", ""));' 'Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]); return "ok";' \
-  Widget.qml 'import qs.Commons' $'import Quickshell\nimport qs.Commons' \
-  Service.qml 'if (!lister.running) root.list();' '' \
-  Service.qml 'shell.shortcut.register("mic-mute-alt", "Mute the microphone", () => root.toggleInputMute());' 'shell.shortcut.register("mic-mute-alt", "Mute the microphone", () => root.toggleMute());' \
-  Service.qml 'readonly property bool shown: root.osd !== null && screen !== null && screen.name === root.focusedOutput' 'readonly property bool shown: root.osd !== null && screen !== null' \
-  Audio.qml 'readonly property string volumeSinkName: Logic.volumeTarget(sinkName, graph, links)' 'readonly property string volumeSinkName: sinkName' \
-  Audio.qml 'audio.volume = Math.max(0, value);' 'audio.volume = Math.max(0, Math.min(1, value));' \
-  Audio.qml '    readonly property var apps: root.nodes.filter(' '    property var apps: []
-    function appRows() { return root.nodes.filter(' \
-  Audio.qml '        .map(n => ({ name: String(n.name), label: root.property(n, "application.name"), node: n }))' '        .map(n => ({ name: String(n.name), label: root.property(n, "application.name"), node: n })); }' \
-  Audio.qml '        root.inputNodes = all.filter(n => !n.isStream && !n.isSink).map(root.row);' '        root.inputNodes = all.filter(n => !n.isStream && !n.isSink).map(root.row);
-        root.apps = root.appRows();'
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.sound at ')
+publish_plugin_control sound-behavior-control vgs.sound snd_control_module || { fail "the Sound control cannot be published"; return 1; }
 snd_reload_pid="$(snd_subscriber)"
 expect "the subscriber captured before source reload has a live PID" alive snd_pid_alive "$snd_reload_pid"
 rescan "rescan picks the Sound copy"
@@ -736,7 +734,7 @@ middle_click "$wx" "$wy" || fail "control: the middle click on the widget failed
 expect_poll "control: a widget whose middle click runs wpctl leaves a record" '[["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]]' snd_spawned
 expect_poll "control: that wpctl muted the headphones" true snd_muted vgs-smoke-headphones
 expect "control: the headphones unmute from outside the shell" "" "${shell_env[@]}" wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
-rm -rf -- "${snd_copy:?}"
+snd_release_control || { fail "the Sound control cannot be released"; return 1; }
 rescan "rescan drops the Sound copy"
 expect_poll "the shipped widget is placed again" True snd_placed
 hypr_lua_restore sound || fail "hyprland.lua is put back after the Sound keys"
@@ -782,7 +780,7 @@ fi
 expect_poll "the restored shell reads the speakers" true snd_tooltip_names 'Smoke Speakers'
 
 kill -- "-$devices_player_pid" 2>/dev/null || true
-for snd_name in "${snd_recorded[@]}"; do rm -f -- "${shim:?}/$snd_name"; done
+snd_remove_recorders
 expect "Sound disables before fixture cleanup" ok ipc shell setPluginEnabled vgs.sound false
 expect_poll "the final subscriber has ended" absent snd_subscriber
 rm -f -- "${devices_dir:?}/pactl.events" "${devices_dir:?}"/sound-{old-cards,new-sources}{,.waiting}
@@ -791,3 +789,4 @@ user_config_restore "$snd_saved"
 expect "the configuration reloads as the row found it" ok ipc shell reloadConfig
 expect_poll "vgs.system's enablement is as the row found it" "$snd_system_was" plugin_enabled vgs.system
 expect_poll "vgs.sound's enablement is as the row found it" "$snd_sound_was" plugin_enabled vgs.sound
+smoke_row_abandon=()

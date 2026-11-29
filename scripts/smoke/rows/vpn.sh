@@ -542,15 +542,119 @@ vpn_control_failed() { [[ $1 -gt 0 ]] && echo failed || echo passed; }
 
 expected_errors+=('vpn: refused: profile=state' 'vpn: operation=profile-up completion=failed code=4$' 'vpn: operation=profile-read completion=failed code=8$'
   'vpn: operation=profile-up completion=failed code=2$')
+vpn_scan_kept="$sandbox/vgshell-scan.vpn-kept"
+vpn_editor_kept="$sandbox/vpn-editor-kept"
+vpn_nord_curl_kept="$sandbox/vpn-nord-curl-kept"
+vpn_nord_curl_active=false
+vpn_wake_active=false
+vpn_kill_fixture_active=false
+vpn_portal_checks_active=false
+vpn_copy="$home/.config/vgshell/plugins/vgs.vpn"
+vpn_installed_module=""
+
+vpn_restore_editor() {
+  local status=0
+  if [[ -e $vpn_editor_kept/recorder || -L $vpn_editor_kept/recorder ]]; then
+    mv -T -- "$vpn_editor_kept/recorder" "$shim/nm-connection-editor" || status=1
+  fi
+  if [[ -L $vpn_editor_kept/host ]]; then
+    mv -T -- "$vpn_editor_kept/host" "$shell_host_path/nm-connection-editor" || status=1
+  fi
+  return "$status"
+}
+
+vpn_restore_nmcli() {
+  if [[ -e $sandbox/vpn-nmcli-hidden || -L $sandbox/vpn-nmcli-hidden ]]; then
+    mv -T -- "$sandbox/vpn-nmcli-hidden" "$shim/nmcli" || return
+  fi
+  if [[ -e $(sentinel_saved "$shim/nmcli") ]]; then
+    sentinel_restore "$shim/nmcli" || return
+  fi
+}
+
+vpn_restore_nord_curl() {
+  local status=0
+  if [[ $vpn_nord_curl_active == true ]]; then
+    device_reply_clear curl || status=1
+  fi
+  if [[ -e $vpn_nord_curl_kept || -L $vpn_nord_curl_kept ]]; then
+    mv -T -- "$vpn_nord_curl_kept" "$shim/curl" || return
+  elif [[ $vpn_nord_curl_active == true ]]; then
+    rm -f -- "${shim:?}/curl" || return
+  fi
+  vpn_nord_curl_active=false
+  return "$status"
+}
+
+vpn_kill_fixture() { # ready|remove
+  if [[ $1 == ready ]]; then
+    vpn_kill_fixture_active=true
+    devices_vpn_kill_tree ready
+  else
+    devices_vpn_kill_tree remove || return
+    vpn_kill_fixture_active=false
+  fi
+}
+
+vpn_release_plugin() {
+  if [[ -n $vpn_installed_module ]]; then
+    release_plugin_control vgs.vpn "$vpn_installed_module" || return
+    vpn_installed_module=""
+  fi
+}
+
+vpn_restore_plugin_files() {
+  local status=0
+  vpn_release_plugin || status=1
+  if [[ -f $vpn_scan_kept ]]; then
+    mv -T -- "$vpn_scan_kept" "$repo/bin/vgshell-scan" || status=1
+  fi
+  return "$status"
+}
+
+vpn_clear_inputs() {
+  local status=0 hold
+  device_reply_clear nmcli || status=1
+  for hold in vpn-up-hold vpn-delete-hold vpn-nord-modify-hold vpn-nord-cancel-hold; do
+    vpn_unhold "$hold" || status=1
+  done
+  rm -f -- "${sandbox:?}"/vpn-{list,details}.txt || status=1
+  return "$status"
+}
+
+vpn_restore_row() {
+  local status=0
+  if [[ $vpn_wake_active == true ]]; then
+    vpn_wake_restore || status=1
+  fi
+  vpn_restore_editor || status=1
+  vpn_restore_nmcli || status=1
+  vpn_restore_nord_curl || status=1
+  if [[ -e $sandbox/vpn-nord-recover.timer ]]; then
+    mv -T -- "$sandbox/vpn-nord-recover.timer" "$repo/config/system/kill-switch/vgs-kill-switch-recover.timer" || status=1
+  fi
+  if [[ $vpn_kill_fixture_active == true ]]; then
+    vpn_kill_fixture remove || status=1
+  fi
+  if [[ $vpn_portal_checks_active == true ]]; then
+    vpn_net_event checks-off || status=1
+  fi
+  vpn_restore_plugin_files || status=1
+  user_config_restore "$vpn_saved" || status=1
+  vpn_clear_inputs || status=1
+  return "$status"
+}
+
+smoke_row_abandon=(vpn_restore_row)
 read_count vpn_private_logged "the instance log is unreadable before the VPN row" log_lines "$vpn_private"
 device_reply nm-connection-editor 0 "" --create --type=vpn
 device_reply nm-connection-editor 0 "" "--edit=$vpn_home"
 # The existing sandbox source-copy mechanism stands in for the scanner's
 # system directories. No shipped directory override or live plugin file.
-vpn_scan_kept="$sandbox/vgshell-scan.vpn-kept"
 vpn_plugins="$sandbox/vpn-plugins"
 mkdir -p -- "$vpn_plugins/lib" "$vpn_plugins/etc"
-cp -p -- "$repo/bin/vgshell-scan" "$vpn_scan_kept"
+cp -p -- "$repo/bin/vgshell-scan" "$vpn_scan_kept.next"
+mv -T -- "$vpn_scan_kept.next" "$vpn_scan_kept"
 python3 - "$repo/bin/vgshell-scan" "$vpn_plugins" <<'PYVPNDIRS'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
@@ -632,11 +736,10 @@ vpn_editor_step "profile list Add" create
 vpn_editor_step "expanded profile Edit" edit
 # qml-smoke's existing filtered host PATH is sandbox-owned. Hide its
 # optional host link too, so removing the recorder cannot reach the host.
-[[ $shell_host_path == "$sandbox/host-path" && -d $shell_host_path && ! -L $shell_host_path ]] || { fail "VPN: the scanner PATH is not sandbox-owned"; return 0; }
-vpn_editor_kept="$sandbox/vpn-editor-kept"
-mkdir -p "$vpn_editor_kept"
+[[ $shell_host_path == "$sandbox/host-path" && -d $shell_host_path && ! -L $shell_host_path ]] || { fail "VPN: the scanner PATH is not sandbox-owned"; return 1; }
+mkdir -- "$vpn_editor_kept"
 if [[ -e $shell_host_path/nm-connection-editor || -L $shell_host_path/nm-connection-editor ]]; then
-  [[ -L $shell_host_path/nm-connection-editor ]] || { fail "VPN: the private editor entry is not a link"; return 0; }
+  [[ -L $shell_host_path/nm-connection-editor ]] || { fail "VPN: the private editor entry is not a link"; return 1; }
   mv -T -- "$shell_host_path/nm-connection-editor" "$vpn_editor_kept/host"
 fi
 mv -T -- "$shim/nm-connection-editor" "$vpn_editor_kept/recorder"
@@ -644,8 +747,7 @@ rescan "rescan reads the removed editor"
 expect_poll "the missing optional editor is reported missing" missing vpn_editor_requirement
 vpn_editor_missing_step create
 vpn_editor_missing_step edit
-mv -T -- "$vpn_editor_kept/recorder" "$shim/nm-connection-editor"
-if [[ -L $vpn_editor_kept/host ]]; then mv -T -- "$vpn_editor_kept/host" "$shell_host_path/nm-connection-editor"; fi
+vpn_restore_editor
 rescan "rescan reads the editor stand-in again"
 expect_poll "the editor stand-in is reported present" present vpn_editor_requirement
 expect "a locked switch is refused over IPC too" 'refused: profile=unsupported' vpn_act profile-up "$vpn_campus"
@@ -854,7 +956,7 @@ mv -- "$shim/nmcli" "$sandbox/vpn-nmcli-hidden"
 rescan "the scan reads nmcli absent without a host fallback"
 expect_poll "profiles read nmcli missing" '"missing"' vpn_profiles state
 expect_poll "the VPN icon hides while nmcli is missing" hidden vpn_bar
-mv -- "$sandbox/vpn-nmcli-hidden" "$shim/nmcli"
+vpn_restore_nmcli
 rescan "the nmcli stand-in returns"
 
 # Connect automatically (VGS-2399): Lab tunnel chosen, Fixture Wi-Fi
@@ -1037,7 +1139,13 @@ vpn_reconnect_steps() { # LABEL
 vpn_wake_restore() {
   ipc shell setPluginEnabled vgs.power false >/dev/null || true
   expect_poll "wake: Power releases its service before the transport is restored" False record_exists vgs.power
-  power_logind_stop
+  # A failed stand-over can leave only the hidden PATH link to restore.
+  if [[ $power_gdbus_stood == no || -e $(sentinel_saved "$shim/gdbus") ]]; then
+    power_logind_stop || return
+  elif [[ -n $power_gdbus_saved && -L $power_gdbus_saved/gdbus ]]; then
+    power_restore_gdbus_path || return
+  fi
+  vpn_wake_active=false
 }
 
 # Nord: explicit designation, then one recorded Phoenix choice, over the
@@ -1081,12 +1189,10 @@ vpn_nord_expected_http="$(python3 -c 'import json,sys; prefix=sys.argv[3:]; prin
 vpn_nord_python="$(command -v python3)" || return 1
 vpn_nord_countries_body="$(cat -- "$vpn_fixtures/nord-countries.json")" || return 1
 vpn_nord_recommendation_body="$(cat -- "$vpn_fixtures/nord-recommendation-phoenix.json")" || return 1
-vpn_nord_curl_kept="$sandbox/vpn-nord-curl-kept"
-vpn_nord_had_curl=false
 if [[ -e $shim/curl || -L $shim/curl ]]; then
   mv -T -- "$shim/curl" "$vpn_nord_curl_kept"
-  vpn_nord_had_curl=true
 fi
+vpn_nord_curl_active=true
 # curl is not a device fake. Reuse the generic exact-argv recorder; it
 # answers no unplanted command and never delegates to the host downloader.
 printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' \
@@ -1114,7 +1220,7 @@ for vpn_nord_case in disconnected connected armed-close; do
   vpn_nord_end=done
   if [[ $vpn_nord_case == disconnected ]]; then vpn_nord_initial=""; fi
   if [[ $vpn_nord_case == armed-close ]]; then
-    devices_vpn_kill_tree ready
+    vpn_kill_fixture ready
     vpn_kill_write "$vpn_lab" block-lan 1794203888
     device_reply vgs-kill-switch 0 "state=passing reason=tunnel-up blocked=7 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
     rescan "Nord's armed case probes the installed kill switch"
@@ -1157,7 +1263,7 @@ for vpn_nord_case in disconnected connected armed-close; do
   vpn_unhold vpn-nord-modify-hold
   if [[ $vpn_nord_case == armed-close ]]; then
     expect "the completed reconnect preserves kill-switch intent" "$(vpn_kill_text "$vpn_lab" block-lan 1794203888)" vpn_kill_file
-    devices_vpn_kill_tree remove
+    vpn_kill_fixture remove
     rescan "Nord's armed case releases its kill-switch world"
     expect_poll "the kill switch is no longer set up after Nord's armed case" false ipc smoke readInstance service vgs.vpn killReady
   fi
@@ -1169,7 +1275,7 @@ for vpn_nord_case in recommendation-cancel modify-failed allowance-failed protec
   vpn_nord_want_phase=failed
   vpn_nord_want_effects="$vpn_nord_modify_only"
   if [[ $vpn_nord_case == allowance-failed || $vpn_nord_case == protection-* ]]; then
-    devices_vpn_kill_tree ready
+    vpn_kill_fixture ready
     vpn_kill_write "$vpn_lab" block-lan 1794203888
     device_reply vgs-kill-switch 0 "state=passing reason=tunnel-up blocked=7 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
     vpn_nord_want_step=ready
@@ -1242,18 +1348,13 @@ for vpn_nord_case in recommendation-cancel modify-failed allowance-failed protec
     elif [[ $vpn_nord_case == protection-unknown-armed ]]; then
       mv -T -- "$sandbox/vpn-nord-recover.timer" "$repo/config/system/kill-switch/vgs-kill-switch-recover.timer"
     fi
-    devices_vpn_kill_tree remove
+    vpn_kill_fixture remove
     rescan "Nord's failure case releases its kill-switch world"
     expect_poll "the kill switch is not set up after Nord's failure case" false ipc smoke readInstance service vgs.vpn killReady
   fi
 done
 expect "the row clears its Nord designation" ok vpn_nord '{"kind":"profile","uuid":""}'
-if [[ $vpn_nord_had_curl == true ]]; then
-  mv -T -- "$vpn_nord_curl_kept" "$shim/curl"
-else
-  rm -f -- "$shim/curl"
-fi
-device_reply_clear curl
+vpn_restore_nord_curl
 
 # The kill switch (D129), with the vpn-kill-switch step's world set up in
 # the fakes' tree (devices_vpn_kill_tree) and the state file under it
@@ -1267,13 +1368,14 @@ device_reply_clear curl
 # the switch until a read gives the table. The step set up or undone with
 # no scan, as from a terminal, reads on the next press or pane open. A
 # tree whose VPN plugin ships no kill switch skips.
-if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
+vpn_kill_declared="$(jq -r '(.systemSteps // []) | index("vpn-kill-switch") != null' "$repo/shell/plugins/vgs.vpn/manifest.json")"
+if [[ $vpn_kill_declared == true ]]; then
   # The refusal's arm-wait line, and the status read the stand-in no
   # longer answers once the step's world is gone.
   expected_errors+=('vpn: operation=kill-switch-arm completion=unavailable reason=endpoint-hostname$' 'vpn: operation=kill-switch-status completion=unreachable code=1$'
     'vpn: operation=kill-switch-on completion=timeout$')
   vpn_plant
-  devices_vpn_kill_tree ready
+  vpn_kill_fixture ready
   device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
   expect "a press before the shell reads the setup is refused" "refused: kill-switch=not-set-up" ipc vgs.vpn invoke kill-switch block
   expect_poll "the refused press reads the kill switch step set up, with no rescan" '"ready"' vpn_kill_read step
@@ -1317,8 +1419,8 @@ if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
   # user request, and the shared logind stand-in announces the wake on
   # Power's one logind watch. Nothing requests a suspend.
   source "$repo/scripts/smoke/power-fakes.sh"
+  vpn_wake_active=true
   power_logind_start
-  smoke_row_abandon=(vpn_wake_restore)
   expect "wake: Power enables over the inert logind transport" ok ipc shell setPluginEnabled vgs.power true
   read_count vpn_before "wake: nmcli calls are unreadable" vpn_call_count
   vpn_plant "$vpn_lab="
@@ -1333,7 +1435,6 @@ if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
   expect_poll "wake: Lab tunnel is back with no press" activated vpn_nord_profile_state
   expect "wake: the shell made no change across the wake" '[]' vpn_reconnect_calls "$vpn_before"
   vpn_wake_restore
-  smoke_row_abandon=()
   # The user turns the profile off while the list reads it dropped: the
   # autoconnect write, then the down, since NetworkManager can have brought
   # it back since that read. Here it has not, so nmcli finds no active
@@ -1362,6 +1463,7 @@ if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
   }
   vpn_plant "$vpn_lab=" "$vpn_wifi=activated"
   expect "portal: the private Wi-Fi link is active" ok vpn_net_event wifi-up
+  vpn_portal_checks_active=true
   expect "portal: a full connection alone opens no pause" ok vpn_net_event full
   vpn_kill_write "$vpn_lab" block 0
   device_reply vgs-kill-switch 0 "state=holding reason=tunnel-down blocked=0 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
@@ -1387,21 +1489,43 @@ if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
     "${vpn_portal_paused%]}, [\"connection\", \"modify\", \"uuid\", \"$vpn_lab\", \"connection.autoconnect\", \"yes\"], [\"connection\", \"up\", \"uuid\", \"$vpn_lab\"]]" \
     vpn_reconnect_calls "$vpn_before"
   expect_poll "portal: the full link returns the state to idle" "$(vpn_kill_text "$vpn_lab" block 0)" vpn_kill_file
-  expect "portal: restore private connectivity configuration" ok vpn_net_event checks-off
-  devices_vpn_kill_tree remove
+  vpn_portal_reset_reply="$(vpn_net_event checks-off)" || return 1
+  expect "portal: restore private connectivity configuration" ok printf '%s\n' "$vpn_portal_reset_reply"
+  [[ $vpn_portal_reset_reply == ok ]] || return 1
+  vpn_portal_checks_active=false
+  vpn_kill_fixture remove
   expect "a pane open after the step is undone reads VPN" ok vpn_refresh
   expect_poll "the pane open reads the kill switch step not set up, with no rescan" false ipc smoke readInstance service vgs.vpn killReady
   rescan "the kill switch step's world is gone"
 fi
 
-# Import runs a fixture copy, since the terminal runs no shipped TUI. The
-# same copy then carries the controls.
+# Publish a complete import fixture or control before the scanner sees it.
+vpn_stage_plugin() { # NAME
+  local tree="$sandbox/tree-$1"
+  mkdir -m 700 -- "$tree" || return
+  mkdir -p -- "$tree/shell/plugins" || return
+  cp -R -- "$repo/shell/plugins/vgs.vpn" "$tree/shell/plugins/" || return
+  vpn_plugin_stage="$tree/shell/plugins/vgs.vpn"
+  cp -- "$repo/scripts/smoke/fixtures/tui/vgs.vpn/tui/import.sh" "$vpn_plugin_stage/tui/import.sh"
+}
+
+vpn_publish_plugin() {
+  vpn_release_plugin &&
+    ln -sT -- "$vpn_plugin_stage" "$vpn_copy" || return
+  vpn_installed_module="$vpn_plugin_stage"
+}
+
+vpn_install_control() { # NAME
+  vpn_stage_plugin "$1" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" "$1" "$sandbox" &&
+    vpn_publish_plugin
+}
+
+# The terminal runs the disposable import fixture instead of a shipped TUI.
 expect "VPN disables before the import fixture" ok ipc shell setPluginEnabled vgs.vpn false
 expect_poll "the service is gone before the import fixture" False record_exists vgs.vpn
-vpn_copy="$home/.config/vgshell/plugins/vgs.vpn"
-mkdir -p -- "$vpn_copy"
-cp -R -- "$repo/shell/plugins/vgs.vpn/." "$vpn_copy/"
-cp -- "$repo/scripts/smoke/fixtures/tui/vgs.vpn/tui/import.sh" "$vpn_copy/tui/import.sh"
+vpn_stage_plugin vpn-import-fixture
+vpn_publish_plugin
 rescan "the import fixture is discovered"
 vpn_plant
 expect "the import fixture enables" ok ipc shell setPluginEnabled vgs.vpn true
@@ -1413,23 +1537,7 @@ expect "System closes after Import" ok ipc shell hide window vgs.system
 # Controls mutate the disposable installed copy, never the shipped plugin.
 expect "VPN disables before its controls" ok ipc shell setPluginEnabled vgs.vpn false
 expect_poll "the disabled service's build record is gone" False record_exists vgs.vpn
-python3 - "$vpn_copy/Service.qml" "$vpn_copy/VpnBody.qml" <<'PYCONTROL'
-import pathlib, sys
-service, body = map(pathlib.Path, sys.argv[1:])
-for path, edits in ((service, [
-    ('if (profiles.state !== "available") return "refused: import=unavailable";', 'if (false) return "refused: import=unavailable";'),
-]), (body, [
-    ('act(wanted ? "profile-up" : "profile-down", row.uuid,', 'act(wanted ? "profile-down" : "profile-up", row.uuid,'),
-    ('answered(shell.ipc.call("import", ""),', 'answered(shell.ipc.call("refresh", ""),'),
-    ('onRejected: root.cancelRemove()', 'onRejected: root.acceptRemove()'),
-    ('shell.run.detached(plan.argv)', 'shell.run.detached(["nm-connection-editor", "--create"])'),
-])):
-    text = path.read_text()
-    for old, new in edits:
-        assert text.count(old) == 1, old
-        text = text.replace(old, new)
-    path.write_text(text)
-PYCONTROL
+vpn_install_control vpn-ui-controls
 rescan "the VPN control copy is discovered"
 vpn_plant
 expect "the VPN control copy enables" ok ipc shell setPluginEnabled vgs.vpn true
@@ -1455,15 +1563,7 @@ expect_run_end "control: the unguarded import fixture ends" vgs.vpn/import
 expect "control: System closes" ok ipc shell hide window vgs.system
 expect "VPN disables before its second control" ok ipc shell setPluginEnabled vgs.vpn false
 expect_poll "the first control's service is gone" False record_exists vgs.vpn
-cp -- "$repo/shell/plugins/vgs.vpn/VpnBody.qml" "$vpn_copy/VpnBody.qml"
-python3 - "$vpn_copy/VpnBody.qml" <<'PYASKCONTROL'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-old = 'onRemoveRequested: root.askRemove(modelData)'
-assert text.count(old) == 1, old
-path.write_text(text.replace(old, 'onRemoveRequested: root.act("profile-remove", modelData.uuid, "")'))
-PYASKCONTROL
+vpn_install_control vpn-unconfirmed-remove
 rescan "the unconfirmed-remove control is discovered"
 vpn_plant
 expect "the unconfirmed-remove control enables" ok ipc shell setPluginEnabled vgs.vpn true
@@ -1479,18 +1579,7 @@ expect "control: System closes again" ok ipc shell hide window vgs.system
 # VpnLogic hands the password connect's argv the password reads leaked.
 expect "VPN disables before its argv control" ok ipc shell setPluginEnabled vgs.vpn false
 expect_poll "the second control's service is gone" False record_exists vgs.vpn
-for vpn_file in Service.qml VpnBody.qml VpnLogic.js; do cp -- "$repo/shell/plugins/vgs.vpn/$vpn_file" "$vpn_copy/$vpn_file"; done
-python3 - "$vpn_copy/VpnLogic.js" <<'PYARGVCONTROL'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-for old, new in (('var connectOwner = null;', 'var connectOwner = null; var leakedPassword = "";'),
-                 ('const text = passwordLine(password);', 'const text = passwordLine(password); leakedPassword = String(password);'),
-                 ('"passwd-file", "/dev/stdin"] };', '"passwd-file", "/dev/stdin", leakedPassword] };')):
-    assert text.count(old) == 1, old
-    text = text.replace(old, new)
-path.write_text(text)
-PYARGVCONTROL
+vpn_install_control vpn-password-argv
 rescan "the argv control is discovered"
 vpn_plant
 device_reply nmcli 4 "$(cat -- "$vpn_fixtures/up-secrets-password.txt")" connection up uuid "$vpn_travel"
@@ -1516,20 +1605,12 @@ sentinel_restore "$shim/nmcli"
 rm -rf -- "${sandbox:?}/vpn-connect"
 # Reconnect needs VGS's autoconnect write: a copy whose VpnLogic writes
 # none leaves Lab tunnel down after the drop.
-if grep -q 'var STATE_FILE = ' "$repo/shell/plugins/vgs.vpn/VpnLogic.js"; then
+if [[ $vpn_kill_declared == true ]]; then
   expect "VPN disables before its reconnect control" ok ipc shell setPluginEnabled vgs.vpn false
   expect_poll "the argv control's service is gone" False record_exists vgs.vpn
-  cp -- "$repo/shell/plugins/vgs.vpn/VpnLogic.js" "$vpn_copy/VpnLogic.js"
-  python3 - "$vpn_copy/VpnLogic.js" <<'PYRECONNECTCONTROL'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-old = 'if (row.type !== "wireguard") return null;'
-assert text.count(old) == 1, old
-path.write_text(text.replace(old, "return null;"))
-PYRECONNECTCONTROL
+  vpn_install_control vpn-no-autoconnect
   vpn_plant
-  devices_vpn_kill_tree ready
+  vpn_kill_fixture ready
   device_reply vgs-kill-switch 0 "state=holding reason=tunnel-down blocked=0 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
   device_reply nmcli 0 "Connection successfully activated" connection up uuid "$vpn_lab"
   rescan "the reconnect control is discovered"
@@ -1540,7 +1621,7 @@ PYRECONNECTCONTROL
   expect "control: no autoconnect write leaves Lab tunnel down after the drop" 1 \
     grep -c -F "  FAIL  control: Lab tunnel is back with no press: got" "$sandbox/vpn-reconnect-control.log"
   control_output "$sandbox/vpn-reconnect-control.log"
-  devices_vpn_kill_tree remove
+  vpn_kill_fixture remove
   rescan "the reconnect control's kill switch world is gone"
   # Nord's protection-unreadable case plants its refused status once the
   # step reads setup. Planted while the step reads ready, a status read
@@ -1548,21 +1629,13 @@ PYRECONNECTCONTROL
   # an error. The copy marks the line, so the excuse below covers only it.
   expect "VPN disables before its status-order control" ok ipc shell setPluginEnabled vgs.vpn false
   expect_poll "the reconnect control's service is gone" False record_exists vgs.vpn
-  for vpn_file in Service.qml VpnLogic.js; do cp -- "$repo/shell/plugins/vgs.vpn/$vpn_file" "$vpn_copy/$vpn_file"; done
-  python3 - "$vpn_copy/Service.qml" <<'PYORDERCONTROL'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-old = 'console.warn("vpn: operation=kill-switch-status completion="'
-assert text.count(old) == 1, old
-path.write_text(text.replace(old, 'console.warn("vpn-control: operation=kill-switch-status completion="'))
-PYORDERCONTROL
+  vpn_install_control vpn-status-order
   vpn_order_line='vpn-control: operation=kill-switch-status completion=unreadable code=1'
   # vpn_judged LINE: the lines of the row's shell-log window that its judge
   # reads as errors and that hold LINE, counted.
   vpn_judged() { local errors; errors="$(unexpected_log_errors "$instance_log")" || return 1; grep -c -F -e "$1" <<<"$errors" || true; }
   vpn_plant
-  devices_vpn_kill_tree ready
+  vpn_kill_fixture ready
   device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
   rescan "the status-order control is discovered"
   expect "the status-order control enables" ok ipc shell setPluginEnabled vgs.vpn true
@@ -1572,17 +1645,14 @@ PYORDERCONTROL
   expect_log "control: the refusal planted while the step reads ready is logged" 1 "$vpn_order_line\$"
   expect "control: the row's shell-log judge holds the refusal as an error" 1 vpn_judged "$vpn_order_line"
   expected_errors+=('vpn-control: operation=kill-switch-status completion=(unreadable|unreachable) code=1$')
-  devices_vpn_kill_tree remove
+  vpn_kill_fixture remove
   rescan "the status-order control's kill switch world is gone"
 fi
 expect "the VPN control copy disables" ok ipc shell setPluginEnabled vgs.vpn false
 expect_poll "the VPN control service is gone" False record_exists vgs.vpn
-rm -rf -- "${vpn_copy:?}"
-cp -p -- "$vpn_scan_kept" "$repo/bin/vgshell-scan"
+vpn_restore_plugin_files
 rescan "the shipped VPN plugin is restored"
 user_config_restore "$vpn_saved"
 expect "the VPN row restores the configuration" ok ipc shell reloadConfig
-device_reply_clear nmcli
-vpn_unhold vpn-up-hold
-vpn_unhold vpn-delete-hold
-rm -f -- "${sandbox:?}"/vpn-{list,details}.txt
+vpn_clear_inputs
+smoke_row_abandon=()

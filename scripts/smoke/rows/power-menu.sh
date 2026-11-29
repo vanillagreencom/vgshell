@@ -28,7 +28,7 @@ pm_exit_file="$sandbox/power-menu.exit"
 pm_notify_file="$sandbox/power-menu-notify.calls"
 pm_pointer_out="$sandbox/power-menu-pointer.out"
 pm_pointer_gate="$sandbox/power-menu-pointer.gate"
-pm_vgshell_saved=""
+pm_vgshell_state=""
 
 pm_read() { ipc smoke readInstance overlay vgs.power "$1"; }
 pm_phase() { pm_read hold | py_reply 'import json,sys; t=sys.stdin.read().strip(); print(json.loads(t)["phase"] if t.startswith("{") else t)'; }
@@ -95,22 +95,40 @@ pm_pointer_hold() {
 pm_launcher_first() { ipc smoke launcherRows overlay vgs.launcher | py_reply 'import json,sys; t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []; print(r[0][1] if r else t.strip())'; }
 
 pm_restore() {
+  local status=0
   ipc shell hide overlay vgs.power >/dev/null || true
   ipc shell setPluginEnabled vgs.launcher false >/dev/null || true
   ipc shell setPluginEnabled vgs.power false >/dev/null || true
   power_logind_stop || true
-  power_restore_stand notify-send "$power_notify_stood" || true
-  power_unlink "$shim/vgshell"
-  if [[ -n $pm_vgshell_saved ]]; then mv -- "$pm_vgshell_saved" "$shim/vgshell"; fi
+  if [[ -n $power_notify_stood ]] && power_restore_stand notify-send "$power_notify_stood"; then
+    power_notify_stood=""
+  fi
+  if [[ -n $pm_vgshell_state ]]; then
+    # The recording's hard link proves publication. The private original
+    # exists only after the incoming shim was moved, even if it was a broken link.
+    if [[ ! -L $shim/vgshell && $shim/vgshell -ef $pm_vgshell_state/recording ]]; then
+      power_unlink "$shim/vgshell" || status=1
+    fi
+    if [[ -e $pm_vgshell_state/original || -L $pm_vgshell_state/original ]]; then
+      if [[ -e $shim/vgshell || -L $shim/vgshell ]]; then
+        printf 'power-menu: could not restore %s: destination occupied\n' "$shim/vgshell" >&2
+        status=1
+      else
+        mv -T -- "$pm_vgshell_state/original" "$shim/vgshell" || status=1
+      fi
+    fi
+  fi
   cp -- "$sandbox/power-menu-config.json" "$pm_config.power-menu"
   mv -T -- "$pm_config.power-menu" "$pm_config"
   ipc shell reloadConfig >/dev/null || true
+  return "$status"
 }
 
 pm_main() {
   local pm_log_from
   pm_log_from="$(stat -c %s -- "$instance_log")"
   cp -- "$pm_config" "$sandbox/power-menu-config.json"
+  pm_vgshell_state="$(mktemp -d -- "$sandbox/power-menu-vgshell.XXXXXX")"
   power_logind_start
   smoke_row_abandon=(pm_restore)
   printf 'yes\n' >"$power_sleep_replies/CanReboot"
@@ -118,16 +136,16 @@ pm_main() {
   printf '2\n' >"$power_sleep_replies/Display"
   : >"$pm_runs_file"
   printf '0\n' >"$pm_exit_file"
-  if [[ -e $shim/vgshell ]]; then
-    pm_vgshell_saved="$sandbox/power-menu-vgshell.saved"
-    mv -- "$shim/vgshell" "$pm_vgshell_saved"
-  fi
-  cat >"$shim/vgshell" <<EOF_VGSHELL
+  cat >"$pm_vgshell_state/recording" <<EOF_VGSHELL
 #!/usr/bin/env bash
 python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "\$@" >>"$pm_runs_file"
 exit "\$(cat "$pm_exit_file")"
 EOF_VGSHELL
-  chmod 755 "$shim/vgshell"
+  chmod 755 "$pm_vgshell_state/recording"
+  if [[ -e $shim/vgshell || -L $shim/vgshell ]]; then
+    mv -T -- "$shim/vgshell" "$pm_vgshell_state/original"
+  fi
+  ln -T -- "$pm_vgshell_state/recording" "$shim/vgshell"
   : >"$pm_notify_file"
   power_stand notify-send <<EOF_STAND
 #!/usr/bin/env bash

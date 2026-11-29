@@ -69,6 +69,7 @@
 # loads: bin/vgshell-system bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/SummonPopup.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/devices/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/Compositor.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
 bt_keyboard=00:1B:66:AA:BB:02
@@ -294,7 +295,7 @@ else:
 '
 }
 bt_stability() {
-  local id host rule copy source root_copy
+  local id host rule copy
   expect "32 nearby radios join the mock" nearby=32 bluez add-nearby 32
   expect "the Bluetooth expanded section opens for churn" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
   expect_poll "the expanded section lists 32 radios" 32 bt_nearby_count window vgs.bluetooth
@@ -344,22 +345,8 @@ bt_stability() {
   for rule in order cadence scroll closed opening; do
     id="acme.bluetooth-$rule-control"
     copy="$home/.config/vgshell/plugins/$id"
-    cp -R -- "$repo/shell/plugins/vgs.bluetooth" "$copy"
-    python3 - "$copy" "$id" "$rule" <<'PY'
-import json, pathlib, sys
-root=pathlib.Path(sys.argv[1]); ident,rule=sys.argv[2:]
-p=root/"manifest.json"; d=json.loads(p.read_text()); d["id"]=ident; d["name"]=ident; p.write_text(json.dumps(d))
-edits={
-    "order": [("BluetoothLogic.js", "    return { mine: mine, nearby: held };", "    if (oldRows.length > 0) held.reverse();\n    return { mine: mine, nearby: held };")],
-    "cadence": [("BluetoothLogic.js", "var DEVICE_REFRESH_MS = 500;", "var DEVICE_REFRESH_MS = 1;")],
-    "scroll": [("DeviceSections.qml", "                view.contentY = Math.max(0, Math.min(offset, view.contentHeight - view.height));", "                void offset;")],
-    "closed": [("DeviceSections.qml", "running: root.opened && root.visible && root.powerOn", "running: root.visible && root.powerOn")],
-    "opening": [("DeviceSections.qml", "        root.refresh(false);\n    }\n\n    function refresh(mineOnly)", "        root.refresh(true);\n    }\n\n    function refresh(mineOnly)")]
-}
-for name,old,new in edits[rule]:
-    p=root/name; text=p.read_text(); assert text.count(old)==1, old; p.write_text(text.replace(old,new))
-    print("bluetooth-control rule="+rule+" source="+name+" edits=1")
-PY
+    bt_stage_control "bt-$rule" || { fail "the $rule Bluetooth control could not be staged"; return 1; }
+    bt_publish_control "bt-$rule" "$id" "$id"
     rescan "the $rule control plugin is scanned"
     expect_poll "the $rule control is enabled" True plugin_enabled "$id"
     expect_poll "the $rule control owns pairing" "[\"$id\"]" bt_agent_holders
@@ -475,29 +462,21 @@ bt_load_state() {
 }
 # bt_followed BEFORE: whether the service value moved off BEFORE.
 bt_followed() { [[ $(bt_status service) != "$1" ]] && echo followed || echo stale; }
-# bt_bare_copy ID [OLD NEW]: a copy of the plugin as ID whose service lists
-# no adapter, with OLD replaced by NEW in its Service.qml once.
-bt_bare_copy() {
-  local dir="$home/.config/vgshell/plugins/$1"
-  rm -rf -- "${dir:?}"
-  cp -R -- "$repo/shell/plugins/vgs.bluetooth" "$dir"
-  python3 - "$dir" "$1" "${2:-}" "${3:-}" <<'PY'
-import json, os, sys
-root, plugin, old, new = sys.argv[1:]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
-doc["id"], doc["name"] = plugin, "Bluetooth " + plugin.rsplit("-", 1)[-1].capitalize()
-json.dump(doc, open(path, "w"))
-file = os.path.join(root, "Service.qml")
-text = open(file).read()
-edits = [("readonly property var adapters: Bluetooth.adapters.values", "readonly property var adapters: []")]
-if old:
-    edits.append((old, new))
-for a, b in edits:
-    assert text.count(a) == 1, a
-    text = text.replace(a, b)
-open(file, "w").write(text)
+# The fixture identities retain the full installed plugin, including its
+# real pairing role, and publish only after all source edits succeed.
+bt_stage_control() { # MUTATION
+  copy_tree "$1" && python3 -B "$repo/scripts/smoke/mutate.py" "$1" "$sandbox"
+}
+bt_publish_control() { # TREE_NAME PLUGIN_ID PLUGIN_NAME
+  local module="$sandbox/tree-$1/shell/plugins/vgs.bluetooth"
+  python3 - "$module/manifest.json" "$2" "$3" <<'PY' || return
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+doc = json.loads(path.read_text())
+doc["id"], doc["name"] = sys.argv[2:]
+path.write_text(json.dumps(doc))
 PY
+  mv -T -- "$module" "$home/.config/vgshell/plugins/$2"
 }
 # The transcript of an agent that registers, takes the default role, then
 # prints PROMPT and runs the steps of REST, a JSON list's inside, before
@@ -706,20 +685,52 @@ print(json.dumps(next(m["name"] for m in ms if m["id"]==c["monitor"])))'
 bt_popup_activation_target() { ipc smoke windowActivationState | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["activationWindowPresent"]))'; }
 bt_popup_motion() {
   local theme="$home/.config/vgshell/theme.json"
-  printf '%s\n' '{"schemaVersion":1,"name":"popup-native","tokens":{"motion":{"flyout":{"travel":{"duration":2000}}}}}' >"$theme.next"
-  mv -T -- "$theme.next" "$theme"
+  printf '%s\n' '{"schemaVersion":1,"name":"popup-native","tokens":{"motion":{"flyout":{"travel":{"duration":2000}}}}}' >"$theme.next" || return
+  mv -T -- "$theme.next" "$theme" || return
   expect_poll "popup: normal motion remains enabled" 2000 ipc smoke themeValue motion.flyout.travel.duration
 }
+bt_popup_restore() {
+  [[ ${bt_popup_active:-false} == true ]] || return 0
+  local status=0
+  if [[ $bt_popup_output_owned == true ]]; then
+    if [[ $(mode_scale_of SMOKE-BT-POPUP all || :) == absent ]] || create_output_remove SMOKE-BT-POPUP; then
+      bt_popup_output_owned=false
+    else
+      status=1
+    fi
+  fi
+  if [[ $bt_popup_shim_active == true ]]; then
+    if mv -T -- "$bt_popup_keep/hyprctl" "$shim/hyprctl"; then bt_popup_shim_active=false; else status=1; fi
+  fi
+  if [[ $bt_popup_had_theme == true ]]; then
+    { cp -- "$sandbox/bt-popup-theme.json" "$bt_popup_theme.next" && mv -T -- "$bt_popup_theme.next" "$bt_popup_theme"; } || status=1
+  else
+    rm -f -- "$bt_popup_theme" "$bt_popup_theme.next" || status=1
+  fi
+  user_config_restore "$sandbox/bt-popup-config.json" || status=1
+  [[ $status != 0 ]] || bt_popup_active=false
+  return "$status"
+}
 bt_popup_native() {
-  local before="$failures" theme="$home/.config/vgshell/theme.json" had_theme=false
-  cp -- "$home/.config/vgshell/shell.json" "$sandbox/bt-popup-config.json"
-  if [[ -f $theme ]]; then cp -- "$theme" "$sandbox/bt-popup-theme.json"; had_theme=true; fi
+  local before="$failures" created
+  bt_popup_theme="$home/.config/vgshell/theme.json"
+  bt_popup_had_theme=false
+  bt_popup_output_owned=false
+  bt_popup_shim_active=false
+  bt_popup_keep="$(mktemp -d "$sandbox/bt-popup-state.XXXXXX")" || return
+  cp -- "$home/.config/vgshell/shell.json" "$sandbox/bt-popup-config.json" || return
+  if [[ -f $bt_popup_theme ]]; then
+    cp -- "$bt_popup_theme" "$sandbox/bt-popup-theme.json" || return
+    bt_popup_had_theme=true
+  fi
+  cp -a -- "$shim/hyprctl" "$bt_popup_keep/hyprctl" || return
+  smoke_row_abandon=(bt_popup_restore)
+  bt_popup_active=true
   # Slow only the normal flyout animation so IPC can acknowledge a pending
   # target before release. This is not a sleep or a copied activation model.
-  stop_shell
-  cp -- "$shim/hyprctl" "$sandbox/bt-popup-hyprctl"
-  : >"$sandbox/bt-popup-dispatch.jsonl"
-  python3 - "$shim/hyprctl" "$shim/hyprctl.real" "$sandbox/bt-popup-dispatch.jsonl" <<'PY'
+  stop_shell || return
+  : >"$sandbox/bt-popup-dispatch.jsonl" || return
+  python3 - "$bt_popup_keep/trace" "$shim/hyprctl.real" "$sandbox/bt-popup-dispatch.jsonl" <<'PY' || return
 import pathlib, sys
 path, real, log = sys.argv[1:]
 pathlib.Path(path).write_text("""#!/usr/bin/python3
@@ -732,9 +743,11 @@ if any("alter_zorder" in a or "alterzorder top,address:" in a for a in sys.argv[
 os.execv(real, [real]+sys.argv[1:])
 """ % (real, log))
 PY
-  chmod 755 "$shim/hyprctl"
+  chmod 755 "$bt_popup_keep/trace" || return
+  bt_popup_shim_active=true
+  mv -T -- "$bt_popup_keep/trace" "$shim/hyprctl" || return
   start_shell "$repo" "$sandbox/bt-popup-native.log" bar WAYLAND_DEBUG=client || return 1
-  bt_popup_motion
+  bt_popup_motion || return
   expect "popup: System is enabled for latest-target replacement" ok ipc shell setPluginEnabled vgs.system true
   open_other "$sandbox/bt-popup-other.log" || return 1
   local underneath
@@ -743,7 +756,9 @@ PY
   expect "popup: size the independent client across output A" ok hypr dispatch "hl.dsp.window.resize({ x = $mon_w, y = $((mon_h - bar_reserved)), relative = false, window = \"address:$underneath\" })"
   expect "popup: place the independent client below the bar" ok hypr dispatch "hl.dsp.window.move({ x = 0, y = $bar_reserved, relative = false, window = \"address:$underneath\" })"
   # Placement is read before each action, not assumed from activewindow.
-  expect "popup: add output B" ok create_output SMOKE-BT-POPUP
+  created="$(create_output SMOKE-BT-POPUP)" || return
+  bt_popup_output_owned=true
+  expect "popup: add output B" ok printf '%s' "$created"
   expect_poll "popup: output B receives a bar" "$((monitors + 1))" bar_count
   local scenario
   for scenario in far new existing latest destroy; do
@@ -751,13 +766,12 @@ PY
   done
   # Keep the actual operation and native assertions. Only remove the new
   # release condition; live-target, visibility and epoch guards remain.
-  copy_tree bt-popup-release
-  edit_tree bt-popup-release shell/Core/Compositor.qml \
-    ' && OverlayState.grabs === 0;' ';'
-  cp -- "$shell_log" "$smoke_log_dir/popup-positive.raw.log"
-  stop_shell
+  copy_tree bt-popup-release || return
+  python3 -B "$repo/scripts/smoke/mutate.py" bt-popup-release "$sandbox" || return
+  cp -- "$shell_log" "$smoke_log_dir/popup-positive.raw.log" || return
+  stop_shell || return
   start_shell "$sandbox/tree-bt-popup-release" "$sandbox/bt-popup-release.log" bar WAYLAND_DEBUG=client || return 1
-  bt_popup_motion
+  bt_popup_motion || return
   local control_status=0
   if (
     failures=0 behaviour_failures=0
@@ -781,15 +795,15 @@ PY
     <"$smoke_log_dir/popup-release-control.json"
   expect "popup: close Settings after native checks" ok ipc shell hide window vgs.settings
   if create_output_remove SMOKE-BT-POPUP; then
+    bt_popup_output_owned=false
     ok "popup: remove output B"
   else
     fail "popup: remove output B"
   fi
-  close_other "popup: the owned client below the opener exits"
-  stop_shell
-  cp -- "$sandbox/bt-popup-hyprctl" "$shim/hyprctl"
-  if [[ $had_theme == true ]]; then cp -- "$sandbox/bt-popup-theme.json" "$theme.next"; mv -T -- "$theme.next" "$theme"; else rm -f -- "$theme"; fi
-  user_config_restore "$sandbox/bt-popup-config.json" || return 1
+  close_other "popup: the owned client below the opener exits" || return
+  stop_shell || return
+  bt_popup_restore || return
+  smoke_row_abandon=()
   start_shell "$repo" "$sandbox/bt-popup-restored.log" || return 1
   [[ $failures == "$before" ]]
 }
@@ -812,10 +826,18 @@ bt_main() {
   expect_poll "the Bluetooth service is built" True record_exists vgs.bluetooth
   expect_poll "the service reads rfkill unblocked and hci0 powered: on" on bt_view
   expect_poll "the widget shows on with the connected headphones" '"bluetooth-connected"' bt_widget_view icon
-  bt_popup_native || {
-    row_class=operation fail "bluetooth: native popup proof failed status=$?"
+  local bt_popup_status=0
+  bt_popup_native || bt_popup_status=$?
+  if [[ $bt_popup_status != 0 ]]; then
+    row_class=operation fail "bluetooth: native popup proof failed status=$bt_popup_status"
+    if [[ ${bt_popup_active:-false} == true ]]; then
+      stop_shell || :
+      bt_popup_restore || return 1
+      smoke_row_abandon=()
+      start_shell "$repo" "$sandbox/bt-popup-restored.log" || return 1
+    fi
     return 0
-  }
+  fi
 
   # Off: the soft block is the state, and BlueZ follows it.
   local rfkill_before
@@ -985,24 +1007,11 @@ bt_main() {
   # counter, and whose pairing never calls Pair.
   local mutant_dir="$home/.config/vgshell/plugins/acme.bluetooth-mutant"
   rm -rf -- "${mutant_dir:?}"
-  cp -R -- "$repo/shell/plugins/vgs.bluetooth" "$mutant_dir"
-  python3 - "$mutant_dir" <<'PY'
-import json, os, sys
-root = sys.argv[1]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
-doc["id"], doc["name"] = "acme.bluetooth-mutant", "Bluetooth Mutant"
-json.dump(doc, open(path, "w"))
-for name, old, new in (
-    ("BluetoothLogic.js", 'return { state: withState(state, { attempts: state.attempts + 1 }), effects: ["stop"] };', "return { state: state, effects: [] };"),
-    ("Pairing.qml", "if (target !== null) target.pair();", "if (target !== null) {}"),
-    ("PairLine.qml", "visible: slot > 0", 'visible: line.text !== ""'),
-):
-    file = os.path.join(root, name)
-    text = open(file).read()
-    assert text.count(old) == 1, old
-    open(file, "w").write(text.replace(old, new))
-PY
+  if ! bt_stage_control bt-pairing-lease ||
+    ! bt_publish_control bt-pairing-lease acme.bluetooth-mutant "Bluetooth Mutant"; then
+    fail "the pairing and discovery control could not be published"
+    return 1
+  fi
   expect "disabling vgs.bluetooth for the controls is allowed" ok ipc shell setPluginEnabled vgs.bluetooth false
   rescan "rescan after adding the mutant copy answers ok"
   expect_poll "the mutant copy lands enabled, as a new bar widget does" True plugin_enabled acme.bluetooth-mutant
@@ -1042,7 +1051,8 @@ PY
   # bluetooth.service that is loaded and not running. Its section offers
   # the step, and the click runs it through status.act.
   local bare_dir="$home/.config/vgshell/plugins/acme.bluetooth-bare"
-  bt_bare_copy acme.bluetooth-bare
+  bt_stage_control bt-no-adapter
+  bt_publish_control bt-no-adapter acme.bluetooth-bare "Bluetooth Bare"
   device_reply systemctl 3 "" is-active --quiet bluetooth.service
   device_reply systemctl 0 loaded show --property=LoadState --value bluetooth.service
   terminal_stand_in
@@ -1083,8 +1093,8 @@ PY
   # The control: a copy with no republish on its step's report keeps the
   # value it published when only the reason changes.
   local stale_dir="$home/.config/vgshell/plugins/acme.bluetooth-stale"
-  bt_bare_copy acme.bluetooth-stale "    onStepEntryChanged: publish()
-" ""
+  bt_stage_control bt-stale-step
+  bt_publish_control bt-stale-step acme.bluetooth-stale "Bluetooth Stale"
   rescan "rescan after adding the stale control copy answers ok"
   expect_poll "the stale control copy lands enabled" True plugin_enabled acme.bluetooth-stale
   bt_id=acme.bluetooth-stale

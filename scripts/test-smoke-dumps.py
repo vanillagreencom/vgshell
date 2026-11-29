@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # loads: scripts/smoke/* -- the controls run the smoke helpers they name
+# loads: scripts/smoke/rows/keyboard.sh -- the timeout controls run the row's real restore callback
 """Control harness.sh IPC/page/poll transports, smoke_row timeout latching and
-check reports, and the extracted start-order restoration boundary."""
+check reports, and same-world restoration before a successor row."""
 import json
 import os
 from pathlib import Path
@@ -27,11 +28,11 @@ def assignment(name):
     return found.group()
 
 
-def function(name):
-    one_line = re.search(r"(?m)^" + name + r"\(\).*}\n", source)
+def function(name, text=source):
+    one_line = re.search(r"(?m)^" + name + r"\(\).*}\n", text)
     if one_line:
         return one_line.group()
-    found = re.search(r"(?ms)^" + name + r"\(\).*?^}\n", source)
+    found = re.search(r"(?ms)^" + name + r"\(\).*?^}\n", text)
     assert found, name
     return found.group()
 
@@ -225,8 +226,12 @@ if [[ "$1 $2" == "${CASE_BLOCK:-}" ]]; then
 fi
 case "$1 $2" in
   'shell ping') echo ok; exit ;;
+  'shell hide'|'shell reloadConfig') echo ok; exit ;;
+  'shell rescanPlugins') echo 'ok scan=7'; exit ;;
   'shell guarded') echo true; exit ;;
-  'shell listPlugins') echo paged=7; exit ;;
+  'shell listPlugins')
+    if [[ -f $CASE_DIR/plugin-profile ]]; then cat -- "$CASE_DIR/plugin-profile"; else echo paged=7; fi
+    exit ;;
   'smoke perScreenLayers') echo '[]'; exit ;;
   # Answer after the timer-wiring bound, within the measured default.
   'smoke reply') sleep 0.3; printf 'noise\\nanswer\\n'; exit ;;
@@ -236,6 +241,11 @@ esac
 exec sleep infinity
 ''')
     stub.chmod(0o755)
+    neutral_boundary = '''# Use the raw readings without restoring the world in the IPC deadline cases.
+leak_plugins() { echo '{"scanned":true,"plugins":[{"id":"vgs.bar","enabled":true}]}'; }
+leak_row_start() { leak_reading; leak_starts+=("$leak_last"); }
+leak_row_restore() { unset 'leak_starts[-1]'; }
+'''
     child = root / "child.sh"
     child.write_text('''set -euo pipefail
 unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
@@ -246,16 +256,8 @@ source "$repo/bin/lib/ipc-reply.sh"
 source "$repo/scripts/smoke/verdict.sh"
 source "$repo/scripts/smoke/leaks.sh"
 source "$4"
-# Registry/bus sensors are outside these IPC deadline cases. Keep the real
-# perScreenLayers calls and each case's explicit paged registry request.
-leak_plugins() { echo '{"scanned":true,"plugins":[{"id":"vgs.bar","enabled":true}]}'; }
 leak_bus_names() { echo 'org.freedesktop.DBus run:fixture'; }
-# These cases exercise IPC timing and row abandon, not restoration.
-# Neutral context ownership keeps their real leak readings and timeout
-# attribution while the ANR and nested leak controls prove transactions.
-leak_row_start() { leak_reading; leak_starts+=("$leak_last"); }
-leak_row_restore() { unset 'leak_starts[-1]'; }
-block="" case_defer="$8"
+''' + neutral_boundary + '''block="" case_defer="$8"
 [[ $want_timeout != yes ]] || block="$6 $7"
 shell_env=(env -i PATH="$root:$PATH" HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox" CASE_DIR="$sandbox" CASE_BLOCK="$block" CASE_DEFER="$case_defer" VGS_TEST_RUN=1)
 printf '%s\\n' "$BASHPID" >"$sandbox/vgshell.lock"
@@ -283,6 +285,7 @@ hypr() {
     '-j descriptions') echo '[{"name":"general:border_size"}]' ;;
     '-j layers') echo '{}' ;;
     '--batch j/getoption general:border_size') echo '{"int":1}' ;;
+    'reload config-only') echo ok ;;
     *) return 1 ;;
   esac
 }
@@ -657,3 +660,188 @@ echo unreachable >"$sandbox/after-plant"
         print("smoke-ipc: control=missing-restoration-rejected successor=leaked-world")
     else:
         raise AssertionError("missing start-order restoration passed")
+
+    # Observe the plugin bytes as generic restoration starts and again in
+    # the successor. Run the real start, end and post-restoration judges.
+    source_child = root / "source-child.sh"
+    fixture_prefix = original_child.split(marker, 1)[0]
+    assert fixture_prefix.count(neutral_boundary) == 1
+    source_child.write_text(fixture_prefix.replace(neutral_boundary, "") + '''
+checkout="$repo"
+repo="$sandbox/product" rt_dir="$sandbox"
+plugin_source="$repo/shell/plugins/acme.fixture/Service.qml"
+devices_pid=()
+stop_lock_wait_s="$ipc_call_bound_s"
+shell_class=fixture shell_reporter_class=fixture-reporter
+ipc() { ipc_via "$checkout/bin/vgshell" "$@"; }
+theme_idle() { echo idle; }
+hypr_config_reload() { :; }
+shell_stop() {
+  cp -- "$plugin_source" "$sandbox/at-restoration.source" || return
+  printf -v "$1" stopped
+  shell_qs_pid=""
+}
+start_shell() {
+  [[ $1 == "$repo" ]] || return 1
+  shell_qs_pid="$BASHPID"
+}
+smoke_row source-change "$sandbox"
+smoke_row source-successor "$sandbox"
+printf 'source-carryover failures=%s\\n' "$failures"
+''')
+    register = 'smoke_row_abandon=(restore_source)\n'
+    source_row = '''restore_source() {
+  cp -- "$sandbox/Service-before.qml" "$plugin_source"
+}
+abort_source() { return 37; }
+cp -- "$plugin_source" "$sandbox/Service-before.qml"
+''' + register + '''printf 'Item { objectName: "planted" }\\n' >"$plugin_source"
+abort_source
+: >"$sandbox/after-source-abort"
+'''
+    incoming = b'Item { objectName: "incoming" }\n'
+    planted = b'Item { objectName: "planted" }\n'
+    assert source_row.count(register) == 1
+    bound = 6 * IPC_CALL_BOUND_S
+    def source_fixture(prefix):
+        folder = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+        product = folder / "product"
+        source_file = product / "shell/plugins/acme.fixture/Service.qml"
+        source_file.parent.mkdir(parents=True)
+        source_file.write_bytes(incoming)
+        helper = product / "scripts/smoke/persisted-inputs.py"
+        helper.parent.mkdir(parents=True)
+        shutil.copyfile(HARNESS.with_name(helper.name), helper)
+        lua = folder / "home/.config/hypr/hyprland.lua"
+        lua.parent.mkdir(parents=True)
+        lua.write_text("-- incoming compositor config\n")
+        (folder / "plugin-profile").write_text('{"scanned":true,"plugins":[{"id":"vgs.bar","enabled":true}]}\n')
+        wallpaper = folder / "home/.local/state/vgshell/backgrounds.json"
+        wallpaper.parent.mkdir(parents=True)
+        wallpaper.write_bytes(b'{}\n')
+        return folder
+
+    for label, row, expected in (
+        ("missing-registration", source_row.replace(register, ""), planted),
+        ("registered", source_row, incoming),
+    ):
+        folder = source_fixture("source-carryover-")
+        (folder / "source-change.sh").write_text(row)
+        (folder / "source-successor.sh").write_text(
+            'tee "$sandbox/successor.source" <"$plugin_source"\n')
+        result = subprocess.run(
+            ["timeout", "--signal=KILL", str(bound), BASH, str(source_child),
+             str(HARNESS.parents[2]), str(folder), str(root), str(production),
+             "no", "shell", "ping", "no"],
+            env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        print(f"smoke-ipc: source-carryover={label}\n{result.stdout}{result.stderr}")
+        assert result.returncode == 0, result
+        assert "source-carryover failures=1\n" in result.stdout, result
+        assert "restore=begin row=source-change scope=full original-status=37 " in result.stdout, result
+        assert (folder / "rows/source-change.ipc-timeout.log").read_bytes() == b"", result
+        assert (folder / "Service-before.qml").read_bytes() == incoming, result
+        assert not (folder / "after-source-abort").exists(), result
+        assert (folder / "at-restoration.source").read_bytes() == expected, result
+        assert (folder / "successor.source").read_bytes() == expected, result
+        assert (folder / "rows/source-successor.out").read_bytes() == expected, result
+        readings = [metadata.parent for metadata in (folder / "leaks").glob("*/persisted-inputs.json")]
+        assert len(readings) == 6, readings
+        receipts = list((folder / "leaks").glob("*.restore/persisted-restore.json"))
+        assert [json.loads(receipt.read_bytes()) for receipt in receipts] == [{"status": "restored"}] * 2, receipts
+        assert {reading.joinpath("persisted-backgrounds.json").read_bytes() for reading in readings} == {b'{}\n'}, readings
+        assert {reading.joinpath("shim").read_bytes() for reading in readings} == {b""}, readings
+        assert {reading.joinpath("options").read_bytes() for reading in readings} == {b'{"int":1}\n'}, readings
+
+    # The original timeout must survive a successful Keyboard cleanup.
+    # A timeout in cleanup ends the world, after releasing both disk inputs.
+    keyboard = (HARNESS.parent / "rows/keyboard.sh").read_text()
+    keyboard_helpers = root / "keyboard-helpers.sh"
+    keyboard_helpers.write_text(
+        restore_helpers.read_text() + function("release_plugin_control") +
+        function("rescan") + function("keyboard_release_control", keyboard) +
+        function("keyboard_restore", keyboard))
+    keyboard_row = '''keyboard_file="$home/.config/vgshell/shell.json"
+keyboard_saved="$sandbox/shell-before-keyboard.json"
+keyboard_control_source="$sandbox/keyboard-copy"
+keyboard_saved_options=stock
+window_count() { echo 0; }
+keyboard_panels() { echo 0; }
+layer_count() { echo 0; }
+scan_landed() { echo landed; }
+keyboard_input_options() { echo stock; }
+cp -- "$keyboard_file" "$keyboard_saved"
+smoke_row_abandon=(keyboard_restore)
+ln -sT -- "$keyboard_control_source" "$home/.config/vgshell/plugins/vgs.keyboard"
+printf '{"planted":true}\\n' >"$keyboard_file"
+touch "$sandbox/block"
+'''
+    # The QS stand-in triggers the transport timeout. The real runner and
+    # Keyboard callback judge it and restore the config and the link.
+    for blocked, abort, original, cleanup, successor in (
+        ("ping", "ipc shell ping", 124, "", True),
+        ("hide", "abort_keyboard() { return 37; }; abort_keyboard", 37, "hide", False),
+    ):
+        folder = source_fixture("keyboard-restore-")
+        config = folder / "home/.config/vgshell/shell.json"
+        layer = config.parent / "plugins/vgs.keyboard"
+        layer.parent.mkdir(parents=True)
+        config.write_bytes(b'{}\n')
+        (folder / "keyboard-copy").mkdir()
+        (folder / "source-change.sh").write_text(keyboard_row + abort + '\n')
+        (folder / "source-successor.sh").write_text(
+            '[[ ! -L "$home/.config/vgshell/plugins/vgs.keyboard" ]]\n'
+            'cp -- "$home/.config/vgshell/shell.json" "$sandbox/successor.json"\n')
+        result = subprocess.run(
+            ["timeout", "--signal=KILL", str(bound), BASH, str(source_child),
+             str(HARNESS.parents[2]), str(folder), str(root), str(keyboard_helpers),
+             "yes", "shell", blocked, "yes"],
+            env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        print(f"smoke-ipc: keyboard-restore blocked={blocked}\n{result.stdout}{result.stderr}")
+        timeout = f"ipc-timeout: target=shell function={blocked} bound_s=0.1\n"
+        assert f"restore=begin row=source-change scope=full original-status={original} " in result.stdout, result
+        assert config.read_bytes() == b'{}\n' and not layer.is_symlink(), ("keyboard disk inputs leaked", result)
+        assert result.returncode == (0 if successor else original), ("keyboard successor verdict", result)
+        if successor:
+            assert (folder / "successor.json").read_bytes() == b'{}\n', result
+            assert f"source-change: {timeout.rstrip()}" in result.stdout, result
+        else:
+            assert not (folder / "successor.json").exists(), result
+            assert f"source-change: abandon: {timeout.rstrip()}" in result.stdout, result
+        row_log = folder / "rows/source-change.ipc-timeout.log"
+        cleanup_log = folder / "rows/source-change.abandon.ipc-timeout.log"
+        assert row_log.read_text() == ("" if cleanup else timeout), result
+        assert cleanup_log.read_text() == (timeout if cleanup else ""), result
+
+
+# The real DNS restore is called in an if condition by Network abandonment.
+# A late executable restore must preserve a refused pending-copy removal.
+with tempfile.TemporaryDirectory(prefix="smoke-dns-restore-") as scratch:
+    reply = subprocess.run([BASH, "-c", '''
+set -euo pipefail
+source "$1"
+repo="$2/repo"
+network_dns_target="$repo/bin/vgshell-system"
+network_dns_saved="$repo/bin/original"
+network_dns_pending_copy="$2/vgs.network"
+network_dns_steps="$2/report"
+mkdir -p -- "$repo/bin" "$network_dns_pending_copy"
+echo fixture >"$network_dns_target"
+echo stock >"$network_dns_saved"
+network_dns_installed="$(stat -c '%d:%i' -- "$network_dns_target")"
+fail() { printf '%s\\n' "$*"; }
+rescan() { :; }
+expect() { :; }
+rm() {
+  [[ $* != "-rf -- $network_dns_pending_copy" ]] || return 39
+  command rm "$@"
+}
+if network_dns_restore; then exit 3; else [[ $? == 39 ]]; fi
+[[ $network_dns_pending_copy == "$2/vgs.network" && -d $network_dns_pending_copy ]]
+[[ -z $network_dns_saved && $(cat -- "$network_dns_target") == stock ]]
+unset -f rm
+network_dns_restore
+[[ -z $network_dns_pending_copy && ! -e $2/vgs.network ]]
+''', "_", str(HARNESS.with_name("network-dns.sh")), scratch],
+        env=ENV, capture_output=True, text=True, timeout=10)
+    assert reply.returncode == 0, reply
+    print("smoke-dns: pending-removal=refused executable=restored pending-retry=restored")

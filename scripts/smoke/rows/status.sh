@@ -17,6 +17,7 @@
 # later rows' bars and lending records hold nothing of it. rows/settings.sh
 # enables it again to read its Status rows.
 # loads: scripts/smoke/rows/plugins.sh -- state another row leaves
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/PluginStatus.qml shell/Core/Registry.qml -- loads past the mutation process the row runs
 set -euo pipefail
 leak_plugin_setup acme.probe true || { fail "status: fixture precondition failed"; return 1; }
 expect_poll "the shared fixture is built before its dependent reads" True record_exists acme.probe
@@ -160,9 +161,8 @@ status_control_restore() {
   start_shell "$repo" "$sandbox/status-restored-qs.log" || fail "the status controls restore the repository shell"
 }
 
-if copy_tree status-repeated-write && edit_tree status-repeated-write shell/Core/PluginStatus.qml \
-    'if (current !== null && hadKey === hasKey && (!hasKey || JSON.stringify(current.values[key]) === JSON.stringify(result.values[key]))) return "ok";' \
-    'if (false && current !== null && hadKey === hasKey && (!hasKey || JSON.stringify(current.values[key]) === JSON.stringify(result.values[key]))) return "ok";'; then
+if copy_tree status-repeated-write \
+  && python3 -B "$repo/scripts/smoke/mutate.py" status-repeated-write "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-status-repeated-write" "$sandbox/status-repeated-write-qs.log"; then
     expect "control: enabling the repeated-write fixture is allowed" ok ipc shell setPluginEnabled acme.status true
@@ -174,11 +174,12 @@ if copy_tree status-repeated-write && edit_tree status-repeated-write shell/Core
     expect "control: disabling the repeated-write fixture is allowed" ok ipc shell setPluginEnabled acme.status false
   fi
   status_control_restore
+else
+  fail "the repeated-write control could not prepare its copy"
 fi
 
-if copy_tree status-live-values && edit_tree status-live-values shell/Core/PluginStatus.qml \
-    'return record === null ? empty : Logic.frozenJson(record.values);' \
-    'return record === null ? empty : record.values;'; then
+if copy_tree status-live-values \
+  && python3 -B "$repo/scripts/smoke/mutate.py" status-live-values "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-status-live-values" "$sandbox/status-live-values-qs.log"; then
     expect "control: enabling the status fixture with live values is allowed" ok ipc shell setPluginEnabled acme.status true
@@ -189,11 +190,12 @@ if copy_tree status-live-values && edit_tree status-live-values shell/Core/Plugi
     expect "control: disabling the live-values fixture is allowed" ok ipc shell setPluginEnabled acme.status false
   fi
   status_control_restore
+else
+  fail "the live-values control could not prepare its copy"
 fi
 
-if copy_tree status-kept-disabled && edit_tree status-kept-disabled shell/Core/PluginStatus.qml \
-    '!Registry.isEnabled(id) || Registry.manifests[id].__revision !== holders[id].record.revision' \
-    '!Logic.hasOwn(Registry.manifests, id)'; then
+if copy_tree status-kept-disabled \
+  && python3 -B "$repo/scripts/smoke/mutate.py" status-kept-disabled "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-status-kept-disabled" "$sandbox/status-kept-disabled-qs.log"; then
     expect "control: enabling the status fixture with kept disabled records is allowed" ok ipc shell setPluginEnabled acme.status true
@@ -204,11 +206,12 @@ if copy_tree status-kept-disabled && edit_tree status-kept-disabled shell/Core/P
     expect "control: a disabled plugin keeps its status record when prune ignores enablement" '[["pending", "token"]]' lent_status keys
   fi
   status_control_restore
+else
+  fail "the kept-disabled control could not prepare its copy"
 fi
 
-if copy_tree status-listing-reads && edit_tree status-listing-reads shell/Core/Registry.qml \
-    'const settings = Logic.settingsFor(config, m);' \
-    'const settings = Logic.settingsFor(config, m); void PluginStatus.valuesOf(id);'; then
+if copy_tree status-listing-reads \
+  && python3 -B "$repo/scripts/smoke/mutate.py" status-listing-reads "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-status-listing-reads" "$sandbox/status-listing-reads-qs.log"; then
     expect "control: enabling the status fixture under a listing that reads status is allowed" ok ipc shell setPluginEnabled acme.status true
@@ -217,4 +220,6 @@ if copy_tree status-listing-reads && edit_tree status-listing-reads shell/Core/R
     expect "control: disabling the listing-reads fixture is allowed" ok ipc shell setPluginEnabled acme.status false
   fi
   status_control_restore
+else
+  fail "the listing-reads control could not prepare its copy"
 fi

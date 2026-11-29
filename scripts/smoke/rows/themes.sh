@@ -12,6 +12,8 @@
 # delimited by its own markers.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/lib/theme-* -- a load past a process the row runs, or a copy
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/plugins/vgs.themes/* -- the control publisher copies the plugin before it runs the mutator and its readers
+# loads: shell/plugins/vgs.settings/* -- the reopen control publisher copies the Settings plugin
 # loads: shell/Hosts/BarHost.qml shell/shell.qml -- a startup file the row observes
 # loads: themes/* -- theme package data the row applies by name
 set -euo pipefail
@@ -50,15 +52,75 @@ revision_rose() { local now; now="$(theme_member revision)" && [[ $now -gt $revi
 # runner for everything else, so the rows' own ipc calls keep working.
 theme_core_restore=false
 theme_runner_backup=""
+theme_control_module=""
+theme_live_source=""
+theme_live_backup=""
+theme_settings_module=""
+theme_browser_target=""
+theme_browser_writer=""
+theme_browser_writer_owned=false
+theme_browser_run_held=false
+themes_publish_control() {
+  [[ -z $theme_control_module ]] && mkdir -p -- "$home/.config/vgshell/plugins" &&
+    publish_plugin_control "$1" vgs.themes theme_control_module ||
+    { fail "themes: the $1 control could not be published"; return 1; }
+}
+themes_release_control() {
+  [[ -n $theme_control_module ]] || return 0
+  release_plugin_control vgs.themes "$theme_control_module" || return
+  theme_control_module=""
+}
+restore_theme_source() {
+  [[ -n $theme_live_source ]] || return 0
+  cp -p -- "$theme_live_backup" "$theme_live_source.tmp" && mv -T -- "$theme_live_source.tmp" "$theme_live_source" || return
+  theme_live_source=""
+}
+publish_theme_source() { # TARGET CHECKPOINT CONTROL
+  [[ -z $theme_live_source && -f $2 ]] || return 1
+  theme_live_backup="$2"
+  theme_live_source="$1"
+  cp -p -- "$3" "$theme_live_source.tmp" && mv -T -- "$theme_live_source.tmp" "$theme_live_source"
+}
+restore_theme_settings_copy() {
+  [[ -n $theme_settings_module ]] || return 0
+  release_plugin_control vgs.settings "$theme_settings_module" || return
+  theme_settings_module=""
+}
+restore_theme_browser_target() {
+  [[ -n $theme_browser_target ]] || return 0
+  rm -r -- "$theme_browser_target" || return
+  theme_browser_target=""
+}
+install_theme_browser_writer() {
+  if [[ -z $theme_browser_writer ]]; then
+    theme_browser_writer="$(mktemp "$sandbox/theme-browser-writer.XXXXXX")" || return
+    printf '#!/bin/sh\nexit 0\n' >"$theme_browser_writer" && chmod 755 "$theme_browser_writer" || return
+  fi
+  ln -T -- "$theme_browser_writer" "$shim/vgshell-browser-policy" || return
+  theme_browser_writer_owned=true
+}
+restore_theme_browser_writer() {
+  [[ $theme_browser_writer_owned == true ]] || return 0
+  [[ "$shim/vgshell-browser-policy" -ef $theme_browser_writer ]] && unlink -- "$shim/vgshell-browser-policy" || return
+  theme_browser_writer_owned=false
+}
 restore_vgshell() {
   if [[ -n $theme_runner_backup ]]; then
-    mv -T -- "$theme_runner_backup" "$repo/bin/vgshell"
+    mv -T -- "$theme_runner_backup" "$repo/bin/vgshell" || return
     theme_runner_backup=""
   fi
 }
 restore_theme_row() {
-  restore_vgshell
-  if [[ $theme_core_restore == true ]]; then restore_theme_core_config; fi
+  local status=0
+  themes_release_control || status=1
+  restore_theme_source || status=1
+  restore_theme_settings_copy || status=1
+  restore_theme_browser_writer || status=1
+  restore_theme_browser_target || status=1
+  if [[ $theme_browser_run_held == true ]]; then release_runs || status=1; fi
+  restore_vgshell || status=1
+  if [[ $theme_core_restore == true ]]; then restore_theme_core_config || status=1; fi
+  return "$status"
 }
 smoke_row_abandon=(restore_theme_row)
 stand_in_vgshell() {
@@ -529,6 +591,8 @@ expect_poll "the themes TUI launcher is present" '"present"' lent tui.launcher
 browser_theming() { status_row vgs.themes browserTheming | py_reply 'import json,sys; r=json.load(sys.stdin); print(json.dumps([r["report"], r["tone"], r["action"]["offered"]]))'; }
 browser_text() { status_row vgs.themes browserTheming | py_reply 'import json,sys; r=json.load(sys.stdin); print(json.dumps(r["value"]["text"] if r["value"] else None))'; }
 themes_source_dir() { ipc shell listPlugins | py_reply 'import json,sys; print(next((p["dir"] for p in json.load(sys.stdin)["plugins"] if p["id"] == "vgs.themes"), "absent"))'; }
+themes_bundled_dir="$repo/shell/plugins/vgs.themes"
+themes_control_dir="$home/.config/vgshell/plugins/vgs.themes"
 expected_errors+=('settings: vgs\.themes/browserTheming refused: action=browserTheming reason=not-offered')
 settings_page_open vgs.themes
 settings_setup
@@ -538,7 +602,9 @@ expect_poll "a tree that ships no target reads browser theming not shipped" '"Th
 expect "the manager refuses the install while no target ships" "refused: action=browserTheming reason=not-offered" settings_act vgs.themes browserTheming
 expect "chromium resolves to the device stand-in on the shell's PATH" "$shim/chromium" shell_resolves chromium
 expect "the browser-policy writer is absent from the shell's PATH" none shell_resolves vgshell-browser-policy
-cp -R -- "$source_repo/themes/targets/chromium" "$repo/themes/targets/chromium"
+mkdir -- "$repo/themes/targets/chromium"
+theme_browser_target="$repo/themes/targets/chromium"
+cp -R -- "$source_repo/themes/targets/chromium/." "$theme_browser_target"
 expect "the themes plugin is disabled to read the shipped target" ok ipc shell setPluginEnabled vgs.themes false
 expect_poll "the themes service is gone" False record_exists vgs.themes
 expect "the themes plugin is enabled again with the target shipped" ok ipc shell setPluginEnabled vgs.themes true
@@ -551,58 +617,46 @@ first_setup="$(browser_theming)" || first_setup=unreadable
 case $first_setup in
   '["reported", "info", true]')
     forget_record
+    [[ ! -e $sandbox/run-hold && ! -L $sandbox/run-hold ]] || { fail "themes: a terminal run hold is already present"; return 1; }
     hold_runs
+    theme_browser_run_held=true
     settings_press --type RowAction "Install browser theming" || fail "the click on Install browser theming failed"
     expect_poll "Install browser theming hands the terminal the browser-policy TUI" "$(words vgs.themes/browser-policy tui/browser-policy.sh)" recorded_tail
     expect_poll "the browser-policy run is live under the hold" busy key_idle vgs.themes/browser-policy
-    printf '#!/bin/sh\nexit 0\n' >"$shim/vgshell-browser-policy"
-    chmod 755 "$shim/vgshell-browser-policy"
+    install_theme_browser_writer
     expect "the writer resolves to the row's stand-in on the shell's PATH" "$shim/vgshell-browser-policy" shell_resolves vgshell-browser-policy
     release_runs
+    theme_browser_run_held=false
     expect_run_end "the browser-policy run ends" vgs.themes/browser-policy
     expect_poll "the run's end asks again: the writer reads installed, offering nothing" '["reported", "success", false]' browser_theming
     forget_record
     expect "the manager refuses the install once the writer is there" "refused: action=browserTheming reason=not-offered" settings_act vgs.themes browserTheming
     expect "the refused install started no terminal" absent recorded
-    unlink -- "${shim:?}/vgshell-browser-policy"
+    restore_theme_browser_writer
     rescan "a browser theming rescan after the writer goes away is accepted"
     expect_poll "the requirements revision makes browser theming read missing again" '["reported", "info", true]' browser_theming
     expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.themes')
-    mutant="$home/.config/vgshell/plugins/vgs.themes"
-    mkdir -p -- "$(dirname -- "$mutant")"
-    cp -R -- "$repo/shell/plugins/vgs.themes" "$mutant"
-    service_qml="$mutant/Service.qml"
-    cp -- "$service_qml" "$sandbox/vgs.themes-Service.qml.orig"
-    if python3 - "$service_qml" <<'PY'
-import sys
-path = sys.argv[1]
-old = "    onRequirementsRevisionChanged: if (registeredWith !== null) checkSetup()\n"
-text = open(path).read()
-if text.count(old) != 1:
-    sys.exit("requirements revision handler occurs %d times" % text.count(old))
-open(path, "w").write(text.replace(old, "    onRequirementsRevisionChanged: if (false) checkSetup()\n"))
-PY
-    then ok "the browser rescan control drops the requirements revision handler"; else fail "the browser rescan control could not drop the requirements revision handler"; fi
+    themes_publish_control themes-no-requirement-refresh
     # The scan has landed when rescan returns; its log line says whether it
     # replaced the plugin set, which the landing does not.
     scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the mutant themes copy"
     rescan "the mutant themes plugin rescan is accepted"
     expect_log "the mutant themes copy is published" "$((scans + 1))" 'plugins: scan complete changed=true'
-    expect_poll "the mutant themes copy is the discovered source" "$mutant" themes_source_dir
+    expect_poll "the mutant themes copy is the discovered source" "$themes_control_dir" themes_source_dir
     expect_poll "the mutant themes service reads the missing writer at build" '["reported", "info", true]' browser_theming
-    printf '#!/bin/sh\nexit 0\n' >"$shim/vgshell-browser-policy"
-    chmod 755 "$shim/vgshell-browser-policy"
+    install_theme_browser_writer
     expect "the control writer resolves on the shell's PATH" "$shim/vgshell-browser-policy" shell_resolves vgshell-browser-policy
     scans="$(log_lines 'plugins: scan complete changed=false')" || fail "the instance log is unreadable before the control rescan"
     rescan "the control rescan is accepted"
     expect_log "the control rescan ends without a rebuild" "$((scans + 1))" 'plugins: scan complete changed=false'
     expect "control: without requirements revision the browser row stays stale" '["reported", "info", true]' browser_theming
-    rm -rf -- "$mutant"
+    themes_release_control
     scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the bundled themes restore"
     rescan "the real themes plugin rescan is accepted"
     expect_log "the bundled themes plugin is published" "$((scans + 1))" 'plugins: scan complete changed=true'
+    expect_poll "the bundled themes plugin is the discovered source again" "$themes_bundled_dir" themes_source_dir
     expect_poll "the real requirements revision reads the installed writer" '["reported", "success", false]' browser_theming
-    unlink -- "${shim:?}/vgshell-browser-policy"
+    restore_theme_browser_writer
     scans="$(log_lines 'plugins: scan complete changed=false')" || fail "the instance log is unreadable before the positive requirements rescan"
     rescan "the positive requirements revision rescan is accepted"
     expect_log "the positive requirements revision rescan ends without a rebuild" "$((scans + 1))" 'plugins: scan complete changed=false'
@@ -613,8 +667,7 @@ PY
       expect "$1: Settings is summoned on the themes page again" ok ipc shell summon window vgs.settings '{"plugin":"vgs.themes"}'
       expect_poll "$1: the Settings window shows the themes page" '"vgs.themes"' ipc smoke readInstance window vgs.settings page
     }
-    printf '#!/bin/sh\nexit 0\n' >"$shim/vgshell-browser-policy"
-    chmod 755 "$shim/vgshell-browser-policy"
+    install_theme_browser_writer
     expect "the writer for the reopen resolves on the shell's PATH" "$shim/vgshell-browser-policy" shell_resolves vgshell-browser-policy
     expect "before the reopen the row still offers the install" '["reported", "info", true]' browser_theming
     scans="$(log_lines 'plugins: scan complete')" || fail "the instance log is unreadable before the Settings reopen"
@@ -622,32 +675,25 @@ PY
     expect_log "reopening Settings starts a scan" "$((scans + 1))" 'plugins: scan complete'
     expect_poll "reopening Settings reads the writer installed, offering nothing" '["reported", "success", false]' browser_theming
     expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings')
-    settings_mutant="$home/.config/vgshell/plugins/vgs.settings"
     bundled_settings="$(settings_source_dir)" || fail "the bundled Settings source is unreadable"
-    mkdir -p -- "$(dirname -- "$settings_mutant")"
-    cp -R -- "$repo/shell/plugins/vgs.settings" "$settings_mutant"
-    if python3 - "$settings_mutant/Window.qml" <<'PY'
-import sys
-path = sys.argv[1]
-old = "        shell.manager.rescan();\n"
-text = open(path).read()
-if text.count(old) != 1:
-    sys.exit("the open rescan occurs %d times" % text.count(old))
-open(path, "w").write(text.replace(old, "        if (false) shell.manager.rescan();\n"))
-PY
-    then ok "the Settings reopen control drops the open rescan"; else fail "the Settings reopen control could not drop the open rescan"; fi
+    if ! publish_plugin_control themes-settings-no-reopen-rescan vgs.settings theme_settings_module; then
+      fail "the Settings reopen control could not drop the open rescan"
+      return 1
+    fi
+    ok "the Settings reopen control drops the open rescan"
     scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the mutant Settings copy"
     rescan "the mutant Settings rescan is accepted"
     expect_log "the mutant Settings copy is published" "$((scans + 1))" 'plugins: scan complete changed=true'
-    expect_poll "the mutant Settings copy is the discovered source" "$settings_mutant" settings_source_dir
-    unlink -- "${shim:?}/vgshell-browser-policy"
+    theme_settings_entry="$home/.config/vgshell/plugins/vgs.settings"
+    expect "the installed Settings entry points to the owned control" "$theme_settings_module" readlink -- "$theme_settings_entry"
+    expect_poll "the mutant Settings copy is the discovered source" "$theme_settings_entry" settings_source_dir
+    restore_theme_browser_writer
     scans="$(log_lines 'plugins: scan complete changed=false')" || fail "the instance log is unreadable before the control's missing-writer rescan"
     rescan "the control's missing-writer rescan is accepted"
     expect_log "the control's missing-writer rescan ends" "$((scans + 1))" 'plugins: scan complete changed=false'
     reopen_settings "the control's start"
     expect_poll "the control starts with the install offered" '["reported", "info", true]' browser_theming
-    printf '#!/bin/sh\nexit 0\n' >"$shim/vgshell-browser-policy"
-    chmod 755 "$shim/vgshell-browser-policy"
+    install_theme_browser_writer
     expect "the control writer for the reopen resolves on the shell's PATH" "$shim/vgshell-browser-policy" shell_resolves vgshell-browser-policy
     scans="$(log_lines 'plugins: scan complete')" || fail "the instance log is unreadable before the control reopen"
     reopen_settings "the control"
@@ -660,12 +706,12 @@ PY
     done
     expect "control: the copy's reopen starts no scan" "$scans" log_lines 'plugins: scan complete'
     expect "control: without the open rescan the row still offers the install" '["reported", "info", true]' browser_theming
-    rm -rf -- "${settings_mutant:?}"
+    restore_theme_settings_copy
     scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the bundled Settings restore"
     rescan "the bundled Settings rescan is accepted"
     expect_log "the bundled Settings plugin is published" "$((scans + 1))" 'plugins: scan complete changed=true'
     expect_poll "the bundled Settings is the discovered source again" "$bundled_settings" settings_source_dir
-    unlink -- "${shim:?}/vgshell-browser-policy"
+    restore_theme_browser_writer
     scans="$(log_lines 'plugins: scan complete changed=false')" || fail "the instance log is unreadable before the last missing-writer rescan"
     rescan "the last missing-writer rescan is accepted"
     expect_log "the last missing-writer rescan ends" "$((scans + 1))" 'plugins: scan complete changed=false'
@@ -676,7 +722,7 @@ PY
     fail "the browser theming row reads $first_setup, so Install browser theming was not pressed"
     ;;
 esac
-rm -r -- "${repo:?}/themes/targets/chromium"
+restore_theme_browser_target
 settings_page_close vgs.themes
 
 # ---- vgs.themes panel keyboard-only path ----------------------------------
@@ -763,41 +809,31 @@ expect_poll "the installed catalog row loses its install action" '[["catalog-row
 click_row catalog-row-smoke || fail "the click on the installed catalog row failed"
 expect_poll "the installed catalog row click applies that package" '"catalog-row-smoke"' lent theme.last.result.theme
 
-panel_qml="$repo/shell/plugins/vgs.themes/ThemesPanel.qml"
-cp -p -- "$panel_qml" "$sandbox/ThemesPanel.qml.real"
-# panel_source LABEL FILE: close the panel, install FILE as its source,
-# rescan, and open the panel the rescan built; false when any step failed.
-panel_source() {
-  local before
-  click_outside || { fail "$1: the click closing the themes panel failed"; return 1; }
-  expect_poll "the themes panel closes before $1" closed panel_open
-  cp -p -- "$2" "$panel_qml.tmp" && mv -T -- "$panel_qml.tmp" "$panel_qml" || { fail "$1: $2 could not be installed"; return 1; }
-  before="$(builds)" || { fail "$1: buildCount unreadable"; return 1; }
-  rescan "a rescan builds $1"
-  expect_poll "$1 rebuilds every vgs.themes instance" "$((before + themes_instances))" builds
-  expect "the follow the rescan for $1 queued ends" idle theme_idle
-  expect "$1: the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
-  expect_poll "$1 opens" open panel_open
+# Close the panel, change its source, and open the panel the rescan built.
+panel_source() { # LABEL EXPECTED_DIRECTORY ACTION [ARG...]
+  local label="$1" expected_dir="$2" before
+  shift 2
+  click_outside || { fail "$label: the click closing the themes panel failed"; return 1; }
+  expect_poll "the themes panel closes before $label" closed panel_open
+  "$@" || { fail "$label: the source could not be changed"; return 1; }
+  before="$(builds)" || { fail "$label: buildCount unreadable"; return 1; }
+  rescan "a rescan builds $label"
+  expect_poll "$label rebuilds every vgs.themes instance" "$((before + themes_instances))" builds
+  expect_poll "$label discovers the selected plugin source" "$expected_dir" themes_source_dir
+  expect "the follow the rescan for $label queued ends" idle theme_idle
+  expect "$label: the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
+  expect_poll "$label opens" open panel_open
 }
 step() {
   local message="$1"
   shift
   "$@" || { fail "$message"; return 1; }
 }
-install_call='const reply = shell.theme.install(name, result => {'
-if [[ $(grep -c -F -- "$install_call" "$panel_qml") == 1 ]]; then
-  if python3 -c 'import sys; p, q, old = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, "const reply = \"ok\"; if (false) shell.theme.install(name, result => {"))' "$sandbox/ThemesPanel.qml.real" "$sandbox/ThemesPanel.qml.catalog-mutant" "$install_call"; then
-    panel_source "the catalog install control" "$sandbox/ThemesPanel.qml.catalog-mutant" \
-      && expect "the catalog install control invokes the install path" ok ipc smoke invokeInstance panel vgs.themes installCatalog catalog-smoke \
-      && expect "the catalog install control leaves the catalog uninstalled" absent catalog_installed_state
-    panel_source "the restored catalog install action" "$sandbox/ThemesPanel.qml.real" \
-      && expect_poll "the restored catalog install action lists the row" '[["catalog-smoke", "dark, wallpapers 13 MB", "Install"]]' theme_row catalog-smoke
-  else
-    fail "the catalog install control could not be written"
-  fi
-else
-  fail "the catalog install control's text occurs once in $panel_qml"
-fi
+panel_source "the catalog install control" "$themes_control_dir" themes_publish_control themes-no-catalog-install || return 1
+expect "the catalog install control invokes the install path" ok ipc smoke invokeInstance panel vgs.themes installCatalog catalog-smoke
+expect "the catalog install control leaves the catalog uninstalled" absent catalog_installed_state
+panel_source "the restored catalog install action" "$themes_bundled_dir" themes_release_control || return 1
+expect_poll "the restored catalog install action lists the row" '[["catalog-smoke", "dark, wallpapers 13 MB", "Install"]]' theme_row catalog-smoke
 
 scroll_themes 10000
 click_button "Install" RowAction || fail "the click on the catalog Install button failed"
@@ -1077,16 +1113,20 @@ expect_poll "the row names the file its apply dropped" '[["smoke", "installed", 
 # Control: a sandbox copy of the panel that reads no `dropped` names no
 # file for the same result, which a panel built after the apply reads from
 # `last`; the restored panel names it again.
+panel_qml="$themes_bundled_dir/ThemesPanel.qml"
+panel_checkpoint="$sandbox/ThemesPanel.qml.real"
+panel_mutant="$sandbox/ThemesPanel.qml.mutant"
+cp -p -- "$panel_qml" "$panel_checkpoint"
 drop_read='target.dropped === undefined ? [] : target.dropped'
 if [[ $(grep -c -F -- "$drop_read" "$panel_qml") == 1 ]]; then
-  if python3 -c 'import sys; p, q, old = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, "[]"))' "$sandbox/ThemesPanel.qml.real" "$sandbox/ThemesPanel.qml.mutant" "$drop_read"; then
-    panel_source "the dropless control" "$sandbox/ThemesPanel.qml.mutant" \
-      && expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+  if python3 -c 'import sys; p, q, old = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, "[]"))' "$panel_checkpoint" "$panel_mutant" "$drop_read"; then
+    panel_source "the dropless control" "$themes_bundled_dir" publish_theme_source "$panel_qml" "$panel_checkpoint" "$panel_mutant" || return 1
+    expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+    panel_source "the restored panel" "$themes_bundled_dir" restore_theme_source || return 1
+    expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
   else
     fail "the dropless control could not be written"
   fi
-  panel_source "the restored panel" "$sandbox/ThemesPanel.qml.real" \
-    && expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
 else
   fail "the dropless control's text occurs once in $panel_qml"
 fi
@@ -1262,18 +1302,21 @@ watch_settled() {
   expect_poll "$1: the service reads nothing" false ipc smoke readInstance service vgs.themes readingData
   expect "$1: no theme job runs" idle theme_idle
 }
-# watch_service LABEL SOURCE: rebuild every vgs.themes instance from
-# SOURCE as Service.qml, with the panel closed, and open the panel again.
+# Rebuild every vgs.themes instance after swapping the watcher source,
+# with the panel closed.
 service_qml="$repo/shell/plugins/vgs.themes/Service.qml"
-watch_service() {
-  local before
-  before="$(builds)" || { fail "$1: buildCount unreadable"; return 1; }
-  cp -p -- "$2" "$service_qml.tmp" && mv -T -- "$service_qml.tmp" "$service_qml" || { fail "$1: $2 could not be installed"; return 1; }
-  rescan "a rescan builds $1"
-  expect_poll "$1 rebuilds every vgs.themes instance" "$((before + themes_instances))" builds
-  expect "the follow the rescan for $1 queued ends" idle theme_idle
+watch_service() { # LABEL ACTION [ARG...]
+  local label="$1" before
+  shift
+  before="$(builds)" || { fail "$label: buildCount unreadable"; return 1; }
+  "$@" || { fail "$label: the source could not be changed"; return 1; }
+  rescan "a rescan builds $label"
+  expect_poll "$label rebuilds every vgs.themes instance" "$((before + themes_instances))" builds
+  expect "the follow the rescan for $label queued ends" idle theme_idle
 }
-cp -p -- "$service_qml" "$sandbox/Service.qml.watch.real"
+watch_checkpoint="$sandbox/Service.qml.watch.real"
+watch_mutant="$sandbox/Service.qml.watch.vgs2198"
+cp -p -- "$service_qml" "$watch_checkpoint"
 expect "the shortcut opens the themes panel for the watch count" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
 expect_poll "the themes panel opens for the watch count" open panel_open
 expect "one watch helper runs in the shell's tree" 1 shell_tree helpers
@@ -1286,8 +1329,8 @@ ok "themes watch: shell tree inotify none=[$watch_none] all=[$watch_all] copies=
 expect "the shell's inotify instances grow by none for $watch_k installed packages" within inotify_budget "$watch_none" "$watch_all"
 click_outside || fail "the click closing the themes panel before the watch control failed"
 expect_poll "the themes panel closes before the watch control" closed panel_open
-if git -C "$source_repo" show bd17c06bf:shell/plugins/vgs.themes/Service.qml >"$sandbox/Service.qml.watch.vgs2198"; then
-  watch_service "the VGS-2198 watch control" "$sandbox/Service.qml.watch.vgs2198"
+if git -C "$source_repo" show bd17c06bf:shell/plugins/vgs.themes/Service.qml >"$watch_mutant"; then
+  watch_service "the VGS-2198 watch control" publish_theme_source "$service_qml" "$watch_checkpoint" "$watch_mutant"
   expect "the shortcut opens the themes panel on the watch control" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
   expect_poll "the watch control's panel opens" open panel_open
   expect "the watch control runs no watch helper" 0 shell_tree helpers
@@ -1300,11 +1343,11 @@ if git -C "$source_repo" show bd17c06bf:shell/plugins/vgs.themes/Service.qml >"$
   expect "control: the budget refuses the VGS-2198 service's instances per package" over inotify_budget_kind "$watch_control_none" "$watch_control_all"
   click_outside || fail "the click closing the watch control's panel failed"
   expect_poll "the watch control's panel closes" closed panel_open
+  watch_service "the restored watch service" restore_theme_source
 else
   fail "the VGS-2198 Service.qml could not be read from $source_repo"
   watch_copies_remove
 fi
-watch_service "the restored watch service" "$sandbox/Service.qml.watch.real"
 expect_poll "the restored service runs one watch helper" 1 shell_tree helpers
 # ---- end vgs.themes watches -------------------------------------------------
 
@@ -1383,17 +1426,9 @@ expect_poll "the background requests the screen's device size" "$screen_mode" ba
 
 # Control: a background that requests one pixel across fails the same
 # device-size assertion at either sandbox scale.
-background_qml="$repo/shell/plugins/vgs.themes/Background.qml"
-cp -p -- "$background_qml" "$sandbox/Background.qml.size.real"
-python3 - "$sandbox/Background.qml.size.real" "$background_qml.tmp" <<'PY'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-old = "Math.ceil(root.screen.width * root.screen.devicePixelRatio)"
-assert text.count(old) == 1
-pathlib.Path(sys.argv[2]).write_text(text.replace(old, "1"))
-PY
-mv -T -- "$background_qml.tmp" "$background_qml"
+themes_publish_control themes-background-one-pixel
 rescan "a rescan builds the background device-size control"
+expect_poll "the background size control is the discovered source" "$themes_control_dir" themes_source_dir
 expect_poll "the background size control draws the prepared image" "$scenic/backgrounds/a.png ready" background_image
 expect_poll "the background size control requests one pixel across" "1x${screen_mode#*x}" background_source_size "$screen_name"
 background_size_control_failures() {
@@ -1402,8 +1437,9 @@ background_size_control_failures() {
   printf '%s\n' "$failures")
 }
 expect "control: the device-size assertion refuses the one-pixel background" 1 background_size_control_failures
-cp -p -- "$sandbox/Background.qml.size.real" "$background_qml.tmp" && mv -T -- "$background_qml.tmp" "$background_qml"
+themes_release_control
 rescan "a rescan restores the background device size"
+expect_poll "the bundled plugin is the discovered source after the background size control" "$themes_bundled_dir" themes_source_dir
 expect_poll "the restored background requests the screen's device size" "$screen_mode" background_source_size "$screen_name"
 expect "the follow after the background size controls ends" idle theme_idle
 
@@ -1426,21 +1462,11 @@ expect_poll "restart draws the old cross-theme document without screens" "$cross
 expect_poll "restart maps the cross-theme image" "$monitors" layer_count vgs:background
 # Control: refusing an absent optional screens key must fail these same
 # saved-image assertions, rather than turn a valid document into no image.
-state_qml="$repo/shell/plugins/vgs.themes/WallpaperState.qml"
-cp -p -- "$state_qml" "$sandbox/WallpaperState.qml.legacy.real"
-python3 - "$state_qml" "$state_qml.tmp" <<'PY'
-import pathlib, sys
-source, target = map(pathlib.Path, sys.argv[1:])
-text = source.read_text()
-old = 'if (value === undefined) return { sources: {}, paths: {} };'
-assert text.count(old) == 1
-target.write_text(text.replace(old, 'if (value === undefined) return null;'))
-assert target.read_text() != text
-PY
-mv -T -- "$state_qml.tmp" "$state_qml"
+themes_publish_control themes-reject-absent-screens
 expected_errors+=('background: .*/backgrounds\.json malformed')
 stop_shell
 start_shell "$repo" "$sandbox/wallpaper-legacy-control.log"
+expect_poll "the rejecting reader is the discovered source" "$themes_control_dir" themes_source_dir
 expect_poll "the rejecting reader control draws no saved image" "- null" background_image
 background_legacy_control_failures() {
   (failures=0 behaviour_failures=0
@@ -1449,9 +1475,10 @@ background_legacy_control_failures() {
   printf '%s\n' "$failures")
 }
 expect "control: saved-image assertions reject the reader without optional screens" 2 background_legacy_control_failures
-cp -p -- "$sandbox/WallpaperState.qml.legacy.real" "$state_qml.tmp" && mv -T -- "$state_qml.tmp" "$state_qml"
+themes_release_control
 stop_shell
 start_shell "$repo" "$sandbox/wallpaper-legacy-restored.log"
+expect_poll "the bundled plugin is the discovered source after the rejecting reader" "$themes_bundled_dir" themes_source_dir
 expect_poll "the restored reader draws the saved cross-theme image" "$cross/backgrounds/saved.png ready" background_image
 expected_errors+=('background: file://.*/saved\.png\?.* unreadable' 'Background\.qml.*(Cannot open|Error decoding): file://.*/saved\.png')
 for bg_set_target in current every screen; do
@@ -1515,22 +1542,13 @@ expect_poll "the first screen follows next" "$scenic/backgrounds/b.png ready" ba
 expect "the second monitor keeps its own image through next" "$user_bg/own.png ready" background_image_on "$second_output"
 expect "previous moves the current image back" "ok background=a.png theme=scenic path=$scenic/backgrounds/a.png" vgshell_theme background previous
 expect_poll "the first screen follows previous" "$scenic/backgrounds/a.png ready" background_image
-state_qml="$repo/shell/plugins/vgs.themes/WallpaperState.qml"
-cp -p -- "$state_qml" "$sandbox/WallpaperState.qml.screens.real"
-python3 - "$sandbox/WallpaperState.qml.screens.real" "$state_qml.tmp" <<'PY'
-import pathlib, sys
-src, dst = map(pathlib.Path, sys.argv[1:])
-text = src.read_text()
-old = "return Object.prototype.hasOwnProperty.call(screens, name) ? screens[name] : source;"
-assert text.count(old) == 1, f"screens control must match once: {old}"
-dst.write_text(text.replace(old, "return source;"))
-assert dst.read_text() != text, "screens control must change the file"
-PY
-mv -T -- "$state_qml.tmp" "$state_qml"
+themes_publish_control themes-ignore-own-screen
 rescan "a rescan builds the control that ignores screens"
+expect_poll "the control that ignores screens is the discovered source" "$themes_control_dir" themes_source_dir
 expect_poll "the control draws the current image on the second monitor" "$scenic/backgrounds/a.png ready" background_image_on "$second_output"
-cp -p -- "$sandbox/WallpaperState.qml.screens.real" "$state_qml.tmp" && mv -T -- "$state_qml.tmp" "$state_qml"
+themes_release_control
 rescan "a rescan restores the reader of screens"
+expect_poll "the bundled plugin is the discovered source after the screens control" "$themes_bundled_dir" themes_source_dir
 expect_poll "the restored plugin draws the second monitor's own image" "$user_bg/own.png ready" background_image_on "$second_output"
 expect "the follow after the screens rescans ends" idle theme_idle
 expected_errors+=('background: file://.*/own\.png\?.* unreadable' 'Background\.qml.*Cannot open: file://.*/own\.png')
@@ -1637,25 +1655,21 @@ expect_poll "the rewritten state file draws the first image again" "$scenic/back
 # keeps drawing the image it read when it was built after next moves on.
 # The real reader followed next within expect_poll's first polls above, so
 # two seconds is ample for it.
-state_qml="$repo/shell/plugins/vgs.themes/WallpaperState.qml"
-cp -p -- "$state_qml" "$sandbox/WallpaperState.qml.real"
-if [[ $(grep -c -F 'onChanged: read()' -- "$state_qml") == 1 ]]; then
-  python3 -c 'import sys; p, q = sys.argv[1:]; open(q, "w").write(open(p).read().replace("onChanged: read()", "onChanged: {}"))' "$sandbox/WallpaperState.qml.real" "$state_qml.tmp" && mv -T -- "$state_qml.tmp" "$state_qml"
-  control_builds="$(builds)" || { fail "buildCount unreadable before the unwatched control"; control_builds=0; }
-  rescan "a rescan builds the unwatched control"
-  expect_poll "the control rebuilds every vgs.themes instance" "$((control_builds + themes_instances))" builds
-  expect "the follow the rescan queued ends before the row's theme command" idle theme_idle
-  expect "the control draws the current image when built" "$scenic/backgrounds/a.png ready" background_image
-  expect "next moves on under the control" "ok background=b.png theme=scenic path=$scenic/backgrounds/b.png" vgshell_theme background next
-  sleep 2
-  expect "the unwatched control keeps drawing the image it was built with" "$scenic/backgrounds/a.png ready" background_image
-  cp -p -- "$sandbox/WallpaperState.qml.real" "$state_qml.tmp" && mv -T -- "$state_qml.tmp" "$state_qml"
-  rescan "a rescan restores the plugin"
-  expect_poll "the restored plugin draws the current image" "$scenic/backgrounds/b.png ready" background_image
-  expect "the follow the restoring rescan queued ends" idle theme_idle
-else
-  fail "the unwatched control's text occurs once in $state_qml"
-fi
+themes_publish_control themes-skip-wallpaper-reload
+control_builds="$(builds)" || { fail "buildCount unreadable before the unwatched control"; control_builds=0; }
+rescan "a rescan builds the unwatched control"
+expect_poll "the control rebuilds every vgs.themes instance" "$((control_builds + themes_instances))" builds
+expect_poll "the unwatched control is the discovered source" "$themes_control_dir" themes_source_dir
+expect "the follow the rescan queued ends before the row's theme command" idle theme_idle
+expect "the control draws the current image when built" "$scenic/backgrounds/a.png ready" background_image
+expect "next moves on under the control" "ok background=b.png theme=scenic path=$scenic/backgrounds/b.png" vgshell_theme background next
+sleep 2
+expect "the unwatched control keeps drawing the image it was built with" "$scenic/backgrounds/a.png ready" background_image
+themes_release_control
+rescan "a rescan restores the plugin"
+expect_poll "the bundled plugin is the discovered source after the unwatched control" "$themes_bundled_dir" themes_source_dir
+expect_poll "the restored plugin draws the current image" "$scenic/backgrounds/b.png ready" background_image
+expect "the follow the restoring rescan queued ends" idle theme_idle
 
 # Two state changes that land back to back draw the later one. The row
 # does not force the second change into the first one's read; it pins that
@@ -1673,25 +1687,21 @@ expect_poll "the replaced image is decoded again at its 16:9 shape" 1.8 backgrou
 
 # Control: a sandbox copy of the background that is always shown maps the
 # host's surface, drawing only its colour, when no image is current.
-plugin_qml="$repo/shell/plugins/vgs.themes/Background.qml"
-cp -p -- "$plugin_qml" "$sandbox/Background.qml.real"
-if [[ $(grep -c -F 'readonly property bool shown: drawn' -- "$plugin_qml") == 1 ]]; then
-  python3 -c 'import sys; p, q = sys.argv[1:]; open(q, "w").write(open(p).read().replace("readonly property bool shown: drawn", "readonly property bool shown: true"))' "$sandbox/Background.qml.real" "$plugin_qml.tmp" && mv -T -- "$plugin_qml.tmp" "$plugin_qml"
-  control_builds="$(builds)" || { fail "buildCount unreadable before the always-shown control"; control_builds=0; }
-  rescan "a rescan builds the always-shown control"
-  expect_poll "the always-shown control rebuilds every vgs.themes instance" "$((control_builds + themes_instances))" builds
-  expect "the follow the always-shown rescan queued ends" idle theme_idle
-  expect "plain applies under the always-shown control" "ok theme=plain state=applied shell=applied" vgshell_theme apply plain
-  expect_poll "the always-shown control draws no image" "- null" background_image
-  expect "the always-shown control maps a surface with no image" "$monitors" layer_count vgs:background
-  cp -p -- "$sandbox/Background.qml.real" "$plugin_qml.tmp" && mv -T -- "$plugin_qml.tmp" "$plugin_qml"
-  rescan "a rescan restores the plugin after the always-shown control"
-  expect_poll "the restored plugin maps no surface with no image" 0 layer_count vgs:background
-  # A rescan queues follow; the read-only prefix row applies vgs next and can meet the theme lock while follow still runs.
-  expect "the follow after the restored plugin rescan queued ends" idle theme_idle
-else
-  fail "the always-shown control's text occurs once in $plugin_qml"
-fi
+themes_publish_control themes-background-always-shown
+control_builds="$(builds)" || { fail "buildCount unreadable before the always-shown control"; control_builds=0; }
+rescan "a rescan builds the always-shown control"
+expect_poll "the always-shown control rebuilds every vgs.themes instance" "$((control_builds + themes_instances))" builds
+expect_poll "the always-shown control is the discovered source" "$themes_control_dir" themes_source_dir
+expect "the follow the always-shown rescan queued ends" idle theme_idle
+expect "plain applies under the always-shown control" "ok theme=plain state=applied shell=applied" vgshell_theme apply plain
+expect_poll "the always-shown control draws no image" "- null" background_image
+expect "the always-shown control maps a surface with no image" "$monitors" layer_count vgs:background
+themes_release_control
+rescan "a rescan restores the plugin after the always-shown control"
+expect_poll "the bundled plugin is the discovered source after the always-shown control" "$themes_bundled_dir" themes_source_dir
+expect_poll "the restored plugin maps no surface with no image" 0 layer_count vgs:background
+# A rescan queues follow; the read-only prefix row applies vgs next and can meet the theme lock while follow still runs.
+expect "the follow after the restored plugin rescan queued ends" idle theme_idle
 
 expect "vgs applies after the no-image rows" "ok theme=vgs state=applied shell=applied" vgshell_theme apply vgs
 expect_poll "Black is current before the boundary" "\"$vgs_black\"" bg_current
@@ -1780,20 +1790,16 @@ restore_vgshell
 
 # Qt caches directory listings. Build the finish control in a fresh
 # directory and lend it the real hub through the existing runner reader.
-theme_notice_control="$(mktemp -d "$repo/shell/theme-notice-control.XXXXXX")"
-mkdir -p -- "$theme_notice_control/Core"
-ln -s -- "$repo/shell/Commons" "$theme_notice_control/Commons"
-python3 - "$repo/shell/Core/ThemeRunner.qml" "$theme_notice_control/Core/ThemeRunner.qml" <<'PY'
-import pathlib, sys
-source, target = map(pathlib.Path, sys.argv[1:])
-text = source.read_text()
-needle = '        startNext();\n    }\n\n    function frozen(value)'
-assert text.count(needle) == 1
-changed = text.replace(needle, '        root.completed(job.verb, JSON.stringify(result));\n' + needle)
-changed = 'import qs.Core\n' + changed
-assert changed != text
-target.write_text(changed)
-PY
+theme_notice_tree="$sandbox/tree-themes-duplicate-completion"
+theme_notice_control="$theme_notice_tree/shell"
+if ! mkdir -- "$theme_notice_tree" ||
+    ! mkdir -p -- "$theme_notice_control/Core" ||
+    ! ln -s -- "$repo/shell/Commons" "$theme_notice_control/Commons" ||
+    ! cp -- "$repo/shell/Core/ThemeRunner.qml" "$theme_notice_control/Core/ThemeRunner.qml" ||
+    ! python3 -B "$repo/scripts/smoke/mutate.py" themes-duplicate-completion "$sandbox"; then
+  fail "the duplicate-on-finish runner control could not be prepared"
+  return 1
+fi
 expect "the duplicate-on-finish runner builds" ok ipc smoke runnerLoad "$theme_notice_control/Core/ThemeRunner.qml"
 expect "the duplicate-on-finish runner applies the user theme" ok ipc smoke runnerCall apply faint-user
 expect_poll "the duplicate-on-finish apply completes" 1 ipc smoke runnerAnswered apply
@@ -1801,7 +1807,7 @@ expect_poll "both duplicate notifier sends complete" 0 ipc smoke themeNoticeRuns
 expect_poll "the finish control produces two notices" 2 theme_notice_count
 expect "the one-notice assertion rejects duplicate delivery" 1 theme_notice_assertion_failures
 expect "the duplicate control runner is destroyed" ok ipc smoke runnerDrop
-rm -r -- "$theme_notice_control"
+rm -r -- "$theme_notice_tree"
 notes_clear "theme readability control"
 
 expect "a passing shipped theme applies after the controls" ok probe theme-apply vgs

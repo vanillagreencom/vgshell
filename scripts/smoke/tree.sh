@@ -64,27 +64,79 @@ JS
   ln -s -- "$engine" "$root"
 }
 
-# tree_smoke_observer CHECKOUT TARGET: instrument a disposable runtime tree,
-# including an installed prefix, before its read-only snapshot is taken.
+# tree_smoke_observer CHECKOUT TARGET [archive|omit-collector]: make the probe
+# entry in an owned runtime tree, including an installed prefix before its snapshot.
+# Archive mode reads configuration through the old revision's public state.
+# Omit-collector mode regenerates only the entry in a copy of a named tree.
 tree_smoke_observer() {
-  python3 - "$1" "$2" <<'PY'
-import pathlib, shutil, sys
-source, target = map(pathlib.Path, sys.argv[1:])
-shutil.copyfile(source / "scripts/smoke/Probe.qml", target / "shell/Probe.qml")
-path = target / "shell/shell.qml"
-text = path.read_text()
-needle = "ShellRoot {\n"
-assert text.count(needle) == 1, "smoke root insertion must match once"
-path.write_text(text.replace(needle, needle + "    Probe {}\n"))
-path = target / "shell/Core/Config.qml"
-text = path.read_text()
-needle = "    id: root\n"
-assert text.count(needle) == 1, "smoke Config alias insertion must match once"
-path.write_text(text.replace(needle, needle + "    property alias smokeUserView: userView\n"))
-path = target / "shell/Hosts/BackgroundHost.qml"
-text = path.read_text()
-needle = "    id: host\n"
-assert text.count(needle) == 1, "smoke background observer insertion must match once"
-path.write_text(text.replace(needle, needle + '    onBrokenKeysChanged: console.info("smoke: backgroundFailures=" + Object.keys(brokenKeys).length)\n'))
+  python3 - "$1" "$2" "${3:-named}" <<'PY'
+import pathlib, sys
+
+source, target = map(pathlib.Path, sys.argv[1:3])
+mode = sys.argv[3]
+if mode not in ("named", "archive", "omit-collector"):
+    sys.exit(f"smoke observer: unknown mode={mode}")
+omit_collector = mode == "omit-collector"
+if omit_collector and target.is_symlink():
+    sys.exit(f"smoke observer: control tree is a symlink: {target}")
+directory = target.resolve(strict=True) / "shell"
+entry = directory / "shell.qml"
+product = directory / "SmokeProduct.qml"
+probe = directory / "Probe.qml"
+if directory.is_symlink() or entry.is_symlink() or not entry.is_file():
+    sys.exit(f"smoke observer: product entry is not a regular file in the owned shell directory: {entry}")
+for path in (product, probe):
+    if omit_collector:
+        if path.is_symlink() or not path.is_file():
+            sys.exit(f"smoke observer: control source is not a regular file: {path}")
+    elif path.exists() or path.is_symlink():
+        sys.exit(f"smoke observer: destination already exists: {path}")
+
+# Quickshell 0.3.1 parses instance pragmas only in the entry file, before
+# the first trimmed line starting with import (src/launch/launch.cpp).
+# https://quickshell.org/docs/v0.3.1/guide/advanced/#instance-pragmas
+pragmas = []
+collector_directives = []
+for raw in (product if omit_collector else entry).read_bytes().splitlines(keepends=True):
+    line = raw.decode("utf-8-sig").strip()
+    if line.startswith("import"):
+        break
+    if line.startswith("//@ pragma "):
+        if omit_collector:
+            directive = line.removeprefix("//@ pragma ")
+            env_name, separator, _ = directive.partition("=")
+            if separator and env_name.split() == ["Env", "QV4_GC_TIMELIMIT"]:
+                collector_directives.append(len(pragmas))
+        pragmas.append(raw)
+
+entry_body = '''import Quickshell
+
+SmokeProduct {
+    id: product
+    Probe {
+        productShell: product
+        archivedTree: %s
+    }
+}
+''' % ("true" if mode == "archive" else "false")
+body = entry_body.encode("ascii")
+if omit_collector:
+    if len(collector_directives) != 1:
+        sys.exit(f"smoke observer: expected one collector directive, found {len(collector_directives)}")
+    if entry.read_bytes() != b"".join(pragmas) + body:
+        sys.exit(f"smoke observer: expected a generated named entry: {entry}")
+    del pragmas[collector_directives[0]]
+    staged_entry = directory / "shell.qml.next"
+    with staged_entry.open("xb") as output:
+        output.write(b"".join(pragmas) + body)
+    staged_entry.replace(entry)
+    sys.exit(0)
+
+probe_bytes = (source / "scripts/smoke/Probe.qml").read_bytes()
+entry.rename(product)
+with probe.open("xb") as output:
+    output.write(probe_bytes)
+with entry.open("xb") as output:
+    output.write(b"".join(pragmas) + body)
 PY
 }

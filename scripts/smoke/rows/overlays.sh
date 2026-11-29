@@ -19,6 +19,8 @@
 # their share of the output; copies that find the output as the Qt window's
 # own `screen` cap at the fallback.
 # loads: shell/Ui/overlay/PassivePopup.qml -- a startup file the row observes
+# loads: shell/Ui/controls/Select.qml shell/Ui/overlay/DismissScope.qml shell/Ui/overlay/Popover.qml shell/Ui/overlay/Menu.qml shell/Ui/feedback/Dialog.qml -- the copies the row's controls load
+# loads: shell/Ui/qmldir scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- the import and mutation readers the row runs
 set -euo pipefail
 ov="$home/.config/vgshell/plugins/acme.overlays"
 mkdir -p "$ov"
@@ -237,104 +239,132 @@ expect_poll "a press outside closes the select list" false ovr selectOpen
 # select's copy sits beside DismissScope in overlay/ and imports the
 # directory of every other internal type Select.qml names, read from the
 # module's qmldir, so a new internal type in Select cannot break the copy.
-select_imports="$(python3 - "$repo/shell/Ui/qmldir" "$repo/shell/Ui/controls/Select.qml" <<'PYEDIT'
+select_imports="$(python3 -B - "$repo/scripts" "$repo/shell/Ui/qmldir" "$repo/shell/Ui/controls/Select.qml" <<'PY_SELECT_IMPORTS'
 import pathlib, re, sys
-qmldir, select = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_text()
+
+scripts, qmldir, select = map(pathlib.Path, sys.argv[1:])
+sys.path.insert(0, str(scripts))
+from qml_source import blank_comments
+
+code = blank_comments(select.read_text(), literals=False)
 dirs = set()
 for line in qmldir.read_text().splitlines():
     parts = line.split()
-    if len(parts) == 3 and parts[0] == "internal" and re.search(r"(?<![\w.])" + parts[1] + r"\b", select):
+    if len(parts) == 3 and parts[0] == "internal" and re.search(r"(?<![\w.])" + re.escape(parts[1]) + r"\b", code):
         dirs.add(parts[2].split("/")[0])
 dirs.discard("overlay")
-print("\n".join('import "../%s"' % d for d in sorted(dirs)))
-PYEDIT
-)" || { fail "the select copies' imports are readable from qs.Ui's qmldir"; exit 1; }
-declare -A nograb_copy=(
-  [popover]="$repo/shell/Ui/overlay/Popover.qml|$repo/shell/Ui/overlay/PopoverNoGrab.qml"
-  [menu]="$repo/shell/Ui/overlay/Menu.qml|$repo/shell/Ui/overlay/MenuNoGrab.qml"
-  [select]="$repo/shell/Ui/controls/Select.qml|$repo/shell/Ui/overlay/SelectNoGrab.qml"
-)
-# name -> the line of DismissScope the copy plants a defect in, and what
-# replaces it.
-declare -A scope_defect=(
-  [NoCatch]='onPressed: scope.popup.visible = false|onPressed: {}'
-  [NoEscape]='Keys.onEscapePressed: popup.visible = false|Keys.onEscapePressed: {}'
-)
+print("import qs.Ui as PublicUi")
+for directory in sorted(dirs):
+    print('import "../%s"' % directory)
+PY_SELECT_IMPORTS
+)" || { fail "the select copies' imports are readable from qs.Ui's qmldir"; return 1; }
+
+ov_stage_control() { # MUTATION SOURCE...
+  local name="$1" stage="$sandbox/tree-$1" file
+  shift
+  mkdir -m 700 -- "$stage" || return
+  for file; do
+    install -D -m 644 -- "$repo/$file" "$stage/$file" || return
+  done
+  python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox"
+}
+declare -A ov_aliases=() ov_popups=()
+ov_controls_dir=""
+ov_publish_control() { # MUTATION SOURCE DESTINATION
+  local stage="$sandbox/tree-$1" source="$sandbox/tree-$1/$2" destination="$3"
+  if [[ $2 == "$ov_select_source" ]]; then
+    source="$stage/SelectWithImports.qml"
+    { printf '%s\n' "$select_imports" && cat -- "$stage/$2"; } >"$source" || return
+  fi
+  ln -T -- "$source" "$destination" || return
+  ov_aliases["$destination"]=1
+}
+ov_expect_popup_load() { # ASSERTION NAME FILE HOST PLUGIN PROPERTIES
+  local label="$1" name="$2" reply
+  shift
+  if ! reply="$(ipc smoke popupLoad "$@")" || [[ $reply != ok ]]; then
+    fail "$label: popupLoad replied $reply"
+    return 1
+  fi
+  ov_popups["$name"]=1
+  ok "$label"
+}
+ov_popup_drop() {
+  local reply
+  reply="$(ipc smoke popupDrop "$1")" || return
+  [[ $reply == ok ]] || { printf '%s\n' "$reply" >&2; return 1; }
+  unset 'ov_popups[$1]'
+}
+ov_expect_popup_drop() { # ASSERTION NAME
+  if ! ov_popup_drop "$2"; then
+    fail "$1: popupDrop failed"
+    return 1
+  fi
+  ok "$1"
+}
+ov_release_controls() {
+  local name file status=0
+  for name in "${!ov_popups[@]}"; do
+    ov_popup_drop "$name" || status=1
+  done
+  for file in "${!ov_aliases[@]}"; do
+    if rm -f -- "${file:?}"; then unset 'ov_aliases[$file]'; else status=1; fi
+  done
+  if [[ -n $ov_controls_dir ]]; then
+    if rmdir -- "$ov_controls_dir"; then ov_controls_dir=""; else status=1; fi
+  fi
+  return "$status"
+}
+smoke_row_abandon=(ov_release_controls)
+
+ov_scope_source=shell/Ui/overlay/DismissScope.qml
+ov_select_source=shell/Ui/controls/Select.qml
+ov_popover_source=shell/Ui/overlay/Popover.qml
+ov_menu_source=shell/Ui/overlay/Menu.qml
+ov_dialog_source=shell/Ui/feedback/Dialog.qml
+
 for defect in NoCatch NoEscape; do
-  python3 - "$repo/shell/Ui/overlay/DismissScope.qml" "$repo/shell/Ui/overlay/DismissScope$defect.qml" "${scope_defect[$defect]}" "$repo/shell/Ui/controls/Select.qml" "$repo/shell/Ui/overlay/Select$defect.qml" "$defect" "$select_imports" <<'PYEDIT'
-import pathlib, sys
-scope, scope_copy, defect, select, select_copy, name, imports = sys.argv[1:]
-old, new = defect.split("|")
-text = pathlib.Path(scope).read_text()
-assert text.count(old) == 1, "the defect's line must occur once in DismissScope.qml"
-if name == "NoCatch":
-    new = "onPressed: { scope.smokePressed(); }"
-    signal = "    signal smokePressed()\n"
-elif name == "NoEscape":
-    new = "Keys.onEscapePressed: { scope.smokeEscaped(); }"
-    signal = "    signal smokeEscaped()\n"
-else:
-    signal = ""
-text = text.replace(old, new)
-if signal:
-    marker = "    required property Item anchor\n"
-    assert text.count(marker) == 1, "the DismissScope anchor must occur once"
-    text = text.replace(marker, marker + signal, 1)
-pathlib.Path(scope_copy).write_text(text)
-text = pathlib.Path(select).read_text()
-handler = "                onSmokePressed: root.smokeMarks += 1\n" if name == "NoCatch" else "                onSmokeEscaped: root.smokeMarks += 1\n"
-for line, replacement in (("import qs.Ui\n", "import qs.Ui\nimport qs.Ui as PublicUi\n" + imports + "\n"), ("    property string emptyText: \"\"\n", "    property string emptyText: \"\"\n    property int smokeMarks: 0\n"), ("        DismissScope {\n", "        DismissScope" + name + " {\n" + handler), ("                ListCursor {\n", "                PublicUi.ListCursor {\n")):
-    assert text.count(line) == 1, line + " must occur once in Select.qml"
-    text = text.replace(line, replacement)
-pathlib.Path(select_copy).write_text(text)
-PYEDIT
+  if [[ $defect == NoCatch ]]; then control=overlays-select-no-catch; else control=overlays-select-no-escape; fi
+  if ! ov_stage_control "$control" "$ov_scope_source" "$ov_select_source" ||
+    ! ov_publish_control "$control" "$ov_scope_source" "$repo/shell/Ui/overlay/DismissScope$defect.qml" ||
+    ! ov_publish_control "$control" "$ov_select_source" "$repo/shell/Ui/overlay/Select$defect.qml"; then
+    fail "the $control copies could not be prepared"
+    return 1
+  fi
 done
-for name in popover menu select; do
-  python3 - "${nograb_copy[$name]%%|*}" "${nograb_copy[$name]##*|}" "$name" "$select_imports" <<'PYEDIT'
-import pathlib, sys
-source, target, name, imports = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-text = source.read_text()
-assert text.count("        grabFocus: true\n") == 1, "the grab must occur once in " + source.name
-text = text.replace("        grabFocus: true\n", "        grabFocus: false\n")
-if name == "select":
-    assert text.count("import qs.Ui\n") == 1, "the qs.Ui import must occur once in " + source.name
-    text = text.replace("import qs.Ui\n", "import qs.Ui\nimport qs.Ui as PublicUi\n" + imports + "\n")
-    assert text.count("                ListCursor {\n") == 1, "the plate constructor must occur once in " + source.name
-    text = text.replace("                ListCursor {\n", "                PublicUi.ListCursor {\n")
-target.write_text(text)
-PYEDIT
-done
-# The height caps' copies, written with the others: a popover that reads
-# its cap back, and a popover and a dialog that find their output as the
-# Qt window's own `screen`, which a Quickshell window does not have.
+
+declare -A nograb_copy=(
+  [popover]="$repo/shell/Ui/overlay/PopoverNoGrab.qml"
+  [menu]="$repo/shell/Ui/overlay/MenuNoGrab.qml"
+  [select]="$repo/shell/Ui/overlay/SelectNoGrab.qml"
+)
+if ! ov_stage_control overlays-popover-no-grab "$ov_popover_source" ||
+  ! ov_publish_control overlays-popover-no-grab "$ov_popover_source" "${nograb_copy[popover]}" ||
+  ! ov_stage_control overlays-menu-no-grab "$ov_menu_source" ||
+  ! ov_publish_control overlays-menu-no-grab "$ov_menu_source" "${nograb_copy[menu]}" ||
+  ! ov_stage_control overlays-select-no-grab "$ov_select_source" ||
+  ! ov_publish_control overlays-select-no-grab "$ov_select_source" "${nograb_copy[select]}"; then
+  fail "the no-grab overlay copies could not be prepared"
+  return 1
+fi
+
 # feedback/ was read at startup, so Qt's cached listing cannot see a new
-# Dialog file there. Its control uses a fresh directory instead.
+# Dialog file there. Its control uses a fresh directory.
 dialog_controls="$repo/shell/Ui/feedback/overlays-controls"
-mkdir "$dialog_controls"
-python3 - "$repo/shell/Ui/overlay/Popover.qml" "$repo/shell/Ui/overlay" "$repo/shell/Ui/feedback/Dialog.qml" "$dialog_controls" <<'PYEDIT'
-import pathlib, sys
-popover, overlay, dialog, dialog_controls = map(pathlib.Path, sys.argv[1:])
-old_read = """    function windowScreen(item) {
-        const window = item === null || item === undefined ? null : item.Window.window;
-        return window === null || window === undefined || window.screen === null || window.screen === undefined ? null : window.screen;
-    }
-"""
-def planted(text, call, anchor):
-    assert text.count(call) == 1, call + " must occur once"
-    assert text.count(anchor) == 1, anchor + " must occur once"
-    return text.replace(call, call.replace("OverlayState.outputOf", "root.windowScreen")).replace(anchor, anchor + old_read)
-text = popover.read_text()
-marker = "    readonly property real availableHeight: screenHeight()\n"
-assert text.count(marker) == 1, "the available height must occur once in Popover.qml"
-text = text.replace(marker, marker + "    readonly property real smokeCap: pane.maximumHeight\n")
-(overlay / "PopoverCap.qml").write_text(text)
-(overlay / "PopoverOldRead.qml").write_text(planted(text, "OverlayState.outputOf(anchorItem)", marker))
-text = dialog.read_text()
-keynav = 'import "../foundation/KeyNavLogic.js" as KeyNavLogic\n'
-assert text.count(keynav) == 1, "the KeyNavLogic import must occur once in Dialog.qml"
-text = text.replace(keynav, 'import "../../foundation/KeyNavLogic.js" as KeyNavLogic\n')
-(dialog_controls / "DialogOldRead.qml").write_text(planted(text, "OverlayState.outputOf(root)", "    property real availableHeight: 0\n"))
-PYEDIT
+if ! mkdir -- "$dialog_controls"; then
+  fail "the overlay dialog control directory could not be acquired"
+  return 1
+fi
+ov_controls_dir="$dialog_controls"
+if ! ov_stage_control overlays-popover-cap "$ov_popover_source" ||
+  ! ov_publish_control overlays-popover-cap "$ov_popover_source" "$repo/shell/Ui/overlay/PopoverCap.qml" ||
+  ! ov_stage_control overlays-popover-old-output "$ov_popover_source" ||
+  ! ov_publish_control overlays-popover-old-output "$ov_popover_source" "$repo/shell/Ui/overlay/PopoverOldRead.qml" ||
+  ! ov_stage_control overlays-dialog-old-output "$ov_dialog_source" ||
+  ! ov_publish_control overlays-dialog-old-output "$ov_dialog_source" "$dialog_controls/DialogOldRead.qml"; then
+  fail "the overlay output-height copies could not be prepared"
+  return 1
+fi
 # name -> [the member that opens it, the property that reads it open, its
 # properties, the opening's one argument if it takes one]
 declare -A nograb_use=(
@@ -344,7 +374,7 @@ declare -A nograb_use=(
 )
 for name in popover menu select; do
   read -r opener reader props argument <<<"${nograb_use[$name]}"
-  expect "the probe builds the $name copy without the grab" ok ipc smoke popupLoad "$name-nograb" "${nograb_copy[$name]##*|}" "$ov_key" acme.overlays "$props"
+  ov_expect_popup_load "the probe builds the $name copy without the grab" "$name-nograb" "${nograb_copy[$name]}" "$ov_key" acme.overlays "$props" || return 1
   if [[ -n $argument ]]; then
     expect "the $name copy opens" ok ipc smoke popupCallWith "$name-nograb" "$opener" "$argument"
   else
@@ -359,7 +389,7 @@ expect_poll "the press outside closes the grabbing popover" false ovr popoverOpe
 for name in popover menu select; do
   read -r opener reader props argument <<<"${nograb_use[$name]}"
   expect "the press outside leaves the $name copy without the grab open" true ipc smoke popupRead "$name-nograb" "$reader"
-  expect "the probe drops the $name copy" ok ipc smoke popupDrop "$name-nograb"
+  ov_expect_popup_drop "the probe drops the $name copy" "$name-nograb" || return 1
 done
 
 # A press in the application window the select sits in closes its list, as
@@ -381,20 +411,20 @@ expect "the window stays open through the press and Escape" 1 window_count Overl
 # first one's grab. Each reading waits a second, past the time the shipped
 # list took to close.
 copy_props='{"x":20,"y":70,"width":40,"height":20,"model":["one","two"]}'
-expect "the probe builds the select copy without the catch" ok ipc smoke popupLoad select-NoCatch "$repo/shell/Ui/overlay/SelectNoCatch.qml" window acme.overlays "$copy_props"
+ov_expect_popup_load "the probe builds the select copy without the catch" select-NoCatch "$repo/shell/Ui/overlay/SelectNoCatch.qml" window acme.overlays "$copy_props" || return 1
 expect "the select copy without the catch opens" ok ipc smoke popupCall select-NoCatch openList
 expect_poll "the select copy without the catch is open" true ipc smoke popupRead select-NoCatch listOpen
 click "$((wx + ww - 10))" "$((wy + 10))" || fail "the press in the window beside the copy failed"
 expect_poll "the select copy without the catch processed the window press" 1 ipc smoke popupRead select-NoCatch smokeMarks
 expect "the press in the window leaves the select copy without the catch open" true ipc smoke popupRead select-NoCatch listOpen
-expect "the probe drops the select copy without the catch" ok ipc smoke popupDrop select-NoCatch
-expect "the probe builds the select copy without Escape" ok ipc smoke popupLoad select-NoEscape "$repo/shell/Ui/overlay/SelectNoEscape.qml" window acme.overlays "$copy_props"
+ov_expect_popup_drop "the probe drops the select copy without the catch" select-NoCatch || return 1
+ov_expect_popup_load "the probe builds the select copy without Escape" select-NoEscape "$repo/shell/Ui/overlay/SelectNoEscape.qml" window acme.overlays "$copy_props" || return 1
 expect "the select copy without Escape opens" ok ipc smoke popupCall select-NoEscape openList
 expect_poll "the select copy without Escape is open" true ipc smoke popupRead select-NoEscape listOpen
 type_keys -k Escape || fail "sending Escape to the copy failed"
 expect_poll "the select copy without Escape processed Escape" 1 ipc smoke popupRead select-NoEscape smokeMarks
 expect "Escape leaves the select copy without Escape open" true ipc smoke popupRead select-NoEscape listOpen
-expect "the probe drops the select copy without Escape" ok ipc smoke popupDrop select-NoEscape
+ov_expect_popup_drop "the probe drops the select copy without Escape" select-NoEscape || return 1
 expect "hiding the overlay window is allowed" ok ipc shell hide window acme.overlays
 
 # A select inside a summoned panel opens its list over the panel's popup
@@ -446,10 +476,10 @@ cap, share, height, fallback = values
 print("share" if abs(cap - share * height) < 1 else "fallback" if cap == fallback else "cap=%g want=%g" % (cap, share * height))
 PY
 }
-expect "the probe builds the popover copy that reads its cap" ok ipc smoke popupLoad popover-cap "$repo/shell/Ui/overlay/PopoverCap.qml" panel acme.overlays '{"width":160}'
-expect "the probe builds the popover copy with the window's screen" ok ipc smoke popupLoad popover-old "$repo/shell/Ui/overlay/PopoverOldRead.qml" panel acme.overlays '{"width":160}'
-expect "the probe builds a dialog in the flyout" ok ipc smoke popupLoad dialog-cap "$repo/shell/Ui/feedback/Dialog.qml" panel acme.overlays '{"width":240}'
-expect "the probe builds the dialog copy with the window's screen" ok ipc smoke popupLoad dialog-old "$dialog_controls/DialogOldRead.qml" panel acme.overlays '{"width":240}'
+ov_expect_popup_load "the probe builds the popover copy that reads its cap" popover-cap "$repo/shell/Ui/overlay/PopoverCap.qml" panel acme.overlays '{"width":160}' || return 1
+ov_expect_popup_load "the probe builds the popover copy with the window's screen" popover-old "$repo/shell/Ui/overlay/PopoverOldRead.qml" panel acme.overlays '{"width":160}' || return 1
+ov_expect_popup_load "the probe builds a dialog in the flyout" dialog-cap "$repo/shell/Ui/feedback/Dialog.qml" panel acme.overlays '{"width":240}' || return 1
+ov_expect_popup_load "the probe builds the dialog copy with the window's screen" dialog-old "$dialog_controls/DialogOldRead.qml" panel acme.overlays '{"width":240}' || return 1
 expect_poll "a popover in a popup caps at its share of the output" share cap_reads popover-cap smokeCap popoverShare
 expect "the popover copy with the window's screen caps at the fallback" fallback cap_reads popover-old smokeCap popoverShare
 expect_poll "a dialog in a popup caps at its share of the output" share cap_reads dialog-cap maximumHeight dialogShare
@@ -462,7 +492,7 @@ dialog_share_control() {
 expect "control: reading the window's screen fails the dialog output share check" 1 dialog_share_control
 expect "a missing dialog cap has a named reason" cap-read-unavailable=cap:absent cap_reads dialog-absent maximumHeight dialogShare
 for name in popover-cap popover-old dialog-cap dialog-old; do
-  expect "the probe drops the $name copy" ok ipc smoke popupDrop "$name"
+  ov_expect_popup_drop "the probe drops the $name copy" "$name" || return 1
 done
 expect "hiding the panel is allowed" ok ipc shell hide panel acme.overlays
 
@@ -487,3 +517,5 @@ expect_poll "overlays leaves no placement for its removed fixture" False plugin_
 rm -rf -- "${ov:?}"
 rescan "a rescan removes overlays's disabled row-only fixtures"
 expect_poll "acme.overlays is absent after overlays cleanup" False plugin_known acme.overlays
+ov_release_controls || { fail "the overlay control cleanup failed"; return 1; }
+smoke_row_abandon=()

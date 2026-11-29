@@ -36,8 +36,74 @@
 # loads: scripts/smoke/rows/status.sh scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Hosts/AppWindow.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- a load past a process the row runs, or a copy
 set -euo pipefail
 leak_plugin_setup acme.status false || { fail "devtools: fixture precondition failed"; return 1; }
+devtools_row_keep="$(mktemp -d "$sandbox/devtools-shims.XXXXXX")"
+devtools_row_names=(mise docker podman pacman)
+declare -A devtools_row_pending=()
+for devtools_name in "${devtools_row_names[@]}"; do
+  if [[ -e $shim/$devtools_name || -L $shim/$devtools_name ]]; then
+    cp -a -- "$shim/$devtools_name" "$devtools_row_keep/$devtools_name"
+  fi
+done
+if [[ -e $shim/vgs-smoke-devtool || -L $shim/vgs-smoke-devtool ]]; then
+  fail "devtools: fixture tool path is already occupied"
+  return 1
+fi
+devtools_restore_shims() {
+  local name status=0
+  for name in "${!devtools_row_pending[@]}"; do
+    if [[ -e $devtools_row_keep/$name || -L $devtools_row_keep/$name ]]; then
+      mv -T -- "$devtools_row_keep/$name" "$shim/$name" || { status=1; continue; }
+    else
+      rm -f -- "${shim:?}/$name" || { status=1; continue; }
+    fi
+    unset 'devtools_row_pending[$name]'
+  done
+  return "$status"
+}
+devtools_control_source=
+devtools_control_window_owned=false
+devtools_release_control() {
+  [[ -n $devtools_control_source ]] || return 0
+  release_plugin_control vgs.devtools "$devtools_control_source" || return
+  devtools_control_source=
+}
+devtools_close_owned_control_window() {
+  local geometry reply
+  [[ $devtools_control_window_owned == true ]] || return 0
+  geometry="$(ipc smoke instanceGeometry window vgs.devtools)" || return 1
+  if [[ $geometry != absent ]]; then
+    [[ $geometry == \[* ]] || return 1
+    reply="$(ipc shell hide window vgs.devtools)" || return 1
+    [[ $reply == ok ]] || return 1
+  fi
+  devtools_control_window_owned=false
+}
+devtools_abandon() {
+  local status=0
+  devtools_close_owned_control_window || status=1
+  if [[ -n $devtools_control_source ]]; then
+    if devtools_release_control; then rescan "rescan after abandoning the Dev Tools control copy"; else status=1; fi
+  fi
+  devtools_restore_shims || status=1
+  return "$status"
+}
+smoke_row_abandon=(devtools_abandon)
+for devtools_name in "${devtools_row_names[@]}" vgs-smoke-devtool; do
+  devtools_row_pending["$devtools_name"]=1
+done
+# The shared fixture writes in place. Give it a regular stand-in wherever
+# the incoming name is a symlink, so it neither follows the link nor falls
+# through to a host command while publishing the fixture.
+for devtools_name in "${devtools_row_names[@]}"; do
+  if [[ -L $shim/$devtools_name ]]; then
+    printf '#!/bin/sh\nexit 64\n' >"$devtools_row_keep/$devtools_name.next"
+    chmod 755 "$devtools_row_keep/$devtools_name.next"
+    mv -T -- "$devtools_row_keep/$devtools_name.next" "$shim/$devtools_name"
+  fi
+done
 devtools_stand_ins
 requires_dir="$home/.config/vgshell/plugins/acme.requires"
 mkdir -p "$requires_dir"
@@ -411,9 +477,9 @@ expect_poll "the monitor is 360 logical pixels wide" 360 first_width
 # the VGS row's, so it clips wherever the VGS line does. The open below
 # lists again over it.
 cp -- "$shim/docker" "$dev_state/docker.saved"
-printf '#!/bin/sh\necho "docker: planted failure" >&2\nexit 1\n' >"$shim/docker.next"
-chmod 755 "$shim/docker.next"
-mv -T -- "$shim/docker.next" "$shim/docker"
+printf '#!/bin/sh\necho "docker: planted failure" >&2\nexit 1\n' >"$devtools_row_keep/docker.next"
+chmod 755 "$devtools_row_keep/docker.next"
+mv -T -- "$devtools_row_keep/docker.next" "$shim/docker"
 # The names of the database rows docker serves, as JSON.
 docker_rows="$(python3 -c 'import json,sys; print(json.dumps([r["name"] for r in json.load(open(sys.argv[1]))["databases"] if "docker" in r["container"]["runtimes"]]))' "$repo/shell/plugins/vgs.devtools/catalog.json")" || fail "the catalog's database rows are unreadable"
 [[ $docker_rows != "[]" ]] || fail "no catalog database row is served by docker"
@@ -617,106 +683,120 @@ expect_poll "the Settings window is gone after its rows" 0 window_count Plugins
 
 # Control: a copy whose launcher rows ignore showInLauncher keeps the
 # category visible after the setting is turned off.
-control_dir="$home/.config/vgshell/plugins/vgs.devtools"
-cp -R "$repo/shell/plugins/vgs.devtools" "$control_dir"
-launcher_line='values.launcherRows = ViewLogic.launcherRows(answers.catalog === undefined ? null : answers.catalog.value, showInLauncher, values.catalog);'
-if [[ $(grep -c -F -- "$launcher_line" "$control_dir/Service.qml") == 1 ]]; then
-  python3 -c 'import sys; p, old = sys.argv[1:]; text = open(p).read(); open(p, "w").write(text.replace(old, old.replace("showInLauncher", "true")))' "$control_dir/Service.qml" "$launcher_line"
-  expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
-  rescan "rescan after adding the launcher visibility control copy answers ok"
-  expect_poll "the launcher visibility control service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
-  expect "the control window opens" ok devtools open
-  expect "the control window switches to Settings" '[' select_devtools_tab Settings
-  click_field_switch "Show full catalog in launcher" || fail "the control click on showInLauncher failed"
-  expect "the launcher opens under the launcher visibility control" ok launcher summon '{}'
-  launcher_focused
-  type_keys -M ctrl -k b -m ctrl || fail "showing launcher categories under the control failed"
-  expect_poll "control: launcherRows ignoring showInLauncher keeps the category" True launcher_has_row menu "Dev Tools"
-  expect "the launcher hides after the visibility control" ok ipc shell hide overlay vgs.launcher
-  expect "the control window hides" ok ipc shell hide window vgs.devtools
-  rm -rf -- "${control_dir:?}"
-  rescan "rescan after removing the launcher visibility control copy answers ok"
-else
-  fail "the launcher visibility control line occurs once in the Dev Tools service"
-fi
+publish_plugin_control devtools-launcher-visibility vgs.devtools devtools_control_source ||
+  { fail "could not publish the devtools-launcher-visibility control"; return 1; }
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
+rescan "rescan after adding the launcher visibility control copy answers ok"
+expect_poll "the launcher visibility control service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
+expect "the control window opens" ok devtools open
+expect "the control window switches to Settings" '[' select_devtools_tab Settings
+click_field_switch "Show full catalog in launcher" || fail "the control click on showInLauncher failed"
+expect "the launcher opens under the launcher visibility control" ok launcher summon '{}'
+launcher_focused
+type_keys -M ctrl -k b -m ctrl || fail "showing launcher categories under the control failed"
+expect_poll "control: launcherRows ignoring showInLauncher keeps the category" True launcher_has_row menu "Dev Tools"
+expect "the launcher hides after the visibility control" ok ipc shell hide overlay vgs.launcher
+expect "the control window hides" ok ipc shell hide window vgs.devtools
+devtools_release_control
+rescan "rescan after removing the launcher visibility control copy answers ok"
 
 # Control: a copy whose rows focus on a change of targetRow instead of on
 # each summon. Summoned twice for the language row with Tab between, the
 # keyboard stays where Tab moved it.
-control_dir="$home/.config/vgshell/plugins/vgs.devtools"
-cp -R "$repo/shell/plugins/vgs.devtools" "$control_dir"
-summon_line='                                    function onSummoned() { toolRow.focusIfTarget(); }'
-if [[ $(grep -c -F -- "$summon_line" "$control_dir/Window.qml") == 1 ]]; then
-  python3 -c 'import sys; p, old = sys.argv[1:]; text = open(p).read(); open(p, "w").write(text.replace(old, old.replace("onSummoned", "onTargetRowChanged")))' "$control_dir/Window.qml" "$summon_line"
-  expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
-  rescan "rescan after adding the summon focus control copy answers ok"
-  expect_poll "the summon focus control service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
-  expect "the summon focus control's first summon answers ok" ok ipc shell summon window vgs.devtools "$language_payload"
-  expect_poll "the summon focus control's first summon focuses the language row" "row envs/$language_id" language_focus_place
-  type_keys -k Tab || fail "Tab off the language row under the summon focus control failed"
-  expect_poll "Tab moves the keyboard off the language row under the summon focus control" "moved envs/$language_id" language_focus_place
-  expect "the summon focus control's second summon answers ok" ok ipc shell summon window vgs.devtools "$language_payload"
-  # The summon ran open() before it answered, and a row's focus waits for
-  # one Qt.callLater, which runs once the engine returns to its event loop,
-  # before that loop takes the next IPC call.
-  expect "control: rows focused on a targetRow change leave a second summon unfocused" "moved envs/$language_id" language_focus_place
-  expect "the summon focus control window hides" ok ipc shell hide window vgs.devtools
-  rm -rf -- "${control_dir:?}"
-  rescan "rescan after removing the summon focus control copy answers ok"
-else
-  fail "the summon focus line occurs once in the Dev Tools window"
-fi
+publish_plugin_control devtools-summon-focus vgs.devtools devtools_control_source ||
+  { fail "could not publish the devtools-summon-focus control"; return 1; }
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
+rescan "rescan after adding the summon focus control copy answers ok"
+expect_poll "the summon focus control service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
+expect "the summon focus control's first summon answers ok" ok ipc shell summon window vgs.devtools "$language_payload"
+expect_poll "the summon focus control's first summon focuses the language row" "row envs/$language_id" language_focus_place
+type_keys -k Tab || fail "Tab off the language row under the summon focus control failed"
+expect_poll "Tab moves the keyboard off the language row under the summon focus control" "moved envs/$language_id" language_focus_place
+expect "the summon focus control's second summon answers ok" ok ipc shell summon window vgs.devtools "$language_payload"
+# The summon ran open() before it answered, and a row's focus waits for
+# one Qt.callLater, which runs once the engine returns to its event loop,
+# before that loop takes the next IPC call.
+expect "control: rows focused on a targetRow change leave a second summon unfocused" "moved envs/$language_id" language_focus_place
+expect "the summon focus control window hides" ok ipc shell hide window vgs.devtools
+devtools_release_control
+rescan "rescan after removing the summon focus control copy answers ok"
 
 # Control: a copy of the plugin whose service ignores a run's end, in the
 # user directory, where it hides the shipped one. A run of its install TUI
 # ends and the list stays as it was.
-control_dir="$home/.config/vgshell/plugins/vgs.devtools"
-cp -R "$repo/shell/plugins/vgs.devtools" "$control_dir"
-relist_line='        if (finished.length > 0) trigger("tui");'
-scan_line='        trigger("scan");'
-if [[ $(grep -c -F -- "$relist_line" "$control_dir/Service.qml") == 1 && $(grep -c -F -- "$scan_line" "$control_dir/Service.qml") == 1 ]]; then
-  python3 -c 'import sys; p, a, b = sys.argv[1:]; text = open(p).read(); marker = "    id: root\n"; assert text.count(marker) == 1, "root id must occur once"; text = text.replace(marker, marker + "    property int smokeControlTriggers: 0\n", 1); open(p, "w").write(text.replace(a, "        if (finished.length > 0) smokeControlTriggers += 1;").replace(b, "        smokeControlTriggers += 1;"))' "$control_dir/Service.qml" "$relist_line" "$scan_line"
-  expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
-  # The scan has landed when rescan returns; its log line says whether it
-  # replaced the plugin set, which the landing does not.
-  scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the control copy"
-  rescan "rescan after adding the control copy answers ok"
-  expect_log "the rescan publishes the control copy" "$((scans + 1))" 'plugins: scan complete changed=true'
-  expect_poll "the control copy's service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
-  devtools_control_trigger_after() { local now; now="$(ipc smoke readInstance service vgs.devtools smokeControlTriggers)" || return; [[ $now =~ ^[0-9]+$ && $now -gt $1 ]] && echo fired || echo "$now"; }
-  grep -vxF -- "$agent_key" "$dev_state/installed" >"$dev_state/installed.next" || true
-  mv -f -- "$dev_state/installed.next" "$dev_state/installed"
-  expect "the control's summon answers ok" ok devtools open
-  expect_poll "a refresh lists the agent absent again" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
-  echo "$agent_key" >>"$dev_state/installed"
-  install_before="$(ended_record vgs.devtools/install)"
-  expect_poll "the control's agent row scrolls into view" revealed reveal_row "$agent_name"
-  forget_record
-  control_trigger_before="$(ipc smoke readInstance service vgs.devtools smokeControlTriggers)" || fail "the control's trigger marker is readable before the install run"
-  click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow "$agent_name" RowAction Install || fail "the control's click on Install failed"
-  expect_poll "the control's click hands the install TUI the row's id" "$(words vgs.devtools/install tui/install.sh "$agent_id")" recorded_tail
-  expect_poll "the control's install run's presenter exits" moved ended_record_moved vgs.devtools/install "$install_before"
-  expect_run_end "the control's install run ends" vgs.devtools/install
-  expect_poll "the control copy observed the ended install run" fired devtools_control_trigger_after "$control_trigger_before"
-  expect "the control copy leaves the list as it was after the run" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
-  control_trigger_before="$(ipc smoke readInstance service vgs.devtools smokeControlTriggers)" || fail "the control's trigger marker is readable before the scan change"
-  expect "disabling the requirement fixture under the control copy is allowed" ok ipc shell setPluginEnabled acme.requires false
-  expect_poll "the doctor capability drops the disabled fixture" '[null, true]' has_fixture_missing
-  expect_poll "the control copy observed the scan change" fired devtools_control_trigger_after "$control_trigger_before"
-  expect "the control copy keeps the disabled fixture's requirement" "$(texts vgs-smoke-devtool "acme.requires · A command no sandbox has, which a package names" Missing Optional Install)" row_texts vgs-smoke-devtool
-  rm -rf -- "$control_dir"
-  rescan "rescan after removing the control copy answers ok"
-else
-  fail "the control's lines occur once each in the Dev Tools service"
+publish_plugin_control devtools-stale-list vgs.devtools devtools_control_source ||
+  { fail "could not publish the devtools-stale-list control"; return 1; }
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.devtools')
+# The scan has landed when rescan returns; its log line says whether it
+# replaced the plugin set, which the landing does not.
+scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the control copy"
+rescan "rescan after adding the control copy answers ok"
+expect_log "the rescan publishes the control copy" "$((scans + 1))" 'plugins: scan complete changed=true'
+expect_poll "the control copy's service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
+devtools_control_install_end() {
+  ipc smoke readInstance service vgs.devtools seenEnds | py_reply '
+from datetime import datetime
+import json, sys
+ended = json.load(sys.stdin)["install"]
+if ended is None:
+    print("null")
+else:
+    datetime.strptime(ended, "%Y-%m-%dT%H:%M:%S.%fZ")
+    print(ended)'
+}
+devtools_control_seen_fixture() {
+  ipc smoke readInstance service vgs.devtools seenMissing | py_reply '
+import json, sys
+owners = dict(json.loads(json.load(sys.stdin)))
+print("seen" if "acme.requires" in owners else "dropped")'
+}
+grep -vxF -- "$agent_key" "$dev_state/installed" >"$dev_state/installed.next" || true
+mv -f -- "$dev_state/installed.next" "$dev_state/installed"
+if [[ $(ipc smoke instanceGeometry window vgs.devtools) != absent ]]; then
+  fail "Dev Tools must be unmounted before the stale-list control claims its window"
+  return 1
 fi
+devtools_control_window_owned=true
+expect "the control's summon answers ok" ok devtools open
+expect_poll "a refresh lists the agent absent again" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
+echo "$agent_key" >>"$dev_state/installed"
+install_before="$(ended_record vgs.devtools/install)"
+expect_poll "the control's agent row scrolls into view" revealed reveal_row "$agent_name"
+forget_record
+if ! control_end_before="$(devtools_control_install_end)"; then
+  fail "the control's install end time is unreadable before the install run"
+  return 1
+fi
+click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow "$agent_name" RowAction Install || fail "the control's click on Install failed"
+expect_poll "the control's click hands the install TUI the row's id" "$(words vgs.devtools/install tui/install.sh "$agent_id")" recorded_tail
+expect_poll "the control's install run's presenter exits" moved ended_record_moved vgs.devtools/install "$install_before"
+expect_run_end "the control's install run ends" vgs.devtools/install
+devtools_control_install_observed() {
+  local ended
+  ended="$(devtools_control_install_end)" || return
+  [[ $ended != null && $ended != "$1" ]] && echo observed || echo "$ended"
+}
+expect_poll "the control copy observed the ended install run" observed devtools_control_install_observed "$control_end_before"
+expect "the control copy leaves the list as it was after the run" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
+expect "the control copy saw the requirement fixture before the scan change" seen devtools_control_seen_fixture
+expect "disabling the requirement fixture under the control copy is allowed" ok ipc shell setPluginEnabled acme.requires false
+expect_poll "the doctor capability drops the disabled fixture" '[null, true]' has_fixture_missing
+expect_poll "the control copy observed the scan change" dropped devtools_control_seen_fixture
+expect "the control copy keeps the disabled fixture's requirement" "$(texts vgs-smoke-devtool "acme.requires · A command no sandbox has, which a package names" Missing Optional Install)" row_texts vgs-smoke-devtool
+devtools_release_control
+rescan "rescan after removing the control copy answers ok"
 
+devtools_hide_failures="$failures"
 expect "hiding the window answers ok" ok ipc shell hide window vgs.devtools
+[[ $failures == "$devtools_hide_failures" ]] || return 1
+devtools_control_window_owned=false
 expect "disabling Dev Tools is allowed" ok ipc shell setPluginEnabled vgs.devtools false
 expect "disabling Launcher after Dev Tools rows is allowed" ok ipc shell setPluginEnabled vgs.launcher false
 expect_poll "a disabled Dev Tools holds no status record" null dev_lent
 expect "disabling the requirement fixture is allowed" ok ipc shell setPluginEnabled acme.requires false
-rm -f -- "$shim/mise" "$shim/docker" "$shim/podman" "$shim/pacman"
+devtools_restore_shims
 
 rm -rf -- "${requires_dir:?}"
 rescan "a rescan removes devtools's disabled row-only fixtures"
 expect_poll "acme.requires is absent after devtools cleanup" False plugin_known acme.requires
+smoke_row_abandon=()

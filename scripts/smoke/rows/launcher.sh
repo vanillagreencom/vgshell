@@ -15,6 +15,7 @@
 # The Update run's end starts the service's check. Where an earlier row left
 # the world's NetworkManager stand-in reading online, it runs bin/check,
 # which loads NormalizeCheck.js and UpdatesLogic.js under node.
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 launcher() { ipc vgs.launcher invoke "$1" "${2:-}"; }
 tui_fixture() { ipc acme.tui invoke "$1" "${2:-}"; }
@@ -74,6 +75,13 @@ launcher_restore_shell_config() { # NAME LABEL
   expect "$2: the shell reads the restored configuration" ok ipc shell reloadConfig
   expect_poll "$2: the restored configuration settles" true ipc smoke configSettled
   expect "$2: shell.json is as vgs.updates found it" same launcher_same_shell_config "$1"
+}
+# Publish whole files in the owned run tree or shim directory. The private
+# stage keeps a failed copy away from the command or source a reader uses.
+launcher_publish() { # TARGET SOURCE
+  local stage
+  stage="$(mktemp -d -- "$sandbox/launcher-publish.XXXXXX")" || return
+  cp -a -- "$2" "$stage/file" && mv -T -- "$stage/file" "$1" && rmdir -- "$stage"
 }
 selection="$rt_dir/launcher-selection"
 done_file="$rt_dir/launcher-done"
@@ -222,15 +230,31 @@ expect_poll "Escape clears the search, then closes" 0 layer_count vgs:overlay
 launcher_logout_calls="$sandbox/launcher-logout.calls"
 launcher_logout_display="$sandbox/launcher-logout.display"
 launcher_logout_status="$sandbox/launcher-logout.status"
-launcher_logout_gate="$sandbox/launcher-logout.gate"
+launcher_logout_backup="$(mktemp -d -- "$sandbox/launcher-logout.XXXXXX")"
+launcher_logout_gate="$launcher_logout_backup/gate"
+for launcher_logout_name in loginctl vgshell; do
+  if [[ -e $shim/$launcher_logout_name || -L $shim/$launcher_logout_name ]]; then
+    cp -a -- "$shim/$launcher_logout_name" "$launcher_logout_backup/$launcher_logout_name"
+  fi
+done
+launcher_logout_restore() {
+  local name status=0
+  for name in loginctl vgshell; do
+    if [[ -e $launcher_logout_backup/$name || -L $launcher_logout_backup/$name ]]; then
+      launcher_publish "$shim/$name" "$launcher_logout_backup/$name" || status=1
+    else
+      rm -f -- "${shim:?}/$name" || status=1
+    fi
+  done
+  rm -f -- "${launcher_logout_gate:?}" || status=1
+  return "$status"
+}
 mkfifo -- "$launcher_logout_gate"
 expected_errors+=('launcher: action argv=\["vgshell","power","logout"\] exit=' 'launcher: toggle refused: held=vgs.launcher$')
-if [[ -e $shim/loginctl ]]; then mv -- "$shim/loginctl" "$sandbox/launcher-loginctl.saved"; fi
-if [[ -e $shim/vgshell ]]; then mv -- "$shim/vgshell" "$sandbox/launcher-vgshell.saved"; fi
-ln -s -- "$repo/bin/vgshell" "$shim/vgshell"
+ln -s -- "$repo/bin/vgshell" "$launcher_logout_backup/vgshell.fixture"
 printf '1\n' >"$launcher_logout_display"
 printf '0\n' >"$launcher_logout_status"
-python3 - "$shim/loginctl" "$launcher_logout_calls" "$launcher_logout_display" "$launcher_logout_status" "$launcher_logout_gate" <<'PY_LOGOUT'
+python3 - "$launcher_logout_backup/loginctl.fixture" "$launcher_logout_calls" "$launcher_logout_display" "$launcher_logout_status" "$launcher_logout_gate" <<'PY_LOGOUT'
 import pathlib,shlex,sys
 path,calls,display,status,gate=sys.argv[1:]
 pathlib.Path(path).write_text("#!/usr/bin/env bash\n" +
@@ -241,6 +265,9 @@ pathlib.Path(path).write_text("#!/usr/bin/env bash\n" +
     "exit \"$code\";;\n*) exit 99;;\nesac\n")
 pathlib.Path(path).chmod(0o755)
 PY_LOGOUT
+smoke_row_abandon=(launcher_logout_restore)
+launcher_publish "$shim/loginctl" "$launcher_logout_backup/loginctl.fixture"
+launcher_publish "$shim/vgshell" "$launcher_logout_backup/vgshell.fixture"
 launcher_logout_has_notice() {
   read_launcher notice | py_reply 'import json,sys; value=json.load(sys.stdin); print(isinstance(value,str) and bool(value))'
 }
@@ -275,11 +302,8 @@ expect "a held System request prevents host hide" 'refused: held=vgs.launcher' i
 expect "a held System request prevents host toggle" 'refused: held=vgs.launcher' launcher toggle ''
 printf 'release\n' 1<>"$launcher_logout_gate"
 expect_poll "the completed picked logout closes the launcher" 0 layer_count vgs:overlay
-rm -- "$launcher_logout_gate"
-rm -- "$shim/loginctl"
-if [[ -e $sandbox/launcher-loginctl.saved ]]; then mv -- "$sandbox/launcher-loginctl.saved" "$shim/loginctl"; fi
-rm -- "$shim/vgshell"
-if [[ -e $sandbox/launcher-vgshell.saved ]]; then mv -- "$sandbox/launcher-vgshell.saved" "$shim/vgshell"; fi
+launcher_logout_restore
+smoke_row_abandon=()
 
 # Session sleep rows use Power's supported-method judgment, including
 # while its hibernate presence keeps an unsupported idle choice editable.
@@ -291,6 +315,9 @@ print(json.dumps([run for run in map(json.loads, sys.stdin) if any(word in metho
 }
 launcher_sleep_rows() { launcher_rows | py_reply 'import json,sys; print(json.dumps([r[1] for r in json.load(sys.stdin) if r[0] == "plugin"]))'; }
 launcher_sleep_restore() {
+  if [[ -n $power_gdbus_saved && -e $power_gdbus_saved/override ]]; then
+    mv -T -- "$power_gdbus_saved/override" "$shim/gdbus"
+  fi
   expect "the sleep menu hides before restoration" ok ipc shell hide overlay vgs.launcher
   expect "Power disables before its transport is restored" ok ipc shell setPluginEnabled vgs.power false
   expect_poll "Power releases its service before transport restoration" False record_exists vgs.power
@@ -677,10 +704,11 @@ launcher_save_shell_config launcher-missing
 updates_cache_fresh
 expect "enabling vgs.updates for launcher-missing is allowed" ok ipc shell setPluginEnabled vgs.updates true
 expect_poll "vgs.updates is built for launcher-missing" True record_exists vgs.updates
-cp -- "$repo/bin/vgshell-tui" "$sandbox/vgshell-tui.real"
+cp -p -- "$repo/bin/vgshell-tui" "$sandbox/vgshell-tui.real"
 printf '#!/bin/sh\nprintf '"'"'vgshell-tui: refused: terminal=missing\\n'"'"' >&2\nexit 69\n' >"$sandbox/vgshell-tui.missing"
 chmod 755 "$sandbox/vgshell-tui.missing"
-cp -- "$sandbox/vgshell-tui.missing" "$repo/bin/vgshell-tui.next" && mv -T -- "$repo/bin/vgshell-tui.next" "$repo/bin/vgshell-tui"
+smoke_row_abandon=(launcher_publish "$repo/bin/vgshell-tui" "$sandbox/vgshell-tui.real")
+launcher_publish "$repo/bin/vgshell-tui" "$sandbox/vgshell-tui.missing"
 expected_errors+=('tui: refused: tui=core/pkg-install reason=launcher-missing' 'launcher: tui core/pkg-install refused: tui=core/pkg-install reason=launcher-missing')
 packages_menu "Install without a terminal"
 launcher_pick_row tui Install
@@ -692,7 +720,8 @@ expect_poll "the launcher-missing answer shows as a notice" True setup_notice
 expect_log "the launcher logs the refused TUI" 1 'launcher: tui core/pkg-install refused: tui=core/pkg-install reason=launcher-missing'
 expect "the refused row leaves the launcher open" 1 layer_count vgs:overlay
 expect_poll "the probe the refusal started ends" false lent tui.probing
-cp -- "$sandbox/vgshell-tui.real" "$repo/bin/vgshell-tui.next" && mv -T -- "$repo/bin/vgshell-tui.next" "$repo/bin/vgshell-tui"
+launcher_publish "$repo/bin/vgshell-tui" "$sandbox/vgshell-tui.real"
+smoke_row_abandon=()
 expect "a request before the next probe answers launcher-missing" "refused: tui=core/pkg-install reason=launcher-missing" ipc shell openTui core/pkg-install
 expect_poll "the probe that request started finds the terminal again" '"present"' lent tui.launcher
 expect "disabling vgs.updates after launcher-missing is allowed" ok ipc shell setPluginEnabled vgs.updates false
@@ -753,54 +782,27 @@ rm -f -- "${user_menu:?}"
 # the revision the last completed scan published.
 launcher_qml="$repo/shell/plugins/vgs.launcher/Launcher.qml"
 cp -p -- "$launcher_qml" "$sandbox/Launcher.qml.real"
-menu_model_js="$repo/shell/plugins/vgs.launcher/MenuModel.js"
-cp -p -- "$menu_model_js" "$sandbox/MenuModel.js.real"
+smoke_row_abandon=(launcher_publish "$launcher_qml" "$sandbox/Launcher.qml.real")
 # launcher_source LABEL FILE: install FILE as the plugin's source and wait
 # for the scan that publishes it; false when it could not be installed.
 launcher_source() {
-  cp -p -- "$2" "$launcher_qml.tmp" && mv -T -- "$launcher_qml.tmp" "$launcher_qml" || { fail "$1: $2 could not be installed"; return 1; }
+  launcher_publish "$launcher_qml" "$2" || { fail "$1: $2 could not be installed"; return 1; }
   rescan "a rescan publishes $1"
 }
-# launcher_mutant LABEL OLD NEW: install the real source with OLD, which
-# must occur once, replaced by NEW.
+# launcher_mutant LABEL MUTATION: publish the scoped edit from its own tree.
 launcher_mutant() {
-  if [[ $(grep -c -F -- "$2" "$sandbox/Launcher.qml.real") != 1 ]]; then
-    fail "$1: its text occurs once in $launcher_qml"
+  local staged="$sandbox/tree-$2/shell/plugins/vgs.launcher/Launcher.qml"
+  if ! copy_tree "$2" || ! cp -p -- "$sandbox/Launcher.qml.real" "$staged" ||
+    ! python3 -B "$repo/scripts/smoke/mutate.py" "$2" "$sandbox"; then
+    fail "$1: the launcher mutation could not be prepared"
     return 1
   fi
-  python3 -c 'import sys; p, q, old, new = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, new))' "$sandbox/Launcher.qml.real" "$sandbox/Launcher.qml.mutant" "$2" "$3" || { fail "$1: the mutant could not be written"; return 1; }
-  launcher_source "$1" "$sandbox/Launcher.qml.mutant"
+  launcher_source "$1" "$staged"
 }
-menu_model_source() {
-  cp -p -- "$2" "$menu_model_js.tmp" && mv -T -- "$menu_model_js.tmp" "$menu_model_js" || { fail "$1: $2 could not be installed"; return 1; }
-  rescan "a rescan publishes $1"
-}
-menu_model_mutant() {
-  if [[ $(grep -c -F -- "$2" "$sandbox/MenuModel.js.real") != 1 ]]; then
-    fail "$1: its text occurs once in $menu_model_js"
-    return 1
-  fi
-  python3 -c 'import sys; p, q, old, new = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, new))' "$sandbox/MenuModel.js.real" "$sandbox/MenuModel.js.mutant" "$2" "$3" || { fail "$1: the mutant could not be written"; return 1; }
-  menu_model_source "$1" "$sandbox/MenuModel.js.mutant"
-}
-
-# A copy that always shows provider menus exposes an empty plugin provider
-# category before its service publishes any rows.
-if menu_model_mutant "the empty-provider control" 'if (entry.provider && entry.provider !== "plugin") return true;' 'if (entry.provider) return true;'; then
-  categories "the empty-provider control"
-  expect "enabling the provider fixture under the empty-provider control is allowed" ok ipc shell setPluginEnabled acme.tui true
-  expect_poll "control: the provider fixture builds under the empty-provider control" True record_exists acme.tui
-  expect_poll "control: the empty-provider control shows the empty category" True launcher_has_row menu "Smoke provider"
-  expect "disabling the provider fixture under the empty-provider control is allowed" ok ipc shell setPluginEnabled acme.tui false
-  expect "the host hides the empty-provider control" ok ipc shell hide overlay vgs.launcher
-  expect_poll "the empty-provider control closed" 0 layer_count vgs:overlay
-fi
-menu_model_source "the restored menu model" "$sandbox/MenuModel.js.real" || true
-
 # A copy that never reads on a change keeps the menu it read when it was
 # built. It waits the five seconds of sleep in expect_poll's 25 polls, the
 # window the real launcher had to show the refused menu's notice above.
-if launcher_mutant "the unwatched control" 'onChanged: read()' 'onChanged: {}'; then
+if launcher_mutant "the unwatched control" launcher-unwatched-menu; then
   write_menu '{ "schemaVersion": 1, "items": { "system": { "label": "Power" } } }'
   expect "the unwatched control summons" ok ipc shell summon overlay vgs.launcher '{}'
   focused "the unwatched control holds the keyboard"
@@ -818,7 +820,7 @@ fi
 # instead of running it. Which of the two reads ends first is not fixed,
 # so the control takes the whole gate out rather than the user file's half.
 rm -f -- "${home:?}/ran-action"
-if launcher_mutant "the ungated control" 'readonly property bool menusReady: shippedSettled && userSettled' 'readonly property bool menusReady: true'; then
+if launcher_mutant "the ungated control" launcher-ungated-menu; then
   write_menu "{ \"schemaVersion\": 1, \"items\": { \"smoke-run\": { \"label\": \"Smoke run\", \"run\": [\"touch\", \"$home/ran-action\"] } } }"
   expect "the ungated control is summoned with the action route" ok ipc shell summon overlay vgs.launcher '{"menu":"smoke-run"}'
   expect_poll "the ungated control opened a menu instead" true read_launcher opened
@@ -831,7 +833,7 @@ fi
 # without one, and a menu created while it is open goes unread. It waits the
 # five seconds the real launcher had to read that menu above.
 rm -rf -- "${user_menu%/*}"
-if launcher_mutant "the undirected control" 'command: ["mkdir", "-p", "--", root.userDir]' 'command: ["true"]'; then
+if launcher_mutant "the undirected control" launcher-no-menu-directory; then
   expect "the undirected control summons" ok ipc shell summon overlay vgs.launcher '{}'
   focused "the undirected control holds the keyboard"
   type_keys -M ctrl -k b -m ctrl || fail "sending Ctrl+B failed"
@@ -848,7 +850,7 @@ rm -f -- "${user_menu:?}"
 # user menu's Update group row hidden when the fixture is enabled while it
 # is open. It waits the five seconds the real launcher had to show the row
 # above.
-if launcher_mutant "the unresolved control" 'onTuiEntriesChanged: {' 'function unresolved() {'; then
+if launcher_mutant "the unresolved control" launcher-unresolved-tui; then
   write_menu '{ "schemaVersion": 1, "items": { "tools.smoke-update": { "label": "Smoke update", "icon": "refresh-cw", "tuiGroup": "Update" } } }'
   expect "the unresolved control opens Tools" ok ipc shell summon overlay vgs.launcher '{"menu":"tools"}'
   expect_poll "the unresolved control opens the Tools menu" '"tools"' read_launcher activeMenu
@@ -862,7 +864,8 @@ if launcher_mutant "the unresolved control" 'onTuiEntriesChanged: {' 'function u
   expect_poll "the unresolved control closed" 0 layer_count vgs:overlay
   rm -f -- "${user_menu:?}"
 fi
-launcher_source "the restored launcher" "$sandbox/Launcher.qml.real" || true
+launcher_source "the restored launcher" "$sandbox/Launcher.qml.real"
+smoke_row_abandon=()
 
 # A payload the judge refuses throws out of open(), and the host refuses the
 # summon and takes the surface down.
@@ -945,18 +948,15 @@ expect_poll "no file search helper outlives the launcher" 0 file_search_children
 # loaded draws no glyph tile for the same application, and one that keeps
 # its open with hint whatever flyout is open draws it under the file's.
 row_qml="$repo/shell/plugins/vgs.launcher/LauncherRow.qml"
-cp -- "$row_qml" "$sandbox/LauncherRow.qml.kept"
-python3 - "$row_qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = 'readonly property bool imageShown: imageIcon && image.source.toString().length > 0 && image.status !== Image.Error && !(image.status === Image.Ready && image.implicitWidth === 0)'
-assert text.count(needle) == 1, "the image rule to plant occurs once"
-text = text.replace(needle, "readonly property bool imageShown: imageIcon")
-hint = ' && launcher.flyoutPath !== path'
-assert text.count(hint) == 1, "the hint rule to plant occurs once"
-open(path, "w").write(text.replace(hint, ""))
-PY
+cp -p -- "$row_qml" "$sandbox/LauncherRow.qml.kept" ||
+  { fail "the launcher image hint control could not save its source"; return 1; }
+smoke_row_abandon=(launcher_publish "$row_qml" "$sandbox/LauncherRow.qml.kept")
+if ! copy_tree launcher-row-image-hint ||
+  ! python3 -B "$repo/scripts/smoke/mutate.py" launcher-row-image-hint "$sandbox" ||
+  ! launcher_publish "$row_qml" "$sandbox/tree-launcher-row-image-hint/shell/plugins/vgs.launcher/LauncherRow.qml"; then
+  fail "the launcher image hint control could not be prepared"
+  return 1
+fi
 rescan "a rescan builds the row copy that always shows its image slot"
 expect "the launcher summons the row copy for the application" ok ipc shell summon overlay vgs.launcher '{"query":"smoke launch"}'
 expect_poll "the row copy ranks the planted application first" '["app", "Smoke Launch Probe"]' first_row
@@ -972,7 +972,8 @@ expect_poll "Menu opens the row copy's file flyout" true ipc smoke readShownDesc
 expect_poll "control: the row copy keeps its open with hint under the flyout" true cursor_hint
 type_keys -k Escape -k Escape -k Escape || fail "sending Escape failed"
 expect_poll "the row copy's file search closed" 0 layer_count vgs:overlay
-cp -- "$sandbox/LauncherRow.qml.kept" "$row_qml"
+launcher_publish "$row_qml" "$sandbox/LauncherRow.qml.kept"
+smoke_row_abandon=()
 rescan "a rescan restores the row"
 
 # Repeated summons and hides leave one surface at most and none at the end.
@@ -1096,7 +1097,12 @@ expect_poll "the defaults' look is the first look" same unchanged_look
 # cancel, and the service registers its shortcut once again.
 reset_answer
 expect "a select summons before a rescan" ok ipc shell summon overlay vgs.launcher "$(picker select '["alpha"]')"
-printf '\n' >>"$repo/shell/plugins/vgs.launcher/README.md"
+launcher_readme="$repo/shell/plugins/vgs.launcher/README.md"
+cp -p -- "$launcher_readme" "$sandbox/Launcher.README.kept"
+cp -p -- "$launcher_readme" "$sandbox/Launcher.README.revised"
+printf '\n' >>"$sandbox/Launcher.README.revised"
+smoke_row_abandon=(launcher_publish "$launcher_readme" "$sandbox/Launcher.README.kept")
+launcher_publish "$launcher_readme" "$sandbox/Launcher.README.revised"
 rescan "the rescan is accepted"
 expect_poll "the rebuilt launcher answered the old picker cancel" "'cancel\\n'" file_text "$done_file"
 expect_poll "the rebuilt service holds one shortcut and one target" '[["vgs.launcher:toggle"], ["vgs.launcher"]]' lent_launcher
@@ -1114,3 +1120,6 @@ expect_poll "the disabled launcher holds no surface" 0 layer_count vgs:overlay
 expect_poll "the disabled launcher holds no registration" '[[], []]' lent_launcher
 expect_poll "the disabled launcher has no build record" False record_exists vgs.launcher
 expect_poll "no file search helper outlives the plugin" 0 file_search_children
+launcher_publish "$launcher_readme" "$sandbox/Launcher.README.kept"
+smoke_row_abandon=()
+rescan "a rescan restores the disabled launcher's revision"

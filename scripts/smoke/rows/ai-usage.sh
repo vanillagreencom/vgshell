@@ -1,7 +1,7 @@
 # AI Usage over a Claude Code and a Codex account the row plants in the
 # sandbox HOME. The sandbox's copy of the usage helper reaches the stand-in
-# endpoint scripts/fixtures/ai-usage/endpoint.js on 127.0.0.1, its origin
-# constant edited through scripts/smoke/fixtures/ai-usage/edit.py, and the
+# endpoint scripts/fixtures/ai-usage/endpoint.js on 127.0.0.1 through
+# scoped origin controls in scripts/smoke/mutate.py. The
 # shell's PATH, which holds no host claude or codex (qml-smoke.sh's
 # shell_hidden_commands), finds the stand-in scripts/fixtures/ai-usage/codex
 # and a claude the row plants. Both stand-ins answer reset times relative
@@ -45,6 +45,7 @@
 # This row has no latency ceiling; every reading polls through expect_poll.
 # loads: bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: config/shell.json -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py -- a load past the mutation process the row runs
 set -euo pipefail
 usage_dir="$sandbox/ai-usage"
 mkdir -p -- "$usage_dir"
@@ -52,20 +53,76 @@ usage_plugin="$repo/shell/plugins/vgs.ai-usage"
 usage_helper="$usage_plugin/backend/usage.js"
 usage_widget="$usage_plugin/Widget.qml"
 usage_panel_qml="$usage_plugin/Panel.qml"
+usage_gear_dir="$repo/shell/Hosts/SettingsGearControl"
+usage_keys_copy="$home/.config/vgshell/plugins/vgs.settings"
 usage_saved="$usage_dir/shell-before.json"
 cp -- "$home/.config/vgshell/shell.json" "$usage_saved"
 cp -- "$usage_helper" "$usage_dir/usage.js.original"
 cp -- "$usage_widget" "$usage_dir/Widget.qml.original"
 cp -- "$usage_panel_qml" "$usage_dir/Panel.qml.original"
-usage_edit() { python3 "$source_repo/scripts/smoke/fixtures/ai-usage/edit.py" "$@"; }
+usage_claude_owned=false
+usage_codex_owned=false
+usage_secret_owned=false
+usage_gear_owned=false
+usage_keys_owned=false
+usage_restore_source() { # SAVED TARGET
+  local staged="$usage_dir/${2##*/}.restore"
+  cp -p -- "$1" "$staged" && mv -T -- "$staged" "$2"
+}
+usage_restore_tools() {
+  local status=0
+  if [[ $usage_secret_owned == true ]]; then
+    local recorded=0
+    grep -Fqx -- "$shim/secret-tool" "$sentinels_stood" || recorded=$?
+    case "$recorded" in
+      0) sentinel_restore "$shim/secret-tool" || return ;;
+      1) : ;;
+      *) return "$recorded" ;;
+    esac
+    rm -f -- "${shim:?}/secret-tool.next" "$usage_secret_saved" || return
+    usage_secret_owned=false
+  fi
+  if [[ $usage_codex_owned == true ]]; then
+    if rm -f -- "${shim:?}/codex"; then usage_codex_owned=false; else status=1; fi
+  fi
+  if [[ $usage_claude_owned == true ]]; then
+    if rm -f -- "${shim:?}/claude"; then usage_claude_owned=false; else status=1; fi
+  fi
+  return "$status"
+}
+usage_abandon() {
+  local status=0
+  stop_shell || return
+  usage_restore_source "$usage_dir/usage.js.original" "$usage_helper" || status=1
+  usage_restore_source "$usage_dir/Widget.qml.original" "$usage_widget" || status=1
+  usage_restore_source "$usage_dir/Panel.qml.original" "$usage_panel_qml" || status=1
+  if [[ $usage_gear_owned == true ]]; then rm -rf -- "${usage_gear_dir:?}" || status=1; fi
+  if [[ $usage_keys_owned == true ]]; then rm -rf -- "${usage_keys_copy:?}" || status=1; fi
+  usage_restore_tools || status=1
+  user_config_restore "$usage_saved" || status=1
+  return "$status"
+}
+smoke_row_abandon=(usage_abandon)
+usage_source_control() { # CONTROL FAILURE_LABEL
+  python3 -B "$source_repo/scripts/smoke/mutate.py" --ai-usage-control "$1" "$sandbox" || {
+    fail "$2"
+    return 1
+  }
+}
+usage_source_origin() { # PROVIDER FAILURE_LABEL
+  python3 -B "$source_repo/scripts/smoke/mutate.py" --ai-usage-origin "$1" "$sandbox" "$usage_port_number" || {
+    fail "$2"
+    return 1
+  }
+}
 usage_mode() { printf '%s\n' "$1" >"$usage_dir/mode"; }
 usage_mode relative
 "$node_bin" "$source_repo/scripts/fixtures/ai-usage/endpoint.js" "$usage_dir/port" "$usage_dir/mode" "$usage_dir/requests" &
 usage_endpoint=$!
 usage_port() { if [[ -s $usage_dir/port ]]; then echo ready; else echo waiting; fi; }
 expect_poll "the stand-in usage endpoint listens" ready usage_port
-usage_origin="http://127.0.0.1:$(cat -- "$usage_dir/port")"
-usage_edit "$usage_helper" 'const ORIGIN = "https://api.anthropic.com";' "const ORIGIN = \"$usage_origin\";" || fail "the helper copy's origin edit failed"
+usage_port_number="$(cat -- "$usage_dir/port")"
+usage_source_origin claude "the helper copy's origin edit failed"
 cp -- "$usage_helper" "$usage_dir/usage.js.stand-in"
 expect "the shell finds no host claude" none shell_resolves claude
 expect "the shell finds no host codex" none shell_resolves codex
@@ -363,7 +420,8 @@ usage_poll_control() { # LOG LABEL WANT CMD...
 # installed or not, since a press without it asks for it first.
 printf '#!/bin/sh\nexit 9\n' >"$usage_dir/claude"
 chmod 755 "$usage_dir/claude"
-ln -sfn -- "$usage_dir/claude" "$shim/claude"
+ln -sT -- "$usage_dir/claude" "$shim/claude"
+usage_claude_owned=true
 rescan "the AI Usage stand-ins are scanned"
 expect "the shell finds the stand-in claude" "$shim/claude" shell_resolves claude
 expect "AI Usage is enabled" ok ipc shell setPluginEnabled vgs.ai-usage true
@@ -373,7 +431,8 @@ expect_poll "with no account the service publishes none" '[]' usage_states
 expect_poll "with no account the widget is hidden and empty" '[false, false, null, "normal"]' usage_widget_state
 expect "the Settings window is summoned" ok ipc shell summon window vgs.settings '{}'
 expect_poll "a missing codex keeps Codex's Sign in beside Claude Code's" '[["claude", "sign-in", true], ["codex", "sign-in", true]]' usage_steps
-ln -sfn -- "$source_repo/scripts/fixtures/ai-usage/codex" "$shim/codex"
+ln -sT -- "$source_repo/scripts/fixtures/ai-usage/codex" "$shim/codex"
+usage_codex_owned=true
 rescan "the stand-in codex is scanned"
 expect "the shell finds the stand-in codex" "$shim/codex" shell_resolves codex
 expect_poll "with both tools present each offers Sign in" '[["claude", "sign-in", true], ["codex", "sign-in", true]]' usage_steps
@@ -386,9 +445,7 @@ expect_poll "the Settings window is gone" 0 window_count Plugins
 
 # A widget copy shown with no account fails the hidden reading with the
 # shown widget's own reading.
-usage_edit "$usage_widget" "    visible: shown
-    implicitWidth: shown ? item.implicitWidth : 0" "    visible: true
-    implicitWidth: item.implicitWidth" || fail "the shown-widget control's edit failed"
+usage_source_control shown-widget "the shown-widget control's edit failed"
 rescan "the shown-widget copy is scanned"
 expect_poll "the shown-widget copy draws its widget with no account" '[true, true, null, "normal"]' usage_widget_state
 expect "a widget shown with no account breaks the hidden reading" 1 \
@@ -450,7 +507,7 @@ expect "AI Usage's panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the hidden panel is gone" absent usage_panel
 # The caller's tone binding is what gives the bar the value's tier. A
 # disposable panel without it still draws bars, in the accent colour.
-usage_edit "$usage_panel_qml" '; tone: reading.modelData.tone' '' || fail "the accent progress control edit failed"
+usage_source_control accent-progress "the accent progress control edit failed"
 rescan "the accent progress control is scanned"
 usage_refresh "the accent progress control"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the accent progress control failed"
@@ -463,7 +520,7 @@ rescan "the tier progress binding is restored"
 usage_refresh "the restored tier progress binding"
 # A panel copy capped at its output's whole height fails the cap reading
 # with its own figure.
-usage_edit "$usage_panel_qml" 'output.height * Theme.size.window.heightShare' 'output.height' || fail "the whole-height control's edit failed"
+usage_source_control whole-height "the whole-height control's edit failed"
 rescan "the whole-height panel copy is scanned"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the whole-height panel copy failed"
 summon_drawn panel vgs.ai-usage || fail "the whole-height panel copy never drew a frame"
@@ -476,7 +533,7 @@ cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
 rescan "the restored panel is scanned"
 # A panel copy that never draws its calendar fails the calendar reading on
 # its missing day headings.
-usage_edit "$usage_panel_qml" '            visible: root.calendarOpen' '            visible: false' || fail "the hidden-calendar control's edit failed"
+usage_source_control hidden-calendar "the hidden-calendar control's edit failed"
 rescan "the hidden-calendar panel copy is scanned"
 usage_refresh "the hidden-calendar panel copy"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the hidden-calendar panel copy failed"
@@ -493,7 +550,7 @@ rescan "the panel restored after the calendar control is scanned"
 # A panel copy whose open asks for a read fails the no-request reading
 # with its own request. The service may be rebuilt by the rescan, so a
 # check it publishes first ends any read it starts.
-usage_edit "$usage_panel_qml" '    function open(payloadJson) {}' '    function open(payloadJson) { refresh(); }' || fail "the reading-panel control's edit failed"
+usage_source_control reading-panel "the reading-panel control's edit failed"
 rescan "the reading-panel copy is scanned"
 usage_refresh "the reading-panel copy's service"
 usage_sent_before_control="$(usage_requests)"
@@ -608,7 +665,7 @@ expect "the Settings window that showed the account hides" ok ipc shell hide win
 expect_poll "the Settings window that showed the account is gone" 0 window_count Plugins
 # A panel copy whose Hide writes nothing fails the written reading on the
 # list left empty.
-usage_edit "$usage_panel_qml" '        const reply = shell.configure.set("hidden", View.hiding(shell.settings, id));' '        const reply = "ok";' || fail "the unwritten Hide control's edit failed"
+usage_source_control unwritten-hide "the unwritten Hide control's edit failed"
 rescan "the unwritten Hide copy is scanned"
 usage_refresh "the unwritten Hide copy's service"
 usage_hide || fail "Hide on the unwritten Hide copy failed"
@@ -635,11 +692,11 @@ expect_poll "the hidden Settings window is gone" absent usage_settings_page
 # reading on the Settings list. The copies sit in a fresh directory, written
 # before the first is built, so the host copy's PluginSlot is the slot copy
 # beside it (validation-smoke-input.md).
-usage_gear_dir="$repo/shell/Hosts/SettingsGearControl"
-mkdir -p -- "$usage_gear_dir"
+mkdir -- "$usage_gear_dir"
+usage_gear_owned=true
 cp -- "$repo/shell/Hosts/SummonPopup.qml" "$repo/shell/Hosts/PluginSlot.qml" "$usage_gear_dir/"
-usage_edit "$usage_gear_dir/PluginSlot.qml" 'import "../Ui/foundation/KeyNavLogic.js" as KeyNavLogic' 'import "../../Ui/foundation/KeyNavLogic.js" as KeyNavLogic' || fail "the copied slot's shared key navigation import failed"
-usage_edit "$usage_gear_dir/PluginSlot.qml" 'Plugins.openSettingsPage(settingsPage)' 'Plugins.route("summon", "window", Registry.managerId, "{}", null)' || fail "the pageless gear control's edit failed"
+usage_source_control copied-slot-import "the copied slot's shared key navigation import failed"
+usage_source_control pageless-gear "the pageless gear control's edit failed"
 expect "the probe builds the panel host copy whose gear opens no page" ok ipc smoke popupLoad usage-gear-control "$usage_gear_dir/SummonPopup.qml" "$(bar_key)" vgs.ai-usage '{"pluginId":"vgs.ai-usage","kind":"panel","request":{"anchor":"@instance","anchored":true,"payloadJson":"{}"}}'
 expect_poll "the host copy's panel draws its gear" shown usage_gear_shown
 summon_drawn panel vgs.ai-usage || fail "the host copy's panel never drew a frame"
@@ -650,18 +707,13 @@ expect "a gear that opens no page breaks the page reading" 1 \
 expect "the page reading fails on the Settings list" 1 grep -c -F -- "the gear must open AI Usage's page: got \"\"" "$usage_dir/gear-control.log"
 expect "the probe drops the panel host copy" ok ipc smoke popupDrop usage-gear-control
 expect_poll "the host copy's panel is gone" absent usage_panel
+rm -rf -- "${usage_gear_dir:?}"
+usage_gear_owned=false
 expect "the Settings list the copy opened hides" ok ipc shell hide window vgs.settings
 expect_poll "the hidden Settings list is gone" absent usage_settings_page
 
 # A helper copy that writes the credential file it read fails that reading.
-usage_edit "$usage_helper" '    try { file = readHeld(Anchored, opened.fd, ".credentials.json"); }
-    finally { fs.closeSync(opened.fd); }
-    if (file.kind === "absent") return { state: "signed-out" };
-    if (file.kind === "refused") return failed(file.reason);' '    try { file = readHeld(Anchored, opened.fd, ".credentials.json"); }
-    finally { fs.closeSync(opened.fd); }
-    if (file.kind === "absent") return { state: "signed-out" };
-    if (file.kind === "refused") return failed(file.reason);
-    fs.writeFileSync(path.join(directory, ".credentials.json"), file.text);' || fail "the writing control's edit failed"
+usage_source_control writing-credentials "the writing control's edit failed"
 rescan "the writing copy is scanned"
 usage_refresh "the writing copy"
 expect "a helper that writes the credential file breaks the unchanged reading" 1 \
@@ -712,7 +764,7 @@ expect "the limited reads changed no credential file" kept usage_credentials_kep
 # A panel copy whose Check now asks for no read fails the published-read
 # reading on the read time before the click. The rescan may rebuild the
 # service, so a check it publishes first ends any read that starts.
-usage_edit "$usage_panel_qml" '                onClicked: root.refresh()' '                onClicked: {}' || fail "the dead Check now control's edit failed"
+usage_source_control dead-check-now "the dead Check now control's edit failed"
 rescan "the dead Check now copy is scanned"
 usage_refresh "the dead Check now copy's service"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the dead Check now copy failed"
@@ -755,9 +807,7 @@ expect "the expired panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the expired panel is gone" absent usage_panel
 # A helper copy that reads a failed request as 0 % fails that reading: its
 # service, rebuilt, first reads the figures, then the failure.
-usage_edit "$usage_helper" '    if (reply.status === 429) return { state: "limited", email };
-    if (reply.status !== 200) return lost("http-" + reply.status);' '    if (reply.status === 429) return { state: "limited", email };
-    if (reply.status !== 200) return { state: "ok", email, windows: [{ name: "five_hour", usedPercent: 0, resetsAt: null }] };' || fail "the zero control's edit failed"
+usage_source_control zero-usage "the zero control's edit failed"
 usage_mode relative
 rescan "the zero copy is scanned"
 usage_refresh "the zero copy's first read"
@@ -772,8 +822,7 @@ usage_mode relative
 # A gateway-shaped published reading is API billing. Plant it in the
 # disposable helper so the real service, merge and panel draw its card,
 # without a live keyring or Vercel request.
-usage_edit "$usage_helper" '    return { accounts, partial, gatewayKey };' '    accounts.push({ id: "gateway-planted", provider: "gateway", email: "", state: "ok", windows: [{ name: "credits", usedPercent: 25, resetsAt: null }], credits: null, details: { gateway: { balance: 75, totalUsed: 25 } } });
-    return { accounts, partial, gatewayKey };' || fail "planting the gateway API reading failed"
+usage_source_control planted-gateway "planting the gateway API reading failed"
 rescan "the gateway API reading is scanned"
 expect "Settings opens for the AI Gateway switch" ok ipc shell summon window vgs.settings '{"plugin":"vgs.ai-usage"}'
 usage_gateway_read_before="$(usage_read_at)"
@@ -808,7 +857,7 @@ expect_poll "every listed provider keeps its theme-colour mark with the API card
 expect_poll "the API card without an identity keeps the shared heading gap" matched usage_identity_spacing
 expect "the API card panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the API card panel is gone" absent usage_panel
-usage_edit "$usage_panel_qml" 'bottomPadding: Theme.stack.inline' 'bottomPadding: 0' || fail "the absent identity spacing control edit failed"
+usage_source_control absent-identity-spacing "the absent identity spacing control edit failed"
 rescan "the absent identity spacing control is scanned"
 usage_refresh "the absent identity spacing control"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the absent identity spacing control failed"
@@ -817,7 +866,7 @@ expect "absent identity line space fails the card spacing reading" 1 usage_contr
 expect "the absent identity spacing panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the absent identity spacing panel is gone" absent usage_panel
 cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
-usage_edit "$usage_panel_qml" 'text: root.checked' 'text: ""' || fail "the absent check age control edit failed"
+usage_source_control absent-check-age "the absent check age control edit failed"
 rescan "the absent check age control is scanned"
 usage_refresh "the absent check age control"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the absent check age control failed"
@@ -826,7 +875,7 @@ expect "an absent shared age fails its footer reading" 1 usage_control "$usage_d
 expect "the absent check age panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the absent check age panel is gone" absent usage_panel
 cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
-usage_edit "$usage_panel_qml" 'visible: entry.api;' 'visible: false;' || fail "the hidden API chip control edit failed"
+usage_source_control hidden-api-chip "the hidden API chip control edit failed"
 rescan "the hidden API chip control is scanned"
 usage_refresh "the hidden API chip control"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the hidden API chip control failed"
@@ -836,7 +885,7 @@ expect "the hidden API chip panel hides" ok ipc shell hide panel vgs.ai-usage
 expect_poll "the hidden API chip panel is gone" absent usage_panel
 cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
 # The card's mark, by its own size apart from the reset calendar's.
-usage_edit "$usage_panel_qml" 'source: View.logo(entry.provider, Theme.color.text, providerLogo.sourceSize.width)' 'source: entry.provider === "codex" ? "" : View.logo(entry.provider, Theme.color.text, providerLogo.sourceSize.width)' || fail "the absent Codex logo control edit failed"
+usage_source_control absent-codex-logo "the absent Codex logo control edit failed"
 rescan "the absent logo control is scanned"
 usage_refresh "the absent logo control"
 click_centre "$(bar_key)" vgs.ai-usage || fail "opening the absent logo control failed"
@@ -857,10 +906,16 @@ cp -- "$usage_dir/Panel.qml.original" "$usage_panel_qml"
 # neither typed key enters an argv, a status record, a manager row, a reply
 # or the log.
 cp -- "$usage_dir/usage.js.stand-in" "$usage_helper"
-usage_edit "$usage_helper" 'const GATEWAY_ORIGIN = "https://ai-gateway.vercel.sh";' "const GATEWAY_ORIGIN = \"$usage_origin\";" || fail "the helper copy's gateway origin edit failed"
+usage_source_origin gateway "the helper copy's gateway origin edit failed"
 usage_key_item="$usage_dir/gateway-key.stdin"
 usage_key_calls="$usage_dir/gateway-key.calls"
 : >"$usage_key_calls"
+usage_secret_saved="$(sentinel_saved "$shim/secret-tool")"
+if [[ -e $usage_secret_saved || -L $usage_secret_saved || -e $shim/secret-tool.next || -L $shim/secret-tool.next ]]; then
+  fail "AI Usage: the secret-tool stand-in already has a saved or staged file"
+  return 1
+fi
+usage_secret_owned=true
 sentinel_stand_over "$shim/secret-tool" <<SH
 #!/usr/bin/env bash
 item="service vgs-ai-usage account ai-gateway"
@@ -968,13 +1023,12 @@ expect_poll "the Settings window is gone after the key's line" 0 window_count Pl
 # page keeps the stored keys out of Settings and draws them on Details, read
 # by the same reader on each tab.
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings')
-usage_keys_copy="$home/.config/vgshell/plugins/vgs.settings"
-rm -rf -- "${home:?}/.config/vgshell/plugins/vgs.settings"
 mkdir -p -- "$home/.config/vgshell/plugins"
-cp -R -- "$repo/shell/plugins/vgs.settings" "$usage_keys_copy"
-if usage_edit "$usage_keys_copy/Steps.js" '    field.keyLists.forEach(function (key) {' '    [].forEach(function (key) {' \
-  && usage_edit "$usage_keys_copy/Steps.js" 'entry.placement === "details"' 'entry.type === "presenceList" || entry.placement === "details"'
-then ok "the control copy draws its stored keys on Details"; else fail "the control copy could not be written"; fi
+mkdir -- "$usage_keys_copy"
+usage_keys_owned=true
+cp -R -- "$repo/shell/plugins/vgs.settings/." "$usage_keys_copy/"
+usage_source_control keys-on-details "the control copy could not be written"
+ok "the control copy draws its stored keys on Details"
 rescan "a rescan picks the key placement control copy"
 expect "the control copy's page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.ai-usage"}'
 expect_poll "the control copy lists the key absent" '[["AI Gateway", "absent", "ai-gateway", "connect"]]' usage_key_row
@@ -992,9 +1046,11 @@ expect_poll "control: the copy shows its Settings tab" 0 settings_tab
 expect "control: that page draws no key line on its Settings tab" rows=0 usage_key_drawn
 expect "the Settings window closes after the key placement control" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone after the key placement control" 0 window_count Plugins
-rm -rf -- "${home:?}/.config/vgshell/plugins/vgs.settings"
+rm -rf -- "${usage_keys_copy:?}"
+usage_keys_owned=false
 rescan "a rescan drops the key placement control copy"
 sentinel_restore "$shim/secret-tool"
+usage_secret_owned=false
 # With AI Gateway credits off the service lists no key, and the field reads
 # the list's hint alone in the key's place, never the key's own ask.
 usage_key_off() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys; hint=json.load(open(sys.argv[1]))["status"]["gatewayKey"]["hint"]; r=[r for r in json.load(sys.stdin) if hint in r or "AI Gateway" in r]; print(json.dumps(r[0] == [hint]) if len(r) == 1 else "rows=%d" % len(r))' "$usage_plugin/manifest.json"; }
@@ -1007,10 +1063,11 @@ expect_poll "the Settings window is gone after the off switch" 0 window_count Pl
 
 expect "AI Usage is disabled after the row" ok ipc shell setPluginEnabled vgs.ai-usage false
 expect_poll "disabled AI Usage releases its service" False record_exists vgs.ai-usage
-cp -- "$usage_dir/usage.js.original" "$usage_helper"
+usage_restore_source "$usage_dir/usage.js.original" "$usage_helper"
 rm -rf -- "${home:?}/.claude" "${home:?}/.codex"
-rm -f -- "${shim:?}/codex" "${shim:?}/claude"
+usage_restore_tools
 kill "$usage_endpoint" 2>/dev/null || true
 wait "$usage_endpoint" 2>/dev/null || true
 cp -- "$usage_saved" "$home/.config/vgshell/shell.json.next" && mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
+smoke_row_abandon=()
 rescan "the AI Usage cleanup is rescanned"

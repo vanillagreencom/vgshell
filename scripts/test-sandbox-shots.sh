@@ -2860,6 +2860,41 @@ for spec in "${package_controls[@]}"; do
   fi
 done
 
+# A revision without the grant helper keeps it absent. A revision with it
+# uses the sandbox's inactive reply at the absolute path read by the core.
+sudo_grant_helper="$tmp/sudo-grant-helper.sh"
+sed -n '/^install_sudo_grant_stand_in() {/,/^}/p; /^sentinel_state() {/,/^}/p' "$repo/scripts/smoke/harness.sh" >"$sudo_grant_helper"
+if env -i PATH="/usr/bin:/bin" "$BASH" -c '
+  set -euo pipefail
+  # loads: scripts/smoke/harness.sh -- the case sources the extracted setup function
+  source "$1"
+  copied="$2/sudo grant copy"
+  target="$copied/bin/vgshell-sudo-grant"
+  auth_log="$copied/auth.calls"
+  mkdir -p -- "$copied/bin"
+  install_sudo_grant_stand_in "$copied" "$auth_log"
+  [[ ! -e $target ]]
+  printf "%s\n" "disposable archived helper" >"$target"
+  install_sudo_grant_stand_in "$copied" "$auth_log"
+  [[ $(sentinel_state "$target") == sentinel ]]
+  reply="$(env -i "$target" status)"
+  [[ $reply == "sudo-grant=inactive root-half=absent" && ! -e $auth_log ]]
+  rejects() {
+    local reply status=0
+    reply="$(env -i "$target" "$@" 2>/dev/null)" || status=$?
+    [[ $status == 2 && -z $reply ]]
+  }
+  rejects
+  rejects grant
+  rejects status extra
+  marker="vgshell-sudo-grant refused=arguments"
+  cmp -s -- "$auth_log" <(printf "%s\n" "$marker" "$marker" "$marker")
+' _ "$sudo_grant_helper" "$tmp"; then
+  ok "the sandbox grant helper publishes only an inactive status"
+else
+  fail "the sandbox grant helper did not preserve its status-only contract"
+fi
+
 # With --rev, a shot's catalog package is the revision's: preview_package
 # and set_mode read the sandbox copy the harness made, which outlives the
 # export it came from. A scratch repository commits REV's package values
@@ -2978,50 +3013,84 @@ for spec in "${catalog_controls[@]}"; do
   fi
 done
 
-# The same observer setup instruments a source copy and an installed copy.
-# Drive its actual file edits without starting QML or a compositor.
-observer_case() {
-  local tree_helper="$1" target count
-  target="$(mktemp -d "$tmp/observer.XXXXXX")" || return 1
-  mkdir -p "$target/shell/Core" "$target/shell/Hosts" &&
-  cp -- "$repo/shell/shell.qml" "$target/shell/shell.qml" &&
-  cp -- "$repo/shell/Core/Config.qml" "$target/shell/Core/Config.qml" &&
-  cp -- "$repo/shell/Hosts/BackgroundHost.qml" "$target/shell/Hosts/BackgroundHost.qml" &&
+# The runner reads only the early instance pragmas in the generated entry.
+observer_render() { # TREE_HELPER TARGET MODE
   env -i PATH="/usr/bin:/bin" HOME="$tmp" "$BASH" -c '
     set -euo pipefail
     # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$1"
-    tree_smoke_observer "$2" "$3"
-  ' _ "$tree_helper" "$repo" "$target" &&
-  cmp -s -- "$repo/scripts/smoke/Probe.qml" "$target/shell/Probe.qml" || return 1
-  count="$(grep -Fc '    Probe {}' "$target/shell/shell.qml")" || return 1
-  [[ $count == 1 ]] || return 1
-  count="$(grep -Fc 'property alias smokeUserView: userView' "$target/shell/Core/Config.qml")" || return 1
-  [[ $count == 1 ]] || return 1
-  count="$(grep -Fc 'onBrokenKeysChanged: console.info("smoke: backgroundFailures="' "$target/shell/Hosts/BackgroundHost.qml")" || return 1
-  [[ $count == 1 ]]
+    tree_smoke_observer "$2" "$3" "$4"
+  ' _ "$1" "$repo" "$2" "$3"
 }
-if observer_case "$repo/scripts/smoke/tree.sh"; then
-  ok "the shared observer instruments a disposable runtime tree"
-else
-  fail "the shared observer instruments a disposable runtime tree"
-fi
-observer_controls=(
-  'the root gets no probe|    Probe {}|    QtObject {}'
-  'the user view gets no readable alias|property alias smokeUserView:|property alias unusedUserView:'
-  'background failures get no observer|onBrokenKeysChanged:|onParentChanged:'
-)
-for spec in "${observer_controls[@]}"; do
-  IFS='|' read -r label needle replacement <<<"$spec"
-  observer_mutant="$tmp/observer-mutant.sh"
-  if ! mutate "$repo/scripts/smoke/tree.sh" "$needle" "$replacement" "$observer_mutant"; then
-    fail "control: $label could not be planted"
-  elif observer_case "$observer_mutant" >/dev/null; then
-    fail "control: $label left the observer setup green"
+observer_case() { # TREE_HELPER MODE [COLLECTOR_DIRECTIVE_COUNT]
+  local tree_helper="$1" mode="$2" collector_count="${3:-1}" target archive=false
+  local initial_mode="$mode" status=0 i
+  local collector_pragma='  //@ pragma Env QV4_GC_TIMELIMIT=0'
+  local early=('  //@ pragma UseQApplication')
+  [[ $mode != archive ]] || archive=true
+  [[ $mode != omit-collector ]] || initial_mode=named
+  for (( i=0; i<collector_count; i++ )); do early+=("$collector_pragma"); done
+  early+=('//@ pragma Env QV4_GC_TIMELIMIT_OTHER = 2' '//@ pragma AppId org.vgs.smoke-test')
+  target="$(mktemp -d "$tmp/observer.XXXXXX")" || return 1
+  mkdir -p -- "$target/shell/Core" "$target/shell/Hosts" || return 1
+  printf '%s\n' "${early[@]}" >"$target/pragmas" || return 1
+  {
+    printf '%s\n' "${early[0]}" '// A comment between engine directives.' "${early[@]:1}" &&
+    cat <<'QML'
+import Quickshell
+//@ pragma Env QV4_GC_TIMELIMIT = 1
+ShellRoot {}
+QML
+  } >"$target/product.qml" || return 1
+  cp -- "$target/product.qml" "$target/shell/shell.qml" &&
+  cp -- "$repo/shell/Core/Config.qml" "$target/shell/Core/Config.qml" &&
+  cp -- "$repo/shell/Hosts/BackgroundHost.qml" "$target/shell/Hosts/BackgroundHost.qml" &&
+  observer_render "$tree_helper" "$target" "$initial_mode" &&
+  cmp -s -- "$target/pragmas" <(sed '/^import /,$d' "$target/shell/shell.qml") &&
+  grep -Eq "^[[:space:]]*archivedTree: $archive$" "$target/shell/shell.qml" || return 1
+  if [[ $mode == omit-collector ]]; then
+    chmod a-w -- "$target/shell/SmokeProduct.qml" "$target/shell/Probe.qml" &&
+    cp -- "$target/shell/shell.qml" "$target/named-entry.qml" || return 1
+    if (( collector_count == 1 )); then
+      observer_render "$tree_helper" "$target" omit-collector &&
+      cmp -s -- "$target/shell/shell.qml" <(awk -v omitted="$collector_pragma" '$0 != omitted' "$target/named-entry.qml") || return 1
+    else
+      observer_render "$tree_helper" "$target" omit-collector 2>"$target/refusal" || status=$?
+      [[ $status == 1 ]] && cmp -s -- "$target/named-entry.qml" "$target/shell/shell.qml" || return 1
+    fi
+  fi
+  cmp -s -- "$target/product.qml" "$target/shell/SmokeProduct.qml" &&
+  cmp -s -- "$repo/scripts/smoke/Probe.qml" "$target/shell/Probe.qml" &&
+  cmp -s -- "$repo/shell/Core/Config.qml" "$target/shell/Core/Config.qml" &&
+  cmp -s -- "$repo/shell/Hosts/BackgroundHost.qml" "$target/shell/Hosts/BackgroundHost.qml"
+}
+for mode in named archive; do
+  if observer_case "$repo/scripts/smoke/tree.sh" "$mode"; then
+    ok "the $mode observer preserves the source and forwards the startup pragmas"
   else
-    ok "control: $label"
+    fail "the $mode observer preserves the source and forwards the startup pragmas"
   fi
 done
+if observer_case "$repo/scripts/smoke/tree.sh" omit-collector; then
+  ok "the collector control omits only the pre-import collector directive"
+else
+  fail "the collector control omits only the pre-import collector directive"
+fi
+for count in 0 2; do
+  if observer_case "$repo/scripts/smoke/tree.sh" omit-collector "$count"; then
+    ok "the collector control preserves the entry when its collector directive count is $count"
+  else
+    fail "the collector control preserves the entry when its collector directive count is $count"
+  fi
+done
+observer_mutant="$tmp/observer-mutant.sh"
+if ! mutate "$repo/scripts/smoke/tree.sh" 'pragmas.append(raw)' pass "$observer_mutant"; then
+  fail "control: omitted entry pragmas could not be planted"
+elif observer_case "$observer_mutant" named; then
+  fail "control: omitted entry pragmas left the observer setup green"
+else
+  ok "control: omitted entry pragmas fail the observer setup"
+fi
 
 # The harness names a missing ImageMagick among its prerequisites, since the
 # notifications row and the Slack scene draw converted emoji: with no tool

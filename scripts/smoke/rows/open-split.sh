@@ -97,6 +97,8 @@
 # loads: .agents/skills/jarvis/* -- a load past a process the row runs, or a copy
 # loads: shell/plugins/* -- a startup file the row observes
 # loads: scripts/fixtures/jarvis/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
+# loads: shell/Core/Plugins.qml shell/Hosts/PluginSlot.qml shell/Hosts/SummonHost.qml shell/Hosts/PaneHost.qml shell/Ui/layout/FirstView.qml -- the timing helper instruments these files in the disposable copy
 set -euo pipefail
 source "$source_repo/scripts/smoke/jarvis-console.sh"
 # The Jarvis fixtures log the set jarvis.sh declares.
@@ -278,7 +280,7 @@ open_split_pane() { # PLACE PANE HOLDER
 # the Jarvis fixture world; $source_repo is the checkout and carries neither.
 open_split_jarvis() {
   jarvis_fixture_copy open-split-jarvis "$repo" "" || return 1
-  python3 "$open_split_py" prepare "$sandbox/tree-open-split-jarvis" || return 1
+  python3 -B "$open_split_py" prepare "$sandbox/tree-open-split-jarvis" || return 1
   jarvis_fixture_begin "$sandbox/tree-open-split-jarvis" || return 1
   open_split_own=jarvis
   devices_ready "open-split: jarvis" || return 1
@@ -304,7 +306,7 @@ open_split_jarvis || fail "open-split: the Jarvis places were not measured"
 open_split_jarvis_end
 
 copy_tree open-split
-python3 "$open_split_py" prepare "$open_split_tree"
+python3 -B "$open_split_py" prepare "$open_split_tree"
 if open_split_shell vpn-panel "$open_split_tree"; then
   open_split_place vpn-panel panel vgs.vpn panel open_split_vpn_open open_split_vpn_close || true
 fi
@@ -331,9 +333,8 @@ open_split_attach() { # READING_JSON
   python3 -c 'import json,sys; b=[r for r in json.load(open(sys.argv[1]))["builds"] if (r["kind"], r["id"]) == ("window", "vgs.system")]; print(b[0]["attach_ms"] if b and b[0]["attach_ms"] is not None else "absent")' "$1"
 }
 copy_tree open-split-control
-python3 "$open_split_py" prepare "$sandbox/tree-open-split-control"
-if edit_tree open-split-control shell/plugins/vgs.system/Window.qml '    property var shell: null' '    property var shell: null
-    onShellChanged: { const end = Date.now() + 300; while (Date.now() < end) {} }' \
+python3 -B "$open_split_py" prepare "$sandbox/tree-open-split-control"
+if python3 -B "$repo/scripts/smoke/mutate.py" open-split-control "$sandbox" \
     && open_split_shell control "$sandbox/tree-open-split-control"; then
   open_split_read control first window vgs.system open_split_system_open || true
   open_split_control_attach="$(open_split_attach "$open_split_out/control-first.json")" || open_split_control_attach=unread
@@ -343,6 +344,8 @@ if edit_tree open-split-control shell/plugins/vgs.system/Window.qml '    propert
     fail "control: the planted attachment cost read attach_ms=$open_split_control_attach, want at least 300"
   fi
   open_split_system_close || fail "open-split: control: the System close was refused"
+else
+  fail "open-split: the attachment control could not prepare or start its shell"
 fi
 
 # The control: a copy whose FirstView builds every shown part in its
@@ -364,9 +367,8 @@ open_split_over() { # READING_JSON
   fi
 }
 copy_tree open-split-eager
-python3 "$open_split_py" prepare "$sandbox/tree-open-split-eager"
-if edit_tree open-split-eager shell/Ui/layout/FirstView.qml \
-    '                if (!(above || next <= target || (isFinite(cap) && height < room()))) break;' '' \
+python3 -B "$open_split_py" prepare "$sandbox/tree-open-split-eager"
+if python3 -B "$repo/scripts/smoke/mutate.py" open-split-eager "$sandbox" \
     && open_split_shell eager "$sandbox/tree-open-split-eager"; then
   if open_split_read eager first window vgs.system open_split_system_open; then
     open_split_eager="$(open_split_over "$open_split_out/eager-first.json")" || open_split_eager=unread
@@ -379,6 +381,8 @@ if edit_tree open-split-eager shell/Ui/layout/FirstView.qml \
     fail "control: the eager System window was not read"
   fi
   open_split_system_close || fail "open-split: eager: the System close was refused"
+else
+  fail "open-split: the eager control could not prepare or start its shell"
 fi
 
 # Teardown while views build: each probe ends a surface the frame after its

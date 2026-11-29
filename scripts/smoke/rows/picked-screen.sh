@@ -21,6 +21,7 @@
 # loads: bin/vgshell-share-picker bin/vgshell bin/lib/owned-group.py bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/PluginSlot.qml shell/Hosts/ServiceHost.qml shell/Commons/* -- a startup file the row observes
 # loads: scripts/smoke/fixtures/share-picker/client.conf scripts/smoke/fixtures/share-picker/run-picker.py scripts/smoke/fixtures/share-picker/sheets.py -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- the mutation owner loads the shared source reader from its parent directory
 set -euo pipefail
 for ps_required in /usr/lib/xdg-desktop-portal /usr/lib/xdg-desktop-portal-hyprland /usr/lib/xdg-permission-store /usr/bin/gpu-screen-recorder; do
   if [[ ! -x $ps_required ]]; then not_measured picked-screen missing="$ps_required"; return 0; fi
@@ -46,30 +47,107 @@ new = ('for (int32_t y = 0; y < height; y++) for (int32_t x = 0; x < width; x++)
 pathlib.Path(sys.argv[2]).write_text(text.replace(old, new, 1))
 PY
 cc -Wall -Wextra -Werror "$ps_world/mark.c" "$sandbox/xdg-shell-protocol.c" -I"$sandbox" -o "$ps_world/mark" $(pkg-config --cflags --libs wayland-client) || { fail "picked-screen: mark build failed"; return 0; }
+cc -Wall -Wextra -Werror "$ps_fixture/consume.c" -o "$ps_world/consume" $(pkg-config --cflags --libs libpipewire-0.3) || { fail "picked-screen: consumer build failed"; return 0; }
+ps_state="$(mktemp -d "$ps_world/state.XXXXXX")"
+ps_portal_dir="$home/.config/xdg-desktop-portal"
+ps_portal_dir_owned=false
+ps_output_armed=false
+ps_lua_changed=false
+declare -A ps_saved_files=()
+ps_keep_file() { # PATH BACKUP_NAME
+  local path="$1" saved="$ps_state/$2"
+  if [[ -d $path && ! -L $path ]]; then
+    printf 'picked-screen: expected a file at %s\n' "$path" >&2
+    return 1
+  fi
+  if [[ -e $path || -L $path ]]; then cp -a -- "$path" "$saved" || return; fi
+  ps_saved_files["$path"]="$saved"
+}
+ps_output_state() {
+  hypr -j monitors all | py_reply 'import json,sys; print("present" if any(m["name"] == sys.argv[1] for m in json.load(sys.stdin)) else "absent")' "$ps_output"
+}
+ps_remove_output() {
+  local state reply
+  state="$(ps_output_state)" || return
+  case "$state" in
+    absent)
+      [[ ${1:-} != required ]] || { printf 'absent\n'; return 1; }
+      printf 'ok\n' ;;
+    present)
+      reply="$(hypr output remove "$ps_output")" || return
+      printf '%s\n' "$reply"
+      [[ $reply == ok ]] ;;
+    *) return 1 ;;
+  esac
+}
+ps_restore() {
+  local path saved reply status=0
+  if [[ $ps_output_armed == true ]]; then
+    if ps_remove_output >/dev/null; then ps_output_armed=false; else status=1; fi
+  fi
+  if [[ $ps_lua_changed == true ]]; then
+    if hypr_lua_restore picked-screen && reply="$(hypr reload config-only)" && [[ $reply == ok ]]; then
+      ps_lua_changed=false
+    else
+      printf 'picked-screen: Lua restoration or reload failed\n' >&2
+      status=1
+    fi
+  fi
+  for path in "${!ps_saved_files[@]}"; do
+    saved="${ps_saved_files[$path]}"
+    if [[ -e $saved || -L $saved ]]; then
+      mv -T -- "$saved" "$path" || { status=1; continue; }
+    else
+      rm -f -- "$path" || { status=1; continue; }
+    fi
+    unset 'ps_saved_files[$path]'
+  done
+  if [[ $ps_portal_dir_owned == true ]]; then
+    if rmdir -- "$ps_portal_dir"; then ps_portal_dir_owned=false; else status=1; fi
+  fi
+  user_config_restore "$ps_world/shell.saved" || status=1
+  return "$status"
+}
+if [[ -L $ps_portal_dir || -L $devices_dir/replies/systemctl.json ]]; then
+  fail "picked-screen: portal configuration or systemctl reply is a symlink"
+  return 1
+fi
+if [[ $(ps_output_state) != absent ]]; then
+  fail "picked-screen: the output name is occupied or unreadable: $ps_output"
+  return 1
+fi
+smoke_row_abandon=(ps_restore)
 # The worker's recorder: the real one for every target, each call's argv
 # written to calls.jsonl first.
-ps_saved_recorder=absent
-if [[ -e $shim/gpu-screen-recorder ]]; then mv -- "$shim/gpu-screen-recorder" "$ps_world/recorder.saved"; ps_saved_recorder=saved; fi
+ps_keep_file "$shim/gpu-screen-recorder" recorder
 ps_calls="$ps_world/calls.jsonl"
 # loads: scripts/smoke/rows/picked-screen.sh -- the stand-in this writes imports only the standard library
-cat >"$shim/gpu-screen-recorder" <<PY
+cat >"$ps_state/recorder.next" <<PY
 #!/usr/bin/env python3
 import json, os, sys
 with open("$ps_calls", "a") as log:
     log.write(json.dumps({"pid": os.getpid(), "args": sys.argv[1:]}) + "\\n")
 os.execv("/usr/bin/gpu-screen-recorder", ["/usr/bin/gpu-screen-recorder", *sys.argv[1:]])
 PY
-chmod 755 -- "$shim/gpu-screen-recorder"
+chmod 755 -- "$ps_state/recorder.next"
+mv -T -- "$ps_state/recorder.next" "$shim/gpu-screen-recorder"
 # The picker's probe reads the portal active and started after its file.
+ps_keep_file "$devices_dir/replies/systemctl.json" systemctl.json
 device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' --user show --property=LoadState --property=ActiveState xdg-desktop-portal-hyprland.service
-ps_busctl_planted=absent
-if [[ ! -e $shim/busctl ]]; then
-  printf '#!/usr/bin/env bash\nexec %q -c %q\n' "$(command -v python3)" 'import time; print("t %d" % (time.time_ns() // 1000))' >"$shim/busctl"
-  chmod 755 -- "$shim/busctl"
-  ps_busctl_planted=planted
+if [[ ! -e $shim/busctl && ! -L $shim/busctl ]]; then
+  ps_keep_file "$shim/busctl" busctl
+  printf '#!/usr/bin/env bash\nexec %q -c %q\n' "$(command -v python3)" 'import time; print("t %d" % (time.time_ns() // 1000))' >"$ps_state/busctl.next"
+  chmod 755 -- "$ps_state/busctl.next"
+  mv -T -- "$ps_state/busctl.next" "$shim/busctl"
 fi
-mkdir -p -- "$home/.config/xdg-desktop-portal"
-printf '[preferred]\ndefault=hyprland\n' >"$home/.config/xdg-desktop-portal/portals.conf"
+if [[ ! -d $ps_portal_dir ]]; then
+  mkdir -- "$ps_portal_dir"
+  ps_portal_dir_owned=true
+fi
+ps_keep_file "$ps_portal_dir/portals.conf" portals.conf
+printf '[preferred]\ndefault=hyprland\n' >"$ps_state/portals.conf.next"
+mv -T -- "$ps_state/portals.conf.next" "$ps_portal_dir/portals.conf"
+ps_keep_file "$home/.config/hypr/xdph.conf" xdph.conf
 ps_pw_dir="$rt_dir/picked-screen-pipewire"
 mkdir -m 700 -- "$ps_pw_dir"
 ps_env=("${shell_env[@]}" PATH="$shell_start_path" XDG_CURRENT_DESKTOP=Hyprland PIPEWIRE_RUNTIME_DIR="$ps_pw_dir" PIPEWIRE_REMOTE=pipewire-0 PIPEWIRE_CONFIG_DIR="$ps_fixture")
@@ -84,7 +162,10 @@ ps_name() { "${ps_env[@]}" gdbus call --session --dest org.freedesktop.DBus --ob
 # file once at start.
 ps_xdph_pid="" ps_portal_pid="" ps_xdph_log=""
 ps_portal_start() { # LABEL TREE
-  printf 'screencopy {\n    custom_picker_binary = %s\n}\n' "$(realpath -- "$2/bin/vgshell-share-picker")" >"$home/.config/hypr/xdph.conf"
+  local picker
+  picker="$(realpath -- "$2/bin/vgshell-share-picker")" || return
+  printf 'screencopy {\n    custom_picker_binary = %s\n}\n' "$picker" >"$ps_state/xdph.conf.next" || return
+  mv -T -- "$ps_state/xdph.conf.next" "$home/.config/hypr/xdph.conf" || return
   ps_xdph_log="$ps_out/xdph-$1.log"
   spawn_display "$ps_xdph_log" "${ps_env[@]}" -- /usr/lib/xdg-desktop-portal-hyprland --verbose
   ps_xdph_pid="$spawn_pid"
@@ -129,6 +210,7 @@ PY
 # The turned output, made as capture.sh makes one, with the mark on it.
 ps_rule="$(printf 'hl.monitor({ output = "%s", mode = "1920x1080@60", position = "%sx0", scale = 1, transform = 1 })' "$ps_output" "$(first_width)")"
 hypr_lua_save picked-screen
+ps_lua_changed=true
 printf '%s\n' "$ps_rule" >>"$home/.config/hypr/hyprland.lua"
 # A rule the file holds reaches an output made after the last reload only
 # through an eval, as capture.sh's turned output takes it.
@@ -138,6 +220,7 @@ ps_transform() {
   [[ $reply == ok ]] || { echo eval-refused; return; }
   hypr -j monitors | py_reply 'import json,sys; m=[o for o in json.load(sys.stdin) if o["name"]==sys.argv[1]]; print("transform=%d" % m[0]["transform"] if m else "absent")' "$ps_output"
 }
+ps_output_armed=true
 expect "picked-screen: the nested compositor adds the output" ok hypr output create wayland "$ps_output"
 expect_poll "picked-screen: the output stands at transform 1" transform=1 ps_transform
 expect "picked-screen: the mark rule applies" ok hypr eval 'hl.window_rule({ name = "picked-screen-mark", match = { class = "^smoke\\.picked-screen-mark$" }, float = true, size = { 640, 360 }, move = { 100, 120 } })'
@@ -161,7 +244,6 @@ ps_setting() { # LABEL KEY JSON
 }
 # The app the early round shares for: the share-picker fixture's portal
 # client, with its PipeWire consumer.
-cc -Wall -Wextra -Werror "$ps_fixture/consume.c" -o "$ps_world/consume" $(pkg-config --cflags --libs libpipewire-0.3) || { fail "picked-screen: consumer build failed"; return 0; }
 ps_app_phase() { python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text() if p.exists() else "pending")' "$ps_world/app-$1.phase"; }
 # The failure notice is read from vgs.notifications' cards.
 expect "picked-screen: notifications are enabled for the failure notice" ok ipc shell setPluginEnabled vgs.notifications true
@@ -354,9 +436,8 @@ ps_early_round early "$repo"
 # Control: the portal answers the screen. Its recording runs, stops and
 # saves; the hand-off reading alone fails, and the frame reads sideways.
 copy_tree picked-screen-portal
-if edit_tree picked-screen-portal shell/plugins/vgs.capture/ShareSession.qml \
-    'const handed = answer.choice !== null && typeof answer.choice === "object" && answer.choice.type === "screen" && handOff(answer.id, answer.choice.output);' \
-    'const handed = false;'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" picked-screen-portal "$sandbox"; then
+  ok "the portal control disables hand-off in its own copy"
   stop_shell || :
   start_shell "$sandbox/tree-picked-screen-portal" "$sandbox/picked-screen-portal.log"
   ps_portal_start control "$sandbox/tree-picked-screen-portal"
@@ -383,10 +464,12 @@ if edit_tree picked-screen-portal shell/plugins/vgs.capture/ShareSession.qml \
   wait "$ps_linker_pid" 2>/dev/null || true
   expect "control: capture disables" ok ipc shell setPluginEnabled vgs.capture false
   ps_portal_stop control
+else
+  fail "the portal control could not disable hand-off in its own copy"
 fi
 # Control: a service that hands off any request's screen takes the app's.
 copy_tree picked-screen-claim
-if edit_tree picked-screen-claim shell/plugins/vgs.capture/Service.qml 'job.shareId !== id || ' ''; then
+if python3 -B "$repo/scripts/smoke/mutate.py" picked-screen-claim "$sandbox"; then
   stop_shell || :
   start_shell "$sandbox/tree-picked-screen-claim" "$sandbox/picked-screen-claim.log"
   ps_claim_control() {
@@ -396,18 +479,14 @@ if edit_tree picked-screen-claim shell/plugins/vgs.capture/Service.qml 'job.shar
   }
   expect "control: handing off the app's request fails the early reading alone" "failures=1 named=True" ps_claim_control
   control_output "$ps_world/claim-control.log"
+else
+  fail "the picked-screen claim control could not prepare its copy"
 fi
 stop_shell || :
 start_shell "$repo" "$sandbox/picked-screen-restored.log"
 cp -- "$ps_calls" "$ps_world/control.log" "$ps_world/claim-control.log" "$ps_out/" 2>/dev/null || true
 close_toplevel "$ps_mark_pid" "picked-screen: the mark closes"
-expect "picked-screen: the nested compositor removes the output" ok hypr output remove "$ps_output"
+expect "picked-screen: the nested compositor removes the output" ok ps_remove_output required
 for ps_process in "$ps_perm_pid" "$ps_pw_pid"; do kill -TERM -- -"$ps_process" 2>/dev/null || true; wait "$ps_process" 2>/dev/null || true; done
-hypr_lua_restore picked-screen
-rm -rf -- "${home:?}/.config/xdg-desktop-portal"
-rm -f -- "${home:?}/.config/hypr/xdph.conf" "${shim:?}/gpu-screen-recorder"
-if [[ $ps_saved_recorder == saved ]]; then mv -- "$ps_world/recorder.saved" "$shim/gpu-screen-recorder"; fi
-if [[ $ps_busctl_planted == planted ]]; then rm -f -- "${shim:?}/busctl"; fi
-device_reply_clear systemctl
-cp -- "$ps_world/shell.saved" "$home/.config/vgshell/shell.json.next"
-mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
+ps_restore
+smoke_row_abandon=()

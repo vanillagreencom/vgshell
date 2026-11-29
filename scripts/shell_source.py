@@ -194,18 +194,18 @@ class Scan:
                 end_word()
                 i = self.code(i + 2, ")")
             elif c == "(":
-                if cur is not None and cur[1] and cur[0] and t.startswith(")", i + 1):
-                    self.funcs.add(cur[0])
-                    self.defining = (cur[0], cur[2])
-                    cur = None
-                    words.clear()
-                    i += 2
-                elif cur is not None and cur[1] and cur[0].endswith("="):
+                if cur is not None and cur[1] and ASSIGN.fullmatch(cur[0]):
                     name, start = cur[0][:-1], cur[2]
                     end_word()  # name=( WORDS ): the words are values
                     first = len(self.words)
                     i = self.code(i + 1, ")", values=True)
                     self.arrays.append((name, start, list(self.words[first:])))
+                elif cur is not None and cur[1] and cur[0] and t.startswith(")", i + 1):
+                    self.funcs.add(cur[0])
+                    self.defining = (cur[0], cur[2])
+                    cur = None
+                    words.clear()
+                    i += 2
                 elif cur is None and t.startswith("((", i):
                     i = self.arith(i + 2)
                 else:

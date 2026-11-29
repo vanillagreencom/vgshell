@@ -9,6 +9,7 @@
 // the sentences the engine released and captioned.
 // An input-unbroken or input-sound gate, 2026-11-20, dispatches that sound
 // reading for the open capture, as Audio reports it.
+// loads: scripts/smoke/mutate.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the fixture editors run the shared source reader
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -349,104 +350,32 @@ const driver = { create() {
 // Install only in a disposable daemon. The installed product has no fixture
 // option, environment switch or import into scripts/.
 function instrument(file, root, engine = "chained", mappedIndicator = false) {
-    const changes = [
-        ['engine: engine.engine(),', "engine: " + JSON.stringify(engine) + ","],
-        ['audio.playbackSource = engine.playbackSource;',
-            'audio.playbackSource = engine.playbackSource;\n                    const scripted = require("./scripted-fixture.js").ports(' + JSON.stringify(root) + ', engine, () => runner.state, event => runner.dispatch(event));\n' +
-            '                    runner.ports.speech = scripted.speech;\n' +
-            '                    Object.assign(runner.ports, { capture: scripted.capture, brain: scripted.brain, playback: scripted.playback });']
-    ];
-    if (!mappedIndicator) changes.push(
-        ['runner.dispatch({ type: "snapshot", locked: context.locked,',
-            'runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });\n                runner.dispatch({ type: "snapshot", locked: context.locked,']);
-    edit(file, changes);
-    fs.copyFileSync(__filename, path.join(path.dirname(file), "scripted-fixture.js"));
-    edit(path.join(path.dirname(file), "ChainedEngine.js"), [
-        ["plan = select(settings, accounts, directories, listed, modelOffers, refusedKey);", 'plan = require("./scripted-fixture.js").readyPlan();'],
-        ['const DRIVERS = Object.freeze({ "openai-chat": OpenAIChat,',
-            'const DRIVERS = Object.freeze({ scripted: require("./scripted-fixture.js").driver, "openai-chat": OpenAIChat,']
-    ]);
-}
-
-// Replace each needle once, asserting its single match, in a plain file.
-function edit(file, changes) {
-    if (fs.lstatSync(file).isSymbolicLink()) throw new Error("scripted: symlink=" + file);
-    const source = fs.readFileSync(file, "utf8");
-    let changed = source;
-    for (const [needle, value] of changes) {
-        if (changed.split(needle).length !== 2) throw new Error("scripted: instrumentation-match=" + needle);
-        changed = changed.replace(needle, value);
-    }
-    if (changed === source) throw new Error("scripted: unchanged");
-    fs.writeFileSync(file, changed);
+    mutateFixture("instrumentation", ["--jarvis-instrument", file, root, engine, mappedIndicator ? "mapped" : "synthetic"]);
 }
 
 // Select the chained plan in a disposable engine copy beside an instrumented
 // daemon, whose scripted-fixture.js it loads.
 function chainedEngine(file) {
-    if (!fs.existsSync(path.join(path.dirname(file), "scripted-fixture.js"))) throw new Error("scripted: daemon-uninstrumented");
-    edit(file, [
-        ['plan = require("./scripted-fixture.js").readyPlan();', 'plan = require("./scripted-fixture.js").plan();']
-    ]);
+    prepareEngine(file, "chained");
 }
 
-// A brain whose every turn waits, unanswered, until it is cancelled, so a
-// row reads the user's words its turn took and ends the turn with Stop.
-const waitingDriver = { create() {
-    let pending = null;
-    let suspended = false;
-    const end = () => {
-        const resolve = pending;
-        pending = null;
-        resolve?.({ value: undefined, done: true });
-        return Promise.resolve();
-    };
-    return {
-        start() {},
-        send(request) {
-            if (suspended) throw new Error("scripted: brain-suspended");
-            const labels = [...new Set(request.items.flatMap(item => item.labels))];
-            const events = { [Symbol.asyncIterator]() { return {
-                next: () => new Promise(resolve => { pending = resolve; }),
-                return: () => end().then(() => ({ value: undefined, done: true }))
-            }; } };
-            return { release: { needed: [], withheld: [], labels }, events };
-        },
-        record() {},
-        cancel: end,
-        suspend() { suspended = true; return end(); },
-        resume() { suspended = false; },
-        close() { void end(); }
-    };
-} };
-
-// The brain step of a disposable engine copy answered by waitingDriver, with
-// the speech rows left as they are: a local voice turn records through the
-// core's dictation and reaches this brain. The copy loads
-// scripted-fixture.js beside it.
-function dictationBrain(file) {
-    fs.copyFileSync(__filename, path.join(path.dirname(file), "scripted-fixture.js"));
-    edit(file, [
-        ["const brain = selectBrain(settings, accounts, models);",
-            'const brain = (entry => ({ kind: "ready", brain: entry, entries: [entry], modelLists: [] }))(require("./scripted-fixture.js").waitingBrain());'],
-        ['const DRIVERS = Object.freeze({ "openai-chat": OpenAIChat,',
-            'const DRIVERS = Object.freeze({ waiting: require("./scripted-fixture.js").waitingDriver, "openai-chat": OpenAIChat,']
-    ]);
+function prepareEngine(file, mode) {
+    mutateFixture("engine-preparation", ["--jarvis-scripted-engine", file, mode]);
 }
 
-// The waiting brain's plan entry, local like the chained plan's.
-function waitingBrain() {
-    return { ...readyPlan().brain, provider: { id: "waiting", driver: "waiting" }, label: "Waiting" };
+function mutateFixture(operation, args) {
+    const mutator = path.resolve(__dirname, "../../smoke/mutate.py");
+    const result = require("node:child_process").spawnSync("python3",
+        ["-I", "-B", mutator, ...args],
+        { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 60000, maxBuffer: 64 * 1024 });
+    if (result.error !== undefined) throw result.error;
+    if (result.status !== 0) throw new Error("scripted: " + operation + " " + result.stderr.trim());
 }
 
 // The bubble row owns these held requests. Other drivers retain the real
 // router's approval and tool ports while using scripted capture and brain.
 function heldApprovals(file) {
-    edit(file, [[
-        'Object.assign(runner.ports, { capture: scripted.capture, brain: scripted.brain, playback: scripted.playback });',
-        'Object.assign(runner.ports, { capture: scripted.capture, brain: scripted.brain, playback: scripted.playback });\n' +
-        '                    Object.assign(runner.ports, { approval: scripted.approval, tools: scripted.tools, release: scripted.release });'
-    ]]);
+    mutateFixture("held-approvals", ["--jarvis-held-approvals", file]);
 }
 
 // Console data travels through the daemon's existing protocol and service.
@@ -470,18 +399,13 @@ function consoleIntent(message) {
     return consoleRows;
 }
 function consoleData(file) {
-    edit(file, [
-        ['revision: context.revision, rows });\n                    };', 'revision: context.revision, rows: require("./scripted-fixture.js").consoleAudit() });\n                    };'],
-        ['write({ v: 1, type: "task-list", gen: runner.state.gen, revision: context.revision, rows });', 'write({ v: 1, type: "task-list", gen: runner.state.gen, revision: context.revision, rows: require("./scripted-fixture.js").consoleTasks() });'],
-        ['const message = Protocol.accept(line, "shell");', 'const message = Protocol.accept(line, "shell");\n                if (message.type === "intent" && ["task-stop", "task-open"].includes(message.intent)) {\n                    const rows = require("./scripted-fixture.js").consoleIntent(message);\n                    write({ v: 1, type: "task-list", gen: runner.state.gen, revision: context.revision, rows });\n                    continue;\n                }']
-    ]);
+    mutateFixture("console-data", ["--jarvis-console-data", file]);
 }
 
-module.exports = { REPLY, ports, instrument, readyPlan, plan, driver, chainedEngine, heldApprovals, waitingDriver, waitingBrain, dictationBrain, consoleTasks, consoleAudit, consoleIntent, consoleData };
+module.exports = { REPLY, ports, instrument, readyPlan, plan, driver, chainedEngine, heldApprovals, consoleTasks, consoleAudit, consoleIntent, consoleData };
 if (require.main === module) {
     if (process.argv.length === 4 && process.argv[2] === "--console-data") consoleData(process.argv[3]);
     else if (process.argv.length === 4 && process.argv[2] === "--chained-engine") chainedEngine(process.argv[3]);
-    else if (process.argv.length === 4 && process.argv[2] === "--dictation-brain") dictationBrain(process.argv[3]);
     else if (process.argv.length === 4 && process.argv[2] === "--held-approvals") heldApprovals(process.argv[3]);
     else if (process.argv.length >= 4 && process.argv.slice(4).every(flag => ["--mapped-indicator", "--duplex"].includes(flag))
             && new Set(process.argv.slice(4)).size === process.argv.length - 4)

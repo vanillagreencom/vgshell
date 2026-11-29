@@ -49,6 +49,7 @@
 # the notification reading every 200 ms for up to 25 s.
 # loads: bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: shell/Core/HyprlandLayer.qml shell/Hosts/BackgroundHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/HyprlandLayer.js shell/plugins/vgs.scratchpads/Background.qml -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs[.]scratchpads')
 expected_errors+=('compositor: hyprctl exited 7 for \["hyprctl","repl","return hl\.__vgs_pads\.toggle\(\\"2\\",\\"\\"\)\(\)"\]$')
@@ -313,17 +314,20 @@ sp_page_check
 notes_off "scratchpads refused pad"
 
 # A plugin copy keeps the sentence but removes its page reference.
-sp_copy="$home/.config/vgshell/plugins/vgs.scratchpads"
-[[ ! -e $sp_copy ]] || fail "a user Scratchpads copy exists before the page control"
-cp -R -- "$repo/shell/plugins/vgs.scratchpads" "$sp_copy"
-python3 - "$sp_copy/Service.qml" <<'PYEDIT'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-s = p.read_text()
-a = "window class in [Plugins](page:vgs.scratchpads/Settings)."
-assert s.count(a) == 1
-p.write_text(s.replace(a, "window class in Plugins."))
-PYEDIT
+sp_control_source=
+sp_release_page_control() {
+  [[ -n $sp_control_source ]] || return 0
+  release_plugin_control vgs.scratchpads "$sp_control_source" || return
+  sp_control_source=
+}
+sp_abandon_page_control() {
+  [[ -n $sp_control_source ]] || return 0
+  sp_release_page_control || return
+  rescan "the shipped Scratchpads service returns after abandoning the page control"
+}
+smoke_row_abandon=(sp_abandon_page_control)
+publish_plugin_control scratchpads-plain-notice vgs.scratchpads sp_control_source ||
+  { fail "could not publish the scratchpads-plain-notice control"; return 1; }
 rescan "the Scratchpads page control is scanned"
 expect_poll "the page control's Scratchpads service is built" True record_exists "$sp_id"
 notes_on "scratchpads page control"
@@ -335,8 +339,9 @@ sp_page_control() { (failures=0 behaviour_failures=0; sp_page_check >"$sandbox/s
 expect "control: a no-pad notice with plain page words fails both link checks" 2 sp_page_control
 sed 's/^/  CONTROL  /' "$sandbox/scratchpads-page-control.log"
 notes_off "scratchpads page control"
-rm -rf -- "${sp_copy:?}"
+sp_release_page_control
 rescan "the shipped Scratchpads service returns after the page control"
+smoke_row_abandon=()
 expect_poll "the shipped Scratchpads service is built after the page control" True record_exists "$sp_id"
 settings_page_open "$sp_id"
 expect "pad 1's Remove button is clicked" clicked sp_remove 1
@@ -585,7 +590,7 @@ sp_starts_before="$(sp_starts)"
 # Control: a background that takes no click. The tree keeps the gaps, so
 # the press beside the pad lands beside its window.
 if copy_tree scratchpads-background \
-  && edit_tree scratchpads-background shell/plugins/vgs.scratchpads/Background.qml '        enabled: root.shown' '        enabled: false'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" scratchpads-background "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-scratchpads-background" "$sandbox/scratchpads-background.log" || fail "the Scratchpads background control shell starts"
   expect_poll "control: the Scratchpads service is built" True record_exists "$sp_id"
@@ -612,14 +617,15 @@ if copy_tree scratchpads-background \
   expect "one window of the pad's class runs after the restart" 1 sp_windows
   sp_press || fail "typing the pad's key to hide after the restart failed"
   expect_poll "the key hides the pad after the restart" hidden sp_state
+else
+  fail "the Scratchpads background control could not prepare its copy"
 fi
 
 # Control: a layer that keeps the gaps but writes no focus hook and no
 # refit on a layout change.
 sp_stopped=false
 if copy_tree scratchpads-hooks \
-  && edit_tree scratchpads-hooks shell/Core/HyprlandLayer.js 'if visible ~= nil and current ~= pads.prefix .. name then hide(name, visible.monitor, false) end' 'local _ = visible' \
-  && edit_tree scratchpads-hooks shell/Core/HyprlandLayer.js '        "    hl.on(\"monitor.layout_changed\", refit)",' ''; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" scratchpads-hooks "$sandbox"; then
   stop_shell
   sp_stopped=true
   start_shell "$sandbox/tree-scratchpads-hooks" "$sandbox/scratchpads-hooks.log" || fail "the Scratchpads hooks control shell starts"
@@ -627,11 +633,13 @@ if copy_tree scratchpads-hooks \
   sp_screen_rows "control: " "$sp_screen_output"
   sp_refit_rows "control: " differs
   stop_shell
+else
+  fail "the Scratchpads hooks control could not prepare its copy"
 fi
 
 # Control: a layer that writes no gaps for a pad.
 if copy_tree scratchpads-gaps \
-  && edit_tree scratchpads-gaps shell/Core/HyprlandLayer.js '        "        hl.workspace_rule({ workspace = pads.prefix .. name, gaps_in = 0, gaps_out = { top = top, right = width - w - left, bottom = height - h - top, left = left } })",' ''; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" scratchpads-gaps "$sandbox"; then
   stop_shell
   sp_stopped=true
   start_shell "$sandbox/tree-scratchpads-gaps" "$sandbox/scratchpads-gaps.log" || fail "the Scratchpads gaps control shell starts"
@@ -644,6 +652,8 @@ if copy_tree scratchpads-gaps \
   sp_press || fail "control: typing the pad's key to hide in the gaps copy failed"
   expect_poll "control: the key hides the pad in the gaps copy" hidden sp_state
   stop_shell
+else
+  fail "the Scratchpads gaps control could not prepare its copy"
 fi
 if [[ $sp_stopped == true ]]; then
   start_shell "$repo" "$sandbox/scratchpads-restart-2.log" || fail "the shell starts again after the layer controls"

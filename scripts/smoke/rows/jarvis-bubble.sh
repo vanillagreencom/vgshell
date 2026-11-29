@@ -22,6 +22,9 @@
 # Session observation at the scripted capture port's actual open call.
 # Widget removal, bar unmapping and a widget on only the unfocused output
 # must withdraw capture. These are state/order probes, not timing budgets.
+# loads: scripts/qml_controls.py scripts/qml_source.py -- the row's mutation process reads these source locators
+# loads: shell/plugins/vgs.jarvis/Widget.qml shell/plugins/vgs.jarvis/Bubble.qml shell/plugins/vgs.jarvis/Service.qml shell/plugins/vgs.jarvis/Words.qml shell/plugins/vgs.jarvis/ParticleOrb.qml -- the mutation process reads these copied components
+# loads: shell/plugins/vgs.jarvis/backend/jarvisd.js shell/plugins/vgs.jarvis/backend/ChainedEngine.js -- the scripted fixture prepares these copied inputs
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_parent_tree="$jarvis_fixture_tree" jarvis_fixture_parent_shim="$jarvis_fixture_shim"
@@ -808,23 +811,12 @@ jarvis_key_intents="$jarvis_key_gates/received-intents.jsonl"
 mkdir -p -- "$jarvis_key_gates"
 # Each disposable daemon has its own command inputs. Preserve its cumulative
 # call accounts, but never deliver a predecessor's unconsumed gate to it.
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_bubble_parent_gates" "$jarvis_key_gates" <<'PY'
-from pathlib import Path
-import json,sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-source=p.read_text()
-changed=source
-for suffix in ("", "/received-intents.jsonl"):
-    needle=json.dumps(sys.argv[2]+suffix)
-    assert changed.count(needle)==1, needle
-    changed=changed.replace(needle,json.dumps(sys.argv[3]+suffix))
-assert changed!=source
-p.write_text(changed)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-bubble-routes \
+  "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_bubble_parent_gates" "$jarvis_key_gates"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" --held-approvals "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" --chained-engine "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
-# Instrument only this row's disposable scripted port, not the daemon or
-# the production admission judge.
+# The scripted preparer emitted this private sibling module beside the
+# daemon. Enrich its receipt with the state at the actual capture open.
 python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" <<'PY'
 from pathlib import Path
 import sys
@@ -843,13 +835,16 @@ jarvis_bubble_select() {
   jarvis_fixture_begin "$sandbox/tree-jarvis-bubble-input" "$sandbox/tree-jarvis-bubble-input.commands"
   jarvis_key_resume_marker
 }
+jarvis_bubble_control() { # CONTROL
+  python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-bubble-$1" "$jarvis_fixture_tree"
+}
 jarvis_rescan
 jarvis_enable
 expect_poll "no requirement notice stands over the bubble's client" null notice_shown
 expect_poll "ready idle maps no bubble" 0 layer_count vgs:layer
 expect "the Jarvis widget unplaces without disabling its service" ok ipc shell setPluginPlaced vgs.jarvis false
 expect "the build contains no Jarvis bar widget" 0 jarvis_bubble_widgets
-if ! open_other "$sandbox/toplevel-jarvis-bubble.log"; then fail "the client below Jarvis maps"; exit 1; fi
+if ! open_other "$sandbox/toplevel-jarvis-bubble.log"; then fail "the client below Jarvis maps"; return 1; fi
 jarvis_bubble_client="$other_pid"
 expect_poll "the client below Jarvis has keyboard focus" '["smoke.other", "Other window"]' active_window
 jarvis_bubble_begin
@@ -1139,18 +1134,7 @@ jarvis_key_stop
 jarvis_key_stop_assertion
 jarvis_disable
 jarvis_bubble_select
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Widget.qml" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); needle='    id: root'
-assert s.count(needle)==1
-# Plugins.createWidget hands the widget its actual owning bar, whose
-# screen is assigned by the core. This fixture hides only one copy.
-changed=s.replace(needle, needle+'\n    visible: bar === null || bar.screen === null || bar.screen.name !== "SMOKE-JARVIS"')
-assert changed!=s
-p.write_text(changed)
-PY
+jarvis_bubble_control one-output
 jarvis_rescan
 jarvis_enable
 expect "the indicator fixture places the real Jarvis widget" ok ipc shell setPluginPlaced vgs.jarvis true
@@ -1310,47 +1294,24 @@ jarvis_disable
 # The position reader must reject that reversal, regardless of button copy.
 for jarvis_bubble_mutant in geometry console console-drag focus words role lines head generation look idle-stop approval-key approval-button approval-cancel approval-shown approval-caption approval-kind approval-path approval-role approval-order; do
   jarvis_bubble_select
-  jarvis_bubble_mutation_file="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml"
-  if [[ $jarvis_bubble_mutant == head ]]; then
-    jarvis_bubble_mutation_file="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Words.qml"
-  fi
-  [[ $jarvis_bubble_mutant != look ]] || jarvis_bubble_mutation_file="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/ParticleOrb.qml"
-  if [[ $jarvis_bubble_mutant == approval-key || $jarvis_bubble_mutant == approval-shown || $jarvis_bubble_mutant == console-drag ]]; then
-    jarvis_bubble_mutation_file="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Service.qml"
-  fi
-  if [[ $jarvis_bubble_mutant == approval-kind || $jarvis_bubble_mutant == approval-path ]]; then
-    jarvis_bubble_mutation_file="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js"
-  fi
-  python3 - "$jarvis_bubble_mutation_file" "$jarvis_bubble_mutant" <<'PY'
+  case "$jarvis_bubble_mutant" in
+    approval-kind|approval-path)
+      # Change only the request emitted by the generated scripted port.
+      python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" "$jarvis_bubble_mutant" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); assert not p.is_symlink()
 needle,replacement={
-    "geometry": ("anchors.bottomMargin: root.look.layout.bottom", "anchors.bottomMargin: root.look.layout.bottom + root.look.layout.gap"),
-    "console": ("root.overConsole && root.hold !== null", "false"),
-    "console-drag": ('root.consoleBox !== null || root.consoleKey', 'root.consoleKey'),
-    "focus": ("screen.name === service.focusedOutput", "true"),
-    "words": ('caption !== null && caption.role', "false && caption.role"),
-    "role": ('&& caption.role === "assistant" &&', "&&"),
-    "lines": ("window: root.look.words.lines", "window: root.look.words.lines + 1"),
-    "head": ("y: (root.window - 1 - index) * root.lineBox + root.lift", "y: index * root.lineBox + root.lift"),
-    "generation": ("caption.gen === state.gen", "true"),
-    "look": ("readonly property var tone: look.state[phase]", "readonly property var tone: look.state.idle"),
-    "idle-stop": ("visible: Session.canStop(root.state)", "visible: true"),
-    "approval-key": ('() => confirmApproval(displayedApproval(), "key")', '() => {}'),
-    "approval-button": ('root.service.confirmApproval(root.displayedHold, "button")', 'void root.displayedHold'),
-    "approval-cancel": ('root.service.cancelApproval(root.displayedHold)', 'void root.displayedHold'),
-    "approval-shown": ('send({ type: "shown", id: hold.id });', 'void hold;'),
-    "approval-caption": ('|| root.hold !== null ? ""', '? ""'),
     "approval-kind": ('id: "files.delete", args:', 'id: "files.read", args:'),
     "approval-path": ('path: "/home/fixture/draft.txt"', 'path: "/home/fixture/other.txt"'),
-    "approval-role": ('variant: "ghost"', 'variant: "secondary"'),
-    "approval-order": ('id: answerButtons', 'id: answerButtons\n                    layoutDirection: Qt.RightToLeft')
 }[sys.argv[2]]
 s=p.read_text(); assert s.count(needle)==1
 changed=s.replace(needle,replacement); assert changed!=s
 p.write_text(changed)
 PY
+      ;;
+    *) jarvis_bubble_control "$jarvis_bubble_mutant" ;;
+  esac
   jarvis_rescan
   jarvis_enable
   case "$jarvis_bubble_mutant" in
@@ -1478,30 +1439,7 @@ done
 # is excused after the control; the normal bubble remains subject to the row.
 check_unexpected_log "the bubble before the binding control" "$instance_log"
 jarvis_bubble_select
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text()
-edits=[
-    ('readonly property var prompt: View.approvalPrompt(root.hold)', '''readonly property bool filePrompt: root.hold !== null && root.hold.purpose === "action"
-                    && (root.hold.tool === "apps.open" || root.hold.tool.startsWith("files.") || root.hold.tool === "harness.files")
-                readonly property var lines: root.hold === null ? [] : root.hold.text.split("\\n")'''),
-    ('prompt !== null && prompt.filePrompt', 'filePrompt'),
-    ('prompt.detail', 'lines.length > 2'),
-    ('approvalText.prompt === null ? "" : approvalText.prompt.question', 'approvalText.filePrompt ? approvalText.lines[0] : root.hold === null ? "" : root.hold.text'),
-    ('approvalText.prompt === null ? "" : approvalText.prompt.path', 'approvalText.filePrompt ? approvalText.lines[1] : ""'),
-    ('approvalText.prompt === null ? "" : approvalText.prompt.payload', 'approvalText.filePrompt ? approvalText.lines.slice(2).join("\\n") : ""'),
-    ('id: fullPath\n                width: parent.width\n                visible: text !== ""',
-     'id: fullPath\n                width: parent.width\n                visible: approvalText.filePrompt && text !== ""'),
-    ('leftPadding: payloadArea.rightInset\n                    visible: text !== ""',
-     'leftPadding: payloadArea.rightInset\n                    visible: approvalText.filePrompt && text !== ""')]
-for needle,replacement in edits:
-    assert s.count(needle)==1
-    s=s.replace(needle,replacement)
-assert s!=p.read_text()
-p.write_text(s)
-PY
+jarvis_bubble_control approval-bindings
 jarvis_rescan
 jarvis_enable
 jarvis_bubble_approval action
@@ -1583,20 +1521,7 @@ else
 fi
 jarvis_disable
 jarvis_bubble_select
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text()
-needle='wanted && visible && host !== null && host.presented === true'
-assert s.count(needle)==1
-changed=s.replace(needle, 'wanted')
-capture='presented && !hidden && orb.visible'
-assert s.count(capture)==1
-changed=changed.replace(capture, 'presented && !hidden')
-assert changed!=s
-p.write_text(changed)
-PY
+jarvis_bubble_control lost-host
 jarvis_rescan
 jarvis_enable
 jarvis_bubble_begin

@@ -1,13 +1,90 @@
 #!/usr/bin/env python3
-"""Controls for the glyph discriminator; the row holds the real slow-path control."""
+"""Source preparation and glyph controls. The row runs the real slow path."""
+# loads: scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the controls prepare and compare disposable copies
 import importlib.util
+import os
 from pathlib import Path
+import sys
+import tempfile
+from textwrap import dedent
 import unittest
+from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/smoke"))
 spec = importlib.util.spec_from_file_location(
-    "launcher_latency", Path(__file__).parent / "smoke/launcher-latency.py")
+    "launcher_latency", ROOT / "scripts/smoke/launcher-latency.py")
 latency = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(latency)
+
+
+class Instrument(unittest.TestCase):
+    def test_reflow_preserves_input_order_and_isolates_the_slow_arm(self):
+        cases = (
+            ("single line", "event.accepted = root.handleKey(event);", "keyHintResolver(colors, part)"),
+            ("reflowed", "event.accepted /* handled */ =\n            root.handleKey(/* pressed */ event);",
+             "keyHintResolver(\n            /* shared ground */ colors,\n            part)"),
+        )
+        for layout, assignment, resolver in cases:
+            with self.subTest(layout=layout):
+                self.check_input_order_and_slow_arm(assignment, resolver)
+
+    def check_input_order_and_slow_arm(self, assignment, resolver):
+        # The smoke row instruments the shipped files. These fixtures own the
+        # layouts so formatting changes in the shell cannot break the control.
+        launcher = dedent("""\
+            Item {
+                id: root
+                function setFilter(next) {
+                    freezeCardTop();
+                    rebuildDisplay();
+                }
+                TextInput {
+                    id: field
+                    Keys.onPressed: event => {
+                        ASSIGNMENT
+                    }
+                    onTextEdited: root.setFilter(text)
+                }
+            }
+        """).replace("ASSIGNMENT", assignment)
+        theme = dedent("""\
+            Singleton {
+                id: root
+                function keyHintInk(colors, part) {
+                    return toColor(ThemeLogic.formatColor(RESOLVER));
+                }
+            }
+        """)
+        stock_theme = theme.replace("RESOLVER", resolver)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, VGSHELL_WORLD_ROOT=directory):
+            for mode in ("normal", "slow"):
+                with self.subTest(mode=mode):
+                    tree = Path(directory) / "tmp/vgshell-smoke.launcher" / f"tree-launcher-latency-{mode}"
+                    launcher_copy, theme_copy = tree / latency.LAUNCHER, tree / latency.THEME
+                    for path, source in ((launcher_copy, launcher), (theme_copy, stock_theme)):
+                        path.parent.mkdir(parents=True)
+                        path.write_text(source)
+                    latency.prepare(tree, slow=mode == "slow")
+                    observed = launcher_copy.read_text()
+                    start = observed.index("function setFilter(next)")
+                    end = observed.index("TextInput", start)
+                    filter_body = observed[start:end]
+                    self.assertLess(filter_body.index('latencyNote("filter-begin"'), filter_body.index("freezeCardTop()"))
+                    self.assertLess(filter_body.index("rebuildDisplay()"), filter_body.index('latencyNote("filter-end"'))
+                    start = observed.index("Keys.onPressed:")
+                    end = observed.index("onTextEdited:", start)
+                    keys = observed[start:end]
+                    edges = ['latencyNote("press"', assignment, 'Keys.onReleased:',
+                             'latencyNote("release"', 'event.accepted = false;']
+                    positions = [keys.index(edge) for edge in edges]
+                    self.assertEqual(positions, sorted(positions))
+                    self.assertIn("field.positionToRectangle(1).x - field.positionToRectangle(0).x", observed)
+                    for event in ("press", "release", "filter-begin", "filter-end"):
+                        self.assertEqual(observed.count(f'latencyNote("{event}"'), 1)
+                    expected_resolver = resolver if mode == "normal" else "ThemeLogic.keyHintInk(source.values, colors, part)"
+                    expected = theme.replace("RESOLVER", expected_resolver)
+                    self.assertEqual(theme_copy.read_text(), expected)
 
 
 class FirstChangedGlyph(unittest.TestCase):

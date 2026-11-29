@@ -46,6 +46,9 @@
 # --input DIR preserves prepared input through private mounts, read-only.
 # --nix-store DIR copies an exported /nix into the owned root and binds that
 # copy at /nix, writable. D113 owns the root built from host mounts.
+# --vpn-state gives the shell and prefixed system-step fixture one writable
+# directory at /var/lib/vgshell and <root>/system-root/var/lib/vgshell.
+# --vpn-state --check requires both paths to name that owned directory.
 # --secrets starts the selftest's filtered bus outside the namespace and
 # binds only its socket inside. --sign-in VARIABLE DIR declares the selected
 # account directory, its variable and its writable bind. Neither exception
@@ -74,7 +77,7 @@
 # /tmp/vr/owned binds it. It drops the read-only host, the private /tmp and
 # /dev/shm, the unshared network and the PID namespace, so it refuses the
 # declarations that need a mount namespace or a host view of its own:
-#   gpu-fence: refused: throwaway=<--secrets|--sign-in|--nix-store|--sys|--dev>
+#   gpu-fence: refused: throwaway=<--secrets|--sign-in|--nix-store|--vpn-state|--sys|--dev>
 # A nested call inherits the throwaway world only when VGSHELL_WORLD_ROOT
 # holds that world's `throwaway` marker and the owner the root's name
 # records is a live ancestor of the caller. Every throwaway start, declared
@@ -169,6 +172,7 @@
 #   gpu-fence: status=not-measured reason=entry-unclassified path=<path>
 #   gpu-fence: status=not-measured reason=links-unreadable count=<n>
 #   gpu-fence: status=not-measured reason=fonts-unreadable path=<path>
+#   gpu-fence: status=not-measured reason=vpn-state-mount path=<path>
 #   gpu-fence: status=not-measured reason=limits-unreadable path=<path>
 set -euo pipefail
 
@@ -193,6 +197,7 @@ fault() {
     entry-unclassified) note "  an entry under the device tree is no node sysfs lists and no link, so the namespace cannot place it" ;;
     links-unreadable) note "  the links under the device tree could not be resolved" ;;
     fonts-unreadable) note "  the host's fontconfig file could not be read, so the world cannot keep the bundled font families to their copies" ;;
+    vpn-state-mount) note "  the world could not prove the VPN state fixture" ;;
     limits-unreadable) note "  the data limit this process runs under could not be read" ;;
     *) note "  internal error: no text for this reason" ;;
   esac
@@ -208,6 +213,9 @@ checkout="$(cd -- "${self%/*}/../.." && pwd -P)"
 outputs=()
 inputs=()
 nix_store=""
+vpn_state=false
+vpn_state_path=/var/lib/vgshell
+vpn_state_host_path=""
 output_roots=()
 keep=false
 fresh=false
@@ -241,6 +249,7 @@ while (($#)); do
       esac ;;
     --keep) keep=true; shift ;;
     --fresh) fresh=true; shift ;;
+    --vpn-state) vpn_state=true; shift ;;
     --net) network=(); shift ;;
     --secrets) secrets=true; shift ;;
     --) shift; break ;;
@@ -414,6 +423,65 @@ fenced() {
   [[ $host_readonly == true && -n $own_root && $runtime_device == "$own_device" && $runtime_root == "$own_root/runtime" ]]
 }
 
+# Check the fixed path without writing to it. Both readers must reach the
+# backing directory of this world, even when the enclosing world has one.
+vpn_state_mounted() {
+  local root="${VGSHELL_WORLD_ROOT:-}" backing
+  [[ -n $root ]] || return 1
+  backing="$root/system-root$vpn_state_path"
+  [[ -d $backing && ! -L $backing && -w $backing &&
+     -d $vpn_state_path && ! -L $vpn_state_path && -w $vpn_state_path &&
+     $backing -ef $vpn_state_path ]]
+}
+
+# D113: build the parent directories inside bubblewrap's empty root. A
+# bind below the host /var would need a host write if any target is absent.
+# Reconstruct each surrounding entry as a read-only bind or the same link.
+mount_host_entries() { # DIRECTORY [EXCLUDED_PATH...]
+  local directory="${1%/}" excluded host_entry target
+  shift
+  for host_entry in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
+    [[ -e $host_entry || -L $host_entry ]] || continue
+    for excluded in "$@"; do
+      [[ $host_entry != "$excluded" ]] || continue 2
+    done
+    if [[ -L $host_entry ]]; then
+      target="$(readlink -- "$host_entry")" || { fault root-failed "symlink=$host_entry"; exit 77; }
+      root_mounts+=(--symlink "$target" "$host_entry")
+    else
+      root_mounts+=(--ro-bind "$host_entry" "$host_entry")
+    fi
+  done
+}
+
+mount_vpn_state() {
+  local parent
+  for parent in /var /var/lib; do
+    if [[ -L $parent || ( -e $parent && ! ( -d $parent && -r $parent && -x $parent ) ) ]]; then
+      fault vpn-state-mount "path=$parent"
+      exit 77
+    fi
+  done
+  root_mounts+=(--dir /var --dir /var/lib)
+  mount_host_entries /var /var/lib
+  mount_host_entries /var/lib "$vpn_state_path"
+  mkdir -p -- "$fence_dir/system-root$vpn_state_path" ||
+    { fault vpn-state-mount "path=$fence_dir/system-root$vpn_state_path"; exit 77; }
+}
+
+# A caller declaration must not make the fixture or one of its parents
+# refer to the host again. Check each output before creating it.
+vpn_state_disjoint() { # KIND RESOLVED_PATH
+  local path="$2" reserved
+  [[ $vpn_state == true ]] || return 0
+  for reserved in "$vpn_state_path" "$vpn_state_host_path"; do
+    if [[ $path == / || $path == "$reserved" || $path == "$reserved/"* || $reserved == "$path/"* ]]; then
+      note "refused: $1=$path reserved=$reserved"
+      exit 2
+    fi
+  done
+}
+
 # invariant NAME=VALUE: a value this script sets itself holds none of its
 # cases.
 invariant() { fault invariant "$1"; exit 77; }
@@ -531,6 +599,7 @@ world_kind() {
   [[ $secrets == false ]] || { note "refused: throwaway=--secrets"; exit 2; }
   [[ -z $sign_in_name ]] || { note "refused: throwaway=--sign-in"; exit 2; }
   [[ -z $nix_store ]] || { note "refused: throwaway=--nix-store"; exit 2; }
+  [[ $vpn_state == false ]] || { note "refused: throwaway=--vpn-state"; exit 2; }
   throwaway_host
   world=throwaway
 }
@@ -698,6 +767,10 @@ inside() {
   (($#)) || { note "refused: argument=--inside"; exit 2; }
   for line in "${proof[@]}"; do note "$line"; done
   [[ $broken == false ]] || exit 77
+  if [[ $vpn_state == true ]] && ! vpn_state_mounted; then
+    fault vpn-state-mount "path=$vpn_state_path"
+    exit 77
+  fi
   line="$(data_limit)" || { fault limits-unreadable "path=/proc/$$/limits"; exit 77; }
   note "ceiling=data limit=${line%% *}"
   # The proof's env has given back the stops bubblewrap's monitor ignores;
@@ -837,7 +910,8 @@ case "$mode" in
     world_kind
     case "$world" in
       bwrap)
-        if exposed || ! fenced; then exit 1; fi ;;
+        if exposed || ! fenced; then exit 1; fi
+        [[ $vpn_state == false ]] || vpn_state_mounted || exit 1 ;;
       throwaway)
         [[ $inherited_world == true && -w $VGSHELL_WORLD_ROOT ]] || exit 1 ;;
       *) invariant "world=$world" ;;
@@ -854,7 +928,9 @@ case "$mode" in
     world_kind
     case "$world" in
       bwrap)
-        if [[ $fresh == false ]]; then ! fenced || exposed || exec "$@"; fi
+        if [[ $fresh == false ]] && fenced && ! exposed; then
+          if [[ $vpn_state == false ]] || vpn_state_mounted; then exec "$@"; fi
+        fi
         command -v bwrap >/dev/null 2>&1 || { fault bwrap-missing; exit 77; } ;;
       throwaway)
         # An inherited throwaway world is reused as an inherited namespace
@@ -884,6 +960,12 @@ case "$mode" in
     for limit in $inherited; do
       [[ $limit == unlimited ]] || ((limit >= ceiling)) || ceiling=$limit
     done
+    if [[ $vpn_state == true ]]; then
+      vpn_state_host_path="$(realpath -m -- "$vpn_state_path")" ||
+        { fault vpn-state-mount "path=$vpn_state_path"; exit 77; }
+      scratch_parent="$(realpath -e -- "${TMPDIR:-/tmp}")" || { fault root-failed; exit 77; }
+      vpn_state_disjoint tmpdir "$scratch_parent"
+    fi
     reap_orphans gpu-fence vgshell-world. "$world_ns" '^[A-Za-z0-9]{6}$'
     kind=r
     [[ $keep == false ]] || kind=k
@@ -893,18 +975,16 @@ case "$mode" in
     trap release EXIT
     mkdir -p -- "$fence_dir"/{home,config,data,state,cache,tmp,runtime}
     chmod 700 -- "$fence_dir" "$fence_dir/runtime"
-    root_mounts=()
+    root_mounts=() skipped_top=""
+    if [[ -n $nix_store ]]; then skipped_top=/nix; fi
     # D113: bubblewrap's empty root admits /nix even when the host lacks it.
     # A top-level host entry created after this enumeration stays invisible.
-    for host_entry in /* /.[!.]* /..?*; do
-      [[ -e $host_entry || -L $host_entry ]] || continue
-      [[ $host_entry != /nix || -z $nix_store ]] || continue
-      if [[ -L $host_entry ]]; then
-        root_mounts+=(--symlink "$(readlink -- "$host_entry")" "$host_entry")
-      else
-        root_mounts+=(--ro-bind "$host_entry" "$host_entry")
-      fi
-    done
+    if [[ $vpn_state == true ]]; then
+      mount_host_entries / /var "$skipped_top"
+      mount_vpn_state
+    else
+      mount_host_entries / "$skipped_top"
+    fi
     if [[ -n $nix_store ]]; then
       mkdir -- "$fence_dir/nix"
       cp -a --reflink=auto -- "$nix_store/." "$fence_dir/nix/"
@@ -976,6 +1056,11 @@ case "$mode" in
     # Mask caller runtime even when its path is outside /tmp. No source from
     # it is mounted back, except the filtered selftest proxy socket below.
     if [[ -n ${XDG_RUNTIME_DIR:-} && $XDG_RUNTIME_DIR != /tmp && $XDG_RUNTIME_DIR != /tmp/* ]]; then
+      if [[ $vpn_state == true ]]; then
+        caller_runtime="$(realpath -m -- "$XDG_RUNTIME_DIR")" ||
+          { note "refused: runtime=$XDG_RUNTIME_DIR reason=resolve-failed"; exit 2; }
+        vpn_state_disjoint runtime "$caller_runtime"
+      fi
       mounts+=(--perms 0700 --tmpfs "$XDG_RUNTIME_DIR")
     fi
     skipped_service_masks=()
@@ -1010,10 +1095,12 @@ case "$mode" in
     git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir="$checkout/.git"
     for input in "${inputs[@]}"; do
       input="$(realpath -e -- "$input")" && [[ -d $input ]] || { note 'refused: input=unreadable'; exit 2; }
+      vpn_state_disjoint input "$input"
       mounts+=(--ro-bind "$input" "$input")
     done
     for output in "${outputs[@]}"; do
       output="$(realpath -m -- "$output")" || { note "refused: output=$output reason=resolve-failed"; exit 2; }
+      vpn_state_disjoint output "$output"
       for protected in "$checkout" "$git_dir" "${HOME:-/}" /tmp /dev /run/dbus /run/tailscale "${XDG_RUNTIME_DIR:-$world_runtime}"; do
         protected="$(realpath -m -- "$protected")" || { note "refused: protected=$protected reason=resolve-failed"; exit 2; }
         if [[ $protected == "$output" || $protected == "$output/"* || $output == / ]]; then
@@ -1025,6 +1112,7 @@ case "$mode" in
       output_roots+=("$output")
     done
     if [[ -n $sign_in_name ]]; then
+      vpn_state_disjoint sign-in "$sign_in_dir"
       mounts+=(--bind "$sign_in_dir" "$sign_in_dir")
       environment+=(--setenv "$sign_in_name" "$sign_in_dir")
     fi
@@ -1059,6 +1147,9 @@ case "$mode" in
         note 'refused: selftest=proxy-not-started'; exit 2
       fi
       mounts+=(--ro-bind "$fence_dir/secrets-bus" "$world_runtime/secrets-bus")
+    fi
+    if [[ $vpn_state == true ]]; then
+      mounts+=(--bind "$fence_dir/system-root$vpn_state_path" "$vpn_state_path")
     fi
     # With no AMD node nothing under /dev changes, and nothing is proved.
     if ((${#hidden[@]} == 0)); then rebuild=(); kept=(); fi
@@ -1096,7 +1187,9 @@ case "$mode" in
     # rest, so bubblewrap and all it starts inherit both, and the monitor
     # keeps the pid the fence started.
     fence=(prlimit "--data=$ceiling:$ceiling" --core=0 -- "${fence[@]}")
-    proof=(-- env --default-signal=TERM,INT,HUP "$BASH" "$self" --inside "${hidden[@]}" -- "${kept[@]}" --)
+    proof=(-- env --default-signal=TERM,INT,HUP "$BASH" "$self")
+    if [[ $vpn_state == true ]]; then proof+=(--vpn-state); fi
+    proof+=(--inside "${hidden[@]}" -- "${kept[@]}" --)
     case "$world" in
       bwrap)
         status=0

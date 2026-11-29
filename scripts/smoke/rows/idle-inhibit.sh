@@ -59,11 +59,13 @@
 # A held watch is read 3 s after it was created, three times its 1 s time,
 # since no event marks a watch that stays active. The report's fixed
 # threshold has no setting. The two proofs each wait the shipped 60 s once
-# from an input. The two controls that read session idle use copies whose
-# observer and view are edited to 5 s and 4 s, so they wait 5 s. Every other
-# reading polls through expect_poll; no latency budget is claimed.
+# from an input. The two controls that read session idle set their copies'
+# observer and view to 5 s and 4 s through the Probe, then wait 5 s from
+# fresh input. Every other reading polls through expect_poll; no latency
+# budget is claimed.
 # loads: shell/Hosts/CoverHost.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/IdleRegistry.qml -- loads past the mutation process the row runs
 set -euo pipefail
 ii_bus="unix:path=$rt_dir/bus"
 ii_client="$repo/scripts/smoke/fixtures/idle-inhibit/client.py"
@@ -79,15 +81,43 @@ case "$ii_saver_enabled" in
   *) fail "the screensaver's enabled state is unreadable: $ii_saver_enabled" ;;
 esac
 cp -- "$ii_config" "$ii_saved"
+if [[ -e $ii_fixture || -L $ii_fixture ]]; then
+  fail "the idle-watch fixture path is already occupied"
+  return 1
+fi
+ii_ttfx_keep="$(mktemp -d "$sandbox/idle-inhibit-ttfx.XXXXXX")"
+if [[ -e $shim/ttfx || -L $shim/ttfx ]]; then
+  cp -a -- "$shim/ttfx" "$ii_ttfx_keep/incoming"
+fi
+source "$repo/scripts/smoke/power-fakes.sh"
+ii_ttfx_active=false
+ii_restore_ttfx() {
+  [[ $ii_ttfx_active == true ]] || return 0
+  if [[ -e $ii_ttfx_keep/incoming || -L $ii_ttfx_keep/incoming ]]; then
+    mv -T -- "$ii_ttfx_keep/incoming" "$shim/ttfx" || return
+  else
+    rm -f -- "${shim:?}/ttfx" || return
+  fi
+  ii_ttfx_active=false
+}
+ii_abandon() {
+  local status=0
+  ii_restore_ttfx || status=1
+  power_idle_inhibit_stop || status=1
+  power_logind_stop || status=1
+  user_config_restore "$ii_saved" || status=1
+  rm -rf -- "${ii_fixture:?}" || status=1
+  return "$status"
+}
+smoke_row_abandon=(ii_abandon)
 mkdir -p -- "$ii_fixture"
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.idlewatch/." "$ii_fixture/"
-cp -- "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$shim/ttfx"
-chmod 755 "$shim/ttfx"
-source "$repo/scripts/smoke/power-fakes.sh"
+cp -- "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$ii_ttfx_keep/stand-in"
+chmod 755 "$ii_ttfx_keep/stand-in"
+ii_ttfx_active=true
+mv -T -- "$ii_ttfx_keep/stand-in" "$shim/ttfx"
 power_logind_start
 power_idle_inhibit_start
-ii_abandon() { power_idle_inhibit_stop; power_logind_stop; }
-smoke_row_abandon=(ii_abandon)
 expect "the session idle report has the logind stand-in" ready power_sleep_transport_ready
 printf '2\n' >"$power_sleep_replies/Display"
 
@@ -213,15 +243,8 @@ ii_after() { # SECONDS
   local left=$((ii_input_at + $1 * 1000 - $(now_ms)))
   if ((left > 0)); then sleep "$((left / 1000)).$(printf '%03d' $((left % 1000)))"; fi
 }
+# Both short controls start with the five-second input monitor in mutate.py.
 ii_copy_report_s=5
-ii_short_report() { # NAME
-  edit_tree "$1" shell/Core/IdleRegistry.qml \
-    $'        id: sessionIdle\n        timeout: 60' \
-    $'        id: sessionIdle\n        timeout: '"$ii_copy_report_s" \
-    && edit_tree "$1" shell/Core/IdleRegistry.qml \
-      $'        id: inhibitedIdle\n        timeout: 59' \
-      $'        id: inhibitedIdle\n        timeout: '"$((ii_copy_report_s - 1))"
-}
 # ii_preset_idle: the stand-in's record ends with SetIdleHint true on the
 # Display session, as a previous shell's idle report leaves it.
 ii_preset_idle() {
@@ -453,7 +476,7 @@ fi
 
 # Control: a core whose monitors ignore the pause.
 copy_tree idle-inhibit-unpaused
-if edit_tree idle-inhibit-unpaused shell/Core/IdleRegistry.qml '            enabled: !root.holdsStage(stage)' '            enabled: true'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-unpaused "$sandbox"; then
   start_shell "$sandbox/tree-idle-inhibit-unpaused" "$sandbox/idle-inhibit-unpaused.log"
   expect_poll "control: the unpaused copy takes the name" "$ii_free" ii_pause
   ii_start "$ii_bus" "$sandbox/idle-inhibit-unpaused-hold.log" hold >/dev/null || fail "control: the unpaused copy's caller did not start"
@@ -462,12 +485,13 @@ if edit_tree idle-inhibit-unpaused shell/Core/IdleRegistry.qml '            enab
   ii_must_fail "a core whose monitors ignore the pause lets the watch go idle while inhibited" "an inhibit holds a 1 s watch past its time" ii_held_check "an inhibit holds a 1 s watch past its time"
   ii_end "$ii_unpaused" TERM
   stop_shell || :
+else
+  fail "the unpaused control could not prepare its copy"
 fi
 
 # Control: a core whose report observer drops its transitions.
 copy_tree idle-inhibit-unreported
-if edit_tree idle-inhibit-unreported shell/Core/IdleRegistry.qml '        onIsIdleChanged: idleHint.report(isIdle)' '        onIsIdleChanged: {}' \
-  && ii_short_report idle-inhibit-unreported; then
+if python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-unreported "$sandbox"; then
   : >"$power_gdbus_calls"
   start_shell "$sandbox/tree-idle-inhibit-unreported" "$sandbox/idle-inhibit-unreported.log"
   expect_poll "control: the unreported copy takes the name" "$ii_free" ii_pause
@@ -475,21 +499,25 @@ if edit_tree idle-inhibit-unreported shell/Core/IdleRegistry.qml '        onIsId
   ii_after "$ii_copy_report_s"
   ii_must_fail "a core whose observer drops its transitions leaves the session unreported" "60 s without input reports the session idle" ii_report_check
   stop_shell || :
+else
+  fail "the unreported control could not prepare its copy"
 fi
 
 # Control: a core whose report observer sends nothing on its start.
 copy_tree idle-inhibit-unseeded
-if edit_tree idle-inhibit-unseeded shell/Core/IdleRegistry.qml '        Component.onCompleted: idleHint.report(isIdle)' '        Component.onCompleted: {}'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-unseeded "$sandbox"; then
   ii_preset_idle
   start_shell "$sandbox/tree-idle-inhibit-unseeded" "$sandbox/idle-inhibit-unseeded.log"
   expect_poll "control: the unseeded copy takes the name" "$ii_free" ii_pause
   ii_must_fail "a core whose observer sends nothing on its start leaves the hint of true" "a start reports the session active over a hint of true" ii_start_report_check
   stop_shell || :
+else
+  fail "the unseeded control could not prepare its copy"
 fi
 
 # Control: a core that takes no logind idle inhibitor.
 copy_tree idle-inhibit-uninhibited
-if edit_tree idle-inhibit-uninhibited shell/Core/IdleRegistry.qml '    onIdleLockWantedChanged: Qt.callLater(idleInhibitor.follow)' '    onIdleLockWantedChanged: {}'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-uninhibited "$sandbox"; then
   : >"$power_inhibit_calls"
   start_shell "$sandbox/tree-idle-inhibit-uninhibited" "$sandbox/idle-inhibit-uninhibited.log"
   expect_poll "control: the uninhibited copy takes the name" "$ii_free" ii_pause
@@ -499,12 +527,13 @@ if edit_tree idle-inhibit-uninhibited shell/Core/IdleRegistry.qml '    onIdleLoc
   ii_must_fail "a core that takes no idle inhibitor leaves logind's idle action free during a hold" "a hold takes logind's idle inhibitor" ii_inhibitor_check
   ii_end "$ii_uninhibited" TERM
   stop_shell || :
+else
+  fail "the uninhibited control could not prepare its copy"
 fi
 
 # Control: a core whose idle lock follows the pause alone.
 copy_tree idle-inhibit-pause-only
-if edit_tree idle-inhibit-pause-only shell/Core/IdleRegistry.qml '    readonly property bool idleLockWanted: paused || (sessionIdle.isIdle && !inhibitedIdle.isIdle)' '    readonly property bool idleLockWanted: paused' \
-  && ii_short_report idle-inhibit-pause-only; then
+if python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-pause-only "$sandbox"; then
   : >"$power_inhibit_calls"
   start_shell "$sandbox/tree-idle-inhibit-pause-only" "$sandbox/idle-inhibit-pause-only.log"
   expect_poll "control: the pause-only copy takes the name" "$ii_free" ii_pause
@@ -516,6 +545,8 @@ if edit_tree idle-inhibit-pause-only shell/Core/IdleRegistry.qml '    readonly p
     ii_wayland_close "$sandbox/idle-inhibit-pause-only-clear.log"
   fi
   stop_shell || :
+else
+  fail "the pause-only control could not prepare its copy"
 fi
 hypr_lua_restore idle-inhibit-wayland
 expect "the nested inhibitor rule is removed" ok hypr reload config-only
@@ -529,7 +560,7 @@ case "$ii_saver_enabled" in
   False|absent) expect "disabling the screensaver restores its state" ok ipc shell setPluginEnabled vgs.screensaver false ;;
 esac
 rm -rf -- "${ii_fixture:?}"
-rm -f -- "${shim:?}/ttfx"
+ii_restore_ttfx
 rescan "a rescan removes the idle-watch fixture"
 expect_poll "acme.idlewatch is absent after the row" False plugin_known acme.idlewatch
 expect_poll "the helper holds the name as the row found it" "$ii_start_pause" ii_pause

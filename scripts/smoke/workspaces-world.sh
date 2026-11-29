@@ -7,31 +7,52 @@
 # vgs.bar/left-workspaces built-in in a tree from before it; "absent" when
 # the bar draws none. ws_placed: each workspace Hyprland holds, by name, and
 # the monitor it is on, special workspaces left out. ws_focused: the focused
-# workspace's id. ws_rules LUA FIRST SECOND [NUMBER=FIELDS...]: replaces the
-# harness's persistent 2 and 100 in LUA with 1 on FIRST, 2 (SECOND's
-# default) and 3 on SECOND, then one rule per extra argument, workspace
-# NUMBER with the Lua table FIELDS; 1 when the harness's lines are not there
-# once each. ws_set JSON: merges JSON object JSON into vgs.workspaces's
-# plugins row in the user file.
+# workspace's id. ws_rules LUA FIRST SECOND: gives the sandbox configuration
+# workspace 1 on FIRST, and 2 (the default) and 3 on SECOND. ws_set JSON:
+# merges JSON object JSON into vgs.workspaces's plugins row in the user file.
 set -euo pipefail
 ws_pills() { # OUTPUT [ID]
   ipc smoke itemValues "bar:$1" "${2:-vgs.workspaces}" BarItem text,active | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(sorted([int(r["text"]), r["active"]] for r in v), separators=(",", ":")) if isinstance(v, list) else "absent")'
 }
 ws_placed() { hypr -j workspaces | py_reply 'import json,sys; print(json.dumps({w["name"]: w["monitor"] for w in json.load(sys.stdin) if not w["name"].startswith("special:")}, sort_keys=True, separators=(",", ":")))'; }
 ws_focused() { hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])'; }
-ws_rules() { # LUA FIRST SECOND [NUMBER=FIELDS...]
-  python3 - "$@" <<'PY' && mv -T -- "$1.next" "$1"
+ws_rules() { # LUA FIRST SECOND
+  local lua="$home/.config/hypr/hyprland.lua"
+  if [[ $# != 3 || $1 != "$lua" ]]; then
+    printf 'ws_rules: expected %s and two output names\n' "$lua" >&2
+    return 2
+  fi
+  python3 - "$@" <<'PY'
+import json
+from pathlib import Path
+import stat
 import sys
-path, first, second = sys.argv[1:4]
-text = open(path).read()
-for line in ('hl.workspace_rule({ workspace = "2", persistent = true })\n', 'hl.workspace_rule({ workspace = "100", persistent = true })\n'):
-    if text.count(line) != 1:
-        sys.exit("ws_rules: the harness line occurs %d times: %s" % (text.count(line), line.strip()))
-    text = text.replace(line, "")
-rules = [("1", 'monitor = "%s"' % first), ("2", 'monitor = "%s", default = true' % second), ("3", 'monitor = "%s"' % second)]
-rules += [tuple(extra.split("=", 1)) for extra in sys.argv[4:]]
-text += "".join('hl.workspace_rule({ workspace = "%s", %s })\n' % rule for rule in rules)
-open(path + ".next", "w").write(text)
+import tempfile
+
+path = Path(sys.argv[1])
+first, second = sys.argv[2:]
+if not first.isprintable() or not second.isprintable() or first == second:
+    sys.exit(f"ws_rules: expected distinct printable output names, got {first!r} and {second!r}")
+# Printable names use the same double-quote and backslash escapes in Lua and JSON.
+first, second = (json.dumps(name, ensure_ascii=False) for name in (first, second))
+rules = """local vgs_smoke_workspace_rules = {
+    { workspace = "1", monitor = %s },
+    { workspace = "2", monitor = %s, default = true },
+    { workspace = "3", monitor = %s },
+}
+""" % (first, second, second)
+
+try:
+    if path.resolve(strict=True) != path or not path.is_file():
+        sys.exit(f"ws_rules: expected an unlinked sandbox configuration at {path}")
+    source = path.read_bytes()
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".workspace-rules.") as scratch:
+        pending = Path(scratch) / path.name
+        pending.write_bytes(rules.encode("utf-8") + source + b"\napply_smoke_workspace_rules(vgs_smoke_workspace_rules)\n")
+        pending.chmod(stat.S_IMODE(path.stat().st_mode))
+        pending.replace(path)
+except OSError as error:
+    sys.exit(f"ws_rules: could not prepare workspace rules for {path}: {error}")
 PY
 }
 ws_set() { # JSON

@@ -18,6 +18,8 @@
 # - the theme follow of the start's scan queued in the turn that scan
 #   ended, so it never waits on the service gate, which releases on a bar
 #   frame in a later turn, and one more follow for a rescan.
+# - the user config watcher enters a read and reports its successful
+#   completion on a reload of unchanged bytes, with no effective change.
 # Three controls start the same state over a mutant copy of the tree, each
 # holding its own bin/ and shell/ with config/ and themes/ linked, as
 # rows/notices-control.sh does: a service host with no gate builds its
@@ -46,6 +48,7 @@
 # loads: scripts/smoke/rows/device-fakes.sh -- state another row leaves
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: shell/shell.qml shell/Core/ServiceGate.qml shell/Hosts/ServiceHost.qml shell/Hosts/BackgroundHost.qml shell/Hosts/BarHost.qml shell/plugins/* -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 start_order_saved="$(mktemp -d "$sandbox/start-order-saved.XXXXXX")"
 start_order_paths=(
@@ -163,6 +166,18 @@ rescan_follows() {
 }
 release_reason() { gate_release_state; }
 
+start_order_config_reload() { # BEFORE
+  ipc smoke configWatchState | py_reply '
+import json, sys
+before = json.loads(sys.argv[1])
+after = json.load(sys.stdin)
+if after["changes"] != before["changes"]: print("changed")
+elif after["busy"]: print("busy")
+elif after["readStarts"] <= before["readStarts"]: print("no-read")
+elif after["successfulLoads"] <= before["successfulLoads"]: print("no-load")
+else: print("settled")' "$1"
+}
+
 if smoke_hold start-order first_bar restart_over "$repo" "$sandbox/start-order-qs.log"; then
   expect "default-set Jarvis starts without spending recovery allowance" ready jarvis_wait_ready
   echo "  first_bar_plugin_set=default"
@@ -176,18 +191,27 @@ if smoke_hold start-order first_bar restart_over "$repo" "$sandbox/start-order-q
   expect "the service naming the lock is not built" False record_exists acme.locker
   expect "the start's follow was queued in the turn its scan ended" in-scan-turn follow_order
   expect "a rescan queues one follow" 1 rescan_follows
+  expect_poll "the user config watcher is idle before reload" true ipc smoke configSettled
+  start_order_user_file="$home/.config/vgshell/shell.json"
+  if start_order_watch_before="$(ipc smoke configWatchState)" && [[ $start_order_watch_before == \{* ]] \
+    && start_order_bytes_before="$(sha256sum -- "$start_order_user_file")"; then
+    expect "an unchanged config reload is accepted" ok ipc shell reloadConfig
+    expect_poll "the user config read starts and completes without an effective change" settled start_order_config_reload "$start_order_watch_before"
+    expect "the reload keeps the user config bytes" "$start_order_bytes_before" sha256sum -- "$start_order_user_file"
+  else
+    fail "the user config watcher or bytes could not be read before reload"
+  fi
   check_unexpected_log "the default-set shell's log" "$instance_log"
 fi
 
-# harness.sh's copy_tree and edit_tree make the copies below.
-
 # The service host with no gate: services build in the scan's turn, before
 # any bar frame.
-if copy_tree ungated && edit_tree ungated shell/Hosts/ServiceHost.qml \
-    'readonly property var ids: ServiceGate.release !== "" ? Registry.enabledOfKind("service") : []' \
-    'readonly property var ids: Registry.enabledOfKind("service")' \
+if copy_tree ungated \
+  && python3 -B "$repo/scripts/smoke/mutate.py" ungated "$sandbox" \
   && restart_over "$sandbox/tree-ungated" "$sandbox/start-order-ungated-qs.log"; then
   expect "control: with no gate a service is built before the first bar frame" services-first services_order
+else
+  fail "the ungated service control could not start its copy"
 fi
 
 # The backgrounds held until a service is built: acme.locker, first in id
@@ -195,27 +219,30 @@ fi
 # gate is no control here: its services build in the scan's turn, and the
 # background host, whose binding the scan reaches first, still claims
 # first.
-if copy_tree backgrounds-late && edit_tree backgrounds-late shell/Hosts/BackgroundHost.qml \
-    'readonly property var ids: Registry.enabledOfKind(kind).filter(id => {' \
-    'readonly property var ids: (Plugins.built["service"] === undefined ? [] : Registry.enabledOfKind(kind)).filter(id => {' \
+if copy_tree backgrounds-late \
+  && python3 -B "$repo/scripts/smoke/mutate.py" backgrounds-late "$sandbox" \
   && restart_over "$sandbox/tree-backgrounds-late" "$sandbox/start-order-backgrounds-late-qs.log"; then
   expect_poll "control: a background built after the services leaves the lock with the service" '["acme.locker"]' lent holders.lock
+else
+  fail "the late-background control could not start its copy"
 fi
 
 # The follow moved onto the gate's release.
-if copy_tree follow-on-release && edit_tree follow-on-release shell/shell.qml \
-    $'        target: root.guarded ? Registry : null\n        function onScanFinished() { Capabilities.themes.follow(); }' \
-    $'        target: root.guarded ? ServiceGate : null\n        function onReleaseChanged() { Capabilities.themes.follow(); }' \
+if copy_tree follow-on-release \
+  && python3 -B "$repo/scripts/smoke/mutate.py" follow-on-release "$sandbox" \
   && restart_over "$sandbox/tree-follow-on-release" "$sandbox/start-order-follow-on-release-qs.log"; then
   expect "control: a follow on the release is queued after its scan's turn" late follow_order
+else
+  fail "the follow-on-release control could not start its copy"
 fi
 
 # The follow run only while the services are held.
-if copy_tree follow-held && edit_tree follow-held shell/shell.qml \
-    'function onScanFinished() { Capabilities.themes.follow(); }' \
-    'function onScanFinished() { if (ServiceGate.release === "") Capabilities.themes.follow(); }' \
+if copy_tree follow-held \
+  && python3 -B "$repo/scripts/smoke/mutate.py" follow-held "$sandbox" \
   && restart_over "$sandbox/tree-follow-held" "$sandbox/start-order-follow-held-qs.log"; then
   expect "control: a follow held to the gate queues none for a rescan" 0 rescan_follows
+else
+  fail "the follow-held control could not start its copy"
 fi
 
 # The instance lock (D053): the runner holds it and waits on the shell,
@@ -433,12 +460,13 @@ if restart_over "$repo" "$sandbox/start-order-no-bar-qs.log" '["vgs.bar"]' no-ba
   expect_poll "with the bar disabled the gate releases with no bar to wait for" no-bar release_reason
   expect_poll "with the bar disabled the services are built" True record_exists vgs.themes
 fi
-if copy_tree no-bar-held && edit_tree no-bar-held shell/Core/ServiceGate.qml \
-    'if (built.length === 0) { open("no-bar", []); return; }' \
-    'if (built.length === 0) { console.info("smoke: service-gate-no-bar-held"); return; }' \
+if copy_tree no-bar-held \
+  && python3 -B "$repo/scripts/smoke/mutate.py" no-bar-held "$sandbox" \
   && restart_over "$sandbox/tree-no-bar-held" "$sandbox/start-order-no-bar-held-qs.log" '["vgs.bar"]' no-bar; then
   expect_log "control: the no-bar gate made its no-release decision" 1 'smoke: service-gate-no-bar-held'
   expect "control: a gate that waits when no bar is built never releases" unreleased release_reason
+else
+  fail "the no-bar control could not prepare or start its copy"
 fi
 
 # A bar that never presents, as on a monitor the compositor configures no
@@ -446,22 +474,22 @@ fi
 # at its deadline and its one warning names the bar host. Its control
 # adds a gate that never starts the deadline: it never releases.
 bar_hidden() { # NAME
-  copy_tree "$1" && edit_tree "$1" shell/Hosts/BarHost.qml \
-    $'            visible: host.screenPresent && PluginLogic.barShown(slot.instance)\n' \
-    $'            visible: false\n'
+  copy_tree "$1" && python3 -B "$repo/scripts/smoke/mutate.py" "$1" "$sandbox"
 }
 deadline_warnings() { log_lines 'WARN qml: plugins: services released reason=deadline waited_ms=[0-9]+ unpresented=bar:'; }
 if bar_hidden bar-hidden && restart_over "$sandbox/tree-bar-hidden" "$sandbox/start-order-bar-hidden-qs.log" '[]' no-bar; then
   expect_poll "a bar that never presents holds the services until the deadline" deadline release_reason
   expect "the deadline's one warning names the bar host" 1 deadline_warnings
   expect_poll "past the deadline the services are built" True record_exists vgs.themes
+else
+  fail "the hidden-bar control could not start its copy"
 fi
-if bar_hidden no-deadline && edit_tree no-deadline shell/Core/ServiceGate.qml \
-    '        onTriggered: root.open("deadline", root.unpresented(root.bars()))' \
-    '        onTriggered: console.info("smoke: service-gate-deadline-fired")' \
+if bar_hidden no-deadline \
   && restart_over "$sandbox/tree-no-deadline" "$sandbox/start-order-no-deadline-qs.log" '[]' no-bar; then
   expect_log "control: the deadline timer fires in the no-release copy" 1 'smoke: service-gate-deadline-fired'
   expect "control: a gate with no deadline never releases past a bar that never presents" unreleased release_reason
+else
+  fail "the no-release control could not start its copy"
 fi
 
 # A process outside the runner's tree that holds one of the stopped

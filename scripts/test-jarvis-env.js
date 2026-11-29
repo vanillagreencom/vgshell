@@ -5,7 +5,7 @@
 // removing the inner network namespace reaches it, never the real network.
 // Missing host tools or namespaces exit 77, including during a control.
 // loads: shell/plugins/vgs.jarvis/* -- the controls copy the plugin files they list
-// loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py -- the generated launcher control reads commands through the structural editor
+// loads: scripts/smoke/startup-controls.py scripts/smoke/mutate.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the generated launcher control and daemon preparation use the structural editor
 "use strict";
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
@@ -326,7 +326,7 @@ async function main() {
         const plugin = "shell/plugins/vgs.jarvis";
         const scratch = path.join(root, "generated scratch's");
         const daemon = path.join(root, "generated-daemon.js");
-        const mutator = path.join(__dirname, "smoke/mutate.py");
+        const startup = path.join(__dirname, "smoke/startup-controls.py");
         const preparer = path.join(__dirname, "fixtures/jarvis/prepare.js");
         fs.writeFileSync(daemon, 'console.log(process.env.JARVIS_TEST_ROOT);\n');
         fs.mkdirSync(path.join(tree, plugin), { recursive: true });
@@ -344,7 +344,7 @@ async function main() {
             assert.equal(result.status, 0, result.stderr);
         }
         function readCommand(site, source) {
-            return run("python3", ["-I", "-B", mutator, "--jarvis-launcher-value", site], env,
+            return run("python3", ["-I", "-B", startup, "--jarvis-launcher-value", site], env,
                 undefined, { input: source, maxBuffer: 64 * 1024 });
         }
         function evaluate(expression, fixtureTree) {

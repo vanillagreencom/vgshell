@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
 import QtQml
+import QtTest 1.2 as QtTest
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -15,9 +16,101 @@ import "Commons/ThemeLogic.js" as ThemeLogic
 // owns test setup, so tests add no callable methods to the shipped shell.
 Scope {
     id: root
+    required property ShellRoot productShell
+    required property bool archivedTree
+    readonly property double notificationGeneration: Date.now()
+    property var noticeOrderGate: null
+
+    // TestResult is the QObject lookup behind Qt TestCase.findChild. A
+    // TestCase would touch QTestRootObject, which accepts only one engine
+    // while a Quickshell reload holds the old and new engines together.
+    // https://github.com/qt/qtdeclarative/blob/v6.12.1/src/qmltest/quicktestresult.cpp#L726
+    // https://github.com/qt/qtdeclarative/blob/v6.12.1/src/qmltest/quicktest_p.h#L37
+    QtTest.TestResult { id: childReader }
+
+    property LazyLoader hyprland: null
+    property WatchedFile userConfigWatch: null
+    Component.onCompleted: {
+        const loader = childReader.findChild(productShell, "vgs-hyprland-layer-loader");
+        if (loader instanceof LazyLoader) hyprland = loader;
+        if (archivedTree) return;
+        const watcher = childReader.findChild(Config, "vgs-config-user-file");
+        if (watcher instanceof WatchedFile && watcher.path === Config.userPath)
+            userConfigWatch = watcher;
+    }
+
+    // Archived screenshot scenes wait after a write. Compare a fresh disk
+    // read with the text Config consumed or saved. In Quickshell 0.3.1,
+    // reload with preload off invalidates the old read and text starts a
+    // new one, whose receipt waitForJob delivers as in Config.compareUserFile.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/FileView/
+    FileView {
+        id: archivedConfigFile
+        path: root.archivedTree ? Config.userPath : ""
+        preload: false
+        printErrors: false
+        property bool readSucceeded: false
+        onLoaded: readSucceeded = true
+    }
+
+    function archivedConfigSettled() {
+        if (!Config.ready || Config.userState !== "loaded" || typeof Config.userText !== "string") return false;
+        archivedConfigFile.readSucceeded = false;
+        archivedConfigFile.reload();
+        archivedConfigFile.text();
+        archivedConfigFile.waitForJob();
+        return archivedConfigFile.readSucceeded && archivedConfigFile.text() === Config.userText;
+    }
+
     property Item savedFooterBar: null
     property QtObject savedFooterTimer: null
     property bool savedFooterRepeat: false
+
+    // Disabling Binding restores the duration's original theme binding.
+    // createObject parents each override to the animation it holds, so
+    // the override is destroyed with that animation.
+    // https://doc.qt.io/qt-6/qml-qtqml-binding.html#when-prop
+    // https://doc.qt.io/qt-6/qml-qtqml-component.html#createObject-method
+    property Binding edgeSlideBinding: null
+    Component {
+        id: edgeSlideHold
+        Binding {
+            property: "duration"
+            value: 60000
+            when: false
+        }
+    }
+
+    function holdBarEdgeSlide(hostKey, zoneName) {
+        if (edgeSlideBinding !== null) return "refused: edge-slide=held";
+        const bar = instance(hostKey, "vgs.bar");
+        if (bar === null) return "refused: edge-slide=bar-absent";
+        const zones = descendants(bar).filter(item => item.objectName === zoneName && matchesType(item, "Zone"));
+        if (zones.length !== 1) return "refused: edge-slide=zone-identity";
+        const zone = zones[0];
+        // Item's default data list puts standalone animations in resources.
+        // https://doc.qt.io/qt-6/qml-qtquick-item.html#resources-prop
+        // https://doc.qt.io/qt-6/qml-qtquick-propertyanimation.html
+        const slides = Array.from(zone.resources).filter(resource => resource instanceof NumberAnimation
+            && resource.target === zone && resource.property === "lag");
+        if (slides.length !== 1) return "refused: edge-slide=animation-identity";
+        const slide = slides[0];
+        const held = edgeSlideHold.createObject(slide, { target: slide });
+        if (held === null) return "refused: edge-slide=binding";
+        edgeSlideBinding = held;
+        held.when = true;
+        if (slide.duration === held.value) return "held";
+        releaseBarEdgeSlide();
+        return "refused: edge-slide=duration";
+    }
+
+    function releaseBarEdgeSlide() {
+        const held = edgeSlideBinding;
+        if (held === null) return;
+        edgeSlideBinding = null;
+        held.when = false;
+        held.destroy();
+    }
 
     function endSavedFooter() {
         if (savedFooterTimer !== null) {
@@ -253,6 +346,7 @@ Scope {
 
     Component.onDestruction: {
         root.captureStageProbe(false);
+        releaseBarEdgeSlide();
         endPopupYieldObservation();
         endBarEmptyObservation();
         root.endDisplayEvents("interrupted", "probe-destroyed");
@@ -462,9 +556,7 @@ Scope {
         if (displayEventStatus !== "absent") return "refused: display-events=" + displayEventStatus;
         let missing = "";
         let layer = null;
-        // tree_smoke_observer places Probe in shell.qml's component context.
-        // Access item only after active proves the loader is fully loaded.
-        // https://doc.qt.io/qt-6/qtqml-documents-scope.html#component-instance-hierarchy
+        // Reading item while loading forces completion in Quickshell 0.3.1.
         // https://quickshell.org/docs/v0.3.1/types/Quickshell/LazyLoader/
         if (typeof hyprland === "undefined" || !(hyprland instanceof LazyLoader) || !hyprland.active)
             missing = "layer-loader-unavailable";
@@ -741,6 +833,8 @@ Scope {
     }
     property int changes: 0
     property int userLoads: 0
+    property int successfulUserLoads: 0
+    property int userReadStarts: 0
     property var previousRows: []
     // What the shell did from its start, in order, for rows/start-order.sh:
     // ["scan"] per ended scan and ["scan-turn-end"] once the event loop has
@@ -863,8 +957,14 @@ Scope {
         }
     }
     Connections {
-        target: Config.smokeUserView
-        function onLoaded() { root.userLoads += 1; }
+        target: root.userConfigWatch
+        function onBusyChanged() {
+            if (root.userConfigWatch.operation === "reading") root.userReadStarts += 1;
+        }
+        function onLoaded() {
+            root.userLoads += 1;
+            root.successfulUserLoads += 1;
+        }
         function onLoadFailed(error) { root.userLoads += 1; }
     }
     Variants {
@@ -958,6 +1058,161 @@ Scope {
             // doc.qt.io/qt-6/qml-qtquick-window.html#frameSwapped-signal.
             root.layerFrameAdmission = { id: request.id, state: request.state === "pending-first" ? "pending-next" : "ready" };
             if (request.state === "pending-first") root.layerFrameAdmissionWindow.update();
+        }
+    }
+
+    function shortcutRegistry() {
+        // The capability's key-capture alias identifies its one live registry.
+        const registry = childReader.findChild(Capabilities, "vgs-shortcut-registry");
+        const capture = Capabilities.keyCapture;
+        return registry instanceof ShortcutRegistry && capture !== null && registry.keyCapture === capture ? registry : null;
+    }
+
+    function registeredShortcut(registry, pluginId, name) {
+        const target = registry.shortcuts[pluginId + ":" + name];
+        return target instanceof GlobalShortcut && target.appid === pluginId && target.name === name
+            && typeof target.handler === "function" ? target : null;
+    }
+
+    Scope {
+        id: notificationKeyProbe
+
+        property GlobalShortcut shortcut: null
+        property var originalHandler: null
+        property var observedHandler: null
+
+        function start() {
+            if (observedHandler !== null) return "refused: notification-key-trace=busy";
+            const service = (Plugins.built.service || []).find(row => row.id === "vgs.notifications" && row.kind === "service");
+            const registry = root.shortcutRegistry();
+            const target = registry === null ? null : root.registeredShortcut(registry, "vgs.notifications", "inbox");
+            if (service === undefined || service.instance === null || target === null)
+                return "refused: notification-key-trace=owner-absent";
+            const instance = service.instance;
+            // ShortcutRegistry calls its stored handler directly from onPressed.
+            // Record before that same callback can open or close the panel.
+            const original = target.handler;
+            const wrapper = function(...args) {
+                console.log("notification-key-event:" + JSON.stringify({ event: "inbox-callback", at_ms: Date.now(), panelOpen: instance.panelOpen }));
+                return original.apply(this, args);
+            };
+            target.handler = wrapper;
+            if (target.handler !== wrapper) return "refused: notification-key-trace=handler-install";
+            originalHandler = original;
+            observedHandler = wrapper;
+            shortcut = target;
+            return "ok";
+        }
+
+        function stop() {
+            if (shortcut !== null) {
+                if (shortcut.handler !== observedHandler) return "refused: notification-key-trace=handler-replaced";
+                shortcut.handler = originalHandler;
+                if (shortcut.handler !== originalHandler) return "refused: notification-key-trace=handler-restore";
+            }
+            shortcut = null;
+            observedHandler = null;
+            originalHandler = null;
+            return "ok";
+        }
+
+        Component.onDestruction: if (shortcut !== null) stop()
+    }
+
+    Scope {
+        id: keyHintsProbe
+
+        readonly property string pluginId: "vgs.keyhints"
+        property GlobalShortcut shortcut: null
+        property var originalHandler: null
+        property var timedHandler: null
+        property bool awaitingFrame: false
+        property string earlyHide: "idle"
+        readonly property Item observedItem: shortcut !== null || earlyHide === "armed" ? currentItem() : null
+        readonly property QtObject nativeWindow: shortcut === null || observedItem === null ? null : observedItem.Window.window
+        readonly property Item firstView: {
+            if (earlyHide !== "armed" || observedItem === null) return null;
+            const views = root.descendants(observedItem).filter(child => child.firstViewRoot === true);
+            return views.length === 1 ? views[0] : null;
+        }
+
+        function currentItem() {
+            const host = Plugins.hosts.window;
+            return host === undefined ? null : host.instances[pluginId] || null;
+        }
+
+        function startTiming() {
+            if (shortcut !== null || earlyHide === "armed" || currentItem() !== null)
+                return "refused: keyhints-timing=busy";
+            const registry = root.shortcutRegistry();
+            if (registry === null) return "refused: keyhints-timing=registry-identity";
+            const target = root.registeredShortcut(registry, pluginId, "toggle");
+            if (target === null) return "refused: keyhints-timing=shortcut-identity";
+            // The pinned engine emits pressedChanged after pressed. Wrap the
+            // callback that ShortcutRegistry invokes on pressed to include the
+            // synchronous build in the sample (2b4501a, global_shortcuts/qml.cpp).
+            const original = target.handler;
+            const wrapper = function(...args) {
+                if (!keyHintsProbe.awaitingFrame && keyHintsProbe.currentItem() === null) {
+                    keyHintsProbe.awaitingFrame = true;
+                    console.info("keyhints-timing: shortcut=" + Date.now());
+                }
+                return original.apply(this, args);
+            };
+            target.handler = wrapper;
+            if (target.handler !== wrapper) return "refused: keyhints-timing=handler-install";
+            originalHandler = original;
+            timedHandler = wrapper;
+            shortcut = target;
+            return "ok";
+        }
+
+        function stopTiming() {
+            if (shortcut === null) return timedHandler === null ? "ok" : "refused: keyhints-timing=shortcut-gone";
+            if (shortcut.handler !== timedHandler) return "refused: keyhints-timing=handler-replaced";
+            shortcut.handler = originalHandler;
+            if (shortcut.handler !== originalHandler) return "refused: keyhints-timing=handler-restore";
+            shortcut = null;
+            timedHandler = null;
+            originalHandler = null;
+            awaitingFrame = false;
+            return "ok";
+        }
+
+        function armEarlyHide() {
+            if (shortcut !== null || earlyHide === "armed" || currentItem() !== null)
+                return "refused: keyhints-early-hide=busy";
+            earlyHide = "armed";
+            return "ok";
+        }
+
+        Component.onDestruction: if (shortcut !== null) stopTiming()
+
+        Connections {
+            // AppWindow defers show until after its host has registered the
+            // item. Follow the native window before its first swap.
+            // https://doc.qt.io/qt-6/qml-qtquick-window.html#frameSwapped-signal
+            target: keyHintsProbe.nativeWindow
+            function onFrameSwapped() {
+                if (!keyHintsProbe.awaitingFrame) return;
+                const at = Date.now();
+                keyHintsProbe.awaitingFrame = false;
+                console.info("keyhints-timing: frame=" + at);
+            }
+        }
+
+        Connections {
+            target: keyHintsProbe.firstView === null ? null : keyHintsProbe.firstView.latch
+            function onFired() {
+                const view = keyHintsProbe.firstView;
+                if (view === null || !view.first || view.settled) {
+                    keyHintsProbe.earlyHide = "refused: keyhints-early-hide=no-deferred-rows";
+                    return;
+                }
+                // FirstView queues its step from this same signal. Hide
+                // before that callLater can build any of the deferred rows.
+                keyHintsProbe.earlyHide = keyHintsProbe.observedItem.shell.surfaces.hide("window");
+            }
         }
     }
 
@@ -1814,6 +2069,14 @@ Scope {
 
     IpcHandler {
         target: "smoke"
+        function notificationReloadGeneration(): string { return String(root.notificationGeneration); }
+        // Return the receipt before the soft reload replaces this handler.
+        // https://quickshell.org/docs/v0.3.1/types/Quickshell/Quickshell/
+        function notificationReload(): string {
+            Qt.callLater(() => Quickshell.reload(false));
+            return "ok";
+        }
+
         // inputSurfaces is the hosts' existing raw-window registry; lock
         // surfaces publish their content roots through CoverPresentation.
         // AnchorTracker links reach separate overlay windows, as popupItem
@@ -2204,6 +2467,49 @@ Scope {
             }
             dialog.messagePageActivated(page, tab);
             return "ok";
+        }
+        // Hold the open and its answer separately so the row can read the
+        // real notice hand-off before probing the file and before acceptance.
+        function noticeOrderStart(): string {
+            if (root.noticeOrderGate !== null) return "refused: notice-order=busy";
+            const host = Plugins.hosts.notice;
+            if (host === undefined || host.dialog === null) return "absent";
+            const reference = PageReference.parse(host.dialog.message);
+            if (PageReference.file(reference.page) === "") return "refused: notice-order=no-file-reference";
+            host.activateReference(done => {
+                root.noticeOrderGate = { phase: "waiting-to-open", open: () => {
+                    root.noticeOrderGate = { phase: "opening" };
+                    const reply = Plugins.openReference(reference.page, reference.tab, answer => {
+                        root.noticeOrderGate = { phase: "held", answer: answer, release: () => done(answer) };
+                    });
+                    if (reply !== "ok") {
+                        root.noticeOrderGate = null;
+                        done(reply);
+                    }
+                    return reply;
+                } };
+                return "ok";
+            }, { kind: "editor" });
+            return root.noticeOrderGate === null ? "refused: notice-order=not-armed" : "ok";
+        }
+        function noticeOrderPending(): bool {
+            const host = Plugins.hosts.notice;
+            return host !== undefined && host.reference !== null && host.reference.opening;
+        }
+        function noticeOrderOpen(): string {
+            const gate = root.noticeOrderGate;
+            return gate !== null && gate.phase === "waiting-to-open" ? gate.open() : "refused: notice-order=not-armed";
+        }
+        function noticeOrderHeld(): bool {
+            const gate = root.noticeOrderGate;
+            return gate !== null && gate.phase === "held" && gate.answer === "ok";
+        }
+        function noticeOrderRelease(): string {
+            const gate = root.noticeOrderGate;
+            if (gate === null || gate.phase !== "held") return "refused: notice-order=no-answer";
+            root.noticeOrderGate = null;
+            gate.release();
+            return gate.answer;
         }
         // QsWindow.window gives an Item's shell window; keyboardFocus is
         // WlrLayershell's attached mode (Quickshell v0.3.1 reference).
@@ -2599,6 +2905,12 @@ Scope {
             return JSON.stringify(out);
         }
         function setReadAsBuilt(on: bool): string { root.readAsBuilt = on; return "ok"; }
+        function notificationKeyTraceStart(): string { return notificationKeyProbe.start(); }
+        function notificationKeyTraceStop(): string { return notificationKeyProbe.stop(); }
+        function keyHintsStartTiming(): string { return keyHintsProbe.startTiming(); }
+        function keyHintsStopTiming(): string { return keyHintsProbe.stopTiming(); }
+        function keyHintsArmEarlyHide(): string { return keyHintsProbe.armEarlyHide(); }
+        function keyHintsEarlyHide(): string { return keyHintsProbe.earlyHide; }
         // The shown text and focus the open-split instrument records at a
         // first frame (scripts/smoke/open-split.py, a harness copy's
         // Plugins.openSplitContent), read once the instance's views settle.
@@ -2698,11 +3010,17 @@ Scope {
             return "ok";
         }
         function configChanges(): int { return root.changes; }
-        function configUserLoads(): int { return root.userLoads; }
+        function configUserLoads(): int { return root.userConfigWatch === null ? -1 : root.userLoads; }
+        function configWatchState(): string {
+            return root.userConfigWatch === null ? "absent" : root.json({busy: root.userConfigWatch.busy,
+                readStarts: root.userReadStarts, successfulLoads: root.successfulUserLoads, changes: root.changes});
+        }
         function failedBuilds(hostKey: string): int {
             return Object.keys(Plugins.failedBuilds).filter(key => JSON.parse(key)[0] === hostKey).length;
         }
-        function configSettled(): bool { return !Config.smokeUserView.busy; }
+        function configSettled(): bool {
+            return root.archivedTree ? root.archivedConfigSettled() : root.userConfigWatch !== null && !root.userConfigWatch.busy;
+        }
         function hyprlandReadiness(): string {
             if (typeof hyprland === "undefined" || !(hyprland instanceof LazyLoader) || !hyprland.active)
                 return JSON.stringify({ available: false });
@@ -2745,10 +3063,18 @@ Scope {
             const drag = Plugins.barDrag;
             if (drag === null || drag.hostKey !== hostKey) return "absent";
             const bar = Plugins.mounts[hostKey].row.instance;
-            return root.json({ section: drag.section, index: drag.index,
+            const section = bar[drag.section + "Section"];
+            const state = { section: drag.section, index: drag.index,
                 item: root.windowBox(drag.item), gap: root.windowBox(drag.gap),
-                target: root.windowBox(bar[drag.section + "Section"]) });
+                target: root.windowBox(section) };
+            const held = root.edgeSlideBinding;
+            const slide = held === null ? null : held.target;
+            if (slide !== null && slide.target !== null && slide.target.content === section)
+                state.edgeMotion = [section.x, section.settledX];
+            return root.json(state);
         }
+        function holdBarEdgeSlide(hostKey: string, zoneName: string): string { return root.holdBarEdgeSlide(hostKey, zoneName); }
+        function releaseBarEdgeSlide(): string { root.releaseBarEdgeSlide(); return "ok"; }
 
         // The chrome a shot would show beside the surfaces, as
         // comma-separated words, or `clean` for none: `tooltip` for an
@@ -2756,6 +3082,7 @@ Scope {
         // `scroll-bar` for a shown embedded scroll bar that has not faded
         // to its idle opacity. CLEAR first drops every visual focus.
         function shotChrome(clear: bool): string { return root.chromeWord(clear); }
+
         // The core's session lock, taken and released without a password,
         // for rows/lock.sh: a sandbox row never runs PAM against the real
         // account (docs/decisions/D062-native-lock-and-polkit-plugins.md). The bare

@@ -21,6 +21,7 @@
 # whose core calls it for every destroyed instance: the rebuild then leaves
 # the fixture's mark.
 # loads: shell/shell.qml shell/Hosts/ServiceHost.qml shell/Hosts/PluginSlot.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/Registry.qml shell/Core/Plugins.qml -- loads past the mutation process the row runs
 set -euo pipefail
 fixture="$sandbox/src/acme.probe"
 mkdir -p "$fixture"
@@ -60,11 +61,39 @@ expect "vgshell plugin list names the missing command" "missing acme.bare vgs-sm
 # A command that appears on the shell's PATH is present after the next
 # rescan, and missing again once it goes; the plugin's files did not
 # change, so neither rescan builds anything. $shim leads the shell's PATH.
+plugins_absent_owned=false
+plugins_scanner_owned=false
+plant_absent() {
+  if [[ -e $shim/vgs-smoke-absent || -L $shim/vgs-smoke-absent ]]; then
+    fail "plugins: optional tool already exists in the shim"
+    return 1
+  fi
+  plugins_absent_owned=true
+  printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-absent" && chmod 755 "$shim/vgs-smoke-absent"
+}
+plugins_remove_absent() {
+  [[ $plugins_absent_owned == true ]] || return 0
+  rm -f -- "${shim:?}/vgs-smoke-absent" || return
+  plugins_absent_owned=false
+}
+plugins_restore_scanner() {
+  [[ $plugins_scanner_owned == true ]] || return 0
+  : >"$scan_gate" || return
+  cp -p -- "$scan_real" "$scan_bin" || return
+  plugins_scanner_owned=false
+}
+plugins_abandon_tool() {
+  local status=0
+  plugins_restore_scanner || status=1
+  plugins_remove_absent || status=1
+  return "$status"
+}
+smoke_row_abandon=(plugins_abandon_tool)
 if before="$(builds)"; then
-  printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-absent"; chmod 755 "$shim/vgs-smoke-absent"
+  plant_absent
   rescan "a rescan after the command appears starts"
   expect "the command on PATH is reported present after the rescan" '[["sh", "present"], ["vgs-smoke-absent", "present"]]' bare_requirements
-  rm -f -- "$shim/vgs-smoke-absent"
+  plugins_remove_absent
   rescan "a rescan after the command goes starts"
   expect "the removed command is reported missing after the rescan" '[["sh", "present"], ["vgs-smoke-absent", "missing"]]' bare_requirements
   expect "a requirement's state change rebuilds nothing" "$before" builds
@@ -95,7 +124,7 @@ expect_poll "a service disabled and enabled in one turn keeps one instance" 1 ip
 # slot go, so the dropped slot follows its plugin's key and builds the
 # second instance.
 if copy_tree unlatched-services \
-  && edit_tree unlatched-services shell/Hosts/ServiceHost.qml 'listed: host.ids.indexOf(modelData) !== -1' 'listed: true'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" unlatched-services "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-unlatched-services" "$sandbox/unlatched-services.log" || fail "the unlatched service host shell starts"
   expect_poll "control: the unlatched service host builds the bare service" 1 ipc smoke pluginInstances service acme.bare
@@ -103,6 +132,8 @@ if copy_tree unlatched-services \
   stop_shell
   start_shell "$repo" "$sandbox/unlatched-services-restored.log" || fail "the shell starts after the unlatched service host control"
   expect_poll "the restored shell builds the bare service once" 1 ipc smoke pluginInstances service acme.bare
+else
+  fail "the unlatched service host control could not prepare its copy"
 fi
 expect "the fixture service reads the manifest default" '"probe"' read_service label
 expect "a placed widget reads its plugins row" '"ddd d MMM  HH:mm"' read_tick format
@@ -191,7 +222,6 @@ scan_hold() { rm -f -- "${sandbox:?}/plugins-scan-gate" "${sandbox:?}/plugins-sc
 scan_started_seen() { if [[ -e $scan_started ]]; then echo started; else echo waiting; fi; }
 # true when the opener read the named scan unreached, else what it read.
 scan_opened_short() { local read; read="$(cat -- "$scan_opened")" || return; if [[ $read == scan=* ]]; then echo true; else echo "read=$read"; fi; }
-plant_absent() { printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-absent" && chmod 755 "$shim/vgs-smoke-absent"; }
 # While a row runs plugins_rescan, plugins_scan_ipc also writes each
 # rescanPlugins reply to $scan_asked. scan_open_when_asked, in the
 # background, opens the gate once that reply is in and scanRevision still
@@ -234,6 +264,7 @@ scan_open_when_asked() {
 # The reply names the next revision, which stays unreached, and the
 # listing keeps the last scan's state, while the scan is held.
 scan_hold
+plugins_scanner_owned=true
 gated_scanner "$scan_bin" before
 plant_absent
 if held_before="$(ipc shell scanRevision)" && [[ $held_before =~ ^[0-9]+$ ]]; then
@@ -253,7 +284,7 @@ fi
 # opened only once its reply is in and the scan it names is unreached,
 # reads the new one.
 scan_hold
-rm -f -- "${shim:?}/vgs-smoke-absent"
+plugins_remove_absent
 scan_poll='expect_poll "$1" landed scan_landed'
 if scan_helper="$(declare -f plugins_rescan)" && [[ $scan_helper == "plugins_rescan ()"* && ${scan_helper#*"$scan_poll"} != "$scan_helper" && ${scan_helper#*"$scan_poll"} != *"$scan_poll"* ]]; then
   scan_helper="rescan_unwaited ()${scan_helper#plugins_rescan ()}"
@@ -293,8 +324,8 @@ if busy_before="$(ipc shell scanRevision)" && [[ $busy_before =~ ^[0-9]+$ ]]; th
 else
   fail "control busy: scanRevision unreadable: ${busy_before:-}"
 fi
-cp -p -- "$scan_real" "$scan_bin"
-rm -f -- "${shim:?}/vgs-smoke-absent"
+plugins_restore_scanner
+plugins_remove_absent
 plugins_rescan "a rescan after the busy control's command goes"
 expect "the busy control's command reads missing again" "$bare_absent" bare_requirements
 
@@ -303,7 +334,8 @@ expect "the busy control's command reads missing again" "$bare_absent" bare_requ
 # held scanner, its gate open while it starts. rescan then takes the
 # scan as landed at once and reads the last scan's state.
 copy_tree rescan-current
-if edit_tree rescan-current shell/Core/Registry.qml '        const scan = requirementsRevision + 1;' '        const scan = requirementsRevision;'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" rescan-current "$sandbox"; then
+  ok "the rescan control uses the current revision in its copy"
   gated_scanner "$sandbox/tree-rescan-current/bin/vgshell-scan" before
   scan_hold
   : >"$scan_gate"
@@ -322,8 +354,11 @@ if edit_tree rescan-current shell/Core/Registry.qml '        const scan = requir
   stop_shell || :
   start_shell "$repo" "$sandbox/plugins-restart-qs.log" || fail "the shell starts again after the rescan-current control"
   expect "the restarted shell lists the planted command" "$bare_present" bare_requirements
+else
+  fail "the rescan control could not set the current revision in its copy"
 fi
-rm -f -- "${shim:?}/vgs-smoke-absent"
+plugins_remove_absent
+smoke_row_abandon=()
 plugins_rescan "a rescan after the controls' command goes"
 expect "the controls' command reads missing again" "$bare_absent" bare_requirements
 scan_hold
@@ -351,16 +386,15 @@ off_arm "before a shell stop"
 stop_shell
 expect "a shell stop tells no service it was turned off" absent off_marked
 if copy_tree turned-off-on-destroy \
-  && edit_tree turned-off-on-destroy shell/Core/Plugins.qml '        row.lifetime.drain();
-        forget(hostKey, instance);' '        if (typeof instance.turnedOff === "function") instance.turnedOff();
-        row.lifetime.drain();
-        forget(hostKey, instance);'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" turned-off-on-destroy "$sandbox"; then
   start_shell "$sandbox/tree-turned-off-on-destroy" "$sandbox/turned-off-on-destroy.log" || fail "the turned-off control shell starts"
   off_arm "control"
   off_rebuild "control rebuild"
   expect_poll "control: a core that calls turnedOff for every destroyed instance marks a rebuild" present off_marked
   stop_shell
   rm -f -- "${off_mark:?}"
+else
+  fail "the turned-off control could not prepare its copy"
 fi
 start_shell "$repo" "$sandbox/turned-off-restored.log" || fail "the shell starts after the turned-off control"
 off_arm "before a disable"

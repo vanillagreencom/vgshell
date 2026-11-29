@@ -50,6 +50,7 @@
 # caps stay inside the actual box. Controls plant defects in those real
 # geometry readings to prove the judge refuses them.
 # loads: bin/vgshell-tui -- a load past a process the row runs, or a copy
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonHost.qml shell/Hosts/SummonLayer.qml shell/Hosts/AppWindow.qml shell/Hosts/PaneHost.qml shell/Hosts/PluginSlot.qml shell/shell.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
 # loads: scripts/smoke/fixtures/browsers/* -- a fixture a harness function the row calls starts or reads
@@ -1291,36 +1292,40 @@ settings_page_open acme.status
 # Its setup declares no `requires`, so the notice for its own commands holds
 # every required one, past the explicit-choice bound. The control sends the
 # full list through the bounded explicit choice.
-python3 - "$repo/shell/Core" <<'PYTHON'
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-source = (root / "TuiRunner.qml").read_text()
-imports = 'import "PluginLogic.js" as Logic'
-assert source.count(imports) == 1
-source = source.replace(imports, 'import "../PluginLogic.js" as Logic\nimport qs.Core')
-anchor = '    id: root\n'
-assert source.count(anchor) == 1
-source = source.replace(anchor, anchor + '''
-    property string smokeAnswer: ""
-    property var smokeMissing: []
-    function smokeRun() {
-        smokeMissing = Notices.missingOf("acme.status");
-        smokeAnswer = runFor("acme.status", "setup");
-    }
-''')
-needle = 'return Notices.raiseHeld(id, launch.commands, held);'
-assert source.count(needle) == 1
-mutant = source.replace(needle, 'return Notices.chosen(id, Notices.missingOf(id));')
-assert mutant != source
-controls = root / "TuiInstallControls"
-controls.mkdir()
-for name, text in [("TuiInstallGood", source), ("TuiInstallChosen", mutant)]:
-    with (controls / (name + ".qml")).open("x") as file:
-        file.write(text)
-PYTHON
-for control in TuiInstallGood TuiInstallChosen; do
-  expect "the probe builds $control" ok ipc smoke popupLoad "$control" "$repo/shell/Core/TuiInstallControls/$control.qml" window vgs.settings '{"notificationHub":null}'
+settings_create_source_controls() { # PARENT PREFIX FILE NAME:MUTATION...
+  local parent="$1" prefix="$2" file="$3" spec
+  shift 3
+  settings_source_names=()
+  settings_source_dir="$(mktemp -d "$parent/$prefix.XXXXXX")" || return
+  smoke_row_abandon=(settings_remove_source_controls abandon)
+  for spec; do
+    settings_source_names+=("${spec%%:*}")
+    publish_file_control "${spec#*:}" "$file" "$settings_source_dir/${spec%%:*}.qml" \
+      python3 -B "$repo/scripts/smoke/mutate.py" || return
+  done
+}
+
+settings_remove_source_controls() {
+  local mode="${1-}" name result status=0
+  [[ -n $settings_source_dir ]] || return 0
+  for name in "${settings_source_names[@]}"; do
+    if ! result="$(ipc smoke popupDrop "$name")" ||
+      [[ $result != ok && ( $mode != abandon || $result != absent ) ]]; then
+      status=1
+    fi
+    rm -f -- "${settings_source_dir:?}/$name.qml" || status=1
+  done
+  rmdir -- "$settings_source_dir" || return
+  settings_source_dir=
+  return "$status"
+}
+
+# loads: shell/Core/TuiRunner.qml -- the private TUI controls start from this component
+settings_create_source_controls "$repo/shell/Core" TuiInstallControls shell/Core/TuiRunner.qml \
+  TuiInstallGood:settings-tui-install-observe TuiInstallChosen:settings-tui-install-chosen ||
+  { fail "the TUI install controls could not be written"; return 1; }
+for control in "${settings_source_names[@]}"; do
+  expect "the probe builds $control" ok ipc smoke popupLoad "$control" "$settings_source_dir/$control.qml" window vgs.settings '{"notificationHub":null}'
 done
 expect "the unchanged TUI owner runs the full-list request" ok ipc smoke popupCall TuiInstallGood smokeRun
 expect "the unchanged owner accepts the full-list installation notice" '"ok"' ipc smoke popupRead TuiInstallGood smokeAnswer
@@ -1337,11 +1342,8 @@ expect "control: the explicit choice receives the full declared missing array" "
 expect "control: the explicit-choice route rejects the full list" '"refused: requirements=malformed"' ipc smoke popupRead TuiInstallChosen smokeAnswer
 expect "control: the rejected route opens no installation notice" null notice_shown
 expect "control: the rejected route starts no terminal" absent recorded
-for control in TuiInstallGood TuiInstallChosen; do
-  expect "the probe drops $control" ok ipc smoke popupDrop "$control"
-  rm -- "$repo/shell/Core/TuiInstallControls/$control.qml" || fail "removing the $control source copy failed"
-done
-rmdir -- "$repo/shell/Core/TuiInstallControls" || fail "removing the TUI install control directory failed"
+settings_remove_source_controls || { fail "removing the TUI install controls failed"; return 1; }
+smoke_row_abandon=()
 # A screen a status entry declares draws only on that entry's row: the
 # token's row offers Token setup while its value calls for it, whatever
 # command its screen lacks, and the Setup section, which holds the Check
@@ -1487,42 +1489,19 @@ expect_poll "the valid custom clock format writes" '"yyyy-MM-dd HH:mm:ss"' user_
 # A disposable SettingField keeps the same editor and observes apply.
 # Each mutation keeps the code it tests and removes one guarantee.
 choice_plugin="$repo/shell/plugins/vgs.settings"
-choice_controls="$(mktemp -d "$choice_plugin/smoke-choices.XXXXXX")" || { fail "the choice controls directory could not be made"; return 1; }
 choice_source_revision() {
   "$repo/bin/vgshell-scan" --require-base "$repo/shell/plugins" |
     py_reply 'import json,sys; print(next(entry["revision"] for entry in json.load(sys.stdin) if entry["dir"] == sys.argv[1]))' "$choice_plugin"
 }
 choice_revision_before="$(choice_source_revision)" || fail "the Settings source revision is unreadable before the controls"
-python3 - "$choice_controls" "$repo/shell/Ui/controls/SettingField.qml" <<'PYEDIT'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-source = pathlib.Path(sys.argv[2]).read_text()
-controls = [
-    ("ChoicesGood", None, None),
-    ("ChoicesNoModel", "model: rows", "model: dynamic ? [] : rows"),
-    ("ChoicesWriteLabel", "root.apply(row.value);", "root.apply(row.label);"),
-    ("ChoicesNoBinding", "currentIndex = Qt.binding(() => shownIndex);", "if (false) currentIndex = Qt.binding(() => shownIndex);"),
-]
-for name, needle, replacement in controls:
-    text = source
-    if needle is not None:
-        assert text.count(needle) == 1, (name, needle)
-        text = text.replace(needle, replacement)
-        assert text != source, name
-    anchor = "    property var choices: []"
-    assert text.count(anchor) == 1
-    text = text.replace(anchor, anchor + """
-    property var smokeApplied: null
-    onApply: v => smokeApplied = v
-    readonly property int smokeCount: loader.item === null ? -1 : loader.item.count
-    readonly property int smokeIndex: loader.item === null ? -1 : loader.item.currentIndex
-    function smokeChoose() { loader.item.choose(1); }
-""")
-    (root / (name + ".qml")).write_text(text)
-PYEDIT
+# loads: shell/Ui/controls/SettingField.qml -- the private choice controls start from the shipped field
+settings_create_source_controls "$choice_plugin" smoke-choices shell/Ui/controls/SettingField.qml \
+  ChoicesGood:settings-choice-observe ChoicesNoModel:settings-choice-no-model \
+  ChoicesWriteLabel:settings-choice-applies-label ChoicesNoBinding:settings-choice-loose-index ||
+  { fail "the choice controls could not be written"; return 1; }
 choice_props='{"spec":{"type":"string","label":"Device","optionsFrom":"devices"},"value":"","choices":[{"label":"Alpha","value":""},{"label":"Beta","value":"b"}]}'
-for control in ChoicesGood ChoicesNoModel ChoicesWriteLabel ChoicesNoBinding; do
-  expect "the probe builds $control" ok ipc smoke popupLoad "$control" "$choice_controls/$control.qml" window vgs.settings "$choice_props"
+for control in "${settings_source_names[@]}"; do
+  expect "the probe builds $control" ok ipc smoke popupLoad "$control" "$settings_source_dir/$control.qml" window vgs.settings "$choice_props"
 done
 expect "the unchanged field copy draws the model" 2 ipc smoke popupRead ChoicesGood smokeCount
 expect "the control without the status model draws no choices" 0 ipc smoke popupRead ChoicesNoModel smokeCount
@@ -1539,11 +1518,8 @@ if [[ $choice_revision_with_controls != "$choice_revision_before" ]]; then
 else
   fail "control: generated copies did not change the Settings source revision"
 fi
-for control in ChoicesGood ChoicesNoModel ChoicesWriteLabel ChoicesNoBinding; do
-  expect "the probe drops $control" ok ipc smoke popupDrop "$control"
-  rm -- "$choice_controls/$control.qml" || fail "removing the $control source copy failed"
-done
-rmdir -- "$choice_controls" || fail "removing the choice controls directory failed"
+settings_remove_source_controls || { fail "removing the choice controls failed"; return 1; }
+smoke_row_abandon=()
 expect "dropping the controls restores the Settings source revision" "$choice_revision_before" choice_source_revision
 # Required work alone marks the list. Required tools retain their Setup
 # step after installation. Optional tools give the list no warning icon.
@@ -1559,7 +1535,7 @@ bare_list() {
   expect_poll "the list shows" '""' settings_page
 }
 bare_manifest="$home/.config/vgshell/plugins/acme.bare/manifest.json"
-[[ -f $bare_manifest ]] || fail "the bare fixture's manifest is absent"
+[[ -f $bare_manifest && ! -L $bare_manifest ]] || { fail "the bare fixture's manifest is absent or a symlink"; return 1; }
 bare_list
 expect_poll "the fixture's list row resolves by its chevron" drawn bare_mark Icon chevron-right
 expect_poll "a missing optional tool draws no list mark" "absent absent" bare_marks
@@ -1571,6 +1547,16 @@ settings_setup
 expect_poll "required tools have one Setup section" '["Setup"]' section_names
 expect_poll "present required tools read Done" '["Tools", "Done", "Every required tool is installed"]' step_drawn Tools
 cp -- "$bare_manifest" "$sandbox/bare-setup-manifest"
+settings_optional_owned=false
+settings_restore_optional_tool() {
+  local status=0
+  if [[ $settings_optional_owned == true ]]; then
+    if rm -f -- "${shim:?}/vgs-smoke-absent"; then settings_optional_owned=false; else status=1; fi
+  fi
+  cp -- "$sandbox/bare-setup-manifest" "$bare_manifest" || status=1
+  return "$status"
+}
+smoke_row_abandon=(settings_restore_optional_tool)
 python3 - "$bare_manifest" <<'PYTHON'
 from pathlib import Path
 import json, sys
@@ -1589,6 +1575,11 @@ expect_poll "required work draws Setup needed with no optional icon" "drawn abse
 settings_click NavigationRow Bare || fail "the click on required work failed"
 expect_poll "required work opens Setup" Setup settings_tab_text
 expect_poll "the Setup tab has its required warning" '["Setup"]' ipc smoke readDescendant window vgs.settings TabPages warningTabs
+if [[ -e $shim/vgs-smoke-absent || -L $shim/vgs-smoke-absent ]]; then
+  fail "settings: the optional tool's stand-in is already present"
+  return 1
+fi
+settings_optional_owned=true
 printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-absent"
 chmod 755 "$shim/vgs-smoke-absent"
 rescan "the required tool is supplied"
@@ -1597,8 +1588,8 @@ expect "completed tools keep their Setup tab" '["Settings", "Setup", "Details"]'
 expect_poll "complete Setup removes its warning" '[]' ipc smoke readDescendant window vgs.settings TabPages warningTabs
 expect "a deep link opens Settings" ok ipc shell summon window vgs.settings '{"plugin":"acme.bare"}'
 expect_poll "the deep link shows Settings" Settings settings_tab_text
-rm -f -- "${shim:?}/vgs-smoke-absent"
-cp -- "$sandbox/bare-setup-manifest" "$bare_manifest"
+settings_restore_optional_tool
+smoke_row_abandon=()
 rescan "the fixture restores its optional tool"
 expect_poll "the restored optional tool is missing" missing bare_requirement
 bare_list
@@ -1771,19 +1762,22 @@ expected_errors+=(
   'plugins: hidden by a higher-precedence plugin with the same id: vgs\.clock'
   'plugins: former id claim ignored id=vgs\.clock reason=installed formerIds=vgs\.bar/center-clock$'
 )
-open_with_copy="$home/.config/vgshell/plugins/vgs.clock"
-rm -rf -- "${open_with_copy:?}"
-cp -R -- "$repo/shell/plugins/vgs.clock" "$open_with_copy"
-if python3 -c 'import sys
-path, old, new = sys.argv[1:]
-text = open(path).read()
-if text.count(old) != 1: sys.exit("occurs %d times" % text.count(old))
-open(path, "w").write(text.replace(old, new))' "$open_with_copy/Service.qml" \
-  'handleRefresh("browserProfiles", () => root.readProfiles())' 'handleRefresh("browserProfiles", () => console.info("vgs.clock: profiles read=off"))'; then
-  ok "the Open with control answers the open without a read"
-else
-  fail "the Open with control could not be written"
-fi
+settings_control_source=
+settings_release_control() {
+  [[ -n $settings_control_source ]] || return 0
+  release_plugin_control "$settings_control_id" "$settings_control_source" || return
+  settings_control_source=
+}
+settings_abandon_control() {
+  [[ -n $settings_control_source ]] || return 0
+  settings_release_control || return
+  rescan "a rescan drops the abandoned $settings_control_id control"
+}
+settings_control_id=vgs.clock
+smoke_row_abandon=(settings_abandon_control)
+publish_plugin_control settings-clock-no-profiles vgs.clock settings_control_source ||
+  { fail "could not publish the settings-clock-no-profiles control"; return 1; }
+ok "the Open with control answers the open without a read"
 rescan "a rescan picks the Open with control"
 expect_poll "control: the copy's service publishes the default browser at its start" '[false, ["Default browser"]]' open_with_listed
 plant_browsers
@@ -1792,8 +1786,9 @@ expect_log "control: the copy's service answers the open" 1 'vgs\.clock: profile
 expect "control: with the read off the open list misses the fixture profiles" '[true, ["Default browser"]]' open_with_listed
 type_keys -k Escape || fail "control: closing the Open with list failed"
 remove_browsers
-rm -rf -- "${open_with_copy:?}"
+settings_release_control
 rescan "a rescan drops the Open with control"
+smoke_row_abandon=()
 
 expect "the gear closes the Settings window after the edit rows" ok ipc smoke invokeInstance "$(bar_key)" vgs.settings toggle ''
 expect_poll "the Settings window is gone after the edit rows" 0 window_count Plugins
@@ -1806,32 +1801,12 @@ expect_poll "the Settings plug left every bar" True gear_gone
 # from the back button leave the scroll fixture where it was, and that page
 # keep the scroll the row gave it across a page change.
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings')
-mkdir -p -- "$home/.config/vgshell/plugins"
-page_copy="$(mktemp -d "$home/.config/vgshell/plugins/vgs.settings-control.XXXXXX")" || { fail "the page control directory could not be made"; return 1; }
-cp -R -- "$repo/shell/plugins/vgs.settings/." "$page_copy"
-if python3 - "$page_copy/PluginPage.qml" <<'PYCOPY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-for old, new in (("        tabs.currentIndex = Math.max(0, tabs.model.indexOf(place.tab));\n", "        tabs.currentIndex = 1;\n"),
-                 ("                        layout.scrollArea.contentY = 0;\n", ""),
-                 ("    Keys.forwardTo: [tabs]\n", "")):
-    if text.count(old) != 1:
-        sys.exit("%r occurs %d times" % (old, text.count(old)))
-    text = text.replace(old, new)
-open(path, "w").write(text)
-PYCOPY
-then ok "the page control opens on Details, drops the return to the top and forwards no key"; else fail "the page control could not be written"; fi
-if python3 - "$page_copy/Window.qml" <<'PYCOPY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-old = '        const reply = openPlugin(id, Qt.OtherFocusReason, tab === "" ? undefined : tab);\n'
-if text.count(old) != 1:
-    sys.exit("%r occurs %d times" % (old, text.count(old)))
-open(path, "w").write(text.replace(old, '        const reply = "ok";\n'))
-PYCOPY
-then ok "the page control's window opens no page for a page reference"; else fail "the page reference control could not be written"; fi
+settings_control_id=vgs.settings
+smoke_row_abandon=(settings_abandon_control)
+publish_plugin_control settings-page-navigation vgs.settings settings_control_source ||
+  { fail "could not publish the settings-page-navigation control"; return 1; }
+ok "the page control opens on Details, drops the return to the top and forwards no key"
+ok "the page control's window opens no page for a page reference"
 page_link_add || fail "the page link fixture could not be written for the control"
 rescan "a rescan picks the page control"
 settings_page_open acme.probe
@@ -1866,28 +1841,25 @@ expect_poll "a refused tab summon leaves no window" 0 window_count Plugins
 # Control of the tab summon and the info dialog's page reference: a copy
 # of the Settings plugin whose open() drops the tab and whose field drops
 # the info dialog's page reference.
-rm -rf -- "${page_copy:?}"
-page_copy="$(mktemp -d "$home/.config/vgshell/plugins/vgs.settings-control.XXXXXX")" || { fail "the tab control directory could not be made"; return 1; }
-cp -R -- "$repo/shell/plugins/vgs.settings/." "$page_copy"
-cp -- "$repo/shell/Ui/controls/SettingField.qml" "$page_copy/SettingField.qml"
-# A module type outranks the implicit directory import. Qualify both
-# disposable page consumers so qs.Ui cannot hide this local mutant.
-# https://doc.qt.io/qt-6/qtqml-syntax-directoryimports.html
-if python3 - "$page_copy/Window.qml" "$page_copy/SettingField.qml" "$page_copy/PluginPage.qml" <<'PYCOPY'
-import sys
-for path, old, new, count in ((sys.argv[1], "Qt.OtherFocusReason, payload.tab);\n", "Qt.OtherFocusReason);\n", 2),
-                              (sys.argv[2], "        onInfoPageActivated: (page, tab) => root.openDescriptionPage(page, tab)\n", "", 1),
-                              (sys.argv[3], "import qs.Ui\n", 'import qs.Ui\nimport "." as Control\n', 1),
-                              (sys.argv[3], "SettingField {", "Control.SettingField {", 2)):
-    text = open(path).read()
-    if text.count(old) != count:
-        sys.exit("%r occurs %d times in %s" % (old, text.count(old), path))
-    open(path, "w").write(text.replace(old, new))
-PYCOPY
-then ok "the tab control drops the summon's tab and the info dialog's page reference"; else fail "the tab control could not be written"; fi
+settings_release_control
+smoke_row_abandon=()
+settings_page_system_want=
+settings_abandon_page_control() {
+  local status=0
+  if [[ -n $settings_page_system_want ]]; then
+    [[ $(ipc shell setPluginEnabled vgs.system "$settings_page_system_want") == ok ]] || status=1
+  fi
+  settings_abandon_control || status=1
+  return "$status"
+}
+smoke_row_abandon=(settings_abandon_page_control)
+publish_plugin_control settings-tab-and-info-control vgs.settings settings_control_source "$repo/shell/Ui/controls/SettingField.qml" ||
+  { fail "the tab control could not be written"; return 1; }
+ok "the tab control drops the summon's tab and the info dialog's page reference"
 rescan "a rescan picks the tab control"
 settings_info_system_was="$(plugin_enabled vgs.system)" || { fail "the info link control's System enabled state is unreadable"; return 1; }
 [[ $settings_info_system_was == True || $settings_info_system_was == False ]] || { fail "the info link control's System enabled state is not boolean"; return 1; }
+settings_page_system_want="${settings_info_system_was,,}"
 expect "control: enabling the System window for the info link is allowed" ok ipc shell setPluginEnabled vgs.system true
 expect_poll "control: the System window is enabled for the info link" True plugin_enabled vgs.system
 settings_page_open acme.page-link
@@ -1904,11 +1876,13 @@ expect_poll "control: the page reference closes the copy's info dialog" absent i
 expect "control: a field that drops the info dialog's page reference opens no pane" '[]' window_panes
 expect "control: a field that drops the info dialog's page reference opens no System window" 0 window_count 'System Settings'
 expect "control: a field that drops the info dialog's page reference keeps its page" '"acme.page-link/Settings"' settings_shown
-if [[ $settings_info_system_was == True ]]; then settings_info_system_want=true; else settings_info_system_want=false; fi
-expect "control: the info link restores the System window's enablement" ok ipc shell setPluginEnabled vgs.system "$settings_info_system_want"
+expect "control: the info link restores the System window's enablement" ok ipc shell setPluginEnabled vgs.system "$settings_page_system_want"
 expect_poll "control: the System window's enablement is as the info link found it" "$settings_info_system_was" plugin_enabled vgs.system
+[[ $(plugin_enabled vgs.system) == "$settings_info_system_was" ]] || return 1
+settings_page_system_want=
 settings_page_close acme.page-link
-rm -rf -- "${page_copy:?}"
+settings_release_control || return
+smoke_row_abandon=()
 rm -rf -- "${page_link_fixture:?}"
 rm -rf -- "${scroll_fixture:?}"
 rescan "a rescan drops the page control and scroll fixture"
@@ -2005,32 +1979,20 @@ if credential_case "required credentials"; then
 fi
 settings_page_close acme.status
 expect "the fixture resets before the old-binding control loads" ok ipc smoke settingsCredentialPublish "$credential_initial"
-[[ ! -e $page_copy ]] || fail "the credential source-control directory already exists"
-page_copy="$(mktemp -d "$home/.config/vgshell/plugins/vgs.settings-credential.XXXXXX")" || { fail "the credential control directory could not be made"; return 1; }
-cp -R -- "$repo/shell/plugins/vgs.settings/." "$page_copy"
 # Qt 6.12 updates the old modelData.entry binding when the key list moves.
-# Assign its initial entry at completion to remove that binding and retain
-# the stale snapshot the original defect drew, while the row still moves.
-python3 - "$page_copy/PluginPage.qml" <<'PYCREDENTIAL'
-import sys
-from pathlib import Path
-path=Path(sys.argv[1])
-assert not path.is_symlink()
-source=path.read_text()
-old="entry: page.statusEntry(requiredEntry.modelData.key)"
-new=("entry: requiredEntry.modelData.entry\n"
-     "                                            Component.onCompleted: entry = requiredEntry.modelData.entry")
-assert source.count(old) == 1
-mutant=source.replace(old,new)
-assert mutant != source
-path.write_text(mutant)
-PYCREDENTIAL
+# Assign its initial entry at completion to retain the stale snapshot
+# while the row still moves.
+settings_control_id=vgs.settings
+smoke_row_abandon=(settings_abandon_control)
+publish_plugin_control settings-stale-required-entry vgs.settings settings_control_source ||
+  { fail "could not publish the settings-stale-required-entry control"; return 1; }
 rescan "a rescan loads the existing source-copy control with the old key binding"
 if credential_case "control: retained key entry"; then
   expect_poll "control: the old binding keeps the removed credential Done with its old editor on the moved row" stale credential_stale
 fi
 settings_page_close acme.status
-rm -rf -- "${page_copy:?}"
+settings_release_control
+smoke_row_abandon=()
 cp -- "$credential_saved_manifest" "$credential_manifest"
 rescan "a rescan restores the shipped Settings source and the original status fixture"
 expect "the fixture's enabled state is restored" ok ipc shell setPluginEnabled acme.status "$credential_enabled"

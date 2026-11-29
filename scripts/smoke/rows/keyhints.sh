@@ -35,8 +35,8 @@
 # The open budget is the owner's 200 ms. VGS-1057's nested baseline on
 # 2026-10-07 on host cachy built 34 rows with all 32 shipped plugins enabled: the first
 # native frame took 4478 ms (tmp/VGS-1057/baseline.json). The timer reads
-# the shortcut handler and QQuickWindow.frameSwapped, before visibility;
-# polling every 200 ms only waits for those timestamped readings. CPU
+# the shortcut handler and QQuickWindow.frameSwapped through the sandbox
+# probe; polling every 200 ms only waits for those timestamped readings. CPU
 # pressure spans shortcut send through native-frame readback; each open
 # prints its actual pressure sampling interval. Readings above harness.sh's
 # shared CPU pressure limit are unmeasured, including fast readings.
@@ -66,7 +66,8 @@
 # its five opens, and VGS-2570 holds them.
 # Hyprland consent wires the shortcuts before this row types its open key.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
-# loads: shell/Hosts/AppWindow.qml shell/Core/HyprlandLayer.qml shell/Hosts/NoticeHost.qml -- a startup file the row observes
+# loads: shell/Hosts/AppWindow.qml shell/Core/HyprlandLayer.qml shell/Core/ShortcutRegistry.qml shell/Hosts/NoticeHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/plugins/vgs.keyhints/Window.qml shell/Ui/controls/BindField.qml shell/Ui/layout/FirstView.qml shell/Ui/overlay/Tooltip.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
 cp -p -- "$home/.config/vgshell/shell.json" "$sandbox/keyhints-initial-config.json"
@@ -306,9 +307,7 @@ app_window_rows "$kh_title" vgs.keyhints
 # no bind for their field. With the launcher disabled its rows hold a bind
 # hyprctl lacks, and a user bind on the Themes key draws no hint.
 if copy_tree keyhints-unfiltered \
-  && edit_tree keyhints-unfiltered shell/plugins/vgs.keyhints/Window.qml 'plugins.filter(p => p.enabled)' 'plugins.filter(p => true)' \
-  && edit_tree keyhints-unfiltered shell/plugins/vgs.keyhints/Window.qml 'rowSpacing: Theme.stack.group' 'rowSpacing: Theme.stack.row' \
-  && edit_tree keyhints-unfiltered shell/Ui/controls/BindField.qml '        pluginId: root.pluginId' '        pluginId: ""'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" keyhints-unfiltered "$sandbox"; then
   hypr_lua_save keyhints-control
   kh_lua
   expect "control: the nested instance reloads with the harness bind" ok hypr reload config-only
@@ -338,27 +337,11 @@ if copy_tree keyhints-unfiltered \
   hypr_lua_restore keyhints-control || fail "the Key Hints control puts the harness hyprland.lua back"
   expect "control: the nested instance reloads the harness hyprland.lua" ok hypr reload config-only
   start_shell "$repo" "$sandbox/keyhints-restart.log" || fail "the shell starts again after the Key Hints control"
+else
+  fail 'the unfiltered Key Hints control copy could not be prepared'
 fi
 
-# Time the real shortcut and first native frame. Each copy changes only
-# measurement callbacks; the control removes the LazyLoader wrapper and
-# restores direct-owned eager PopupWindow construction, as in the baseline.
-kh_timing_tree() {
-  local name="$1"
-  copy_tree "$name" \
-    && edit_tree "$name" shell/plugins/vgs.keyhints/Service.qml '    function toggle() {' '    function toggle() { console.info("keyhints-timing: shortcut=" + Date.now());' \
-    && edit_tree "$name" shell/Hosts/AppWindow.qml '    visible: false' '    property bool timed: false
-    Connections {
-        target: win.contentItem.Window.window
-        function onFrameSwapped() {
-            if (!win.timed && win.pluginId === "vgs.keyhints") {
-                win.timed = true;
-                console.info("keyhints-timing: frame=" + Date.now());
-            }
-        }
-    }
-    visible: false'
-}
+# Read the probe's marks from the real shortcut callback and native window.
 kh_timing_samples() {
   python3 - "$instance_log" <<'PY_TIMES'
 import json,re,sys
@@ -453,6 +436,9 @@ if not shipped or not all(p in plugins and plugins[p]["enabled"] is True for p i
 print(len(shipped))' "$repo/shell/plugins")" || { fail 'the measured all-shipped-plugin profile is unreadable or incomplete'; return 1; }
   printf '  keyhints-profile enabled_shipped=%s baseline_bind_floor=34\n' "$profile"
   rest_pointer || { fail 'the measurement pointer move failed'; return 1; }
+  expect 'the probe leaves the measured window to build its own deferred rows' ok ipc smoke setReadAsBuilt true
+  expect_poll 'the probe has attached to the real Key Hints shortcut' ok ipc smoke keyHintsStartTiming
+  [[ $failures == "$before" ]] || return 1
   for ((n=1; n<=count; n++)); do
     pressure="$(cpu_some_us)"
     [[ -n $pressure ]] || { fail 'the starting CPU pressure reading is unavailable'; return 1; }
@@ -478,6 +464,8 @@ print(len(shipped))' "$repo/shell/plugins")" || { fail 'the measured all-shipped
     [[ $failures == "$before" ]] || return 1
   done
   printf '  keyhints-open-ms=%s budget_ms=200\n' "$(kh_timing_samples)"
+  expect 'the probe restores the original Key Hints shortcut handler' ok ipc smoke keyHintsStopTiming
+  [[ $failures == "$before" ]]
 }
 
 expect "disabling Key Hints is allowed" ok ipc shell setPluginEnabled vgs.keyhints false
@@ -498,78 +486,48 @@ PY_PLUGINS
 hypr_lua_save keyhints-timing
 printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })' >>"$home/.config/hypr/hyprland.lua"
 expect 'the timed shortcut reloads without configuration errors' '[]' hypr_reload_errors
-if kh_timing_tree keyhints-timing; then
-  stop_shell
-  # The timed opens and the control count the rows built behind the first
-  # frame, so the probe reads the window as built (Probe readAsBuilt).
-  if start_shell "$sandbox/tree-keyhints-timing" "$sandbox/keyhints-timing.log" \
-    && [[ $(ipc smoke setReadAsBuilt true) == ok ]] && smoke_hold keyhints opens kh_timing_opens 5; then
-    kh_timing_result="$(kh_timing_budget "$(kh_timing_readings_json)")" || kh_timing_result=unread
-    printf '  keyhints-open-result=%s\n' "$kh_timing_result"
-    if [[ $kh_timing_result == unmeasured ]]; then
-      not_measured keyhints "open-cpu_some_pct-above-$latency_pressure_limit"
-    else
-      expect 'first open is no slower than baseline and the fastest later open meets 200 ms' within printf '%s\n' "$kh_timing_result"
-    fi
-    # Every bind is still a row after the timed window was destroyed.
-    expect 'the timed Key Hints window opens for its row count' ok ipc shell summon window vgs.keyhints '{}'
-    expect_poll 'the all-plugin measurement holds at least the baseline bind count' True kh_timing_held
-    expect 'Key Hints sections use the shared group spacing token' True kh_spacing
-    expect 'the row-count window is hidden' ok ipc shell hide window vgs.keyhints
+stop_shell
+if start_shell "$repo" "$sandbox/keyhints-timing.log" && smoke_hold keyhints opens kh_timing_opens 5; then
+  kh_timing_result="$(kh_timing_budget "$(kh_timing_readings_json)")" || kh_timing_result=unread
+  printf '  keyhints-open-result=%s\n' "$kh_timing_result"
+  if [[ $kh_timing_result == unmeasured ]]; then
+    not_measured keyhints "open-cpu_some_pct-above-$latency_pressure_limit"
+  else
+    expect 'first open is no slower than baseline and the fastest later open meets 200 ms' within printf '%s\n' "$kh_timing_result"
   fi
-  stop_shell
+  # Every bind is still a row after the timed window was destroyed.
+  expect 'the timed Key Hints window opens for its row count' ok ipc shell summon window vgs.keyhints '{}'
+  expect_poll 'the all-plugin measurement holds at least the baseline bind count' True kh_timing_held
+  expect 'Key Hints sections use the shared group spacing token' True kh_spacing
+  expect 'the row-count window is hidden' ok ipc shell hide window vgs.keyhints
 fi
+stop_shell
 # The control never builds the rows behind the first frame.
-if copy_tree keyhints-unbuilt && edit_tree keyhints-unbuilt shell/Ui/layout/FirstView.qml 'onFired: Qt.callLater(root.step)' 'onFired: {}'; then
+if copy_tree keyhints-unbuilt && python3 -B "$repo/scripts/smoke/mutate.py" keyhints-unbuilt "$sandbox"; then
   start_shell "$sandbox/tree-keyhints-unbuilt" "$sandbox/keyhints-unbuilt.log" || fail 'the unbuilt-rows control shell starts'
   expect 'control: the probe reads the window as built' ok ipc smoke setReadAsBuilt true
   expect 'control: Key Hints is summoned with no rows behind its frame' ok ipc shell summon window vgs.keyhints '{}'
   expect_poll 'control: the window with no rows behind its frame maps' 1 window_count "$kh_title"
   expect 'control: a window that builds no row behind its first frame fails the workload check' False kh_timing_held_within
   stop_shell
+else
+  fail 'the unbuilt Key Hints control copy could not be prepared'
 fi
-# A window hidden between its first frame and the rows built behind it
-# takes them with it and leaves no QML fault in the log, which also holds
-# what the all-plugin profile's absent services report: this copy hides
-# itself there, ahead of the build each frame's handler queues.
-kh_hidden() { grep -q 'keyhints-timing: hidden=ok' "$instance_log" && echo True || echo False; }
+# The probe asks Key Hints to hide on its first frame, before its queued
+# step can build the remaining rows. That window leaves no QML faults.
 kh_hidden_faults() { grep -cE 'TypeError|ReferenceError|is not defined|Cannot read|Cannot assign' "$instance_log"; [[ $? -le 1 ]]; }
-if copy_tree keyhints-hidden && edit_tree keyhints-hidden shell/plugins/vgs.keyhints/Window.qml '    property Item initialFocus: search
-' '    property Item initialFocus: search
-    property bool hideAsked: false
-    Connections {
-        target: root.Window.window
-        enabled: !root.hideAsked
-        function onFrameSwapped() {
-            root.hideAsked = true;
-            Qt.callLater(() => console.info("keyhints-timing: hidden=" + root.shell.surfaces.hide("window")));
-        }
-    }
-'; then
-  start_shell "$sandbox/tree-keyhints-hidden" "$sandbox/keyhints-hidden.log" || fail 'the hidden-window shell starts'
-  expect 'Key Hints is summoned to hide after its first frame' ok ipc shell summon window vgs.keyhints '{}'
-  expect_poll 'the window hides itself between its first frame and its later rows' True kh_hidden
-  expect_poll 'the window hidden before its later rows is destroyed' 0 window_count "$kh_title"
-  expect 'the window hidden before its later rows leaves no QML fault' 0 kh_hidden_faults
-  stop_shell
-fi
-if kh_timing_tree keyhints-slow \
-  && edit_tree keyhints-slow shell/Ui/overlay/Tooltip.qml 'popup.item !== null && popup.item.visible' 'window.visible' \
-  && edit_tree keyhints-slow shell/Ui/overlay/Tooltip.qml 'popup.item === null ? null : popup.item.tracker' 'window.tracker' \
-  && edit_tree keyhints-slow shell/Ui/overlay/Tooltip.qml '    LazyLoader {
-        id: popup
-        active: root.shown
+start_shell "$repo" "$sandbox/keyhints-hidden.log" || fail 'the hidden-window shell starts'
+expect 'the probe is ready to hide Key Hints at its first frame' ok ipc smoke keyHintsArmEarlyHide
+expect 'Key Hints is summoned to hide after its first frame' ok ipc shell summon window vgs.keyhints '{}'
+expect_poll 'the window hides itself between its first frame and its later rows' ok ipc smoke keyHintsEarlyHide
+expect_poll 'the window hidden before its later rows is destroyed' 0 window_count "$kh_title"
+expect 'the window hidden before its later rows leaves no QML fault' 0 kh_hidden_faults
+stop_shell
 
-        PopupWindow {' '    PopupWindow {' \
-  && edit_tree keyhints-slow shell/Ui/overlay/Tooltip.qml '            visible: root.shown' '            visible: root.shown
-            onVisibleChanged: if (!visible) root.shown = false' \
-  && edit_tree keyhints-slow shell/Ui/overlay/Tooltip.qml '        }
-    }
-
-    Connections {
-        target: popup.item
-        function onVisibleChanged() { if (popup.item !== null && !popup.item.visible) root.shown = false; }
-    }' '    }'; then
+# The tooltip owns its PopupWindow directly in this control, so opening
+# Key Hints builds it eagerly while its visibility still follows the tooltip.
+if copy_tree keyhints-slow \
+  && python3 -B "$repo/scripts/smoke/mutate.py" keyhints-slow "$sandbox"; then
   if start_shell "$sandbox/tree-keyhints-slow" "$sandbox/keyhints-slow.log" && kh_timing_opens 2; then
     kh_control_result="$(kh_timing_budget "$(kh_timing_readings_json)" later)" || kh_control_result=unread
     printf '  keyhints-control-result=%s\n' "$kh_control_result"
@@ -580,6 +538,8 @@ if kh_timing_tree keyhints-slow \
     fi
   fi
   stop_shell
+else
+  fail 'the eager Tooltip control copy could not be prepared'
 fi
 cp -- "$sandbox/keyhints-initial-config.json" "$home/.config/vgshell/shell.json.next"
 mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"

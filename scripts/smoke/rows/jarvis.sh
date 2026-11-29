@@ -137,9 +137,8 @@ PY
 
 # Positive Settings setup cases need the plugin's required commands present.
 # These scanner-facing stand-ins exit if called; J09 owns executable doubles.
-jarvis_setup_requirements() { # COMMANDS
-  local shell_start_path="$1:$shim:$shell_host_path"
-  local shim="$1"
+jarvis_setup_requirements() { # PRIVATE_COMMAND_DIR
+  local command_dir="$1" shell_start_path="$1:$shim:$shell_host_path"
   local commands command
   jarvis_requirement_standins=()
   commands="$(python3 - "$repo/shell/plugins/vgs.jarvis/manifest.json" <<'PYTHON'
@@ -154,10 +153,10 @@ PYTHON
 )" || return 1
   while IFS= read -r command; do
     [[ $(shell_resolves "$command") == none ]] || continue
-    (set -o noclobber; : >"$shim/$command") || return 1
+    (set -o noclobber; : >"$command_dir/$command") || return 1
     jarvis_requirement_standins+=("$command")
-    printf '#!/bin/sh\nexit 99\n' >"$shim/$command" || return 1
-    chmod 755 "$shim/$command" || return 1
+    printf '#!/bin/sh\nexit 99\n' >"$command_dir/$command" || return 1
+    chmod 755 "$command_dir/$command" || return 1
   done <<<"$commands"
 }
 # A published ready value can precede the reader's queued initialization
@@ -180,11 +179,11 @@ print("idle" if len(rows)==1 and rows[0]["pending"] is False and rows[0]["comple
 '
 }
 
-jarvis_restore_requirements() { # COMMANDS
-  local shim="$1"
+jarvis_restore_requirements() { # PRIVATE_COMMAND_DIR
+  local command_dir="$1"
   local command result=0
   for command in "${jarvis_requirement_standins[@]}"; do
-    rm -f -- "${shim:?}/$command" || result=1
+    rm -f -- "${command_dir:?}/$command" || result=1
   done
   rescan "the setup requirement stand-ins are removed" || result=1
   return "$result"

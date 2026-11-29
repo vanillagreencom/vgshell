@@ -1,5 +1,5 @@
 // Test-only service instrumentation. The shared J09 helper runs directly.
-// loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py -- the child process prepares the disposable QML launchers
+// loads: scripts/smoke/startup-controls.py scripts/smoke/mutate.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the child processes prepare the disposable QML launchers and daemon gate
 // loads: bin/vgshell-scan bin/lib/dbus_wire.py -- the daemon export supplies the source lexer's scanner and its local import
 "use strict";
 const assert = require("node:assert/strict");
@@ -79,7 +79,7 @@ function freshSuite(tree, suite, root) {
         "scripts/fixtures/jarvis-brain/openai-chat.schema.json", "scripts/fixtures/jarvis-brain/openai-chat-frames.js"])
         fs.copyFileSync(path.join(tree, file), path.join(clone, file));
     if (suite === "daemon") {
-        for (const file of ["scripts/smoke/mutate.py", "scripts/qml_controls.py", "scripts/qml_source.py",
+        for (const file of ["scripts/smoke/mutate.py", "scripts/smoke/mutation_core.py", "scripts/qml_controls.py", "scripts/qml_source.py",
             "bin/vgshell-scan", "bin/lib/dbus_wire.py"])
             fs.copyFileSync(path.join(tree, file), path.join(clone, file));
     }
@@ -358,7 +358,7 @@ exec bash "$1" "$standins" -- bash -c '
 ' jarvis-lease "$seed_name" "$tree" "$3" --tree "$4"
 `, { mode: 0o700 });
     const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
-    const mutator = path.join(sourceTree, "scripts/smoke/mutate.py");
+    const mutator = path.join(sourceTree, "scripts/smoke/startup-controls.py");
     rewriteFixture(mutator, ["--jarvis-launchers", sourceTree, tree, root], "Jarvis launcher preparation failed");
     if (!fs.existsSync(path.join(plugin, "Service.qml"))) return;
 

@@ -6,10 +6,10 @@
 # loads: shell/plugins/vgs.notifications/* shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/BarHost.qml -- a startup file the row observes
 # loads: scripts/fixtures/jarvis/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/Service.qml shell/plugins/vgs.jarvis/backend/jarvisd.js -- the mutation process reads these copied controls
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_tree="" jarvis_fixture_shim="" jarvis_fixture_name="" jarvis_fixture_revision=""
-jarvis_fixture_begin
 # Jarvis holds `dictation`, and the shell finds no voxtype: the core's
 # probe does not start at each enable.
 expected_errors+=("${dictation_absent_errors[@]}")
@@ -19,52 +19,70 @@ expected_errors+=("${jarvis_provoked_errors[@]}")
 
 jarvis_key_config="$home/.config/vgshell/shell.json"
 jarvis_key_lua="$home/.config/hypr/hyprland.lua"
-jarvis_key_service="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Service.qml"
-jarvis_key_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
-jarvis_key_engine="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
-jarvis_key_gates="$sandbox/jarvis-key-gates"
+# shellcheck disable=SC2168 # smoke_row sources this file inside its function.
+local hold_fd="" hold_keyboard_pid="" jarvis_requirement_standins=()
+local jarvis_key_entry_runner="${shell_pid:-}" jarvis_key_config_saved=false jarvis_key_lua_saved=false
+local jarvis_key_requirement_dir=""
+jarvis_key_restore_inputs() {
+  local result=0
+  if [[ $jarvis_key_config_saved == true ]]; then
+    user_config_restore "$sandbox/jarvis-key-config-before.json" &&
+      cmp -s -- "$sandbox/jarvis-key-config-before.json" "$jarvis_key_config" ||
+      { fail "jarvis-keys: shell.json restoration differs"; result=1; }
+  fi
+  if [[ $jarvis_key_lua_saved == true ]]; then
+    hypr_lua_restore jarvis-keys &&
+      cmp -s -- "$sandbox/hyprland-jarvis-keys.lua" "$jarvis_key_lua" ||
+      { fail "jarvis-keys: hyprland.lua restoration differs"; result=1; }
+  fi
+  return "$result"
+}
+jarvis_key_drop_requirements() {
+  local directory="$jarvis_key_requirement_dir" command result=0
+  [[ -n $directory ]] || return 0
+  # The nested Bubble row can select a different shell. The command
+  # directory saved before it starts still belongs to Keys.
+  [[ ${directory%/*} == "$sandbox" && ${directory##*/} == tree-*.commands &&
+     -d $directory && ! -L $directory && -O $directory ]] || return 1
+  for command in "${jarvis_requirement_standins[@]}"; do
+    if [[ ! $command =~ ^[[:alnum:]_.+-]+$ || $command == . || $command == .. ]]; then
+      result=1
+      continue
+    fi
+    rm -f -- "$directory/$command" || result=1
+  done
+  return "$result"
+}
+jarvis_key_abandon() {
+  local result=0
+  # smoke_row already stops and reaps the row's keyboard child.
+  if [[ -n $hold_fd ]]; then exec {hold_fd}>&- || result=1; fi
+  if [[ -n ${shell_pid:-} && $shell_pid != "$jarvis_key_entry_runner" ]]; then
+    [[ -z ${instance_log:-} ]] || row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
+    stop_shell || result=1
+  fi
+  jarvis_key_drop_requirements || { fail "jarvis-keys: private requirement restoration failed"; result=1; }
+  jarvis_key_restore_inputs || result=1
+  return "$result"
+}
+smoke_row_abandon=(jarvis_key_abandon)
 cp -- "$jarvis_key_config" "$sandbox/jarvis-key-config-before.json"
-cp -- "$jarvis_key_lua" "$sandbox/jarvis-key-lua-before"
+jarvis_key_config_saved=true
+hypr_lua_save jarvis-keys
+jarvis_key_lua_saved=true
+jarvis_fixture_begin
+jarvis_key_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
+jarvis_key_gates="$sandbox/jarvis-key-gates"
 expect "the key row starts with Jarvis disabled" absent ipc smoke jarvisProcess
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" "$jarvis_key_backend" "$jarvis_key_gates" --mapped-indicator
 jarvis_key_downs="$jarvis_key_gates/reducer-downs.jsonl"
-python3 - "$jarvis_key_backend" "$jarvis_key_gates/received-intents.jsonl" "$jarvis_key_downs" <<'PY'
-from pathlib import Path
-import json,sys
-p=Path(sys.argv[1])
-s=p.read_text()
-needle='if (message.type === "intent") {\n                    intentIdentity(message);'
-assert s.count(needle)==1
-record='\n                    fs.appendFileSync('+json.dumps(sys.argv[2])+', JSON.stringify(message.intent) + "\\n");'
-s=s.replace(needle,needle+record)
-# Record the exact monotonic receipt passed to the real reducer and the state
-# the reducer actually returned. The raw intent log above is still independent.
-needle='const Session = Protocol.Session;'
-assert s.count(needle)==1
-record="""
-    const reduceKeyEvent = Session.reduce;
-    Session.reduce = (state, event, restart) => {
-        const result = reduceKeyEvent(state, event, restart);
-        if (event.type === "talk-down") {
-            const after = result.state;
-            const row = { at: event.at, bound: Session.TOGGLE_DEBOUNCE_MS,
-                accepted: after.input.kind === "held" && after.input.since === event.at,
-                ignored: result.effects.length === 0 && JSON.stringify(after) === JSON.stringify(state) };
-            fs.appendFileSync(RECEIPTS, JSON.stringify(row) + "\\n");
-        }
-        return result;
-    };""".replace("RECEIPTS",json.dumps(sys.argv[3]))
-p.write_text(s.replace(needle,needle+record))
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-key-records "$jarvis_key_backend"
 jarvis_gate="$sandbox/jarvis-key-startup-gate"
 jarvis_seen="$sandbox/jarvis-key-startup-seen"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/prepare.js" --gate-daemon "$jarvis_key_backend" "$jarvis_gate" "$jarvis_seen"
 jarvis_fixture_copy jarvis-keys-input "$jarvis_fixture_tree" "$jarvis_fixture_shim"
 jarvis_key_select() {
   jarvis_fixture_begin "$sandbox/tree-jarvis-keys-input" "$sandbox/tree-jarvis-keys-input.commands"
-  jarvis_key_service="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Service.qml"
-  jarvis_key_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
-  jarvis_key_engine="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
 }
 jarvis_rescan
 
@@ -301,14 +319,7 @@ jarvis_key_unavailable_stop_control() {
 }
 
 # Remove only the new home registration. The manifest still offers it.
-python3 - "$jarvis_key_service" <<'PYSHORTCUTS'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); source=p.read_text()
-needle='            shell.shortcut.register("home", "Switch Jarvis home", item => switchHome(item));'
-assert source.count(needle)==1
-p.write_text(source.replace(needle, '            // The home registration control removes this effect.'))
-PYSHORTCUTS
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-keys-no-home "$jarvis_fixture_tree"
 jarvis_rescan
 # A seen file an earlier start left would answer before this daemon exists.
 rm -f -- "$jarvis_seen"
@@ -361,17 +372,7 @@ hold_start_keyboard jarvis "$sandbox/keyboard" us ""
 # Restore the previous unavailable Stop behavior in the disposable plugin.
 # Only the lifetime assertion runs against this copy.
 notes_on "the unavailable Stop control"
-python3 - "$jarvis_key_service" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text()
-needle='shell.shortcut.register("stop", "Stop Jarvis", () => callControl("stop", true));'
-assert s.count(needle)==1
-changed=s.replace(needle, 'shell.shortcut.register("stop", "Stop Jarvis", () => { lifetime = { kind: "stopped" }; });')
-assert changed!=s
-p.write_text(changed)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-keys-unavailable-stop "$jarvis_fixture_tree"
 jarvis_rescan
 jarvis_key_startup
 jarvis_key_stop
@@ -411,6 +412,7 @@ expect_poll "the bubble boundary has no incoming orb layer" 0 layer_count vgs:la
 rm -f -- "$jarvis_key_gates/silent-capture"
 # The bubble's requirement stand-ins span its row boundary: the scan closes
 # Jarvis's enable-time notice before the nested row captures its baseline.
+jarvis_key_requirement_dir="$jarvis_fixture_shim"
 jarvis_setup_requirements "$jarvis_fixture_shim"
 rescan "the bubble requirement stand-ins are ready before its boundary"
 expect_poll "no requirement notice enters the bubble row" null notice_shown
@@ -422,6 +424,7 @@ stop_shell
 start_shell "$jarvis_key_resume_tree" "$smoke_log_dir/jarvis-keys-resumed.log" bar PATH="$jarvis_key_resume_shim:$shim:$shell_host_path"
 jarvis_enable
 jarvis_restore_requirements "$jarvis_fixture_shim"
+jarvis_key_requirement_dir=""
 jarvis_key_resume_marker
 jarvis_key_initial_opens="$(jarvis_key_effects capture-open)"
 jarvis_key_talk_down
@@ -511,16 +514,7 @@ expect "closing during a reply is no fault" none jarvis_key_state fault
 
 # Preserve both registration and wire dispatch. Misroute only Stop.
 jarvis_disable
-python3 - "$jarvis_key_service" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); needle='function sendIntent(name) {'
-assert s.count(needle)==1
-changed=s.replace(needle, needle + '\n        if (name === "stop") name = "talk-up";')
-assert changed!=s
-p.write_text(changed)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-keys-stop-to-talk-up "$jarvis_fixture_tree"
 jarvis_rescan
 for jarvis_key_phase in thinking speaking; do
   jarvis_enable
@@ -536,15 +530,7 @@ jarvis_key_resume_marker
 
 # Preserve the registration and its pressed behavior. Drop only delivery of
 # the release callback; the same commit assertion must fail once.
-python3 - "$jarvis_key_service" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text(); needle='() => intent("talk-up")'
-assert s.count(needle)==1
-changed=s.replace(needle, "() => {}")
-assert changed!=s
-p.write_text(changed)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-keys-no-release "$jarvis_fixture_tree"
 jarvis_rescan
 jarvis_enable
 jarvis_key_hold true
@@ -558,9 +544,10 @@ rescan "the release control is disabled without another source edit"
 expect_poll "disable unregisters every Jarvis key" 0 hold_native vgs.jarvis:
 hold_barrier
 hold_stop_keyboard
+hold_fd=""
 expect "the observer releases its ordering marker" ok ipc smoke holdMarkerStop
-user_config_restore "$sandbox/jarvis-key-config-before.json"
-cp -- "$sandbox/jarvis-key-lua-before" "$jarvis_key_lua"
+expect_poll "the key row leaves no ordering marker" 0 hold_native smoke:hold-marker
+jarvis_key_restore_inputs
 expect "restore the Jarvis key configuration" ok ipc shell reloadConfig
 expect "restore the nested keyboard configuration" ok hypr reload config-only
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
@@ -570,7 +557,11 @@ jarvis_enable
 expect_poll "the restored stock daemon remains unconfigured" session jarvis_session unconfigured
 expect "the restored nested keys have no configuration errors" '[]' hypr_reload_errors
 jarvis_disable
+jarvis_key_requirement_dir="$jarvis_fixture_shim"
 jarvis_notice_close "$jarvis_fixture_shim"
+jarvis_key_requirement_dir=""
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
 stop_shell
+jarvis_key_restore_inputs
 start_shell "$repo" "$smoke_log_dir/jarvis-keys-stock.log"
+smoke_row_abandon=()

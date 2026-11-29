@@ -20,47 +20,40 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from textwrap import dedent
 import threading
 import time
 
 
-def replace_once(path, old, new):
-    if path.is_symlink():
-        raise ValueError(f"instrument: symlink={path}")
-    text = path.read_text()
-    if text.count(old) != 1 or old == new:
-        raise ValueError(f"instrument: match-count={text.count(old)} path={path}")
-    path.write_text(text.replace(old, new))
+LAUNCHER = "shell/plugins/vgs.launcher/Launcher.qml"
+THEME = "shell/Commons/Theme.qml"
 
-
-def prepare(tree, slow):
-    launcher = tree / "shell/plugins/vgs.launcher/Launcher.qml"
-    replace_once(launcher, "    id: root\n", """    id: root
-    property var latencyEvents: []
-    function latencyNote(kind, details) {
+# Each observer reads the real launcher's live model and query field.
+OBSERVERS = (
+    ("latencyNote", "kind, details", dedent("""
         latencyEvents.push(Object.assign({kind: kind, at: Date.now()}, details));
-    }
-    function latencyReset() {
+    """).strip()),
+    ("latencyReset", "", dedent("""
         latencyEvents = [];
         return "reset";
-    }
-    function latencyClear() {
+    """).strip()),
+    ("latencyClear", "", dedent("""
         setFilter("");
         return "cleared";
-    }
-    function latencyFixtureRows() {
+    """).strip()),
+    ("latencyFixtureRows", "", dedent("""
         let count = 0;
         for (let i = 0; i < displayModel.count; i++) {
             const item = items[displayModel.get(i).itemId];
             if (item && (item.appId || "").indexOf("vgs-latency-o-") === 0) count++;
         }
         return count;
-    }
-    function latencyAppsLoaded() {
+    """).strip()),
+    ("latencyAppsLoaded", "", dedent("""
         const ids = itemOrder.filter(id => items[id].provider === "apps");
         return ids.length > 0 && ids.every(id => providersLoaded[id] === true);
-    }
-    function latencyRead() {
+    """).strip()),
+    ("latencyRead", "", dedent("""
         // DesktopEntries is the actual Application model, not a row proxy:
         // https://quickshell.org/docs/v0.3.1/types/Quickshell/DesktopEntries/
         const apps = DesktopEntries.applications.values;
@@ -77,47 +70,41 @@ def prepare(tree, slow):
             menusReady: menusReady, theme: Theme.name, themeState: Theme.fileState,
             look: {palette: look.palette, card: look.card, highlight: look.highlight},
             hintGround: hintBackgroundContext});
-    }
-""")
-    replace_once(launcher, "    function setFilter(next) {\n", """    function setFilter(next) {
-        latencyNote("filter-begin", {text: next, appProviderWarm: latencyAppsLoaded()});
-""")
-    replace_once(launcher, "        rebuildDisplay();\n    }\n\n    function setActiveMenu",
-                 """        rebuildDisplay();
-        latencyNote("filter-end", {text: filterText, rows: displayModel.count, fixtureRows: latencyFixtureRows()});
-    }
+    """).strip()),
+)
 
-    function setActiveMenu""")
-    replace_once(launcher, """                    Keys.onPressed: event => {
-                        event.accepted = root.handleKey(event);
-                    }
-""", """                    Keys.onPressed: event => {
-                        // Qt's flag distinguishes auto-repeat from another down:
-                        // https://doc.qt.io/qt-6/qml-qtquick-keyevent.html#isAutoRepeat-prop
-                        root.latencyNote("press", {key: event.key, text: event.text, repeat: event.isAutoRepeat});
-                        event.accepted = root.handleKey(event);
-                    }
-                    Keys.onReleased: event => {
-                        root.latencyNote("release", {key: event.key, text: event.text, repeat: event.isAutoRepeat});
-                        event.accepted = false;
-                    }
-""")
+
+def prepare(tree, slow):
+    from mutation_core import (AddBinding, AddMethod, AssignmentStatement, CallArgument, CallStatement,
+                        PrependStatement, mutate_timing_tree)
+
+    edits = (
+        AddBinding(LAUNCHER, "Item", "latencyEvents", "[]", "id", "root", declaration="property var"),
+        *(AddMethod(LAUNCHER, "Item", name, body, "latencyEvents", "root", parameters)
+          for name, parameters, body in reversed(OBSERVERS)),
+        PrependStatement(LAUNCHER, "Item", "setFilter",
+                         'latencyNote("filter-begin", {text: next, appProviderWarm: latencyAppsLoaded()});', "root"),
+        CallStatement(LAUNCHER, "Item", "setFilter", "rebuildDisplay",
+                      'latencyNote("filter-end", {text: filterText, rows: displayModel.count, fixtureRows: latencyFixtureRows()});',
+                      "root", after=True),
+        # Qt's event flag distinguishes repeat from a new press. Observe the
+        # real assignment and let handleKey keep its decision about the event.
+        # https://doc.qt.io/qt-6/qml-qtquick-keyevent.html#isAutoRepeat-prop
+        AssignmentStatement(LAUNCHER, "TextInput", "Keys.onPressed", "event.accepted",
+                            'root.latencyNote("press", {key: event.key, text: event.text, repeat: event.isAutoRepeat});',
+                            "field", in_binding=True, before=True, source_call="root.handleKey"),
+        AddBinding(LAUNCHER, "TextInput", "Keys.onReleased", 'event => {\n'
+                   '    root.latencyNote("release", {key: event.key, text: event.text, repeat: event.isAutoRepeat});\n'
+                   '    event.accepted = false;\n}', "Keys.onPressed", "field"),
+    )
     if slow:
-        theme = tree / "shell/Commons/Theme.qml"
-        text = theme.read_text()
-        # Restore the diagnosed repeated solve, not a delayed input handler.
-        # The four-space closing brace belongs to this Theme member.
-        pattern = r"^    function keyHintInk\(context, part\) \{.*?^    \}"
-        old = re.findall(pattern, text, re.M | re.S)
-        if len(old) != 1:
-            raise ValueError("control: keyHintInk member not uniquely found")
-        restored = """    function keyHintInk(context, part) {
-        const colors = context === null ? null : {
-            fill: Qt.color(context.fill), plate: Qt.color(context.plate), sheen: Qt.color(context.sheen)
-        };
-        return toColor(ThemeLogic.formatColor(ThemeLogic.keyHintInk(source.values, colors, part)));
-    }"""
-        replace_once(theme, old[0], restored)
+        # Restore the diagnosed repeated solve in the stock conversion. Keep
+        # the formatting, color conversion and input handler in use.
+        edits += (CallArgument(THEME, "Singleton", "keyHintInk", "keyHintResolver",
+                               "ThemeLogic.keyHintInk(source.values, colors, part)", "root", in_function=True,
+                               first_argument_reference="colors", replace_call=True),)
+    mode = "slow" if slow else "normal"
+    mutate_timing_tree(tree, {f"tree-launcher-latency-{mode}"}, edits)
 
 
 def ppm(data):

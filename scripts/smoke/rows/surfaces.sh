@@ -20,6 +20,8 @@
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Hosts/SummonHost.qml shell/Core/HyprlandLayer.qml shell/Hosts/BackgroundHost.qml shell/Hosts/AppWindow.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/plugins/acme.surfaces/Help.qml scripts/smoke/fixtures/plugins/acme.surfaces/ModalFocus.qml -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
+# loads: shell/Commons/AnchorTracker.qml shell/Ui/layout/Pane.qml shell/Ui/overlay/ModalDialog.qml shell/Ui/overlay/MenuItem.qml shell/Ui/controls/FormRow.qml shell/Ui/foundation/KeyNavLogic.js -- control sources read past the mutation process
 set -euo pipefail
 leak_plugin_setup vgs.themes true || { fail "surfaces: fixture precondition failed"; return 1; }
 surf="$home/.config/vgshell/plugins/acme.surfaces"
@@ -221,7 +223,7 @@ expect "the background receives its screen" "\"$screen_name\"" ipc smoke readIns
 expect "a background disabled and enabled in one turn runs one instance" 1 ipc smoke reenablePlugin acme.surfaces "background:$screen_name"
 expect_poll "a background disabled and enabled in one turn keeps one instance" 1 ipc smoke pluginInstances "background:$screen_name" acme.surfaces
 if copy_tree unlatched-background \
-  && edit_tree unlatched-background shell/Hosts/BackgroundHost.qml 'listed: surface.active && host.ids.indexOf(modelData) !== -1' 'listed: true'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" unlatched-background "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-unlatched-background" "$sandbox/unlatched-background.log" || fail "the unlatched background host shell starts"
   expect_poll "control: the unlatched background host builds the background" 1 ipc smoke pluginInstances "background:$screen_name" acme.surfaces
@@ -229,6 +231,8 @@ if copy_tree unlatched-background \
   stop_shell
   start_shell "$repo" "$sandbox/unlatched-background-restored.log" || fail "the shell starts after the unlatched background host control"
   expect_poll "the restored shell draws one background surface per screen" "$monitors" layer_count vgs:background
+else
+  fail "the unlatched background host control could not prepare its copy"
 fi
 
 expect "a panel summons over IPC" ok ipc shell summon panel acme.surfaces '{"n":1}'
@@ -279,7 +283,8 @@ expect_poll "Escape closes an IPC panel the plugin leaves unaccepted" 0 layer_co
 
 summon_noescape="$repo/shell/Hosts/SummonPopupNoEscape.qml"
 summon_copy="$repo/shell/Hosts/SummonPopupNoGrab.qml"
-summon_no_commit="$repo/shell/Hosts/SummonPopupNoCommit.qml"
+summon_no_commit_tree="$sandbox/tree-summon-popup-no-commit"
+summon_no_commit="$summon_no_commit_tree/shell/Hosts/SummonPopup.qml"
 summon_input_copy="$repo/shell/Hosts/SummonPopupInputEnabled.qml"
 summon_mask_copy="$repo/shell/Hosts/SummonPopupItemMask.qml"
 summon_fade_copy="$repo/shell/Hosts/SummonPopupFadeHeld.qml"
@@ -287,104 +292,49 @@ summon_fade_control="$repo/shell/Hosts/SummonPopupItemFade.qml"
 layer_copy="$repo/shell/Hosts/SummonLayerNoCatch.qml"
 layer_one_screen="$repo/shell/Hosts/SummonLayerOneScreen.qml"
 layer_catcher_first="$repo/shell/Hosts/SummonLayerCatcherFirst.qml"
-python3 - "$repo/shell/Hosts/SummonPopup.qml" "$summon_noescape" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-old = "        Keys.onEscapePressed: popup.requestDismiss()\n"
-assert text.count(old) == 1, "the SummonPopup Escape handler must occur once"
-target.write_text(text.replace(old, ""))
-PYEDIT
-python3 - "$repo/shell/Hosts/SummonPopup.qml" "$summon_copy" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-assert text.count("    grabFocus: true\n") == 1, "the SummonPopup grab must occur once"
-target.write_text(text.replace("    grabFocus: true\n", "    grabFocus: false\n"))
-PYEDIT
-# The commit request lives in the popup's AnchorTracker, so the no-commit
-# copy declares an edited tracker as its own inline component: a sibling
-# file written into shell/Hosts after the shell read that directory would
-# not resolve.
-python3 - "$repo/shell/Commons/AnchorTracker.qml" "$repo/shell/Hosts/SummonPopup.qml" "$summon_no_commit" <<'PYEDIT'
-import pathlib, sys
-tracker, source, target = (pathlib.Path(arg) for arg in sys.argv[1:4])
-body = tracker.read_text()
-old = "        if (window !== null) window.update();\n"
-assert body.count(old) == 1, "the AnchorTracker commit request must occur once"
-marker = "    property bool closeOnHide: true\n"
-assert body.count(marker) == 1, "the AnchorTracker hide switch must occur once"
-body = body.replace(marker, marker + "    property bool skipCommit: false\n", 1).replace(old, "        if (!skipCommit && window !== null) window.update();\n")
-start = body.index("QtObject {\n")
-inline = "    component AnchorTrackerNoCommit: " + "\n".join(("    " + line if line else line) for line in body[start:].rstrip("\n").split("\n")).lstrip() + "\n"
-text = source.read_text()
-marker = "import QtQuick\n"
-assert text.count(marker) == 1, "the SummonPopup QtQuick import must occur once"
-text = text.replace(marker, marker + "import QtQuick.Window\nimport QtQml.Models\n", 1)
-old = "    readonly property AnchorTracker tracker: AnchorTracker {\n"
-assert text.count(old) == 1, "the SummonPopup tracker must occur once"
-text = text.replace(old, inline + "    readonly property var tracker: AnchorTrackerNoCommit {\n")
-marker = "    function finishDismiss() {\n"
-assert text.count(marker) == 1, "the SummonPopup finishDismiss function must occur once"
-target.write_text(text.replace(marker, "    function disableCommit() { tracker.skipCommit = true; }\n\n" + marker, 1))
-PYEDIT
-python3 - "$repo/shell/Hosts/SummonPopup.qml" "$summon_mask_copy" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-old = "    mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }\n"
-assert text.count(old) == 1, "the SummonPopup card mask must occur once"
-target.write_text(text.replace(old, "    mask: Region { item: sized }\n"))
-PYEDIT
-# The held copies stop a real close half way, so frame and input checks
-# keep the card closing until they finish, regardless of host speed. The
-# fade-held copy also stops its started opening half way from where it
-# began until finishOpen, so the opening read does not race the motion
-# either, and an opening that starts at rest still reads at rest.
-python3 - "$repo/shell/Hosts/SummonPopup.qml" "$summon_fade_copy" "$summon_fade_control" "$summon_input_copy" <<'PYEDIT'
-import pathlib, sys
-source, held, control, input_control = (pathlib.Path(arg) for arg in sys.argv[1:5])
-text = source.read_text()
-marker = "    function finishDismiss() {\n"
-assert text.count(marker) == 1, "the SummonPopup finishDismiss function must occur once"
-text = text.replace(marker, "    function holdHalfway() { requestDismiss(); flyoutMotion.stop(); motionProgress = 0.5; }\n\n    function finishOpen() { setMotion(1, false); }\n\n" + marker, 1)
-old = "    Component.onCompleted: Qt.callLater(() => setMotion(1, false))\n"
-assert text.count(old) == 1, "the SummonPopup opening motion must occur once"
-held.write_text(text.replace(old, "    Component.onCompleted: Qt.callLater(() => { const start = motionProgress; setMotion(1, false); if (flyoutMotion.running) { flyoutMotion.stop(); motionProgress = (start + 1) / 2; } })\n"))
-old = "        layer.enabled: popup.motionProgress < 1\n"
-assert text.count(old) == 1, "the SummonPopup card layer must occur once"
-control.write_text(text.replace(old, ""))
-for old, new in (("            visible: popup.closing\n", "            visible: false\n"), ("            focus: popup.closing\n", "            focus: false\n")):
-    assert text.count(old) == 1, "the SummonPopup closing input guard must occur once: " + old
-    text = text.replace(old, new)
-input_control.write_text(text)
-PYEDIT
-python3 - "$repo/shell/Hosts/SummonLayer.qml" "$layer_copy" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-old = "        enabled: win.catches\n"
-assert text.count(old) == 1, "the SummonLayer catcher must occur once"
-target.write_text(text.replace(old, "        enabled: false\n"))
-PYEDIT
-python3 - "$repo/shell/Hosts/SummonLayer.qml" "$layer_one_screen" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-old = "        model: win.otherScreens\n"
-assert text.count(old) == 1, "the SummonLayer other-screen path must occur once: " + old
-target.write_text(text.replace(old, "        model: []\n"))
-PYEDIT
+# Publish the edited copy beside the original in the disposable repository
+# so the running shell loads it with the original component's directory.
+surface_control_copy() { # MUTATION COMPONENT TARGET
+  local name="$1" component="$2" target="$3" tree="$sandbox/tree-$1"
+  mkdir -p -- "$tree/shell/Hosts" &&
+    # loads: shell/Hosts/SummonPopup.qml shell/Hosts/SummonLayer.qml -- the two host sources selected by COMPONENT
+    cp -- "$repo/shell/Hosts/$component.qml" "$tree/shell/Hosts/$component.qml" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox" &&
+    cp -- "$tree/shell/Hosts/$component.qml" "$target"
+}
+if ! surface_control_copy summon-popup-no-escape SummonPopup "$summon_noescape" \
+  || ! surface_control_copy summon-popup-no-grab SummonPopup "$summon_copy" \
+  || ! surface_control_copy summon-popup-item-mask SummonPopup "$summon_mask_copy"; then
+  fail "the summon popup controls could not prepare their copies"
+  return 1
+fi
+# Load this popup from a directory the engine has not seen. Its edited
+# tracker resolves as a local type, and qs.Hosts supplies the stock slot.
+# The commit stays active until the probe first measures a drawn baseline.
+if ! mkdir -p -- "$summon_no_commit_tree/shell/Hosts" "$summon_no_commit_tree/shell/Commons" \
+  || ! cp -- "$repo/shell/Hosts/SummonPopup.qml" "$summon_no_commit" \
+  || ! cp -- "$repo/shell/Commons/AnchorTracker.qml" "$summon_no_commit_tree/shell/Commons/AnchorTracker.qml" \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" summon-popup-no-commit "$sandbox" \
+  || ! mv -T -- "$summon_no_commit_tree/shell/Commons/AnchorTracker.qml" "$summon_no_commit_tree/shell/Hosts/AnchorTrackerNoCommit.qml"; then
+  fail "the summon popup no-commit control could not prepare its copy"
+  return 1
+fi
+# Hold the real closing animation for frame and input checks. The
+# fade-held copy also stops its opening animation until finishOpen.
+if ! surface_control_copy summon-popup-fade-held SummonPopup "$summon_fade_copy" \
+  || ! surface_control_copy summon-popup-item-fade SummonPopup "$summon_fade_control" \
+  || ! surface_control_copy summon-popup-input-enabled SummonPopup "$summon_input_copy"; then
+  fail "the held summon popup controls could not prepare their copies"
+  return 1
+fi
 # The catcher-first copy puts its other-screen catcher on its own screen
 # and none on the far monitor: the far-catcher check's must-fail control.
-python3 - "$repo/shell/Hosts/SummonLayer.qml" "$layer_catcher_first" <<'PYEDIT'
-import pathlib, sys
-source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-text = source.read_text()
-old = "Quickshell.screens.filter(s => s !== win.screen)"
-assert text.count(old) == 1, "the SummonLayer other-screen filter must occur once: " + old
-target.write_text(text.replace(old, "Quickshell.screens.filter(s => s === win.screen)"))
-PYEDIT
+if ! surface_control_copy summon-layer-no-catcher SummonLayer "$layer_copy" \
+  || ! surface_control_copy summon-layer-one-screen SummonLayer "$layer_one_screen" \
+  || ! surface_control_copy summon-layer-catcher-first SummonLayer "$layer_catcher_first"; then
+  fail "the summon layer controls could not prepare their copies"
+  return 1
+fi
 cp -- "$home/.config/vgshell/plugins/acme.surfaces/Summoned.qml" "$sandbox/Summoned.initial-focus"
 python3 - "$home/.config/vgshell/plugins/acme.surfaces/Summoned.qml" <<'PYEDIT'
 import pathlib, sys
@@ -1704,7 +1654,7 @@ expect_poll "disabling called the panel's close()" yes marker "$sandbox/closed-b
 expect_poll "disabling removes the background surface" 0 layer_count vgs:background
 expect "a disabled plugin is not summoned" "refused: disabled=acme.surfaces" ipc shell summon panel acme.surfaces '{}'
 if copy_tree host-close-motion-control \
-  && edit_tree host-close-motion-control shell/Hosts/SummonHost.qml 'if (PluginLogic.hasOwn(closers, id)) {' 'if (false && PluginLogic.hasOwn(closers, id)) {'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" host-close-motion-control "$sandbox"; then
   printf '%s\n' '{"schemaVersion":1,"name":"surface-motion-control","tokens":{"motion":{"scale":4}}}' >"$surface_motion_theme.tmp"
   mv -T -- "$surface_motion_theme.tmp" "$surface_motion_theme"
   stop_shell
@@ -1729,26 +1679,18 @@ if copy_tree host-close-motion-control \
     rm -f -- "$surface_motion_theme"
   fi
   start_shell "$repo" "$sandbox/host-close-motion-restored.log" || fail "the shell starts after the host close motion control"
+else
+  fail "the host close motion control could not prepare its copy"
+  return 1
 fi
 
 # Must-fail control for initial focus: retain the focus call but restore a
 # keyboard reason in a disposable tree. The same no-ring assertion fails.
-copy_tree focus-keyboard-open
-edit_tree focus-keyboard-open shell/Ui/foundation/KeyNavLogic.js \
-  'owner.focusReason = Qt.OtherFocusReason;' \
-  'owner.focusReason = Qt.TabFocusReason;'
-edit_tree focus-keyboard-open shell/Ui/layout/Pane.qml \
-  'readonly property real headerBodyGap: hasTitle && headerSlotImplicitHeight === 0 ? Math.max(0, Theme.stack.titleSpace - firstLabelInset(bodyColumn)) : gap' \
-  'readonly property real headerBodyGap: gap'
-edit_tree focus-keyboard-open shell/Ui/overlay/ModalDialog.qml \
-  'anchors.centerIn: parent' \
-  'anchors.top: parent.top; anchors.left: parent.left'
-edit_tree focus-keyboard-open shell/Ui/overlay/ModalDialog.qml \
-  'const release = caller !== null && typeof caller.holdForModal === "function" ? caller.holdForModal() : null;' \
-  'const release = null;'
-edit_tree focus-keyboard-open shell/Ui/overlay/MenuItem.qml \
-  'returnFocus: root.helpReturnFocus === null ? helpLabel : root.helpReturnFocus' \
-  'returnFocus: null'
+if ! copy_tree focus-keyboard-open \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" focus-keyboard-open "$sandbox"; then
+  fail "the keyboard-open control could not prepare its copy"
+  return 1
+fi
 stop_shell
 start_shell "$sandbox/tree-focus-keyboard-open" "$sandbox/focus-keyboard-open.log" || fail "the initial keyboard reason control starts"
 expect "the focus control enables its fixture" ok ipc shell setPluginEnabled acme.surfaces true
@@ -1802,10 +1744,11 @@ expect "the focus control restores its disabled fixture" ok ipc shell setPluginE
 stop_shell
 start_shell "$repo" "$sandbox/focus-open-restored.log" || fail "the focus control restores the shipped shell"
 
-copy_tree focus-scope-leaf
-edit_tree focus-scope-leaf shell/Ui/foundation/KeyNavLogic.js \
-  'owner = focused;' \
-  'owner = target;'
+if ! copy_tree focus-scope-leaf \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" focus-scope-leaf "$sandbox"; then
+  fail "the retained-scope control could not prepare its copy"
+  return 1
+fi
 stop_shell
 start_shell "$sandbox/tree-focus-scope-leaf" "$sandbox/focus-scope-leaf.log" || fail "the retained-scope control starts"
 expect "the retained-scope control enables its fixture" ok ipc shell setPluginEnabled acme.surfaces true
@@ -1822,10 +1765,11 @@ expect "the retained-scope control disables its fixture" ok ipc shell setPluginE
 stop_shell
 start_shell "$repo" "$sandbox/focus-scope-restored.log" || fail "the retained-scope control restores the shipped shell"
 
-copy_tree window-pane-request
-edit_tree window-pane-request shell/Hosts/AppWindow.qml \
-  'paneHeight(slot.instance)' \
-  '0'
+if ! copy_tree window-pane-request \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" window-pane-request "$sandbox"; then
+  fail "the clipped source-row control could not prepare its copy"
+  return 1
+fi
 stop_shell
 start_shell "$sandbox/tree-window-pane-request" "$sandbox/window-pane-request.log" || fail "the clipped source-row control starts"
 expect "the clipped-row control enables its fixture" ok ipc shell setPluginEnabled acme.surfaces true
@@ -1846,11 +1790,26 @@ start_shell "$repo" "$sandbox/window-pane-request-restored.log" || fail "the cli
 # tree records it in shell.json, which the shipped tree's later rows would
 # read as a placed widget, so the row puts back the file it found.
 cp -- "$home/.config/vgshell/shell.json" "$sandbox/page-reference-config-before.json"
-copy_tree page-reference-control
-edit_tree page-reference-control shell/Ui/controls/FormRow.qml \
-  'onPageActivated: (page, tab) => root.warningPageActivated(page, tab)' \
-  'onPageActivated: (page, tab) => {}'
-edit_tree page-reference-control shell/plugins/vgs.settings/manifest.json '"alwaysOn": true,' ''
+if ! copy_tree page-reference-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" page-reference-control "$sandbox"; then
+  fail "the page-reference control could not prepare its copy"
+  return 1
+fi
+# loads: shell/plugins/vgs.settings/manifest.json -- the manifest copied into the page reference control tree
+if ! python3 - "$sandbox/tree-page-reference-control/shell/plugins/vgs.settings/manifest.json" <<'PYEDIT'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+if path.is_symlink():
+    sys.exit("the Settings manifest must be a regular copy")
+manifest = json.loads(path.read_text())
+if manifest.pop("alwaysOn", None) is not True:
+    sys.exit("the Settings manifest must be always on")
+path.write_text(json.dumps(manifest) + "\n")
+PYEDIT
+then
+  fail "the page-reference control could not prepare the Settings manifest"
+  return 1
+fi
 stop_shell
 start_shell "$sandbox/tree-page-reference-control" "$sandbox/page-reference-control.log" || fail "the page reference control starts"
 expect "the page reference control enables its fixture" ok ipc shell setPluginEnabled acme.surfaces true

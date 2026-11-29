@@ -3,6 +3,7 @@
 # No latency ceiling. State readbacks poll every 200 ms through expect_poll.
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/PluginSlot.qml shell/Commons/AccountDirectories.js shell/Commons/Nmcli.js shell/Commons/SessionLockState.js shell/Commons/TextList.js shell/Commons/Workspaces.qml shell/Ui/* -- a startup file the row observes
 # loads: scripts/smoke/fixtures/share-picker/client.conf -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/ScreencopyPreview.qml shell/plugins/vgs.capture/Service.qml shell/plugins/vgs.capture/ShareSession.qml shell/plugins/vgs.capture/Window.qml -- loads past the mutation process the row runs
 set -euo pipefail
 for share_required in /usr/lib/xdg-desktop-portal /usr/lib/xdg-desktop-portal-hyprland /usr/lib/xdg-permission-store /usr/bin/hyprland-share-picker /usr/bin/bwrap; do
   if [[ ! -x $share_required ]]; then not_measured share-picker missing="$share_required"; return 0; fi
@@ -167,6 +168,27 @@ share_replacement_check() { expect "ordinary Open releases the matching picker w
 # read the picker Ready and restart nothing.
 share_xdph="$home/.config/hypr/xdph.conf"
 share_owner_xdph=$'screencopy {\n    allow_token_by_default = true\n}\n'
+share_control_module=""
+share_busctl_planted=absent
+share_release_control() {
+  [[ -n $share_control_module ]] || return 0
+  release_plugin_control vgs.capture "$share_control_module" || return
+  share_control_module=""
+}
+share_restore_busctl() {
+  [[ $share_busctl_planted == planted ]] || return 0
+  rm -f -- "${shim:?}/busctl" || return
+  share_busctl_planted=absent
+}
+share_abandon_mutation() {
+  local status=0
+  if [[ -n $share_control_module ]]; then
+    if stop_shell; then share_release_control || status=1; else status=1; fi
+  fi
+  share_restore_busctl || status=1
+  return "$status"
+}
+smoke_row_abandon=(share_abandon_mutation)
 mkdir -p -- "${share_xdph%/*}"
 printf '%s' "$share_owner_xdph" >"$share_xdph"
 share_restart_argv=(--user restart xdg-desktop-portal-hyprland.service)
@@ -174,11 +196,10 @@ share_release_argv=(--user try-restart xdg-desktop-portal-hyprland.service)
 device_reply systemctl 0 "" "${share_restart_argv[@]}"
 device_reply systemctl 0 "" "${share_release_argv[@]}"
 device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' --user show --property=LoadState --property=ActiveState xdg-desktop-portal-hyprland.service
-share_busctl_planted=absent
-if [[ ! -e $shim/busctl ]]; then
+if [[ ! -e $shim/busctl && ! -L $shim/busctl ]]; then
+  share_busctl_planted=planted
   printf '#!/usr/bin/env bash\nexec %q -c %q\n' "$(command -v python3)" 'import time; print("t %d" % (time.time_ns() // 1000))' >"$shim/busctl"
   chmod 755 -- "$shim/busctl"
-  share_busctl_planted=planted
 fi
 # A full run's earlier rows leave the systemctl record longer than one
 # command-line argument may be (128 KiB), so the baseline is a count read
@@ -292,8 +313,11 @@ share_dismiss_notice() {
 }
 share_control_start() { stop_shell || :; start_shell "$sandbox/tree-$1" "$share_world/$1-shell.log"; expect_poll "the $1 Capture service builds" True record_exists vgs.capture; share_dismiss_notice; }
 share_control_restore() { stop_shell || :; start_shell "$repo" "$share_world/$1-restored.log"; expect_poll "the restored Capture service builds" True record_exists vgs.capture; share_dismiss_notice; }
-copy_tree share-tabs-width-control
-edit_tree share-tabs-width-control shell/plugins/vgs.capture/Window.qml $'width: pane.contentWidth\n                model: ["Screens", "Windows", "Area"]' $'width: Math.min(pane.contentWidth, Theme.control.maxWidth)\n                model: ["Screens", "Windows", "Area"]'
+if ! copy_tree share-tabs-width-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-tabs-width-control "$sandbox"; then
+  fail "the capped-tabs control could not prepare its copy"
+  return 1
+fi
 share_control_start share-tabs-width-control
 share_launch control-tabs-width
 expect_poll "the capped-tabs control maps" True share_mapped
@@ -348,9 +372,11 @@ expect "the preview fixture hides" ok ipc shell hide window acme.screencopy
 expect "the preview fixture disables" ok ipc shell setPluginEnabled acme.screencopy false
 rm -rf -- "${share_preview_dir:?}"
 rescan "the preview fixture leaves the registry"
-copy_tree share-preview-control
-edit_tree share-preview-control shell/Core/ScreencopyPreview.qml \
-  'item.address === root.address.replace(/^0x/, "")' "item.address === \"${share_other_address#0x}\""
+if ! copy_tree share-preview-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-preview-control "$sandbox"; then
+  fail "share-picker: the wrong-window control could not prepare its copy"
+  return 1
+fi
 share_control_start share-preview-control
 share_launch control-preview
 share_arg switchTab 1
@@ -374,8 +400,11 @@ expect_poll "selection returns to the primary window's dimensions" '[480, 320]' 
 share_preview_identity
 share_click Button Cancel
 expect_poll "the preview identity request cancels" True share_cancelled preview-identity
-copy_tree share-drag-control
-edit_tree share-drag-control shell/plugins/vgs.capture/Window.qml 'if (!pressed) return;' 'if (true || !pressed) return;'
+if ! copy_tree share-drag-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-drag-control "$sandbox"; then
+  fail "share-picker: the disabled-drag control could not prepare its copy"
+  return 1
+fi
 share_control_start share-drag-control
 share_launch control-drag
 share_arg switchTab 2
@@ -404,16 +433,10 @@ share_pointer_expected="$(share_drag_stdout)"
 expect "xdph receives the rectangle selected by pointer input" "$share_pointer_expected" share_stdout pointer-drag
 # The control keeps the mapped request but prevents its replacement from
 # notifying the request owner. It must build before the cancellation check.
-cp -- "$repo/shell/plugins/vgs.capture/Window.qml" "$share_world/window.saved"
-python3 - "$repo/shell/plugins/vgs.capture/Window.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); a='if (sharing && request.id !== next.id) close();'
-assert s.count(a)==1
-changed=s.replace(a,'if (false && sharing && request.id !== next.id) close();',1)
-assert changed != s
-p.write_text(changed)
-PY
+if ! publish_plugin_control share-no-replacement-cancel vgs.capture share_control_module; then
+  fail "share-picker: the replacement control could not publish its copy"
+  return 1
+fi
 rescan "the replacement control enters the registry"
 share_launch control-replacement
 share_replacement_id="$(share_request_id)"
@@ -433,7 +456,7 @@ expect "control: omitting replacement cancellation fails the same release check"
 sed 's/^/  CONTROL  /' "$share_world/replacement-control.log"
 expect "the control's pending request is cancelled for cleanup" ok ipc vgs.capture invoke share-cancel "{\"id\":\"$share_replacement_id\"}"
 expect_poll "the control's executable exits without a selection" True share_cancelled control-replacement
-cp -- "$share_world/window.saved" "$repo/shell/plugins/vgs.capture/Window.qml"
+share_release_control || return 1
 rescan "the replacement cancellation is restored"
 share_launch replacement
 share_replacement_id="$(share_request_id)"
@@ -482,16 +505,10 @@ share_capture_copy() {
   share_dismiss_tools_notice
   expect_poll "the $1 sets the VGS picker again" True share_configured
 }
-cp -- "$repo/shell/plugins/vgs.capture/Service.qml" "$share_world/service.saved"
-cp -- "$repo/shell/plugins/vgs.capture/ShareSession.qml" "$share_world/session.saved"
-python3 - "$repo/shell/plugins/vgs.capture/Service.qml" "$repo/shell/plugins/vgs.capture/ShareSession.qml" <<'PY'
-import pathlib,sys
-for name,old,new in ((sys.argv[1],'return shareSession.pending ? "refused: capture=sharing" : shell.surfaces.toggle(','return shell.surfaces.toggle('),
-                     (sys.argv[2],'        shell.surfaces.hide("window");\n        const reply = shell.surfaces.summon(','        const reply = shell.surfaces.summon(')):
-    p=pathlib.Path(name); assert not p.is_symlink(); s=p.read_text()
-    assert s.count(old)==1, old
-    p.write_text(s.replace(old,new,1))
-PY
+if ! publish_plugin_control share-toggle-control vgs.capture share_control_module; then
+  fail "share-picker: the toggle control could not publish its copy"
+  return 1
+fi
 share_capture_copy "toggle control copy"
 # The copy routes the toggle with no pending check and summons the picker
 # into the open options window: the width, the refusal, the shown picker
@@ -503,8 +520,7 @@ share_toggle_control() {
 }
 expect "control: a toggle that ignores the picker and a picker in the options' window fail the toggle checks" 4 share_toggle_control
 sed 's/^/  CONTROL  /' "$share_world/toggle-control.log"
-cp -- "$share_world/service.saved" "$repo/shell/plugins/vgs.capture/Service.qml"
-cp -- "$share_world/session.saved" "$repo/shell/plugins/vgs.capture/ShareSession.qml"
+share_release_control || return 1
 share_capture_copy "restored toggle sources"
 share_launch keyboard
 share_current_id="$(share_request_id)"
@@ -707,49 +723,13 @@ for share_mode in dark light; do
   device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' "${share_portal_show[@]}"
   share_sharing_shot "$share_mode" ready ok Ready
 done
-# share_preview_in_body FILE: in a disposable tree's Window.qml, the hint
-# and the preview moved from the pane's fixed header back into the body
-# that scrolls, as before the header held them.
-share_preview_in_body() {
-  python3 - "$1" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); assert not p.is_symlink(); s=p.read_text()
-head='            Column {\n                width: pane.contentWidth\n                topPadding: Theme.stack.section\n'
-body='        Column {\n            width: pane.contentWidth\n            spacing: Theme.stack.group\n'
-assert s.count(head)==1 and s.count(body)==1
-start=s.index(head); end=s.index('\n        }\n\n'+body, start)
-block=s[start:end].replace('topPadding: Theme.stack.section','topPadding: 0',1)
-s=s[:start]+s[end:]
-at=s.index(body)+len(body)
-s=s[:at]+block+'\n'+s[at:]
-# The body's height, as before: the pane's gap under the tabs and a
-# group gap under the hint and under the preview.
-old='Theme.stack.section + hintRoom + Theme.stack.group + 2 * stickyGap'
-assert s.count(old)==1
-s=s.replace(old,'hintRoom + 2 * Theme.stack.group + 2 * stickyGap',1)
-assert s!=p.read_text(); p.write_text(s)
-PY
-}
 # Reconstruct the pre-fix layout in a disposable tree. The same geometry
 # assertion must reject its fixed-height request before the fit evidence.
-copy_tree share-area-height-control
-share_preview_in_body "$sandbox/tree-share-area-height-control/shell/plugins/vgs.capture/Window.qml"
-python3 - "$sandbox/tree-share-area-height-control/shell/plugins/vgs.capture/Window.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); assert not p.is_symlink(); s=p.read_text()
-old='implicitHeight: sharing ? sharingHeight : captureControls.item === null ? 0 : captureControls.item.implicitHeight'
-assert s.count(old)==1
-s=s.replace(old,'implicitHeight: Theme.size.panel.maxHeight',1)
-old='height: root.previewHeight'
-assert s.count(old)==1
-s=s.replace(old,'height: Math.min(Theme.size.panel.sm, width * 9 / 16, Math.max(Theme.size.control.lg, pane.bodyRoom - hint.implicitHeight - sources.height - Theme.stack.group * 2))',1)
-for old,new in (('Grid {\n                id: areaControls','Column {\n                id: areaControls'),
-                ('                columns: root.compactArea ? 2 : 1\n                columnSpacing: Theme.stack.group\n                rowSpacing: Theme.stack.row\n','                spacing: Theme.stack.row\n'),
-                ('width: (areaControls.width - (areaControls.columns - 1) * areaControls.columnSpacing) / areaControls.columns','width: areaControls.width')):
-    assert s.count(old)==1
-    s=s.replace(old,new,1)
-assert s!=p.read_text(); p.write_text(s)
-PY
+if ! copy_tree share-area-height-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-area-height-control "$sandbox"; then
+  fail "share-picker: the Area height control could not prepare its copy"
+  return 1
+fi
 share_area_evidence="$(mktemp -d "$smoke_log_dir/tmp/share-picker-area.XXXXXX")"
 SHOT_DIR="$(shot_dir_under "$smoke_log_dir" "$share_area_evidence")"
 share_original_mode="$(first_mode)"
@@ -863,10 +843,11 @@ done
 # only when that map reserves the longer list. The control sizes the map
 # by the open tab alone, as before the reserve, and the same reading must
 # fail on its Windows tab.
-copy_tree share-sources-room-control
-edit_tree share-sources-room-control shell/plugins/vgs.capture/Window.qml \
-  'readonly property real choicesHeight: bodyChrome + sourcesRoom + Theme.stack.group' \
-  'readonly property real choicesHeight: bodyChrome - hintRoom + hint.implicitHeight + sources.height + Theme.stack.group'
+if ! copy_tree share-sources-room-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-sources-room-control "$sandbox"; then
+  fail "the sources-room control could not prepare its copy"
+  return 1
+fi
 share_short_list="$share_window_list"
 for share_listed in 1 2 3 4 5 6; do share_window_list+="$((80 + share_listed))[HC>]smoke.share-listed[HT>]Listed window ${share_listed}[HE>]${share_listed}[HA>]"; done
 share_mode_size=1440x2160
@@ -943,8 +924,11 @@ print(row if part=='row' else row and shown(image) and shown(hint))
 PY
 }
 share_last_row_shown() { share_sticky_view row; }
-copy_tree share-sticky-control
-share_preview_in_body "$sandbox/tree-share-sticky-control/shell/plugins/vgs.capture/Window.qml"
+if ! copy_tree share-sticky-control \
+  || ! python3 -B "$repo/scripts/smoke/mutate.py" share-sticky-control "$sandbox"; then
+  fail "share-picker: the sticky preview control could not prepare its copy"
+  return 1
+fi
 # The listed stand-ins come first, so the last row is the live other
 # target and its preview draws in the capture.
 share_window_list=""
@@ -1157,5 +1141,6 @@ expect_poll "the picture theme restores its original name" "$share_theme_initial
 expect_poll "the picture theme restores Hyprland's border" "$share_border_initial" share_border
 cp -- "$share_world/shell.saved" "$home/.config/vgshell/shell.json.next"
 mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
-if [[ $share_busctl_planted == planted ]]; then rm -f -- "${shim:?}/busctl"; fi
+share_restore_busctl
 device_reply_clear systemctl
+smoke_row_abandon=()

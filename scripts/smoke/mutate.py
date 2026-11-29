@@ -1,15 +1,39 @@
 #!/usr/bin/env python3
-"""Edit one owned Jarvis fixture with its named source operations.
+"""Apply a named smoke control to its copy under the current sandbox.
 
---jarvis-launchers CHECKOUT TREE FIXTURE_ROOT prepares the QML commands.
---jarvis-launcher-value SITE reads one such QML value on stdin.
---jarvis-gate-daemon FILE GATE SEEN installs the daemon's output gate.
-jarvis-session-twice SANDBOX plants a second boot-start request in its copy.
+Usage: mutate.py MUTATION SANDBOX. Exit 0 publishes the control. Exit 2
+refuses an unsafe path, unreadable copy, or missing, ambiguous or unchanged
+mutation target. Each file is published after all of its edits succeed.
+Start the disposable tree only after the complete control succeeds.
+
+mutate.py --jarvis-gate-daemon FILE GATE SEEN installs the named output
+gate in one owned daemon copy.
+mutate.py --jarvis-scripted-engine FILE MODE selects the ready or chained
+plan in an owned engine copy.
+mutate.py --jarvis-held-approvals FILE installs the named scripted ports
+after the existing media ports in an owned daemon copy.
+mutate.py --jarvis-instrument FILE GATES ENGINE INDICATOR prepares a daemon,
+its adjacent engine and the scripted module they load.
+mutate.py --jarvis-console-data FILE installs the Console's test data
+in an already instrumented daemon.
+mutate.py --jarvis-row-control CONTROL TREE changes a named control in
+the owning Jarvis row's disposable tree.
+mutate.py --jarvis-bubble-routes FILE OLD_GATES NEW_GATES moves the two
+emitted Keys input paths to the owned Bubble gates directory.
+mutate.py --jarvis-key-records FILE installs the two Keys receipt writers
+in the row's own daemon copy.
+mutate.py --network-control CONTROL SANDBOX applies one named control to
+the Network row's private plugin override. The popup-close-first control
+publishes a derived host beside its original and prints its file identity.
+mutate.py --notifications-audio-body SITE reads the named shipped QML
+audio method body from its source on stdin without evaluating it.
+mutate.py --ai-usage-control CONTROL SANDBOX edits an owned AI Usage copy.
+mutate.py --ai-usage-origin PROVIDER SANDBOX PORT uses the private loopback
+stand-in for the chosen vendor in that copy.
 """
 
 import argparse
-from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 import json
 import os
@@ -17,649 +41,2194 @@ from pathlib import Path
 import re
 import stat
 import sys
-from uuid import uuid4
+from textwrap import dedent
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qml_controls import OBJECT_ID, blocks
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mutation_core import (
+    AddBinding, AddChild, AddImport, AddMethod, AddSignal, AppendLoopStatement,
+    AssignmentStatement, Binding, BindingFunction, BLOCK_BINDING_HEAD,
+    CallArgument, CallStatement, DECLARATION_TOKENS, ELSE_BLOCK, FunctionBody,
+    FunctionName, GlobalInitializer, IfBody, IfCondition, Initializer, MoveChild,
+    ObjectType, PrependStatement, PropertyType, Refused, RelativeImport,
+    RemoveChild, RemoveGlobalArrayElement, RemoveIfDisjunct, ReturnStatement,
+    ReturnedArrayElement, ReturnedObjectProperty, SwitchCaseStatement, TRY_BLOCK,
+    apply_edits, apply_tree_edits, braced_controls, canonical_parts,
+    comma_separated_spans, delimiter_end, depth_tokens, direct_functions,
+    direct_tokens, dotted_name, function_block, identity, javascript_declarations,
+    matching_if, mutate_file, mutate_named_tree, object_member, owned, replace_assignment_statement,
+    replace_located_if_body, statement_blocks, statement_starts, statement_value_end,
+    string_spellings, unique, value_span,
+)
+from qml_controls import blocks
 from qml_source import blank_comments
 
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-REGULAR = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-CLOSERS = {"(": ")", "[": "]", "{": "}"}
-TOKENS = re.compile(r"(?<![\w$])const(?![\w$])|[(){}\[\],;\n]")
-DECLARATION_TOKENS = re.compile(r"(?<![\w$.])(?:const|let|var)(?![\w$])|[(){}\[\],;\n]")
-FUNCTION_TOKENS = re.compile(r"(?<![\w$.])function(?![\w$])|[(){}\[\]]")
-JS_DIRECTIVE = re.compile(r"^\.(?:pragma|import)\b")
-ASYNC_PREFIX = re.compile(r"(?<![\w$.])async[^\S\r\n\u2028\u2029]+$")
-CONTINUE_LEFT = re.compile(r"(?:&&|\|\||===?|!==?|=>|(?<!\+)\+|[.?:]|\btypeof)$")
-CONTINUE_RIGHT = re.compile(r"(?:&&|\|\||===?|!==?|\+(?!\+)|[.?:(])")
-QML_MEMBER = re.compile(r"(?:(?:property|readonly|required|default|function|signal|component|enum)\b|[\w.]+\s*[:{])")
-INLINE_IF = re.compile(r"\s*if\s*\([^(){}]*\)")
-IF_START = re.compile(r"(?:^|(?<=[;\n{}]))\s*(?:(?P<else>else)\s+)?(?P<keyword>if)\s*\(")
-CONTROL_BLOCK = re.compile(r"(?:^|(?<=[;\n{}]))\s*(?:else\s+)?(?P<kind>if|for|while)\s*\(")
-ELSE_BLOCK = re.compile(r"[;}]\s*else\s*\{")
-DELIMITER = re.compile(r"[(){}\[\]]")
-MODULE_URI = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
 
+CLIPBOARD_CHORD = (
+    'var kind = target.kind;\n'
+    '    if (terminal(target)) {{\n'
+    '        if (action === "copy") return [{copy}, "c"];\n'
+    '        if (action === "paste") return [{paste}, "v"];\n'
+    '        return action === "pasteEntry" && kind === "terminal" ? [{entry}, "v"] : null;\n'
+    '    }}\n'
+    '    if (kind === "application" && action === "pasteEntry") return ["CTRL", "v"];\n'
+    '    if (kind !== "application" && kind !== "vgs") return null;\n'
+    '    if (action === "copy") return ["CTRL", "c"];\n'
+    '    if (action === "paste") return ["CTRL", "v"];\n'
+    '    return action === "cut" ? ["CTRL", "x"] : null;'
+)
 
-class Refused(ValueError):
-    pass
+CLIPBOARD_CONTROL = (
+    Binding(
+        "shell/plugins/vgs.clipboard/Service.qml", "Item", "onShellChanged",
+        '{\n'
+        '        if (shell === null || registeredWith !== null) return;\n'
+        '        registeredWith = shell;\n'
+        '        shell.shortcut.register("toggle", "Clipboard history", () => "ok");\n'
+        '        shell.shortcut.register("copy", "Copy", () => root.press("copy"));\n'
+        '        shell.shortcut.register("paste", "Paste", () => root.press("paste"));\n'
+        '        shell.shortcut.register("cut", "Cut", () => root.press("cut"));\n'
+        '        shell.ipc.handle("toggle", () => root.toggle());\n'
+        '        shell.ipc.handle("rows", filter => JSON.stringify({ images: root.storeDir + "/images", total: root.entries.length, rows: History.rows(root.entries, filter) }));\n'
+        '        shell.ipc.handle("paste", id => root.put(id, true));\n'
+        '        shell.ipc.handle("copy", id => root.put(id, false));\n'
+        '        shell.ipc.handle("pin", id => root.change(id, History.repinned(root.entries, id)));\n'
+        '        shell.ipc.handle("delete", id => root.change(id, History.removed(root.entries, id)));\n'
+        '        shell.ipc.handle("clear", () => root.keep(History.cleared(root.entries)));\n'
+        '    }', "root",
+    ),
+    Binding(
+        "shell/plugins/vgs.clipboard/Service.qml", "Process", "onRunningChanged",
+        '{\n'
+        '            if (running || !root.watching) return;\n'
+        '            console.warn("clipboard: watcher ended, started again in " + retry.interval + " ms");\n'
+        '        }', "watcher",
+    ),
+    FunctionBody(
+        "shell/plugins/vgs.clipboard/Service.qml", "Item", "refused", 'return "refused: " + key;', "root",
+    ),
+    FunctionBody(
+        "shell/plugins/vgs.clipboard/ClipboardHistory.js", None, "chord",
+        CLIPBOARD_CHORD.format(copy='"CTRL"', paste='"CTRL"', entry='"CTRL"'),
+    ),
+    Initializer(
+        "shell/plugins/vgs.clipboard/Overlay.qml", "FocusScope", "refresh", "reply", 'shell.ipc.call("rows", "")',
+    ),
+    FunctionBody(
+        "shell/plugins/vgs.clipboard/Overlay.qml", "FocusScope", "fileUrl",
+        'return "file://" + (imagesDir + "-moved/" + id).split("/").map(encodeURIComponent).join("/");', "root",
+    ),
+)
 
+KEY_PASSTHROUGH_NO_WINDOW_CLOSE = ReturnedArrayElement(
+    "shell/Core/HyprlandLayer.js", "keyPassthroughLines",
+    "        if window ~= nil and window.address == passthrough.window then passthrough.",
+    '"        if window ~= nil and window.address == passthrough.window then local _ = passthrough end"',
+)
 
-def unique(matches, location):
-    if len(matches) != 1:
-        raise Refused(f"locator={location} matches={len(matches)}")
-    return matches[0]
+KEYBOARD_COMPLETION_WITHOUT_EVENT = (
+    AssignmentStatement(
+        "shell/plugins/vgs.keyboard/Service.qml", "Connections", "onRawEvent", "root.layoutEvent", None,
+        method="onRawEvent",
+    ),
+    IfCondition(
+        "shell/Core/HyprlandState.qml", "Connections", "onRawEvent", "event.name", "false",
+        method="onRawEvent", condition_string="activelayout",
+    ),
+)
 
-
-def function_block(code, component, name):
-    top = [block for block in blocks(code, strict=True) if block.parent.parent is None]
-    if component is None:
-        location = f"JavaScript.{name}"
-        if not top:
-            raise Refused(f"locator={location} matches=0")
-        owner = top[0].parent
-        for part in name.split("."):
-            stop = owner.close_at if owner.close_at is not None else len(code)
-            declarations = javascript_declarations(code, owner.open_at + 1, stop, location)
-            match = direct_function(code, owner, part, location, declarations)
-            owner = match[0]
-        return match
-    root = unique(top, "root")
-    if root.type != component:
-        raise Refused(f"locator=root expected={component} actual={root.type}")
-    return direct_function(code, root, name, f"{component}.{name}")
-
-
-def direct_function(code, owner, name, location, declarations=None):
-    return unique(direct_functions(code, owner, name, location, declarations), location)
-
-
-def javascript_declarations(code, start, stop, location):
-    declarations = set()
-    for token in depth_tokens(code, start, stop, location, FUNCTION_TOKENS):
-        before = ASYNC_PREFIX.sub("", code[start:token.start()]).rstrip()
-        if not before or before.endswith((";", "}")) or JS_DIRECTIVE.match(before.rsplit("\n", 1)[-1].lstrip()):
-            declarations.add(token.start())
-    return declarations
-
-
-def direct_functions(code, owner, name, location, declarations=None):
-    return_type = ""
-    prefix = r"(?:async[^\S\r\n\u2028\u2029]+)?"
-    qml = declarations is None
-    if qml:
-        prefix = ""
-        return_type = rf"(?:\s*:\s*{MODULE_URI})?"
-        tokens = depth_tokens(code, owner.open_at + 1, owner.close_at, location, FUNCTION_TOKENS)
-        declarations = {token.start() for token in tokens if token.group() == "function"}
-    signature = re.compile(
-        rf"(?:^|[;\n])\s*{prefix}(?P<keyword>function)\s+(?P<name>{re.escape(name)})\s*\([^(){{}}]*\){return_type}\s*$"
+BAR_QML = "shell/plugins/vgs.bar/Bar.qml"
+BAR_ROW_TRANSITION = 'Transition { NumberAnimation { properties: "x"; duration: 0 } }'
+BAR_MOTION_ROWS = tuple(
+    edit
+    for row in ("section", "center")
+    for edit in (
+        Binding(BAR_QML, "Item", "spacing", None, row),
+        AddBinding(BAR_QML, "Item", "spacing", "Theme.bar.gap", "id", row),
+        AddBinding(BAR_QML, "Item", "move", BAR_ROW_TRANSITION, "spacing", row),
+        AddBinding(BAR_QML, "Item", "add", BAR_ROW_TRANSITION, "move", row),
+        AddBinding(BAR_QML, "Item", "property bool smokeColdLayout", "false", "add", row),
+        ObjectType(BAR_QML, "Item", "Row", row),
     )
-    matches = []
-    at = owner.open_at + 1
-    for child in owner.children:
-        match = signature.search(code[at:child.open_at])
-        if match is not None:
-            keyword = at + match.start("keyword")
-            if keyword in declarations:
-                before = code[at:keyword].rstrip()
-                # A named function expression can occupy its own line in a
-                # binding. Only the QML object's method can identify it.
-                if not qml or not (before.endswith(("=", ",")) or CONTINUE_LEFT.search(before)):
-                    matches.append((child, at + match.start("name"), at + match.end("name")))
-        at = child.close_at + 1
-    return matches
+)
+
+SHARE_WINDOW = "shell/plugins/vgs.capture/Window.qml"
+SHARE_PREVIEW_IN_BODY = (
+    Binding(SHARE_WINDOW, "Column", "topPadding", "0", child_id="hint"),
+    MoveChild(SHARE_WINDOW, "Column", None, "Column", None, "FocusScope",
+              child_id="hint", destination_child_id="sources"),
+    Binding(
+        SHARE_WINDOW, "FocusScope", "bodyChrome",
+        "pane.topPadding + pane.bottomPadding + pane.titleBlockHeight + Theme.stack.titleSpace"
+        " + tabs.implicitHeight + hintRoom + 2 * Theme.stack.group + 2 * stickyGap + pane.footerHeight",
+        "root",
+    ),
+)
+
+OVERLAY_CAPTURE_RESET = ReturnedArrayElement(
+    "shell/Core/HyprlandLayer.js", "overlayCaptureLines",
+    '    local capture = hl.__vgs_overlay_capture or { directions = setmetatable({}, { __mode = "k" }) }',
+    '"    hl.__vgs_overlay_capture = nil"', concat_literals=True, before=True,
+)
+
+TUI_INSTALL_OBSERVATION = (
+    AddImport("shell/Core/TuiRunner.qml", "qs.Commons", "qs.Core"),
+    RelativeImport("shell/Core/TuiRunner.qml", "Logic", "../PluginLogic.js"),
+    AddBinding("shell/Core/TuiRunner.qml", "Scope", "smokeAnswer", '""', "id", "root",
+               declaration="property string"),
+    AddBinding("shell/Core/TuiRunner.qml", "Scope", "smokeMissing", "[]", "smokeAnswer", "root",
+               declaration="property var"),
+    AddMethod(
+        "shell/Core/TuiRunner.qml", "Scope", "smokeRun",
+        'smokeMissing = Notices.missingOf("acme.status");\nsmokeAnswer = runFor("acme.status", "setup");',
+        "smokeMissing", "root",
+    ),
+)
+
+SETTINGS_CHOICE_FIELD = "shell/Ui/controls/SettingField.qml"
+SETTINGS_CHOICE_OBSERVATION = (
+    AddBinding(SETTINGS_CHOICE_FIELD, "Column", "smokeApplied", "null", "choices", "root",
+               declaration="property var"),
+    AddBinding(SETTINGS_CHOICE_FIELD, "Column", "onApply", "v => smokeApplied = v", "smokeApplied", "root"),
+    AddBinding(SETTINGS_CHOICE_FIELD, "Column", "smokeCount", "loader.item === null ? -1 : loader.item.count", "onApply", "root",
+               declaration="readonly property int"),
+    AddBinding(SETTINGS_CHOICE_FIELD, "Column", "smokeIndex", "loader.item === null ? -1 : loader.item.currentIndex", "smokeCount", "root",
+               declaration="readonly property int"),
+    AddMethod(SETTINGS_CHOICE_FIELD, "Column", "smokeChoose", "loader.item.choose(1);", "smokeIndex", "root"),
+)
+
+SETTINGS_PAGE = "shell/plugins/vgs.settings/PluginPage.qml"
+SETTINGS_CONTROL_FIELD = "shell/plugins/vgs.settings/SettingField.qml"
+SETTINGS_WINDOW = "shell/plugins/vgs.settings/Window.qml"
+SETTINGS_CONTROL_IMPORT = (
+    AddImport(SETTINGS_PAGE, "qs.Ui", ".", alias="Control"),
+    ObjectType(SETTINGS_PAGE, "SettingField", "Control.SettingField", parent_id="settingEditor"),
+    ObjectType(SETTINGS_PAGE, "SettingField", "Control.SettingField"),
+)
+
+DISPLAYS_PANE = "shell/plugins/vgs.displays/Pane.qml"
+DISPLAYS_MODAL = "shell/Ui/overlay/ModalDialog.qml"
+DISPLAYS_SHELL = Binding(DISPLAYS_PANE, "FocusScope", "shell", "parent.shell", "root")
+DISPLAYS_ACCESS = (
+    DISPLAYS_SHELL,
+    Binding(DISPLAYS_PANE, "FocusScope", "focus", "false", "root"),
+)
+DISPLAYS_LAYOUT = (
+    DISPLAYS_SHELL,
+    Binding(DISPLAYS_PANE, "FocusScope", "vrrShown", "true", "root"),
+    Binding(
+        DISPLAYS_PANE, "FocusScope", "trialState",
+        '({ phase: "holding", token: "", deadline: Math.floor(Date.now() / 1000) + 60, failure: "" })',
+        "root",
+    ),
+    AddBinding(DISPLAYS_PANE, "FocusScope", "reader", "null", "id", "root", declaration="property var"),
+    AddBinding(
+        DISPLAYS_PANE, "FocusScope", "trialActionCalls", "0", "reader", "root", declaration="property int",
+    ),
+    PrependStatement(DISPLAYS_PANE, "FocusScope", "keepTrial", "trialActionCalls++;", "root"),
+    PrependStatement(DISPLAYS_PANE, "FocusScope", "revertTrial", "trialActionCalls++;", "root"),
+    AddMethod(DISPLAYS_PANE, "FocusScope", "closeBeforeLoad", 'open(""); close();', "trialActionCalls", "root"),
+    AddMethod(DISPLAYS_PANE, "FocusScope", "hideCopyBody", "content.visible = false;", "trialActionCalls", "root"),
+    AddBinding(
+        DISPLAYS_PANE, "FocusScope", "vrrGrouped",
+        "vrrRow.parent === refreshRow.parent && vrrRow.y >= refreshRow.y + refreshRow.height\n"
+        "    && vrrRow.y <= refreshRow.y + refreshRow.height + Theme.stack.group",
+        "trialActionCalls", "root", declaration="readonly property bool",
+    ),
+    AddBinding(
+        DISPLAYS_PANE, "FocusScope", "modalEvidence",
+        '{\n'
+        '    const surface = reader.modalSurface(trialDialog);\n'
+        '    if (surface === null) return { loaded: false };\n'
+        '    const card = reader.modalCard(trialDialog);\n'
+        '    if (card === null) return { loaded: true, card: false };\n'
+        '    const scrim = surface.contentItem.children.find(child => child.clicked !== undefined && child.color !== undefined);\n'
+        '    const washed = scrim !== undefined && scrim.color.toString() === Theme.color.scrim.toString() && scrim.width === surface.contentItem.width && scrim.height === surface.contentItem.height;\n'
+        '    const centerErrorX = card.x + card.width / 2 - surface.contentItem.width / 2;\n'
+        '    const centerErrorY = card.y + card.height / 2 - surface.contentItem.height / 2;\n'
+        '    // Qt rounds centered anchors to whole pixels on an odd-sized output.\n'
+        '    return { loaded: true, card: card.width > 0 && card.height > 0, modal: card.modal,\n'
+        '        centered: Math.abs(centerErrorX) <= 0.5 && Math.abs(centerErrorY) <= 0.5,\n'
+        '        focused: card.activeFocus, screen: surface.screen.name,\n'
+        '        scrim: washed, inputAll: surface.inputAll, scrimHovered: scrim !== undefined && scrim.children[0].containsMouse,\n'
+        '        x: card.x, y: card.y, width: card.width, height: card.height,\n'
+        '        surfaceWidth: surface.contentItem.width, surfaceHeight: surface.contentItem.height,\n'
+        '        centerErrorX: centerErrorX, centerErrorY: centerErrorY };\n'
+        '}',
+        "vrrGrouped", "root", declaration="readonly property var",
+    ),
+)
+
+SURFACES_POPUP = "shell/Hosts/SummonPopup.qml"
+SURFACES_TRACKER = "shell/Commons/AnchorTracker.qml"
+
+SUMMON_POPUP_HELD_METHODS = (
+    AddMethod(
+        SURFACES_POPUP, "PopupWindow", "holdHalfway",
+        "requestDismiss(); flyoutMotion.stop(); motionProgress = 0.5;", "motionProgress", "popup",
+    ),
+    AddMethod(
+        SURFACES_POPUP, "PopupWindow", "finishOpen",
+        "setMotion(1, false);", "motionProgress", "popup",
+    ),
+)
+
+OVERLAY_DISMISS = "shell/Ui/overlay/DismissScope.qml"
+OVERLAY_SELECT = "shell/Ui/controls/Select.qml"
+OVERLAY_POPOVER = "shell/Ui/overlay/Popover.qml"
+OVERLAY_MENU = "shell/Ui/overlay/Menu.qml"
+OVERLAY_DIALOG = "shell/Ui/feedback/Dialog.qml"
+
+OVERLAY_SELECT_CURSOR = ObjectType(OVERLAY_SELECT, "ListCursor", "PublicUi.ListCursor", "plate")
+OVERLAY_SELECT_MARKS = AddBinding(
+    OVERLAY_SELECT, "T.AbstractButton", "smokeMarks", "0", "emptyText", "root", declaration="property int",
+)
+OVERLAY_POPOVER_CAP = AddBinding(
+    OVERLAY_POPOVER, "Item", "smokeCap", "pane.maximumHeight", "availableHeight", "root",
+    declaration="readonly property real",
+)
+OVERLAY_WINDOW_SCREEN = (
+    "const window = item === null || item === undefined ? null : item.Window.window;\n"
+    "return window === null || window === undefined || window.screen === null || window.screen === undefined ? null : window.screen;"
+)
+
+SETTINGS_STEPS = "shell/plugins/vgs.settings/Steps.js"
+SETTINGS_KEYS_ON_DETAILS = (
+    CallStatement(SETTINGS_STEPS, None, "featureRow", "field.keyLists.forEach"),
+    ReturnStatement(
+        SETTINGS_STEPS, None, "detailEntries",
+        'status.filter(function (entry) { return entry.type === "presenceList" || entry.placement === "details"; })',
+    ),
+)
 
 
-def direct_tokens(code, block):
-    """Yield the semicolons, declarations and line boundaries at body depth."""
-    return depth_tokens(code, block.open_at + 1, block.close_at, "body")
+IDLE_REGISTRY = "shell/Core/IdleRegistry.qml"
+SHORT_IDLE_REPORT = (
+    Binding(IDLE_REGISTRY, "IdleMonitor", "timeout", "5", "sessionIdle"),
+    Binding(IDLE_REGISTRY, "IdleMonitor", "timeout", "4", "inhibitedIdle"),
+)
+TOOLTIP = "shell/Ui/overlay/Tooltip.qml"
 
+MUTATIONS = {
+    "clipboard-control": CLIPBOARD_CONTROL,
+    "clipboard-control-watchless": (
+        *CLIPBOARD_CONTROL,
+        Binding(
+            "shell/plugins/vgs.clipboard/Service.qml", "SplitParser", "onRead", "line => {}",
+            parent_id="watcher", bound_to="stdout",
+        ),
+    ),
+    "clipboard-image-text-chord": FunctionBody(
+        "shell/plugins/vgs.clipboard/ClipboardHistory.js", None, "chord",
+        CLIPBOARD_CHORD.format(copy='"CTRL_SHIFT"', paste='"CTRL_SHIFT"',
+                               entry='clipboardKind === "image" ? "CTRL" : "CTRL_SHIFT"'),
+    ),
+    "picked-screen-portal": Initializer(
+        "shell/plugins/vgs.capture/ShareSession.qml", "Item", "choose", "handed", "false",
+    ),
+    "key-capture-no-enter": Initializer(
+        "shell/Core/KeyCapture.qml", "Scope", "enter", "answer", '"ok"',
+    ),
+    "kp-commit": IfCondition(
+        "shell/Core/KeyCapture.qml", "Scope", "finish", "reason",
+        '(was === "entering" || was === "passthrough") && reason !== "compositor" && reason !== "timeout" && reason !== "commit"',
+        "root",
+    ),
+    "kp-close": (
+        IfCondition(
+            "shell/Core/KeyCapture.qml", "Scope", "finish", "reason",
+            '(was === "entering" || was === "passthrough") && (reason === "commit" || reason === "cancel")',
+            "root",
+        ),
+        KEY_PASSTHROUGH_NO_WINDOW_CLOSE,
+    ),
+    "kp-escape": ReturnedArrayElement(
+        "shell/Core/HyprlandLayer.js", "keyPassthroughLines", '        hl.bind("',
+        r'"        hl.bind(\"" + p.cancel + "\", hl.dsp.exec_cmd(\"true\"), { description = \"" + p.description + "\" })"',
+    ),
+    "kp-timeout": ReturnedArrayElement(
+        "shell/Core/HyprlandLayer.js", "keyPassthroughLines", "        passthrough.",
+        r'"        local f = io.open(os.getenv(\"XDG_RUNTIME_DIR\") .. \"/key-passthrough-timeout-fired\", \"w\"); if f ~= nil then f:close() end"',
+    ),
+    "kp-reload": ReturnedArrayElement(
+        "shell/Core/HyprlandLayer.js", "keyPassthroughLines", "    passthrough.",
+    ),
+    "kp-kill": KEY_PASSTHROUGH_NO_WINDOW_CLOSE,
+    "rescan-current": Initializer(
+        "shell/Core/Registry.qml", "Singleton", "rescan", "scan", "requirementsRevision",
+    ),
+    "bar-hide-configure": Initializer(
+        "shell/plugins/vgs.bar/Service.qml", "Item", "hideUntilReveal", "reply", 'shell.configure.set("hidden", hidden)',
+    ),
+    "capture-settings-no-raise": Initializer(
+        "shell/Core/Dispatch.js", None, "activationRequest", "raise",
+        'usingLua ? "hl.dsp.no_op()" : "nop"', declaration="var",
+    ),
+    "displays-pane-layout": DISPLAYS_LAYOUT,
+    "displays-pane-not-modal": (
+        *DISPLAYS_LAYOUT,
+        ObjectType(DISPLAYS_PANE, "ModalDialog", "ModalNotModal", "trialDialog"),
+        AddBinding(DISPLAYS_MODAL, "Dialog", "modal", "false", "id", "card"),
+    ),
+    "displays-pane-not-centered": (
+        *DISPLAYS_LAYOUT,
+        ObjectType(DISPLAYS_PANE, "ModalDialog", "ModalNotCentered", "trialDialog"),
+        AddBinding(DISPLAYS_MODAL, "Dialog", "anchors.left", "parent.left", "anchors.centerIn", "card"),
+        AddBinding(DISPLAYS_MODAL, "Dialog", "anchors.top", "parent.top", "anchors.left", "card"),
+        Binding(DISPLAYS_MODAL, "Dialog", "anchors.centerIn", None, "card"),
+    ),
+    "displays-pane-vrr-outside": (
+        *DISPLAYS_LAYOUT,
+        MoveChild(DISPLAYS_PANE, "FormRow", "vrrRow", "FocusScope", "root", "FirstView"),
+    ),
+    "displays-pane-no-scrim": (
+        *DISPLAYS_LAYOUT,
+        ObjectType(DISPLAYS_PANE, "ModalDialog", "ModalNoScrim", "trialDialog"),
+        Binding(DISPLAYS_MODAL, "Scrim", "onClicked", None),
+        ObjectType(DISPLAYS_MODAL, "Scrim", "Item"),
+    ),
+    "displays-pane-masked": (
+        *DISPLAYS_LAYOUT,
+        ObjectType(DISPLAYS_PANE, "ModalDialog", "ModalMasked", "trialDialog"),
+        AddBinding(DISPLAYS_MODAL, "Hosts.OverlaySurface", "inputItems", "[card]", "inputAll"),
+        Binding(DISPLAYS_MODAL, "Hosts.OverlaySurface", "inputAll", None),
+    ),
+    "displays-pane-access": DISPLAYS_ACCESS,
+    "displays-pane-ready-drawn": (
+        *DISPLAYS_ACCESS,
+        CallArgument(
+            DISPLAYS_PANE, "FocusScope", "accessRows", "Logic.accessNeeded", "true", "root", replace_call=True,
+        ),
+    ),
+    "displays-pane-header-kept": (
+        *DISPLAYS_ACCESS,
+        Binding(DISPLAYS_PANE, "FirstView.Block", "visible", "true", child_id="accessColumn"),
+    ),
+    "dictation-controls": (
+        AssignmentStatement(
+            "shell/Core/DictationModel.js", None, "stepped", "s.elsewhere", "false", nested=True,
+        ),
+        CallStatement("shell/Core/DictationModel.js", None, "start", "setTimer", nested=True),
+        CallStatement("shell/Core/DictationModel.js", None, "release", "end", nested=True),
+        IfCondition("shell/Core/Capabilities.qml", "Singleton", "managerStep", "end", "false", "root"),
+    ),
+    "dictation-uncancelled": IfCondition(
+        "shell/Core/DictationModel.js", None, "end", "child", "false",
+    ),
+    "unlatched-services": Binding("shell/Hosts/ServiceHost.qml", "PluginSlot", "listed", "true"),
+    "unlatched-background": Binding("shell/Hosts/BackgroundHost.qml", "PluginSlot", "listed", "true"),
+    "unlatched-host": Binding("shell/Hosts/SummonHost.qml", "Scope", "request", "held", "entry"),
+    "kp-focus": Binding("shell/Ui/controls/ShortcutField.qml", "T.AbstractButton", "onActiveFocusChanged", "{}", "box"),
+    "bar-visible-removed": (
+        Binding("shell/Hosts/BarHost.qml", "PanelWindow", "visible", "PluginLogic.barShown(slot.instance)", "barWindow"),
+        Binding("shell/Hosts/BarHost.qml", "Loader", "active",
+                'Quickshell.screens.indexOf(host.screen) !== -1 && host.wantedKey !== "" && host.wantedKey !== host.brokenKey',
+                "surface"),
+        Binding("shell/Hosts/BarHost.qml", "Item", "screenPresent", None, "host"),
+    ),
+    "scratchpads-background": Binding("shell/plugins/vgs.scratchpads/Background.qml", "MouseArea", "enabled", "false"),
+    "scratchpads-hooks": (
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "padLines",
+            "            if visible ~= nil and current ~= pads.prefix .. name then hide(name, visible.monitor, false) end",
+            '"            local _ = visible"', concat=True,
+        ),
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "padLines",
+            '    hl.on("monitor.layout_changed", refit)', concat=True,
+        ),
+    ),
+    "scratchpads-gaps": ReturnedArrayElement(
+        "shell/Core/HyprlandLayer.js", "padLines",
+        "        hl.workspace_rule({ workspace = pads.prefix .. name, gaps_in = 0, "
+        "gaps_out = { top = top, right = width - w - left, bottom = height - h - top, left = left } })",
+        concat=True,
+    ),
+    "unsaved-host": (
+        Binding("shell/plugins/vgs.settings/ListField.qml", "SettingField", "edits", "null"),
+        Binding("shell/plugins/vgs.settings/PluginPage.qml", "EditSet", "onEditedChanged", "{}", "unsaved"),
+        IfCondition(
+            "shell/Hosts/SummonHost.qml", "Scope", "hide", "instance.holdsHide",
+            'instance && typeof instance.holdsHide === "function" && false', "host",
+        ),
+        Binding(
+            "shell/plugins/vgs.settings/ListField.qml", "ScriptModel", "objectProp",
+            None, parent_id="itemRows",
+        ),
+        Initializer(
+            "shell/plugins/vgs.settings/Window.qml", "FocusScope", "answer", "left",
+            'choice === "save" ? (detail.save(), true) : choice === "discard"',
+        ),
+        Binding(
+            "shell/Ui/controls/ShortcutField.qml", "FocusScope", "typing", "entry.visible", "root",
+        ),
+        IfCondition(
+            "shell/Core/Config.qml", "WatchedFile", "onLoaded", "r.state",
+            'r.state === "loaded" && root.user === null', "userView", in_binding=True,
+            condition_string="loaded", assignment_target="root.user",
+        ),
+    ),
+    "settings-tui-install-observe": TUI_INSTALL_OBSERVATION,
+    "settings-tui-install-chosen": (
+        *TUI_INSTALL_OBSERVATION,
+        IfBody("shell/Core/TuiRunner.qml", "Scope", "request", "launch.kind",
+               "return Notices.chosen(id, Notices.missingOf(id));", "root", condition_string="install"),
+    ),
+    "settings-choice-observe": SETTINGS_CHOICE_OBSERVATION,
+    "settings-choice-no-model": (
+        *SETTINGS_CHOICE_OBSERVATION,
+        Binding(SETTINGS_CHOICE_FIELD, "Select", "model", "dynamic ? [] : rows", parent_id="choice"),
+    ),
+    "settings-choice-applies-label": (
+        *SETTINGS_CHOICE_OBSERVATION,
+        CallArgument(SETTINGS_CHOICE_FIELD, "Select", "onActivated", "root.apply", "row.label", parent_id="choice"),
+    ),
+    "settings-choice-loose-index": (
+        *SETTINGS_CHOICE_OBSERVATION,
+        AssignmentStatement(SETTINGS_CHOICE_FIELD, "Select", "onActivated", "currentIndex", None,
+                            in_binding=True, parent_id="choice"),
+    ),
+    "settings-tab-and-info-control": (
+        *SETTINGS_CONTROL_IMPORT,
+        CallArgument(SETTINGS_WINDOW, "FocusScope", "open", "show", None, "root",
+                     in_function=True, argument_index=2, first_argument_reference="page"),
+        CallArgument(SETTINGS_WINDOW, "FocusScope", "open", "show", None, "root",
+                     in_function=True, argument_index=2, first_argument_reference="payload.plugin"),
+        Binding(SETTINGS_CONTROL_FIELD, "Field", "onInfoPageActivated", None, "primary"),
+    ),
+    "settings-unsaved-control": (
+        *SETTINGS_CONTROL_IMPORT,
+        AddChild(
+            SETTINGS_CONTROL_FIELD, "Column",
+            "Connections {\n"
+            "    target: root.Window.window\n"
+            "    function onActiveFocusItemChanged() { if (root.edited) root.save(); }\n"
+            "}",
+            "root", before="Connections",
+        ),
+        Binding(SETTINGS_PAGE, "SaveBar", "dirty", "true", "saveBar"),
+        Binding(SETTINGS_PAGE, "SaveBar", "onDiscard", "{}", "saveBar"),
+        IfBody(SETTINGS_PAGE, "FocusScope", "Keys.onPressed", "event.key", "return;", "page",
+               in_binding=True, whole_statement=True),
+        IfBody(SETTINGS_WINDOW, "FocusScope", "leave", "detail.dirty", "then();\n        return true;", "root",
+               whole_statement=True),
+    ),
+    "settings-clock-no-profiles": CallArgument(
+        "shell/plugins/vgs.clock/Service.qml", "Item", "onShellChanged",
+        "shell.status.handleRefresh", '() => console.info("vgs.clock: profiles read=off")',
+        "root", argument_index=1,
+    ),
+    "settings-page-navigation": (
+        AssignmentStatement(
+            "shell/plugins/vgs.settings/PluginPage.qml", "FocusScope", "open", "tabs.currentIndex",
+            "1", "page",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.settings/PluginPage.qml", "TabPages", "onCurrentIndexChanged",
+            "layout.scrollArea.contentY", None, "tabs", in_binding=True, nested=True,
+        ),
+        Binding(
+            "shell/plugins/vgs.settings/PluginPage.qml", "FocusScope", "Keys.forwardTo", None, "page",
+        ),
+        Initializer(
+            "shell/plugins/vgs.settings/Window.qml", "FocusScope", "openPage", "reply", '"ok"',
+        ),
+    ),
+    "settings-stale-required-entry": (
+        Binding(
+            "shell/plugins/vgs.settings/PluginPage.qml", "StatusRow", "entry",
+            "requiredEntry.modelData.entry", parent_id="requiredKeys",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.settings/PluginPage.qml", "StatusRow", "Component.onCompleted",
+            "entry = requiredEntry.modelData.entry", "entry", parent_id="requiredKeys",
+        ),
+    ),
+    "share-preview-control": CallArgument(
+        "shell/Core/ScreencopyPreview.qml", "ScreencopyView", "captureSource", "Hyprland.toplevels.values.find",
+        'item => item.wayland && item.wayland.appId === "smoke.share-other"', "view",
+    ),
+    "share-sticky-control": SHARE_PREVIEW_IN_BODY,
+    "share-area-height-control": (
+        *SHARE_PREVIEW_IN_BODY,
+        Binding(SHARE_WINDOW, "FocusScope", "implicitHeight", "Theme.size.panel.maxHeight", "root"),
+        Binding(
+            SHARE_WINDOW, "Rectangle", "height",
+            "Math.min(Theme.size.panel.sm, width * 9 / 16,"
+            " Math.max(Theme.size.control.lg, pane.bodyRoom - hint.implicitHeight - sources.height - Theme.stack.group * 2))",
+            "imageBox",
+        ),
+        Binding(SHARE_WINDOW, "Grid", "columns", None, "areaControls"),
+        Binding(SHARE_WINDOW, "Grid", "columnSpacing", None, "areaControls"),
+        Binding(SHARE_WINDOW, "Grid", "rowSpacing", None, "areaControls"),
+        AddBinding(SHARE_WINDOW, "Grid", "spacing", "Theme.stack.row", "visible", "areaControls"),
+        ObjectType(SHARE_WINDOW, "Grid", "Column", "areaControls"),
+        Binding(SHARE_WINDOW, "FormRow", "width", "areaControls.width", "areaField"),
+    ),
+    "share-toggle-control": (
+        IfBody(
+            "shell/plugins/vgs.capture/Service.qml", "Item", "invoke", "name",
+            'return shell.surfaces.toggle("window", "{}");', "root", condition_string="toggle",
+        ),
+        CallStatement(
+            "shell/plugins/vgs.capture/ShareSession.qml", "Item", "begin",
+            "shell.surfaces.hide", object_id="root",
+        ),
+    ),
+    "share-drag-control": IfCondition(
+        "shell/plugins/vgs.capture/Window.qml", "MouseArea", "onPositionChanged", "pressed",
+        "true || !pressed", parent_id="imageBox", in_binding=True,
+    ),
+    "share-tabs-width-control": Binding("shell/plugins/vgs.capture/Window.qml", "Tabs", "width",
+                                        "Math.min(pane.contentWidth, Theme.control.maxWidth)", "tabs"),
+    "share-no-replacement-cancel": IfCondition(
+        "shell/plugins/vgs.capture/Window.qml", "FocusScope", "open", "request.id", "false", "root",
+    ),
+    "share-sources-room-control": Binding(
+        "shell/plugins/vgs.capture/Window.qml", "FocusScope", "choicesHeight",
+        "bodyChrome - hintRoom + hint.implicitHeight + sources.height + Theme.stack.group", "root",
+    ),
+    "ungated": Binding("shell/Hosts/ServiceHost.qml", "Scope", "ids", 'Registry.enabledOfKind("service")', "host"),
+    "no-bar-held": IfBody(
+        "shell/Core/ServiceGate.qml", "Singleton", "judge", "built.length",
+        'console.info("smoke: service-gate-no-bar-held"); return;', "root",
+    ),
+    "bar-hidden": Binding("shell/Hosts/BarHost.qml", "PanelWindow", "visible", "false", "barWindow"),
+    "no-deadline": (
+        Binding("shell/Hosts/BarHost.qml", "PanelWindow", "visible", "false", "barWindow"),
+        Binding("shell/Core/ServiceGate.qml", "Timer", "onTriggered", 'console.info("smoke: service-gate-deadline-fired")',
+                "deadline"),
+    ),
+    "skip-running": FunctionBody(
+        "shell/SmokeProduct.qml", "IpcHandler", "version", 'return "0.0.0";',
+        parent_id="root", method="version",
+    ),
+    "startup-migrations": Binding(
+        "shell/Core/Plugins.qml", "Timer", "interval",
+        'root.migration !== null && root.migration.id === "acme.migrate-c-timeout" ? 1 : (1220 + 30) * 1000',
+        "migrationDeadline",
+    ),
+    "startup-migrations-original": CallStatement(
+        "shell/Core/Registry.qml", "Singleton", "applyScan", "Plugins.startMigrations", object_id="root",
+    ),
+    "vpn-ui-controls": (
+        IfCondition("shell/plugins/vgs.vpn/Service.qml", "Item", "importFile", "profiles.state", "false", "root"),
+        CallArgument(
+            "shell/plugins/vgs.vpn/VpnBody.qml", "FocusScope", "toggle", "act",
+            'wanted ? "profile-down" : "profile-up"', "root", in_function=True, argument_index=0,
+        ),
+        CallArgument(
+            "shell/plugins/vgs.vpn/VpnBody.qml", "FocusScope", "importFile", "shell.ipc.call",
+            '"refresh"', "root", in_function=True, argument_index=0,
+        ),
+        Binding("shell/plugins/vgs.vpn/VpnBody.qml", "Dialog", "onRejected", "root.acceptRemove()", "confirm"),
+        CallArgument(
+            "shell/plugins/vgs.vpn/VpnBody.qml", "FocusScope", "editor", "shell.run.detached",
+            '["nm-connection-editor", "--create"]', "root", in_function=True,
+        ),
+    ),
+    "vpn-unconfirmed-remove": Binding(
+        "shell/plugins/vgs.vpn/VpnBody.qml", "ProfileRow", "onRemoveRequested",
+        'root.act("profile-remove", modelData.uuid, "")', "profileRow",
+    ),
+    "vpn-no-autoconnect": IfBody(
+        "shell/plugins/vgs.vpn/VpnLogic.js", None, "autoconnectArgv", "row.type",
+        "return null;", whole_statement=True,
+    ),
+    "vpn-status-order": CallArgument(
+        "shell/plugins/vgs.vpn/Service.qml", "Process", "onRunningChanged", "console.warn",
+        '"vpn-control: operation=kill-switch-status completion=" + next.state + " code=" + code', "killReader",
+    ),
+    "vpn-password-argv": (
+        PrependStatement(
+            "shell/plugins/vgs.vpn/VpnLogic.js", None, "submitConnect",
+            "submitConnect.smokeArgvPassword = String(password);",
+        ),
+        CallArgument(
+            "shell/plugins/vgs.vpn/Service.qml", "Item", "connectWithPassword", "startAction",
+            "plan.argv.concat(Logic.submitConnect.smokeArgvPassword)", "root", in_function=True, argument_index=2,
+        ),
+    ),
+    "turned-off-on-destroy": CallStatement(
+        "shell/Core/Plugins.qml", "Singleton", "destroyBuilt", "row.lifetime.drain",
+        'if (typeof instance.turnedOff === "function") instance.turnedOff();', "root",
+    ),
+    "focus-keyboard-open": (
+        Binding("shell/Ui/layout/Pane.qml", "Item", "headerBodyGap", "gap", "root"),
+        Initializer("shell/Ui/overlay/ModalDialog.qml", "Item", "syncPresentation", "release", "null"),
+        Binding("shell/Ui/overlay/MenuItem.qml", "InfoButton", "returnFocus", "null", "helpLabel"),
+        FunctionBody(
+            "shell/Ui/foundation/KeyNavLogic.js", None, "focusInitial",
+            'target.forceActiveFocus(Qt.OtherFocusReason);\n'
+            '    const focused = window === null || window === undefined ? null : window.activeFocusItem;\n'
+            '    let owner = target;\n'
+            '    if (contains(target, focused)) {\n'
+            '        owner = focused;\n'
+            '        while (owner !== target && !("focusReason" in owner)) owner = owner.parent;\n'
+            '    }\n'
+            '    if ("focusReason" in owner) owner.focusReason = Qt.TabFocusReason;',
+        ),
+        Binding("shell/Ui/overlay/ModalDialog.qml", "Dialog", "anchors.centerIn", None, "card"),
+        AddBinding("shell/Ui/overlay/ModalDialog.qml", "Dialog", "anchors.top", "parent.top", "id", "card"),
+        AddBinding("shell/Ui/overlay/ModalDialog.qml", "Dialog", "anchors.left", "parent.left", "anchors.top", "card"),
+    ),
+    "page-reference-control": Binding("shell/Ui/controls/FormRow.qml", "LinkText", "onPageActivated",
+                                      "(page, tab) => {}", "message"),
+    "system-pane-height": Binding("shell/Hosts/PaneHost.qml", "Item", "implicitHeight", "0", "mounted"),
+    "system-pane-footer": Binding("shell/Hosts/PaneHost.qml", "Item", "footer", "null", "mounted"),
+    "system-stale-pane": (
+        Binding("shell/plugins/vgs.system/Window.qml", "FocusScope", "panes", None, "root"),
+        AddBinding("shell/plugins/vgs.system/Window.qml", "FocusScope", "property var panes", "[]", "shell", "root"),
+        AddBinding(
+            "shell/plugins/vgs.system/Window.qml", "FocusScope", "onShellChanged",
+            "if (shell !== null && panes.length === 0) panes = shell.panes.list", "panes", "root",
+        ),
+    ),
+    "system-blank-pane": Binding(
+        "shell/plugins/vgs.system/Window.qml", "FocusScope", "onPanesChanged",
+        '{\n'
+        '        if (!opened || (paneId !== "" && rowOf(paneId) !== null)) return;\n'
+        '        const left = paneName;\n'
+        '        paneId = "";\n'
+        '        paneName = "";\n'
+        '        paneDisposer = null;\n'
+        '        const reply = "ok";\n'
+        '        if (left !== "" && reply === "ok") notice = left + " is no longer enabled.";\n'
+        '    }', "root",
+    ),
+    "launcher-unwatched-menu": Binding(
+        "shell/plugins/vgs.launcher/Launcher.qml", "WatchedFile", "onChanged", "{}",
+    ),
+    "launcher-ungated-menu": Binding(
+        "shell/plugins/vgs.launcher/Launcher.qml", "Item", "menusReady", "true", "root",
+    ),
+    "launcher-no-menu-directory": Binding(
+        "shell/plugins/vgs.launcher/Launcher.qml", "Process", "command", '["true"]', "userDirProc",
+    ),
+    "launcher-unresolved-tui": Binding(
+        "shell/plugins/vgs.launcher/Launcher.qml", "Item", "onTuiEntriesChanged", "{}", "root",
+    ),
+    "launcher-row-image-hint": (
+        Binding("shell/plugins/vgs.launcher/LauncherRow.qml", "Item", "imageShown", "imageIcon", "row"),
+        Binding(
+            "shell/plugins/vgs.launcher/LauncherRow.qml", "Item", "openWithHintShown",
+            'live && hasCursor && (kind === "file" || kind === "folder")', "row",
+        ),
+    ),
+    "lock-stand-in-check": (
+        Binding(
+            "shell/plugins/vgs.lock/Service.qml", "Item", "onShellChanged",
+            '{\n'
+            '        if (shell === null) return;\n'
+            '        if (registeredWith === null) {\n'
+            '            registeredWith = shell;\n'
+            '            shell.shortcut.register("lock", "Lock the session", () => root.lock("manual"));\n'
+            '            shell.ipc.handle("lock", () => {\n'
+            '                const reply = root.lock("manual");\n'
+            '                root.submit("stand-in");\n'
+            '                root.checking = true;\n'
+            '                return reply;\n'
+            '            });\n'
+            '            shell.ipc.handle("status", () => root.statusJson());\n'
+            '            shell.ipc.handle("delegate-unlock", arg => root.delegateUnlock(arg));\n'
+            '        }\n'
+            '        if (seenEnds < 0) seenEnds = shell.lock.compositorEnds;\n'
+            '        if (shell.lock.locked && !shell.lock.hasContent) lock("restore");\n'
+            '        watchIdle();\n'
+            '        publishLock();\n'
+            '        publishSleep();\n'
+            '        publishDelegate();\n'
+            '        strandedCheck();\n'
+            '    }', "root",
+        ),
+        FunctionBody(
+            "shell/plugins/vgs.lock/Service.qml", "Item", "submit",
+            'if (!locked || checking || password.length === 0) return;\n'
+            '        root.password = "";\n'
+            '        answer = password;\n'
+            '        pamError = "";\n'
+            '        failure = "";\n'
+            '        checking = true;\n'
+            '        checks += 1;\n'
+            '        console.info("lock: check=started");\n'
+            '        fail();', "root",
+        ),
+    ),
+    "lock-no-stranded-takeover": Binding(
+        "shell/plugins/vgs.lock/Service.qml", "Process", "onExited",
+        'code => {\n'
+        '            const state = code === 0 ? SessionLockState.read(strandedOut.text) : "unknown";\n'
+        '            if (state === "unknown" && root.strandedTries > 0) {\n'
+        '                root.strandedTries -= 1;\n'
+        '                strandedRetry.restart();\n'
+        '                return;\n'
+        '            }\n'
+        '            root.strandedDone = true;\n'
+        '            if (state === "locked" && !root.locked) {\n'
+        '                console.info("lock: session=stranded; locking it again");\n'
+        '            }\n'
+        '        }', "strandedProc",
+    ),
+    "idle-inhibit-unpaused": Binding(
+        "shell/Core/IdleRegistry.qml", "IdleMonitor", "enabled", "true", parent_id="monitorComponent",
+    ),
+    "idle-inhibit-unreported": (
+        *SHORT_IDLE_REPORT,
+        Binding(IDLE_REGISTRY, "IdleMonitor", "onIsIdleChanged", "{}", "sessionIdle"),
+    ),
+    "idle-inhibit-unseeded": Binding(
+        "shell/Core/IdleRegistry.qml", "IdleMonitor", "Component.onCompleted", "{}", "sessionIdle",
+    ),
+    "idle-inhibit-uninhibited": Binding(
+        "shell/Core/IdleRegistry.qml", "Scope", "onIdleLockWantedChanged", "{}", "root",
+    ),
+    "idle-inhibit-pause-only": (
+        *SHORT_IDLE_REPORT,
+        Binding(IDLE_REGISTRY, "Scope", "idleLockWanted", "paused", "root"),
+    ),
+    "open-split-control": AddBinding(
+        "shell/plugins/vgs.system/Window.qml", "FocusScope", "onShellChanged",
+        "{ const end = Date.now() + 300; while (Date.now() < end) {} }", "shell", "root",
+    ),
+    "open-split-eager": IfCondition(
+        "shell/Ui/layout/FirstView.qml", "Column", "fill", "above", "false", "root",
+    ),
+    "remote-desktop-no-server-check": IfCondition(
+        "shell/plugins/vgs.remote-desktop/Service.qml", "Item", "checked", "completion", "false", "root",
+    ),
+    "remote-desktop-no-journal-prefix": FunctionBody(
+        "shell/plugins/vgs.remote-desktop/Remote.js", None, "argv",
+        'if (!HOST.test(profile.host)) return { field: "host" };\n'
+        '    if (profile.screen === "one" && !OUTPUT.test(profile.output)) return { field: "output" };\n'
+        '    const screen = profile.screen === "one" ? ["--output", profile.output] : FLAGS.screen[profile.screen];\n'
+        '    const server = FLAGS.picture[profile.picture].concat(FLAGS.capture[profile.capture],\n'
+        '        profile.bitrate > 0 ? ["--bitrate", String(Math.round(profile.bitrate * 1000000))] : []);\n'
+        '    return { argv: ["env", "RUST_LOG=error,gliff=info", "gliff", "--release-hotkey", profile.releaseKey]\n'
+        '        .concat(profile.clipboard ? [] : ["--no-clipboard"], FLAGS.video[profile.video], screen,\n'
+        '            ["--server-bin", ["env", "RUST_LOG=error,gliff_server=info", "gliff-server"].concat(server).join(" ")], ["--", profile.host]) };',
+    ),
+    "remote-desktop-no-poll": Binding(
+        "shell/plugins/vgs.remote-desktop/Service.qml", "Timer", "running", "false", object_name="remote-desktop-poll",
+    ),
+    "bar-client-drags": Binding("shell/Hosts/NoticeHost.qml", "Loader", "active", "false", "loader"),
+    "bar-early-release": (
+        Binding("shell/Hosts/NoticeHost.qml", "Loader", "active", "false", "loader"),
+        IfBody(
+            "shell/Core/Plugins.qml", "Singleton", "dragEnd", "barPressGrab", "endPressGrab();", "root",
+            whole_statement=True,
+        ),
+    ),
+    "bar-motion-control": (
+        Binding(BAR_QML, "Item", "height", "smokeColdLayout ? 0 : zone.height", "section"),
+        Binding(BAR_QML, "Item", "bottom", None, "center", group="anchors"),
+        AddBinding(BAR_QML, "Item", "height", "smokeColdLayout ? 0 : parent.height", "spacing", "center"),
+        *BAR_MOTION_ROWS,
+        AssignmentStatement(
+            "shell/Core/Plugins.qml", "Singleton", "positionBar", "container.implicitWidth", None,
+            "root", nested=True, target_replacement="container.width",
+        ),
+        AppendLoopStatement(
+            "shell/Core/Plugins.qml", "Singleton", "positionBar", "ConfigLogic.SECTIONS",
+            "const padding = container.leftPadding;\n"
+            "container.smokeColdLayout = true;\n"
+            "container.leftPadding = padding + 1;\n"
+            "container.forceLayout();\n"
+            "container.smokeColdLayout = false;\n"
+            "container.leftPadding = padding;\n"
+            "container.forceLayout();",
+            "root",
+        ),
+    ),
+    "zone-clip": Binding("shell/plugins/vgs.bar/Bar.qml", "Item", "clip", "false", "zone"),
+    "zone-buttons": Binding("shell/plugins/vgs.bar/Bar.qml", "Item", "moreAfter", "clipped", "zone"),
+    "bar-participation-window": Binding("shell/Hosts/BarHost.qml", "PanelWindow", "visible", "true", "barWindow"),
+    "zone-empty": FunctionBody(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "overWidget",
+        "return [leftSection, centerSection, rightSection].some(section =>\n"
+        "            section.children.some(item =>\n"
+        "                item.visible && item.width > 0 && item.contains(item.mapFromItem(bar, x, y))));",
+        "bar",
+    ),
+    "zone-backdrop": AddBinding(
+        "shell/plugins/vgs.bar/Bar.qml", "MouseArea", "enabled", "false", "acceptedButtons", parent_id="scroller",
+    ),
+    "zone-steps": FunctionBody(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "step",
+        "const items = widgets();\n"
+        "            if (direction > 0) {\n"
+        "                const end = before + width - (moreAfter ? inset : 0);\n"
+        "                const next = items.find(item => item.x + item.width > end + 0.5);\n"
+        "                scrollTo(next === undefined ? travel : next.x + next.width - width + inset);\n"
+        "            } else {\n"
+        "                scrollTo(before - Theme.bar.gap);\n"
+        "            }",
+        "zone",
+    ),
+    "zone-wheel": Binding("shell/plugins/vgs.bar/Bar.qml", "MouseArea", "enabled", "false", parent_id="zone"),
+    "zone-button-wheel": Binding(
+        "shell/plugins/vgs.bar/Bar.qml", "MouseArea", "onWheel", None, parent_id="scroller",
+    ),
+    "zone-focus": Binding("shell/plugins/vgs.bar/Bar.qml", "Item", "onFocusItemChanged", "{ return; }", "zone"),
+    "zone-drop": Initializer(
+        "shell/Core/Plugins.qml", "Singleton", "barDragSectionGeometry", "x",
+        "restX(placed.slice(0, placed.indexOf(entry.widget)), container.spacing)", nested=True,
+    ),
+    "zone-view": IfCondition(
+        "shell/Core/PluginLogic.js", None, "barDropTarget", "view.x", "isPlainObject(view) && view.width > 0 && false",
+    ),
+    "bar-participation-hidden": FunctionBody(
+        "shell/Core/Plugins.qml", "Singleton", "barItemParticipates",
+        "return item.width > 0 && item.height > 0;", "root",
+    ),
+    "bar-participation-zero-width": FunctionBody(
+        "shell/Core/Plugins.qml", "Singleton", "barItemParticipates",
+        "return item.visible && item.height > 0;", "root",
+    ),
+    "bar-participation-zero-height": FunctionBody(
+        "shell/Core/Plugins.qml", "Singleton", "barItemParticipates",
+        "return item.visible && item.width > 0;", "root",
+    ),
+    # The centre follows its implicit width until Hide gives it an explicit width.
+    "bar-participation-restore": AddBinding(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "onShownChanged", "if (!shown) center.width = 0", "shown", "bar",
+    ),
+    "bar-spacer-control": FunctionBody(
+        "shell/Core/Plugins.qml", "Singleton", "barBuiltinNames", "return row.instance.builtinNames;", "root",
+    ),
+    "bar-separator-control": (
+        Binding("shell/plugins/vgs.bar/Builtin.qml", "Rectangle", "anchors.verticalCenter", None),
+        AddBinding("shell/plugins/vgs.bar/Builtin.qml", "Rectangle", "y", "0", "x"),
+        Binding("shell/plugins/vgs.bar/Builtin.qml", "Rectangle", "color", "Commons.Theme.color.borderControl"),
+    ),
+    "bar-notice-on-demand": Binding(
+        "shell/Hosts/NoticeHost.qml", "OverlaySurface", "WlrLayershell.keyboardFocus",
+        "WlrKeyboardFocus.OnDemand", "win",
+    ),
+    "calendar-unmarked": (
+        Binding("shell/plugins/vgs.clock/Calendar.qml", "Button", "variant", '"ghost"', "cell"),
+        Binding(
+            "shell/plugins/vgs.clock/Widget.qml", "BarWidget", "format",
+            '(false ? String(setting("clockFormat", "")) : "ddd d MMM  HH:mm")', "root",
+        ),
+    ),
+    "calendar-first": Binding("shell/plugins/vgs.clock/Calendar.qml", "Item", "todayDay", "1", "root"),
+    "calendar-first-unguarded": (
+        Binding("shell/plugins/vgs.clock/Calendar.qml", "Item", "todayDay", "1", "root"),
+        Binding(
+            "shell/plugins/vgs.clock/Calendar.qml", "Button", "today",
+            "year === root.todayYear && month === root.todayMonth && day === root.todayDay", "cell",
+        ),
+    ),
+    "calendar-left": Binding(
+        "shell/plugins/vgs.clock/Calendar.qml", "Label", "x", "-cell.leftPadding - ink.tightBoundingRect.x", "number",
+    ),
+    "calendar-top": Binding("shell/plugins/vgs.clock/Calendar.qml", "Label", "y", "0", "number"),
+# owners lack the existing QML selectors.
+    "placement-motion-control": Binding(
+        "shell/Ui/BarWidget.qml", "Behavior", "enabled",
+        "false && !root.frameDragging && root.bar !== null"
+        " && root.bar.children.some(item => item.frameDragging === true)",
+        parent_id="root", on_property="x",
+    ),
+    "placement-edge-control": Binding(
+        "shell/Core/Plugins.qml", "Timer", "running",
+        "false && root.barDrag !== null && root.barDrag.edge !== 0",
+        parent_id="root", has_binding="running",
+    ),
+    "placement-reduced-motion-control": Binding(
+        "shell/Ui/BarWidget.qml", "NumberAnimation", "duration",
+        "Theme.motion.duration.normal === 0 ? 600 : Theme.motion.duration.normal",
+    ),
+    "placement-edge-slide-control": Initializer(
+        "shell/Core/Plugins.qml", "Singleton", "barDragSectionGeometry", "sectionPoint", "drawn",
+    ),
+    "placement-edge-right-control": Binding(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "scroll", "Math.min(held, travel)", "zone",
+    ),
+    "placement-tip-room-control": (
+        Binding("shell/Ui/BarWidget.qml", "Item", "onFrameDraggingChanged", "shareDrag(false)", "root"),
+        Binding("shell/plugins/vgs.bar/Bar.qml", "Item", "dragging", "false", "bar"),
+    ),
+    "add-widget-writes": Initializer(
+        "shell/plugins/vgs.bar/AddWidget.qml", "FocusScope", "addWidget", "reply",
+        'shell.manager.setPlaced(id, true);\n        if (Reply.isOk(reply)) return shell.manager.moveWidget(id, "left", 0)',
+    ),
+    "add-widget-inventory": Binding(
+        "shell/plugins/vgs.bar/AddWidget.qml", "FocusScope", "widgets",
+        'plugins.filter(plugin => false && plugin.kinds.indexOf("bar-widget") !== -1)', "root",
+    ),
+    "bt-popup-release": FunctionBody(
+        "shell/Core/Compositor.qml", "Singleton", "activationLive",
+        "return epoch === activationEpoch && activationWindow !== null && activationWindow.visible;", "root",
+    ),
+    "bt-cadence": (
+        Binding("shell/plugins/vgs.bluetooth/DeviceSections.qml", "Timer", "interval", "1", parent_id="root"),
+        IfCondition(
+            "shell/plugins/vgs.bluetooth/DeviceSections.qml", "Column", "refresh", "Logic.DEVICE_REFRESH_MS",
+            "!mineOnly && now - root.lastPublication < 1", "root",
+        ),
+    ),
+    "bt-order": ReturnStatement(
+        "shell/plugins/vgs.bluetooth/BluetoothLogic.js", None, "deviceRows",
+        "if (oldRows.length > 0) held.reverse();", before=True,
+    ),
+    "bt-pairing-lease": (
+        ReturnStatement(
+            "shell/plugins/vgs.bluetooth/BluetoothLogic.js", None, "discoveryTick",
+            '{ state: state, effects: [] }',
+        ),
+        SwitchCaseStatement(
+            "shell/plugins/vgs.bluetooth/Pairing.qml", "Item", "run", "effect", "pair",
+            "if (target !== null) {}", "root", first_if=True,
+        ),
+        Binding("shell/plugins/vgs.bluetooth/PairLine.qml", "Item", "visible", 'line.text !== ""', "root"),
+    ),
+    "overlays-select-no-catch": (
+        AddSignal(OVERLAY_DISMISS, "FocusScope", "smokePressed", "focus", "scope"),
+        Binding(
+            OVERLAY_DISMISS, "MouseArea", "onPressed", "{ scope.smokePressed(); }", parent_id="catcherComponent",
+        ),
+        OVERLAY_SELECT_MARKS,
+        AddBinding(OVERLAY_SELECT, "DismissScope", "onSmokePressed", "root.smokeMarks += 1", "anchor", parent_id="list"),
+        ObjectType(OVERLAY_SELECT, "DismissScope", "DismissScopeNoCatch", parent_id="list"),
+        OVERLAY_SELECT_CURSOR,
+    ),
+    "overlays-select-no-escape": (
+        AddSignal(OVERLAY_DISMISS, "FocusScope", "smokeEscaped", "focus", "scope"),
+        Binding(
+            OVERLAY_DISMISS, "FocusScope", "Keys.onEscapePressed", "{ scope.smokeEscaped(); }", "scope",
+        ),
+        OVERLAY_SELECT_MARKS,
+        AddBinding(OVERLAY_SELECT, "DismissScope", "onSmokeEscaped", "root.smokeMarks += 1", "anchor", parent_id="list"),
+        ObjectType(OVERLAY_SELECT, "DismissScope", "DismissScopeNoEscape", parent_id="list"),
+        OVERLAY_SELECT_CURSOR,
+    ),
+    "overlays-popover-no-grab": Binding(OVERLAY_POPOVER, "PopupWindow", "grabFocus", "false", "window"),
+    "overlays-menu-no-grab": Binding(OVERLAY_MENU, "PopupWindow", "grabFocus", "false", "window"),
+    "overlays-select-no-grab": (
+        Binding(OVERLAY_SELECT, "PopupWindow", "grabFocus", "false", "list"),
+        OVERLAY_SELECT_CURSOR,
+    ),
+    "overlays-popover-cap": OVERLAY_POPOVER_CAP,
+    "overlays-popover-old-output": (
+        OVERLAY_POPOVER_CAP,
+        AddMethod(OVERLAY_POPOVER, "Item", "windowScreen", OVERLAY_WINDOW_SCREEN, "availableHeight", "root", parameters="item"),
+        CallArgument(
+            OVERLAY_POPOVER, "Item", "screenHeight", "OverlayState.outputOf", "root.windowScreen(anchorItem)", "root",
+            in_function=True, first_argument_reference="anchorItem", replace_call=True,
+        ),
+    ),
+    "overlays-dialog-old-output": (
+        RelativeImport(OVERLAY_DIALOG, "KeyNavLogic", "../../foundation/KeyNavLogic.js"),
+        AddMethod(OVERLAY_DIALOG, "FocusScope", "windowScreen", OVERLAY_WINDOW_SCREEN, "availableHeight", "root", parameters="item"),
+        CallArgument(
+            OVERLAY_DIALOG, "FocusScope", "screenHeight", "OverlayState.outputOf", "root.windowScreen(root)", "root",
+            in_function=True, first_argument_reference="root", replace_call=True,
+        ),
+    ),
+    "overlay-capture-no-open": (
+        OVERLAY_CAPTURE_RESET,
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "overlayCaptureLines",
+            "            hl.dispatch(hl.dsp.submap(capture.submap))",
+            '"            -- no capture submap dispatch"', concat_literals=True,
+        ),
+    ),
+    "overlay-capture-no-close": (
+        OVERLAY_CAPTURE_RESET,
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "overlayCaptureLines",
+            "            vgs_overlay_capture_update(layer)",
+            '"            local _ = layer"', concat_literals=True,
+        ),
+    ),
+    "overlay-capture-reset-on-close": (
+        OVERLAY_CAPTURE_RESET,
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "overlayCaptureLines",
+            "            vgs_overlay_capture_update(layer)",
+            r'"            hl.dispatch(hl.dsp.submap(\"reset\"))"', concat_literals=True,
+        ),
+    ),
+    "overlay-capture-no-bind": (
+        OVERLAY_CAPTURE_RESET,
+        ReturnedArrayElement(
+            "shell/Core/HyprlandLayer.js", "overlayCaptureLines",
+            "                local direction = capture.directions[dispatcher]",
+            '"                local direction = nil -- no learning wrapper"', concat_literals=True,
+        ),
+    ),
+    "overlay-capture-on-demand": (
+        OVERLAY_CAPTURE_RESET,
+        Binding(
+            "shell/Hosts/SummonLayer.qml", "PanelWindow", "WlrLayershell.keyboardFocus",
+            "exclusiveKeyboard ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.OnDemand", "win",
+        ),
+    ),
+    "theme-browser-wallpaper-typing": SwitchCaseStatement(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Item", "Keys.onPressed", "action", "",
+        "return;", "keyboard", in_binding=True,
+    ),
+    "bt-scroll": IfCondition(
+        "shell/plugins/vgs.bluetooth/DeviceSections.qml", "Column", "refresh", "view", "false", "root",
+    ),
+    "bt-closed": Binding(
+        "shell/plugins/vgs.bluetooth/DeviceSections.qml", "Timer", "running",
+        "root.visible && root.powerOn", parent_id="root",
+    ),
+    "bt-opening": FunctionBody(
+        "shell/plugins/vgs.bluetooth/DeviceSections.qml", "Column", "refreshLifecycle",
+        "root.refresh(true);\n        root.refresh(true);", "root",
+    ),
+    "bt-no-adapter": Binding(
+        "shell/plugins/vgs.bluetooth/Service.qml", "Item", "adapters", "[]", "root",
+    ),
+    "bt-stale-step": (
+        Binding("shell/plugins/vgs.bluetooth/Service.qml", "Item", "adapters", "[]", "root"),
+        Binding("shell/plugins/vgs.bluetooth/Service.qml", "Item", "onStepEntryChanged", None, "root"),
+    ),
+    "picked-screen-claim": IfCondition(
+        "shell/plugins/vgs.capture/Service.qml", "Item", "handOff", "job.shareId",
+        'job === null || phase !== "capturing" || job.outputNames.indexOf(output) < 0', "root",
+    ),
+    "status-live-values": FunctionBody(
+        "shell/Core/PluginStatus.qml", "Singleton", "valuesOf",
+        "const record = recordOf(id);\n        return record === null ? empty : record.values;", "root",
+    ),
+    "status-kept-disabled": FunctionBody(
+        "shell/Core/PluginStatus.qml", "Singleton", "prune",
+        "drop(Object.keys(holders).filter(id => !Logic.hasOwn(Registry.manifests, id)));", "root",
+    ),
+    "status-listing-reads": CallArgument(
+        "shell/Core/Registry.qml", "Singleton", "managerListing", "Logic.settingsFor",
+        "(PluginStatus.valuesOf(id), m)", "root", argument_index=1,
+    ),
+    "status-repeated-write": IfCondition(
+        "shell/Core/PluginStatus.qml", "Singleton", "set", "hadKey",
+        "false && current !== null && hadKey === hasKey && (!hasKey || JSON.stringify(current.values[key]) === JSON.stringify(result.values[key]))",
+        "root",
+    ),
+    "notice-order-late": (
+        IfCondition(
+            "shell/Hosts/NoticeHost.qml", "Scope", "activateReference", "loader.item",
+            "false", "host",
+        ),
+        AssignmentStatement(
+            "shell/Hosts/NoticeHost.qml", "Scope", "activateReference", "reference",
+            "null", "host",
+        ),
+    ),
+    "notice-reference-retained": Initializer(
+        "shell/Hosts/NoticeHost.qml", "Scope", "activateReference", "done",
+        'answer => {\n'
+        '            continuation.opening = false;\n'
+        '            if (answer !== "ok") {\n'
+        '                if (host.reference === continuation) host.reference = null;\n'
+        '                console.warn("notices: reference " + answer);\n'
+        '            }\n'
+        '            else if (Notices.shownId === id && referenceLive(continuation)) host.reference = null;\n'
+        '            else if (host.reference === continuation) host.reference = null;\n'
+        '        }',
+    ),
+    # The smoke entry imports the shipped root under this copied file name.
+    "no-recover": Binding(
+        "shell/SmokeProduct.qml", "ShellRoot", "Component.onCompleted",
+        '{\n'
+        '        console.info("shell: version=" + (startedVersion || "unavailable"));\n'
+        '        if (!guarded) console.error("shell: refusing to draw; start it with `vgshell run`, VGSHELL_RUNNER_PID=" + JSON.stringify(Quickshell.env("VGSHELL_RUNNER_PID")) + " pid=" + Quickshell.processId);\n'
+        '    }', "root",
+    ),
+    "keyboard-source-unset": (
+        Binding("shell/plugins/vgs.keyboard/KeyboardControls.qml", "ValueSourceRow", "onUseHyprlandValue", "{}",
+                parent_id="root"),
+        Binding("shell/plugins/vgs.keyboard/KeyboardControls.qml", "KeyboardRow", "visible", "true", "variantSource"),
+    ),
+    "keyboard-variant-focus": IfCondition(
+        "shell/plugins/vgs.keyboard/KeyboardControls.qml", "Column", "useHyprlandValue", "key", "false", "root",
+    ),
+    "keyboard-absent-menu-action": Binding(
+        "shell/plugins/vgs.keyboard/Widget.qml", "BarWidget", "frameActions",
+        '[\n'
+        '        { label: "Keyboard Settings", icon: "settings", action: () => shell.surfaces.summon("pane", "{}") }\n'
+        '    ]', "widget",
+    ),
+    "keyboard-direct-hyprctl": (
+        AddImport("shell/plugins/vgs.keyboard/Widget.qml", "QtQuick", "Quickshell"),
+        Initializer("shell/plugins/vgs.keyboard/Widget.qml", "BarWidget", "switchNext", "reply",
+                    '(Quickshell.execDetached(["hyprctl", "switchxkblayout", "all", "next"]), "ok")'),
+    ),
+    "keyboard-no-layout-event": KEYBOARD_COMPLETION_WITHOUT_EVENT,
+    "keyboard-no-completion": (
+        *KEYBOARD_COMPLETION_WITHOUT_EVENT,
+        IfCondition("shell/Core/Compositor.qml", "Singleton", "switchLayout", "answer", "false", "root"),
+    ),
+    "jarvis-session-twice": Initializer(
+        "shell/plugins/vgs.jarvis/backend/session-control.js", None, "main.launch", "started",
+        "await run(at, words).then(async first => { await run(at, words); return first; })",
+    ),
+    "jarvis-session-unnamed": Initializer(
+        "shell/plugins/vgs.jarvis/backend/session-control.js", None, "main", "answer", "[]",
+        call_array=("Object.fromEntries", ("model", "since")),
+    ),
+    "jarvis-session-follows": IfBody(
+        "shell/plugins/vgs.jarvis/SessionStart.qml", "Item", "answered", "answer.unapplied",
+        "{ unapplied = answer.unapplied; sessionHome = current.home; }", "root",
+    ),
+    "mouse-direct-transport": (
+        AddImport("shell/plugins/vgs.mouse/MouseControls.qml", "QtQuick", "Quickshell"),
+        FunctionBody(
+            "shell/plugins/vgs.mouse/MouseControls.qml", "Column", "setValue",
+            'if (key === "sensitivity") {\n'
+            '            Quickshell.execDetached(["hyprctl", "eval", "hl.config({ input = { sensitivity = " + value + " } })"]);\n'
+            '            return "ok";\n'
+            '        }\n'
+            '        const reply = shell.configure.set(key, value);\n'
+            '        problem = reply === "ok" ? "" : "VGS could not save this setting.";\n'
+            '        if (reply !== "ok") console.warn("mouse: configure " + reply);\n'
+            '        return reply;', "root",
+        ),
+        Binding(
+            "shell/plugins/vgs.mouse/Pane.qml", "ScrollArea", "height",
+            "Math.min(implicitHeight, Theme.size.panel.md)",
+        ),
+    ),
+    "keyhints-unfiltered": (
+        CallArgument("shell/plugins/vgs.keyhints/Window.qml", "FocusScope", "groups", "plugins.filter", "p => true", "root"),
+        Binding("shell/plugins/vgs.keyhints/Window.qml", "Section", "rowSpacing", "Theme.stack.row", "group"),
+        Binding("shell/Ui/controls/BindField.qml", "ShortcutField", "pluginId", '""', "input"),
+    ),
+    "keyhints-unbuilt": Binding("shell/Ui/layout/FirstView.qml", "FrameLatch", "onFired", "{}"),
+    "keyhints-slow": (
+        Binding(TOOLTIP, "Item", "placed", "root.shown ? window.placedBox : Qt.rect(0, 0, 0, 0)", "root"),
+        Binding(TOOLTIP, "Item", "opened", "window.visible", "root"),
+        Binding(TOOLTIP, "Item", "tracker", "root.shown ? window.tracker : null", "root"),
+        Binding(TOOLTIP, "Item", "reached", "reachable && root.shown && window.pointerOver", "root"),
+        RemoveChild(TOOLTIP, "LazyLoader", "popup", parent_id="root", keep_child=("PopupWindow", "window")),
+        AddBinding(TOOLTIP, "PopupWindow", "onVisibleChanged", "if (!visible) root.shown = false",
+                   "visible", "window", parent_id="root"),
+        RemoveChild(TOOLTIP, "Connections", parent_id="root", binding_reference=("target", "popup.item")),
+    ),
+    "theme-browser-preview-size": Binding(
+        "shell/plugins/vgs.themes/BrowserCard.qml", "Image", "sourceSize", "Qt.size(1, 1)", "image",
+    ),
+    "theme-browser-side-name": Binding(
+        "shell/plugins/vgs.themes/ThemeCard.qml", "Label", "visible", "true",
+    ),
+    "theme-browser-side-palette": Binding(
+        "shell/plugins/vgs.themes/ThemeCard.qml", "ThemePaletteStrip", "visible",
+        "(root.packagePreview || root.backdrop) && root.swatches !== null",
+    ),
+    "theme-browser-side-picture": Binding(
+        "shell/plugins/vgs.themes/BrowserCard.qml", "Image", "visible", "status === Image.Ready && root.current", "image",
+    ),
+    "theme-browser-preview-precedence": Binding(
+        "shell/plugins/vgs.themes/ThemeCard.qml", "BrowserCard", "packagePreview", "false", "root",
+    ),
+    "theme-browser-clear-filter": Binding(
+        "shell/plugins/vgs.themes/ThemeView.qml", "BrowserEmptyState", "onActivated", "{}",
+    ),
+    "theme-browser-rail-band": AddChild(
+        "shell/plugins/vgs.themes/ThemeView.qml", "Item", "MouseArea { anchors.fill: parent }",
+        before="BrowserEmptyState", parent_id="layout",
+    ),
+    "theme-browser-resting-text": AddChild(
+        "shell/plugins/vgs.themes/ThemeView.qml", "Column", 'Label { role: "hint"; text: "Enter" }', "caption",
+    ),
+    "theme-browser-theme-search-field": AddChild(
+        "shell/plugins/vgs.themes/ThemeView.qml", "Column",
+        "TextField { width: parent.width; text: root.filterText }", "caption",
+    ),
+    "theme-browser-wallpaper-search-field": AddChild(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Column",
+        "TextField { width: parent.width; text: root.filterText }", "caption",
+    ),
+    "theme-browser-growing-line": Binding(
+        "shell/plugins/vgs.themes/ThemeView.qml", "BrowserSlot", "height",
+        'root.filterText === "" ? hintLine.height : typed.height', "searchLine",
+    ),
+    "theme-browser-source-line": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "MouseArea", "onClicked", "{}", "sourceLine",
+    ),
+    "theme-browser-source-line-keys": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "MouseArea", "onClicked",
+        "{ root.flipSource(); forceActiveFocus(); }", "sourceLine",
+    ),
+    "theme-browser-source-line-text": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Label", "text",
+        "BrowserLogic.WALLPAPER_SOURCES[0].switchLabel", "sourceText",
+    ),
+    "theme-browser-fractional-filter-width": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Label", "width",
+        "(Math.min(implicitWidth, caption.width - searchDivider.width - sourceLine.width - 2 * searchLine.spacing))", "typed",
+    ),
+    "theme-browser-wallpaper-scope": CallArgument(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "FocusScope", "setImage", "shell.theme.set",
+        "null", "root", in_function=True, argument_index=1,
+    ),
+    "theme-browser-scope-tone": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Label", "color", "Theme.carousel.hint", "scopeText",
+    ),
+    "theme-browser-scope-weight": Binding(
+        "shell/plugins/vgs.themes/WallpaperView.qml", "Label", "weight", "typography.weight", "scopeText",
+    ),
+    "theme-browser-fractional-slot-row": Binding(
+        "shell/plugins/vgs.themes/BrowserSlot.qml", "Item", "y", "Math.round(origin.y) - origin.y + 0.25", "snapped",
+    ),
+    "theme-browser-growing-column": AddBinding(
+        "shell/plugins/vgs.themes/ThemeView.qml", "Column", "bottomPadding", "failures.height", "id", "caption",
+    ),
+    "theme-browser-row-centred-source-line": (
+        Binding("shell/plugins/vgs.themes/WallpaperView.qml", "MouseArea", "y", None, "sourceLine"),
+        AddBinding(
+            "shell/plugins/vgs.themes/WallpaperView.qml", "MouseArea", "anchors.verticalCenter",
+            "parent.verticalCenter", "id", "sourceLine",
+        ),
+    ),
+    "theme-browser-unstamped-identity": (
+        Binding(
+            "shell/plugins/vgs.themes/BrowserCard.qml", "Image", "source",
+            'root.picture === "" ? "" : Files.fileUrl(root.picture)', "image",
+        ),
+        Binding("shell/plugins/vgs.themes/BrowserCard.qml", "Image", "sourceSize", None, "image"),
+    ),
+    "voice-holder-foreign": IfCondition(
+        "shell/plugins/vgs.voice/VoiceLogic.js", None, "ownDictation", "HOLDER", 'state.holder !== ""',
+    ),
+    "voice-osd-mask": AddBinding(
+        "shell/plugins/vgs.voice/Osd.qml", "Item", "inputAll", "true", "inputItems", "root", declaration="property bool",
+    ),
+    "voice-pending-correction": RemoveIfDisjunct(
+        "shell/plugins/vgs.voice/Service.qml", "Item", "start", "answer", "refused: dictation=daemon-starting", "root",
+    ),
+    "voice-restart-stop-other": RemoveGlobalArrayElement(
+        "shell/plugins/vgs.voice/VoiceLogic.js", "RESTART_TUIS", "stop-other",
+    ),
+    "voice-holder-toggle": FunctionBody(
+        "shell/plugins/vgs.voice/Service.qml", "Item", "toggle",
+        'if (!voxtypePresent) return "refused: voxtype=missing";\n'
+        '        return dictationState.holder !== "" ? stop() : start();', "root",
+    ),
+    "voice-osd-idle": Binding(
+        "shell/plugins/vgs.voice/Osd.qml", "Item", "shown",
+        "service !== null && screen !== null && screen.name === service.focusedOutput", "root",
+    ),
+    "voice-osd-motion": Binding(
+        "shell/plugins/vgs.voice/Plasma.qml", "FrameAnimation", "running",
+        "root.active && root.visible && root.host !== null && root.host.visible", "driver",
+    ),
+    "themes-no-requirement-refresh": Binding(
+        "shell/plugins/vgs.themes/Service.qml", "Item", "onRequirementsRevisionChanged", "{}", "root",
+    ),
+    "themes-no-catalog-install": Initializer(
+        "shell/plugins/vgs.themes/ThemesPanel.qml", "Item", "installCatalog", "reply", '"ok"',
+    ),
+    "themes-background-one-pixel": Binding(
+        "shell/plugins/vgs.themes/Background.qml", "Image", "sourceSize.width", "root.screen === null ? 0 : 1",
+    ),
+    "themes-reject-absent-screens": IfCondition(
+        "shell/plugins/vgs.themes/WallpaperState.qml", "Item", "screenSources", "undefined", "false", "root",
+    ),
+    "themes-settings-no-reopen-rescan": CallStatement(
+        "shell/plugins/vgs.settings/Window.qml", "FocusScope", "open", "shell.manager.rescan", object_id="root",
+    ),
+    "themes-duplicate-completion": (
+        AddImport("shell/Core/ThemeRunner.qml", "qs.Commons", "qs.Core"),
+        CallStatement(
+            "shell/Core/ThemeRunner.qml", "Scope", "finish", "startNext",
+            "root.completed(job.verb, JSON.stringify(result));", "root",
+        ),
+    ),
+    "themes-ignore-own-screen": FunctionBody(
+        "shell/plugins/vgs.themes/WallpaperState.qml", "Item", "sourceFor", "return source;", "root",
+    ),
+    "themes-skip-wallpaper-reload": Binding(
+        "shell/plugins/vgs.themes/WallpaperState.qml", "WatchedFile", "onChanged", "{}",
+    ),
+    "themes-background-always-shown": Binding(
+        "shell/plugins/vgs.themes/Background.qml", "Item", "shown", "true", "root",
+    ),
+    "placement-keyboard-control": IfCondition(
+        "shell/Core/Plugins.qml", "Singleton", "dragStart", "layer", "false && layer !== null", "root",
+    ),
+    "placement-grab-control": (
+        IfCondition("shell/Core/Plugins.qml", "Singleton", "dragStart", "layer", "false && layer !== null", "root"),
+        AssignmentStatement("shell/Core/Plugins.qml", "Singleton", "dragStart", "barPressGrab.active", "false", "root"),
+    ),
+    "placement-outside-cancel-control": IfBody(
+        "shell/Core/Plugins.qml", "Singleton", "dragEnd", "outside",
+        'if (outside > 0) { cancelBarDrag(); return "none"; }', "root", whole_statement=True,
+    ),
+    "placement-drag-control": CallStatement(
+        "shell/Ui/BarWidget.qml", "DragHandler", "onActiveChanged", "root.frame.dragStart",
+        object_id="dragHandler", in_binding=True, nested=True,
+    ),
+    "placement-ring-control": CallArgument(
+        "shell/Ui/BarWidget.qml", "Item", "ask", "Qt.callLater",
+        '() => {\n'
+        '                    dialog.forceActiveFocus(Qt.OtherFocusReason);\n'
+        '                    if (kind === "remove") {\n'
+        '                        const keyboardInitial = () => {\n'
+        '                            if (!dialog.Window.window.active) return;\n'
+        '                            dialog.focusInitial();\n'
+        '                            dialog.buttons()[dialog.focusIndex].focusReason = Qt.TabFocusReason;\n'
+        '                        };\n'
+        '                        dialog.Window.window.activeChanged.connect(keyboardInitial);\n'
+        '                        keyboardInitial();\n'
+        '                    }\n'
+        '                }', "ui", in_function=True,
+    ),
+    "placement-fixed-item-zone-control": Initializer(
+        "shell/Core/PluginLogic.js", None, "barDropTarget", "section", '"center"', declaration="var",
+    ),
+    "placement-fixed-item-before-control": Initializer(
+        "shell/Core/PluginLogic.js", None, "barDropTarget", "before", "null", declaration="var",
+    ),
+    "placement-fixed-item-hide-control": ReturnedObjectProperty(
+        "shell/Core/Plugins.qml", "Singleton", "widgetFrame", "hide", '() => "ok"', "root",
+    ),
+    "placement-edge-leave-control": AssignmentStatement(
+        "shell/Core/Plugins.qml", "Singleton", "dragMove", "barDrag",
+        "Object.assign({}, barDrag, { point: point, edge: barDrag.edge !== 0 ? barDrag.edge : barDragEdge(barDrag.gap.parent, point.x) })",
+        "root",
+    ),
+    "placement-edge-snap-control": AddBinding(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "onScrollChanged", "{ slide.stop(); lag = 0; }", "lag", "zone",
+    ),
+    "placement-builtin-field-control": FunctionBody(
+        "shell/plugins/vgs.settings/Window.qml", "FocusScope", "writePlacement", 'return "ok";', "root",
+    ),
+    "placement-builtin-catalogue-control": FunctionBody(
+        "shell/Core/Plugins.qml", "Singleton", "widgetBuiltinRows",
+        'const active = Object.values(mounts).find(mount => mount.row.id === id && id === Registry.activeBarId);\n'
+        '        if (active === undefined) return [];\n'
+        '        const bar = active.row.instance;\n'
+        '        if (!Array.isArray(bar.builtinNames)) return [];\n'
+        '        return bar.builtinNames.filter(name => Logic.layoutPositionOf(Config.effective, id + "/" + name, null) !== null).map(name => ({\n'
+        '            id: id + "/" + name,\n'
+        '            name: bar.builtinLabels[name],\n'
+        '            placed: Logic.layoutPositionOf(Config.effective, id + "/" + name, null) !== null\n'
+        '        }));', "root",
+    ),
+    "placement-catalogue-control": Binding(
+        "shell/plugins/vgs.bar/Bar.qml", "Item", "builtinKey",
+        'JSON.stringify(\n'
+        '        ["left", "center", "right"].reduce((entries, section) => entries.concat(widgetLayout[section]), [])\n'
+        '            .filter(entry => true)\n'
+        '            .map(entry => shell === null ? "" : entry.id.slice(shell.manifest.id.length + 1)))', "bar",
+    ),
+    "placement-rebuild-control": (
+        IfCondition("shell/Core/Plugins.qml", "Singleton", "reconcileBar", "at", "false", "root"),
+        Initializer("shell/plugins/vgs.bar/Bar.qml", "Item", "syncBuiltins", "names",
+                    "JSON.parse(key); model.clear()"),
+    ),
+    "placement-slide-control": Initializer(
+        "shell/Core/Plugins.qml", "Singleton", "barDragSectionGeometry", "x",
+        "entry.widget.mapToItem(null, 0, 0).x", nested=True,
+    ),
+    "placement-builtin-confirm-control": IfCondition(
+        "shell/Ui/BarWidget.qml", "MenuItem", "onTriggered", "builtin", "false", in_binding=True,
+    ),
+    "placement-escape-control": CallStatement(
+        "shell/Core/Plugins.qml", "Singleton", "dragStart", "Capabilities.keyCapture.begin", object_id="root",
+    ),
+    "devtools-launcher-visibility": CallArgument(
+        "shell/plugins/vgs.devtools/Service.qml", "Item", "publish",
+        "ViewLogic.launcherRows", "true", "root", in_function=True, argument_index=1,
+    ),
+    "devtools-summon-focus": FunctionName(
+        "shell/plugins/vgs.devtools/Window.qml", "Connections", "onSummoned",
+        "onTargetRowChanged", parent_id="toolRow",
+    ),
+    "devtools-stale-list": (
+        Binding(
+            "shell/plugins/vgs.devtools/Service.qml", "Item", "onTuiStateChanged",
+            '{\n'
+            '        if (registeredWith === null) return;\n'
+            '        const state = shell.tui.state;\n'
+            '        const finished = ViewLogic.endedSince(seenEnds, state);\n'
+            '        seenEnds = ViewLogic.endings(state);\n'
+            '        if (finished.length > 0) {}\n'
+            '    }', "root",
+        ),
+        Binding(
+            "shell/plugins/vgs.devtools/Service.qml", "Item", "onOwnerMissingChanged",
+            '{\n'
+            '        if (registeredWith === null) return;\n'
+            '        const key = ViewLogic.missingKey(shell.doctor.missing);\n'
+            '        if (key === seenMissing) return;\n'
+            '        seenMissing = key;\n'
+            '    }', "root",
+        ),
+    ),
+    "displays-missing-restore": Binding(
+        "shell/plugins/vgs.displays/Service.qml", "Item", "Component.onDestruction",
+        "{ if (Logic.restoreOwedAtEnd(recorded, runs)) {} }", "root",
+    ),
+    "notifications-run-per-card": FunctionBody(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "emojiFor",
+        "Qt.callLater(slackPhotos.load);\n"
+        "        return Logic.slackEmojiFor(slackPhotos.emoji, enrichment, slackPhotos.workspaces, slackPhotos.teams, workspace);",
+        "root",
+    ),
+    "notifications-header-legacy": (
+        AddBinding("shell/plugins/vgs.notifications/InboxHeader.qml", "IconButton", "visible", "false", "id", "gear"),
+        Binding("shell/plugins/vgs.notifications/InboxHeader.qml", "IconButton", "checked", None, "soundIcon"),
+        AddBinding(
+            "shell/plugins/vgs.notifications/InboxHeader.qml", "IconButton", "background",
+            "Rectangle { color: dndIcon.checked ? dndIcon.tokens.pressed : dndIcon.tokens.background }", "checked", "dndIcon",
+        ),
+    ),
+    "notifications-panel-no-delete": FunctionBody(
+        "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "dismissSelected",
+        "const row = rowAt(currentIndex);\n"
+        "        if (row === null) return false;\n"
+        "        return false;", "root",
+    ),
+    "notifications-stored-dismiss-deletes": FunctionBody(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "leaveChosen",
+        'const at = indexOf(key);\n'
+        '        if (at !== -1 && rowModel.get(at).leaving === "") {\n'
+        '            leave(key, reason);\n'
+        '            return;\n'
+        '        }\n'
+        '        if (at === -1 && reason === "dismiss") store.dismissHistory(key, "history");\n'
+        '        if (Logic.hasOwn(held, key)) unlink(key, Logic.heldAfterLeave(reason, false));\n'
+        '        bumpPanel();', "root",
+    ),
+    "notifications-sound-without-gate": IfCondition(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "receive", "store.sound", "!store.dnd", "root",
+    ),
+    "notifications-expose-pending-image": IfCondition(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "panelEntries", "silencedRefs",
+        "false && Logic.hasOwn(silencedRefs, entry.key)", "root",
+    ),
+    "notifications-keys-on-details": (
+        *SETTINGS_KEYS_ON_DETAILS,
+        Binding("shell/plugins/vgs.settings/StatusLine.qml", "RowAction", "onClicked", "line.entering = false", "replaceKey"),
+    ),
+    "notifications-missed-rule-version": IfBody(
+        "shell/plugins/vgs.notifications/NotificationLogic.js", None, "soundRuleUpdate",
+        "m.key", "next.version = next.version;", condition_string="version", assignment_target="next.version",
+    ),
+    "notifications-stack-no-growth-hold": Binding(
+        "shell/plugins/vgs.notifications/CardScroll.qml", "Flickable", "onContentHeightChanged", None, "view",
+    ),
+    "notifications-active-card-lifts-fade": (
+        AddBinding(
+            "shell/plugins/vgs.notifications/Panel.qml", "HoverHandler", "onHoveredChanged",
+            "listScroll.flickable.layer.enabled = !hovered", "id", "pointer",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.notifications/Panel.qml", "Column", "onActiveFocusChanged",
+            "listScroll.flickable.layer.enabled = !activeFocus", "focus", "list",
+        ),
+    ),
+    "notifications-panel-events": (
+        Binding(
+            "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "Component.onCompleted",
+            '{ console.log("notification-key-event:" + JSON.stringify({ event: "panel-created", at_ms: Date.now() }));'
+            ' Qt.callLater(() => initialLayoutReady = true); }', "root",
+        ),
+        PrependStatement(
+            "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "open",
+            'console.log("notification-key-event:" + JSON.stringify({ event: "panel-open", at_ms: Date.now() }));',
+            "root",
+        ),
+        PrependStatement(
+            "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "close",
+            'console.log("notification-key-event:" + JSON.stringify({ event: "panel-closed", at_ms: Date.now() }));',
+            "root",
+        ),
+    ),
+    "notifications-panel-height": PrependStatement(
+        "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "actualRowHeight",
+        'console.log("notification-height-trace:" + JSON.stringify({ key: key, summary: rows[indexOfKey(key)].summary,'
+        ' old: cached.height, height: height }));', "root", before_if="cached.height",
+    ),
+    "notifications-bottom-gap": (
+        AddBinding("shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.left", "parent.left", "id", "listScroll"),
+        AddBinding("shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.right", "parent.right", "anchors.left", "listScroll"),
+        AddBinding("shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.top", "parent.top", "anchors.right", "listScroll"),
+        AddBinding("shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.bottom", "parent.bottom", "anchors.top", "listScroll"),
+        AddBinding(
+            "shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.bottomMargin",
+            "Math.max(root.look.header.gap, column.stickyGap)", "anchors.bottom", "listScroll",
+        ),
+        Binding("shell/plugins/vgs.notifications/Panel.qml", "CardScroll", "anchors.fill", None, "listScroll"),
+    ),
+    "notifications-whole-list-height": Binding(
+        "shell/plugins/vgs.notifications/Panel.qml", "Item", "height", "listScroll.implicitHeight", "listFrame",
+    ),
+    "notifications-ignore-view-shrink": (
+        AddBinding(
+            "shell/plugins/vgs.notifications/Panel.qml", "KeyNav", "property real controlPreviousViewHeight",
+            "0", "rowHeight", "nav",
+        ),
+        Binding(
+            "shell/plugins/vgs.notifications/Panel.qml", "KeyNav", "onViewHeightChanged",
+            "{\n"
+            "                        const previous = controlPreviousViewHeight;\n"
+            "                        controlPreviousViewHeight = viewHeight;\n"
+            "                        if (viewHeight >= previous) root.revealRow(root.currentIndex);\n"
+            "                    }", "nav",
+        ),
+    ),
+    "notifications-summon-only": IfCondition(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "togglePanel", "panelOpen", "false", "root",
+    ),
+    "notifications-retained-action": AssignmentStatement(
+        "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "open", "actionIndex", None, "root",
+    ),
+    "notifications-act-legacy": (
+        CallStatement(
+            "shell/plugins/vgs.notifications/Service.qml", "Item", "actOnLast", "choose", object_id="root",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.notifications/Service.qml", "Item", "actOnLast", "refusalCaption", None, "root",
+            if_reference="null",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.notifications/Service.qml", "Item", "actOnLast", "refusalCaption", None, "root",
+            if_reference="Logic.actReaches",
+        ),
+        CallArgument(
+            "shell/plugins/vgs.notifications/Service.qml", "Item", "choose", "Logic.choicePlan",
+            "onScreen(key) && notification && notification.resident", "root", in_function=True, argument_index=2,
+        ),
+    ),
+    "notifications-cards-invisible": AddBinding(
+        "shell/plugins/vgs.notifications/CardScroll.qml", "GridLayout", "opacity", "0", "id", "cards",
+    ),
+    "scratchpads-plain-notice": CallArgument(
+        "shell/plugins/vgs.scratchpads/Service.qml", "Item", "answered", "notice",
+        '"Another pad uses the window class " + pad["class"] + ". Give each pad its own window class in Plugins."',
+        "root", in_function=True, argument_index=1,
+    ),
+    "sound-behavior-control": (
+        Binding(
+            "shell/plugins/vgs.sound/SoundControls.qml", "LinkText", "onPageActivated", "(page, tab) => {}",
+        ),
+        AddImport("shell/plugins/vgs.sound/Widget.qml", "QtQuick", "Quickshell"),
+        FunctionBody(
+            "shell/plugins/vgs.sound/Widget.qml", "BarWidget", "mute",
+            'Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]); return "ok";', "widget",
+        ),
+        IfBody(
+            "shell/plugins/vgs.sound/Service.qml", "Item", "chooseOutput", "lister.running", "", "root",
+            whole_statement=True,
+        ),
+        CallArgument(
+            "shell/plugins/vgs.sound/Service.qml", "Item", "onShellChanged", "shell.shortcut.register",
+            "() => root.toggleMute()", "root", argument_index=2, first_argument="mic-mute-alt",
+        ),
+        Binding(
+            "shell/plugins/vgs.sound/Service.qml", "Item", "shown", "root.osd !== null && screen !== null", "copy",
+        ),
+        Binding("shell/plugins/vgs.sound/Audio.qml", "Item", "volumeSinkName", "sinkName", "root"),
+        AssignmentStatement(
+            "shell/plugins/vgs.sound/Audio.qml", "Item", "setNodeVolume", "audio.volume", "Math.max(0, Math.min(1, value))", "root",
+        ),
+        BindingFunction("shell/plugins/vgs.sound/Audio.qml", "Item", "apps", "appRows", "[]", "root"),
+        AssignmentStatement(
+            "shell/plugins/vgs.sound/Audio.qml", "Item", "refresh", "root.inputNodes",
+            "root.apps = root.appRows();", "root", after=True,
+        ),
+    ),
+    "sound-keep-conflicting-key": Binding(
+        "shell/plugins/vgs.settings/KeyField.qml", "RowAction", "onClicked",
+        "root.applyKey(root.found.key)", object_name="useMyBinding",
+    ),
+    "summon-popup-fade-held": (
+        *SUMMON_POPUP_HELD_METHODS,
+        Binding(
+            SURFACES_POPUP, "PopupWindow", "Component.onCompleted",
+            "Qt.callLater(() => { const start = motionProgress; setMotion(1, false);"
+            " if (flyoutMotion.running) { flyoutMotion.stop(); motionProgress = (start + 1) / 2; } })",
+            "popup",
+        ),
+    ),
+    "summon-popup-item-fade": (
+        *SUMMON_POPUP_HELD_METHODS,
+        Binding(SURFACES_POPUP, "Item", "layer.enabled", None, "card"),
+    ),
+    "summon-popup-input-enabled": (
+        *SUMMON_POPUP_HELD_METHODS,
+        Binding(SURFACES_POPUP, "MouseArea", "visible", "false", parent_id="sized"),
+        Binding(SURFACES_POPUP, "Item", "focus", "false", parent_id="sized"),
+    ),
 
-def depth_tokens(code, start, stop, location, pattern=TOKENS):
-    pending = []
-    for token in pattern.finditer(code, start, stop):
-        word = token.group()
-        if word in CLOSERS:
-            pending.append(CLOSERS[word])
-        elif word in ")]}":
-            if not pending or pending.pop() != word:
-                raise Refused(f"locator={location} unbalanced-delimiter")
-        elif not pending:
-            yield token
-    if pending:
-        raise Refused(f"locator={location} unbalanced-delimiter")
+    "summon-popup-no-commit": (
+        AddBinding(
+            SURFACES_TRACKER, "QtObject", "skipCommit", "false", "closeOnHide", "tracker",
+            declaration="property bool",
+        ),
+        IfCondition(
+            SURFACES_TRACKER, "QtObject", "requestFrame", "window",
+            "!skipCommit && window !== null", "tracker",
+        ),
+        AddImport(SURFACES_POPUP, "qs.Core", "qs.Hosts"),
+        AddMethod(
+            SURFACES_POPUP, "PopupWindow", "disableCommit",
+            "tracker.skipCommit = true;", "motionProgress", "popup",
+        ),
+        PropertyType(SURFACES_POPUP, "PopupWindow", "tracker", "AnchorTrackerNoCommit", "popup"),
+        ObjectType(SURFACES_POPUP, "AnchorTracker", "AnchorTrackerNoCommit", parent_id="popup"),
+    ),
+    "summon-popup-no-escape": Binding(
+        "shell/Hosts/SummonPopup.qml", "PluginSlot", "Keys.onEscapePressed", None, "slot",
+    ),
+    "summon-popup-no-grab": Binding(
+        "shell/Hosts/SummonPopup.qml", "PopupWindow", "grabFocus", "false", "popup",
+    ),
+    "summon-popup-item-mask": Binding(
+        "shell/Hosts/SummonPopup.qml", "PopupWindow", "mask", "Region { item: sized }", "popup",
+    ),
+    "summon-layer-no-catcher": Binding(
+        "shell/Hosts/SummonLayer.qml", "MouseArea", "enabled", "false", parent_id="win",
+    ),
+    "summon-layer-one-screen": Binding("shell/Hosts/SummonLayer.qml", "Variants", "model", "[]"),
+    "summon-layer-catcher-first": Binding(
+        "shell/Hosts/SummonLayer.qml", "PanelWindow", "otherScreens",
+        "catches || otherScreenPress ? Quickshell.screens.filter(s => s === win.screen) : []", "win",
+    ),
+    "host-close-motion-control": IfCondition(
+        "shell/Hosts/SummonHost.qml", "Scope", "hide", "closers", "false", "host",
+    ),
+    "focus-scope-leaf": IfCondition(
+        "shell/Ui/foundation/KeyNavLogic.js", None, "focusInitial", "contains", "false",
+    ),
+    "window-pane-request": FunctionBody(
+        "shell/Hosts/AppWindow.qml", "FloatingWindow", "paneHeight", "return 0;", "win",
+    ),
+    "capture-group-tab-visible": FunctionBody(
+        "shell/plugins/vgs.capture/Service.qml", "Item", "windowRectangles",
+        "return clients.filter(window => window.mapped && !window.hidden && !optionsWindow(window)"
+        " && window.size[0] > 0 && window.size[1] > 0).map(window => ({ x: window.at[0], y: window.at[1],"
+        " width: window.size[0], height: window.size[1], address: window.address, focus: window.focusHistoryID }));",
+        "root",
+    ),
+    "capture-options-walk": (
+        Binding("shell/plugins/vgs.capture/Options.qml", "Item", "mode", '"Screenshot"', "root"),
+        Binding("shell/plugins/vgs.capture/Options.qml", "TileGroup", "onActivated", "index => {}", "targetTiles"),
+        CallArgument("shell/plugins/vgs.capture/Options.qml", "Button", "onClicked", "root.invoke", '"screenshot"', "primaryAction"),
+    ),
+    "capture-options-focus": (
+        Binding("shell/plugins/vgs.capture/Options.qml", "Item", "initialFocus", "modeSwitch", "root"),
+        Binding(
+            "shell/plugins/vgs.capture/Options.qml", "Item", "onImplicitHeightChanged",
+            "if (false && root.Window.window !== null && root.Window.window.visible) Qt.callLater(fitWindow)", "root",
+        ),
+    ),
+    "capture-options-delay": CallStatement(
+        "shell/plugins/vgs.capture/Options.qml", "Select", "onActivated", "root.save",
+        in_binding=True, binding_reference=("model", "root.delayChoices"),
+    ),
+    "capture-restore-active": (
+        CallArgument(
+            "shell/plugins/vgs.capture/Service.qml", "Item", "launch", "workerComponent.createObject",
+            '{ actionName: name, focusAddress: Hyprland.activeToplevel === null ? "" : Hyprland.activeToplevel.address,'
+            ' command: ["python3", helperPath, JSON.stringify(request)] }',
+            "root", in_function=True, argument_index=1,
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.capture/Service.qml", "Item", "windowsRead", "job.focusAddress",
+            "job.focusAddress", "root",
+        ),
+    ),
+    "capture-notice-no-buttons": ReturnedObjectProperty(
+        "shell/plugins/vgs.capture/Service.qml", "Item", "noticeRequest", "actions", "[]", "root",
+    ),
+    "capture-stopped-release": SwitchCaseStatement(
+        "shell/plugins/vgs.capture/Service.qml", "Item", "accept", "event.event", "stopped",
+        "finishAction(job);", "root", assignment="phase",
+    ),
+    "capture-notice-no-close": IfCondition(
+        "shell/plugins/vgs.capture/Service.qml", "Item", "closeKnownNotice", "run.noticeId", "true", "root",
+    ),
+    "capture-unturned": (
+        AddBinding("shell/Hosts/FreezeHost.qml", "ScreencopyView", "anchors.centerIn", "parent", "anchors.fill", "view"),
+        AddBinding(
+            "shell/Hosts/FreezeHost.qml", "ScreencopyView", "width",
+            'surface.modelData.screen.name === "VGS-CAPTURE-TURNED" ? parent.height : parent.width', "anchors.centerIn", "view",
+        ),
+        AddBinding(
+            "shell/Hosts/FreezeHost.qml", "ScreencopyView", "height",
+            'surface.modelData.screen.name === "VGS-CAPTURE-TURNED" ? parent.width : parent.height', "width", "view",
+        ),
+        AddBinding(
+            "shell/Hosts/FreezeHost.qml", "ScreencopyView", "rotation",
+            'surface.modelData.screen.name === "VGS-CAPTURE-TURNED" ? 90 : 0', "height", "view",
+        ),
+        Binding("shell/Hosts/FreezeHost.qml", "ScreencopyView", "anchors.fill", None, "view"),
+    ),
+    "screensaver-pointer-current": AddBinding(
+        "shell/plugins/vgs.screensaver/Cover.qml", "MouseArea", "objectName", '"screensaverPointer"', "id", "pointer",
+    ),
+    "screensaver-pointer-old": (
+        AddBinding(
+            "shell/plugins/vgs.screensaver/Cover.qml", "MouseArea", "objectName", '"screensaverPointer"', "id", "pointer",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.screensaver/Cover.qml", "Item", "onShownChanged",
+            "pointerReady", "false", "root", in_binding=True,
+        ),
+        IfCondition(
+            "shell/plugins/vgs.screensaver/Cover.qml", "Item", "onShownChanged",
+            "pointerReady", "false", "root", in_binding=True,
+        ),
+        Binding("shell/plugins/vgs.screensaver/Cover.qml", "MouseArea", "onEntered", None, "pointer"),
+    ),
+    "layers-presentation": (
+        Binding(
+            "shell/Hosts/OverlaySurface.qml", "PanelWindow", "PresentationFeedback.onPresented", dedent("""\
+                serial => {
+                    const item = surface.content;
+                    if (item === undefined || item === null || item.feedbackMode === undefined || item.feedbackMode === "presented")
+                        surface.feedbackPresented(serial);
+                    else if (item.feedbackMode === "discarded")
+                        surface.feedbackDiscarded(serial);
+                    if (item !== undefined && item !== null && item.feedbackMode !== undefined)
+                        item.noteFeedback(serial);
+                }
+            """).strip(), "surface",
+        ),
+        AddChild(
+            "shell/Hosts/OverlaySurface.qml", "PanelWindow", dedent("""\
+                Connections {
+                    target: surface.inputWindow
+                    function onFrameSwapped() {
+                        const item = surface.content;
+                        if (item !== undefined && item !== null && item.feedbackMode === "swapped"
+                                && item.firstFeedbackSerial > 0 && item.captureIndicatorDrawn) {
+                            surface.frameIndicatorDrawn = item.captureIndicatorDrawn;
+                            surface.framePresented = true;
+                        }
+                    }
+                }
+            """).strip(), "surface", before="Region",
+        ),
+    ),
+    "notices-lifecycle": (
+        IfBody("shell/Core/Plugins.qml", "Singleton", "setEnabled", "enabled", "", "root",
+               whole_statement=True),
+        Initializer(
+            "shell/Core/Notices.qml", "Singleton", "runDue", "due",
+            "afterScans.filter(a => a.versions === versions && a.scan < revision)",
+        ),
+        AssignmentStatement(
+            "shell/Core/Notices.qml", "Singleton", "close", "next", None, "root", index_key="notice.id",
+        ),
+        IfCondition(
+            "shell/Core/Notices.qml", "Singleton", "installEnded", "notice",
+            "false && !ended && id !== Logic.CORE_OWNER && classified === null && notice !== undefined", "root",
+        ),
+        Binding(
+            "shell/Hosts/NoticeHost.qml", "Label", "visible",
+            'win.consentMode ? win.consent.failure !== "" : Notices.failure !== null && win.shown.packageFailure === null',
+            parent_id="card",
+        ),
+    ),
+    "traffic-reader-fixture": (
+        AddImport("shell/plugins/vgs.traffic/Service.qml", "QtQuick", "Quickshell"),
+        AddBinding(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "readonly property string trafficFixture",
+            'Quickshell.shellDir + "/../../traffic"', "registered", "root",
+        ),
+        Binding(
+            "shell/plugins/vgs.traffic/Service.qml", "FileView", "path", 'root.trafficFixture + "/net-dev"', "net",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "netLoaded", "interfaces.command",
+            'root.trafficFixture + "/readlink"', "root", nested=True, array_command="readlink",
+        ),
+        Binding(
+            "shell/plugins/vgs.traffic/Service.qml", "Process", "command",
+            'root.trafficFixture + "/ss"', "sockets", array_command="ss",
+        ),
+        AssignmentStatement(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "kill", "killer.command",
+            'root.trafficFixture + "/kill"', "root", array_command="kill",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "property var fixtureCapture",
+            '({ state: "needed", reason: "capture-needed" })', "registered", "root",
+        ),
+        Binding(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "captureStep", "root.fixtureCapture", "root",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.traffic/Service.qml", "Item", "onRegisteredChanged",
+            '{\n'
+            '        if (!root.registered) return;\n'
+            '        root.shell.ipc.handle("capture-fixture", arg => {\n'
+            '            root.fixtureCapture = JSON.parse(arg);\n'
+            '            return "ok";\n'
+            '        });\n'
+            '    }', "registered", "root",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.traffic/Panel.qml", "Item", "property int rowsBuilt", "0", "leased", "root",
+        ),
+        AddBinding(
+            "shell/plugins/vgs.traffic/Panel.qml", "ContentRow", "Component.onCompleted",
+            "root.rowsBuilt++", "cursor", "entry",
+        ),
+    ),
+    "traffic-plain-list": Binding(
+        "shell/plugins/vgs.traffic/Panel.qml", "Repeater", "model", "root.rows", parent_id="entries",
+    ),
+    "traffic-wrong-initial-focus": Binding(
+        "shell/plugins/vgs.traffic/Panel.qml", "Item", "initialFocus", "root", "root",
+    ),
+    "traffic-dropped-panel-release": IfCondition(
+        "shell/plugins/vgs.traffic/Panel.qml", "Item", "close", "leased", "false", "root",
+    ),
+    "traffic-cursor-in-column": MoveChild(
+        "shell/plugins/vgs.traffic/Panel.qml", "ListCursor", "listCursor", "Column", "entries",
+        "Repeater", parent_id="appList",
+    ),
+    "traffic-click-focus": CallStatement(
+        "shell/plugins/vgs.traffic/Panel.qml", "ContentRow", "onClicked", "root.act",
+        "appList.forceActiveFocus(Qt.MouseFocusReason);", "entry", in_binding=True, after=True,
+    ),
+    "backgrounds-late": Binding(
+        "shell/Hosts/BackgroundHost.qml", "Item", "ids",
+        '(Plugins.built["service"] === undefined ? [] : Registry.enabledOfKind(kind)).filter(id => {\n'
+        '        if (host.kind === "cover" && id === Capabilities.covers.ownerId) return false;\n'
+        '        const key = Registry.slotKey(id);\n'
+        '        return key !== "" && host.brokenKeys[id] !== key;\n'
+        '    })', "host",
+    ),
+    # copy_tree copies the generated entry and its renamed product component.
+    # Change the product component, leaving the engine pragmas in shell.qml.
+    "follow-on-release": (
+        Binding("shell/SmokeProduct.qml", "Connections", "target", "root.guarded ? ServiceGate : null", parent_id="root"),
+        FunctionName("shell/SmokeProduct.qml", "Connections", "onScanFinished", "onReleaseChanged", parent_id="root"),
+    ),
+    "follow-held": FunctionBody(
+        "shell/SmokeProduct.qml", "Connections", "onScanFinished",
+        'if (ServiceGate.release === "") Capabilities.themes.follow();', parent_id="root",
+    ),
+}
 
-
-def value_span(code, start, stop, location):
-    value = code[start:stop]
-    if not value.strip():
-        raise Refused(f"locator={location} value-missing")
-    return start + len(value) - len(value.lstrip()), stop - (len(value) - len(value.rstrip()))
-
-
-def replace_value(text, code, start, stop, replacement, location):
-    start, stop = value_span(code, start, stop, location)
-    if text[start:stop] == replacement:
-        raise Refused(f"locator={location} unchanged")
-    return text[:start] + replacement + text[stop:]
-
-
-def statement_value_end(code, start, tokens, location, value_kind):
-    after = [token for token in tokens if token.start() >= start]
-    end = next((token for token in after if token.group() != "\n"), None)
-    if end is None or end.group() != ";":
-        raise Refused(f"locator={location} expected-single-semicolon-terminated-{value_kind}")
-    stop = end.start()
-    # Outside grouping, accept the supported expressions' explicit line
-    # continuations. A missing semicolon must not consume the next statement.
-    for token in after:
-        at = token.start()
-        if at == stop:
-            break
-        left, right = code[start:at].rstrip(), code[at + 1:stop].lstrip()
-        if left and right and not (CONTINUE_LEFT.search(left) or CONTINUE_RIGHT.match(right)):
-            raise Refused(f"locator={location} unsupported-line-break")
-    return stop
-
-
-def binding_end(code, block, start, tokens, location):
-    # Keep an inline handler's condition and action together across a reflow.
-    value = code[start:block.close_at]
-    body_start = start
-    if re.match(r"\s*if\b", value):
-        condition = INLINE_IF.match(value)
-        if condition is None:
-            raise Refused(f"locator={location} unsupported-inline-if")
-        body_start += condition.end()
-    for token in tokens:
-        at = token.start()
-        if at < body_start:
-            continue
-        word = token.group()
-        if word not in ("\n", ";"):
-            raise Refused(f"locator={location} unsupported-binding-value")
-        left = code[body_start:at].rstrip()
-        right = code[at + 1:block.close_at].lstrip()
-        if not left:
-            if word == ";" or QML_MEMBER.match(right):
-                raise Refused(f"locator={location} value-missing")
-            continue
-        if word == "\n" and (CONTINUE_LEFT.search(left) or CONTINUE_RIGHT.match(right)):
-            continue
-        # Refuse a continuation the reader cannot distinguish from a member.
-        if right and not QML_MEMBER.match(right):
-            raise Refused(f"locator={location} unsupported-binding-boundary")
-        return at
-    if not code[body_start:block.close_at].strip():
-        raise Refused(f"locator={location} value-missing")
-    return block.close_at
-
-
-def binding_heads(code, block, tokens, member):
-    head = re.compile(r"[^\S\n]*(?P<declaration>(?:(?:readonly|required|default)\s+)*property\s+[\w.]+\s+)?"
-                      rf"(?P<member>{re.escape(member)})\s*:")
-    matches = {}
-    starts = [block.open_at + 1, *(token.end() for token in tokens if token.group() in ("\n", ";"))]
-    for at in starts:
-        if (match := head.match(code, at, block.close_at)) is not None:
-            if not CONTINUE_LEFT.search(code[block.open_at + 1:at].rstrip()):
-                matches[match.start("member")] = match
-    return list(matches.values())
-
-
-def delimiter_end(code, opening, limit, location):
-    pending = []
-    for token in DELIMITER.finditer(code, opening, limit):
-        word = token.group()
-        if word in CLOSERS:
-            pending.append(CLOSERS[word])
-        elif pending.pop() != word:
-            break
-        elif not pending:
-            return token.start()
-    raise Refused(f"locator={location} unbalanced-delimiter")
-
-
-def braced_controls(code, function, location):
-    start = function.open_at + 1
-    stop = function.close_at
-    for head in CONTROL_BLOCK.finditer(code[start:stop]):
-        begin = start + head.end()
-        end = delimiter_end(code, begin - 1, stop, location)
-        body = re.match(r"\s*\{", code[end + 1:stop])
-        if body is not None:
-            yield head.group("kind"), begin, end, end + body.end()
-
-
-def statement_blocks(code, function, location):
-    start = function.open_at + 1
-    stop = function.close_at
-    openings = {match.end() - 1 for match in ELSE_BLOCK.finditer(code, start, stop)}
-    openings.update(opening for _, _, _, opening in braced_controls(code, function, location))
-    # Follow braced control statements and keep callbacks and object literals
-    # outside the function's declaration search.
-    pending = [function]
-    while pending:
-        block = pending.pop()
-        yield block
-        pending.extend(child for child in block.children if child.open_at in openings)
-
-
-def matching_if(text, code, block, owner, reference, condition_string=None, assignment_target=None):
-    body_start, body_stop = block.open_at + 1, block.close_at
-    location = f"{owner}.if-{reference}"
-    body = code[body_start:body_stop]
-    name = dotted_name(reference)
-    if condition_string is None:
-        matches_reference = re.compile(rf"(?<![\w$]){name}(?![\w$])").search
-        operands = code
-    else:
-        value = re.escape(json.dumps(condition_string))
-        matches_reference = re.compile(rf"\s*{name}\s*===\s*{value}\s*").fullmatch
-        operands = blank_comments(text)
-    assignment = None if assignment_target is None else re.compile(rf"\s*{dotted_name(assignment_target)}\s*=(?![=>])")
-    matches = []
-    # Loops and branches can enclose the target statement. Require one
-    # reference across the function, including its nested blocks.
-    for guard in IF_START.finditer(body):
-        start = body_start + guard.end()
-        stop = delimiter_end(code, start - 1, body_stop, location)
-        if matches_reference(operands, start, stop) and (assignment is None or assignment.match(code, stop + 1, body_stop)):
-            matches.append((guard, start, stop))
-    guard, start, stop = unique(matches, location)
-    return guard, start, stop, location
-
-
-def replace_located_if_body(text, code, block, guard, condition_start, condition_end, location, replacement, whole):
-    start = condition_end + 1
-    opening = re.compile(r"\s*\{").match(code, start, block.close_at)
-    if opening is not None:
-        start = opening.end()
-        end = delimiter_end(code, start - 1, block.close_at, location)
-        statement_end = end + 1
-    else:
-        tokens = []
-        for token in depth_tokens(code, start, block.close_at, location):
-            tokens.append(token)
-            if token.group() == ";":
-                break
-        statement_end = end = statement_value_end(code, start, tokens, location, "if-body") + 1
-    if whole:
-        if guard.group("else") or re.compile(r"\s*else\b").match(code, statement_end, block.close_at):
-            raise Refused(f"locator={location} if-has-else")
-        start = condition_start - guard.end() + guard.start("keyword")
-        end = statement_end
-    return replace_value(text, code, start, end, replacement, location)
-
-
-def dotted_name(name):
-    return r"\s*\.\s*".join(re.escape(part) for part in name.split("."))
-
-
-def statement_starts(scope, tokens, scopes):
-    starts = {scope.open_at + 1, *(token.end() for token in tokens if token.group() == ";")}
-    starts.update(block.close_at + 1 for block in scopes if block.parent is scope)
-    return sorted(starts)
-
-
-@dataclass(frozen=True)
-class Initializer:
-    file: str
-    component: str | None
-    function: str
-    member: str
-    replacement: str
-    declaration: str = "const"
-    nested: bool = False
-
-
-@dataclass(frozen=True)
-class Binding:
-    file: str
-    component: str
-    member: str
-    replacement: str | None
-    object_id: str | None = None
-
-
-@dataclass(frozen=True)
-class AssignmentStatement:
-    file: str
-    component: str
-    member: str
-    target: str
-    replacement: str | None
-    object_id: str | None = None
-    array_literal: bool = False
-
-
-def qml_object(text, code, mutation):
-    owner = mutation.component
-    candidates = [block for block in blocks(code, strict=True) if block.type == owner]
-    if mutation.object_id is not None:
-        owner += f"#{mutation.object_id}"
-        candidates = [block for block in candidates if OBJECT_ID.findall(block.own_text()) == [mutation.object_id]]
-    return unique(candidates, owner), owner
-
-
-def located_binding(text, code, mutation):
-    block, owner = qml_object(text, code, mutation)
-    location = f"{owner}.{mutation.member}"
-    tokens = list(direct_tokens(code, block))
-    head = unique(binding_heads(code, block, tokens, mutation.member), location)
-    return head, binding_end(code, block, head.end(), tokens, location), location
-
-
-def replace_binding(text, mutation):
-    code = blank_comments(text, literals=False)
-    head, stop, location = located_binding(text, code, mutation)
-    return replace_value(text, code, head.end(), stop, mutation.replacement, location)
-
-
-def located_assignment(text, code, mutation):
-    block, owner = qml_object(text, code, mutation)
-    method = f"{owner}.{mutation.member}"
-    function, _, _ = direct_function(code, block, mutation.member, method)
-    location = f"{method}.assignment-{mutation.target}"
-    target = dotted_name(mutation.target)
-    pattern = re.compile(rf"\s*(?P<target>{target})\s*=(?![=>])")
-    tokens = list(direct_tokens(code, function))
-    scopes = statement_blocks(code, function, location)
-    matches = [
-        match for at in statement_starts(function, tokens, scopes)
-        if (match := pattern.match(code, at, function.close_at)) is not None
-    ]
-    if mutation.array_literal:
-        # Older account refreshes append the selected brain with a second
-        # assignment. Only the array constructor owns the launcher argv.
-        arrays = []
-        for match in matches:
-            opening = re.compile(r"\s*\[").match(code, match.end(), function.close_at)
-            if opening is None:
-                continue
-            stop = statement_value_end(code, match.end(), tokens, location, "assignment")
-            closing = delimiter_end(code, opening.end() - 1, stop, location)
-            if not code[closing + 1:stop].strip():
-                arrays.append((match, stop))
-        assignment, stop = unique(arrays, location)
-        return assignment, stop, location
-    assignment = unique(matches, location)
-    stop = statement_value_end(code, assignment.end(), tokens, location, "assignment")
-    return assignment, stop, location
-
-
-def replace_assignment_statement(text, mutation):
-    code = blank_comments(text, literals=False)
-    assignment, stop, location = located_assignment(text, code, mutation)
-    return replace_value(text, code, assignment.end(), stop, mutation.replacement, location)
-
-
-def replace_initializer(text, mutation):
-    code = blank_comments(text, literals=False)
-    function, _, _ = function_block(code, mutation.component, mutation.function)
-    owner = mutation.component or "JavaScript"
-    location = f"{owner}.{mutation.function}.{mutation.declaration}-{mutation.member}"
-    declaration = re.compile(rf"{re.escape(mutation.declaration)}\s+{re.escape(mutation.member)}\s*=(?!=)")
-    scopes = statement_blocks(code, function, location) if mutation.nested else (function,)
-    matches = []
-    for scope in scopes:
-        tokens = list(depth_tokens(code, scope.open_at + 1, scope.close_at, location, DECLARATION_TOKENS))
-        for token in tokens:
-            if token.group() == mutation.declaration:
-                match = declaration.match(code, token.start(), scope.close_at)
-                if match is not None:
-                    matches.append((match, tokens))
-    initializer, tokens = unique(matches, location)
-    start = initializer.end()
-    stop = statement_value_end(code, start, tokens, location, "initializer")
-    return replace_value(text, code, start, stop, mutation.replacement, location)
-
-
-REWRITE = {
-    Initializer: replace_initializer,
-    Binding: replace_binding,
-    AssignmentStatement: replace_assignment_statement,
+NETWORK_CONTROLS = {
+    "dns-classification": (
+        PrependStatement("Service.qml", "Item", "dnsReading",
+                         'return { kind: "default", provider: "default", ready: "", hint: "", disabledReason: "" };', "root"),
+        CallStatement("Service.qml", "Item", "publish", "writes.push", "dnsDefault.action = false;", "root"),
+        IfCondition("Service.qml", "Item", "publish", "shell.status.isOk",
+                    'writes[i][0] !== "dnsDefault" && !shell.status.isOk(reply)', "root"),
+    ),
+    "dns-action": (Initializer("NetworkBody.qml", "FocusScope", "chooseDns", "key", '"dnscustom"'),),
+    "dns-arrow": (
+        IfBody("NetworkBody.qml", "Select", "onActivated", "listOpen", "root.chooseDns(root.dnsChoices[index].value);",
+               in_binding=True, object_name="network-dns-provider", whole_statement=True),
+    ),
+    "dns-nixos": (
+        Initializer("Service.qml", "Item", "dnsReading", "unavailable",
+                    'steps.find(step => !["ready", "needed"].includes(step.state))'),
+    ),
+    "dns-managed": (Initializer("Service.qml", "Item", "dnsReading", "configurationManaged", "false"),),
+    "connectivity-poll": (
+        Binding("Service.qml", "Item", "connectivityInterval", 'state === "portal" || leaseCount > 0 ? 10000 : 10000', "root"),
+    ),
+    "connectivity-seed": (
+        Binding("Service.qml", "Item", "checkedConnectivity", '"Unknown"', "root"),
+        AssignmentStatement("Service.qml", "Item", "onPortalConnectionKeyChanged", "checkedConnectivity",
+                            '"Unknown"', "root", in_binding=True),
+        AssignmentStatement("Service.qml", "Item", "onNativeConnectivityChanged", "checkedConnectivity",
+                            '"Unknown"', "root", in_binding=True),
+    ),
+    "wired": (
+        CallArgument("Widget.qml", "BarWidget", "toggle", "shell.surfaces.toggle", None, "root",
+                     in_function=True, argument_index=2, first_argument="panel"),
+        Binding("NetworkBody.qml", "Label", "visible", 'parent.detailState !== "ready"', parent_binding="detailState"),
+    ),
+    "prompt-reason": (Binding("NetworkBody.qml", "Label", "text", '""', object_name="network-prompt-reason"),),
+    "duplicate-hint": (Binding("NetworkBody.qml", "Callout", "visible", 'text !== ""', object_name="network-problem"),),
+    "close-prompt": (IfCondition("NetworkBody.qml", "FocusScope", "close", "promptKey", "false", "root"),),
+    "join-identity": (
+        CallArgument("NetworkJoin.qml", "FocusScope", "submit", "Logic.submitJoin", '"wrong-user"', "root",
+                     in_function=True, argument_index=0, object_property="identity"),
+    ),
+    "join-cancel": (
+        AssignmentStatement("Service.qml", "Item", "cancelJoin", "joinHelper.running",
+                            "/* control: retain activation after form close */", "root", whole_statement=True),
+    ),
+    "reprompt": (
+        IfCondition("Service.qml", "Item", "failed", "Logic.shouldReprompt",
+                    "false && Logic.shouldReprompt(Logic.enumName(reason, failureVariants), security, pending.known)", "root"),
+    ),
+    "empty-psk": (
+        CallArgument("NetworkBody.qml", "FocusScope", "submitPassword", "n.connectWithPsk", '""', "root", in_function=True),
+    ),
+    "prompt-outside": (
+        MoveChild("NetworkBody.qml", "TextField", "password", "FocusScope", "root", "Scrim", parent_id="prompt"),
+        AssignmentStatement("NetworkBody.qml", "FocusScope", "onNetworkChanged", "promptView", "break;", "root",
+                            in_binding=True, if_reference="Flickable", whole_statement=True),
+    ),
+    "prompt-focus": (
+        Binding("NetworkBody.qml", "FocusScope", "onShownPromptChanged", None, "root"),
+        Binding("NetworkBody.qml", "Column", "enabled", None, "content"),
+    ),
+    "prompt-scrim": (Binding("NetworkBody.qml", "Scrim", "parent", None, parent_id="root"),),
+    "scanner-keyboard": (
+        IfBody("Service.qml", "Item", "moveScanner", "wifiDevice", "wifiDevice.scannerEnabled = true;", "root",
+               assignment_target="wifiDevice.scannerEnabled"),
+        Binding("NetworkBody.qml", "KeyNav", "onActivated", 'index => root.localProblem = "Keyboard control consumed Enter."',
+                "navigation"),
+    ),
+    "retain-qr": (
+        AssignmentStatement("NetworkBody.qml", "FocusScope", "closeShare", "shareTarget",
+                            "/* control: retain the share owner */", "root", whole_statement=True),
+    ),
 }
 
 
-def canonical_parts(path):
-    parsed = Path(path)
-    if parsed.anchor != "/" or ".." in parsed.parts or str(parsed) != path:
-        raise Refused(f"unsafe-path={path!r} expected-canonical-absolute-path")
-    return parsed.parts[1:]
+def control_sandbox(sandbox, operation):
+    world = canonical_parts(os.environ.get("VGSHELL_WORLD_ROOT", ""))
+    parts = canonical_parts(sandbox)
+    if not world or parts[:-1] != (*world, "tmp") or not parts[-1].startswith("vgshell-smoke."):
+        raise Refused(f"unsafe-path={operation}-control-layout")
+    return len(world), parts
 
 
-def identity(info):
-    return info.st_dev, info.st_ino
+def prepare_network_control(name, sandbox):
+    protected_depth, parts = control_sandbox(sandbox, "network")
+    if name == "popup-close-first":
+        source = "SummonPopup.qml"
+        edit = AssignmentStatement(source, "PopupWindow", "requestDismiss", "closing",
+                                   "slot.closeInstance();", "popup", after=True)
+        device, inode = mutate_file(
+            protected_depth, (*parts, "repo", "shell", "Hosts"), source, partial(apply_edits, (edit,)),
+            derived_name="SummonPopupCloseFirst.qml",
+        )
+        print(f"{device}:{inode}")
+        return
+    edits = NETWORK_CONTROLS.get(name)
+    if edits is None:
+        raise Refused(f"network-control=unknown name={name}")
+    apply_tree_edits(protected_depth, (*parts, "home", ".config", "vgshell", "plugins", "vgs.network"), edits)
 
 
-def version(info):
-    return identity(info), info.st_uid, info.st_mode, info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+AI_USAGE_PLUGIN = "shell/plugins/vgs.ai-usage/"
+AI_USAGE_BACKEND = AI_USAGE_PLUGIN + "backend/usage.js"
+AI_USAGE_WIDGET = AI_USAGE_PLUGIN + "Widget.qml"
+AI_USAGE_PANEL = AI_USAGE_PLUGIN + "Panel.qml"
+AI_USAGE_SLOT = "shell/Hosts/SettingsGearControl/PluginSlot.qml"
+AI_USAGE_SETTINGS = ".config/vgshell/plugins/vgs.settings/Steps.js"
+AI_USAGE_CONTROLS = {
+    "shown-widget": (
+        Binding(AI_USAGE_WIDGET, "BarWidget", "visible", "true", "root"),
+        Binding(AI_USAGE_WIDGET, "BarWidget", "implicitWidth", "item.implicitWidth", "root"),
+    ),
+    "accent-progress": (Binding(AI_USAGE_PANEL, "ProgressBar", "tone", None),),
+    "whole-height": (
+        Binding(AI_USAGE_PANEL, "Item", "heightCap",
+                "output === null ? Theme.size.panel.maxHeight : output.height", "root"),
+    ),
+    "hidden-calendar": (
+        Binding(AI_USAGE_PANEL, "Loader", "visible", "false", binding_reference=("visible", "root.calendarOpen")),
+    ),
+    "reading-panel": (PrependStatement(AI_USAGE_PANEL, "Item", "open", "refresh();", "root"),),
+    "unwritten-hide": (Initializer(AI_USAGE_PANEL, "Item", "hide", "reply", '"ok"'),),
+    "copied-slot-import": (RelativeImport(AI_USAGE_SLOT, "KeyNavLogic", "../../Ui/foundation/KeyNavLogic.js"),),
+    "pageless-gear": (
+        Initializer(AI_USAGE_SLOT, "FocusScope", "openSettingsPage", "shown",
+                    'Plugins.route("summon", "window", Registry.managerId, "{}", null)'),
+    ),
+    "writing-credentials": (
+        ReturnStatement(AI_USAGE_BACKEND, None, "claudeCredentials",
+                        'fs.writeFileSync(path.join(directory, ".credentials.json"), file.text);', before=True),
+    ),
+    "zero-usage": (
+        IfBody(AI_USAGE_BACKEND, None, "readClaude", "reply.status",
+               'return { state: "ok", email, windows: [{ name: "five_hour", usedPercent: 0, resetsAt: null }] };',
+               condition_comparison=("!==", 200)),
+    ),
+    "planted-gateway": (
+        ReturnStatement(AI_USAGE_BACKEND, None, "read",
+                        'accounts.push({ id: "gateway-planted", provider: "gateway", email: "", state: "ok", '
+                        'windows: [{ name: "credits", usedPercent: 25, resetsAt: null }], credits: null, '
+                        'details: { gateway: { balance: 75, totalUsed: 25 } } });', before=True),
+    ),
+    "dead-check-now": (Binding(AI_USAGE_PANEL, "Button", "onClicked", "{}", "refreshButton"),),
+    "absent-identity-spacing": (
+        Binding(AI_USAGE_PANEL, "Label", "bottomPadding", "0", binding_reference=("text", "entry.account")),
+    ),
+    "absent-check-age": (Binding(AI_USAGE_PANEL, "Label", "text", '""', binding_reference=("text", "root.checked")),),
+    "hidden-api-chip": (Binding(AI_USAGE_PANEL, "Badge", "visible", "false", binding_reference=("visible", "entry.api")),),
+    "absent-codex-logo": (
+        Binding(AI_USAGE_PANEL, "Image", "source",
+                'entry.provider === "codex" ? "" : View.logo(entry.provider, Theme.color.text, providerLogo.sourceSize.width)',
+                "providerLogo"),
+    ),
+    "keys-on-details": tuple(replace(edit, file=AI_USAGE_SETTINGS) for edit in SETTINGS_KEYS_ON_DETAILS),
+}
+AI_USAGE_ORIGINS = {"claude": "ORIGIN", "gateway": "GATEWAY_ORIGIN"}
 
 
-def owned(info):
-    return info.st_uid == os.getuid() and not info.st_mode & 0o022
+def prepare_ai_usage_control(name, sandbox):
+    protected_depth, parts = control_sandbox(sandbox, "ai-usage")
+    edits = AI_USAGE_CONTROLS[name]
+    leaf = "home" if name == "keys-on-details" else "repo"
+    apply_tree_edits(protected_depth, (*parts, leaf), edits)
 
 
-def apply_edits(edits, text):
-    for mutation in edits:
-        text = REWRITE[type(mutation)](text, mutation)
-    return text
+def prepare_ai_usage_origin(provider, sandbox, port):
+    protected_depth, parts = control_sandbox(sandbox, "ai-usage")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise Refused("ai-usage-origin=invalid-port")
+    local_origin = json.dumps(f"http://127.0.0.1:{port}")
+    edit = GlobalInitializer(AI_USAGE_BACKEND, AI_USAGE_ORIGINS[provider], local_origin)
+    apply_tree_edits(protected_depth, (*parts, "repo"), (edit,))
 
-
-def mutate_file(protected_depth, tree_parts, relative, rewrite, *, optional=False):
-    *parents, file_name = Path(relative).parts
-    parts = (*tree_parts, *parents)
-    with ExitStack() as acquired:
-        parent = os.open("/", DIRECTORY)
-        acquired.callback(os.close, parent)
-        edges = []
-        for depth, part in enumerate(parts, 1):
-            try:
-                child = os.open(part, DIRECTORY, dir_fd=parent)
-            except FileNotFoundError:
-                if optional and depth > len(tree_parts):
-                    return False
-                raise
-            acquired.callback(os.close, child)
-            info = os.fstat(child)
-            protected = depth >= protected_depth
-            if protected and not owned(info):
-                raise Refused(f"unsafe-path=directory-owner-or-mode name={part}")
-            edges.append((parent, part, identity(info), protected))
-            parent = child
-
-        def entry(file):
-            return os.stat(file, dir_fd=parent, follow_symlinks=False)
-
-        def verify_directories():
-            for directory, part, expected, protected in edges:
-                current = os.stat(part, dir_fd=directory, follow_symlinks=False)
-                if identity(current) != expected or (protected and not owned(current)):
-                    raise Refused(f"changed=directory name={part}")
-
-        try:
-            original = entry(file_name)
-        except FileNotFoundError:
-            if optional:
-                return False
-            raise
-        if not stat.S_ISREG(original.st_mode) or original.st_nlink != 1 or not owned(original):
-            raise Refused(f"unsafe-path=file-type-owner-or-links name={file_name}")
-        descriptor = os.open(file_name, REGULAR, dir_fd=parent)
-        with os.fdopen(descriptor, "rb") as reader:
-            expected = version(original)
-
-            def verify_source():
-                verify_directories()
-                if version(entry(file_name)) != expected or version(os.fstat(reader.fileno())) != expected:
-                    raise Refused(f"changed=source name={file_name}")
-
-            verify_source()
-            source = reader.read()
-            result = rewrite(source.decode("utf-8")).encode("utf-8")
-            if result == source:
-                raise Refused("changed=unchanged-mutation")
-            verify_source()
-            stage_file = f".smoke-mutation-{uuid4().hex}"
-            stage_fd = os.open(stage_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                               0o600, dir_fd=parent)
-            staged_identity = identity(os.fstat(stage_fd))
-            staged = True
-            try:
-                with os.fdopen(stage_fd, "wb") as output:
-                    output.write(result)
-                    output.flush()
-                    os.fchmod(output.fileno(), original.st_mode & 0o777)
-                    stage_info = os.fstat(output.fileno())
-                    verify_source()
-                    if version(entry(stage_file)) != version(stage_info) or stage_info.st_nlink != 1:
-                        raise Refused("changed=staged-file")
-                    os.replace(stage_file, file_name, src_dir_fd=parent, dst_dir_fd=parent)
-                    staged = False
-                    verify_directories()
-                    published = entry(file_name)
-                    if identity(published) != identity(stage_info) or published.st_nlink != 1:
-                        raise Refused("changed=published-file")
-            finally:
-                if staged:
-                    try:
-                        if identity(entry(stage_file)) == staged_identity:
-                            os.unlink(stage_file, dir_fd=parent)
-                    except FileNotFoundError:
-                        pass
-    return True
 
 JARVIS_PLUGIN = "shell/plugins/vgs.jarvis/"
-
-JARVIS_LAUNCHERS = {
-    "service": Binding(JARVIS_PLUGIN + "Service.qml", "Process", "command", None, "child"),
-    "keys": Binding(JARVIS_PLUGIN + "Keys.qml", "Process", "command", None, "probe"),
-    "local": Binding(JARVIS_PLUGIN + "LocalRuntime.qml", "Item", "command", None, "root"),
-    "tier": Binding(JARVIS_PLUGIN + "LocalTier.qml", "Item", "command", None, "root"),
-    "clone": Binding(JARVIS_PLUGIN + "CloneRuntime.qml", "LocalRuntime", "command", None),
-    "browser": Binding(JARVIS_PLUGIN + "BrowserRuntime.qml", "LocalRuntime", "command", None),
-    "accounts": AssignmentStatement(
-        JARVIS_PLUGIN + "Accounts.qml", "Item", "refresh", "probe.command", None, "root", array_literal=True,
+JARVIS_CONSOLE = JARVIS_PLUGIN + "Console.qml"
+JARVIS_SERVICE = JARVIS_PLUGIN + "Service.qml"
+JARVIS_BUBBLE = JARVIS_PLUGIN + "Bubble.qml"
+BUBBLE_WORDS = 'state === null || hidden || !voiceMuted || root.hold !== null ? ""\n        : '
+JARVIS_ROW_CONTROLS = {
+    "jarvis-bubble-one-output": AddBinding(
+        JARVIS_PLUGIN + "Widget.qml", "BarWidget", "visible",
+        'bar === null || bar.screen === null || bar.screen.name !== "SMOKE-JARVIS"', "id", "root",
     ),
-    "models": AssignmentStatement(
-        JARVIS_PLUGIN + "Accounts.qml", "Item", "readList", "lister.command", None, "root",
+    "jarvis-bubble-geometry": Binding(
+        JARVIS_BUBBLE, "Item", "anchors.bottomMargin",
+        "root.look.layout.bottom + root.look.layout.gap - (1 - root.rest) * root.look.orb.rise", "overlay",
+    ),
+    "jarvis-bubble-console": Binding(
+        JARVIS_BUBBLE, "State", "when", "root.retainedPlacement !== null ? root.retainedPlacement.top : false",
+        parent_id="overlay",
+    ),
+    "jarvis-bubble-console-drag": Binding(
+        JARVIS_SERVICE, "Timer", "running", 'root.placementKey !== "" && !root.consoleReading\n'
+        '            && (root.consoleKey !== root.placementKey || root.consoleFailure !== "")',
+        parent_id="root", binding_reference=("repeat", "true"),
+    ),
+    "jarvis-bubble-focus": Binding(
+        JARVIS_BUBBLE, "Item", "wanted", "service !== null && screen !== null\n"
+        "        && service.bubbleWanted && service.callPlaced && (menuOpened || true)", "root",
+    ),
+    "jarvis-bubble-words": Binding(
+        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        'false && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""', "root",
+    ),
+    "jarvis-bubble-role": Binding(
+        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        'caption !== null && caption.gen === state.gen ? caption.text : ""', "root",
+    ),
+    "jarvis-bubble-lines": Binding(JARVIS_BUBBLE, "Words", "window", "root.look.words.lines + 1", "words"),
+    "jarvis-bubble-head": Binding(
+        JARVIS_PLUGIN + "Words.qml", "Item", "y", "index * root.lineBox + root.lift", "slot",
+    ),
+    "jarvis-bubble-generation": Binding(
+        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        'caption !== null && caption.role === "assistant" && true ? caption.text : ""', "root",
+    ),
+    "jarvis-bubble-look": Binding(JARVIS_PLUGIN + "ParticleOrb.qml", "Item", "tone", "look.state.idle", "root"),
+    "jarvis-bubble-idle-stop": Binding(JARVIS_BUBBLE, "RowButton", "visible", "true", "stop"),
+    "jarvis-bubble-approval-key": CallArgument(
+        JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", "() => {}",
+        "root", argument_index=2, first_argument="confirm",
+    ),
+    "jarvis-bubble-approval-button": Binding(
+        JARVIS_BUBBLE, "Answer", "onClicked", "if (root.service !== null) void root.displayedHold", "confirm",
+    ),
+    "jarvis-bubble-approval-cancel": Binding(
+        JARVIS_BUBBLE, "Answer", "onClicked", "if (root.service !== null) void root.displayedHold", "cancel",
+    ),
+    "jarvis-bubble-approval-shown": CallArgument(
+        JARVIS_SERVICE, "Item", "shownApproval", "send", "void hold", "root", in_function=True, replace_call=True,
+    ),
+    "jarvis-bubble-approval-caption": Binding(
+        JARVIS_BUBBLE, "Item", "words", 'state === null || hidden || !voiceMuted ? ""\n        : '
+        'caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""', "root",
+    ),
+    "jarvis-bubble-approval-role": Binding(JARVIS_BUBBLE, "Answer", "variant", '"secondary"', "cancel"),
+    "jarvis-bubble-approval-order": AddBinding(
+        JARVIS_BUBBLE, "Row", "layoutDirection", "Qt.RightToLeft", "id", "answerButtons",
+    ),
+    "jarvis-bubble-approval-bindings": (
+        AddBinding(
+            JARVIS_BUBBLE, "Column", "filePrompt", 'root.hold !== null && root.hold.purpose === "action"\n'
+            '                    && (root.hold.tool === "apps.open" || root.hold.tool.startsWith("files.") || root.hold.tool === "harness.files")',
+            "prompt", "approvalText", declaration="readonly property bool",
+        ),
+        AddBinding(JARVIS_BUBBLE, "Column", "lines", r'root.hold === null ? [] : root.hold.text.split("\n")',
+                   "filePrompt", "approvalText", declaration="readonly property var"),
+        Binding(JARVIS_BUBBLE, "Column", "prompt", None, "approvalText"),
+        Binding(
+            JARVIS_BUBBLE, "Column", "text", r'question.text + (filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")'
+            '\n                ' + r'+ (lines.length > 2 ? "\n" + (payload.visible ? payload.text : "") : "") : "")',
+            "approvalText",
+        ),
+        Binding(JARVIS_BUBBLE, "Label", "text",
+                'approvalText.filePrompt ? approvalText.lines[0] : root.hold === null ? "" : root.hold.text', "question"),
+        Binding(JARVIS_BUBBLE, "Label", "text", 'approvalText.filePrompt ? approvalText.lines[1] : ""', "fullPath"),
+        Binding(JARVIS_BUBBLE, "Label", "text", r'approvalText.filePrompt ? approvalText.lines.slice(2).join("\n") : ""', "payload"),
+        Binding(JARVIS_BUBBLE, "Label", "visible", 'approvalText.filePrompt && text !== ""', "fullPath"),
+        Binding(JARVIS_BUBBLE, "Label", "visible", 'approvalText.filePrompt && text !== ""', "payload"),
+    ),
+    "jarvis-bubble-lost-host": (
+        Binding(JARVIS_BUBBLE, "Item", "presented", "wanted && overlayFits", "root"),
+        Binding(JARVIS_BUBBLE, "Item", "capturePresented", "presented && !hidden && orbFits", "root"),
+    ),
+    "jarvis-console-duplex": Binding(JARVIS_CONSOLE, "FocusScope", "speechOnly", "false", "root"),
+    "jarvis-console-no-summon": Initializer(JARVIS_SERVICE, "Item", "summonConsole", "reply", '"ok"'),
+    "jarvis-console-no-send": CallStatement(JARVIS_SERVICE, "Item", "say", "send", object_id="root"),
+    "jarvis-console-focus": Binding(JARVIS_CONSOLE, "FocusScope", "composerFocus", "consoleTabs", "root"),
+    "jarvis-console-tabs": Binding(JARVIS_CONSOLE, "Tabs", "model", '["Chat", "Needs you"]', "consoleTabs"),
+    "jarvis-console-stop": CallArgument(
+        JARVIS_CONSOLE, "FocusScope", "taskAction", "shell.ipc.call", "taskRows[0].id", "root",
+        in_function=True, argument_index=1,
+    ),
+    "jarvis-console-audit": CallArgument(
+        JARVIS_CONSOLE, "FocusScope", "historyProblems", "History.problems", "[]", "root", argument_index=0,
+    ),
+    "jarvis-console-groups": ObjectType(JARVIS_CONSOLE, "GroupList", "Column", "auditList"),
+    "jarvis-keys-no-home": CallStatement(
+        JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", object_id="root",
+        nested=True, in_binding=True, first_argument="home",
+    ),
+    "jarvis-keys-unavailable-stop": CallArgument(
+        JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", '() => { lifetime = { kind: "stopped" }; }',
+        "root", argument_index=2, first_argument="stop",
+    ),
+    "jarvis-keys-stop-to-talk-up": PrependStatement(
+        JARVIS_SERVICE, "Item", "sendIntent", 'if (name === "stop") name = "talk-up";', "root",
+    ),
+    "jarvis-keys-no-release": CallArgument(
+        JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", "() => {}",
+        "root", argument_index=3, first_argument="talk",
     ),
 }
 
-JARVIS_LAYOUTS = {
-    "jarvis-world": ("repo",),
-    "jarvis-installed-world": ("read-only-prefix", "usr", "share", "vgshell"),
-}
 
+def prepare_jarvis_row_control(name, tree):
+    mutation = JARVIS_ROW_CONTROLS.get(name)
+    if mutation is None:
+        raise Refused(f"jarvis-row-control=unknown name={name}")
+    world = canonical_parts(os.environ.get("VGSHELL_WORLD_ROOT", ""))
+    parts = canonical_parts(tree)
+    prefix = "tree-jarvis-" + name.split("-", 2)[1] + "-"
+    if (not world or parts[:-2] != (*world, "tmp") or not parts[-2].startswith("vgshell-smoke.")
+            or not parts[-1].startswith(prefix)):
+        raise Refused("unsafe-path=jarvis-row-control-layout")
+    edits = mutation if isinstance(mutation, tuple) else (mutation,)
+    apply_tree_edits(len(world), parts, edits)
 
-def jarvis_tree(checkout, tree, root):
-    target = canonical_parts(tree)
-    parts = canonical_parts(root)
-    if len(parts) < 2:
-        raise Refused("unsafe-path=jarvis-fixture-root")
-    arena, leaf = parts[:-1], parts[-1]
-    if leaf in JARVIS_LAYOUTS:
-        world = canonical_parts(os.environ.get("VGSHELL_WORLD_ROOT", ""))
-        if (not world or arena[:-1] != (*world, "tmp") or not arena[-1].startswith("vgshell-smoke.")
-                or target != (*arena, *JARVIS_LAYOUTS[leaf])):
-            raise Refused("unsafe-path=jarvis-smoke-layout")
-        protected_depth = len(world)
-    elif leaf == "generated scratch's" and arena[-1].startswith("je-") and target == (*arena, "generated-tree"):
-        private = os.lstat(Path("/", *arena))
-        if not stat.S_ISDIR(private.st_mode) or private.st_uid != os.getuid() or private.st_mode & 0o077:
-            raise Refused("unsafe-path=jarvis-generated-arena")
-        protected_depth = len(arena)
-    else:
-        raise Refused("unsafe-path=jarvis-fixture-layout")
-    source = canonical_parts(checkout)
-    if Path("/", *source) != Path(__file__).resolve().parents[2]:
-        raise Refused("unsafe-path=jarvis-checkout")
-    if target == source[:len(target)]:
-        raise Refused("unsafe-path=jarvis-fixture-overlaps-checkout")
-    root_info = os.lstat(root)
-    if not stat.S_ISDIR(root_info.st_mode) or not owned(root_info):
-        raise Refused("unsafe-path=jarvis-fixture-root")
-    return protected_depth, target
-
-
-def jarvis_commands(checkout, root):
-    fixture = Path(root)
-    scripts = Path(checkout) / "scripts"
-    jarvis = scripts / "fixtures/jarvis"
-    status = scripts / "fixtures/jarvis-setup/status.py"
-    tree = 'Quickshell.shellDir + "/.."'
-
-    def literal(*arguments):
-        return [json.dumps(str(argument)) for argument in arguments]
-
-    launcher = literal(scripts / "lib/jarvis-env.sh", fixture / "standins")
-    prefix = literal("env", "JARVIS_TEST_SCRATCH_ROOT=" + root, "bash")
-    reader = [*launcher, '"--"']
-    accounts = [*literal("node", jarvis / "accounts-world.js"), "program", *literal(fixture / "account-mode"), tree]
-    commands = {
-        "service": [*literal(fixture / "lease.sh"), *launcher, "root.daemon", tree],
-        "keys": [*reader, *literal("node", jarvis / "keys-world.js"), "root.program", *literal(fixture / "key-mode")],
-        "local": [*reader, *literal("python3", status, fixture / "local-mode")],
-        "tier": [*reader, *literal("python3", status, "--choices", fixture / "local-tiers.json")],
-        "clone": [*reader, *literal("python3", status, "--clone", fixture / "clone-status.json")],
-        "browser": [*reader, *literal("node", jarvis / "browser-status.js", fixture / "browser-mode")],
-        "accounts": [*reader, *accounts, "JSON.stringify(Providers.keyPresence(name => Quickshell.env(name)))"],
-        "models": [*reader, *accounts, '"models"', "wanted"],
-    }
-    return {site: "[" + ", ".join([*prefix, *arguments]) + "]" for site, arguments in commands.items()}
-
-
-def jarvis_has_models(text):
-    code = blank_comments(text, literals=False)
-    locator = JARVIS_LAUNCHERS["models"]
-    block, owner = qml_object(text, code, locator)
-    methods = direct_functions(code, block, locator.member, owner)
-    processes = [
-        child for child in block.children
-        if child.type == "Process" and OBJECT_ID.findall(child.own_text()) == ["lister"]
-    ]
-    if not methods and not processes:
-        return False
-    unique(methods, owner + ".readList")
-    unique(processes, owner + ".Process#lister")
-    return True
-
-
-def jarvis_apply(commands, site, text):
-    mutation = replace(JARVIS_LAUNCHERS[site], replacement=commands[site])
-    result = apply_edits((mutation,), text)
-    if site == "accounts" and jarvis_has_models(text):
-        models = replace(JARVIS_LAUNCHERS["models"], replacement=commands["models"])
-        result = apply_edits((models,), result)
-    return result
-
-
-def prepare_jarvis(checkout, tree, root):
-    protected_depth, target = jarvis_tree(checkout, tree, root)
-    commands = jarvis_commands(checkout, root)
-    for site, mutation in JARVIS_LAUNCHERS.items():
-        if site == "models":
-            continue
-        written = mutate_file(protected_depth, target, mutation.file, partial(jarvis_apply, commands, site),
-                              optional=site in ("service", "tier", "clone"))
-        if site == "service" and not written:
-            return
-
-
-def jarvis_launcher_value(site, text):
-    mutation = JARVIS_LAUNCHERS[site]
-    code = blank_comments(text, literals=False)
-    if isinstance(mutation, Binding):
-        head, stop, location = located_binding(text, code, mutation)
-    else:
-        head, stop, location = located_assignment(text, code, mutation)
-    start, stop = value_span(code, head.end(), stop, location)
-    return text[start:stop]
 
 JARVIS_STRICT = re.compile(r"""(?:\#![^\r\n]*(?:\r\n|\n))?\s*(?P<quote>['"])use strict(?P=quote)\s*;""")
+
+
+def check_owned_record(record, location):
+    try:
+        entry = os.lstat(record)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or not owned(entry):
+        raise Refused(f"unsafe-path={location}")
 
 
 def gate_daemon_paths(file, gate, seen):
@@ -700,13 +2269,23 @@ def gate_daemon_paths(file, gate, seen):
             raise Refused("unsafe-path=jarvis-gate-suite-layout")
         protected_depth = len(world)
     for record in (gate, seen):
-        try:
-            entry = os.lstat(record)
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or not owned(entry):
-            raise Refused("unsafe-path=jarvis-gate-record-owner-or-type")
+        check_owned_record(record, "jarvis-gate-record-owner-or-type")
     return protected_depth, target
+
+
+def jarvis_entry_function(code, name):
+    top = [block for block in blocks(code, strict=True) if block.parent.parent is None]
+    openings = {match.end() - 1 for match in ELSE_BLOCK.finditer(code)}
+    location = f"JavaScript.entry-else.{name}"
+    matches = [
+        function
+        for scope in top if scope.open_at in openings
+        for function in direct_functions(
+            code, scope, name, location, javascript_declarations(code, scope.open_at + 1, scope.close_at, location),
+        )
+    ]
+    function, _, _ = unique(matches, location)
+    return function, location
 
 
 def gate_daemon_text(gate, seen, text):
@@ -714,17 +2293,7 @@ def gate_daemon_text(gate, seen, text):
     directive = JARVIS_STRICT.match(blank_comments(text))
     if directive is None:
         raise Refused("locator=JavaScript.directive-use-strict matches=0")
-    top = [block for block in blocks(code, strict=True) if block.parent.parent is None]
-    openings = {match.end() - 1 for match in ELSE_BLOCK.finditer(code)}
-    location = "JavaScript.entry-else.write"
-    writers = [
-        writer
-        for scope in top if scope.open_at in openings
-        for writer in direct_functions(
-            code, scope, "write", location, javascript_declarations(code, scope.open_at + 1, scope.close_at, location),
-        )
-    ]
-    writer, _, _ = unique(writers, location)
+    writer, location = jarvis_entry_function(code, "write")
     guard, start, stop, location = matching_if(text, code, writer, location, "process.stdout.write")
     result = replace_located_if_body(text, code, writer, guard, start, stop, location, "fixtureWrite(wire);", True)
     fixture = r"""
@@ -752,55 +2321,547 @@ def prepare_jarvis_gate(file, gate, seen):
     protected_depth, target = gate_daemon_paths(file, gate, seen)
     mutate_file(protected_depth, target[:-1], target[-1], partial(gate_daemon_text, gate, seen))
 
-MUTATIONS = {
-    "jarvis-session-twice": Initializer(
-        "shell/plugins/vgs.jarvis/backend/session-control.js", None, "main.launch", "started",
-        "await run(at, words).then(async first => { await run(at, words); return first; })",
-    ),
-}
+
+SCRIPTED_FIXTURE = "scripted-fixture.js"
+SCRIPTED_ENGINE = "ChainedEngine.js"
+SCRIPTED_DAEMON = "jarvisd.js"
+SCRIPTED_DAEMON_TREES = ("tree-jarvis-keys-", "tree-jarvis-console-", "tree-open-split-")
+SCRIPTED_ENGINE_TREES = (*SCRIPTED_DAEMON_TREES, "tree-jarvis-bubble-")
 
 
-def mutate(world, sandbox, name):
-    world_parts = canonical_parts(world)
-    sandbox_parts = canonical_parts(sandbox)
-    if not world_parts or sandbox_parts[:-1] != (*world_parts, "tmp") or not sandbox_parts[-1].startswith("vgshell-smoke."):
-        raise Refused("unsafe-path=sandbox-outside-world-tmp")
-    registered = MUTATIONS[name]
-    edits = registered if isinstance(registered, tuple) else (registered,)
-    files = {}
-    for edit in edits:
-        files.setdefault(edit.file, []).append(edit)
-    for relative, file_edits in files.items():
-        mutate_file(len(world_parts), (*sandbox_parts, f"tree-{name}"), relative, partial(apply_edits, file_edits))
+def scripted_smoke_path(world_name, target, filename, trees, operation, *, allow_repo=True):
+    world = canonical_parts(world_name)
+    relative = target[len(world):]
+    suffix = (*Path(JARVIS_PLUGIN).parts, "backend", filename)
+    if (not world or target[:len(world)] != world or relative[3:] != suffix
+            or relative[0] != "tmp" or not relative[1].startswith("vgshell-smoke.")
+            or not ((allow_repo and relative[2] == "repo") or relative[2].startswith(trees))):
+        raise Refused(f"unsafe-path={operation}-smoke-layout")
+    return len(world), target
+
+
+def scripted_path(file, filename, operation):
+    target = canonical_parts(file)
+    smoke_world = os.environ.get("VGSHELL_WORLD_ROOT")
+    if smoke_world:
+        trees = SCRIPTED_DAEMON_TREES if filename == SCRIPTED_DAEMON else SCRIPTED_ENGINE_TREES
+        return scripted_smoke_path(smoke_world, target, filename, trees, operation)
+    world = canonical_parts(os.environ.get("JARVIS_TEST_ROOT", ""))
+    relative = target[len(world):]
+    daemon_copy = len(relative) == 4 and relative[0] == "daemon-copies"
+    file_tools_copy = filename == SCRIPTED_DAEMON and len(relative) == 3 and relative[0].startswith("plugin-")
+    if (not world or not world[-1].startswith("jv-") or target[:len(world)] != world
+            or not (daemon_copy or file_tools_copy) or relative[-2:] != ("backend", filename)):
+        raise Refused(f"unsafe-path={operation}-suite-layout")
+    return len(world), target
+
+
+def scripted_driver(text):
+    code = blank_comments(text, literals=False)
+    literals = blank_comments(text)
+    location = "JavaScript.DRIVERS.Object.freeze"
+    declaration = re.compile(rf"const\s+DRIVERS\s*=\s*{dotted_name('Object.freeze')}\s*\(\s*\{{")
+    starts = depth_tokens(code, 0, len(code), location, DECLARATION_TOKENS)
+    registry = unique([
+        match for token in starts if token.group() == "const" and
+        (match := declaration.match(code, token.start())) is not None
+    ], location)
+    opening = registry.end() - 1
+    closing = delimiter_end(code, opening, len(code), location)
+    if re.compile(r"\s*\)\s*;").match(code, closing + 1) is None:
+        raise Refused(f"locator={location} expected-frozen-object")
+    properties = comma_separated_spans(code, opening, closing, location)
+    key = re.compile(r"""\s*(?:(?P<quote>["'])(?P<string>[^"'\r\n]+)(?P=quote)|(?P<identifier>[\w$]+))\s*:""")
+    names = {}
+    for left, right in properties:
+        if right == closing and not code[left:right].strip():
+            continue
+        match = key.match(literals, left, right)
+        if match is None:
+            raise Refused(f"locator={location} expected-direct-property")
+        name = match.group("string") or match.group("identifier")
+        entry = match.start("quote") if match.group("quote") else match.start("identifier")
+        names.setdefault(name, []).append(entry)
+    if "scripted" in names:
+        raise Refused(f"locator={location}.scripted already-present")
+    at = unique(names.get("openai-chat", []), f"{location}.openai-chat")
+    return text[:at] + 'scripted: require("./scripted-fixture.js").driver, ' + text[at:]
+
+
+def scripted_engine_text(mode, text):
+    fixture = "./" + SCRIPTED_FIXTURE
+    encoded = json.dumps(fixture)
+    if mode == "ready":
+        mutation = AssignmentStatement(SCRIPTED_ENGINE, None, "create.judge", "plan",
+                                       f"require({encoded}).readyPlan()", source_call="select")
+        return scripted_driver(replace_assignment_statement(text, mutation))
+    if mode != "chained":
+        raise Refused("scripted-engine=unknown-mode")
+    mutation = AssignmentStatement(SCRIPTED_ENGINE, None, "create.judge", "plan",
+                                   f"require({encoded}).plan()", source_call="readyPlan", source_module=fixture)
+    return replace_assignment_statement(text, mutation)
+
+
+def prepare_scripted_engine(file, mode):
+    protected_depth, target = scripted_path(file, SCRIPTED_ENGINE, "scripted-engine")
+    mutate_file(protected_depth, target[:-1], target[-1], partial(scripted_engine_text, mode),
+                siblings=(SCRIPTED_FIXTURE,))
+
+
+def framed_read_loop(code, reader, location):
+    tries = {match.end() - 1 for match in TRY_BLOCK.finditer(code, reader.open_at + 1, reader.close_at)}
+    header = re.compile(rf"\s*const\s+line\s+of\s+{dotted_name('framed.lines')}\s*")
+    loops = []
+    for body in reader.children:
+        if body.open_at not in tries:
+            continue
+        openings = {opening for kind, begin, end, opening in braced_controls(code, body, location)
+                    if kind == "for" and header.fullmatch(code, begin, end) is not None}
+        loops.extend(child for child in body.children if child.open_at in openings)
+    return unique(loops, location)
+
+
+def scripted_read_loop(code):
+    reader, owner = jarvis_entry_function(code, "read")
+    location = f"{owner}.framed-lines"
+    return framed_read_loop(code, reader, location), location
+
+
+def first_hello_statement(code, loop, pattern, location):
+    openings = {opening for kind, begin, end, opening in braced_controls(code, loop, location)
+                if kind == "if" and code[begin:end].strip() == "first"}
+    return unique([
+        (child, match)
+        for child in loop.children if child.open_at in openings
+        for match in direct_matches(code, child, pattern, location)
+    ], location)
+
+
+def direct_matches(code, scope, pattern, location, operands=None):
+    starts = statement_starts(scope, direct_tokens(code, scope), statement_blocks(code, scope, location))
+    source = code if operands is None else operands
+    return [match for at in starts if (match := pattern.match(source, at, scope.close_at)) is not None]
+
+
+def object_call(code, scope, head, location, *, required=True):
+    opening = head.end() - 1
+    closing = delimiter_end(code, opening, scope.close_at, location)
+    record = re.compile(r"\s*\{").match(code, opening + 1, closing)
+    if record is None:
+        if not required:
+            return None
+        raise Refused(f"locator={location} expected-call-object")
+    first = record.end() - 1
+    stop = delimiter_end(code, first, closing, location)
+    if (re.fullmatch(r"\s*,?\s*", code[stop + 1:closing]) is None
+            or re.compile(r"\s*;").match(code, closing + 1, scope.close_at) is None):
+        if not required:
+            return None
+        raise Refused(f"locator={location} expected-call-object")
+    return first, stop
+
+
+def wire_object(code, literals, scopes, callee, wire_type, location, *, guarded=False):
+    guard = r"if\s*\(\s*!\s*ending\s*\)\s*" if guarded else ""
+    pattern = re.compile(rf"\s*{guard}(?P<call>{dotted_name(callee)})\s*\(")
+    matches = []
+    for scope in scopes:
+        for head in direct_matches(code, scope, pattern, location):
+            record = object_call(code, scope, head, location, required=False)
+            if record is None:
+                continue
+            first, stop = record
+            member = object_member(code, first, stop, "type", location, required=False)
+            if member is not None and member[2] and literals[member[0]:member[1]] in (f'"{wire_type}"', f"'{wire_type}'"):
+                matches.append((head.start("call"), first, stop))
+    return unique(matches, location)
+
+
+def scripted_separator(text, scope, start):
+    line = text.rfind("\n", scope.open_at, start) + 1
+    indent = text[line:start]
+    newline = "\r\n" if text[line - 2:line] == "\r\n" else "\n"
+    return " " if indent.strip() else newline + indent
+
+
+def scripted_intent_block(code, literals, loop, location):
+    condition = re.compile(rf"""\s*{dotted_name('message.type')}\s*===\s*(?P<quote>['"])intent(?P=quote)\s*""")
+    openings = {opening for kind, start, stop, opening in braced_controls(code, loop, location)
+                if kind == "if" and condition.fullmatch(literals, start, stop)}
+    return unique([child for child in loop.children if child.open_at in openings], location)
+
+
+def key_records_text(intents, downs, text):
+    code = blank_comments(text, literals=False)
+    literals = blank_comments(text)
+    reader, owner = jarvis_entry_function(code, "read")
+    entry = reader.parent
+    location = f"{owner}.framed-lines.intent"
+    loop = framed_read_loop(code, reader, location)
+    intent = scripted_intent_block(code, literals, loop, location)
+    identity_call = re.compile(r"\s*(?P<name>intentIdentity)\s*\(\s*message\s*\)\s*;")
+    identity = unique(direct_matches(code, intent, identity_call, location), location + ".intentIdentity")
+
+    location = "JavaScript.entry-else.Session"
+    original = re.compile(rf"\s*(?P<name>const)\s+Session\s*=\s*{dotted_name('Protocol.Session')}\s*;")
+    session = unique(direct_matches(code, entry, original, location), location)
+    if direct_matches(code, entry, re.compile(r"\s*const\s+reduceKeyEvent\s*="), location):
+        raise Refused(f"locator={location} key-recorder-already-present")
+
+    raw = f'fs.appendFileSync({json.dumps(str(intents))}, JSON.stringify(message.intent) + "\\n");'
+    reduction = dedent(r"""
+        const reduceKeyEvent = Session.reduce;
+        Session.reduce = (state, event, restart) => {
+            const result = reduceKeyEvent(state, event, restart);
+            if (event.type === "talk-down") {
+                const after = result.state;
+                const row = { at: event.at, bound: Session.TOGGLE_DEBOUNCE_MS,
+                    accepted: after.input.kind === "held" && after.input.since === event.at,
+                    ignored: result.effects.length === 0 && JSON.stringify(after) === JSON.stringify(state) };
+                fs.appendFileSync(RECEIPTS, JSON.stringify(row) + "\n");
+            }
+            return result;
+        };
+    """).strip().replace("RECEIPTS", json.dumps(str(downs)))
+    separator = scripted_separator(text, entry, session.start("name"))
+    edits = (
+        (identity.end(), scripted_separator(text, intent, identity.start("name")) + raw),
+        (session.end(), separator + reduction.replace("\n", separator)),
+    )
+    for at, addition in sorted(edits, reverse=True):
+        text = text[:at] + addition + text[at:]
+    return text
+
+
+def prepare_key_records(file):
+    protected_depth, target = scripted_smoke_path(
+        os.environ.get("VGSHELL_WORLD_ROOT", ""), canonical_parts(file), SCRIPTED_DAEMON,
+        ("tree-jarvis-keys-",), "scripted-key-records", allow_repo=False,
+    )
+    gates = Path("/", *target[:protected_depth + 2], "jarvis-key-gates")
+    try:
+        info = gates.lstat()
+    except FileNotFoundError:
+        pass  # The scripted port creates this directory when it starts.
+    else:
+        if not stat.S_ISDIR(info.st_mode) or not owned(info):
+            raise Refused("unsafe-path=jarvis-key-record-directory")
+    intents = gates / "received-intents.jsonl"
+    downs = gates / "reducer-downs.jsonl"
+    for record in (intents, downs):
+        check_owned_record(record, "jarvis-key-record-owner-or-type")
+    mutate_file(protected_depth, target[:-1], target[-1], partial(key_records_text, intents, downs),
+                siblings=(SCRIPTED_FIXTURE,))
+
+
+SCRIPTED_MEDIA = "Object.assign(runner.ports, { capture: scripted.capture, brain: scripted.brain, playback: scripted.playback });"
+
+
+def instrument_daemon_text(gates, engine, indicator, text):
+    code = blank_comments(text, literals=False)
+    literals = blank_comments(text)
+    snapshot, owner = jarvis_entry_function(code, "snapshot")
+    location = f"{owner}.snapshot-event"
+    at, first, stop = wire_object(code, literals, (snapshot,), "runner.dispatch", "snapshot", location)
+    start, end, keyed = object_member(code, first, stop, "engine", location + ".engine")
+    if not keyed or re.fullmatch(rf"{dotted_name('engine.engine')}\s*\(\s*\)", code[start:end]) is None:
+        raise Refused(f"locator={location}.engine expected-engine-call")
+    loop, owner = scripted_read_loop(code)
+    pattern = re.compile(rf"\s*(?P<name>{dotted_name('audio.playbackSource')})\s*=\s*{dotted_name('engine.playbackSource')}\s*;")
+    body, anchor = first_hello_statement(code, loop, pattern, f"{owner}.audio.playbackSource")
+    installation = (
+        'const scripted = require("./scripted-fixture.js").ports(' + json.dumps(gates)
+        + ', engine, () => runner.state, event => runner.dispatch(event));',
+        "runner.ports.speech = scripted.speech;",
+        SCRIPTED_MEDIA,
+    )
+    separator = scripted_separator(text, body, anchor.start("name"))
+    edits = [(anchor.end(), anchor.end(), separator + separator.join(installation)), (start, end, json.dumps(engine))]
+    if indicator == "synthetic":
+        statement = 'runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });'
+        edits.append((at, at, statement + scripted_separator(text, snapshot, at)))
+    for start, stop, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[stop:]
+    return text
+
+
+def prepare_instrument(file, gates, engine, indicator):
+    if engine not in ("chained", "duplex") or indicator not in ("synthetic", "mapped"):
+        raise Refused("scripted-instrument=unknown-mode")
+    protected_depth, target = scripted_path(file, SCRIPTED_DAEMON, "scripted-instrument")
+    smoke = bool(os.environ.get("VGSHELL_WORLD_ROOT"))
+    gate_root = target[:protected_depth + (2 if smoke else 0)]
+    gate_parts = canonical_parts(gates)
+    if len(gate_parts) <= len(gate_root) or gate_parts[:len(gate_root)] != gate_root:
+        raise Refused("unsafe-path=scripted-instrument-gates")
+    # loads: scripts/fixtures/jarvis/scripted.js -- the instrument recipe copies the module beside the daemon
+    fixture_source = Path(__file__).resolve().parents[1] / "fixtures/jarvis/scripted.js"
+    mutate_file(protected_depth, target[:-1], target[-1], partial(instrument_daemon_text, gates, engine, indicator),
+                companion=(SCRIPTED_ENGINE, partial(scripted_engine_text, "ready")),
+                fixture=(SCRIPTED_FIXTURE, fixture_source.read_bytes()))
+
+
+def arrow_body(code, start, stop, scopes, location):
+    opening = BLOCK_BINDING_HEAD.match(code, start, stop)
+    if opening is None or "=>" not in code[start:opening.end()]:
+        raise Refused(f"locator={location} expected-arrow-body")
+    return unique([child for parent in scopes for child in parent.children
+                   if child.open_at == opening.end() - 1 and not code[child.close_at + 1:stop].strip()], location)
+
+
+def console_data_text(text):
+    code = blank_comments(text, literals=False)
+    literals = blank_comments(text)
+    loop, owner = scripted_read_loop(code)
+    location = f"{owner}.console"
+    audit_decl = re.compile(r"\s*const\s+auditFailures\s*=\s*")
+    body, audit = first_hello_statement(code, loop, audit_decl, location + ".auditFailures")
+    audit_end = statement_value_end(code, audit.end(), list(direct_tokens(code, body)), location, "initializer")
+    audit_scope = arrow_body(code, audit.end(), audit_end, (body,), location + ".auditFailures")
+    _, first, stop = wire_object(code, literals, (audit_scope,), "write", "audit-failures", location + ".auditFailures", guarded=True)
+    audit_start, audit_stop, audit_keyed = object_member(code, first, stop, "rows", location + ".auditFailures")
+
+    tasks_decl = re.compile(rf"\s*tasks\s*=\s*{dotted_name('TaskRunner.create')}\s*\(")
+    tasks = unique(direct_matches(code, body, tasks_decl, location), location + ".TaskRunner.create")
+    first, stop = object_call(code, body, tasks, location + ".TaskRunner.create")
+    start, end, keyed = object_member(code, first, stop, "changed", location + ".TaskRunner.create")
+    if not keyed:
+        raise Refused(f"locator={location}.TaskRunner.create.changed expected-keyed-property")
+    options = unique([child for child in body.children if child.open_at == first], location + ".TaskRunner.create.options")
+    task_scope = arrow_body(code, start, end, (options,), location + ".TaskRunner.create.changed")
+    scopes = statement_blocks(code, task_scope, location + ".TaskRunner.create.changed")
+    _, first, stop = wire_object(code, literals, scopes, "write", "task-list", location + ".task-list")
+    task_start, task_stop, task_keyed = object_member(code, first, stop, "rows", location + ".task-list")
+    if audit_keyed or task_keyed:
+        raise Refused(f"locator={location}.rows expected-shorthand")
+
+    accept = re.compile(rf"""\s*(?P<name>const)\s+message\s*=\s*{dotted_name('Protocol.accept')}\s*\(\s*line\s*,\s*(?P<quote>['"])shell(?P=quote)\s*\)\s*;""")
+    message = unique(direct_matches(code, loop, accept, location, literals), location + ".message")
+    separator = scripted_separator(text, loop, message.start("name"))
+    statements = (
+        'if (message.type === "intent" && ["task-stop", "task-open"].includes(message.intent)) {',
+        '    const rows = require("./scripted-fixture.js").consoleIntent(message);',
+        '    write({ v: 1, type: "task-list", gen: runner.state.gen, revision: context.revision, rows });',
+        "    continue;",
+        "}",
+    )
+    edits = [
+        (audit_start, audit_stop, 'rows: require("./scripted-fixture.js").consoleAudit()'),
+        (task_start, task_stop, 'rows: require("./scripted-fixture.js").consoleTasks()'),
+        (message.end(), message.end(), separator + separator.join(statements)),
+    ]
+    for start, stop, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[stop:]
+    return text
+
+
+def bubble_routes_text(old_gates, new_gates, text):
+    code = blank_comments(text, literals=False)
+    literals = blank_comments(text)
+    loop, owner = scripted_read_loop(code)
+    location = f"{owner}.bubble-routes"
+    scripted = re.compile(r"""\s*const\s+scripted\s*=\s*require\s*\(\s*(?P<module>['"][^'"\r\n]*['"])\s*\)\s*\.\s*ports\s*\(""")
+    hello, ports = first_hello_statement(code, loop, scripted, location + ".ports")
+    if literals[slice(*ports.span("module"))] not in string_spellings("./" + SCRIPTED_FIXTURE):
+        raise Refused(f"locator={location}.ports expected-fixture-module")
+    intent = scripted_intent_block(code, literals, loop, location + ".intent")
+    recorder = re.compile(rf"\s*{dotted_name('fs.appendFileSync')}\s*\(")
+    record = unique(direct_matches(code, intent, recorder, location), location + ".intent-receipt")
+    edits = []
+    for call, scope, suffix in ((ports, hello, ""), (record, intent, "/received-intents.jsonl")):
+        opening = call.end() - 1
+        closing = delimiter_end(code, opening, scope.close_at, location)
+        start, stop = comma_separated_spans(code, opening, closing, location)[0]
+        start, stop = value_span(code, start, stop, location)
+        if literals[start:stop] != json.dumps(old_gates + suffix):
+            raise Refused(f"locator={location} expected-predecessor-path suffix={suffix!r}")
+        edits.append((start, stop, json.dumps(new_gates + suffix)))
+    for start, stop, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[stop:]
+    return text
+
+
+def prepare_bubble_routes(file, old_gates, new_gates):
+    protected_depth, target = scripted_smoke_path(
+        os.environ.get("VGSHELL_WORLD_ROOT", ""), canonical_parts(file), SCRIPTED_DAEMON,
+        ("tree-jarvis-bubble-",), "bubble-routes", allow_repo=False,
+    )
+    sandbox = target[:protected_depth + 2]
+    for path, leaf in ((old_gates, "jarvis-key-gates"), (new_gates, "jarvis-bubble-gates")):
+        if canonical_parts(path) != (*sandbox, leaf):
+            raise Refused(f"unsafe-path=bubble-routes-{leaf}")
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode) or not owned(info):
+            raise Refused(f"unsafe-path=bubble-routes-{leaf}")
+    mutate_file(protected_depth, target[:-1], target[-1], partial(bubble_routes_text, old_gates, new_gates),
+                siblings=(SCRIPTED_FIXTURE,))
+
+
+def prepare_console_data(file):
+    protected_depth, target = scripted_smoke_path(
+        os.environ.get("VGSHELL_WORLD_ROOT", ""), canonical_parts(file), SCRIPTED_DAEMON,
+        ("tree-jarvis-console-",), "scripted-console-data",
+    )
+    mutate_file(protected_depth, target[:-1], target[-1], console_data_text, siblings=(SCRIPTED_FIXTURE,))
+
+
+def scripted_port_fields(code, start, stop, location):
+    opening = re.compile(r"\s*\{").match(code, start, stop)
+    if opening is None:
+        return None
+    first = opening.end() - 1
+    last = delimiter_end(code, first, stop, location)
+    if code[last + 1:stop].strip():
+        return None
+    property_pattern = re.compile(r"\s*([\w$]+)\s*:\s*scripted\s*\.\s*\1\s*")
+    fields = []
+    for left, right in comma_separated_spans(code, first, last, location):
+        if right == last and not code[left:right].strip():
+            continue
+        match = property_pattern.fullmatch(code, left, right)
+        if match is None:
+            return None
+        fields.append(match.group(1))
+    return sorted(fields)
+
+
+def held_approvals_text(text):
+    code = blank_comments(text, literals=False)
+    loop, owner = scripted_read_loop(code)
+    location = f"{owner}.scripted-media-ports"
+    scopes = list(statement_blocks(code, loop, location))
+    call_pattern = re.compile(rf"\s*(?P<callee>{dotted_name('Object.assign')})\s*\(")
+    target = re.compile(rf"\s*{dotted_name('runner.ports')}\s*")
+    matches = []
+    approved_scopes = set()
+    for scope in scopes:
+        for at in statement_starts(scope, direct_tokens(code, scope), scopes):
+            call = call_pattern.match(code, at, scope.close_at)
+            if call is None:
+                continue
+            opening = call.end() - 1
+            closing = delimiter_end(code, opening, scope.close_at, location)
+            end = re.compile(r"\s*;").match(code, closing + 1, scope.close_at)
+            args = comma_separated_spans(code, opening, closing, location)
+            if len(args) > 2 and not code[args[-1][0]:closing].strip():
+                args.pop()
+            if end is None or len(args) != 2 or target.fullmatch(code, *args[0]) is None:
+                continue
+            fields = scripted_port_fields(code, *args[1], location)
+            if fields == ["brain", "capture", "playback"]:
+                matches.append((scope, call.start("callee"), end.end()))
+            elif fields == ["approval", "release", "tools"]:
+                approved_scopes.add(scope.open_at)
+    scope, start, stop = unique(matches, location)
+    if scope.open_at in approved_scopes:
+        raise Refused(f"locator={location} unchanged")
+    statement = "Object.assign(runner.ports, { approval: scripted.approval, tools: scripted.tools, release: scripted.release });"
+    return text[:stop] + scripted_separator(text, scope, start) + statement + text[stop:]
+
+
+def prepare_held_approvals(file):
+    protected_depth, target = scripted_smoke_path(os.environ.get("VGSHELL_WORLD_ROOT", ""), canonical_parts(file),
+                                                 "jarvisd.js", ("tree-jarvis-bubble-",), "held-approvals")
+    mutate_file(protected_depth, target[:-1], target[-1], held_approvals_text, siblings=(SCRIPTED_FIXTURE,))
+
+
+NOTIFICATIONS_AUDIO_METHODS = {"dump-line": "dumpLine", "hold-entry": "holdEntry"}
+
+
+def notifications_audio_body(site, text):
+    code = blank_comments(text, literals=False)
+    method, _, _ = function_block(code, "Item", NOTIFICATIONS_AUDIO_METHODS[site])
+    return text[method.open_at + 1:method.close_at]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     jarvis = parser.add_mutually_exclusive_group()
-    jarvis.add_argument("--jarvis-launchers", nargs=3, metavar=("CHECKOUT", "TREE", "FIXTURE_ROOT"))
-    jarvis.add_argument("--jarvis-launcher-value", choices=JARVIS_LAUNCHERS, metavar="SITE")
     jarvis.add_argument("--jarvis-gate-daemon", nargs=3, metavar=("FILE", "GATE", "SEEN"))
+    jarvis.add_argument("--jarvis-scripted-engine", nargs=2, metavar=("FILE", "MODE"))
+    jarvis.add_argument("--jarvis-held-approvals", metavar="FILE")
+    jarvis.add_argument("--jarvis-instrument", nargs=4, metavar=("FILE", "GATES", "ENGINE", "INDICATOR"))
+    jarvis.add_argument("--jarvis-console-data", metavar="FILE")
+    jarvis.add_argument("--jarvis-row-control", nargs=2, metavar=("CONTROL", "TREE"))
+    jarvis.add_argument("--jarvis-key-records", metavar="FILE")
+    jarvis.add_argument("--jarvis-bubble-routes", nargs=3, metavar=("FILE", "OLD_GATES", "NEW_GATES"))
+    jarvis.add_argument("--network-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
+    jarvis.add_argument("--notifications-audio-body", choices=NOTIFICATIONS_AUDIO_METHODS, metavar="SITE")
+    jarvis.add_argument("--ai-usage-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
+    jarvis.add_argument("--ai-usage-origin", nargs=3, metavar=("PROVIDER", "SANDBOX", "PORT"))
     parser.add_argument("name", nargs="?", choices=MUTATIONS)
     parser.add_argument("sandbox", nargs="?")
     args = parser.parse_args()
+    if args.ai_usage_control is not None and args.ai_usage_control[0] not in AI_USAGE_CONTROLS:
+        parser.error("--ai-usage-control requires a named AI Usage control")
+    if args.ai_usage_origin is not None and args.ai_usage_origin[0] not in AI_USAGE_ORIGINS:
+        parser.error("--ai-usage-origin requires claude or gateway")
     fixture = any(value is not None for value in
-                  (args.jarvis_launchers, args.jarvis_launcher_value, args.jarvis_gate_daemon))
+                  (args.jarvis_gate_daemon,
+                   args.jarvis_scripted_engine, args.jarvis_held_approvals, args.jarvis_instrument,
+                   args.jarvis_console_data, args.jarvis_row_control, args.jarvis_key_records,
+                   args.jarvis_bubble_routes, args.network_control, args.notifications_audio_body,
+                   args.ai_usage_control, args.ai_usage_origin))
     if fixture and (args.name is not None or args.sandbox is not None):
-        parser.error("Jarvis fixture mode takes no mutation name or sandbox")
+        parser.error("fixture mode takes no mutation name or sandbox")
     if not fixture and (args.name is None or args.sandbox is None):
         parser.error("mutation name and sandbox are required")
     try:
-        if args.jarvis_launchers is not None:
-            prepare_jarvis(*args.jarvis_launchers)
-        elif args.jarvis_launcher_value is not None:
-            source = sys.stdin.buffer.read().decode("utf-8")
-            print(jarvis_launcher_value(args.jarvis_launcher_value, source))
-        elif args.jarvis_gate_daemon is not None:
+        if args.jarvis_gate_daemon is not None:
             prepare_jarvis_gate(*args.jarvis_gate_daemon)
+        elif args.jarvis_scripted_engine is not None:
+            prepare_scripted_engine(*args.jarvis_scripted_engine)
+        elif args.jarvis_held_approvals is not None:
+            prepare_held_approvals(args.jarvis_held_approvals)
+        elif args.jarvis_instrument is not None:
+            prepare_instrument(*args.jarvis_instrument)
+        elif args.jarvis_console_data is not None:
+            prepare_console_data(args.jarvis_console_data)
+        elif args.jarvis_row_control is not None:
+            prepare_jarvis_row_control(*args.jarvis_row_control)
+        elif args.jarvis_key_records is not None:
+            prepare_key_records(args.jarvis_key_records)
+        elif args.jarvis_bubble_routes is not None:
+            prepare_bubble_routes(*args.jarvis_bubble_routes)
+        elif args.network_control is not None:
+            prepare_network_control(*args.network_control)
+        elif args.notifications_audio_body is not None:
+            source = sys.stdin.buffer.read().decode("utf-8")
+            sys.stdout.write(notifications_audio_body(args.notifications_audio_body, source))
+        elif args.ai_usage_control is not None:
+            prepare_ai_usage_control(*args.ai_usage_control)
+        elif args.ai_usage_origin is not None:
+            prepare_ai_usage_origin(*args.ai_usage_origin)
         else:
-            mutate(os.environ.get("VGSHELL_WORLD_ROOT", ""), args.sandbox, args.name)
+            mutate_named_tree(os.environ.get("VGSHELL_WORLD_ROOT", ""), args.sandbox,
+                              args.name, MUTATIONS[args.name])
     except (OSError, ValueError) as error:
-        name = "jarvis-gate-daemon" if args.jarvis_gate_daemon is not None else "jarvis-launchers" if fixture else args.name
+        if args.jarvis_gate_daemon is not None:
+            name = "jarvis-gate-daemon"
+        elif args.jarvis_scripted_engine is not None:
+            name = "jarvis-scripted-engine"
+        elif args.jarvis_held_approvals is not None:
+            name = "jarvis-held-approvals"
+        elif args.jarvis_instrument is not None:
+            name = "jarvis-instrument"
+        elif args.jarvis_console_data is not None:
+            name = "jarvis-console-data"
+        elif args.jarvis_row_control is not None:
+            name = args.jarvis_row_control[0]
+        elif args.jarvis_key_records is not None:
+            name = "jarvis-key-records"
+        elif args.jarvis_bubble_routes is not None:
+            name = "jarvis-bubble-routes"
+        elif args.network_control is not None:
+            name = args.network_control[0]
+        elif args.notifications_audio_body is not None:
+            name = args.notifications_audio_body
+        elif args.ai_usage_control is not None:
+            name = args.ai_usage_control[0]
+        elif args.ai_usage_origin is not None:
+            name = "ai-usage-origin"
+        else:
+            name = args.name
         print(f"smoke-mutation: refused name={name} {error}", file=sys.stderr)
         return 2
     return 0

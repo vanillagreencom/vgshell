@@ -113,7 +113,7 @@ def check(result):
 result = run("popup-readiness", source)
 check(result)
 print("test-qml-smoke: case=popup-readiness row_exit=1 cause_status=1 cleanup=complete failures=1 behaviour=1")
-needle = 'row_class=operation fail "bluetooth: native popup proof failed status=$?"'
+needle = 'row_class=operation fail "bluetooth: native popup proof failed status=$bt_popup_status"'
 assert source.count(needle) == 1
 mutant = source.replace(needle, ":")
 assert mutant != source

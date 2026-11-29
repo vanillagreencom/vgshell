@@ -1,6 +1,7 @@
 # Sourced by qml-smoke.sh; owns the sandbox and shared readers.
 # loads: scripts/smoke/persisted-inputs.py scripts/smoke/evidence.py scripts/smoke/gpu-fence.sh -- the helpers the harness runs for every row
 # loads: scripts/smoke/Probe.qml -- the probe the harness hands every nested shell
+# loads: scripts/smoke/startup-controls.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- startup controls run the structural editor and its QML readers in a child process
 # loads: scripts/smoke/pointer/* scripts/smoke/toplevel/* scripts/smoke/sink/* scripts/smoke/keyboard/* -- the sources the harness compiles for every row
 # loads: scripts/smoke/fixtures/plugins/acme.tick/* -- the fixture plugin the default user file places for every row
 # loads: scripts/smoke/fixtures/devices/stand-in.py scripts/smoke/fixtures/devices/rfkill.json -- the device stand-ins devices.sh starts for every row
@@ -169,46 +170,49 @@ home="$sandbox/home"; mkdir -p "$home/.config/hypr"
 # root until that owner removes the whole root after namespace exit.
 tree_harness_copy "$repo" "$sandbox/repo" "${source_tree:-$repo}"
 tree_harness_engine "${source_tree:-$repo}" "$sandbox/repo" "$home/.local/share"
-python3 - "$repo" "$sandbox/repo" <<'PY'
+python3 - "$sandbox/repo" <<'PY'
 import pathlib, shutil, sys
-source, target = map(pathlib.Path, sys.argv[1:])
+target = pathlib.Path(sys.argv[1])
 # The copy ships no target: each would detect the host's own application on
 # PATH, and its reload hook would signal that application in the live
 # session. The rows add the fixture targets they read.
 shutil.rmtree(target / "themes/targets")
 (target / "themes/targets").mkdir()
-# Qt caches a directory's file names when it first loads from it. Prepare
-# every layer mask copy before any host or earlier control reads Hosts.
-text = (source / "shell/Hosts/OverlaySurface.qml").read_text()
-for name, old, new in (
-    ("NoLeft", "model: surface.inputItems", "model: surface.inputItems.slice(1)"),
-    ("NoRight", "model: surface.inputItems", "model: surface.inputItems.slice(0, 1)"),
-    ("NoMask", "mask: inputAll ? null : inputRegion", "mask: inputAll ? null : null"),
-    ("NoAncestors", "lineage: surface.lineageOf(modelData)", "lineage: [modelData]"),
-):
-    assert text.count(old) == 1, f"{name}: mutation must match once"
-    changed = text.replace(old, new)
-    assert changed != text
-    (target / f"shell/Hosts/OverlaySurface{name}.qml").write_text(changed)
-# The component module's directory is cached before the frame row runs.
-text = (source / "shell/Ui/feedback/VoiceOrb.qml").read_text()
-changed = text
-for old, new in (
-    ("Theme.motion.scale > 0 && Theme.voiceOrb.period > 0", "true"),
-    (" / Theme.voiceOrb.period", " / Math.max(1, Theme.voiceOrb.period)"),
-):
-    assert changed.count(old) == 1, "orb frame control: mutation must match once"
-    changed = changed.replace(old, new)
-assert changed != text
-(target / "shell/Ui/feedback/VoiceOrbFrameControl.qml").write_text(changed)
 PY
-tree_smoke_observer "$repo" "$sandbox/repo"
+
+# Prepare source bytes in the mutation's private tree before publishing to
+# a directory the shell has not read.
+publish_file_control() { # MUTATION SOURCE_PATH DESTINATION EDITOR...
+  local name="$1" file="$2" target="$3" stage="$sandbox/tree-$1"
+  shift 3
+  [[ $name =~ ^[[:alnum:]][[:alnum:]-]*$ && $target == "$sandbox/"* ]] || return 1
+  [[ ! -e $target && ! -L $target ]] || return 1
+  mkdir -m 700 -- "$stage" &&
+    install -D -m 644 -- "$repo/$file" "$stage/$file" &&
+    "$@" "$name" "$sandbox" &&
+    mv -T -- "$stage/$file" "$target"
+}
+# Qt caches the first listing of each QML directory. Publish the checkout's
+# startup controls before either module loads, including for archived trees.
+startup_editor=(python3 -B "$repo/scripts/smoke/startup-controls.py")
+publish_file_control harness-layer-no-left shell/Hosts/OverlaySurface.qml "$sandbox/repo/shell/Hosts/OverlaySurfaceNoLeft.qml" "${startup_editor[@]}" || exit 1
+publish_file_control harness-layer-no-right shell/Hosts/OverlaySurface.qml "$sandbox/repo/shell/Hosts/OverlaySurfaceNoRight.qml" "${startup_editor[@]}" || exit 1
+publish_file_control harness-layer-no-mask shell/Hosts/OverlaySurface.qml "$sandbox/repo/shell/Hosts/OverlaySurfaceNoMask.qml" "${startup_editor[@]}" || exit 1
+publish_file_control harness-layer-no-ancestors shell/Hosts/OverlaySurface.qml "$sandbox/repo/shell/Hosts/OverlaySurfaceNoAncestors.qml" "${startup_editor[@]}" || exit 1
+publish_file_control harness-voice-frame shell/Ui/feedback/VoiceOrb.qml "$sandbox/repo/shell/Ui/feedback/VoiceOrbFrameControl.qml" "${startup_editor[@]}" || exit 1
+unset startup_editor
+
+if [[ -n ${rev:-} ]]; then
+  tree_smoke_observer "$repo" "$sandbox/repo" archive
+else
+  tree_smoke_observer "$repo" "$sandbox/repo"
+fi
 repo="$sandbox/repo"
 # The device fakes, their stand-ins and guards; the paths it names go in
 # every sandbox process's environment below.
 source "$repo/scripts/smoke/devices.sh"
-# The one authentication log: every sentinel below appends `<name> <argv>`
-# to it, and rows/auth-sentinel.sh, the last row, requires it empty.
+# Authentication sentinels record forbidden calls here. The last row,
+# rows/auth-sentinel.sh, requires an empty log.
 auth_log="$sandbox/auth-sentinel.calls"
 # bin/vgshell-browser-policy sets its own PATH to the system directories and
 # runs sudo from there, so no PATH sentinel can stand before its sudo. The
@@ -243,10 +247,18 @@ hl.config({
     -- /tmp. nested_xwayland_check below fails a run that reads it on.
     xwayland = { enabled = false },
 })
--- Empty workspaces the compositor keeps alive, so the bar draws more than
--- one workspace pill and one whose label is wider than the pill's floor.
-hl.workspace_rule({ workspace = "2", persistent = true })
-hl.workspace_rule({ workspace = "100", persistent = true })
+local function apply_smoke_workspace_rules(rules)
+    for _, rule in ipairs(rules) do hl.workspace_rule(rule) end
+end
+-- The workspaces scene supplies its own table and applies it after the
+-- held monitor layout. Otherwise the persistent workspaces let the bar
+-- draw multiple pills, including one wider than the pill's floor.
+if vgs_smoke_workspace_rules == nil then
+    apply_smoke_workspace_rules({
+        { workspace = "2", persistent = true },
+        { workspace = "100", persistent = true },
+    })
+end
 LUA
 # mode_hold_file: the monitor rule a row holds, which hold_mode writes and
 # release_mode removes. The configuration loads it after its default rule,
@@ -378,36 +390,34 @@ if ! devices_vpn_state="$(devices_vpn_state_file)"; then
   printf 'qml-smoke: vpn-state-file=failed %s\n' "$devices_vpn_state"
   exit 1
 fi
-# The sandbox copy of bin/vgshell-sudo-grant resolves every path and
-# command in $sudo_grant_root, its `prefix=` line rewritten to it, since it
-# pins its PATH to the system directories and no PATH sentinel can stand
-# before its sudo. The tree's sudo is a copy of the sudo sentinel and the
-# tree holds no root half, so the status read every holder of `sudo` starts,
-# whichever plugins the set starts with, prints root-half=absent and runs no
-# sudo; usr/bin links the tools that read runs.
-sudo_grant_root="$sandbox/sudo-root"
-if [[ -e $repo/bin/vgshell-sudo-grant ]]; then
-  mkdir -p -- "$sudo_grant_root/usr/bin" "$sudo_grant_root/usr/local/bin" "$sudo_grant_root/etc/sudoers.d"
-  for tool in awk cmp date env grep id readlink; do
-    if ! found="$(command -v "$tool")"; then
-      printf 'qml-smoke: sudo-grant-tree=failed missing=%s\n' "$tool"
-      exit 1
-    fi
-    ln -sfn -- "$found" "$sudo_grant_root/usr/bin/$tool"
-  done
-  cp -- "$shim/sudo" "$sudo_grant_root/usr/bin/sudo"
-  if ! sudo_grant_state="$(python3 - "$repo/bin/vgshell-sudo-grant" "$sudo_grant_root" <<'PY'
-import sys
-path, root = sys.argv[1:]
-text = open(path).read()
-if text.count("\nprefix=\n") != 1:
-    print("prefix-line-count=%d" % text.count("\nprefix=\n")); sys.exit(1)
-open(path, "w").write(text.replace("\nprefix=\n", "\nprefix=" + root + "\n"))
-PY
-)"; then
-    printf 'qml-smoke: sudo-grant-tree=failed %s\n' "$sudo_grant_state"
-    exit 1
+# SudoGrant.qml probes an absolute path, so the PATH sentinel cannot
+# intercept it. The disposable tree supplies only the inactive reading.
+install_sudo_grant_stand_in() { # OWNED_TREE AUTH_LOG
+  local target="$1/bin/vgshell-sudo-grant" log="$2" staged
+  [[ ! -L $target ]] || return 1
+  [[ -e $target ]] || return 0
+  [[ -f $target && -O $target ]] || return 1
+  staged="$(mktemp -- "$target.XXXXXX")" || return
+  if {
+    cat <<'SH' &&
+#!/bin/bash -p
+if [[ $# == 1 && $1 == status ]]; then
+  printf '%s\n' 'sudo-grant=inactive root-half=absent'
+  exit 0
+fi
+SH
+    printf '%s%q\n%s\n%s\n' \
+      'printf "%s\n" "vgshell-sudo-grant refused=arguments" >>' "$log" \
+      'printf "%s\n" "sudo-grant-fixture: refused=arguments" >&2' 'exit 2'
+  } >"$staged" && chmod 755 -- "$staged" && mv -T -- "$staged" "$target"; then
+    return 0
   fi
+  rm -f -- "$staged"
+  return 1
+}
+if ! install_sudo_grant_stand_in "$repo" "$auth_log"; then
+  printf 'qml-smoke: sudo-grant-fixture=failed path=%s\n' "$repo/bin/vgshell-sudo-grant"
+  exit 1
 fi
 # A row that needs one of the sentinels to answer its own way stands over
 # it with sentinel_stand_over FILE, the script on stdin, and puts it back
@@ -2929,6 +2939,34 @@ copy_tree() { # NAME [SOURCE]
   for dir in config themes; do ln -s -- "$source/$dir" "$tree/$dir" || return; done
   for file in VERSION LICENSE README.md; do cp -- "$source/$file" "$tree/$file" || return; done
 }
+
+# The scanner reads installed plugins before bundled ones, and snapshots
+# the whole plugin before loading it. Publish only a complete, mutated copy.
+publish_plugin_control() { # MUTATION PLUGIN OWNED_MODULE_VAR [ASSET]
+  local name="$1" id="$2" tree="$sandbox/tree-$1" asset="${4-}" module entry asset_copy
+  [[ $name =~ ^[[:alnum:]][[:alnum:]-]*$ && $id =~ ^[[:alnum:]][[:alnum:].-]*$ ]] || return 1
+  module="$tree/shell/plugins/$id"
+  entry="$home/.config/vgshell/plugins/$id"
+  mkdir -- "$tree" &&
+    mkdir -p -- "$tree/shell/plugins" &&
+    cp -R -- "$repo/shell/plugins/$id" "$module" || return
+  if [[ -n $asset ]]; then
+    asset_copy="$module/${asset##*/}"
+    [[ -f $asset && ! -L $asset && ! -e $asset_copy && ! -L $asset_copy ]] || return 1
+    cp -- "$asset" "$asset_copy" || return
+  fi
+  python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox" &&
+    ln -sT -- "$module" "$entry" || return
+  printf -v "$3" '%s' "$module"
+  [[ -L $entry ]]
+}
+
+release_plugin_control() { # PLUGIN OWNED_MODULE
+  local entry="$home/.config/vgshell/plugins/$1" target
+  [[ -L $entry ]] && target="$(readlink -- "$entry")" && [[ $target == "$2" ]] || return 1
+  unlink -- "$entry"
+}
+
 # fixed_builtin_layout FILE: emit the given layout with the fixture in
 # place of Clock. Both shipped defaults and the row's user file take the
 # substitution so the same placement rule can restore the removed item.
@@ -2947,24 +2985,22 @@ print(json.dumps(profile))
 PY
 }
 
-# Give the ordinary Bar catalogue a fixed member in a disposable tree.
-# The production repeater, wrapper and registration still own its lifetime.
+# Serve the test-owned bar through the copied vgs.bar manifest.
 copy_fixed_builtin_tree() { # NAME
-  local name="$1" tree="$sandbox/tree-$1"
+  local name="$1" tree="$sandbox/tree-$1" bar="$sandbox/tree-$1/shell/plugins/vgs.bar"
   copy_tree "$name" || return
-  edit_tree "$name" shell/plugins/vgs.bar/Bar.qml \
-    $'readonly property var builtinNames: []\n    readonly property var builtinLabels: ({})' \
-    $'readonly property var builtinNames: Object.keys(builtinLabels)\n    readonly property var builtinLabels: ({ "fixed-item": "Fixed item" })' || return
-  edit_tree "$name" shell/plugins/vgs.bar/Builtin.qml \
-    'Accessible.name: root.barItem.familyLabels[root.family]' \
-    'Accessible.name: root.family === "" ? root.barItem.builtinLabels[root.name] : root.barItem.familyLabels[root.family]' || return
-  edit_tree "$name" shell/plugins/vgs.bar/Builtin.qml \
-    $'frameHideText: "Remove " + root.family\n        frameHideIcon: "trash"' \
-    $'frameHideText: root.family === "" ? "Hide" : "Remove " + root.family\n        frameHideIcon: root.family === "" ? "eye-off" : "trash"' || return
-  edit_tree "$name" shell/plugins/vgs.bar/Builtin.qml \
-    'sourceComponent: root.family === "gap" ? gap : separator' \
-    $'sourceComponent: root.name === "fixed-item" ? fixedItem : root.family === "gap" ? gap : separator\n            Component { id: fixedItem; FixedItem { label: root.barItem.builtinLabels[root.name] } }' || return
-  cp -- "$repo/scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml" "$tree/shell/plugins/vgs.bar/" || return
+  [[ -f $bar/manifest.json && ! -L $bar/manifest.json ]] || return 1
+  cp -- "$repo/scripts/smoke/fixtures/FixtureBar.qml" \
+    "$repo/scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml" "$bar/" || return
+  python3 - "$bar/manifest.json" <<'PY' || return
+import json, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+manifest = json.loads(path.read_text())
+manifest["entryPoints"]["bar"] = "FixtureBar.qml"
+path.write_text(json.dumps(manifest, indent=2) + "\n")
+PY
   unlink -- "$tree/config" || return
   cp -R -- "$repo/config" "$tree/config" || return
   fixed_builtin_layout "$repo/config/shell.json" >"$tree/config/shell.json"
@@ -2974,6 +3010,11 @@ copy_fixed_builtin_tree() { # NAME
 # Fail the row unless OLD occurs once and the file changes.
 edit_tree() { # NAME FILE OLD NEW
   local path="$sandbox/tree-$1/$2"
+  # The canonical source path still names the product for validation. The
+  # copied startup directives in the generated entry are read by qs itself.
+  if [[ $2 == shell/shell.qml && $3 != '//@ pragma '* ]]; then
+    path="$sandbox/tree-$1/shell/SmokeProduct.qml"
+  fi
   cp -- "$path" "$path.orig"
   if python3 -c '
 import sys
@@ -4060,14 +4101,14 @@ set_aside_shipped_panes() { # LIST
 # not a link, and byte for byte the copy $tui_fixtures holds under the
 # plugin's id; any error in that check is a refusal. Every other plugin
 # script, and every core command, such as the sudo grant or a plugin
-# update, becomes `true`, with the plugin's --plugin and --dir dropped:
-# the presenter still writes the run's records, with code 0, so the
-# shell sees the run start and end, and a row reads the argv it recorded,
-# never an effect of the script. A refused plugin script also adds the line
+# update, becomes `true` by default, with the plugin's --plugin and --dir
+# dropped. Named notice fixtures replace core requirement commands only.
+# The presenter still writes the run's records, and the row reads the
+# original argv. A refused plugin script also adds the line
 # `<record key or -> <plugin id> <script>` to $tui_refused, which
 # rows/tui-guard.sh reads. A terminal handed no presenter runs nothing.
 #
-# While the file $sandbox/run-hold exists, the replacement `true` waits for
+# While the file $sandbox/run-hold exists, a held replacement waits for
 # it to go, polled every 0.05 s, so a row can read the shell while a run is
 # live. The wait ends after 2400 polls, 120 s, whatever the file does: a
 # ceiling well past the longest held section's polls, not a measurement,
@@ -4082,18 +4123,33 @@ tui_record="$sandbox/tui-argv"
 tui_refused="$sandbox/tui-refused.calls"
 tui_fixtures="$sandbox/tui-fixtures"
 tui_self="$(readlink -f -- "$repo/bin/vgshell-tui")"
+notice_review_tree="$sandbox/notice-review-owner"
+notice_review_proof="$sandbox/notice-review.jsonl"
+install_fails="$sandbox/install-fails"
+notice_check_mode="$sandbox/notice-check-mode"
+notice_check_proof="$sandbox/notice-check.jsonl"
 : >"$tui_refused"
-terminal_stand_in() { # [windowless]
-  local window
-  case "${1:-}" in
-    "") window=yes ;;
+terminal_stand_in() { # [windowless|notice-review|notice-install-failure|install-exit-failure]
+  local mode="${1:-}" window=yes
+  case "$mode" in
+    ""|notice-review|notice-install-failure|install-exit-failure) ;;
     windowless) window=no ;;
-    *) fail "terminal_stand_in: mode=$1 unknown"; return 1 ;;
+    *) fail "terminal_stand_in: mode=$mode unknown"; return 1 ;;
   esac
   {
     printf '#!/usr/bin/env bash\n'
-    printf 'record=%q refused=%q fixtures=%q hold=%q toplevel=%q window=%q display_client=%q\n' \
-      "$tui_record" "$tui_refused" "$tui_fixtures" "$sandbox/run-hold" "$sandbox/toplevel" "$window" "$sandbox/display-client"
+    printf 'record=%q refused=%q fixtures=%q hold=%q toplevel=%q window=%q display_client=%q mode=%q\n' \
+      "$tui_record" "$tui_refused" "$tui_fixtures" "$sandbox/run-hold" "$sandbox/toplevel" "$window" "$sandbox/display-client" "$mode"
+    printf 'traffic_hold=%q\n' "$sandbox/traffic/tui-hold"
+    if [[ $mode == notice-review || $mode == notice-install-failure ]]; then
+      printf 'install_fails=%q failing_install=%q\n' "$install_fails" "$repo/scripts/smoke/fixtures/failing-install.js"
+    fi
+    if [[ $mode == notice-review ]]; then
+      printf 'review_route=%q review_owner=%q review_proof=%q\n' \
+        "$repo/scripts/fixtures/pkg-review/route-owner.js" "$notice_review_tree/bin/vgshell-pkg" "$notice_review_proof"
+      printf 'check_install=%q check_mode=%q check_proof=%q check_command=%q\n' \
+        "$repo/scripts/smoke/fixtures/package-check-install.js" "$notice_check_mode" "$notice_check_proof" "$shim/vgs-smoke-old"
+    fi
     cat <<'EOF'
 : >"$record.next"
 for a; do printf '%s\n' "$a" >>"$record.next"; done
@@ -4134,12 +4190,36 @@ fixture() {
 }
 if [[ -n $plugin || -n $dir ]] && fixture; then
   run=("${presenter[@]}" "$@")
+  # Record stock argv above. Only the verified Traffic fixture takes this gate.
+  if [[ $plugin == vgs.traffic && $key == vgs.traffic/bandwhich && $script == tui/bandwhich.sh &&
+        $# == 2 && -f $traffic_hold && ! -L $traffic_hold && -O $traffic_hold ]]; then
+    run+=("$traffic_hold")
+  fi
 else
+  replacement=()
+  wait_for_release=yes
   if [[ -n $plugin || -n $dir ]]; then
     printf '%s %s %s\n' "$key" "${plugin:--}" "${script:--}" >>"$refused"
+  else
+    case "$mode:$key" in
+      notice-review:core/requirements-install|notice-review:core/requirements-update|notice-review:core/requirements-retry|\
+      notice-install-failure:core/requirements-install|notice-install-failure:core/requirements-update)
+        if [[ $mode == notice-review && -e $check_mode ]]; then
+          replacement=(/usr/bin/node "$check_install" "$check_mode" "$check_proof" "$check_command" "${@:2}")
+        elif [[ -e $install_fails ]]; then
+          replacement=(/usr/bin/node "$failing_install" "${@:4}")
+        elif [[ $mode == notice-review ]]; then
+          replacement=(/usr/bin/node "$review_route" --surface success --owner "$review_owner" --proof "$review_proof" --route "$key" "${@:4}")
+        fi ;;
+      install-exit-failure:core/requirements-install)
+        replacement=(false)
+        wait_for_release=no ;;
+    esac
   fi
-  if [[ -e $hold ]]; then
-    run=("${kept[@]}" -- sh -c 'n=0; while [ -e "$1" ] && [ "$n" -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done' sh "$hold")
+  if [[ -e $hold && $wait_for_release == yes ]]; then
+    run=("${kept[@]}" -- sh -c 'n=0; while [ -e "$1" ] && [ "$n" -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done; shift; if [ "$#" -gt 0 ]; then exec "$@"; fi' sh "$hold" "${replacement[@]}")
+  elif (( ${#replacement[@]} > 0 )); then
+    run=("${kept[@]}" -- "${replacement[@]}")
   else
     run=("${kept[@]}" -- true)
   fi
@@ -4161,20 +4241,8 @@ EOF
     return 1
   fi
 }
-# terminal_fails_install [FLAG]: the stand-in terminal_stand_in wrote ends
-# core/requirements-install with code 1, while FLAG exists when one is
-# named. terminal_stand_in writes it back.
-terminal_fails_install() { # [FLAG]
-  python3 - "$tui_terminal" "${1:-}" <<'PY_FAILS'
-import pathlib, shlex, sys
-path, flag = pathlib.Path(sys.argv[1]), sys.argv[2]
-text = path.read_text()
-needle = 'if [[ $window == yes ]]; then\n'
-assert text.count(needle) == 2
-when = '$key == core/requirements-install' + (' && -e ' + shlex.quote(flag) if flag else '')
-path.write_text(text.replace(needle, 'if [[ ' + when + ' ]]; then run=("${kept[@]}" -- false); fi\n' + needle, 1))
-PY_FAILS
-}
+# Agent Debug captures need the presenter's immediate exit 1 with no package outcome.
+terminal_fails_install() { terminal_stand_in install-exit-failure; }
 # pkg_stub DETECT_JSON [HOLDER]: bin/vgshell-pkg in the checkout answers
 # `detect --json` with DETECT_JSON, or fails detection for "". availability
 # uses the real read-only owner and fixture curl; every other command is
@@ -4206,13 +4274,23 @@ tui_refusal_shipped() { # ID SCRIPT
 }
 # The judges' predicates: the one statement of each fact rows/auth-sentinel.sh,
 # rows/tui-guard.sh and smoke_judge_reading read.
-# auth_sentinel_files: every file a privileged call reaches in place of the
-# host's, the sentinels on the shell's PATH and the tree's browser-policy
-# writer. A missing writer is no sentinel.
+# auth_sentinel_files: the PATH sentinels and the tree's stand-ins for
+# absolute commands. Some archived trees ship no grant helper.
 auth_sentinel_files=("${auth_sentinels[@]/#/$shim/}" "$repo/bin/vgshell-browser-policy")
-# sentinel_state FILE: `sentinel` while FILE logs to $auth_log, as every
-# sentinel does, else `replaced`.
-sentinel_state() { if grep -q -F -- "$auth_log" "$1" 2>/dev/null; then echo sentinel; else echo replaced; fi; }
+if [[ -e $repo/bin/vgshell-sudo-grant ]]; then
+  auth_sentinel_files+=("$repo/bin/vgshell-sudo-grant")
+fi
+# sentinel_state FILE: `sentinel` when FILE names the auth log, either
+# in literal text or shell-quoted for a redirection.
+sentinel_state() {
+  local quoted_log
+  printf -v quoted_log '%q' "$auth_log"
+  if grep -Fq -e "$auth_log" -e "$quoted_log" -- "$1" 2>/dev/null; then
+    echo sentinel
+  else
+    echo replaced
+  fi
+}
 # command_placement NAME FILE: `first` when NAME resolves to FILE on the
 # PATH every sandbox shell starts with, else `resolves=<what it resolves
 # to>`.
@@ -4540,7 +4618,8 @@ source "$repo/scripts/smoke/leaks.sh"
 # rows in a fresh world. The ERR trap, errexit and errtrace in
 # force before the row come back after it. A row that must undo its
 # state when it ends early names the command in smoke_row_abandon, which
-# runs only then, with the same failed-command trap. The first trap writes
+# runs only then, with the same failed-command trap and a fresh IPC timeout
+# log. The first trap writes
 # the command and source location, including when a subshell fails first.
 # Before undo runs, the row ends its new child processes and their children
 # through pidfds; pre-row children and the shell and device owners stay.
@@ -4611,7 +4690,8 @@ smoke_row() { # NAME [DIR]
   smoke_row_cpu_started="$(smoke_row_mark "$smoke_rows_cpu_us" "$(cpu_some_us)")"
   smoke_row_host_started="$(smoke_row_mark "$smoke_rows_host_us" "$(host_cpu_some_us)")"
   local smoke_row_flags smoke_row_trap smoke_row_err=0 smoke_row_status=0 smoke_row_abandon=()
-  local ipc_timeout_log="$sandbox/rows/$1.ipc-timeout.log"
+  local smoke_row_ipc_timeout_log="$sandbox/rows/$1.ipc-timeout.log"
+  local ipc_timeout_log="$smoke_row_ipc_timeout_log"
   local devices_private_shim=""
   local smoke_row_children smoke_row_owner=$BASHPID smoke_row_child smoke_row_active_jobs smoke_row_source_status=0 smoke_row_abandon_status=0
   local smoke_row_fault="$sandbox/rows/$1.command" smoke_row_faults=() smoke_row_abandon_faults=()
@@ -4763,6 +4843,8 @@ PY
       done
       if [[ ${#smoke_row_abandon[@]} -gt 0 ]]; then
         smoke_row_fault+=.abandon
+        ipc_timeout_log="$sandbox/rows/$smoke_row_name.abandon.ipc-timeout.log"
+        : >"$ipc_timeout_log"
         smoke_row_status=0
         set -e
         "${smoke_row_abandon[@]}"
@@ -4773,6 +4855,10 @@ PY
         smoke_row_abandon_status=$smoke_row_status
         smoke_row_status=$smoke_row_source_status
         set +e
+        if ! ipc_timeout_check "$smoke_row_name: abandon" && [[ $smoke_row_abandon_status == 0 ]]; then
+          smoke_row_abandon_status=124
+        fi
+        ipc_timeout_log="$smoke_row_ipc_timeout_log"
       fi
     fi
     printf '%s\n' "$smoke_row_marker"
@@ -4794,7 +4880,9 @@ PY
   # held-mode reset it is an operation failure, never a reset the verdict
   # excuses: every check after the failed command is lost.
   [[ $smoke_row_status == 0 ]] || row_class=operation fail "$smoke_row_name: a command outside every check failed status=$smoke_row_status, command=[$smoke_row_command] at=${smoke_row_faults[1]}:${smoke_row_faults[2]}, and the row's later checks did not run"
-  [[ $smoke_row_abandon_status == 0 ]] || row_class=operation fail "$smoke_row_name: abandon failed status=$smoke_row_abandon_status command=[$smoke_row_abandon_command] at=${smoke_row_abandon_faults[1]}:${smoke_row_abandon_faults[2]}"
+  if [[ ${#smoke_row_abandon_faults[@]} -gt 0 ]]; then
+    row_class=operation fail "$smoke_row_name: abandon failed status=$smoke_row_abandon_status command=[$smoke_row_abandon_command] at=${smoke_row_abandon_faults[1]}:${smoke_row_abandon_faults[2]}"
+  fi
   if [[ -z $smoke_row_count ]]; then
     fail "$smoke_row_name: its output did not drain within ${smoke_row_drain_s}s: $smoke_row_out"
   elif [[ $smoke_row_count -gt 0 ]]; then

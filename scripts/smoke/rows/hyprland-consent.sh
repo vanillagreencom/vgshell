@@ -11,6 +11,7 @@
 # leaves: layers options
 # loads: bin/vgshell bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: shell/Core/HyprlandLayer.qml config/shell.json shell/Hosts/NoticeHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 if [[ ${hc_running:-false} != true ]]; then
   hc_running=true
@@ -243,7 +244,7 @@ expect_poll "the welcome still offers its original consent after the newer file"
 # to receive the keyboard. The same native-focus reader must reject it.
 stop_shell
 if copy_tree notice-reference-retained \
-  && edit_tree notice-reference-retained shell/Hosts/NoticeHost.qml 'host.reference = continuation;' 'host.reference = null;'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" notice-reference-retained "$sandbox"; then
   start_shell "$sandbox/tree-notice-reference-retained" "$sandbox/notice-reference-retained.log" || fail "the retained-origin control starts"
   terminal_ready "reference control"
   expect_poll "control: the pending welcome has actual keyboard focus" true ipc smoke noticeFocused
@@ -260,6 +261,8 @@ if copy_tree notice-reference-retained \
   release_runs
   expect_run_end "control: the editor ends" core/edit
   stop_shell
+else
+  fail "the retained-origin control could not prepare its copy"
 fi
 start_shell "$repo" "$sandbox/notice-reference-restored.log" || fail "the shell returns after the notice-reference control"
 expect_poll "the welcome returns with its consent unchanged after the control" "$welcome_shape_asking" welcome_shape
@@ -278,9 +281,9 @@ expect_poll "Connect keeps the loading line first" "$wire_line" head -n 1 -- "$h
 expect_poll "Connect changes no other hyprland.lua byte" same tail_matches_harness
 expect_poll "Hyprland reloads the consent-wired layer without config errors" '[]' hypr_reload_errors
 
-# Hold only the acceptance callback until the editor has mapped. The
-# source-first yield must already have released its keyboard at that
-# barrier; restoring the late yield is the same native reader's control.
+# Pause before the file probe and again after opening the editor. The
+# source-first yield must already have released its keyboard at both
+# barriers. The late yield is the same native reader's control.
 notice_order_saved="$sandbox/notice-order-user.json"
 cp -- "$home/.config/vgshell/shell.json" "$notice_order_saved"
 notice_order_newer() {
@@ -299,29 +302,13 @@ notice_order_mapped() { hypr -j clients | py_reply 'import json,sys; print(sum(c
 for notice_order in early late; do
   stop_shell
   cp -- "$notice_order_saved" "$home/.config/vgshell/shell.json.tmp" && mv -T -- "$home/.config/vgshell/shell.json.tmp" "$home/.config/vgshell/shell.json"
-  copy_tree "notice-order-$notice_order"
-  edit_tree "notice-order-$notice_order" shell/Hosts/NoticeHost.qml 'property var reference: null' 'property var reference: null; property var heldOpen: null; property var heldDone: null'
-  edit_tree "notice-order-$notice_order" shell/Hosts/NoticeHost.qml 'const answer = open(done);' 'host.heldOpen = () => open(answer => { host.heldDone = () => done(answer); }); const answer = "ok";'
-  # Probe is injected into the disposable tree, outside edit_tree's shipped-source inventory.
-  python3 - "$sandbox/tree-notice-order-$notice_order/shell/Probe.qml" <<'PYPROBE'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-needle = "function noticeFocused(): bool {"
-assert text.count(needle) == 1, "the probe insertion must match once"
-methods = """function noticeOrderHeld(): bool { return Plugins.hosts.notice.heldDone !== null; }
-        function noticeOrderPending(): bool { const host = Plugins.hosts.notice; return host.reference !== null && host.reference.opening; }
-        function noticeOrderOpen(): string { const host = Plugins.hosts.notice; const open = host.heldOpen; host.heldOpen = null; return open === null ? "absent" : open(); }
-        function noticeOrderRelease(): string { const host = Plugins.hosts.notice; const done = host.heldDone; host.heldDone = null; if (done === null) return "absent"; done(); return "ok"; }
-        """
-path.write_text(text.replace(needle, methods + needle))
-PYPROBE
+  notice_order_tree="$repo"
   if [[ $notice_order == late ]]; then
-    edit_tree notice-order-late shell/Hosts/NoticeHost.qml 'if (loader.item !== null) loader.item.visible = false;
-        reference = continuation;' 'host.reference = null;'
+    copy_tree notice-order-late
+    python3 -B "$repo/scripts/smoke/mutate.py" notice-order-late "$sandbox"
+    notice_order_tree="$sandbox/tree-notice-order-late"
   fi
-  start_shell "$sandbox/tree-notice-order-$notice_order" "$sandbox/notice-order-$notice_order.log" || fail "the $notice_order yield fixture starts"
+  start_shell "$notice_order_tree" "$sandbox/notice-order-$notice_order.log" || fail "the $notice_order yield fixture starts"
   terminal_ready "$notice_order yield"
   notice_order_newer
   expect_poll "$notice_order yield: the running shell reads the newer file" newer notice_reference_config_state
@@ -331,7 +318,7 @@ PYPROBE
   hold_runs
   forget_record
   rm -f -- "${tui_record:?}.window"
-  expect "$notice_order yield: the message activates its file" ok ipc smoke noticeReference "" ""
+  expect "$notice_order yield: the notice starts handing off to its file editor" ok ipc smoke noticeOrderStart
   if [[ $notice_order == early ]]; then
     expect_poll "the notice yields before the file probe starts" 0 layer_count vgs:notice
     expect "Settings closes while the file open is pending" ok ipc shell hide window vgs.settings

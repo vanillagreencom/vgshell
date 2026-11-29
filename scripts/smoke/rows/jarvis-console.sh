@@ -9,10 +9,10 @@
 # loads: .agents/skills/jarvis/* -- a load past a process the row runs, or a copy
 # loads: shell/Commons/Nmcli.js shell/Commons/TextList.js shell/Commons/Workspaces.qml shell/Hosts/AppWindow.qml shell/Hosts/PluginSlot.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
 # loads: scripts/fixtures/jarvis/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/Console.qml shell/plugins/vgs.jarvis/Service.qml -- the mutation process reads these copied controls
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_tree="" jarvis_fixture_shim="" jarvis_fixture_name="" jarvis_fixture_revision=""
-jarvis_fixture_begin
 source "$source_repo/scripts/smoke/jarvis-console.sh"
 # The Jarvis fixtures log the set jarvis.sh declares.
 expected_errors+=("${jarvis_provoked_errors[@]}")
@@ -21,24 +21,98 @@ jarvis_console_config="$home/.config/vgshell/shell.json"
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_key_config="$jarvis_console_config"
 jarvis_console_lua="$home/.config/hypr/hyprland.lua"
-jarvis_console_paths() {
-  jarvis_console_service="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Service.qml"
-  jarvis_console_qml="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Console.qml"
-  jarvis_console_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
-  jarvis_console_engine="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
-  jarvis_console_plugin="$jarvis_fixture_tree/shell/plugins/vgs.jarvis"
+# shellcheck disable=SC2168 # The callback runs inside the sourcing smoke_row.
+local hold_fd="" hold_keyboard_pid="" jarvis_requirement_standins=()
+local jarvis_console_entry_runner="${shell_pid:-}" jarvis_console_config_saved=false jarvis_console_lua_saved=false
+local jarvis_console_stock_saved=false jarvis_console_requirement_dir=""
+local jarvis_console_world="$sandbox/jarvis-world" jarvis_console_lease="$sandbox/jarvis-console-lease-before"
+local jarvis_console_asks_owned=false jarvis_console_lease_identity=""
+jarvis_console_restore_inputs() {
+  local result=0
+  if [[ $jarvis_console_config_saved == true ]]; then
+    user_config_restore "$sandbox/jarvis-console-config-before.json" &&
+      cmp -s -- "$sandbox/jarvis-console-config-before.json" "$jarvis_console_config" ||
+      { fail "jarvis-console: shell.json restoration differs"; result=1; }
+  fi
+  if [[ $jarvis_console_lua_saved == true ]]; then
+    hypr_lua_restore jarvis-console &&
+      cmp -s -- "$sandbox/hyprland-jarvis-console.lua" "$jarvis_console_lua" ||
+      { fail "jarvis-console: hyprland.lua restoration differs"; result=1; }
+  fi
+  return "$result"
 }
+jarvis_console_restore_asks() {
+  [[ $jarvis_console_asks_owned == true ]] || return 0
+  local jarvis_asks_lease_before="$jarvis_console_lease" jarvis_asks_handoff="$jarvis_console_world/owner-asks-home" identity
+  [[ -d $jarvis_console_world && ! -L $jarvis_console_world && -O $jarvis_console_world &&
+     -f $jarvis_asks_lease_before && ! -L $jarvis_asks_lease_before &&
+     -f $jarvis_console_world/lease.sh && ! -L $jarvis_console_world/lease.sh ]] || return 1
+  identity="$(stat -c '%d:%i' -- "$jarvis_console_world/lease.sh")" || return 1
+  [[ $identity == "$jarvis_console_lease_identity" ]] || return 1
+  jarvis_asks_restore || return 1
+  rm -f -- "$jarvis_asks_handoff.next" || return 1
+  cmp -s -- "$jarvis_asks_lease_before" "$jarvis_console_world/lease.sh" || return 1
+  jarvis_console_asks_owned=false
+}
+jarvis_console_stock_sources() {
+  local file plugin=shell/plugins/vgs.jarvis
+  for file in Console.qml Service.qml backend/jarvisd.js backend/ChainedEngine.js; do
+    if ! cmp -s -- "$sandbox/tree-jarvis-console-stock/$plugin/$file" "$repo/$plugin/$file"; then
+      printf 'different=%s\n' "$file"
+      return 1
+    fi
+  done
+  [[ ! -e $repo/$plugin/backend/scripted-fixture.js && ! -L $repo/$plugin/backend/scripted-fixture.js ]] || return 1
+  printf 'same\n'
+}
+jarvis_console_drop_requirements() { # PRIVATE_COMMAND_DIR...
+  local directory command result=0
+  for directory in "$@"; do
+    [[ -n $directory ]] || continue
+    if [[ ${directory%/*} != "$sandbox" || ${directory##*/} != tree-*.commands ||
+          ! -d $directory || -L $directory || ! -O $directory ]]; then
+      result=1
+      continue
+    fi
+    for command in "${jarvis_requirement_standins[@]}"; do
+      if [[ ! $command =~ ^[[:alnum:]_.+-]+$ || $command == . || $command == .. ]]; then result=1; continue; fi
+      rm -f -- "$directory/$command" || result=1
+    done
+  done
+  return "$result"
+}
+jarvis_console_abandon() {
+  local result=0
+  # smoke_row already stops and reaps the row's keyboard child.
+  if [[ -n $hold_fd ]]; then exec {hold_fd}>&- || result=1; fi
+  if [[ -n ${shell_pid:-} && $shell_pid != "$jarvis_console_entry_runner" ]]; then
+    [[ -z ${instance_log:-} ]] || row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
+    stop_shell || result=1
+  fi
+  jarvis_console_restore_asks || { fail "jarvis-console: asks lease restoration failed"; result=1; }
+  if [[ -n $jarvis_console_requirement_dir ]]; then
+    jarvis_console_drop_requirements "$jarvis_console_requirement_dir" "$jarvis_fixture_shim" ||
+      { fail "jarvis-console: private requirement restoration failed"; result=1; }
+  fi
+  jarvis_console_restore_inputs || result=1
+  if [[ $jarvis_console_stock_saved == true ]]; then jarvis_console_stock_sources || result=1; fi
+  return "$result"
+}
+smoke_row_abandon=(jarvis_console_abandon)
+cp -- "$jarvis_console_config" "$sandbox/jarvis-console-config-before.json"
+jarvis_console_config_saved=true
+hypr_lua_save jarvis-console
+jarvis_console_lua_saved=true
+jarvis_fixture_begin
 jarvis_console_select() { # INPUT
   jarvis_fixture_begin "$sandbox/tree-$1" "$sandbox/tree-$1.commands"
-  jarvis_console_paths
   jarvis_key_resume_marker
 }
-jarvis_console_paths
+jarvis_console_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
 jarvis_console_gates="$sandbox/jarvis-console-gates"
 jarvis_key_gates="$jarvis_console_gates"
-cp -- "$jarvis_console_config" "$sandbox/jarvis-console-config-before.json"
-cp -- "$jarvis_console_lua" "$sandbox/jarvis-console-lua-before"
 jarvis_fixture_copy jarvis-console-stock "$jarvis_fixture_tree" "$jarvis_fixture_shim"
+jarvis_console_stock_saved=true
 jarvis_console_resolve_binds_by_sym() { hypr -j getoption input:resolve_binds_by_sym | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v.get("bool"), v["set"]]))'; }
 jarvis_console_option_before="$(jarvis_console_resolve_binds_by_sym)"
 jarvis_console_keyboards() {
@@ -246,7 +320,17 @@ expect_poll "the console row ordering marker is registered" 1 hold_native smoke:
 hold_markers="$(ipc smoke holdMarkerCount)"
 hold_delayed_keyboard=""
 hold_start_keyboard jarvis-console "$sandbox/keyboard" us ""
+jarvis_console_requirement_dir="$jarvis_fixture_shim"
 jarvis_setup_requirements "$jarvis_fixture_shim"
+[[ -d $jarvis_console_world && ! -L $jarvis_console_world && -O $jarvis_console_world &&
+   -f $jarvis_console_world/lease.sh && ! -L $jarvis_console_world/lease.sh ]]
+for jarvis_console_ask_path in owner-asks-bootstrap.sh owner-asks-home owner-asks-home.next; do
+  [[ ! -e $jarvis_console_world/$jarvis_console_ask_path && ! -L $jarvis_console_world/$jarvis_console_ask_path ]]
+done
+# The fixture can fail after replacing the lease and before returning.
+jarvis_console_lease_identity="$(stat -c '%d:%i' -- "$jarvis_console_world/lease.sh")"
+cp -p -- "$jarvis_console_world/lease.sh" "$jarvis_console_lease"
+jarvis_console_asks_owned=true
 jarvis_asks_fixture "$source_repo"
 expect "the console row selects its private package Home" ok ipc shell reloadConfig
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" "$jarvis_console_backend" "$jarvis_console_gates" --mapped-indicator
@@ -359,16 +443,7 @@ jarvis_disable
 expect_poll "disabling Jarvis closes the console window" 0 jarvis_console_client_count
 
 jarvis_console_select jarvis-console-typed
-python3 - "$jarvis_console_service" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink(); s=p.read_text()
-needle='const reply = shell.surfaces.summon("window", payload);'
-assert s.count(needle)==1
-changed=s.replace(needle, 'const reply = "ok";')
-assert changed!=s
-p.write_text(changed)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-console-no-summon" "$jarvis_fixture_tree"
 jarvis_rescan
 jarvis_enable
 jarvis_console_open
@@ -376,14 +451,7 @@ hold_barrier
 expect "control: dropping the summon path breaks the open assertion" 1 jarvis_console_open_control
 jarvis_disable
 jarvis_console_select jarvis-console-typed
-python3 - "$jarvis_console_service" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-needle='send(fields); return "ok";'
-assert s.count(needle)==1
-p.write_text(s.replace(needle, 'return "ok";'))
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-console-no-send" "$jarvis_fixture_tree"
 jarvis_rescan
 jarvis_enable
 jarvis_console_open
@@ -394,18 +462,7 @@ type_keys -k Return || fail "pressing Enter in the send control failed"
 expect "control: dropping say delivery breaks the daemon assertion" 1 jarvis_console_send_drop_control "$((say_before + 1))"
 jarvis_disable
 jarvis_console_select jarvis-console-typed
-python3 - "$jarvis_console_qml" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-replacements=[
-    ('readonly property Item composerFocus: entryField', 'readonly property Item composerFocus: consoleTabs'),
-]
-for needle, replacement in replacements:
-    assert s.count(needle)==1, needle
-    s=s.replace(needle, replacement)
-p.write_text(s)
-PY
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-console-focus" "$jarvis_fixture_tree"
 jarvis_rescan
 jarvis_enable
 jarvis_console_open
@@ -414,21 +471,7 @@ expect "control: moving focus off the field breaks the keyboard-path assertion" 
 jarvis_disable
 for jarvis_console_mutant in tabs stop audit groups; do
   jarvis_console_select jarvis-console-typed
-  python3 - "$jarvis_console_qml" "$jarvis_console_mutant" <<'PY_CONTROL'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-changes={
-    "tabs": ('model: ["Chat", "Needs you", "History"]', 'model: ["Chat", "Needs you"]'),
-    "stop": ('shell.ipc.call(action === "stop" ? "stop-task" : "open-task", row.id);',
-             'shell.ipc.call(action === "stop" ? "stop-task" : "open-task", taskRows[0].id);'),
-    "audit": ('History.problems(auditRows, historyQuery)', 'History.problems([], historyQuery)'),
-    "groups": ('GroupList {\n                    id: auditList', 'Column {\n                    id: auditList'),
-}
-needle,replacement=changes[sys.argv[2]]
-assert s.count(needle)==1, needle
-p.write_text(s.replace(needle,replacement))
-PY_CONTROL
+  python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-console-$jarvis_console_mutant" "$jarvis_fixture_tree"
   jarvis_rescan
   jarvis_enable
   jarvis_console_open
@@ -472,7 +515,7 @@ jarvis_console_duplex() { # LABEL
   expect_poll "$1: the console key opens one Jarvis window" 1 jarvis_console_client_count
 }
 jarvis_fixture_begin "$sandbox/tree-jarvis-console-stock" "$sandbox/tree-jarvis-console-typed.commands"
-jarvis_console_paths
+jarvis_console_backend="$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/jarvisd.js"
 jarvis_key_resume_marker
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" "$jarvis_console_backend" "$jarvis_console_gates" --mapped-indicator --duplex
 jarvis_fixture_copy jarvis-console-duplex "$jarvis_fixture_tree" "$jarvis_fixture_shim"
@@ -483,47 +526,45 @@ type_keys -k Escape || fail "Escape on the duplex console failed"
 expect_poll "Escape closes the duplex console" 0 jarvis_console_client_count
 jarvis_disable
 jarvis_console_select jarvis-console-duplex
-python3 - "$jarvis_console_qml" <<'PY_DUPLEX'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-needle='readonly property bool speechOnly: state !== null && state.engine.kind === "duplex"'
-assert s.count(needle)==1, needle
-p.write_text(s.replace(needle, 'readonly property bool speechOnly: false'))
-PY_DUPLEX
+python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-console-duplex "$jarvis_fixture_tree"
 jarvis_console_duplex "duplex control"
 expect "control: typing on under a duplex voice fails the line, lock and Send assertions" 3 jarvis_console_speech_only_control
 jarvis_disable
-jarvis_asks_restore
-cp -- "$sandbox/jarvis-console-config-before.json" "$jarvis_console_config.next" && mv -T -- "$jarvis_console_config.next" "$jarvis_console_config"
-cp -- "$sandbox/jarvis-console-lua-before" "$jarvis_console_lua"
+jarvis_console_restore_asks
+jarvis_console_restore_inputs
 expect "restore the Jarvis console shell configuration" ok ipc shell reloadConfig
 expect "restore the Jarvis console keyboard configuration" ok hypr reload config-only
 expect "the console row restores symbolic bind resolution" "$jarvis_console_option_before" jarvis_console_resolve_binds_by_sym
+if [[ $jarvis_console_requirement_dir != "$jarvis_fixture_shim" ]]; then
+  jarvis_console_drop_requirements "$jarvis_console_requirement_dir"
+fi
 jarvis_restore_requirements "$jarvis_fixture_shim"
 expect "the console row removes its requirement shims" '[]' jarvis_console_requirement_shims
+jarvis_console_requirement_dir=""
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
 stop_shell
 start_shell "$repo" "$smoke_log_dir/jarvis-console-return.log" bar PATH="$jarvis_fixture_shim:$shim:$shell_host_path"
 jarvis_fixture_tree="$repo"
-jarvis_console_paths
 jarvis_key_resume_marker
 jarvis_enable
 expect_poll "the restored stock daemon remains unconfigured" session jarvis_session unconfigured
-expect "the console row leaves no scripted fixture" False python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).exists())' "$jarvis_console_plugin/backend/scripted-fixture.js"
-expect "the console row restores Console.qml" same python3 -c 'import filecmp,sys; print("same" if filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False) else "different")' "$sandbox/tree-jarvis-console-stock/shell/plugins/vgs.jarvis/Console.qml" "$repo/shell/plugins/vgs.jarvis/Console.qml"
-expect "the console row restores ChainedEngine.js" same python3 -c 'import filecmp,sys; print("same" if filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False) else "different")' "$sandbox/tree-jarvis-console-stock/shell/plugins/vgs.jarvis/backend/ChainedEngine.js" "$repo/shell/plugins/vgs.jarvis/backend/ChainedEngine.js"
+expect "the console row returns to the stock source" same jarvis_console_stock_sources
 
 jarvis_disable
+jarvis_console_requirement_dir="$jarvis_fixture_shim"
 jarvis_notice_close "$jarvis_fixture_shim"
+jarvis_console_requirement_dir=""
 # Rows share the harness process. Waiting for EXIT keeps this keyboard
 # alive in later rows and replaces the harness's sandbox teardown.
 expect "control: retaining the console keyboard fails the device cleanup check" 1 jarvis_console_keyboard_control
 sed 's/^/  CONTROL  /' "$sandbox/jarvis-console-keyboard-control.log"
 hold_stop_keyboard
+hold_fd=""
 expect "the console row releases its ordering marker" ok ipc smoke holdMarkerStop
 expect_poll "the console row leaves no ordering marker" 0 hold_native smoke:hold-marker
 jarvis_console_keyboard_check
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
 stop_shell
+jarvis_console_restore_inputs
 start_shell "$repo" "$smoke_log_dir/jarvis-console-stock.log"
+smoke_row_abandon=()

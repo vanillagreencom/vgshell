@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""Controls for scripts/smoke/open-split.py: the instrument edits the shipped
-creation path once each and refuses a missing needle, and the reader splits
-each open's figures from planted stamp logs. The row,
+"""Controls for scripts/smoke/open-split.py: the instrument locates the shipped
+creation path, preserves its attachment boundary across reflow, and refuses
+a missing assignment. The reader splits figures from planted stamp logs. The row,
 scripts/smoke/rows/open-split.sh, holds the in-shell control: a planted
 attachment cost in a System window copy must land in attach_ms."""
+# loads: scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the preparation uses the shared scoped writer
 import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/smoke"))
+from mutation_core import (AssignmentStatement, Initializer, blank_comments, function_block,
+                           replace_assignment_statement, replace_initializer)
+
 spec = importlib.util.spec_from_file_location("open_split", ROOT / "scripts/smoke/open-split.py")
 split = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(split)
@@ -63,8 +72,12 @@ def window_open(kind, id_, t, frame_after=200):
 
 class Instrument(unittest.TestCase):
     def copy(self):
-        tree = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tree)
+        world = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, world)
+        environment = patch.dict(os.environ, VGSHELL_WORLD_ROOT=str(world))
+        environment.start()
+        self.addCleanup(environment.stop)
+        tree = world / "tmp/vgshell-smoke.open-split/tree-open-split"
         for name in EDITED:
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             # loads: shell/Core/* -- the controls copy the core files they list
@@ -94,15 +107,66 @@ class Instrument(unittest.TestCase):
                        "openSplitBegin = begin;"):
             self.assertEqual(view.count(marked), 1, marked)
 
-    def test_a_missing_needle_refuses(self):
+    def test_a_missing_attachment_refuses(self):
         tree = self.copy()
-        path = tree / "shell/Core/Plugins.qml"
-        text = path.read_text()
-        needle = "            instance.shell = facadeFor(manifest, settings, row.providers);\n"
-        self.assertEqual(text.count(needle), 1)
-        path.write_text(text.replace(needle, ""))
-        with self.assertRaises(ValueError):
+        self.edit_attachment(tree, None)
+        with self.assertRaisesRegex(ValueError, r"attemptInstance\.assignment-instance\.shell matches=0"):
             split.prepare(tree)
+
+    def edit_attachment(self, tree, replacement):
+        path = tree / split.PLUGINS
+        path.write_text(replace_assignment_statement(path.read_text(), AssignmentStatement(
+            split.PLUGINS, "Singleton", "attemptInstance", "instance.shell", replacement, "root",
+            nested=True, source_call="facadeFor")))
+
+    def test_reflow_keeps_build_mark_order_on_success_and_attachment_throw(self):
+        tree = self.copy()
+        path = tree / split.PLUGINS
+        # Reflow the terminators too so a call already in this layout still changes.
+        path.write_text(replace_initializer(path.read_text(), Initializer(
+            split.PLUGINS, "Singleton", "attemptInstance", "component",
+            "Qt.createComponent(\n            /* load the entry */ url\n        )\n        ")))
+        self.edit_attachment(tree, "facadeFor(\n"
+                             "                manifest,\n"
+                             "                settings,\n"
+                             "                row.providers\n"
+                             "            )\n            ")
+        split.prepare(tree)
+        source = path.read_text()
+        body, name, _ = function_block(blank_comments(source, literals=False), "Singleton", "attemptInstance")
+        function = "function " + source[name:body.close_at + 1]
+        run = subprocess.run(["node", "-"], input=function + """
+class Item {}
+const events = [], item = new Item();
+const Component = {Ready: 1};
+const Qt = {createComponent: () => ({status: Component.Ready, createObject: () => item})};
+const Registry = {enableRefusal: () => "", entryUrl: () => "fixture", manifests: {fixture: {__revision: "test"}}};
+const Logic = {lendRefusal: () => "", settingsFor: () => ({}), instanceCapabilities: () => [], hasOwn: () => false};
+const Capabilities = {exclusiveHolders: () => ({}), providersFor: () => ({})};
+const Lifetime = {create: () => ({drain: () => events.push("drained")})};
+const Config = {effective: {}}, compiledUrls = {}, built = {};
+const facadeFor = () => ({}), record = () => {}, refreshRow = () => {};
+const openSplitMark = event => events.push(event);
+item.destroy = () => events.push("destroyed");
+let throwing = false;
+Object.defineProperty(item, "shell", {set() {
+    events.push("assignment");
+    if (throwing) throw new Error("attachment sentinel");
+}});
+for (const fault of [false, true]) {
+    events.length = 0;
+    throwing = fault;
+    const result = attemptInstance("fixture", "window", null, "window", null, null);
+    console.log(JSON.stringify([result.state, events]));
+}
+""", text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        common = ["attempt", "load", "loaded", "created", "attach", "assignment"]
+        self.assertEqual([json.loads(line) for line in run.stdout.splitlines()], [
+            ["built", common + ["attached", "built"]],
+            ["failed", common + ["drained", "destroyed"]],
+        ])
+        self.assertIn("window not built: attachment sentinel", run.stderr)
 
 
 class Reading(unittest.TestCase):

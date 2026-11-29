@@ -240,6 +240,56 @@ for (const [label, needle, replacement] of controls) {
 console.log('theme-latency-reader: ok controls=21 browser-held=refused window-mapped=refused uncovered-mapped=refused wallpaper-loading=refused retained-live=refused selected-missing=refused selected-low=refused low-full=refused unmeasured-low=refused bar-unpublished=refused wallpaper-before-publish=refused open-pictures=refused open-cards=refused bar-start-unpublished=refused bar-start-mapped=refused bar-start-later=refused wallpaper-start=refused wallpaper-start-ready=refused wallpaper-start-first=refused wallpaper-start-unkept=refused stamp-early=refused');
 JS
 
+latency_probe_owned=false
+latency_cli_owned=false
+latency_lua_owned=false
+latency_preview_owned=false
+latency_remove_probe() {
+  [[ $latency_probe_owned == true ]] || return 0
+  rm -f -- "${repo:?}/shell/ThemeLatencyProbe.qml" || return
+  latency_probe_owned=false
+}
+latency_release_cli() {
+  [[ $latency_cli_owned == true ]] || return 0
+  # Release a catalog child that already selected the fixture wrapper.
+  : >"$latency_gate" || return
+  rm -f -- "$latency_hold"
+}
+latency_restore_cli() {
+  [[ $latency_cli_owned == true ]] || return 0
+  cp -p -- "$sandbox/vgshell-before-latency" "$repo/bin/vgshell" || return
+  rm -f -- "${repo:?}/bin/vgshell.latency-real" || return
+  latency_cli_owned=false
+}
+latency_restore_lua() {
+  [[ $latency_lua_owned == true ]] || return 0
+  cp -p -- "$sandbox/hyprland-before-latency.lua" "$hypr_lua" || return
+  latency_lua_owned=false
+}
+latency_restore_preview() {
+  [[ $latency_preview_owned == true ]] || return 0
+  mv -T -- "$sandbox/latency-lunar-preview.jpg" "$latency_lunar" || return
+  latency_preview_owned=false
+}
+latency_abandon() {
+  local status=0
+  if [[ $latency_cli_owned == true ]]; then
+    latency_release_cli || status=1
+    # The wrapper's final exec needs the sibling copy until its shell's
+    # managed commands are stopped.
+    if stop_shell; then latency_restore_cli || status=1; else status=1; fi
+  fi
+  latency_restore_lua || status=1
+  latency_restore_preview || status=1
+  latency_remove_probe || status=1
+  return "$status"
+}
+if [[ -e $repo/shell/ThemeLatencyProbe.qml || -L $repo/shell/ThemeLatencyProbe.qml ]]; then
+  fail "theme latency: the probe path is already occupied"
+  return 1
+fi
+smoke_row_abandon=(latency_abandon)
+latency_probe_owned=true
 cp -- "$repo/scripts/smoke/ThemeLatencyProbe.qml" "$repo/shell/ThemeLatencyProbe.qml"
 expect "the latency observer loads" ok ipc smoke runnerLoad "$repo/shell/ThemeLatencyProbe.qml"
 
@@ -496,11 +546,11 @@ mkdir -p -- "$home/.config/vgshell/themes/sample-peer/backgrounds"
 printf '%s\n' '{"schemaVersion":1,"name":"sample-peer","tokens":{"palette":{"accent":"#ab1234"}}}' >"$home/.config/vgshell/themes/sample-peer/theme.json"
 cp -- "$home/.config/vgshell/themes/latency/backgrounds/"*.jpg "$home/.config/vgshell/themes/sample-peer/backgrounds/"
 cp -p -- "$hypr_lua" "$sandbox/hyprland-before-latency.lua"
+latency_lua_owned=true
 printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })' >>"$hypr_lua"
 expect "latency input bindings reload" ok hypr reload config-only
 # Hold the first catalog answer. Installed rows must draw before it ends.
 cp -p -- "$repo/bin/vgshell" "$sandbox/vgshell-before-latency"
-cp -p -- "$repo/bin/vgshell" "$repo/bin/vgshell.latency-real"
 latency_gate="$sandbox/latency-catalog-gate"
 # Each catalog command the shell starts adds one line to this file.
 latency_started="$sandbox/latency-catalog-started"
@@ -511,6 +561,12 @@ latency_stamps="$sandbox/latency-apply-stamps"
 # answer fails the close poll before the hold lets the answer through.
 latency_hold="$sandbox/latency-answer-hold"
 latency_hold_ms=$((2 * smoke_poll_bound_ms))
+if [[ -e $repo/bin/vgshell.latency-real || -L $repo/bin/vgshell.latency-real ]]; then
+  fail "theme latency: the saved executable path is already occupied"
+  return 1
+fi
+latency_cli_owned=true
+cp -p -- "$repo/bin/vgshell" "$repo/bin/vgshell.latency-real"
 cat >"$repo/bin/vgshell" <<EOF
 #!/usr/bin/env bash
 if [[ \${1-} == theme && \${2-} == catalog ]]; then
@@ -531,6 +587,7 @@ latency_catalog_reads() { if [[ -e $latency_started ]]; then wc -l <"$latency_st
 # test image instead, its control.
 latency_lunar="$repo/themes/catalog/lunar/preview.jpg"
 cp -p -- "$latency_lunar" "$sandbox/latency-lunar-preview.jpg"
+latency_preview_owned=true
 cp -- "$repo/scripts/smoke/fixtures/theme-image.jpg" "$latency_lunar"
 expect "the theme service enables for latency readings" ok ipc shell setPluginEnabled vgs.themes true
 expect_poll "the theme service builds" false ipc smoke readInstance service vgs.themes setupPending
@@ -759,17 +816,17 @@ expect "the reopen asks one catalog read" 1 latency_catalog_reads
 type_keys -k Escape -k Escape || fail "the reopened browser close failed"
 expect_poll "the reopened browser closes" 0 layer_count vgs:overlay
 
-cp -p -- "$sandbox/vgshell-before-latency" "$repo/bin/vgshell"
-rm -- "$repo/bin/vgshell.latency-real"
+latency_restore_cli
 rm -f -- "${latency_stamps:?}"
 expect "the theme service disables after latency readings" ok ipc shell setPluginEnabled vgs.themes false
 expect "vgs restores after latency readings" 'ok theme=vgs state=applied shell=applied' "${shell_env[@]}" "$repo/bin/vgshell" theme apply vgs
 expect_poll "vgs restores the shell" vgs ipc smoke themeName
-cp -p -- "$sandbox/hyprland-before-latency.lua" "$hypr_lua"
+latency_restore_lua
 expect "latency input bindings restore" ok hypr reload config-only
 rm -r -- "${home:?}/.config/vgshell/themes/latency" "${home:?}/.config/vgshell/themes/sample-peer"
-mv -T -- "$sandbox/latency-lunar-preview.jpg" "$latency_lunar"
+latency_restore_preview
 
 expect "the latency observer drops" ok ipc smoke runnerDrop
-rm -- "$repo/shell/ThemeLatencyProbe.qml"
+latency_remove_probe
 notes_off "theme latency"
+smoke_row_abandon=()

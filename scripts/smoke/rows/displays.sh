@@ -71,6 +71,8 @@
 # loads: scripts/smoke/rows/device-fakes.sh scripts/smoke/rows/start-order.sh scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/vgshell-system bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/BarHost.qml shell/Hosts/PluginSlot.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
+# loads: shell/plugins/vgs.displays/* -- a load past a process the row runs, or a copy
 # loads: scripts/smoke/fixtures/devices/* -- a fixture a harness function the row calls starts or reads
 set -euo pipefail
 # The missing-restore control removes the service while its pane closes the
@@ -255,68 +257,51 @@ rest_pointer || fail "moving the pointer off the bar failed"
 expect "the deep link opens the System window on Displays" ok ipc shell summon window vgs.system '{"pane":"vgs.displays"}'
 expect_poll "the System window mounts the displays pane" '["vgs.displays"]' window_panes
 expect_poll "the pane opens with the keyboard on the arrangement canvas" '["Arrangement", "Display arrangement"]' disp_focus
-# The copies keep the production layout and substitute only the holding
-# trial and capable-panel input. The nested output has no VRR panel.
-# Typed properties report the actual card geometry and row parents.
-# Each control changes shipped QML in a fresh directory before Qt reads it.
-disp_layout_dir="$(mktemp -d "$repo/shell/plugins/vgs.displays/layout-copies.XXXXXX")" || { fail "the display layout copies cannot be allocated"; return 0; }
-python3 - "$repo/shell/plugins/vgs.displays/Pane.qml" "$repo/shell/Ui/overlay/ModalDialog.qml" "$disp_layout_dir" <<'PY'
-from pathlib import Path
-import sys
-pane, modal, folder = Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_text(), Path(sys.argv[3])
-def swap(source, old, new):
-    assert source.count(old) == 1, old
-    changed = source.replace(old, new)
-    assert changed != source
-    return changed
-pane = swap(pane, 'import "DisplaysLogic.js" as Logic', 'import ".."\nimport "../DisplaysLogic.js" as Logic')
-pane = swap(pane, 'property var shell: null', 'property var shell: parent.shell')
-pane = swap(pane, 'readonly property bool vrrShown: shell !== null && Logic.hasVrrPanel(shell.monitors.support)', 'readonly property bool vrrShown: true')
-pane = swap(pane, 'readonly property var trialState: shell === null ? ({ phase: "idle", token: "", deadline: 0, failure: "" }) : shell.monitors.trialState', 'readonly property var trialState: ({ phase: "holding", token: "", deadline: Math.floor(Date.now() / 1000) + 60, failure: "" })')
-pane = swap(pane, '    function keepTrial() {', '    function keepTrial() {\n        trialActionCalls++;')
-pane = swap(pane, '    function revertTrial() {', '    function revertTrial() {\n        trialActionCalls++;')
-end = pane.rfind('}')
-pane = pane[:end] + '''
-    property var reader
-    property int trialActionCalls: 0
-    function closeBeforeLoad() { open(""); close(); }
-    function hideCopyBody() { content.visible = false; }
-    readonly property bool vrrGrouped: vrrRow.parent === refreshRow.parent && vrrRow.y >= refreshRow.y + refreshRow.height && vrrRow.y <= refreshRow.y + refreshRow.height + Theme.stack.group
-    readonly property var modalEvidence: {
-        const surface = reader.modalSurface(trialDialog);
-        if (surface === null) return { loaded: false };
-        const card = reader.modalCard(trialDialog);
-        if (card === null) return { loaded: true, card: false };
-        const scrim = surface.contentItem.children.find(child => child.clicked !== undefined && child.color !== undefined);
-        const washed = scrim !== undefined && scrim.color.toString() === Theme.color.scrim.toString() && scrim.width === surface.contentItem.width && scrim.height === surface.contentItem.height;
-        const centerErrorX = card.x + card.width / 2 - surface.contentItem.width / 2;
-        const centerErrorY = card.y + card.height / 2 - surface.contentItem.height / 2;
-        // Qt rounds centered anchors to whole pixels on an odd-sized output.
-        return { loaded: true, card: card.width > 0 && card.height > 0, modal: card.modal,
-            centered: Math.abs(centerErrorX) <= 0.5 && Math.abs(centerErrorY) <= 0.5,
-            focused: card.activeFocus, screen: surface.screen.name,
-            scrim: washed, inputAll: surface.inputAll, scrimHovered: scrim !== undefined && scrim.children[0].containsMouse,
-            x: card.x, y: card.y, width: card.width, height: card.height,
-            surfaceWidth: surface.contentItem.width, surfaceHeight: surface.contentItem.height,
-            centerErrorX: centerErrorX, centerErrorY: centerErrorY };
-    }
-''' + pane[end:]
-(folder / 'PaneLayout.qml').write_text(pane)
-(folder / 'ModalNotModal.qml').write_text(swap(modal, '                id: card', '                id: card\n                modal: false'))
-(folder / 'ModalNotCentered.qml').write_text(swap(modal, '                anchors.centerIn: parent', '                anchors.left: parent.left\n                anchors.top: parent.top'))
-(folder / 'ModalNoScrim.qml').write_text(swap(modal, '            Scrim { onClicked: if (root.dismissOnOutside && !root.busy) root.rejected() }', '            Item {}'))
-(folder / 'ModalMasked.qml').write_text(swap(modal, '            inputAll: true', '            inputItems: [card]'))
-for name, host in [('PaneNotModal', 'ModalNotModal'), ('PaneNotCentered', 'ModalNotCentered'), ('PaneNoScrim', 'ModalNoScrim'), ('PaneMasked', 'ModalMasked')]:
-    (folder / (name + '.qml')).write_text(swap(pane, '    ModalDialog {', '    ' + host + ' {'))
-start = pane.index('            FormRow {\n                id: vrrRow')
-end = pane.index('\n            FormRow {', start + 1)
-row = pane[start:end]
-changed = pane[:start] + pane[end:]
-at = changed.index('    FirstView {\n        id: content')
-changed = changed[:at] + row + '\n' + changed[at:]
-assert changed != pane
-(folder / 'PaneVrrOutside.qml').write_text(changed)
-PY
+# Each copy keeps the plugin's siblings and comes from a fresh directory,
+# so Qt resolves its local types without reusing a cached directory listing.
+disp_stage_panes() { # STAGES, then TYPE MUTATION [MODAL] records on stdin
+  local -n disp_stages="$1"
+  local type mutation modal tree plugin
+  while read -r type mutation modal; do
+    tree="$sandbox/tree-$mutation"
+    plugin="$tree/shell/plugins/vgs.displays"
+    mkdir -- "$tree" &&
+      mkdir -p -- "${plugin%/*}" &&
+      cp -R -- "$repo/shell/plugins/vgs.displays" "$plugin" || return
+    if [[ -n $modal ]]; then
+      mkdir -p -- "$tree/shell/Ui/overlay" &&
+        cp -- "$repo/shell/Ui/overlay/ModalDialog.qml" "$tree/shell/Ui/overlay/ModalDialog.qml" || return
+    fi
+    python3 -B "$repo/scripts/smoke/mutate.py" "$mutation" "$sandbox" || return
+    if [[ -n $modal ]]; then
+      mv -T -- "$tree/shell/Ui/overlay/ModalDialog.qml" "$plugin/$modal.qml" || return
+    fi
+    mv -T -- "$plugin/Pane.qml" "$plugin/$type.qml" || return
+    disp_stages[$type]="$tree"
+  done
+}
+disp_remove_panes() { # TREE...
+  local tree
+  for tree do
+    [[ $tree == "${sandbox:?}"/tree-displays-* && -d $tree && ! -L $tree ]] || return 1
+    rm -r -- "${tree:?}" || return
+  done
+}
+# The nested output has no VRR panel. The layout fixtures supply a
+# capable panel and a holding trial. They read the live card and row geometry.
+declare -A disp_layout_stages=()
+if ! disp_stage_panes disp_layout_stages <<'CONTROLS'
+PaneLayout displays-pane-layout
+PaneNotModal displays-pane-not-modal ModalNotModal
+PaneNotCentered displays-pane-not-centered ModalNotCentered
+PaneVrrOutside displays-pane-vrr-outside
+PaneNoScrim displays-pane-no-scrim ModalNoScrim
+PaneMasked displays-pane-masked ModalMasked
+CONTROLS
+then
+  fail "the display layout copies cannot be staged"
+  return 1
+fi
 disp_modal_read() { ipc smoke popupRead "displays-layout-$1" modalEvidence; }
 disp_modal_focus() { disp_modal_read PaneLayout | py_reply 'import json,sys; print(json.load(sys.stdin).get("focused") is True)'; }
 disp_modal_matches() {
@@ -332,7 +317,7 @@ disp_scrim_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(v.get("loaded") is True and v.get("card") is True and v.get("scrim") is True and v.get("inputAll") is True)'
 }
 for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNoScrim PaneMasked; do
-  expect "the probe builds the layout copy $disp_layout" ok ipc smoke popupLoad "displays-layout-$disp_layout" "$disp_layout_dir/$disp_layout.qml" window vgs.displays '{"width":600,"reader":"@reader"}'
+  expect "the probe builds the layout copy $disp_layout" ok ipc smoke popupLoad "displays-layout-$disp_layout" "${disp_layout_stages[$disp_layout]}/shell/plugins/vgs.displays/$disp_layout.qml" window vgs.displays '{"width":600,"reader":"@reader"}'
   expect "the layout copy closes before its modal can map" ok ipc smoke popupCall "displays-layout-$disp_layout" closeBeforeLoad
   expect "closing before mapping keeps the dialog hold count zero" 0 disp_read trialDialogs
   expect "the layout copy opens through its pane lifecycle" ok ipc smoke popupCall "displays-layout-$disp_layout" open
@@ -392,15 +377,16 @@ PY
       geometry expect_poll "control: the masked modal retains its real card after scrolling" True disp_modal_matches "$disp_layout"
       printf '  modal-evidence expected-screen=%s copy=%s before-sidebar-action=' "$disp_main" "$disp_layout"
       disp_modal_read "$disp_layout"
-      # The real sidebar action replaces the pane and destroys this copy.
-      # Check the native mutant before that action and its teardown after.
+      # Opening Plugins leaves the System pane mounted. The probe owns
+      # the masked copy until it drops it.
       disp_masked_hover() { hover "$((disp_bg_x+1))" "$disp_bg_y" >/dev/null && hover "$disp_bg_x" "$disp_bg_y" >/dev/null && control_hovered window vgs.system ContentRow 'Shell & Plugins'; }
       expect_poll "control: a card-only input region lets the sidebar take hover" true disp_masked_hover
       click "$disp_bg_x" "$disp_bg_y" || fail "clicking the masked sidebar control failed"
       expect_poll "control: a card-only input region lets the sidebar open Plugins" 1 window_count Plugins
-      expect_poll "the unblocked sidebar action removes the copied modal" 0 layer_count vgs:dialog
-      expect_poll "the unblocked sidebar action releases the copied dialog hold" 0 disp_read trialDialogs
-      expect_poll "the unblocked sidebar action destroys its disposable pane" undefined ipc smoke popupRead "displays-layout-$disp_layout" modalEvidence
+      expect "the probe drops the masked layout copy" ok ipc smoke popupDrop "displays-layout-$disp_layout"
+      expect_poll "dropping the masked copy removes its modal" 0 layer_count vgs:dialog
+      expect_poll "dropping the masked copy releases its dialog hold" 0 disp_read trialDialogs
+      expect_poll "the disposable masked pane is gone from the probe" absent ipc smoke popupRead "displays-layout-$disp_layout" modalEvidence
       expect "the masked sidebar control closes Plugins" ok ipc shell hide window vgs.settings
       expect_poll "the masked sidebar control closes its Plugins window" 0 window_count Plugins
 
@@ -417,8 +403,7 @@ PY
     geometry expect_poll "control: $disp_layout fails the modal and centering contract" False disp_modal_matches "$disp_layout"
   fi
   if [[ $disp_layout == PaneMasked ]]; then
-    # The owning pane was destroyed by the sidebar route. The probe's
-    # dead reference ends with its next shell, so do not call its methods.
+    # The sidebar case already dropped this copy.
     continue
   fi
   printf '  modal-evidence expected-screen=%s copy=%s value=' "$disp_main" "$disp_layout"
@@ -434,9 +419,11 @@ PY
     expect "the probe drops the layout copy $disp_layout" ok ipc smoke popupDrop "displays-layout-$disp_layout"
   fi
 done
+disp_layout_cleanup_before="$failures"
 expect "destroying already-closed copies leaves no dialog hold" 0 disp_read trialDialogs
-rm -r -- "${disp_layout_dir:?}" || fail "removing the display layout copies failed"
+disp_remove_panes "${disp_layout_stages[@]}" || { fail "removing the display layout copies failed"; return 1; }
 expect_poll "destroying the display layout copies removes their modal surfaces" 0 layer_count vgs:dialog
+[[ $failures == "$disp_layout_cleanup_before" ]] || return 1
 # A real guarded mode trial outlives its Settings pane. Closing Settings
 # removes the modal and restores the passive banner without ending the trial.
 disp_banner_screens() { ipc smoke layerWindows vgs.displays | py_reply 'import json,sys; rows=json.load(sys.stdin); print(json.dumps(sorted(r["screen"] for r in rows[2*(len(rows)//3):] if r["shown"])))'; }
@@ -614,30 +601,20 @@ rescan "a rescan with hidraw2 open again answers ok"
 expect_poll "the Apple access entry reads allowed again" '{"action": false, "text": "Allowed", "tone": "ok"}' disp_value appleAccess
 expect_poll "Studio B reads ready again" '["hidraw2", "ready", 70, [], false]' disp_item hidraw2
 expect_poll "with every step ready the pane draws no Access section" '{"header": false, "lines": []}' disp_access_drawn
-# Copies of the shipped pane, built under the shown pane and reading its
-# `shell`: one as shipped, one that takes every access entry as needed and
-# one whose Access section never hides. The type loader keeps the listing
-# of a directory it has read, so the copies go in a fresh
-# folder, named as the types they make, and import the plugin's directory
-# for its rows and its logic. A copy takes no focus from the pane.
-disp_copy_dir="$repo/shell/plugins/vgs.displays/access-copies"
-mkdir -- "$disp_copy_dir"
-python3 - "$repo/shell/plugins/vgs.displays/Pane.qml" "$disp_copy_dir" "${disp_access_copies[@]}" <<'PY'
-import pathlib, sys
-source, folder, shipped, ready_drawn, header_kept = pathlib.Path(sys.argv[1]).read_text(), pathlib.Path(sys.argv[2]), *sys.argv[3:]
-def swap(text, needle, replacement):
-    assert text.count(needle) == 1, needle
-    return text.replace(needle, replacement)
-copy = swap(source, 'import "DisplaysLogic.js" as Logic\n', 'import ".."\nimport "../DisplaysLogic.js" as Logic\n')
-copy = swap(copy, "    property var shell: null\n", "    property var shell: parent.shell\n")
-copy = swap(copy, "    focus: true\n", "    focus: false\n")
-(folder / (shipped + ".qml")).write_text(copy)
-(folder / (ready_drawn + ".qml")).write_text(swap(copy, "Logic.accessNeeded(r.value)", "true"))
-(folder / (header_kept + ".qml")).write_text(swap(copy, "            visible: root.accessRows.length > 0\n", "            visible: true\n"))
-PY
+# The three Access copies use the shown pane's shell without taking focus.
+declare -A disp_access_stages=()
+if ! disp_stage_panes disp_access_stages <<'CONTROLS'
+PaneAsShipped displays-pane-access
+PaneReadyDrawn displays-pane-ready-drawn
+PaneHeaderKept displays-pane-header-kept
+CONTROLS
+then
+  fail "the display access copies cannot be staged"
+  return 1
+fi
 disp_ready_drawn() { disp_access_drawn PaneReadyDrawn | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["header"] and ["Apple displays", "Allowed", None] in d["lines"])'; }
 for disp_copy in "${disp_access_copies[@]}"; do
-  expect "the probe builds the pane copy $disp_copy" ok ipc smoke popupLoad "displays-$disp_copy" "$disp_copy_dir/$disp_copy.qml" window vgs.displays '{"width": 600}'
+  expect "the probe builds the pane copy $disp_copy" ok ipc smoke popupLoad "displays-$disp_copy" "${disp_access_stages[$disp_copy]}/shell/plugins/vgs.displays/$disp_copy.qml" window vgs.displays '{"width": 600}'
 done
 expect_poll "the pane copy as shipped draws no Access section" '{"header": false, "lines": []}' disp_access_drawn PaneAsShipped
 expect_poll "control: a pane that takes every entry as needed draws the ready Apple entry" True disp_ready_drawn
@@ -645,7 +622,7 @@ expect_poll "control: a pane that never hides the section keeps its heading over
 for disp_copy in "${disp_access_copies[@]}"; do
   expect "the probe drops the pane copy $disp_copy" ok ipc smoke popupDrop "displays-$disp_copy"
 done
-rm -r -- "${disp_copy_dir:?}" || fail "removing the pane copies failed"
+disp_remove_panes "${disp_access_stages[@]}" || fail "removing the pane copies failed"
 expect "hiding the System window is allowed" ok ipc shell hide window vgs.system
 
 # The choices persist: the file holds both, and a rebuilt service applies
@@ -709,9 +686,17 @@ expect "control: with the dim off the service stays awake" '["awake"]' disp_dim
 # The restore record outlives the service. Disable, rebuild and restart
 # paths put the brightness back before the next list or next dim reads it.
 disp_initial_log="$instance_log"
-disp_service="$repo/shell/plugins/vgs.displays/Service.qml"
-disp_service_saved="$sandbox/displays-service.qml.saved"
-cp -- "$disp_service" "$disp_service_saved"
+disp_restore_control_source=
+disp_release_restore_control() {
+  [[ -n $disp_restore_control_source ]] || return 0
+  release_plugin_control vgs.displays "$disp_restore_control_source" || return
+  disp_restore_control_source=
+}
+disp_abandon_restore_control() {
+  [[ -n $disp_restore_control_source ]] || return 0
+  disp_release_restore_control || return
+  rescan "the original displays service is scanned after abandoning the rebuild check"
+}
 expect "the restore record owes no levels before restore checks" '[]' disp_restore_owed
 
 disp_setting dimAfterSeconds 3
@@ -738,13 +723,22 @@ expect "re-enabling vgs.displays after Identify is allowed" ok ipc shell setPlug
 expect_poll "the service is built after the Identify restore" True record_exists vgs.displays
 expect_poll "the helper is idle after the Identify restore" True disp_idle
 
+# The scanner hashes regular files in the module. Prepare a new revision
+# before the dim starts, with the shipped QML and only a marker added.
+disp_rebuild_root="$(mktemp -d -- "$sandbox/displays-rebuild.XXXXXX")"
+disp_rebuild_module="$disp_rebuild_root/vgs.displays"
+cp -a -- "$repo/shell/plugins/vgs.displays" "$disp_rebuild_module"
+(set -o noclobber; printf '%s\n' 'rebuild during dim' >"$disp_rebuild_module/smoke-rebuild.marker")
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: .*vgs\.displays')
+smoke_row_abandon=(disp_abandon_restore_control)
 disp_setting dimAfterSeconds 3
 expect_poll "the service watches for 3 s before the rebuild restore" '[[3, "dim"]]' disp_watches
 expect_poll "3 s without input dim the displays before rebuild" '["dimmed", ["hidraw1", 60], ["hidraw2", 40]]' disp_dim
 expect_poll "the helper is idle after the dim before rebuild" True disp_idle
 expect_poll "the fake holds Studio A and Studio B at 20 % before rebuild" '01203000000000 01203000000000' disp_reports_ab
 expect "the restore record exists before rebuild during a dim" True disp_restore_exists
-printf '\n// smoke restore rebuild %s\n' "$(date +%s)" >>"$disp_service"
+ln -sT -- "$disp_rebuild_module" "$home/.config/vgshell/plugins/vgs.displays"
+disp_restore_control_source="$disp_rebuild_module"
 disp_scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the displays rebuild"
 rescan "the displays service rebuilds during a dim"
 expect_log "the displays service rebuild publishes a changed scan" "$((disp_scans + 1))" 'plugins: scan complete changed=true'
@@ -752,8 +746,9 @@ expect_poll "the rebuilt displays service starts awake" '["awake"]' disp_dim
 expect_poll "a restore ran before the rebuilt service's next dim" '["dimmed", ["hidraw1", 60], ["hidraw2", 40]]' disp_dim
 type_keys -k Shift_L || fail "typing a key after the rebuild restore failed"
 expect_poll "the rebuild restore dim ends" '["awake"]' disp_dim
-cp -- "$disp_service_saved" "$disp_service"
+disp_release_restore_control
 rescan "the displays service source is restored after the rebuild check"
+smoke_row_abandon=()
 expect_poll "the helper is idle after the rebuild restore" True disp_idle
 
 disp_setting dimAfterSeconds 3
@@ -773,18 +768,9 @@ expect_poll "the helper is idle after the restart restore" True disp_idle
 
 disp_setting dimAfterSeconds 3
 expect_poll "the service watches for 3 s before the missing-restore control" '[[3, "dim"]]' disp_watches
-python3 - "$disp_service" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-old = '''            Quickshell.execDetached(["python3", root.helperPath, "restore", root.restorePath]);
-'''
-assert text.count(old) == 1
-changed = text.replace(old, "")
-assert changed != text
-path.write_text(changed)
-PY
+smoke_row_abandon=(disp_abandon_restore_control)
+publish_plugin_control displays-missing-restore vgs.displays disp_restore_control_source ||
+  { fail "could not publish the displays-missing-restore control"; return 1; }
 disp_scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before the missing-restore control"
 rescan "the displays service missing-restore control is scanned"
 expect_log "the missing-restore control publishes a changed scan" "$((disp_scans + 1))" 'plugins: scan complete changed=true'
@@ -803,9 +789,10 @@ disp_missing_restore_failures="$(
 expect "control: a service that drops the restore fails the same brightness restore check" 1 printf '%s\n' "$disp_missing_restore_failures"
 expect "the missing-restore control leaves the restore record" True disp_restore_exists
 disp_setting dimAfterSeconds 0
-cp -- "$disp_service_saved" "$disp_service"
+disp_release_restore_control
 disp_scans="$(log_lines 'plugins: scan complete changed=true')" || fail "the instance log is unreadable before restoring the displays service"
 rescan "the original displays service is scanned after the missing-restore control"
+smoke_row_abandon=()
 expect_log "the original displays service publishes a changed scan after the control" "$((disp_scans + 1))" 'plugins: scan complete changed=true'
 expect "re-enabling the original displays service after the control is allowed" ok ipc shell setPluginEnabled vgs.displays true
 expect_poll "the original service start restore brings Studio A and Studio B back" '01408d00000000 01b05e00000000' disp_reports_ab
@@ -1108,15 +1095,8 @@ expect "the existing probe releases the fixed bar lifetime observer" ok ipc smok
 # Reproduce the same owner boundary on the complete old host. The
 # control checks requested visibility across retirement even when Qt
 # deletes the native window before it can map a generic client.
-if copy_tree bar-visible-removed && edit_tree bar-visible-removed shell/Hosts/BarHost.qml \
-    'visible: host.screenPresent && PluginLogic.barShown(slot.instance)' \
-    'visible: PluginLogic.barShown(slot.instance)' \
-  && edit_tree bar-visible-removed shell/Hosts/BarHost.qml \
-    'active: host.screenPresent && host.wantedKey' \
-    'active: Quickshell.screens.indexOf(host.screen) !== -1 && host.wantedKey' \
-  && edit_tree bar-visible-removed shell/Hosts/BarHost.qml \
-    '    readonly property bool screenPresent: Quickshell.screens.indexOf(screen) !== -1
-' '' \
+if copy_tree bar-visible-removed \
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-visible-removed "$sandbox" \
   && stop_shell; then
   if start_shell "$sandbox/tree-bar-visible-removed" "$sandbox/displays-bar-visible-removed.log"; then
     expect "the old-host control adds its own monitor" ok create_output "$disp_output"

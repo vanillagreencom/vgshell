@@ -77,6 +77,7 @@
 # loads: shell/plugins/vgs.settings/Window.qml shell/plugins/vgs.settings/ListPage.qml shell/plugins/vgs.settings/PluginPage.qml shell/plugins/vgs.settings/PageHeader.qml shell/plugins/vgs.settings/EditSet.qml shell/plugins/vgs.settings/Steps.js shell/plugins/vgs.settings/KeyField.qml shell/plugins/vgs.settings/StatusRow.qml shell/plugins/vgs.settings/StatusLine.qml shell/plugins/vgs.settings/RequirementRow.qml -- a run-time load: a page, view or entry the core builds by a computed name
 # loads: shell/Ui/controls/SettingField.qml shell/Hosts/LockHost.qml shell/shell.qml -- a startup file the row observes
 # loads: shell/plugins/vgs.settings/manifest.json -- a catalog read of every plugin's manifest
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 # Only this row consumes the second locker. Keep its build with that input
 # contract rather than paying for it in every world's startup.
@@ -104,7 +105,8 @@ lock_pid() { "${shell_env[@]}" "$repo/bin/vgshell" pid; }
 lock_service() { ipc smoke readInstance service vgs.lock "$1"; }
 lock_sleep_count() { python3 -c 'import sys; print(sum(line.startswith(sys.argv[2]) for line in open(sys.argv[1])))' "$sleep_log" "$1"; }
 lock_busctl() { # PreparingForSleep output, InhibitDelayMaxUSec output
-  printf '#!/bin/sh\ncase "$5" in PreparingForSleep) echo "%s" ;; *) echo "%s" ;; esac\n' "$1" "${2:-t 5000000}" >"$shim/busctl"
+  printf '#!/bin/sh\ncase "$5" in PreparingForSleep) echo "%s" ;; *) echo "%s" ;; esac\n' "$1" "${2:-t 5000000}" >"$lock_shim_keep/busctl.next" || return
+  chmod 755 "$lock_shim_keep/busctl.next" && mv -T -- "$lock_shim_keep/busctl.next" "$shim/busctl"
 }
 lock_released() { # LABEL
   expect_poll "$1: the compositor releases the session" unlocked session_lock
@@ -272,14 +274,54 @@ lock_back_ms() {
 }
 
 # The before-sleep stand-ins, ahead of the host's commands on the shell's PATH.
-cat >"$shim/systemd-inhibit" <<SH
+lock_shim_keep="$(mktemp -d "$sandbox/lock-shims.XXXXXX")"
+lock_shim_names=(systemd-inhibit busctl dbus-monitor)
+declare -A lock_shim_pending=()
+for lock_shim_name in "${lock_shim_names[@]}"; do
+  if [[ -e $shim/$lock_shim_name || -L $shim/$lock_shim_name ]]; then
+    cp -a -- "$shim/$lock_shim_name" "$lock_shim_keep/$lock_shim_name"
+  fi
+done
+lock_restore_shims() {
+  local name status=0
+  for name in "${!lock_shim_pending[@]}"; do
+    if [[ -e $lock_shim_keep/$name || -L $lock_shim_keep/$name ]]; then
+      mv -T -- "$lock_shim_keep/$name" "$shim/$name" || { status=1; continue; }
+    else
+      rm -f -- "${shim:?}/$name" || { status=1; continue; }
+    fi
+    unset 'lock_shim_pending[$name]'
+  done
+  return "$status"
+}
+lock_control_source=
+lock_release_control() {
+  [[ -n $lock_control_source ]] || return 0
+  release_plugin_control vgs.lock "$lock_control_source" || return
+  lock_control_source=
+}
+lock_abandon_shims() {
+  local status=0
+  # Let the fake sleep monitor out of its wait. The row runner owns the
+  # shell handoff, including a lock still held by the nested session.
+  : >"$monitor_stop" || status=1
+  lock_release_control || status=1
+  lock_restore_shims || status=1
+  return "$status"
+}
+smoke_row_abandon=(lock_abandon_shims)
+cat >"$lock_shim_keep/systemd-inhibit.next" <<SH
 #!/usr/bin/env bash
 set -o pipefail
 while [[ \${1:-} == --* ]]; do shift; done
 "\$@" | tee -a $(printf %q "$sleep_log")
 SH
+chmod 755 "$lock_shim_keep/systemd-inhibit.next"
+lock_shim_pending[systemd-inhibit]=1
+mv -T -- "$lock_shim_keep/systemd-inhibit.next" "$shim/systemd-inhibit"
+lock_shim_pending[busctl]=1
 lock_busctl 'b false'
-cat >"$shim/dbus-monitor" <<SH
+cat >"$lock_shim_keep/dbus-monitor.next" <<SH
 #!/usr/bin/env bash
 echo 'signal sender=org.freedesktop.DBus -> destination=:1.9 serial=2 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired'
 until [[ -e $(printf %q "$sleep_trigger") ]]; do
@@ -290,7 +332,9 @@ rm -f -- $(printf %q "$sleep_trigger")
 echo '   boolean true'
 exec sleep 600
 SH
-chmod 755 "$shim/systemd-inhibit" "$shim/busctl" "$shim/dbus-monitor"
+chmod 755 "$lock_shim_keep/dbus-monitor.next"
+lock_shim_pending[dbus-monitor]=1
+mv -T -- "$lock_shim_keep/dbus-monitor.next" "$shim/dbus-monitor"
 rm -f -- "${sleep_log:?}" "${sleep_trigger:?}" "${monitor_stop:?}"
 
 expect "the session is unlocked before the row" unlocked session_lock
@@ -560,14 +604,15 @@ expect_poll "the hook read logind's default delay again" "ready budget_ms=4000" 
 # A hook that cannot start, here a systemd-inhibit whose interpreter does
 # not exist, is published as such, and turning the setting back on takes it
 # again at once.
-mv -- "$shim/systemd-inhibit" "$sandbox/systemd-inhibit.good"
+mv -T -- "$shim/systemd-inhibit" "$lock_shim_keep/systemd-inhibit.good"
 set_setting lockBeforeSleep false
 expect_poll "turning the setting off publishes the hook off" info sleep_status
-printf '#!/nonexistent/interpreter\n' >"$shim/systemd-inhibit"
-chmod 755 "$shim/systemd-inhibit"
+printf '#!/nonexistent/interpreter\n' >"$lock_shim_keep/inhibit-broken"
+chmod 755 "$lock_shim_keep/inhibit-broken"
+mv -T -- "$lock_shim_keep/inhibit-broken" "$shim/systemd-inhibit"
 set_setting lockBeforeSleep null
 expect_poll "a hook that cannot start is published as such" '["warning", "Locking before sleep is unavailable. Lock the screen before sleep."]' status_value sleep
-mv -- "$sandbox/systemd-inhibit.good" "$shim/systemd-inhibit"
+mv -T -- "$lock_shim_keep/systemd-inhibit.good" "$shim/systemd-inhibit"
 set_setting lockBeforeSleep false
 expect_poll "the setting off again" info sleep_status
 set_setting lockBeforeSleep null
@@ -635,8 +680,8 @@ expect_poll "kill during a release: the killed shell is gone" gone alive "$lock_
 if adopt_shell "$lock_killed"; then ok "kill during a release: the runner started the next shell"; fi
 recovered_relock "a shell killed during a release relocks at the next start"
 
-if copy_tree no-recover && edit_tree no-recover shell/shell.qml \
-    $'        if (guarded) Capabilities.sessionLock.recoverRelease();\n' ''; then
+if copy_tree no-recover \
+  && python3 -B "$repo/scripts/smoke/mutate.py" no-recover "$sandbox"; then
   grant_released "control"
   restart_shell "control" "$sandbox/tree-no-recover"
   expect "control: a copy that never reads the marker starts with no lock" false core_requested
@@ -644,6 +689,8 @@ if copy_tree no-recover && edit_tree no-recover shell/shell.qml \
   expect "control: the marker outlives that copy" present marker_state
   restart_shell "after the control" "$repo"
   recovered_relock "the shipped shell relocks the release the control left"
+else
+  fail "the lock-recovery control could not prepare its copy"
 fi
 release "the release across a shell stop"
 notes_off "release across a shell stop"
@@ -683,21 +730,8 @@ release "the lock across a disable"
 # must still count it.
 no_checks "before the stand-in check"
 control_dir="$home/.config/vgshell/plugins/vgs.lock"
-mkdir -p -- "$control_dir"
-cp -R -- "$repo/shell/plugins/vgs.lock/." "$control_dir/"
-python3 - "$control_dir/Service.qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-edits = [
-    ('shell.ipc.handle("lock", () => root.lock("manual"));', 'shell.ipc.handle("lock", () => { const reply = root.lock("manual"); root.submit("stand-in"); root.checking = true; return reply; });'),
-    ("        if (!pam.start()) fail();", "        fail();"),
-]
-for needle, replacement in edits:
-    assert text.count(needle) == 1, "stand-in control: must match once: " + needle
-    text = text.replace(needle, replacement)
-open(path, "w").write(text)
-PY
+publish_plugin_control lock-stand-in-check vgs.lock lock_control_source ||
+  { fail "could not publish the lock-stand-in-check control"; return 1; }
 expected_errors+=('plugins: .*vgs\.lock')
 lock_dir_of() { ipc shell listPlugins | py_reply 'import json,sys; print([p["dir"] for p in json.load(sys.stdin)["plugins"] if p["id"] == "vgs.lock"][0])'; }
 rescan_theme_follow() {
@@ -722,7 +756,7 @@ expect "a pending check refuses temporary access" 'refused: delegate-unlock=chec
 lock_relocked "the pending-check refusal"
 expect_poll "control: the shell's log holds the stand-in check" 1 check_starts
 release "the stand-in check"
-rm -r -- "${control_dir:?}"
+lock_release_control
 rescan_theme_follow "rescan after removing the stand-in copy answers ok"
 expect_poll "the shipped plugin runs again after the stand-in" "$repo/shell/plugins/vgs.lock" lock_dir_of
 expect_poll "the rebuilt shipped plugin holds its sleep hook again" ok sleep_status
@@ -730,16 +764,8 @@ notes_off "temporary-access owner lifecycle"
 
 # Control: a copy that never locks a stranded session. After the kill and
 # the restart the session is still locked, and the core holds no lock.
-mkdir -p -- "$control_dir"
-cp -R -- "$repo/shell/plugins/vgs.lock/." "$control_dir/"
-python3 - "$control_dir/Service.qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = '                root.lock("restore");\n            }\n        }\n    }\n\n    Timer {\n        id: strandedRetry'
-assert text.count(needle) == 1, "lock control: the stranded lock call must match once"
-open(path, "w").write(text.replace(needle, '            }\n        }\n    }\n\n    Timer {\n        id: strandedRetry', 1))
-PY
+publish_plugin_control lock-no-stranded-takeover vgs.lock lock_control_source ||
+  { fail "could not publish the lock-no-stranded-takeover control"; return 1; }
 rescan_theme_follow "rescan over the control copy answers ok"
 expect_poll "the control copy is the plugin the shell runs" "$control_dir" lock_dir_of
 expect "the control's IPC lock answers ok" ok ipc vgs.lock invoke lock ''
@@ -753,7 +779,7 @@ if [[ $got == '[false, false, false]' && $(session_lock) == locked ]]; then ok "
 expect "the probe takes the stranded lock over" ok ipc smoke sessionLockBare
 expect_poll "the probe's lock is confirmed" '[true, true, false]' core_lock
 release "the control"
-rm -r -- "$control_dir"
+lock_release_control
 rescan_theme_follow "rescan after removing the control copy answers ok"
 expect_poll "the shipped plugin runs again" "$repo/shell/plugins/vgs.lock" lock_dir_of
 
@@ -785,7 +811,9 @@ expect "disabling the lock plugin is allowed" ok ipc shell setPluginEnabled vgs.
 expect_poll "disable released the lock's shortcut, IPC target and idle watch" '[[], [], []]' lock_lent
 expect_poll "the nested instance drops the lock's bind" '[]' lock_binds
 set_setting allowDelegateUnlock null
-rm -f -- "$shim/systemd-inhibit" "$shim/busctl" "$shim/dbus-monitor" "$sandbox/stand-in/unix_chkpwd" "$monitor_stop"
+lock_restore_shims
+smoke_row_abandon=()
+rm -f -- "$sandbox/stand-in/unix_chkpwd" "$monitor_stop"
 expect "hyprland.lua is as the consent row left it" same bash -c 'cmp -s <(sed 1d "$1") "$2" && echo same || echo differs' _ "$lock_hypr_lua" "$sandbox/hyprland-harness.lua"
 if [[ $probe_enabled == True ]]; then
   expect "re-enabling the capability fixture is allowed" ok ipc shell setPluginEnabled acme.probe true

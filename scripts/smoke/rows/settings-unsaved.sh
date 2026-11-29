@@ -55,6 +55,7 @@
 # before it reads a bar still drawn.
 # loads: bin/vgshell bin/vgshell-scan bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonHost.qml shell/Hosts/AppWindow.qml shell/Hosts/PluginSlot.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py shell/Core/Config.qml shell/Ui/controls/ShortcutField.qml shell/plugins/vgs.settings/ListField.qml shell/plugins/vgs.settings/PluginPage.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
 us_id=acme.unsaved
@@ -474,36 +475,18 @@ settings_page_close "$uo_id"
 # over the shipped one, that breaks each, read by the same readers.
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings')
 mkdir -p -- "$home/.config/vgshell/plugins"
-us_copy="$(mktemp -d "$home/.config/vgshell/plugins/vgs.settings-unsaved.XXXXXX")" || { fail "the unsaved control directory could not be made"; return 1; }
-cp -R -- "$repo/shell/plugins/vgs.settings/." "$us_copy"
-cp -- "$repo/shell/Ui/controls/SettingField.qml" "$us_copy/SettingField.qml"
-# A module type outranks the implicit directory import. Qualify both
-# disposable page consumers so qs.Ui cannot hide this local mutant.
-# https://doc.qt.io/qt-6/qtqml-syntax-directoryimports.html
-if python3 - "$us_copy" <<'PYCOPY'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-edits = (
-    ("SettingField.qml", "    onEditedChanged: if (edits !== null) edits.track(root)\n", "    onEditedChanged: if (edits !== null) edits.track(root)\n    Connections { target: root.Window.window; function onActiveFocusItemChanged() { if (root.edited) root.save(); } }\n"),
-    ("PluginPage.qml", "                dirty: page.dirty\n", "                dirty: true\n"),
-    ("PluginPage.qml", "                onDiscard: page.discard()\n", "                onDiscard: {}\n"),
-    ("PluginPage.qml", "        if (event.key !== Qt.Key_S || event.modifiers !== Qt.ControlModifier) return;\n", "        return;\n"),
-    ("PluginPage.qml", "import qs.Ui\n", 'import qs.Ui\nimport "." as Control\n'),
-    ("Window.qml", "        if (!detail.dirty) {\n            then();\n            return true;\n        }\n", "        then();\n        return true;\n"),
-)
-for name, old, new in edits:
-    path = root / name
-    text = path.read_text()
-    if text.count(old) != 1:
-        sys.exit("%s: %r occurs %d times" % (name, old, text.count(old)))
-    path.write_text(text.replace(old, new))
-page = root / "PluginPage.qml"
-text = page.read_text()
-if text.count("SettingField {") != 2:
-    sys.exit("PluginPage.qml: SettingField consumers occur %d times" % text.count("SettingField {"))
-page.write_text(text.replace("SettingField {", "Control.SettingField {"))
-PYCOPY
-then ok "the control copy writes on focus loss, binds its bar to no edit, drops Discard and Ctrl+S and asks nothing"; else fail "the control copy could not be written"; fi
+us_copy=
+us_release_settings_control() {
+  [[ -n $us_copy ]] || return 0
+  release_plugin_control vgs.settings "$us_copy" || return
+  us_copy=
+  rescan "a rescan drops the control copy"
+}
+smoke_row_abandon=(us_release_settings_control)
+# loads: shell/Ui/controls/SettingField.qml -- the private Settings copy imports this field
+publish_plugin_control settings-unsaved-control vgs.settings us_copy "$repo/shell/Ui/controls/SettingField.qml" ||
+  { fail "the control copy could not be written"; return 1; }
+ok "the control copy writes on focus loss, binds its bar to no edit, drops Discard and Ctrl+S and asks nothing"
 rescan "a rescan picks the control copy"
 settings_page_open "$us_id"
 expect_poll "control: the copy's page draws its Gap field" drawn us_line Gap
@@ -527,8 +510,8 @@ expect "control: a window that asks nothing leaves at once" ok ipc smoke invokeI
 expect_poll "control: the page is popped" '""' us_page
 expect "control: no prompt shows" False us_prompt
 settings_page_close "$us_id"
-rm -rf -- "${us_copy:?}"
-rescan "a rescan drops the control copy"
+us_release_settings_control || return
+smoke_row_abandon=()
 
 # Control of the rules the page's own copy cannot break alone: a tree whose
 # list hands its item fields no set and keys its items by nothing, whose
@@ -536,13 +519,7 @@ rescan "a rescan drops the control copy"
 # its entry's visibility, whose window host asks no instance and whose
 # window leaves after a refused save.
 if copy_tree unsaved-host \
-  && edit_tree unsaved-host shell/Hosts/SummonHost.qml 'instance && typeof instance.holdsHide === "function" && instance.holdsHide())' 'instance && typeof instance.holdsHide === "function" && false)' \
-  && edit_tree unsaved-host shell/plugins/vgs.settings/ListField.qml 'edits: root.edits' 'edits: null' \
-  && edit_tree unsaved-host shell/plugins/vgs.settings/ListField.qml 'objectProp: "name"' '' \
-  && edit_tree unsaved-host shell/plugins/vgs.settings/PluginPage.qml 'onEditedChanged: if (!edited && saveBar.activeFocus) tabs.tabs.forceActiveFocus(Qt.TabFocusReason)' 'onEditedChanged: {}' \
-  && edit_tree unsaved-host shell/Ui/controls/ShortcutField.qml 'readonly property alias typing: entry.open' 'readonly property bool typing: entry.visible' \
-  && edit_tree unsaved-host shell/plugins/vgs.settings/Window.qml 'choice === "save" ? detail.save() : choice === "discard";' 'choice === "save" ? (detail.save(), true) : choice === "discard";' \
-  && edit_tree unsaved-host shell/Core/Config.qml 'if (r.state === "loaded") root.user = r.value;' 'if (r.state === "loaded" && root.user === null) root.user = r.value;'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" unsaved-host "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-unsaved-host" "$sandbox/unsaved-host.log" || fail "the control shell of the tree copy starts"
   settings_page_open "$uo_id"
@@ -599,6 +576,8 @@ if copy_tree unsaved-host \
   expect_poll "control: the window is gone after the refused save" 0 window_count Plugins
   stop_shell
   start_shell "$repo" "$sandbox/unsaved-restart.log" || fail "the shell starts again after the held-hide control"
+else
+  fail "the held-hide control could not prepare its copy"
 fi
 
 expect "disabling the unsaved-edits fixture is allowed" ok ipc shell setPluginEnabled "$us_id" false

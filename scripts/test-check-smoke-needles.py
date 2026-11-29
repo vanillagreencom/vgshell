@@ -8,6 +8,7 @@ pass; only the matched source span decides overlap.
 """
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -57,27 +58,39 @@ class SmokeNeedles(unittest.TestCase):
                 else:
                     self.assertRegex(result.stdout, r'^check-smoke-needles: ok rows=1 edits=1\n$')
 
-    def test_real_shared_overlay_quote_cannot_repeat_in_a_comment(self):
+    def test_shared_python_overlay_quote_cannot_repeat_in_a_comment(self):
         repo = CHECK.parent.parent
         for quote in (False, True):
             with self.subTest(quote=quote), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 (root / 'scripts/smoke/rows').mkdir(parents=True)
                 (root / 'scripts/smoke/rows/test.sh').write_text(':\n')
-                shutil.copyfile(repo / 'scripts/smoke/harness.sh', root / 'scripts/smoke/harness.sh')
-                for name in ('shell/Hosts/OverlaySurface.qml', 'shell/Ui/feedback/VoiceOrb.qml'):
-                    path = root / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    # loads: scripts/smoke/harness.sh scripts/smoke/rows/* shell/Hosts/OverlaySurface.qml shell/Ui/feedback/VoiceOrb.qml -- the controls copy the files they list
-                    shutil.copyfile(repo / name, path)
+                (root / 'scripts/smoke/harness.sh').write_text("""python3 - <<'PY'
+from pathlib import Path
+path = Path("shell/Hosts/OverlaySurface.qml")
+source = path.read_text()
+old = "model: surface.inputItems"
+assert source.count(old) == 1
+path.write_text(source.replace(old, "model: surface.inputItems.slice(1)"))
+PY
+""")
                 path = root / 'shell/Hosts/OverlaySurface.qml'
+                path.parent.mkdir(parents=True)
+                # loads: shell/Hosts/OverlaySurface.qml -- the control copies the shipped source
+                shutil.copyfile(repo / 'shell/Hosts/OverlaySurface.qml', path)
                 if quote:
                     path.write_text(path.read_text() + '\n// model: surface.inputItems\n')
                 result = subprocess.run([sys.executable, str(CHECK), str(root)], capture_output=True, text=True,
                                         env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, timeout=60)
                 self.assertEqual(result.returncode, 1 if quote else 0, result.stdout + result.stderr)
                 if quote:
-                    self.assertIn('target=shell/Hosts/OverlaySurface.qml', result.stdout)
+                    self.assertRegex(
+                        result.stdout,
+                        r'(?m)^needle-comment .*/scripts/smoke/harness\.sh:\d+ '
+                        r'target=shell/Hosts/OverlaySurface\.qml$',
+                    )
+                else:
+                    self.assertEqual(result.stdout, 'check-smoke-needles: ok rows=1 edits=0\n')
 
     def test_inline_literal_and_unresolved_dependencies(self):
         programs = [
@@ -118,12 +131,16 @@ class SmokeNeedles(unittest.TestCase):
         result = subprocess.run([sys.executable, str(CHECK)], capture_output=True, text=True,
                                 env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # The incident had 119 edit_tree and 26 plugin_control sites. Leave
-        # room for deletions, while a broken value/call extractor cannot pass.
         match = re.fullmatch(r'check-smoke-needles: ok rows=(\d+) edits=(\d+)\n', result.stdout)
         self.assertIsNotNone(match, result.stdout)
-        self.assertGreaterEqual(int(match[1]), 30)
-        self.assertGreaterEqual(int(match[2]), 100)
+        rows = CHECK.parent / 'smoke/rows'
+        # loads: scripts/smoke/rows/*.sh -- compare the checker report with the current row inventory
+        self.assertEqual(int(match[1]), len(list(rows.glob('*.sh'))))
+        read_row = runpy.run_path(str(CHECK))['Row']
+        # loads: scripts/smoke/rows/idle-inhibit.sh -- the reader follows the surviving legacy edit calls
+        edits = [(targets, needles) for _, targets, needles in read_row(rows / 'idle-inhibit.sh').edits()]
+        self.assertIn((['bin/vgshell-idle-inhibit'], ['            if new == "" and name.startswith(":"):']), edits)
+        self.assertGreaterEqual(int(match[2]), len(edits))
 
 
 if __name__ == '__main__':

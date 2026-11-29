@@ -18,6 +18,7 @@
 # hyprland.lua, so wtype's Escape reaches the submap's bind, and puts the
 # file back at its end. Keys go to the nested seat alone.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/KeyCapture.qml shell/Core/HyprlandLayer.js shell/Ui/controls/ShortcutField.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
 kp_settings_open() { [[ $(ipc smoke instanceGeometry window vgs.settings) != absent ]] && echo open || echo closed; }
@@ -163,34 +164,43 @@ expect_poll "SIGKILL: the window close hook leaves the submap" default key_subma
 adopt_shell "$kp_killed" || fail "SIGKILL: the runner starts the shell again"
 
 # The controls, each a tree copy without that exit.
-if copy_tree kp-commit && edit_tree kp-commit shell/Core/KeyCapture.qml '&& reason !== "timeout") leave();' '&& reason !== "timeout" && reason !== "commit") leave();'; then
+if copy_tree kp-commit && python3 -B "$repo/scripts/smoke/mutate.py" kp-commit "$sandbox"; then
   kp_control_start kp-commit "control commit"
   kp_commit "control commit"
   kp_held "control commit"
+else
+  fail "the commit control could not prepare its copy"
 fi
-if copy_tree kp-escape && edit_tree kp-escape shell/Core/HyprlandLayer.js '", hl.dsp.submap(\"reset\"), { description = \"" + p.description' '", hl.dsp.exec_cmd(\"true\"), { description = \"" + p.description'; then
+if copy_tree kp-escape && python3 -B "$repo/scripts/smoke/mutate.py" kp-escape "$sandbox"; then
   kp_control_start kp-escape "control Escape"
   kp_escape "control Escape"
   kp_held "control Escape"
+else
+  fail "the Escape control could not prepare its copy"
 fi
-if copy_tree kp-focus && edit_tree kp-focus shell/Ui/controls/ShortcutField.qml 'onActiveFocusChanged: if (!activeFocus) root.stop("focus")' 'onActiveFocusChanged: {}'; then
+if copy_tree kp-focus && python3 -B "$repo/scripts/smoke/mutate.py" kp-focus "$sandbox"; then
   kp_control_start kp-focus "control focus loss"
   kp_focus "control focus loss"
   kp_held "control focus loss"
   kp_focus_done "control focus loss"
+else
+  fail "the focus-loss control could not prepare its copy"
 fi
-if copy_tree kp-close && edit_tree kp-close shell/Core/KeyCapture.qml '&& reason !== "compositor" && reason !== "timeout") leave();' '&& (reason === "commit" || reason === "cancel")) leave();' \
-  && edit_tree kp-close shell/Core/HyprlandLayer.js 'then passthrough." + p.verbs.leave + "() end",' 'then local _ = passthrough end",'; then
+if copy_tree kp-close && python3 -B "$repo/scripts/smoke/mutate.py" kp-close "$sandbox"; then
   kp_control_start kp-close "control close"
   kp_close "control close"
   kp_held "control close"
+else
+  fail "the close control could not prepare its copy"
 fi
-if copy_tree kp-reload && edit_tree kp-reload shell/Core/HyprlandLayer.js $'        "    passthrough." + p.verbs.leave + "()",\n        "end"' $'        "end"'; then
+if copy_tree kp-reload && python3 -B "$repo/scripts/smoke/mutate.py" kp-reload "$sandbox"; then
   kp_control_start kp-reload "control reload"
   kp_reload "control reload"
   kp_held "control reload"
+else
+  fail "the reload control could not prepare its copy"
 fi
-kp_timeout_marker="$sandbox/key-passthrough-timeout-fired"
+kp_timeout_marker="$rt_dir/key-passthrough-timeout-fired"
 kp_timeout_marker_seen() {
   for _ in $(seq 1 150); do # a failure bound well past the 10 s timer
     [[ -e $kp_timeout_marker ]] && { echo fired; return; }
@@ -198,28 +208,23 @@ kp_timeout_marker_seen() {
   done
   echo waiting
 }
-kp_timeout_replacement="$(python3 - "$kp_timeout_marker" <<'PY'
-import json, sys
-lines = [
-    "        passthrough.timer:set_enabled(false)",
-    "        local f = io.open(" + json.dumps(sys.argv[1]) + ', "w"); if f ~= nil then f:close() end',
-]
-print(",\n".join("        " + json.dumps(line) for line in lines) + ",")
-PY
-)" || fail "the timeout control marker replacement is built"
-if copy_tree kp-timeout && edit_tree kp-timeout shell/Core/HyprlandLayer.js $'        "        passthrough.timer:set_enabled(false)",\n        "        passthrough." + p.verbs.leave + "()",' "$kp_timeout_replacement"; then
+if copy_tree kp-timeout && python3 -B "$repo/scripts/smoke/mutate.py" kp-timeout "$sandbox"; then
   rm -f -- "$kp_timeout_marker"
   kp_control_start kp-timeout "control timeout"
   kp_timeout "control timeout"
   expect "control timeout: the timer fires in the control copy" fired kp_timeout_marker_seen
   kp_held "control timeout"
+else
+  fail "the timeout control could not prepare its copy"
 fi
-if copy_tree kp-kill && edit_tree kp-kill shell/Core/HyprlandLayer.js 'then passthrough." + p.verbs.leave + "() end",' 'then local _ = passthrough end",'; then
+if copy_tree kp-kill && python3 -B "$repo/scripts/smoke/mutate.py" kp-kill "$sandbox"; then
   kp_control_start kp-kill "control SIGKILL"
   kp_kill "control SIGKILL"
   kp_held "control SIGKILL"
   adopt_shell "$kp_killed" || fail "control SIGKILL: the runner starts the shell again"
   expect "control SIGKILL: the restarted observer creates the pass-through ordering marker" ok ipc smoke holdMarkerStart
+else
+  fail "the SIGKILL control could not prepare its copy"
 fi
 
 expect "the observer releases the pass-through ordering marker" ok ipc smoke holdMarkerStop

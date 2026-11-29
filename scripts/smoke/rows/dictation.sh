@@ -56,6 +56,7 @@
 # claimed.
 # loads: config/voxtype/sounds/bloop/LICENSE config/voxtype/sounds/bloop/error.wav config/voxtype/sounds/bloop/start.wav config/voxtype/sounds/bloop/stop.wav -- a load past a process the row runs, or a copy
 # loads: scripts/smoke/fixtures/voxtype/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/Capabilities.qml shell/Core/DictationModel.js -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('settings: acme[.]dictation-no-cap/setup unknown: acme[.]dictation-no-cap')
 dictation_other="$home/.config/vgshell/plugins/acme.dictation-other"
@@ -533,23 +534,8 @@ expect_poll "the daemon is idle after the type recording after the kill" "ready 
 stop_shell || :
 expect_poll "the stand-ins from the after-kill shell are gone" "$dictation_none" dictation_processes all
 
-# The controls, on one copy of the tree with one edit per rule.
-copy_tree dictation-controls
-dictation_edits=true
-edit_tree dictation-controls shell/Core/DictationModel.js \
-  '            s.elsewhere = ownership === "elsewhere";' \
-  '            s.elsewhere = false;' || dictation_edits=false
-edit_tree dictation-controls shell/Core/DictationModel.js \
-  '        setTimer(t, effects, "cap", (t.maxSecs - CAP_MARGIN_S) * 1000);
-' '' || dictation_edits=false
-edit_tree dictation-controls shell/Core/DictationModel.js \
-  '    if (t.holders.length === 0) {
-        end(t, effects, "");' \
-  '    if (t.holders.length === 0) {' || dictation_edits=false
-edit_tree dictation-controls shell/Core/Capabilities.qml \
-  '            if (end.code === 0) dictation.restart();' \
-  '            if (false) dictation.restart();' || dictation_edits=false
-if [[ $dictation_edits == true ]]; then
+# The controls share one copy of the tree.
+if copy_tree dictation-controls && python3 -B "$repo/scripts/smoke/mutate.py" dictation-controls "$sandbox"; then
   expected_errors+=('dictation: daemon=failed reason=ended code=1 stderr="Error: Another voxtype instance is already running"$')
   printf '%s\n' 3 >"$dictation_cap"
   dictation_forget
@@ -581,12 +567,12 @@ if [[ $dictation_edits == true ]]; then
   stop_shell || :
   dictation_end_left
   expect_poll "control: the stopped copy's children are gone" "$dictation_none" dictation_processes all
+else
+  fail "the Dictation controls could not prepare their copy"
 fi
 # The second copy: its last release ends the daemon with no cancel first.
 copy_tree dictation-uncancelled
-if edit_tree dictation-uncancelled shell/Core/DictationModel.js \
-  '    if (s.child === "running" && r !== null && r.mode === "text") {' \
-  '    if (false) {'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" dictation-uncancelled "$sandbox"; then
   rm -f -- "${dictation_cap:?}"
   dictation_forget
   start_shell "$sandbox/tree-dictation-uncancelled" "$sandbox/dictation-uncancelled.log"
@@ -601,6 +587,8 @@ if edit_tree dictation-uncancelled shell/Core/DictationModel.js \
   stop_shell || :
   find "$dictation_dir" -mindepth 1 -delete
   rm -f -- "${rt_dir:?}/voxtype/output_mode_override"
+else
+  fail "the uncancelled Dictation control could not prepare its copy"
 fi
 rm -f -- "${dictation_cap:?}"
 start_shell "$repo" "$sandbox/dictation-restored.log"

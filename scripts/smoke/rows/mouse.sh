@@ -36,6 +36,7 @@
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/vgshell -- a load past a process the row runs, or a copy
 # loads: shell/Core/HyprlandLayer.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs[.]mouse')
 
@@ -285,42 +286,27 @@ expect_poll "End on the slider writes 1" '[1.0, true]' mouse_option input:sensit
 expect "disabling Mouse before the direct-hyprctl control is allowed" ok ipc shell setPluginEnabled vgs.mouse false
 expect_poll "the Mouse layer option leaves before the direct-hyprctl control" no mouse_layer_mentions 'vgs.mouse 0.1.0: input options its settings set'
 
-rm -rf -- "${mouse_copy:?}"
-cp -R -- "$repo/shell/plugins/vgs.mouse" "$mouse_copy"
-python3 - "$mouse_copy" <<'PY'
-import json, os, sys
-root = sys.argv[1]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
-doc["hyprland"]["options"].pop("sensitivity")
-json.dump(doc, open(path, "w"))
-controls = os.path.join(root, "MouseControls.qml")
-text = open(controls).read()
-text = text.replace("import QtQuick\n", "import QtQuick\nimport Quickshell\n")
-old = '''    function setValue(key, value) {
-        const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
-        if (reply !== "ok") console.warn("mouse: configure " + reply);
-        return reply;
-    }'''
-new = '''    function setValue(key, value) {
-        if (key === "sensitivity") {
-            Quickshell.execDetached(["hyprctl", "eval", "hl.config({ input = { sensitivity = " + value + " } })"]);
-            return "ok";
-        }
-        const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
-        if (reply !== "ok") console.warn("mouse: configure " + reply);
-        return reply;
-    }'''
-assert text.count(old) == 1, old
-open(controls, "w").write(text.replace(old, new))
-pane = os.path.join(root, "Pane.qml")
-text = open(pane).read()
-old = "height: Math.min(contentHeight, Theme.size.panel.md)"
-assert text.count(old) == 1, old
-open(pane, "w").write(text.replace(old, "height: Math.min(implicitHeight, Theme.size.panel.md)"))
+if ! copy_tree mouse-direct-transport ||
+  ! python3 -B "$repo/scripts/smoke/mutate.py" mouse-direct-transport "$sandbox"; then
+  fail "the direct-transport Mouse control could not prepare its copy"
+  return 1
+fi
+mouse_control_module="$sandbox/tree-mouse-direct-transport/shell/plugins/vgs.mouse"
+if ! python3 - "$mouse_control_module/manifest.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+assert not path.is_symlink(), path
+document = json.loads(path.read_text())
+document["hyprland"]["options"].pop("sensitivity")
+path.write_text(json.dumps(document))
 PY
+then
+  fail "the direct-transport Mouse control could not prepare its manifest"
+  return 1
+fi
+ln -sT -- "$mouse_control_module" "$mouse_copy" ||
+  { fail "the direct-transport Mouse control could not be published"; return 1; }
+smoke_row_abandon=(release_plugin_control vgs.mouse "$mouse_control_module")
 rescan "rescan discovers the bad Mouse control copy"
 expect "enabling the bad Mouse control copy is allowed" ok ipc shell setPluginEnabled vgs.mouse true
 expect_poll "the bad Mouse control copy is enabled" True plugin_enabled vgs.mouse
@@ -337,7 +323,8 @@ else
   ok "control: direct hyprctl copy turns the layer-backed Mouse contract red"
 fi
 expect "hiding the bad Mouse pane is allowed" ok ipc shell hide window vgs.system
-rm -rf -- "${mouse_copy:?}"
+release_plugin_control vgs.mouse "$mouse_control_module"
+smoke_row_abandon=()
 rescan "rescan removes the bad Mouse control copy"
 
 cp -- "$mouse_saved" "$mouse_file.next" && mv -T -- "$mouse_file.next" "$mouse_file"

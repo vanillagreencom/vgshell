@@ -3,6 +3,8 @@
 # loads: shell/Hosts/BarHost.qml shell/Hosts/SummonPopup.qml shell/Hosts/NoticeHost.qml shell/Core/HyprlandLayer.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
 # loads: scripts/smoke/fixtures/devices/hid-world.json scripts/smoke/fixtures/devices/hid-fake.py -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan bin/lib/dbus_wire.py shell/plugins/vgs.bar/Service.qml shell/plugins/vgs.bar/Bar.qml shell/plugins/vgs.bar/Builtin.qml shell/plugins/vgs.clock/Calendar.qml shell/plugins/vgs.clock/Widget.qml -- loads past the mutation process the row runs
+# loads: shell/Core/Plugins.qml shell/Core/PluginLogic.js -- loads past the mutation process the row runs
 # The service starts the AI Usage backend; its Node imports need explicit inputs.
 # The first-start welcome must remain unanswered for hyprland-consent.
 set -euo pipefail
@@ -418,6 +420,34 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
 PY
 }
 fresh_xdr() { hid_fake_call hidraw0 0xC0074807 01000000000000 | py_reply 'import json,sys; print(json.load(sys.stdin)["data"])'; }
+fresh_restore_files() {
+  local index
+  rm -rf -- "${devices_dir:?}/calls" "${shim:?}" || return
+  cp -a -- "$fresh_history/calls" "$devices_dir/calls" || return
+  cp -a -- "$fresh_history/shim" "$shim" || return
+  for index in "${!fresh_paths[@]}"; do
+    rm -rf -- "${fresh_paths[index]:?}" || return
+    if [[ -e $fresh_history/state-$index || -L $fresh_history/state-$index ]]; then
+      cp -a -- "$fresh_history/state-$index" "${fresh_paths[index]}" || return
+    fi
+  done
+  if [[ -f $fresh_history/hid.calls ]]; then
+    cp -- "$fresh_history/hid.calls" "$devices_hid_log" || return
+  else
+    rm -f -- "$devices_hid_log" || return
+  fi
+  user_config_restore "$fresh_saved"
+}
+fresh_abandon() {
+  local restored status=0
+  stop_shell || return
+  if ! restored="$(fresh_hid restore "$fresh_history/hid.reports")" || [[ $restored != restored ]]; then
+    printf 'bar-controls: HID fixture restore failed [%s]\n' "$restored" >&2
+    status=1
+  fi
+  fresh_restore_files || status=1
+  return "$status"
+}
 expect "the shipped lists match the complete requested declaration" True fresh_bar_declared "$repo/config/shell.json"
 fresh_declared_control="$sandbox/bar-declared-control.json"
 python3 - "$repo/config/shell.json" "$fresh_declared_control" <<'PY'
@@ -430,8 +460,7 @@ fresh_saved="$sandbox/bar-fresh-saved.json"
 cp -- "$home/.config/vgshell/shell.json" "$fresh_saved"
 if [[ $bar_devices_ready == true ]]; then
   stop_shell
-  fresh_history="$sandbox/bar-fresh-history"
-  mkdir -p -- "$fresh_history"
+  fresh_history="$(mktemp -d "$sandbox/bar-fresh-history.XXXXXX")"
   cp -a -- "$devices_dir/calls" "$fresh_history/calls"
   cp -a -- "$shim" "$fresh_history/shim"
   # What the default set's services write and a later row reads as it found
@@ -439,11 +468,14 @@ if [[ $bar_devices_ready == true ]]; then
   # empty, for saved state and then keeps what its row wrote.
   fresh_paths=("$dev_state" "$home/.local/state/vgshell/updates/status.json" "$home/.local/state/vgshell/notifications")
   for fresh_i in "${!fresh_paths[@]}"; do
-    if [[ -e ${fresh_paths[fresh_i]} ]]; then cp -a -- "${fresh_paths[fresh_i]}" "$fresh_history/state-$fresh_i"; fi
+    if [[ -e ${fresh_paths[fresh_i]} || -L ${fresh_paths[fresh_i]} ]]; then cp -a -- "${fresh_paths[fresh_i]}" "$fresh_history/state-$fresh_i"; fi
   done
   if [[ -f $devices_hid_log ]]; then cp -- "$devices_hid_log" "$fresh_history/hid.calls"; fi
-  expect "the HID fake's reports are saved before the fresh profile" saved fresh_hid save "$fresh_history/hid.reports"
+  fresh_hid_saved="$(fresh_hid save "$fresh_history/hid.reports")"
+  expect "the HID fake's reports are saved before the fresh profile" saved printf '%s' "$fresh_hid_saved"
+  [[ $fresh_hid_saved == saved ]] || return 1
   fresh_xdr_before="$(fresh_xdr)" || fail "the XDR's report is unreadable before the fresh profile"
+  smoke_row_abandon=(fresh_abandon)
   default_set_prepare '[]'
   expect "the fresh profile has no user bar" False python3 -c 'import json,sys; print("bar" in json.load(open(sys.argv[1])))' "$home/.config/vgshell/shell.json"
   spawn "$sandbox/bar-fresh-tray.log" env -i PATH="$PATH" HOME="$home" DBUS_SESSION_BUS_ADDRESS="unix:path=$rt_dir/bus" python3 "$source_repo/scripts/smoke/fixtures/tray/mock-sni.py" "$sandbox/bar-fresh-tray.calls"
@@ -746,9 +778,8 @@ print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=
   # Leave the welcome unanswered for hyprland-consent. Only this disposable
   # host suppresses its mapping, so the native client can own the keyboard.
   stop_shell
-  offbar_notice_active='active: host.reference === null && ((Notices.view !== null && !Notices.installing) || host.consent() !== null) && Notices.screen !== null'
   if copy_tree bar-client-drags \
-    && edit_tree bar-client-drags shell/Hosts/NoticeHost.qml "$offbar_notice_active" "active: false && ${offbar_notice_active#active: }"; then
+    && python3 -B "$repo/scripts/smoke/mutate.py" bar-client-drags "$sandbox"; then
     start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-client-drags.log" || fail "the notice-free drag shell starts"
     expect_poll "the client-focused phase maps no notice" 0 layer_count vgs:notice
     offbar_key="$(bar_key)" || fail "the notice-free bar is unreadable"
@@ -759,10 +790,11 @@ print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=
     expect "the notice-free repeated drags write nothing" unchanged offbar_unchanged
     close_other "the native client exits after the notice-free drags"
     stop_shell
+  else
+    fail "the client-focused drag phase could not prepare its copy"
   fi
   if copy_tree bar-early-release \
-    && edit_tree bar-early-release shell/Hosts/NoticeHost.qml "$offbar_notice_active" "active: false && ${offbar_notice_active#active: }" \
-    && edit_tree bar-early-release shell/Core/Plugins.qml 'if (barPressGrab !== null) barPressGrab.asking = true;' 'endPressGrab();'; then
+    && python3 -B "$repo/scripts/smoke/mutate.py" bar-early-release "$sandbox"; then
     start_shell "$sandbox/tree-bar-early-release" "$sandbox/bar-early-release.log" || fail "the early-release control starts"
     expect_poll "control: the early-release phase maps no notice" 0 layer_count vgs:notice
     offbar_key="$(bar_key)" || fail "the early-release bar is unreadable"
@@ -774,6 +806,8 @@ print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=
     expect "control: the same drag reader detects a question lost after early grab release" detected offbar_early_release
     close_other "control: the native client exits after the early-release drags"
     stop_shell
+  else
+    fail "the early-release control could not prepare its copy"
   fi
   start_shell "$repo" "$sandbox/bar-after-client-drags.log" || fail "the notice-focused shell returns after the client drags"
   offbar_key="$(bar_key)" || fail "the restored bar is unreadable"
@@ -1251,10 +1285,7 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   # Controls: each copy drops one rule, and its check reads the fault.
   zone_width 1600
   zone_middle
-  zone_control() { # NAME FILE OLD NEW
-    stop_shell
-    zone_plant
-    copy_tree "zone-$1" && edit_tree "zone-$1" "$2" "$3" "$4" || return 1
+  zone_control_start() { # NAME
     start_shell "$sandbox/tree-zone-$1" "$sandbox/bar-zone-$1.log" || { fail "the zone control $1 starts"; return 1; }
     # The new bar maps under the resting pointer and loses the first press
     # there, so the pointer leaves it; a control that lost the narrowing
@@ -1264,19 +1295,28 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
     expect_poll "control $1: the bar mounts the owner's right section" True zone_mounted
     geometry expect_poll "control $1: the right zone shows its < button" True zone_pick "d['right']['start']"
   }
+  zone_mutation_control() { # NAME
+    stop_shell
+    zone_plant
+    if ! copy_tree "zone-$1" || ! python3 -B "$repo/scripts/smoke/mutate.py" "zone-$1" "$sandbox"; then
+      fail "the zone control $1 could not prepare its copy"
+      return 1
+    fi
+    zone_control_start "$1"
+  }
   # The stand-ins draw their widgets a moment after the mount.
   zone_under_clock() {
     geometry zone_overflow "control $1: the owner's right section draws its widgets under the clock"
     geometry expect_poll "control $1: the right section runs under the clock" True zone_pick "d['right']['spans'][0][0] < d['centre'][0] - 8"
   }
-  if zone_control clip shell/plugins/vgs.bar/Bar.qml '    clip: clipped' '    clip: false'; then
+  if zone_mutation_control clip; then
     zone_under_clock clip
     geometry expect_poll "control: a zone that does not clip draws over the centre" True zone_pick "bool(d['right']['over'])"
     if zone_clock_click "control: a right click on the clock over unclipped widgets"; then
       geometry expect "control: without the clip the hidden widget under the clock opens its menu too" True zone_ever_true 1 ipc smoke readInstance "$(bar_key)" "$zone_under" frameMenuOpen
     fi
   fi
-  if zone_control empty shell/plugins/vgs.bar/Bar.qml 'section.parent.contains(section.parent.mapFromItem(bar, x, y)) && ' ''; then
+  if zone_mutation_control empty; then
     zone_under_clock empty
     # This shell maps no window, so its welcome holds the keyboard once it
     # maps, and a key the control sends with no menu open answers it. The
@@ -1287,38 +1327,38 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
     zone_answered() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["notices"].get("consentState") or {}; print("true" if s.get("phase") not in (None, "asking") or s.get("queued") else "false")'; }
     expect "control empty: the right click and its keys leave the welcome's question unanswered" False zone_ever_true 0 zone_answered
   fi
-  if zone_control buttons shell/plugins/vgs.bar/Bar.qml 'readonly property bool moreAfter: clipped && before < travel - 0.5' 'readonly property bool moreAfter: clipped'; then
+  if zone_mutation_control buttons; then
     geometry expect_poll "control: a > button shown at the end fails the resting read" '[true, true, true, []]' zone_ends right
   fi
   # The button's bar item takes the right press over its own box, so the
   # control turns the backdrop and the item in it off together.
-  if zone_control backdrop shell/plugins/vgs.bar/Bar.qml '            acceptedButtons: Qt.AllButtons' $'            acceptedButtons: Qt.AllButtons\n            enabled: false'; then
+  if zone_mutation_control backdrop; then
     if zone_button_right_click "control: a right click on a < button that takes no press"; then
       geometry expect "control: the widget under a < button that takes no press opens its menu" True zone_ever_true 1 ipc smoke readInstance "$(bar_key)" "$zone_under" frameMenuOpen
     fi
   fi
-  if zone_control steps shell/plugins/vgs.bar/Bar.qml 'scrollTo(previous === undefined ? 0 : previous.x - inset);' 'scrollTo(before - Theme.bar.gap);'; then
+  if zone_mutation_control steps; then
     zone_place="$(zone_pick "json.dumps(d['right']['spans'][0])")" || fail "control: the right zone is unreadable"
     zone_press right start || fail "control: the < button click failed"
     geometry expect "control: the < click moves the zone" True zone_moved right "$zone_place" 1
     geometry expect "control: a step by the gap lands no widget edge at the start" False zone_landed right start
   fi
-  if zone_control wheel shell/plugins/vgs.bar/Bar.qml 'enabled: zone.clipped' 'enabled: false'; then
+  if zone_mutation_control wheel; then
     wheel "$zone_wx" "$zone_wy" -1 || fail "control: the wheel over the right zone failed"
     geometry expect "control: a zone that takes no wheel never leaves its end" False zone_ever "d['right']['end']" 0
   fi
-  if zone_control button-wheel shell/plugins/vgs.bar/Bar.qml '            onWheel: wheel => scroller.owner.takeWheel(wheel)' ''; then
+  if zone_mutation_control button-wheel; then
     geometry expect "control: a < button that lets the wheel through sticks on a widget that takes the wheel" True py_reply 'import sys; r=sys.stdin.read().strip(); print(r.startswith("stuck=") and r.split("under=")[-1] in ("vgs.sound", "vgs.displays"))' <<<"$(zone_wheel_walk right 1)"
   fi
-  if zone_control focus shell/plugins/vgs.bar/Bar.qml '        if (!clipped) return;' '        return;'; then
+  if zone_mutation_control focus; then
     zone_focus "control: a zone deaf to focus leaves the focused widget hidden" False
   fi
   zone_width 1700
-  if zone_control drop shell/Core/Plugins.qml 'const x = sectionPoint.x + restX(placed.slice(0, placed.indexOf(entry.widget)), container.spacing);' 'const x = restX(placed.slice(0, placed.indexOf(entry.widget)), container.spacing);'; then
+  if zone_mutation_control drop; then
     zone_drop "control: a drop that reads the section's own places" vgs.launcher past control
     geometry expect_poll "control: the drop lands elsewhere than under the pointer" True zone_layout_elsewhere vgs.launcher
   fi
-  if zone_control view shell/Core/PluginLogic.js 'x >= view.x && x < view.x + view.width) section = side;' 'false) section = side;'; then
+  if zone_mutation_control view; then
     zone_drop "control: a drop that the thirds alone place" vgs.launcher before control
     geometry expect_poll "control: the drop left of the last third leaves the right section" True zone_layout_elsewhere vgs.launcher
   fi
@@ -1332,16 +1372,8 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   wait "$fresh_tray_pid" 2>/dev/null || true
   expect "the HID fake's reports return to what the fresh profile found" restored fresh_hid restore "$fresh_history/hid.reports"
   expect "the XDR answers the report it held before the fresh profile" "$fresh_xdr_before" fresh_xdr
-  rm -rf -- "${devices_dir:?}/calls" "${shim:?}"
-  cp -a -- "$fresh_history/calls" "$devices_dir/calls"
-  cp -a -- "$fresh_history/shim" "$shim"
-  for fresh_i in "${!fresh_paths[@]}"; do
-    rm -rf -- "${fresh_paths[fresh_i]:?}"
-    if [[ -e $fresh_history/state-$fresh_i ]]; then cp -a -- "$fresh_history/state-$fresh_i" "${fresh_paths[fresh_i]}"; fi
-  done
-  if [[ -f $fresh_history/hid.calls ]]; then cp -- "$fresh_history/hid.calls" "$devices_hid_log"; else rm -f -- "$devices_hid_log"; fi
-  cp -- "$fresh_saved" "$home/.config/vgshell/shell.json.tmp"
-  mv -T -- "$home/.config/vgshell/shell.json.tmp" "$home/.config/vgshell/shell.json"
+  fresh_restore_files
+  smoke_row_abandon=()
   start_shell "$repo" "$sandbox/qs-bar-restored.log" || fail "the smoke profile shell starts again"
   expect_widgets "the original placed widget returns after the fresh profile" '["acme.tick","vgs.clock","vgs.workspaces"]'
 fi
@@ -1451,24 +1483,20 @@ expect "the revealed bar keeps its mounted objects" '[]' ipc smoke barWidgetIden
 expect "participation releases the object snapshot" ok ipc smoke forgetBarWidgets
 stop_shell
 for bar_participation_case in hidden zero-width zero-height; do
-  case "$bar_participation_case" in
-    hidden) bar_participation_mutant='return item.width > 0 && item.height > 0;' ;;
-    zero-width) bar_participation_mutant='return item.visible && item.height > 0;' ;;
-    zero-height) bar_participation_mutant='return item.visible && item.width > 0;' ;;
-  esac
   if copy_tree "bar-participation-$bar_participation_case" \
-    && edit_tree "bar-participation-$bar_participation_case" shell/Core/Plugins.qml 'return item.visible && item.width > 0 && item.height > 0;' "$bar_participation_mutant"; then
+    && python3 -B "$repo/scripts/smoke/mutate.py" "bar-participation-$bar_participation_case" "$sandbox"; then
     bar_participation_state "$bar_participation_case"
     start_shell "$sandbox/tree-bar-participation-$bar_participation_case" "$sandbox/bar-participation-$bar_participation_case.log" || fail "the participation control starts"
     geometry expect_poll "control: $bar_participation_case fails width, neighbour gaps and drop geometry" True bar_participation_fault "$bar_participation_case"
     stop_shell
+  else
+    fail "the participation control $bar_participation_case could not prepare its copy"
   fi
 done
 # A section that stays collapsed after Show must fail the same restoration
 # reader as the real toggle, with a shown baseline from this control.
 if copy_tree bar-participation-restore \
-  && edit_tree bar-participation-restore shell/plugins/vgs.bar/Bar.qml '    id: bar' $'    id: bar\n    property bool smokeHidden: false\n    onShownChanged: if (!shown) smokeHidden = true' \
-  && edit_tree bar-participation-restore shell/plugins/vgs.bar/Bar.qml '        id: center' $'        id: center\n        width: bar.smokeHidden ? 0 : implicitWidth'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-participation-restore "$sandbox"; then
   bar_participation_state shown
   start_shell "$sandbox/tree-bar-participation-restore" "$sandbox/bar-participation-restore.log" || fail "the restoration control starts"
   geometry expect_poll "control: the section starts with shown geometry" '[]' bar_participation shown
@@ -1478,17 +1506,21 @@ if copy_tree bar-participation-restore \
   expect "control: Show reaches the real toggle after collapse" ok ipc vgs.bar invoke toggle ''
   geometry expect_poll "control: a section that stays zero width fails the restoration reader" '["drop", "width"]' bar_participation shown shown "$bar_participation_before"
   stop_shell
+else
+  fail "the restoration control could not prepare its copy"
 fi
 # The real Hide route must unmap its window. Retained Item boxes are not
 # evidence of a mapped surface; the same typed reader checks both states.
 if copy_tree bar-participation-window \
-  && edit_tree bar-participation-window shell/Hosts/BarHost.qml 'visible: host.screenPresent && PluginLogic.barShown(slot.instance)' 'visible: true'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-participation-window "$sandbox"; then
   bar_participation_state shown
   start_shell "$sandbox/tree-bar-participation-window" "$sandbox/bar-participation-window.log" || fail "the hidden-window control starts"
   geometry expect_poll "control: the mapped window starts with shown geometry" '[]' bar_participation shown
   expect "control: Hide reaches the shipped bar toggle" ok ipc vgs.bar invoke toggle ''
   expect_poll "control: the hidden-state reader rejects a window that stays visible" '["window"]' bar_participation shown hidden
   stop_shell
+else
+  fail "the hidden-window control could not prepare its copy"
 fi
 cp -- "$sandbox/bar-participation-tick.qml" "$bar_participation_tick"
 cp -- "$bar_participation_saved" "$home/.config/vgshell/shell.json.tmp"
@@ -1548,13 +1580,16 @@ expect_poll "the hide before the restart unmaps every bar" "$bar_hide_hidden" ba
 stop_shell
 # A hide that writes through configure must fail the byte reader.
 if copy_tree bar-hide-configure \
-  && edit_tree bar-hide-configure shell/plugins/vgs.bar/Service.qml 'const reply = shell.status.set("hiddenUntilReveal", hidden);' 'const reply = shell.configure.set("hidden", hidden);'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-hide-configure "$sandbox"; then
+  ok "the configure-hide control writes through configure in its copy"
   start_shell "$sandbox/tree-bar-hide-configure" "$sandbox/bar-hide-configure.log" || fail "the configure-hide control starts"
   expect_poll "control: the copy maps the bar on every screen" "$bar_hide_shown" bar_hide_mapped
   expect_poll "control: the copy's bar service registers its IPC functions" True bar_hide_ipc
   expect "control: the copy's hide answers ok" ok ipc vgs.bar invoke hide ''
   expect_poll "control: a hide that writes through configure fails the byte reader" changed bar_hide_unchanged
   stop_shell
+else
+  fail "the configure-hide control could not prepare its copy"
 fi
 cp -- "$bar_hide_saved" "$bar_hide_json.tmp"
 mv -T -- "$bar_hide_json.tmp" "$bar_hide_json"
@@ -1581,40 +1616,7 @@ bar_alignment_misplaced() {
   bar_alignment | py_reply 'import json,sys; rows=json.load(sys.stdin); print(any(s.startswith("clock.label.y=") for s in rows) and any(s.startswith("pill0.y=") for s in rows))'
 }
 if copy_tree bar-motion-control \
-  && edit_tree bar-motion-control shell/plugins/vgs.bar/Bar.qml '        Item {
-            id: section
-            readonly property real spacing: Theme.bar.gap' '        Row {
-            move: Transition { NumberAnimation { properties: "x"; duration: 0 } }
-            add: Transition { NumberAnimation { properties: "x"; duration: 0 } }
-            id: section
-            property bool smokeColdLayout: false
-            spacing: Theme.bar.gap' \
-  && edit_tree bar-motion-control shell/plugins/vgs.bar/Bar.qml '    Item {
-        id: center
-        readonly property real spacing: Theme.bar.gap' '    Row {
-        move: Transition { NumberAnimation { properties: "x"; duration: 0 } }
-        add: Transition { NumberAnimation { properties: "x"; duration: 0 } }
-        id: center
-        property bool smokeColdLayout: false
-        spacing: Theme.bar.gap' \
-  && edit_tree bar-motion-control shell/plugins/vgs.bar/Bar.qml '        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }' '        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top }
-        height: smokeColdLayout ? 0 : parent.height' \
-  && edit_tree bar-motion-control shell/plugins/vgs.bar/Bar.qml '            height: zone.height' '            height: smokeColdLayout ? 0 : zone.height' \
-  && edit_tree bar-motion-control shell/Core/Plugins.qml 'container.implicitWidth = Qt.binding(() => {' 'container.width = Qt.binding(() => {' \
-  && edit_tree bar-motion-control shell/Core/Plugins.qml '                item.y = Qt.binding(() => (container.height - item.height) / 2);
-            }
-        }
-    }' '                item.y = Qt.binding(() => (container.height - item.height) / 2);
-            }
-            const padding = container.leftPadding;
-            container.smokeColdLayout = true;
-            container.leftPadding = padding + 1;
-            container.forceLayout();
-            container.smokeColdLayout = false;
-            container.leftPadding = padding;
-            container.forceLayout();
-        }
-    }'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-motion-control "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-bar-motion-control" "$sandbox/bar-motion-control.log" || fail "the Row motion control shell starts"
   expect_poll "control: the cold Row builds its bar surface" "$monitors" bar_count
@@ -1625,6 +1627,8 @@ if copy_tree bar-motion-control \
   stop_shell
   start_shell "$repo" "$sandbox/bar-motion-restored.log" || fail "the shell starts after the Row motion control"
   geometry expect_poll "the restored cold bar centers Workspaces and Clock" '[]' bar_alignment
+else
+  fail "the Row motion control could not prepare its copy"
 fi
 
 # Gaps and separators: a right click on the empty bar opens the bar's own
@@ -1831,7 +1835,7 @@ expect "the user file holds no spacer" "$spacer_none" spacer_user
 expect_builtins "removed spacers release their registrations" '[]'
 stop_shell
 if copy_tree bar-spacer-control \
-  && edit_tree bar-spacer-control shell/Core/Plugins.qml 'return bar.builtinNames.concat(Logic.placedFamilyNames(Config.effective, row.id, families));' 'return bar.builtinNames;'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-spacer-control "$sandbox"; then
   start_shell "$sandbox/tree-bar-spacer-control" "$sandbox/bar-spacer-control.log" || fail "the spacer control shell starts"
   spacer_add left separator || fail "control: adding a separator failed"
   expect_poll "control: Add separator still writes its entry" '{"left": ["vgs.bar/separator-1"], "center": [], "right": []}' spacer_layout
@@ -1850,15 +1854,18 @@ if copy_tree bar-spacer-control \
   }
   geometry expect "control: the drawn reader rejects a separator the catalogue leaves out" False spacer_ever_drawn '{"left": ["vgs.bar/separator-1"], "center": [], "right": []}'
   stop_shell
+else
+  fail "the spacer control could not prepare its copy"
 fi
 if copy_tree bar-separator-control \
-  && edit_tree bar-separator-control shell/plugins/vgs.bar/Builtin.qml 'anchors.verticalCenter: parent.verticalCenter' 'y: 0' \
-  && edit_tree bar-separator-control shell/plugins/vgs.bar/Builtin.qml 'color: Commons.Theme.bar.spacer.line' 'color: Commons.Theme.color.borderControl'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" bar-separator-control "$sandbox"; then
   start_shell "$sandbox/tree-bar-separator-control" "$sandbox/bar-separator-control.log" || fail "the separator control shell starts"
   # The first control leaves its separator in the user file.
   [[ "$(spacer_holds vgs.bar/separator-1)" == True ]] || spacer_add left separator || fail "control: adding the separator again failed"
   geometry expect_poll "control: the drawn reader names a separator off the bar's centre and in another colour" '["centre", "colour"]' spacer_faults vgs.bar/separator-1
   stop_shell
+else
+  fail "the separator control could not prepare its copy"
 fi
 cp -- "$spacer_saved" "$home/.config/vgshell/shell.json.tmp"
 mv -T -- "$home/.config/vgshell/shell.json.tmp" "$home/.config/vgshell/shell.json"
@@ -2100,7 +2107,7 @@ then
   rest_pointer || fail "resting the pointer after the control failed"
   stop_shell
   if copy_tree bar-notice-on-demand \
-    && edit_tree bar-notice-on-demand shell/Hosts/NoticeHost.qml 'WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive' 'WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand'; then
+    && python3 -B "$repo/scripts/smoke/mutate.py" bar-notice-on-demand "$sandbox"; then
     start_shell "$sandbox/tree-bar-notice-on-demand" "$sandbox/bar-notice-on-demand.log" || fail "the on-demand notice control starts"
     expect_poll "control: the tooltip link widget is built in the bar" True record_exists acme.tiplink
     expect_poll "control: the notice without Exclusive uses on-demand mode" on-demand ipc smoke noticeKeyboardMode
@@ -2123,6 +2130,8 @@ then
     tiplink_hide_settings "the control's keyboard link"
     expect "control: the bar releases its keyboard request" ok tiplink_call acme.tiplink holdKeyboard false
     stop_shell
+  else
+    fail "the on-demand notice control could not prepare its copy"
   fi
   start_shell "$repo" "$sandbox/bar-grab-restored.log" || fail "the shell returns after the on-demand notice control"
 else
@@ -2140,24 +2149,24 @@ expect_poll "the tooltip rows leave the user file as they found it" unchanged ti
 # It reuses one shell start for the day and format controls.
 stop_shell
 if copy_tree calendar-unmarked \
-  && edit_tree calendar-unmarked shell/plugins/vgs.clock/Calendar.qml 'variant: today ? "primary" : "ghost"' 'variant: "ghost"' \
-  && edit_tree calendar-unmarked shell/plugins/vgs.clock/Widget.qml 'String(setting("clockFormat", ""))' '(false ? String(setting("clockFormat", "")) : "ddd d MMM  HH:mm")'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" calendar-unmarked "$sandbox"; then
   start_shell "$sandbox/tree-calendar-unmarked" "$sandbox/calendar-unmarked.log" || fail "the unmarked calendar control starts"
   expect_poll "control: the format reader rejects the default in place of the migrated format" False bar_clock_has_migrated_format
   expect "control: the calendar opens" ok calendar_summon
   expect_poll "control: a calendar that marks no day reads no today" "$(calendar_want 0 none)" calendar_read
   stop_shell
+else
+  fail "the unmarked calendar control could not prepare its copy"
 fi
 # Today's day falls among another month's days on some dates only, so a
 # tree whose today is the 1st of this month proves the in-month rule on
 # every date: the previous month's grid always ends with this month's
 # first days. Its control drops the rule and marks that day.
 for calendar_case in first first-unguarded; do
-  copy_tree "calendar-$calendar_case" \
-    && edit_tree "calendar-$calendar_case" shell/plugins/vgs.clock/Calendar.qml 'readonly property int todayDay: Time.now.getDate()' 'readonly property int todayDay: 1' \
-    || continue
-  if [[ $calendar_case == first-unguarded ]]; then
-    edit_tree "calendar-$calendar_case" shell/plugins/vgs.clock/Calendar.qml 'readonly property bool today: inMonth && year' 'readonly property bool today: year' || continue
+  if ! copy_tree "calendar-$calendar_case" \
+    || ! python3 -B "$repo/scripts/smoke/mutate.py" "calendar-$calendar_case" "$sandbox"; then
+    fail "the $calendar_case calendar control could not prepare its copy"
+    continue
   fi
   start_shell "$sandbox/tree-calendar-$calendar_case" "$sandbox/calendar-$calendar_case.log" || fail "the $calendar_case calendar tree starts"
   expect "$calendar_case: the calendar opens" ok calendar_summon
@@ -2177,12 +2186,14 @@ done
 # centre down, for one-digit and two-digit days alike.
 for calendar_case in left top; do
   case "$calendar_case" in
-    left) calendar_old='x: Math.round(parent.width / 2 - ink.tightBoundingRect.x - ink.tightBoundingRect.width / 2)'; calendar_new='x: -cell.leftPadding - ink.tightBoundingRect.x'; calendar_axis=0 ;;
-    top) calendar_old='y: Math.round(parent.height / 2 - baselineOffset - ink.tightBoundingRect.y - ink.tightBoundingRect.height / 2)'; calendar_new='y: 0'; calendar_axis=1 ;;
+    left) calendar_axis=0 ;;
+    top) calendar_axis=1 ;;
   esac
-  copy_tree "calendar-$calendar_case" \
-    && edit_tree "calendar-$calendar_case" shell/plugins/vgs.clock/Calendar.qml "$calendar_old" "$calendar_new" \
-    || continue
+  if ! copy_tree "calendar-$calendar_case" \
+    || ! python3 -B "$repo/scripts/smoke/mutate.py" "calendar-$calendar_case" "$sandbox"; then
+    fail "the $calendar_case calendar control could not prepare its copy"
+    continue
+  fi
   start_shell "$sandbox/tree-calendar-$calendar_case" "$sandbox/calendar-$calendar_case.log" || fail "the $calendar_case calendar tree starts"
   expect "$calendar_case: the calendar opens" ok calendar_summon
   geometry expect_poll "control: numbers drawn from the square's $calendar_case edge read off centre" True calendar_off_axis "$calendar_axis"

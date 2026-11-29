@@ -43,6 +43,7 @@
 # loads: shell/plugins/vgs.motion/* shell/plugins/vgs.windows/* shell/plugins/vgs.ui/* shell/plugins/vgs.power/* shell/plugins/vgs.sounds/* shell/plugins/vgs.printers/* shell/plugins/vgs.fonts/* -- a run-time load by a computed name
 # loads: config/shell.json shell/Hosts/PaneHost.qml shell/Hosts/AppWindow.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('system: no section acme[.]nope' 'summon host: vgs[.]system open[(][)] failed: payload ')
 
@@ -51,12 +52,42 @@ sys_saved="$sandbox/shell-before-system.json"
 sys_calls="$sandbox/system-vgshell.calls"
 cp -- "$sys_file" "$sys_saved"
 rm -f -- "$sys_calls"
-if [[ -e $shim/vgshell ]]; then mv -- "$shim/vgshell" "$sandbox/system-vgshell.saved"; fi
-cat >"$shim/vgshell" <<EOF
+sys_shim_keep="$(mktemp -d "$sandbox/system-vgshell.XXXXXX")"
+if [[ -e $shim/vgshell || -L $shim/vgshell ]]; then cp -a -- "$shim/vgshell" "$sys_shim_keep/incoming"; fi
+sys_shim_active=false
+sys_restore_shim() {
+  [[ $sys_shim_active == true ]] || return 0
+  if [[ -e $sys_shim_keep/incoming || -L $sys_shim_keep/incoming ]]; then
+    mv -T -- "$sys_shim_keep/incoming" "$shim/vgshell" || return
+  else
+    rm -f -- "${shim:?}/vgshell" || return
+  fi
+  sys_shim_active=false
+}
+sys_restore_config() { cp -- "$sys_saved" "$sys_file.tmp" && mv -T -- "$sys_file.tmp" "$sys_file"; }
+sys_control_id=
+sys_control_source=
+sys_release_window_control() {
+  [[ -n $sys_control_source ]] || return 0
+  release_plugin_control "$sys_control_id" "$sys_control_source" || return
+  sys_control_id=
+  sys_control_source=
+}
+sys_abandon() {
+  local status=0
+  sys_release_window_control || status=1
+  sys_restore_shim || status=1
+  sys_restore_config || status=1
+  return "$status"
+}
+smoke_row_abandon=(sys_abandon)
+cat >"$sys_shim_keep/stand-in" <<EOF
 #!/usr/bin/env bash
 python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "\$@" >>"$sys_calls"
 EOF
-chmod 755 "$shim/vgshell"
+chmod 755 "$sys_shim_keep/stand-in"
+sys_shim_active=true
+mv -T -- "$sys_shim_keep/stand-in" "$shim/vgshell"
 
 # The sidebar as drawn, top to bottom: its group headings, then its rows'
 # titles. A Repeater adds its rows after the items declared beside it, so
@@ -183,20 +214,25 @@ install_plugin_copy acme.pane acme.pane-net "Pane Net" 10 Connectivity
 install_plugin_copy acme.pane acme.pane-off "Pane Off" 1
 # Pane Net has no bar widget and is taller than any room.
 python3 - "$home/.config/vgshell/plugins/acme.pane-net" <<'PY'
-import json, os, sys
-root = sys.argv[1]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
+import json, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+path = root / "manifest.json"
+doc = json.loads(path.read_text())
 doc["kinds"].remove("bar-widget")
 del doc["entryPoints"]["bar-widget"]
 del doc["defaultSection"]
-json.dump(doc, open(path, "w"))
-os.remove(os.path.join(root, "Widget.qml"))
-qml = os.path.join(root, "Pane.qml")
-text = open(qml).read()
-old = "implicitHeight: Theme.size.control.lg * 3"
-assert text.count(old) == 1, old
-open(qml, "w").write(text.replace(old, "implicitHeight: Theme.size.control.lg * 60"))
+with (root / "TallPane.qml").open("x") as fixture:
+    fixture.write("""import qs.Commons
+
+Pane {
+    implicitHeight: Theme.size.control.lg * 60
+}
+""")
+doc["entryPoints"]["pane"] = "TallPane.qml"
+path.write_text(json.dumps(doc))
+(root / "Widget.qml").unlink()
 PY
 rescan "rescan after adding the System fixtures answers ok"
 # A copy with a bar widget is placed and enabled once it is discovered
@@ -532,26 +568,25 @@ expect "the nested instance reloads hyprland.lua as the row found it" ok hypr re
 # Control: a copy of the window that keeps the list it read when it
 # opened. A section disabled while it is open stays listed, and the
 # sidebar reading names it.
-stale_dir="$home/.config/vgshell/plugins/acme.system-stale"
-rm -rf -- "${stale_dir:?}"
-cp -R -- "$repo/shell/plugins/vgs.system" "$stale_dir"
-python3 - "$stale_dir" <<'PY'
-import json, os, sys
-root = sys.argv[1]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
-doc["id"], doc["name"] = "acme.system-stale", "System Copy"
+sys_publish_window_control() { # MUTATION PLUGIN_ID TITLE
+  local mutation="$1" id="$2" title="$3" source="$sandbox/tree-$1/shell/plugins/vgs.system"
+  [[ -z $sys_control_source ]] || return 1
+  copy_tree "$mutation" || return
+  python3 -B "$repo/scripts/smoke/mutate.py" "$mutation" "$sandbox" || return
+  python3 - "$source/manifest.json" "$id" "$title" <<'PY' || return
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+doc = json.loads(path.read_text())
+doc["id"], doc["name"] = sys.argv[2:]
 doc.pop("alwaysOn", None)
 del doc["hyprland"]
-json.dump(doc, open(path, "w"))
-qml = os.path.join(root, "Window.qml")
-text = open(qml).read()
-old = "readonly property var panes: shell === null ? [] : shell.panes.list"
-assert text.count(old) == 1, old
-changed = text.replace(old, "property var panes: []\n    onShellChanged: if (shell !== null && panes.length === 0) panes = shell.panes.list")
-assert changed != text
-open(qml, "w").write(changed)
+path.write_text(json.dumps(doc))
 PY
+  ln -sT -- "$source" "$home/.config/vgshell/plugins/$id" || return
+  sys_control_id="$id"
+  sys_control_source="$source"
+}
+sys_publish_window_control system-stale-pane acme.system-stale "System Copy" || { fail "the stale-list control cannot be published"; return 1; }
 expect "disabling vgs.system for the stale-list control is allowed" ok ipc shell setPluginEnabled vgs.system false
 rescan "rescan after adding the stale-list copy answers ok"
 expect_poll "the stale-list copy is discovered" False plugin_enabled acme.system-stale
@@ -564,7 +599,7 @@ expect "disabling Pane Alt under the stale-list copy is allowed" ok ipc shell se
 expect_poll "control: a sidebar that keeps its first list still lists the disabled section" '[["Connectivity","Fixtures"],["Pane Net","Pane Alt","Pane","Shell & Plugins"]]' sys_sidebar acme.system-stale
 expect "hiding the stale-list copy is allowed" ok ipc shell hide window acme.system-stale
 expect "disabling the stale-list copy is allowed" ok ipc shell setPluginEnabled acme.system-stale false
-rm -rf -- "${stale_dir:?}"
+sys_release_window_control || { fail "the stale-list control cannot be released"; return 1; }
 rescan "rescan after removing the stale-list copy answers ok"
 expect_poll "the stale-list copy is gone" absent plugin_enabled acme.system-stale
 expect "enabling Pane Alt after the stale-list control is allowed" ok ipc shell setPluginEnabled acme.pane-alt true
@@ -572,26 +607,7 @@ expect "enabling Pane Alt after the stale-list control is allowed" ok ipc shell 
 # Control: a copy of the window that shows nothing in place of a section
 # that leaves while shown. Disabling the shown section leaves no section
 # mounted.
-blank_dir="$home/.config/vgshell/plugins/acme.system-blank"
-rm -rf -- "${blank_dir:?}"
-cp -R -- "$repo/shell/plugins/vgs.system" "$blank_dir"
-python3 - "$blank_dir" <<'PY'
-import json, os, sys
-root = sys.argv[1]
-path = os.path.join(root, "manifest.json")
-doc = json.load(open(path))
-doc["id"], doc["name"] = "acme.system-blank", "System Blank"
-doc.pop("alwaysOn", None)
-del doc["hyprland"]
-json.dump(doc, open(path, "w"))
-qml = os.path.join(root, "Window.qml")
-text = open(qml).read()
-old = 'const reply = panes.length > 0 ? show(panes[0].id, "{}") : "ok";'
-assert text.count(old) == 1, old
-changed = text.replace(old, 'const reply = "ok";')
-assert changed != text
-open(qml, "w").write(changed)
-PY
+sys_publish_window_control system-blank-pane acme.system-blank "System Blank" || { fail "the blank control cannot be published"; return 1; }
 rescan "rescan after adding the blank copy answers ok"
 expect_poll "the blank copy is discovered" False plugin_enabled acme.system-blank
 expect "enabling the blank copy is allowed" ok ipc shell setPluginEnabled acme.system-blank true
@@ -601,7 +617,7 @@ expect "disabling Pane Alt under the blank copy is allowed" ok ipc shell setPlug
 expect_poll "control: a window that shows nothing in place of the section that left mounts no section" '[]' window_panes
 expect "hiding the blank copy is allowed" ok ipc shell hide window acme.system-blank
 expect "disabling the blank copy is allowed" ok ipc shell setPluginEnabled acme.system-blank false
-rm -rf -- "${blank_dir:?}"
+sys_release_window_control || { fail "the blank control cannot be released"; return 1; }
 rescan "rescan after removing the blank copy answers ok"
 expect_poll "the blank copy is gone" absent plugin_enabled acme.system-blank
 expect "enabling Pane Alt after the blank control is allowed" ok ipc shell setPluginEnabled acme.pane-alt true
@@ -610,7 +626,8 @@ expect "enabling vgs.system after the stale-list control is allowed" ok ipc shel
 # Control: a shell copy whose PaneHost takes no implicit height from the
 # pane, so the holder's container keeps the room alone and the tall
 # section is cut to it.
-if copy_tree system-pane-height && edit_tree system-pane-height shell/Hosts/PaneHost.qml 'implicitHeight: slot.instance === null ? 0 : slot.instance.implicitHeight' 'implicitHeight: 0'; then
+if copy_tree system-pane-height \
+  && python3 -B "$repo/scripts/smoke/mutate.py" system-pane-height "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-system-pane-height" "$sandbox/qs-system-pane-height.log" || fail "the pane-height control shell starts"
   expect_poll "control: the pane-height shell knows vgs.system" True plugin_enabled vgs.system
@@ -620,12 +637,15 @@ if copy_tree system-pane-height && edit_tree system-pane-height shell/Hosts/Pane
   expect "control: a holder handed no pane height cuts the tall section to the room" True python3 -c 'import sys; print(sys.argv[1].startswith("height="))' "$control_fit"
   stop_shell
   start_shell "$repo" "$sandbox/qs-restored-system.log" || fail "the shell starts again after the pane-height control"
+else
+  fail "the pane-height control could not prepare its copy"
 fi
 expect_poll "the restored shell knows vgs.system" True plugin_enabled vgs.system
 
 # Control: the same mounted fixture and reader, with the host's footer
 # export removed. The bar cannot reach the holder's footer.
-if copy_tree system-pane-footer && edit_tree system-pane-footer shell/Hosts/PaneHost.qml 'readonly property Item footer: slot.instance === null || slot.instance.footer === undefined ? null : slot.instance.footer' 'readonly property Item footer: null'; then
+if copy_tree system-pane-footer \
+  && python3 -B "$repo/scripts/smoke/mutate.py" system-pane-footer "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-system-pane-footer" "$sandbox/qs-system-pane-footer.log" || fail "the footer control shell starts"
   expect_poll "control: the footer shell knows vgs.system" True plugin_enabled vgs.system
@@ -635,6 +655,8 @@ if copy_tree system-pane-footer && edit_tree system-pane-footer shell/Hosts/Pane
   expect_poll "control: removing the host export makes the parent reader see no bar" absent sys_footer_state
   stop_shell
   start_shell "$repo" "$sandbox/qs-restored-system-footer.log" || fail "the shell starts again after the footer control"
+else
+  fail "the footer control could not prepare its copy"
 fi
 expect_poll "the footer-restored shell knows vgs.system" True plugin_enabled vgs.system
 expect "the restored shell opens Pane Net" ok ipc shell summon window vgs.system '{"pane":"acme.pane-net"}'
@@ -642,10 +664,9 @@ geometry expect_poll "the restored shell grows the page to the tall section" fit
 expect "hiding the System window after the controls is allowed" ok ipc shell hide window vgs.system
 expect_poll "the System window is gone after the controls" 0 window_count "System Settings"
 
-cp -- "$sys_saved" "$sys_file.tmp" && mv -T -- "$sys_file.tmp" "$sys_file"
+sys_restore_config
 rm -rf -- "${home:?}/.config/vgshell/plugins/acme.pane" "${home:?}/.config/vgshell/plugins/acme.pane-alt" "${home:?}/.config/vgshell/plugins/acme.pane-net" "${home:?}/.config/vgshell/plugins/acme.pane-off"
-rm -f -- "$shim/vgshell"
-if [[ -e $sandbox/system-vgshell.saved ]]; then mv -- "$sandbox/system-vgshell.saved" "$shim/vgshell"; fi
+sys_restore_shim
 rm -rf -- "${home:?}/.config/vgshell/plugins/vgs.system" "${home:?}/.config/vgshell/plugins/vgs.packages"
 rescan "rescan after removing the System fixtures answers ok"
 expect_poll "the System fixtures are gone after restore" absent plugin_enabled acme.pane
@@ -703,7 +724,8 @@ print(panes == [sys.argv[2]] and drawn)' "$panes" "$1" <<<"$rows"
   expect_poll "closing the assembled System drops every pane" '[]' window_panes
   expect "control: the content reader rejects a closed System window" False sys_section_drawn vgs.vpn
   check_unexpected_log "the assembled System window's instance log" "$instance_log"
-  cp -- "$sys_saved" "$sys_file.tmp" && mv -T -- "$sys_file.tmp" "$sys_file"
+  sys_restore_config
   expect_poll "the shipped section enablement is restored after integration" "$sys_aside" shipped_panes_enabled
   expect_poll "the System holder enablement is restored after integration" "$sys_was" plugin_enabled vgs.system
 fi
+smoke_row_abandon=()

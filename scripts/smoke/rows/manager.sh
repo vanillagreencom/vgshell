@@ -21,7 +21,7 @@
 # takes the plug off the bar again.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: config/shell.json shell/Hosts/AppWindow.qml -- a startup file the row observes
-# loads: scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml -- copy_fixed_builtin_tree supplies the fixed builtin
+# loads: scripts/smoke/fixtures/FixtureBar.qml scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml -- copy_fixed_builtin_tree supplies the fixed bar and its member
 set -euo pipefail
 leak_plugin_setup acme.probe true acme.bare true || { fail "manager: fixture precondition failed"; return 1; }
 expect_poll "the shared fixture is built before its dependent reads" True record_exists acme.probe
@@ -627,7 +627,15 @@ expect_run_end "the keyboard update's run ends" core/plugin-update
 expect_poll "the keyboard update's terminal closes" 0 tui_windows
 expect_poll "the Settings window takes the focus back after keyboard Update" "$settings_focused" active_window
 settings_show acme.probe
-mkdir -p "$repo/shell/Core/DisabledUpdateControl"
+manager_update_control=""
+manager_restore_update_control() {
+  [[ -n $manager_update_control ]] || return 0
+  rm -r -- "$manager_update_control" || return
+  manager_update_control=""
+}
+smoke_row_abandon=(manager_restore_update_control)
+mkdir -- "$repo/shell/Core/DisabledUpdateControl"
+manager_update_control="$repo/shell/Core/DisabledUpdateControl"
 cat >"$repo/shell/Core/DisabledUpdateControl/Item.qml" <<'QML'
 import QtQuick
 import qs.Ui
@@ -662,8 +670,9 @@ forget_record
 type_keys -k Return || fail "Return on the disabled Update control path failed"
 expect "control: Return on a disabled Update button runs no TUI" absent recorded
 expect "the disabled Update control is released" ok ipc smoke popupDrop settings-disabled-update
-rm -r -- "${repo:?}/shell/Core/DisabledUpdateControl" || fail "removing the disabled Update control failed"
-mkdir -p "$repo/shell/Core/EnabledUpdateControl"
+manager_restore_update_control || { fail "removing the disabled Update control failed"; return 1; }
+mkdir -- "$repo/shell/Core/EnabledUpdateControl"
+manager_update_control="$repo/shell/Core/EnabledUpdateControl"
 cat >"$repo/shell/Core/EnabledUpdateControl/Item.qml" <<'QML'
 import QtQuick
 import qs.Ui
@@ -692,7 +701,8 @@ expect "the enabled control starts before Update" focused ipc smoke popupFocusEx
 type_keys -k Tab || fail "Tab from the enabled button before enabled Update failed"
 expect "control: the same row reaches an enabled Update button" '["RowAction","Update",true,true,true]' ipc smoke focused window vgs.settings
 expect "the enabled Update control is released" ok ipc smoke popupDrop settings-enabled-update
-rm -r -- "${repo:?}/shell/Core/EnabledUpdateControl" || fail "removing the enabled Update control failed"
+manager_restore_update_control || { fail "removing the enabled Update control failed"; return 1; }
+smoke_row_abandon=()
 settings_show acme.probe
 settings_details
 forget_record
@@ -1231,6 +1241,7 @@ stop_shell || return 1
 user_config_write fixed_builtin_layout "$user_file" || { fail "manager: fixed builtin profile could not be written"; return 1; }
 start_shell "$sandbox/tree-manager-builtin" "$sandbox/manager-builtin.log" || return 1
 expect_builtins "the disposable bar registers the fixed item" '["vgs.bar/fixed-item"]'
+geometry read_bar_settled "the fixed-item bar maps and reserves its top space"
 expect_poll "the disposable shell has built the same services before cleanup checks" "$manager_services_before" manager_builtin_services
 
 # Builtin presence is the ordinary layout entry. Test writes use the same

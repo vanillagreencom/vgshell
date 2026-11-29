@@ -24,6 +24,7 @@
 # SearchGlyph. Character rectangles bound the discriminator to the first
 # character's columns, excluding the adjacent caret. The measured ceiling
 # above remains the original plain-input calibration.
+# loads: scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py shell/Commons/Theme.qml -- the timing helper uses the shared writer and plants the slow control in Theme
 set -euo pipefail
 
 launcher_latency_budget_ms=212
@@ -59,7 +60,7 @@ launcher_latency_measure() { # normal|slow
   local -a control=()
   [[ $kind != slow ]] || control=(--slow)
   copy_tree "launcher-latency-$kind" || return 1
-  python3 "$repo/scripts/smoke/launcher-latency.py" prepare "$sandbox/tree-launcher-latency-$kind" "${control[@]}" || return 1
+  python3 -B "$repo/scripts/smoke/launcher-latency.py" prepare "$sandbox/tree-launcher-latency-$kind" "${control[@]}" || return 1
   start_shell "$sandbox/tree-launcher-latency-$kind" "$sandbox/launcher-latency-$kind.log" || return 1
   expect "latency $kind enables launcher" ok ipc shell setPluginEnabled vgs.launcher true
   expect_poll "latency $kind service exists" True record_exists vgs.launcher

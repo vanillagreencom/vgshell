@@ -4,6 +4,7 @@
 # 2026-10-05 under the nested sandbox: under 20 s. The conversion
 # deadline checks add an unmeasured wait.
 # loads: shell/Hosts/BackgroundHost.qml shell/Hosts/CoverHost.qml shell/Hosts/CoverBarrier.qml shell/Hosts/LockHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py -- the pointer control mutator reads QML members
 set -euo pipefail
 expected_errors+=('screensaver: screensaver-art: refused: (input|image)=unreadable')
 # lock is exclusive: acme.probe can hold it and block vgs.lock from building.
@@ -22,8 +23,59 @@ case "$ss_lock_enabled" in
 esac
 ss_config="$home/.config/vgshell/shell.json"
 ss_log="$home/.local/state/vgshell/screensaver-ttfx.log"
-cp -- "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$shim/ttfx"
-chmod 755 "$shim/ttfx"
+ss_keep="$(mktemp -d "$sandbox/screensaver-shims.XXXXXX")"
+ss_ttfx_owned=false
+ss_magick_owned=false
+ss_theme_owned=false
+if [[ -e $shim/ttfx || -L $shim/ttfx ]]; then cp -a -- "$shim/ttfx" "$ss_keep/ttfx"; fi
+ss_install_ttfx() {
+  cp -- "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$ss_keep/ttfx.next" || return
+  chmod 755 "$ss_keep/ttfx.next" || return
+  ss_ttfx_owned=true
+  mv -T -- "$ss_keep/ttfx.next" "$shim/ttfx"
+}
+ss_restore_ttfx() {
+  [[ $ss_ttfx_owned == true ]] || return 0
+  if [[ -e $ss_keep/ttfx || -L $ss_keep/ttfx ]]; then
+    mv -T -- "$ss_keep/ttfx" "$shim/ttfx" || return
+  else
+    rm -f -- "${shim:?}/ttfx" || return
+  fi
+  ss_ttfx_owned=false
+}
+ss_remove_magick() {
+  [[ $ss_magick_owned == true ]] || return 0
+  rm -f -- "${shim:?}/magick" || return
+  ss_magick_owned=false
+}
+ss_begin_magick() {
+  if [[ -e $shim/magick || -L $shim/magick ]]; then
+    fail "screensaver: magick's stand-in path is already occupied"
+    return 1
+  fi
+  ss_magick_owned=true
+}
+ss_restore_theme() {
+  [[ $ss_theme_owned == true ]] || return 0
+  if [[ $ss_theme_had_file == true ]]; then
+    mv -T -- "$sandbox/screensaver-theme-before.json" "$ss_theme_file" || return
+  else
+    rm -f -- "$ss_theme_file" "$ss_theme_file.next" || return
+  fi
+  ss_theme_owned=false
+}
+ss_abandon() {
+  local status=0
+  if [[ $ss_magick_owned == true ]]; then
+    stop_shell || status=1
+    ss_remove_magick || status=1
+  fi
+  ss_restore_theme || status=1
+  ss_restore_ttfx || status=1
+  return "$status"
+}
+smoke_row_abandon=(ss_abandon)
+ss_install_ttfx
 state_text() { ipc smoke statusValues vgs.screensaver | py_reply 'import json,sys; v=json.load(sys.stdin).get("state",{}); print(v.get("text","missing"))'; }
 lock_seconds_read() { ipc vgs.lock invoke status '' | py_reply 'import json,sys; print(json.load(sys.stdin)["idleLockSeconds"])'; }
 art_status() { ipc smoke statusValues vgs.screensaver | py_reply 'import json,sys; v=json.load(sys.stdin).get("art"); print("absent" if v is None else v.get("text"))'; }
@@ -91,6 +143,7 @@ if [[ -f $ss_theme_file ]]; then
   cp -- "$ss_theme_file" "$sandbox/screensaver-theme-before.json"
   ss_theme_had_file=true
 fi
+ss_theme_owned=true
 ss_background_arg() {
   awk '{for (i = 1; i < NF; i++) if ($i == "--terminal-background-color") value = $(i + 1)} END {print value == "" ? "pending" : value}' "$ss_log"
 }
@@ -109,11 +162,7 @@ for ss_theme_mode in dark light; do
   expect "screensaver stops after the $ss_theme_mode background check" ok ipc vgs.screensaver invoke stop ''
   expect_poll "the $ss_theme_mode background check releases its cover" 0 cover_count
 done
-if "$ss_theme_had_file"; then
-  mv -T -- "$sandbox/screensaver-theme-before.json" "$ss_theme_file"
-else
-  rm -- "$ss_theme_file"
-fi
+ss_restore_theme
 expect_poll "the screensaver background checks restore the theme" "$ss_theme_before" ipc smoke themeName
 screensaver_output=SMOKE-SCREENSAVER
 base_outputs="$(output_count)"
@@ -166,39 +215,19 @@ expect "pointer dismissal stops the screensaver" Off state_text
 # This reproduces the old layer-only wait without depending on scheduling.
 # Both copies use Cover.qml's real MouseArea; only the old copy drops the
 # entry baseline. No ttfx subprocess runs in these input-only controls.
-ss_pointer_dir="$repo/shell/plugins/vgs.screensaver/PointerControls"
-mkdir -p -- "$ss_pointer_dir"
-python3 - "$repo/shell/plugins/vgs.screensaver" "$ss_pointer_dir" <<'PYPOINTER'
-from pathlib import Path
-import sys
-source, controls = map(Path, sys.argv[1:])
-text = (source / 'Cover.qml').read_text()
-baseline = '''        pointerReady = shown && pointer.containsMouse;
-        if (pointerReady) {
-            firstX = pointer.mouseX;
-            firstY = pointer.mouseY;
-        }'''
-entered = '''        onEntered: {
-            if (!root.shown) return;
-            root.firstX = mouseX;
-            root.firstY = mouseY;
-            root.pointerReady = true;
-        }
-'''
-assert text.count(baseline) == 1 and text.count(entered) == 1
-old = text.replace(baseline, '        pointerReady = false;').replace(entered, '')
-assert old != text
-for name, cover in [('current', text), ('old', old)]:
-    directory = controls / name
-    directory.mkdir()
-    needle = '        id: pointer\n'
-    assert cover.count(needle) == 1
-    (directory / 'Cover.qml').write_text(cover.replace(needle, needle + '        objectName: "screensaverPointer"\n'))
-    for sibling in ['ScreensaverLogic.js', 'logo.txt']:
-        (directory / sibling).write_bytes((source / sibling).read_bytes())
-PYPOINTER
+ss_pointer_source="$repo/shell/plugins/vgs.screensaver"
 for ss_pointer_case in current old; do
-  cat >"$ss_pointer_dir/$ss_pointer_case/Control.qml" <<'QMLPOINTER'
+  ss_pointer_mutation="screensaver-pointer-$ss_pointer_case"
+  ss_pointer_tree="$sandbox/tree-$ss_pointer_mutation"
+  ss_pointer_dir="$ss_pointer_tree/shell/plugins/vgs.screensaver"
+  if ! mkdir -- "$ss_pointer_tree" ||
+      ! mkdir -p -- "$ss_pointer_dir" ||
+      ! cp -- "$ss_pointer_source/Cover.qml" "$ss_pointer_source/ScreensaverLogic.js" "$ss_pointer_source/logo.txt" "$ss_pointer_dir/" ||
+      ! python3 -B "$repo/scripts/smoke/mutate.py" "$ss_pointer_mutation" "$sandbox"; then
+    fail "$ss_pointer_case: the pointer control could not be prepared"
+    return 1
+  fi
+  cat >"$ss_pointer_dir/Control.qml" <<'QMLPOINTER'
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -234,7 +263,7 @@ PanelWindow {
 }
 QMLPOINTER
   hover 10 10 || fail "$ss_pointer_case: resting the control pointer failed"
-  expect "the $ss_pointer_case pointer control builds" ok ipc smoke popupLoad "ss-pointer-$ss_pointer_case" "$ss_pointer_dir/$ss_pointer_case/Control.qml" "$ss_cover_host" vgs.screensaver '{"reference":"@instance"}'
+  expect "the $ss_pointer_case pointer control builds" ok ipc smoke popupLoad "ss-pointer-$ss_pointer_case" "$ss_pointer_dir/Control.qml" "$ss_cover_host" vgs.screensaver '{"reference":"@instance"}'
   expect_poll "$ss_pointer_case: the old wait sees a mapped layer" 1 layer_count vgs:screensaver-motion-control
   expect "$ss_pointer_case: the mapped cover is not showing" false ipc smoke popupRead "ss-pointer-$ss_pointer_case" shown
   hover 20 20 || fail "$ss_pointer_case: pre-showing motion failed"
@@ -252,8 +281,8 @@ QMLPOINTER
     expect "control: the old input handler never calls stop" 0 ipc smoke popupRead ss-pointer-old stops
   fi
   expect "the $ss_pointer_case pointer control is released" ok ipc smoke popupDrop "ss-pointer-$ss_pointer_case"
+  rm -r -- "${ss_pointer_tree:?}"
 done
-rm -r -- "${ss_pointer_dir:?}"
 art_dir="$home/.config/vgshell"
 mkdir -p -- "$art_dir"
 fixture="$sandbox/screensaver-fixture.png"
@@ -279,6 +308,7 @@ kill_slow_magick() {
   done < <(pgrep -f -- "$shim/magick" || true)
 }
 write_slow_magick() {
+  ss_begin_magick || return
   cat >"$shim/magick" <<'PYMAGICK'
 #!/usr/bin/env python3
 import time
@@ -326,12 +356,13 @@ set_screensaver "$(art_patch "$sandbox/screensaver-missing.txt")"
 expect "reload config for missing text art" ok ipc shell reloadConfig
 expect_poll "missing text art shows the art problem" "Cannot read the art file" art_status
 expect "unreadable text art keeps the previous art in use" "$text_art" art_in_use
+ss_begin_magick
 printf '#!/usr/bin/env bash\nexit 1\n' >"$shim/magick"
 chmod 755 "$shim/magick"
 set_screensaver "$(art_patch "$fixture")"
 expect "reload config for a failing image conversion" ok ipc shell reloadConfig
 expect_poll "a failed image conversion shows the art problem" "Cannot read the art image" art_status
-rm -f -- "${shim:?}/magick"
+ss_remove_magick
 rescan "rescan after a failed conversion answers ok"
 expect_poll "a failed conversion retries after a rescan" absent art_status
 expect_poll "the retried conversion is the art in use" "$converted" art_in_use
@@ -395,7 +426,7 @@ expect_poll "control cleanup ends the unheld magick" no slow_magick_alive
 run_transcode_kill "$repo/shell/plugins/vgs.screensaver/bin/transcode-ascii" control-held
 expect_poll "the real transcode script ends magick with the parent-death signal" no slow_magick_alive
 rm -rf -- "${transcode_control_dir:?}"
-rm -f -- "${shim:?}/magick"
+ss_remove_magick
 expect "enabling screensaver after transcode controls is allowed" ok ipc shell setPluginEnabled vgs.screensaver true
 stop_shell || fail "the shell stops before lock-order checks"
 # D107: art made before the Art setting sat in screensaver.txt; the service
@@ -408,8 +439,7 @@ expect "the shell PATH has no ttfx before restart" none shell_resolves ttfx
 start_shell "$repo" "$sandbox/screensaver-lock-order-qs.log" || fail "the shell starts again before lock-order checks"
 expect_poll "screensaver service is rebuilt before lock-order checks" True record_exists vgs.screensaver
 rescan "rescan with ttfx missing answers ok"
-cp -- "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$shim/ttfx"
-chmod 755 "$shim/ttfx"
+ss_install_ttfx
 rescan "rescan after ttfx arrives answers ok"
 expect_poll "effect choices publish after ttfx arrives" '[{"label": "Random", "value": "random"}, {"label": "planted", "value": "planted"}, {"label": "beams", "value": "beams"}]' choices
 if grep -F 'QList("ttfx"' "$shell_log"; then fail "ttfx missing wrote a process warning"; else ok "ttfx missing wrote no process warning"; fi
@@ -614,4 +644,5 @@ if [[ $ss_probe_enabled == True ]]; then
   expect "re-enabling the capability fixture is allowed" ok ipc shell setPluginEnabled acme.probe true
   expect_poll "the capability fixture is built again after the row" True record_exists acme.probe
 fi
-rm -f -- "${shim:?}/ttfx"
+ss_restore_ttfx
+smoke_row_abandon=()

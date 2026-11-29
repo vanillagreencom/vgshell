@@ -190,6 +190,7 @@ Singleton {
 
     WatchedFile {
         id: userView
+        objectName: "vgs-config-user-file"
         path: root.userPath
         onChanged: read()
         onLoaded: (content, bytes) => {

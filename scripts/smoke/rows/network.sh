@@ -16,6 +16,7 @@
 # loads: bin/vgshell-scan bin/vgshell-plugin-judge bin/lib/check-manifests.js bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Core/* shell/Hosts/* shell/Commons/AccountDirectories.js shell/Commons/Duration.js shell/Commons/SessionLockState.js shell/Commons/TextList.js shell/Commons/Timestamp.js shell/Commons/Workspaces.qml shell/shell.qml config/shell.json -- a startup file the row observes
 # loads: scripts/smoke/fixtures/devices/cups.py scripts/smoke/fixtures/devices/hid-fake.py scripts/smoke/fixtures/devices/hid-world.json scripts/smoke/fixtures/devices/pipewire/pipewire.conf scripts/smoke/fixtures/devices/wireplumber/90-vgs-smoke.conf scripts/smoke/fixtures/devices/world.py -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.network/* -- the mutation process reads the private Network copies
 set -euo pipefail
 expected_errors+=('NetworkBody[.]qml.*(Unable to assign [[]undefined[]] to QString|TypeError: Cannot read property .width. of null)' 'plugins: hidden by a higher-precedence plugin with the same id: vgs[.]network')
 devices_ready network || return 0
@@ -79,9 +80,177 @@ else:
     manager=dbus.Interface(dbus.bus.BusConnection(address).get_object("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"), "org.freedesktop.NetworkManager")
     print({0:"unknown",1:"none",2:"portal",3:"limited",4:"full"}[int(manager.CheckConnectivity())])
 PYNMCHECK
+net_shim_names=()
+net_shim_originals="$(mktemp -d -- "$sandbox/network-shims.XXXXXX")" || return 1
+net_qr_seed="$net_shim_originals/qrencode-seed"
+net_qr_restored_identity=""
+net_dns_fixture_active=false
+net_replies_active=false
+net_portal_reply_active=false
+net_plugin_overlay="$home/.config/vgshell/plugins/vgs.network"
+net_plugin_identity=""
+net_close_first="$repo/shell/Hosts/SummonPopupCloseFirst.qml"
+net_close_first_identity=""
+net_close_observer=""
+net_motion_theme="$home/.config/vgshell/theme.json"
+net_motion_dir=""
+net_motion_identity=""
+net_motion_published=false
+
+net_copy_plugin() {
+  local parent="${net_plugin_overlay%/*}" resolved
+  [[ $home == "$sandbox/home" && -z $net_plugin_identity ]] || return 1
+  resolved="$(realpath -m -- "$parent")" || return 1
+  [[ $resolved == "$parent" ]] || return 1
+  mkdir -p -- "$parent" || return 1
+  mkdir -- "$net_plugin_overlay" || return 1
+  net_plugin_identity="$(stat -c '%d:%i' -- "$net_plugin_overlay")" || return 1
+  cp -R -- "$repo/shell/plugins/vgs.network/." "$net_plugin_overlay/"
+}
+
+net_drop_plugin_copy() {
+  local identity
+  [[ -n $net_plugin_identity ]] || return 0
+  [[ -d $net_plugin_overlay && ! -L $net_plugin_overlay && -O $net_plugin_overlay ]] || return 1
+  identity="$(stat -c '%d:%i' -- "$net_plugin_overlay")" || return 1
+  [[ $identity == "$net_plugin_identity" ]] || return 1
+  rm -rf -- "${net_plugin_overlay:?}" || return 1
+  net_plugin_identity=""
+}
+
+net_control() { python3 -B "$repo/scripts/smoke/mutate.py" --network-control "$1" "$sandbox"; }
+
+net_prepare_motion_theme() {
+  net_motion_dir="$(mktemp -d -- "${net_motion_theme%/*}/.network-motion.XXXXXX")" || return 1
+  if [[ -e $net_motion_theme || -L $net_motion_theme ]]; then
+    [[ -f $net_motion_theme && ! -L $net_motion_theme && -O $net_motion_theme ]] || return 1
+    cp -p -- "$net_motion_theme" "$net_motion_dir/original" || return 1
+  fi
+  printf '%s\n' '{"schemaVersion":1,"name":"network-motion","tokens":{"motion":{"scale":4}}}' >"$net_motion_dir/next" || return 1
+  net_motion_identity="$(stat -c '%d:%i' -- "$net_motion_dir/next")" || return 1
+  mv -T -- "$net_motion_dir/next" "$net_motion_theme" || return 1
+  net_motion_published=true
+}
+
+net_restore_motion_theme() {
+  local identity
+  [[ -n $net_motion_dir ]] || return 0
+  if [[ $net_motion_published == true ]]; then
+    [[ -f $net_motion_theme && ! -L $net_motion_theme && -O $net_motion_theme ]] || return 1
+    identity="$(stat -c '%d:%i' -- "$net_motion_theme")" || return 1
+    [[ $identity == "$net_motion_identity" ]] || return 1
+    if [[ -f $net_motion_dir/original ]]; then
+      mv -T -- "$net_motion_dir/original" "$net_motion_theme" || return 1
+    else
+      rm -- "${net_motion_theme:?}" || return 1
+    fi
+    net_motion_published=false
+  fi
+  rm -f -- "${net_motion_dir:?}/next" "${net_motion_dir:?}/original" && rmdir -- "$net_motion_dir" || return 1
+  net_motion_dir=""
+}
+
+net_release_close_popup() {
+  local reply identity status=0
+  if [[ -n $net_close_observer ]]; then
+    if reply="$(ipc smoke popupDrop "$net_close_observer")" && [[ $reply == ok || $reply == absent ]]; then
+      net_close_observer=""
+    else
+      status=1
+    fi
+  fi
+  if [[ -n $net_close_first_identity ]]; then
+    [[ -f $net_close_first && ! -L $net_close_first && -O $net_close_first ]] || return 1
+    identity="$(stat -c '%d:%i' -- "$net_close_first")" || return 1
+    [[ $identity == "$net_close_first_identity" ]] || return 1
+    rm -- "${net_close_first:?}" || return 1
+    net_close_first_identity=""
+  fi
+  return "$status"
+}
+
+net_keep_shim() { # NAME
+  local target="$shim/$1" saved
+  saved="$(sentinel_saved "$target")" || return
+  if [[ -e $saved || -L $saved || -e $target.next || -L $target.next || -L $target ]]; then
+    fail "network: incoming shim ownership is ambiguous for $1"
+    return 1
+  fi
+  if [[ -e $target ]]; then
+    [[ -f $target && -O $target ]] || return 1
+    cp -p -- "$target" "$net_shim_originals/$1" || return
+  elif [[ $1 != qrencode ]]; then
+    fail "network: the harness stand-in for $1 is absent"
+    return 1
+  fi
+  net_shim_names+=("$1")
+}
+
+net_restore_shim() { # NAME
+  local target="$shim/$1" original="$net_shim_originals/$1" saved identity
+  saved="$(sentinel_saved "$target")" || return
+  if [[ -L $target || ( -e $target && ( ! -f $target || ! -O $target ) ) ||
+        -L $saved || ( -e $saved && ( ! -f $saved || ! -O $saved ) ) ]]; then
+    fail "network: shim type changed for $1"
+    return 1
+  fi
+  if [[ -f $saved ]]; then
+    if [[ ! -e $original && $1 == qrencode ]]; then
+      original="$net_qr_seed"
+      net_qr_restored_identity="$(stat -c '%d:%i' -- "$saved")" || return
+    fi
+    cmp -s -- "$original" "$saved" && sentinel_restore "$target" || return
+  fi
+  if [[ -f $net_shim_originals/$1 ]]; then
+    cmp -s -- "$net_shim_originals/$1" "$target" || return
+  elif [[ -e $target ]]; then
+    identity="$(stat -c '%d:%i' -- "$target")" || return
+    [[ $target -ef $net_qr_seed || $identity == "$net_qr_restored_identity" ]] || return 1
+    cmp -s -- "$net_qr_seed" "$target" && unlink -- "$target" || return
+  fi
+  if grep -Fqx -- "$target" "$sentinels_stood"; then
+    fail "network: $1 still appears in sentinel ownership"
+    return 1
+  fi
+  if [[ -e $target.next || -L $target.next ]]; then unlink -- "$target.next" || return; fi
+}
+
+net_release_inputs() {
+  local status=0 name remaining=()
+  rm -f -- "$net_hold" "$net_connectivity_dir/active" "$net_connectivity_dir/hold" || status=1
+  if [[ $net_portal_reply_active == true ]]; then
+    if device_reply_clear xdg-open; then net_portal_reply_active=false; else status=1; fi
+  fi
+  if [[ $net_replies_active == true ]]; then
+    if device_reply_clear nmcli && device_reply_clear systemctl; then net_replies_active=false; else status=1; fi
+  fi
+  for name in "${net_shim_names[@]}"; do
+    if ! net_restore_shim "$name"; then remaining+=("$name"); status=1; fi
+  done
+  net_shim_names=("${remaining[@]}")
+  return "$status"
+}
+
+net_abandon() {
+  local status=0
+  net_release_close_popup || { fail "network: the close-frame popup could not be released"; status=1; }
+  net_restore_motion_theme || { fail "network: the close-frame theme could not be restored"; status=1; }
+  net_drop_plugin_copy || { fail "network: the plugin override could not be restored"; status=1; }
+  if [[ $net_dns_fixture_active == true ]]; then
+    if network_dns_restore; then net_dns_fixture_active=false; else status=1; fi
+  fi
+  user_config_restore "$net_saved" || status=1
+  net_release_inputs || status=1
+  return "$status"
+}
+smoke_row_abandon=(net_abandon)
+net_keep_shim nmcli || return 1
+net_keep_shim qrencode || return 1
 printf '#!/usr/bin/env bash\nif [[ " $* " == *" --get-values "* ]]; then\n  export NETWORK_QR_WORLD=%q NETWORK_QR_CALLS=%q NETWORK_QR_READY=%q\n  exec python3 %q "$@"\nfi\nif [[ " $* " == *" connection add "* || " $* " == *" connection up "* || " $* " == *" connection delete "* ]]; then exec python3 %q %q %q %q "$@"; fi\nif [[ " $* " == *" networking connectivity check "* && -e %q ]]; then exec python3 %q %q %q; fi\nif [[ " $* " == *" device show "* ]]; then while [[ -e %q ]]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$net_qr_dir/world.json" "$net_qr_dir/calls" "$net_qr_dir/ready" "$net_qr_dir/nmcli" "$repo/scripts/smoke/fixtures/devices/network-join-nmcli.py" "$net_join_dir/world.json" "$net_join_dir/calls" "$net_join_dir/ready" "$net_connectivity_dir/active" "$net_connectivity_dir/check.py" "unix:path=$rt_dir/system-bus" "$net_connectivity_dir" "$net_hold" "$(sentinel_saved "$shim/nmcli")" | sentinel_stand_over "$shim/nmcli"
-net_qr_had_shim=false
-if [[ -e $shim/qrencode ]]; then net_qr_had_shim=true; else printf '#!/usr/bin/env bash\nexit 1\n' >"$shim/qrencode"; fi
+if [[ ! -e $net_shim_originals/qrencode ]]; then
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$net_qr_seed"
+  ln -T -- "$net_qr_seed" "$shim/qrencode" || return 1
+fi
 printf '#!/usr/bin/env bash\nexport NETWORK_QR_WORLD=%q NETWORK_QR_CALLS=%q NETWORK_QR_READY=%q\nexec python3 %q "$@"\n' "$net_qr_dir/world.json" "$net_qr_dir/calls" "$net_qr_dir/ready" "$net_qr_dir/qrencode" | sentinel_stand_over "$shim/qrencode"
 net_qr_calls() { python3 - "$net_qr_dir/calls" <<'PYCALLS'
 import json,pathlib,sys
@@ -260,9 +429,11 @@ net_dialog_follows() {
   after="$(net_dialog_y "$1")" || return 1
   python3 -c 'import sys; b,a,p,s=sys.argv[1:]; moved=all(v.replace(".","",1).isdigit() for v in (b,a,p,s)) and float(s)>float(p); result="follows" if moved and float(a)>float(b) else "fixed" if moved else "unscrolled"; print(result if result=="follows" else "%s before=%s after=%s prior=%s scrolled=%s" % (result,b,a,p,s))' "$before" "$after" "$prior" "$scrolled"
 }
+net_replies_active=true
 net_unit $'LoadState=loaded\nActiveState=active'
 net_permission yes
 source "$repo/scripts/smoke/network-dns.sh"
+net_dns_fixture_active=true
 network_dns_setup
 rescan "the private sharing commands are discovered"
 expect "Network enables over the private mock" ok ipc shell setPluginEnabled vgs.network true
@@ -440,21 +611,8 @@ network_dns_refresh cloudflare
 expect_poll "the DNS control starts with a reported undo offer" cloudflare net_dns_undo_offer
 network_dns_set unknown
 net_dns_copy="$home/.config/vgshell/plugins/vgs.network"
-mkdir -p -- "$net_dns_copy"
-cp -R -- "$repo/shell/plugins/vgs.network/." "$net_dns_copy/"
-python3 - "$net_dns_copy/Service.qml" <<'PYDNSCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);text=p.read_text();needle='    function dnsReading() {\n'
-inactive='        if (dns.disabledReason === "" && dns.ready !== "") dnsDefault.action = dns.ready;'
-warning='if (!shell.status.isOk(reply)) console.warn("network status: " + reply);'
-assert text.count(needle)==1 and text.count(inactive)==1 and text.count(warning)==1
-text=text.replace(needle,needle+'        return { kind: "default", provider: "default", ready: "", hint: "", disabledReason: "" };\n')
-text=text.replace(inactive,inactive+'\n        dnsDefault.action = false;')
-# Only this expected refusal is quiet, so the status assertion, rather
-# than a neighbouring log assertion, must reject the invalid publication.
-text=text.replace(warning,'if (writes[i][0] !== "dnsDefault") { '+warning+' }')
-p.write_text(text)
-PYDNSCONTROL
+net_copy_plugin
+net_control dns-classification
 rescan "the DNS classification control is discovered"
 expect "the DNS control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 network_dns_refresh unknown
@@ -467,12 +625,7 @@ net_dns_inactive_control() { (failures=0 behaviour_failures=0; expect "DNS unkno
 expect "control: an invalid inactive action fails the undo-offer assertion" 1 net_dns_inactive_control
 control_output "$sandbox/network-dns-inactive-control.log"
 cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_dns_copy/Service.qml"
-python3 - "$net_dns_copy/NetworkBody.qml" <<'PYDNSACTIONCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);text=p.read_text();needle='const key = provider === "default" ? "dnsDefault" : "dns" + provider;'
-assert text.count(needle)==1
-p.write_text(text.replace(needle,'const key = "dnscustom";'))
-PYDNSACTIONCONTROL
+net_control dns-action
 rescan "the DNS action control is discovered"
 expect "the DNS action control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 network_dns_refresh default
@@ -487,13 +640,7 @@ control_output "$sandbox/network-dns-action-control.log"
 release_runs
 expect_run_end "the DNS action control's stand-in ends" core/system
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_dns_copy/NetworkBody.qml"
-python3 - "$net_dns_copy/NetworkBody.qml" <<'PYDNSARROWCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle='if (listOpen) root.chooseDns(root.dnsChoices[index].value);'
-assert text.count(needle)==1
-p.write_text(text.replace(needle,'root.chooseDns(root.dnsChoices[index].value);'))
-PYDNSARROWCONTROL
+net_control dns-arrow
 rescan "the closed-list DNS arrow control is discovered"
 expect "the DNS arrow control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 network_dns_refresh default
@@ -509,13 +656,7 @@ control_output "$sandbox/network-dns-arrow-control.log"
 release_runs
 expect_run_end "the DNS arrow control's stand-in ends" core/system
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_dns_copy/NetworkBody.qml"
-python3 - "$net_dns_copy/Service.qml" <<'PYDNSNIXCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle='["ready", "needed", "nixos"].includes(step.state)'
-assert text.count(needle)==1
-p.write_text(text.replace(needle,'["ready", "needed"].includes(step.state)'))
-PYDNSNIXCONTROL
+net_control dns-nixos
 rescan "the NixOS DNS admission control is discovered"
 expect "the NixOS DNS control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 network_dns_refresh nixos-default
@@ -525,13 +666,7 @@ net_dns_nix_control() { (failures=0 behaviour_failures=0; expect "DNS nixos-defa
 expect "control: rejecting NixOS fails the field assertion" 1 net_dns_nix_control
 control_output "$sandbox/network-dns-nixos-control.log"
 cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_dns_copy/Service.qml"
-python3 - "$net_dns_copy/Service.qml" <<'PYDNSMANAGEDCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle='const configurationManaged = steps.some(step => step.state === "nixos");'
-assert text.count(needle)==1
-p.write_text(text.replace(needle,'const configurationManaged = false;'))
-PYDNSMANAGEDCONTROL
+net_control dns-managed
 rescan "the NixOS DNS configuration-ownership control is discovered"
 expect "the NixOS configuration-ownership control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 network_dns_refresh nixos-foreign
@@ -540,7 +675,7 @@ expect_poll "the configuration-ownership control drops the typed ownership" fals
 net_dns_managed_control() { (failures=0 behaviour_failures=0; expect "DNS nixos-foreign: configuration ownership follows the core reading" true net_dns_configuration_managed >"$sandbox/network-dns-managed-control.log"; echo "$failures"); }
 expect "control: losing configuration ownership fails the typed reading assertion" 1 net_dns_managed_control
 control_output "$sandbox/network-dns-managed-control.log"
-rm -rf -- "${net_dns_copy:?}"
+net_drop_plugin_copy
 network_dns_refresh pending
 expect_poll "the pre-report control starts from the pending reading" '["pending", "", -1, true, true]' network_dns_reading
 python3 - "$network_dns_pending_copy/Service.qml" <<'PYDNSWAITCONTROL'
@@ -557,6 +692,7 @@ net_dns_wait_control() { (failures=0 behaviour_failures=0; expect "DNS pending: 
 expect "control: treating a pending report as failure fails the field assertion" 1 net_dns_wait_control
 control_output "$sandbox/network-dns-pending-control.log"
 network_dns_restore
+net_dns_fixture_active=false
 rescan "the shipped DNS plugin and probes are restored"
 expect "the network pane reopens after DNS controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network","source":"smoke"}'
 expect_poll "the network pane is mounted after DNS controls" shown net_shown window
@@ -676,10 +812,10 @@ expect_poll "the pane returns after service removal" shown net_shown window
 esac
 if [[ ${3:-form} != form ]]; then expect_poll "the replacement service is ready" '"offline"' net_state; fi
 }
-net_join_close_test private-cleaned idle || return 0
-net_join_close_test private-cleaned idle device || return 0
-net_join_close_test private-cleaned idle disable || return 0
-net_expect_fixture "the mock adds a scanned enterprise network" enterprise || return 0
+net_join_close_test private-cleaned idle || return 1
+net_join_close_test private-cleaned idle device || return 1
+net_join_close_test private-cleaned idle disable || return 1
+net_expect_fixture "the mock adds a scanned enterprise network" enterprise || return 1
 net_enterprise_seen() { net_snapshot | py_reply 'import json,sys; print(any(r["name"]=="VGS Enterprise Wi-Fi" and r["security"]=="Wpa2Eap" for r in json.load(sys.stdin)["network"]["wifi"]))'; }
 net_enterprise_reveal() { ipc smoke revealText window vgs.system DeviceRow 'VGS Enterprise Wi-Fi' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 expect_poll "the scanned enterprise row uses its security kind" True net_enterprise_seen
@@ -762,7 +898,7 @@ for net_enterprise_method in peap ttls; do
 net_enterprise_submit_test "$net_enterprise_hidden" "$net_enterprise_method" private-cleaned
 done
 done
-net_expect_fixture "the mock removes its scanned enterprise network" unenterprise || return 0
+net_expect_fixture "the mock removes its scanned enterprise network" unenterprise || return 1
 expect "the flyout opens over the pane" ok ipc shell summon panel vgs.network '{"source":"smoke"}'
 expect_poll "Network's flyout is shown" shown net_shown panel
 expect "the flyout receives its payload" '{"source":"smoke"}' ipc smoke readInstance panel vgs.network payload
@@ -809,39 +945,39 @@ expect_poll "the flyout Details menu action draws its result" '{"visible":true,"
 expect "the flyout closes" ok ipc shell hide panel vgs.network
 expect_poll "closing the flyout keeps the pane's scan" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 expect "the scanner observer retains the first fake device" ok ipc smoke networkRememberDevice
-net_expect_fixture "the mock replaces the Wi-Fi device" replace || return 0
+net_expect_fixture "the mock replaces the Wi-Fi device" replace || return 1
 expect_poll "the lease moves to the replacement" '{"leases":1,"device":"wlan1","scanning":true}' ipc smoke networkScan
 expect "the replaced device stops scanning" false ipc smoke networkRememberedScanning
-net_expect_fixture "the mock restores the first device" restore || return 0
+net_expect_fixture "the mock restores the first device" restore || return 1
 expect_poll "the lease returns to the restored device" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 expect "System closes the pane" ok ipc shell hide window vgs.system
 expect_poll "both closed views release the scanner" '{"leases":0,"device":null,"scanning":false}' ipc smoke networkScan
 
 # Native methods can refuse with no frontend failure signal. The sandbox
 # probe only shortens the real service watchdog; its triggered handler runs.
-net_expect_fixture "the connect refusal is installed" refuse-connect || return 0
+net_expect_fixture "the connect refusal is installed" refuse-connect || return 1
 expect "a refused connect starts one operation" ok net_do connect
 expect "the operation has a bounded running watchdog" '{"running":true,"bounded":true}' ipc smoke networkWatchdog false
 expect "the sandbox advances the connect watchdog" ok ipc smoke networkWatchdog true
 expect_poll "a silent connect refusal releases the operation" idle net_action
 expect "a silent refusal has a retry message" '"The network change did not complete. Try again."' net_problem
-net_expect_fixture "normal network requests are restored" normal || return 0
+net_expect_fixture "normal network requests are restored" normal || return 1
 expect "connect can retry after refusal" ok net_do connect
 expect_poll "the retry reaches a native transition" True net_changing
-net_expect_fixture "a noncredentials terminal failure removes activation" drop-active || return 0
+net_expect_fixture "a noncredentials terminal failure removes activation" drop-active || return 1
 expect_poll "terminal connect failure releases the operation" idle net_action
 expect "terminal failure can retry" ok net_do connect
 expect_poll "the retry is connecting before radio cancellation" True net_changing
 expect "radio off cancels the pending operation" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "radio cancellation releases the operation" idle net_action
-net_expect_fixture "the canceled mock activation is removed" drop-active || return 0
+net_expect_fixture "the canceled mock activation is removed" drop-active || return 1
 expect "radio on restores the connection path" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect "connect retries after radio cancellation" ok net_do connect
 expect_poll "the source-loss request is connecting" True net_changing
-net_expect_fixture "the pending source is replaced" replace || return 0
+net_expect_fixture "the pending source is replaced" replace || return 1
 expect_poll "device loss releases the operation" idle net_action
-net_expect_fixture "the pending source is restored" restore || return 0
-net_expect_fixture "the source-loss activation is removed" drop-active || return 0
+net_expect_fixture "the pending source is restored" restore || return 1
+net_expect_fixture "the source-loss activation is removed" drop-active || return 1
 
 # The password prompt in the real dropdown, a popup that holds the seat
 # grab: the dropdown stays open under its prompt, the prompt keeps the keys
@@ -849,7 +985,7 @@ net_expect_fixture "the source-loss activation is removed" drop-active || return
 net_widget_click || fail "the click on the Network widget for the prompt failed"
 expect_poll "the prompt's dropdown opens" shown net_shown panel
 summon_drawn panel vgs.network || fail "the prompt's dropdown never drew a frame"
-net_reprompt "Prompt" || return 0
+net_reprompt "Prompt" || return 1
 expect_poll "a network that needs a password opens the dialog" true net_dialog panel
 expect "the dropdown stays open under its dialog" shown net_shown panel
 expect "the dialog is drawn in the dropdown, on no layer of its own" 0 layer_count vgs:dialog
@@ -866,11 +1002,11 @@ net_scrim_click "Settings gear" labelledGeometry IconButton Settings
 net_scrim_click "Network settings" itemGeometry Button "Network settings"
 expect "the header switch stays checked under the dialog" '{"checked": true, "enabled": true, "placed": true}' net_header
 expect "no click under the dialog opens System" hidden net_shown window
-net_expect_fixture "the list gains a network under the dialog" enterprise || return 0
+net_expect_fixture "the list gains a network under the dialog" enterprise || return 1
 expect_poll "the list refreshes under the dialog" True net_enterprise_seen
 expect "a list refresh keeps the dialog" true net_dialog panel
 expect "a list refresh keeps the typed text and the focus" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField panel
-net_expect_fixture "the added network leaves the list" unenterprise || return 0
+net_expect_fixture "the added network leaves the list" unenterprise || return 1
 # One Tab leaves the field for Cancel, and two more pass Join and come back
 # to the field. With the field empty Join is disabled, so one Tab rests on
 # Cancel, where Delete would forget the profile if the list behind took the
@@ -895,7 +1031,7 @@ expect_poll "Escape closes the dialog" false net_dialog panel
 expect "Escape clears the typed text" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField panel
 expect "Escape keeps the dropdown open" shown net_shown panel
 expect_poll "the focus returns to the dropdown, outside the dialog" '[false, true]' net_dialog_focus panel
-net_reprompt "Cancel" || return 0
+net_reprompt "Cancel" || return 1
 expect_poll "the prompt opens the dialog again" true net_dialog panel
 expect_poll "the reopened dialog focuses its field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField panel
 type_keys partial
@@ -904,20 +1040,20 @@ net_dropdown_button Cancel || fail "the click on the dialog's Cancel failed"
 expect_poll "Cancel cancels the prompt" none net_prompt
 expect_poll "Cancel closes the dialog" false net_dialog panel
 expect "Cancel clears the typed text" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField panel
-net_reprompt "Vanish" || return 0
+net_reprompt "Vanish" || return 1
 expect_poll "the dialog opens before its network vanishes" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField panel
 type_keys partial
 expect_poll "the field holds text before its network vanishes" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField panel
-net_expect_fixture "the prompted network's device is replaced" replace || return 0
+net_expect_fixture "the prompted network's device is replaced" replace || return 1
 expect_poll "a vanished network ends the prompt" none net_prompt
 expect_poll "a vanished network closes the dialog" false net_dialog panel
 expect "a vanished network clears the typed text" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField panel
-net_expect_fixture "the prompted network's device returns" restore || return 0
+net_expect_fixture "the prompted network's device returns" restore || return 1
 expect_poll "the returned device is scanned for the dropdown" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 expect_poll "the returned network is listed" '[["VGS Smoke Wi-Fi", 82, true, false]]' net_rows panel
 # A prompt that arrives while Share shows opens once Share closes, and
 # takes the keys there.
-net_share_prompt "Share" || return 0
+net_share_prompt "Share" || return 1
 expect_poll "the dialog that waited behind Share holds the keyboard" '[true, true]' net_dialog_focus panel
 expect_poll "the dialog that waited behind Share focuses its field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField panel
 type_keys partial
@@ -927,7 +1063,7 @@ type_keys -k Escape
 expect_poll "Escape cancels the prompt that waited behind Share" none net_prompt
 expect_poll "Escape closes the dialog that waited behind Share" false net_dialog panel
 expect "Escape clears the text typed after Share" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField panel
-net_reprompt "Close" || return 0
+net_reprompt "Close" || return 1
 expect_poll "the dialog opens before the dropdown closes" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField panel
 type_keys partial
 expect_poll "the field holds text before the dropdown closes" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField panel
@@ -966,7 +1102,7 @@ expect "the new-profile mock holds activation" ok net_new_profile_mode hold
 expect "the first-time password case opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the first-time password case is mounted" shown net_shown panel
 expect_poll "the first-time network is listed without a saved profile" '[["VGS Smoke Wi-Fi", 82, false, false]]' net_rows panel
-net_reprompt "First-time password" || return 0
+net_reprompt "First-time password" || return 1
 expect_poll "the first-time password dialog shows" true net_dialog panel
 expect "the first-time dialog has no failure reason line" false ipc smoke readMatchingDescendant panel vgs.network DisplayedText objectName network-prompt-reason visible
 expect "the first-time dialog still names its network" True net_dialog_names panel
@@ -975,7 +1111,7 @@ expect_poll "closing the first-time view cancels its prompt" none net_prompt
 expect "the first-time case removes its new profile" ok net_do forget
 expect_poll "the first-time profile is removed" False net_known
 expect "the new-profile mock restores its normal activation" ok net_new_profile_mode normal
-net_expect_fixture "the saved profile returns for the keyboard case" prepare || return 0
+net_expect_fixture "the saved profile returns for the keyboard case" prepare || return 1
 
 # Keyboard-only join and forget, through the actual NM failure signal.
 hypr_lua_save network
@@ -993,16 +1129,16 @@ type_keys -k Return
 expect_poll "Enter starts the saved profile" connect net_action
 expect "an unrelated network failure is ignored" ok ipc smoke networkBackgroundFailure true
 expect "the unrelated failure keeps the matching operation" connect net_action
-net_expect_fixture "the mock emits a wrong saved password failure" fail || return 0
+net_expect_fixture "the mock emits a wrong saved password failure" fail || return 1
 expect_poll "a wrong saved password reprompts" prompt net_prompt
 expect_poll "the reprompt is a masked focused field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField window
 expect "a failed saved password uses the same dialog" true net_dialog window
 expect "the System dialog names the network" True net_dialog_names window
 expect "the System dialog holds the focused field" true ipc smoke activeFocusWithin window vgs.network Dialog
-net_follow_shorten || return 0
+net_follow_shorten || return 1
 expect "the dialog follows the scrolled System page" follows net_dialog_follows window
 net_follow_restore
-net_expect_fixture "the failed activation is removed before retry" drop-active || return 0
+net_expect_fixture "the failed activation is removed before retry" drop-active || return 1
 type_keys partial
 expect "an idle background failure is ignored" ok ipc smoke networkBackgroundFailure false
 expect "the password prompt keeps its typed value" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField window
@@ -1017,19 +1153,19 @@ expect "the page behind the dialog takes no Delete" True net_known
 type_keys -M shift -k Tab -m shift
 expect_poll "Shift+Tab returns to the dialog's field" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField window
 type_keys -M ctrl -k a -m ctrl -k BackSpace
-net_expect_fixture "the PSK update refusal is installed" refuse-psk || return 0
+net_expect_fixture "the PSK update refusal is installed" refuse-psk || return 1
 type_keys network-smoke-joined-secret
 click_in 'window:System Settings' window vgs.network Button Join || fail "the click on the dialog's Join failed"
 expect_poll "Join closes the dialog" false net_dialog window
 expect "the sandbox advances the PSK watchdog" ok ipc smoke networkWatchdog true
 expect_poll "a refused PSK update releases the operation" idle net_action
 expect "the field clears after the refused PSK update" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField window
-net_expect_fixture "normal PSK requests are restored" normal || return 0
+net_expect_fixture "normal PSK requests are restored" normal || return 1
 type_keys -k Return
 expect_poll "connect retries after a refused PSK" connect net_action
-net_expect_fixture "the retry requests a password again" fail || return 0
+net_expect_fixture "the retry requests a password again" fail || return 1
 expect_poll "the retry reprompts for the password" prompt net_prompt
-net_expect_fixture "the retry activation is removed" drop-active || return 0
+net_expect_fixture "the retry activation is removed" drop-active || return 1
 expect_poll "the retry's dialog focuses its field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField window
 type_keys network-smoke-joined-secret
 type_keys -k Return
@@ -1065,26 +1201,26 @@ instance_log="$net_secret_control"
 expect "control: the leak reader catches a PSK in a log" leaked net_no_secret
 instance_log="$net_real_log"
 rm -f -- "${net_secret_control:?}"
-net_expect_fixture "the disconnect refusal is installed" refuse-disconnect || return 0
+net_expect_fixture "the disconnect refusal is installed" refuse-disconnect || return 1
 expect "a refused disconnect starts one operation" ok net_do disconnect
 expect "the sandbox advances the disconnect watchdog" ok ipc smoke networkWatchdog true
 expect_poll "a refused disconnect releases the operation" idle net_action
 expect "the joined network remains after refused disconnect" True net_joined
-net_expect_fixture "normal disconnect requests are restored" normal || return 0
+net_expect_fixture "normal disconnect requests are restored" normal || return 1
 expect "disconnect retries after refusal" ok net_do disconnect
 expect_poll "the disconnect retry completes" False net_joined
 expect_poll "the successful disconnect releases the operation" idle net_action
 expect "the saved exact PSK can reconnect" ok net_do connect
 expect_poll "the exact saved PSK reconnects" True net_joined
-net_expect_fixture "the forget refusal is installed" refuse-forget || return 0
+net_expect_fixture "the forget refusal is installed" refuse-forget || return 1
 expect "a refused forget starts one operation" ok net_do forget
 expect "the sandbox advances the forget watchdog" ok ipc smoke networkWatchdog true
 expect_poll "a refused forget releases the operation" idle net_action
 expect "the saved profile remains after refused forget" True net_known
-net_expect_fixture "normal forgetting is restored" normal || return 0
+net_expect_fixture "normal forgetting is restored" normal || return 1
 type_keys -k Delete
 expect_poll "Delete forgets the Wi-Fi profile" False net_known
-net_expect_fixture "the joined activation disconnects after forget" drop-active || return 0
+net_expect_fixture "the joined activation disconnects after forget" drop-active || return 1
 expect "radio off uses the in-process control" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio is off" False net_radio
 expect_poll "radio-off has its own state" '"radio-off"' net_state
@@ -1191,10 +1327,11 @@ net_details_layout() {
   elif [[ $after == "$before" ]]; then net_layout="never-moved before=$before after=$after"
   else net_layout=steady; fi
 }
-net_expect_fixture "the mock adds two Ethernet devices" wired || return 0
+net_expect_fixture "the mock adds two Ethernet devices" wired || return 1
 expect_poll "Network publishes each wired device's state" '[["enp10s0", "connected"], ["enp11s0", "no-cable"]]' net_wired
 expect_poll "the connected wired device connects the computer" '"connected"' net_state
 net_portal_url='http://captive.apple.com/hotspot-detect.html'
+net_portal_reply_active=true
 device_reply xdg-open 0 ""
 net_portal_calls_before="$(device_calls xdg-open | py_reply 'import json,sys; print(len(json.load(sys.stdin)))')"
 net_portal_calls() { device_calls xdg-open | py_reply 'import json,sys; calls=json.load(sys.stdin)[int(sys.argv[1]):]; print(json.dumps([[arg.split("?",1)[0] for arg in call] for call in calls]))' "$net_portal_calls_before"; }
@@ -1220,14 +1357,13 @@ net_check_progress() { local after; after="$(net_native_checks)" || return 1; [[
 net_check_called() { expect "$1: CheckConnectivity reaches the private NetworkManager" yes net_check_progress; }
 touch "$net_connectivity_dir/hold" "$net_connectivity_dir/active"
 net_checks_before="$(net_native_checks)"
-net_expect_fixture "the network already requires browser sign-in" portal || return 0
+net_expect_fixture "the network already requires browser sign-in" portal || return 1
 expect_poll "the fresh CLI probe reaches its fixture barrier" held net_probe_held
 expect_poll "Network follows the native portal before the held check completes" '"portal"' net_state
 net_known_portal "Native follow"
 # Rebuild while NM reports Portal and the CLI result remains held.
 net_connectivity_copy="$home/.config/vgshell/plugins/vgs.network"
-mkdir -p -- "$net_connectivity_copy"
-cp -R -- "$repo/shell/plugins/vgs.network/." "$net_connectivity_copy/"
+net_copy_plugin
 rescan "the known-portal seed check rebuilds Network"
 expect_poll "the rebuilt Network seeds the known portal" '"portal"' net_state
 net_known_portal "Native seed"
@@ -1239,10 +1375,10 @@ expect_poll "Sign in opens the fixed HTTP page through the browser stand-in" "[[
 rm -f -- "${net_connectivity_dir:?}/hold"
 expect_poll "the fresh check returns from the private mock" false net_probe_running
 net_check_called "Fresh check"
-net_expect_fixture "the portal grants internet access" full || return 0
+net_expect_fixture "the portal grants internet access" full || return 1
 expect_poll "successful sign-in clears the portal result" '"connected"' net_state
 expect_poll "successful sign-in removes the sign-in actions" False net_portal_available
-net_expect_fixture "an inconclusive check reports limited access" limited || return 0
+net_expect_fixture "an inconclusive check reports limited access" limited || return 1
 expect_poll "Network follows limited access" '"limited"' net_state
 expect "an open Network view keeps its fast check" '{"interval":10000,"running":true}' net_poll
 expect "limited access does not claim browser sign-in is needed" False net_portal_available
@@ -1252,12 +1388,7 @@ expect "the portal test closes the dropdown" ok ipc shell hide panel vgs.network
 expect_poll "the closed limited view releases its scan lease" '{"leases":0,"device":null,"scanning":false}' ipc smoke networkScan
 net_slow_poll "Limited state"
 # Control: preserve limited state but replace its backoff with fast polling.
-python3 - "$net_connectivity_copy/Service.qml" <<'PYPOLLCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='? 10000 : 300000'
-assert s.count(old)==1
-p.write_text(s.replace(old,'? 10000 : 10000'))
-PYPOLLCONTROL
+net_control connectivity-poll
 rescan "the limited fast-poll control is discovered"
 expect_poll "the poll control reports the same limited state" '"limited"' net_state
 net_poll_control() { (failures=0 behaviour_failures=0; net_slow_poll control >"$net_connectivity_dir/poll-control.log"; echo "$failures"); }
@@ -1267,17 +1398,8 @@ cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_connectivity_copy/Serv
 # Control: discard native seed and follow while the CLI reply stays held.
 touch "$net_connectivity_dir/hold"
 rm -f -- "${net_connectivity_dir:?}/ready"
-net_expect_fixture "the native-off control starts with a known portal" portal || return 0
-python3 - "$net_connectivity_copy/Service.qml" <<'PYSEEDCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text()
-old='property string checkedConnectivity: nativeConnectivity'
-assert s.count(old)==1
-s=s.replace(old,'property string checkedConnectivity: "Unknown"')
-old='checkedConnectivity = nativeConnectivity;'
-assert s.count(old)==2
-p.write_text(s.replace(old,'checkedConnectivity = "Unknown";'))
-PYSEEDCONTROL
+net_expect_fixture "the native-off control starts with a known portal" portal || return 1
+net_control connectivity-seed
 rescan "the native seed and follow control is discovered"
 expect_poll "the native-off control reaches its held fresh check" held net_probe_held
 expect_poll "without native seed the held check leaves Connected" '"connected"' net_state
@@ -1293,17 +1415,18 @@ net_call_control() { (failures=0 behaviour_failures=0; net_check_called control 
 expect "control: a CLI result without the mock method fails the same CheckConnectivity assertion" 1 net_call_control
 control_output "$net_connectivity_dir/call-control.log"
 rm -f -- "${net_connectivity_dir:?}/skip-call"
-rm -rf -- "${net_connectivity_copy:?}"
+net_drop_plugin_copy
 rescan "the shipped connectivity service is restored"
 expect_poll "the restored service reports its known portal" '"portal"' net_state
 expect_poll "the restored probe finishes before the manual check" false net_probe_running
 net_checks_before="$(net_native_checks)"
 expect "the user can request a fresh connectivity check" ok ipc vgs.network invoke action '{"kind":"check-connectivity"}'
 expect_poll "the manual check reaches CheckConnectivity" yes net_check_progress
-net_expect_fixture "the portal test restores disabled checks" checks-off || return 0
+net_expect_fixture "the portal test restores disabled checks" checks-off || return 1
 expect_poll "the portal test restores the connected result" '"connected"' net_state
 expect "a full connection refuses an unrelated sign-in request" 'refused: portal=unavailable' ipc vgs.network invoke action '{"kind":"sign-in"}'
 device_reply_clear xdg-open
+net_portal_reply_active=false
 net_widget_click || fail "the click on the Network widget failed"
 expect_poll "a click on the widget opens the dropdown" shown net_shown panel
 summon_drawn panel vgs.network || fail "the dropdown never drew a frame"
@@ -1315,24 +1438,9 @@ expect_poll "a press outside closes the dropdown" hidden net_shown panel
 # copy under the widget closes with the motion slowed, and the scan lease
 # and the Wi-Fi rows are read at the close frame. Control: a copy that
 # closes the plugin before the motion.
-net_motion_theme="$home/.config/vgshell/theme.json"
-net_motion_had_theme=false
-if [[ -f $net_motion_theme ]]; then
-  cp -- "$net_motion_theme" "$sandbox/network-motion-theme.json"
-  net_motion_had_theme=true
-fi
-printf '%s\n' '{"schemaVersion":1,"name":"network-motion","tokens":{"motion":{"scale":4}}}' >"$net_motion_theme.tmp"
-mv -T -- "$net_motion_theme.tmp" "$net_motion_theme"
+net_prepare_motion_theme || return 1
 expect_poll "the flyout motion is slowed for the close-frame check" 400 ipc smoke themeValue motion.flyout.travel.duration
-net_close_first="$repo/shell/Hosts/SummonPopupCloseFirst.qml"
-python3 - "$repo/shell/Hosts/SummonPopup.qml" "$net_close_first" <<'PYCLOSE'
-import pathlib,sys
-source,first=map(pathlib.Path,sys.argv[1:])
-s=source.read_text()
-old="        closing = true;\n"
-assert s.count(old)==1, "the SummonPopup close start must occur once"
-first.write_text(s.replace(old,old+"        slot.closeInstance();\n"))
-PYCLOSE
+net_close_first_identity="$(net_control popup-close-first)" || return 1
 net_leases() { ipc smoke networkScan | py_reply 'import json,sys; print(json.load(sys.stdin)["leases"])'; }
 net_close_state() {
   local scan rows
@@ -1345,8 +1453,10 @@ net_close_state() {
 # when the close frame reads as the open card did, `changed` with both
 # readings when it does not, or `late` when the motion ended first.
 net_close_frame() {
-  local before during progress leases
+  local before during progress leases reply
   leases="$(net_leases)"
+  [[ -z $net_close_observer && $(ipc smoke popupRead "$2" visible) == absent ]] || return 1
+  net_close_observer="$2"
   expect "$1: the probe builds the popup copy" ok ipc smoke popupLoad "$2" "$3" "$(bar_key)" vgs.network '{"pluginId":"vgs.network","kind":"panel","request":{"anchor":"@instance","anchored":true,"payloadJson":"{}"}}'
   expect "$1: the copy's dropdown opens" '' ipc smoke invokeInstance panel vgs.network open '{}'
   expect_poll "$1: the copy's dropdown comes to rest" 1 ipc smoke popupRead "$2" motionProgress
@@ -1359,20 +1469,17 @@ net_close_frame() {
   else net_close=kept; fi
   expect_poll "$1: the copy releases its popup after closing" false ipc smoke popupRead "$2" visible
   expect_poll "$1: the plugin heard close() when the motion ended" "$leases" net_leases
-  expect "$1: the probe drops the copy" ok ipc smoke popupDrop "$2"
+  reply="$(ipc smoke popupDrop "$2")" || return 1
+  if [[ $reply == ok || $reply == absent ]]; then net_close_observer=""; fi
+  expect "$1: the probe drops the copy" ok printf '%s\n' "$reply"
   expect_poll "$1: the copy's dropdown leaves the build records" absent ipc smoke readInstance panel vgs.network payload
 }
 net_close_frame "Close frame" network-close "$repo/shell/Hosts/SummonPopup.qml"
 expect "the dropdown keeps its scan and rows at the close frame" kept printf '%s\n' "$net_close"
 net_close_frame "Close-first control" network-close-first "$net_close_first"
 expect "control: closing the plugin before the motion changes the close frame" changed printf '%s\n' "${net_close%% *}"
-rm -f -- "${net_close_first:?}"
-if [[ $net_motion_had_theme == true ]]; then
-  cp -- "$sandbox/network-motion-theme.json" "$net_motion_theme.tmp"
-  mv -T -- "$net_motion_theme.tmp" "$net_motion_theme"
-else
-  rm -f -- "${net_motion_theme:?}"
-fi
+net_release_close_popup || return 1
+net_restore_motion_theme || return 1
 expect_poll "the flyout motion returns after the close-frame check" 100 ipc smoke themeValue motion.flyout.travel.duration
 device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nIP4.ADDRESS[1]:192.0.2.10/24' -t device show enp10s0
 net_details_layout "Details"
@@ -1380,18 +1487,8 @@ expect "Details expands with a stable layout" steady printf '%s\n' "$net_layout"
 # Controls: a widget that toggles without its anchor opens the centred
 # layer, and a body that draws a line while loading moves the row under it.
 net_copy="$home/.config/vgshell/plugins/vgs.network"
-mkdir -p -- "$net_copy"
-cp -R -- "$repo/shell/plugins/vgs.network/." "$net_copy/"
-python3 - "$net_copy/Widget.qml" "$net_copy/NetworkBody.qml" <<'PYWIRED'
-import pathlib,sys
-widget,body=map(pathlib.Path,sys.argv[1:])
-s=widget.read_text(); old='shell.surfaces.toggle("panel", "{}", root)'
-assert s.count(old)==1
-widget.write_text(s.replace(old,'shell.surfaces.toggle("panel", "{}")'))
-s=body.read_text(); old='visible: parent.detailState === "failed"'
-assert s.count(old)==1
-body.write_text(s.replace(old,'visible: parent.detailState !== "ready"'))
-PYWIRED
+net_copy_plugin
+net_control wired
 rescan "the dropdown and layout controls are discovered"
 expect_poll "the controls' service publishes the wired devices" '[["enp10s0", "connected"], ["enp11s0", "no-cable"]]' net_wired
 net_widget_click || fail "the click on the control widget failed"
@@ -1401,61 +1498,45 @@ expect "the control's panel closes" ok ipc shell hide panel vgs.network
 expect_poll "the control's panel is gone" hidden net_shown panel
 net_details_layout "Details control"
 expect "control: a line drawn while loading moves the row under it" moved-while-loading printf '%s\n' "${net_layout%% *}"
-rm -rf -- "${net_copy:?}"
+net_drop_plugin_copy
 rescan "the shipped plugin is restored after the dropdown controls"
-net_expect_fixture "the mock removes the Ethernet devices" unwired || return 0
+net_expect_fixture "the mock removes the Ethernet devices" unwired || return 1
 expect_poll "Network lists no wired device" '[]' net_wired
 expect_poll "Network is disconnected again" '"offline"' net_state
 
 net_copy="$home/.config/vgshell/plugins/vgs.network"
-mkdir -p -- "$net_copy"
-cp -R -- "$repo/shell/plugins/vgs.network/." "$net_copy/"
+net_copy_plugin
 rescan "the disposable service source is discovered"
 expect_poll "the disposable service is ready" '"offline"' net_state
-net_expect_fixture "the reason controls restore a saved profile without a password" prepare || return 0
-python3 - "$net_copy/NetworkBody.qml" <<'PYREASONCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='text: root.network.problem || ""'
-assert s.count(old)==1
-p.write_text(s.replace(old,'text: ""'))
-PYREASONCONTROL
+net_expect_fixture "the reason controls restore a saved profile without a password" prepare || return 1
+net_control prompt-reason
 rescan "the missing dialog reason control is discovered"
 expect_poll "the dialog reason control is ready" '"offline"' net_state
 expect "the dialog reason control opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the dialog reason control is mounted" shown net_shown panel
-net_reprompt "Missing reason control" || return 0
+net_reprompt "Missing reason control" || return 1
 net_reason_control() { (failures=0 behaviour_failures=0; net_saved_reason control >"$sandbox/network-reason-control.log"; echo "$failures"); }
 expect "control: the missing message fails the same dialog reason assertion" 1 net_reason_control
 control_output "$sandbox/network-reason-control.log"
 expect "the dialog reason control closes" ok ipc shell hide panel vgs.network
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYHINTCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='visible: text !== "" && !root.prompting'
-assert s.count(old)==1
-p.write_text(s.replace(old,'visible: text !== ""'))
-PYHINTCONTROL
+net_control duplicate-hint
 rescan "the duplicate list hint control is discovered"
 expect_poll "the list hint control is ready" '"offline"' net_state
 expect "the list hint control opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the list hint control is mounted" shown net_shown panel
-net_reprompt "Duplicate hint control" || return 0
+net_reprompt "Duplicate hint control" || return 1
 net_hint_control() { (failures=0 behaviour_failures=0; net_hint_suppressed control >"$sandbox/network-hint-control.log"; echo "$failures"); }
 expect "control: the duplicate hint fails the same single-reason assertion" 1 net_hint_control
 control_output "$sandbox/network-hint-control.log"
 expect "the list hint control closes" ok ipc shell hide panel vgs.network
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYCLOSEPROMPT'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='if (promptKey !== "") cancelPassword(false);'
-assert s.count(old)==1
-p.write_text(s.replace(old,'if (false) cancelPassword(false);'))
-PYCLOSEPROMPT
+net_control close-prompt
 rescan "the prompt-close cancellation control is discovered"
 expect_poll "the prompt-close control is ready" '"offline"' net_state
 expect "the prompt-close control opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the prompt-close control is mounted" shown net_shown panel
-net_reprompt "Close cancellation control" || return 0
+net_reprompt "Close cancellation control" || return 1
 expect "the prompt-close control closes" ok ipc shell hide panel vgs.network
 expect_poll "the prompt-close control destroys its view" absent ipc smoke networkField panel
 net_close_prompt_control() { (failures=0 behaviour_failures=0; net_closed_prompt control >"$sandbox/network-close-prompt-control.log"; echo "$failures"); }
@@ -1470,33 +1551,23 @@ rescan "the shipped prompt cancellation is restored"
 expect_poll "the restored prompt service is ready" '"offline"' net_state
 expect "System opens the rebuild cancellation test" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the rebuild cancellation pane is mounted" shown net_shown window
-net_join_close_test private-cleaned idle rebuild || return 0
-python3 - "$net_copy/NetworkJoin.qml" <<'PYEAPCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);source=p.read_text();old='identity: identity.text, domain: domain.text'
-assert source.count(old)==1
-p.write_text(source.replace(old,'identity: "wrong-user", domain: domain.text'))
-PYEAPCONTROL
+net_join_close_test private-cleaned idle rebuild || return 1
+net_control join-identity
 rescan "the enterprise field mapping control is discovered"
 expect_poll "the enterprise mapping control is ready" '"offline"' net_state
 expect "System remounts the enterprise mapping control" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the enterprise mapping control pane is mounted" shown net_shown window
-net_expect_fixture "the control adds scanned enterprise input" enterprise || return 0
+net_expect_fixture "the control adds scanned enterprise input" enterprise || return 1
 expect_poll "the control sees the scanned enterprise network" True net_enterprise_seen
 net_enterprise_submit_test no peap invalid
-net_expect_fixture "the control removes its enterprise input" unenterprise || return 0
+net_expect_fixture "the control removes its enterprise input" unenterprise || return 1
 cp -- "$repo/shell/plugins/vgs.network/NetworkJoin.qml" "$net_copy/NetworkJoin.qml"
-python3 - "$net_copy/Service.qml" <<'PYCANCELCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='joinHelper.running = false;'
-assert s.count(old)==1
-p.write_text(s.replace(old,'/* control: retain activation after form close */'))
-PYCANCELCONTROL
+net_control join-cancel
 rescan "the form cancellation control is discovered"
 expect_poll "the cancellation control finishes its backend probes" '"offline"' net_state
 expect "System opens the cancellation control" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the cancellation control pane is mounted" shown net_shown window
-net_join_close_test invalid join || return 0
+net_join_close_test invalid join || return 1
 # Releasing the fake's barrier lets its failed activation finish normally.
 python3 - "$net_join_dir/world.json" <<'PYJOINRELEASE'
 import json,pathlib,sys,tempfile
@@ -1509,12 +1580,7 @@ expect_poll "the released control cleans its UUID" private-cleaned net_join_reco
 expect_poll "the released control ends its operation" idle net_action
 expect "System closes the cancellation control" ok ipc shell hide window vgs.system
 cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_copy/Service.qml"
-python3 - "$net_copy/Service.qml" <<'PY'
-import sys
-p=sys.argv[1];s=open(p).read();old='if (Logic.shouldReprompt(Logic.enumName(reason, failureVariants), security, pending.known)) {'
-assert s.count(old)==1
-open(p,"w").write(s.replace(old,'if (false && Logic.shouldReprompt(Logic.enumName(reason, failureVariants), security, pending.known)) {'))
-PY
+net_control reprompt
 rescan "the reprompt control is discovered"
 expect_poll "the control's service is built" True record_exists vgs.network
 expect_poll "the reprompt control retains the saved profile" True net_known
@@ -1524,56 +1590,41 @@ expect_poll "the reprompt control lists its saved disconnected network" '[["VGS 
 expect_poll "the reprompt control finishes its backend probes" '"offline"' net_state
 expect "the control connects the saved profile" ok net_do connect
 expect_poll "the control has an activation to fail" connect net_action
-net_expect_fixture "the control emits the wrong password failure" fail || return 0
+net_expect_fixture "the control emits the wrong password failure" fail || return 1
 expect_poll "control: a bare retry provides no password prompt" none net_prompt
 expect "the control closes" ok ipc shell hide panel vgs.network
-net_expect_fixture "the failed control activation is removed" drop-active || return 0
+net_expect_fixture "the failed control activation is removed" drop-active || return 1
 # An empty submitted PSK must not satisfy the mock's exact secret check.
 cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_copy/Service.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYEMPTY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='n.connectWithPsk(secret);'
-assert s.count(old)==1
-p.write_text(s.replace(old,'n.connectWithPsk("");'))
-PYEMPTY
+net_control empty-psk
 rescan "the empty-PSK control is discovered"
 expect "the empty-PSK control opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the empty-PSK control finishes its backend probes" '"offline"' net_state
 expect "the empty-PSK control first uses the saved profile" ok net_do connect
 expect_poll "the empty-PSK control reaches Connecting" True net_changing
-net_expect_fixture "the empty-PSK control needs a password" fail || return 0
+net_expect_fixture "the empty-PSK control needs a password" fail || return 1
 expect_poll "the empty-PSK control has a password field" prompt net_prompt
-net_expect_fixture "the empty-PSK control removes its failed activation" drop-active || return 0
+net_expect_fixture "the empty-PSK control removes its failed activation" drop-active || return 1
 type_keys network-smoke-joined-secret
 type_keys -k Return
 expect_poll "control: an empty submitted PSK stays Connecting" True net_changing
 expect "control: an empty PSK does not join" False net_joined
-net_expect_fixture "the empty-PSK control ends its failed request" fail || return 0
-net_expect_fixture "the empty-PSK control removes the activation" drop-active || return 0
+net_expect_fixture "the empty-PSK control ends its failed request" fail || return 1
+net_expect_fixture "the empty-PSK control removes the activation" drop-active || return 1
 expect "the empty-PSK control cancels its prompt" ok ipc vgs.network invoke action '{"kind":"cancel"}'
 expect "the empty-PSK control closes" ok ipc shell hide panel vgs.network
 # The prompt's controls, in one copy: the password field planted in the
 # body, outside the dialog, and a prompt that reads no scrolled view.
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYPROMPT'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text()
-field=s[s.index('        TextField {\n            id: password\n'):]
-field=field[:field.index('        }\n')+len('        }\n')]
-slot='    Scrim {\n        visible: root.prompting\n'
-view='                promptView = at;\n'
-assert s.count(field)==1 and s.count(slot)==1 and s.count(view)==1
-s=s.replace(field,'').replace(slot,field+slot).replace(view,'                break;\n')
-p.write_text(s)
-PYPROMPT
+net_control prompt-outside
 rescan "the prompt controls are discovered"
 expect_poll "the prompt controls finish their backend probes" '"offline"' net_state
 expect "System opens the prompt controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the prompt controls' pane is mounted" shown net_shown window
-net_reprompt "Prompt controls" || return 0
+net_reprompt "Prompt controls" || return 1
 expect_poll "the prompt controls focus the planted field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField window
 expect "control: a field outside the dialog is not the dialog's own" false ipc smoke activeFocusWithin window vgs.network Dialog
-net_follow_shorten || return 0
+net_follow_shorten || return 1
 net_follows_control="$(net_dialog_follows window)" || net_follows_control=unread
 expect "control: a prompt that reads no view stays put on a scrolled page" fixed printf '%s\n' "${net_follows_control%% *}"
 net_follow_restore
@@ -1584,19 +1635,12 @@ expect_poll "the prompt controls' pane is gone" hidden net_shown window
 # The focus controls, in one copy: no hand-off to the dialog when it shows,
 # and the page left enabled behind it.
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYFOCUS'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text()
-handoff='    onShownPromptChanged: if (shownPrompt !== "") Qt.callLater(() => { if (root.prompting) prompt.takeFocus(); })\n'
-page='        enabled: !root.prompting\n'
-assert s.count(handoff)==1 and s.count(page)==1
-p.write_text(s.replace(handoff,'').replace(page,''))
-PYFOCUS
+net_control prompt-focus
 rescan "the focus controls are discovered"
 expect_poll "the focus controls finish their backend probes" '"offline"' net_state
 expect "the focus controls' dropdown opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the focus controls' list takes the keyboard" true ipc smoke activeFocusWithin panel vgs.network NetworkBody
-net_share_prompt "Focus controls" || return 0
+net_share_prompt "Focus controls" || return 1
 type_keys partial
 expect "control: with no hand-off the text typed after Share misses the field" '{"masked":true,"length":0,"focused":false}' ipc smoke networkField panel
 expect "the focus controls cancel the dropdown's prompt" ok ipc vgs.network invoke action '{"kind":"cancel"}'
@@ -1604,7 +1648,7 @@ expect_poll "the focus controls' dropdown holds no prompt" none net_prompt
 expect "the focus controls' dropdown closes" ok ipc shell hide panel vgs.network
 expect "System opens the focus controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the focus controls' pane is mounted" shown net_shown window
-net_reprompt "Focus controls in System" || return 0
+net_reprompt "Focus controls in System" || return 1
 expect_poll "the focus controls' System dialog shows" true net_dialog window
 click_in 'window:System Settings' window vgs.network TextField "" || fail "the click on the focus controls' field failed"
 type_keys partial
@@ -1619,18 +1663,13 @@ expect "System closes the focus controls" ok ipc shell hide window vgs.system
 expect_poll "the focus controls' pane is gone" hidden net_shown window
 # The scrim's control: the Scrim parented back to the body.
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYSCRIM'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='    Scrim {\n        visible: root.prompting\n        parent: root.promptHost\n'
-assert s.count(old)==1
-p.write_text(s.replace(old,'    Scrim {\n        visible: root.prompting\n'))
-PYSCRIM
+net_control prompt-scrim
 rescan "the scrim control is discovered"
 expect_poll "the scrim control finishes its backend probes" '"offline"' net_state
 net_widget_click || fail "the click on the Network widget for the scrim control failed"
 expect_poll "the scrim control's dropdown opens" shown net_shown panel
 summon_drawn panel vgs.network || fail "the scrim control's dropdown never drew a frame"
-net_reprompt "Scrim control" || return 0
+net_reprompt "Scrim control" || return 1
 expect_poll "the scrim control's dialog shows" true net_dialog panel
 net_scrim_control="$(net_scrim_covers)" || net_scrim_control=unread
 expect "control: a scrim in the body leaves the header and footer undimmed" partial printf '%s\n' "${net_scrim_control%% *}"
@@ -1642,16 +1681,7 @@ expect_poll "the scrim control lists the saved network again" True net_known
 expect "the scrim control closes" ok ipc shell hide panel vgs.network
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
 # These mutations make the production scanner and keyboard checks red.
-python3 - "$net_copy/Service.qml" "$net_copy/NetworkBody.qml" <<'PYCONTROL'
-import pathlib,sys
-service,body=map(pathlib.Path,sys.argv[1:])
-s=service.read_text(); old='else if (wifiDevice !== null) wifiDevice.scannerEnabled = false;'
-assert s.count(old)==1
-service.write_text(s.replace(old,'else if (wifiDevice !== null) wifiDevice.scannerEnabled = true;'))
-s=body.read_text(); old='onActivated: index => root.activate(root.rows[index])'
-assert s.count(old)==1
-body.write_text(s.replace(old,'onActivated: index => root.localProblem = "Keyboard control consumed Enter."'))
-PYCONTROL
+net_control scanner-keyboard
 rescan "the scanner and keyboard controls are discovered"
 expect_poll "the keyboard control finishes its backend probes" '"offline"' net_state
 expect "the keyboard control opens" ok ipc shell summon panel vgs.network '{}'
@@ -1664,12 +1694,7 @@ expect_poll "control: a scanner left enabled is observable after close" '{"lease
 # Restoring all other code makes the owner-retention control independent.
 cp -- "$repo/shell/plugins/vgs.network/Service.qml" "$net_copy/Service.qml"
 cp -- "$repo/shell/plugins/vgs.network/NetworkBody.qml" "$net_copy/NetworkBody.qml"
-python3 - "$net_copy/NetworkBody.qml" <<'PYSHARECONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='shareTarget = null;'
-assert s.count(old)==1
-p.write_text(s.replace(old,'/* control: retain the share owner */'))
-PYSHARECONTROL
+net_control retain-qr
 rescan "the QR owner-retention control is discovered"
 expect "the QR control opens" ok ipc shell summon panel vgs.network '{}'
 expect_poll "the QR control takes list focus" true ipc smoke activeFocusWithin panel vgs.network NetworkBody
@@ -1686,14 +1711,11 @@ net_qr_retained_control() { (failures=0 behaviour_failures=0; net_qr_released re
 expect "control: the retained QR owner fails the same release check" 1 net_qr_retained_control
 control_output "$net_qr_dir/retained-control.log"
 expect "the retained QR control closes its flyout" ok ipc shell hide panel vgs.network
-rm -rf -- "${net_copy:?}"
+net_drop_plugin_copy
 rescan "the shipped plugin is restored"
 expect "Network disables after its row" ok ipc shell setPluginEnabled vgs.network false
 expect_poll "Network releases its service build record" False record_exists vgs.network
 user_config_restore "$net_saved"
 expect "the row restores the configuration" ok ipc shell reloadConfig
-device_reply_clear nmcli
-device_reply_clear systemctl
-sentinel_restore "$shim/nmcli"
-sentinel_restore "$shim/qrencode"
-if [[ $net_qr_had_shim == false ]]; then rm -f -- "$shim/qrencode"; fi
+net_release_inputs || { fail "network: the shared fixture inputs could not be restored"; return 1; }
+smoke_row_abandon=()

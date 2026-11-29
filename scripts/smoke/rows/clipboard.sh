@@ -68,6 +68,7 @@
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Hosts/Summon* -- a run-time load by a computed name
 # loads: shell/Hosts/PluginSlot.qml shell/Hosts/ServiceHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 
 for clip_tool in wl-copy wl-paste; do
@@ -75,7 +76,6 @@ for clip_tool in wl-copy wl-paste; do
 done
 clip_store="$home/.local/state/vgshell/clipboard"
 clip_image="$sandbox/clipboard-image.png"
-clip_plugin="$repo/shell/plugins/vgs.clipboard"
 # A 640 by 640 opaque PNG of seeded noise, built here so the row ships no
 # binary. The harness's solid_png does not serve: one colour compresses to
 # a few kilobytes, and the row needs a file no pipe holds. The cat that
@@ -397,32 +397,46 @@ expect_poll "Escape closes the history" 0 layer_count vgs:overlay
 expect "the pin is let go" ok clip_invoke pin "$(clip_id "smoke beta two")"
 expect_poll "no entry is pinned" '[]' clip_pins
 
-# The control: one copy of the plugin with ten rules removed.
-cp -R -- "$clip_plugin" "$sandbox/clipboard-plugin.kept"
-python3 - "$clip_plugin" <<'PY'
+clip_control_source=
+clip_release_control() {
+  [[ -n $clip_control_source ]] || return 0
+  release_plugin_control vgs.clipboard "$clip_control_source" || return
+  clip_control_source=
+}
+# The two composite controls use the same helper variant with its
+# sensitive-data exclusions removed, on this row's private clipboard.
+clip_private_control() {
+  python3 - "$1/helper/clipboard.py" <<'PY'
 from pathlib import Path
 import sys
-root = Path(sys.argv[1])
+path = Path(sys.argv[1])
+assert not path.is_symlink(), path
+text = path.read_text()
 changes = [
-    ("Service.qml", 'shell.shortcut.register("toggle", "Clipboard history", () => root.toggle());', 'shell.shortcut.register("toggle", "Clipboard history", () => "ok");'),
-    ("Service.qml", "stdout: SplitParser { onRead: line => root.captured(line) }", "stdout: SplitParser { onRead: line => {} }"),
-    ("ClipboardHistory.js", 'return action === "pasteEntry" && kind === "terminal" ? [clipboardKind === "image" ? "CTRL" : "CTRL_SHIFT", "v"] : null;', 'return action === "pasteEntry" && kind === "terminal" ? ["CTRL", "v"] : null;'),
-    ("ClipboardHistory.js", 'if (action === "copy") return ["CTRL_SHIFT", "c"];', 'if (action === "copy") return ["CTRL", "c"];'),
-    ("ClipboardHistory.js", 'if (action === "paste") return [clipboardKind === "image" ? "CTRL" : "CTRL_SHIFT", "v"];', 'if (action === "paste") return ["CTRL", "v"];'),
-    ("Service.qml", "            retry.restart();\n", ""),
-    ("Service.qml", '        notice(title, message, true);\n        return "refused: " + key;', '        return "refused: " + key;'),
-    ("Overlay.qml", 'shell.ipc.call("rows", filter)', 'shell.ipc.call("rows", "")'),
-    ("Overlay.qml", '(imagesDir + "/" + id)', '(imagesDir + "-moved/" + id)'),
-    ("helper/clipboard.py", '    if state != "data":\n        return\n', '    if state not in ("data", "sensitive"):\n        return\n'),
-    ("helper/clipboard.py", "    if SECRET_TYPE in types:\n        return\n", "    if False:\n        return\n"),
+    ('    if state != "data":\n        return\n', '    if state not in ("data", "sensitive"):\n        return\n'),
+    ("    if SECRET_TYPE in types:\n        return\n", "    if False:\n        return\n"),
 ]
-for name, before, after in changes:
-    path = root / name
-    assert not path.is_symlink(), name
-    text = path.read_text()
-    assert text.count(before) == 1, (name, before)
-    path.write_text(text.replace(before, after))
+for before, after in changes:
+    assert text.count(before) == 1, before
+    text = text.replace(before, after)
+path.write_text(text)
 PY
+}
+clip_composite_control() { # MUTATION
+  local module="$sandbox/tree-$1/shell/plugins/vgs.clipboard"
+  copy_tree "$1" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" "$1" "$sandbox" &&
+    clip_private_control "$module" &&
+    clip_release_control &&
+    ln -sT -- "$module" "$home/.config/vgshell/plugins/vgs.clipboard" || return
+  clip_control_source="$module"
+}
+
+# The control: one copy of the plugin with ten rules removed.
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs[.]clipboard')
+smoke_row_abandon=(clip_release_control)
+clip_composite_control clipboard-control-watchless ||
+  { fail "the watchless clipboard control could not be prepared"; return 1; }
 rescan "a rescan builds the clipboard copy with its rules removed"
 expect_poll "control: the copy's service is built" True record_exists vgs.clipboard
 expect_poll "control: the copy's store is ready" '"ready"' clip_read service store
@@ -433,15 +447,8 @@ clip_copy "smoke control text"
 clip_copy_file image/png "$clip_image"
 clip_never_records() { local got; for _ in $(seq 1 10); do got="$(clip_labels)" || return 1; [[ $got == '[["text", "smoke beta two"]]' ]] || { echo "$got"; return 0; }; sleep 0.2; done; echo unrecorded; }
 expect "control: a watcher whose lines are dropped records no text and no image" unrecorded clip_never_records
-python3 - "$clip_plugin/Service.qml" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-before, after = "stdout: SplitParser { onRead: line => {} }", "stdout: SplitParser { onRead: line => root.captured(line) }"
-assert text.count(before) == 1
-path.write_text(text.replace(before, after))
-PY
+clip_composite_control clipboard-control ||
+  { fail "the clipboard control could not be prepared"; return 1; }
 rescan "a rescan gives the copy its watcher's lines back"
 expect_poll "control: the second copy's store is ready" '"ready"' clip_read service store
 clip_cards_before="$(clip_cards)" || clip_cards_before=unread
@@ -479,8 +486,7 @@ if clip_window "$sandbox/clipboard-control.log" smoke.clipboard-terminal "Clipbo
   close_toplevel "$clip_control_pid" "the control's terminal helper exits 0 on SIGTERM"
 fi
 if clip_end_watcher "control"; then expect "control: a service that starts no watcher again leaves none" 0 clip_watcher_returns; fi
-rm -rf -- "${clip_plugin:?}"
-cp -R -- "$sandbox/clipboard-plugin.kept" "$clip_plugin"
+clip_release_control
 rescan "a rescan restores the clipboard plugin"
 expect_poll "the restored service is built" True record_exists vgs.clipboard
 expect_poll "the restored store is ready" '"ready"' clip_read service store
@@ -511,17 +517,8 @@ if spawn_display "$sandbox/clipboard-keys-terminal.log" "${shell_env[@]}" CLIPBO
 
   # Restore today's image key in the disposable plugin. The same contract
   # must reject it, and the common native image reader must receive none.
-  python3 - "$clip_plugin/ClipboardHistory.js" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-assert not path.is_symlink()
-text = path.read_text()
-before = 'if (action === "paste") return [clipboardKind === "image" ? "CTRL" : "CTRL_SHIFT", "v"];'
-after = 'if (action === "paste") return ["CTRL_SHIFT", "v"];'
-assert text.count(before) == 1
-path.write_text(text.replace(before, after))
-PY
+  publish_plugin_control clipboard-image-text-chord vgs.clipboard clip_control_source ||
+    { fail "could not publish the clipboard-image-text-chord control"; return 1; }
   rescan "control: the prior image-paste rule is loaded"
   expect_poll "control: the prior-rule service is ready" '"ready"' clip_read service store
   clip_from="$(clip_lines "$sandbox/clipboard-keys-terminal.log")"
@@ -529,7 +526,7 @@ PY
   expect_poll "control: today's rule sends the terminal Ctrl+Shift+V" '[[5, 47]]' clip_chords_of "$sandbox/clipboard-keys-terminal.log" "$clip_from"
   expect "control: the image-paste contract rejects today's rule" rejected clip_paste_contract "$sandbox/clipboard-keys-terminal.log" "$clip_from" '[[4, 47]]'
   expect "control: today's rule does not reach the native Ctrl+V image reader" absent clip_cli_image "$sandbox/clipboard-keys-terminal.log" "$clip_from"
-  cp -- "$sandbox/clipboard-plugin.kept/ClipboardHistory.js" "$clip_plugin/ClipboardHistory.js"
+  clip_release_control
   rescan "the clipboard-kind image rule is restored"
   expect_poll "the image-rule service is ready" '"ready"' clip_read service store
   clip_from="$(clip_lines "$sandbox/clipboard-keys-terminal.log")"
@@ -539,6 +536,7 @@ PY
   expect_poll "the shared Claude, Pi, Copilot and Codex route reads the same clipboard image" same clip_cli_image "$sandbox/clipboard-keys-terminal.log" "$clip_from"
   close_toplevel "$clip_keys_pid" "the shortcuts' terminal helper exits 0 on SIGTERM"
 fi
+smoke_row_abandon=()
 
 # A class named only by NoDisplay, then a terminal whose class no entry
 # names. Each assertion reads the actual key and modifiers from the client.

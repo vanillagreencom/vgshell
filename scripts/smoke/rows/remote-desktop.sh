@@ -41,6 +41,7 @@
 # The script's ssh goes through a wrapper that names the sandbox's SSH
 # files, since ssh reads ~/.ssh from the account's home, not HOME.
 # No latency is measured; each reading polls every 200 ms for up to 30 s.
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/plugins/vgs.remote-desktop/Service.qml -- loads past the mutation process the row runs
 set -euo pipefail
 rd_id=vgs.remote-desktop
 rd_dir="$sandbox/remote-desktop"
@@ -52,7 +53,7 @@ rd_remote="$rd_dir/remote-home"
 rd_long="smoke-$(printf 'l%.0s' $(seq 1 64))"
 rd_pid="" rd_sshd_pid="" rd_agent_pid=""
 devices_ready remote-desktop || return 0
-mkdir -p -- "$rd_dir/bin" "$rd_dir/remote-bin" "$home/.ssh/config.d" "$rd_remote/.ssh"
+mkdir -p -- "$rd_dir/bin" "$rd_dir/remote-bin" "$rd_remote/.ssh"
 rd_python="$(command -v python3)" || { fail "remote-desktop: python3 is unavailable"; return 0; }
 rd_ssh_bin="$(command -v ssh)" || { fail "remote-desktop: ssh is unavailable"; return 0; }
 rd_sshd_bin="$(command -v sshd)" || rd_sshd_bin=""
@@ -68,6 +69,59 @@ for rd_tool in sh id uname dirname mkdir tail cat; do
 done
 printf 'Port %s\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nUsePAM no\nPermitUserRC no\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nForceCommand env HOME=%s PATH=%s /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n' \
   "$rd_port" "$rd_dir/host_key" "$rd_dir/sshd.pid" "$rd_remote/.ssh/authorized_keys" "$rd_remote" "$rd_dir/remote-bin" >"$rd_dir/sshd_config"
+rd_keep="$(mktemp -d "$rd_dir/state.XXXXXX")"
+rd_shims=(gliff systemd-cat gliff-server ssh)
+declare -A rd_pending=()
+for rd_name in "${rd_shims[@]}"; do
+  if [[ -e $shim/$rd_name || -L $shim/$rd_name ]]; then
+    cp -a -- "$shim/$rd_name" "$rd_keep/$rd_name"
+  fi
+done
+rd_systemctl_reply="$devices_dir/replies/systemctl.json"
+if [[ -L $rd_systemctl_reply ]]; then
+  fail "remote-desktop: systemctl's fixture reply is a symlink"
+  return 1
+fi
+if [[ -e $rd_systemctl_reply ]]; then cp -a -- "$rd_systemctl_reply" "$rd_keep/systemctl.json"; fi
+rd_ssh_owned=false
+rd_reply_owned=false
+rd_restore() {
+  local name status=0
+  for name in "${!rd_pending[@]}"; do
+    if [[ -e $rd_keep/$name || -L $rd_keep/$name ]]; then
+      mv -T -- "$rd_keep/$name" "$shim/$name" || { status=1; continue; }
+    else
+      rm -f -- "${shim:?}/$name" || { status=1; continue; }
+    fi
+    unset 'rd_pending[$name]'
+  done
+  if [[ $rd_ssh_owned == true ]]; then
+    if rm -rf -- "${home:?}/.ssh"; then
+      if [[ -e $rd_keep/ssh-home || -L $rd_keep/ssh-home ]]; then
+        if mv -T -- "$rd_keep/ssh-home" "$home/.ssh"; then rd_ssh_owned=false; else status=1; fi
+      else
+        rd_ssh_owned=false
+      fi
+    else
+      status=1
+    fi
+  fi
+  if [[ $rd_reply_owned == true ]]; then
+    if [[ -e $rd_keep/systemctl.json ]]; then
+      if mv -T -- "$rd_keep/systemctl.json" "$rd_systemctl_reply"; then rd_reply_owned=false; else status=1; fi
+    elif device_reply_clear systemctl; then
+      rd_reply_owned=false
+    else
+      status=1
+    fi
+  fi
+  { cp -p -- "$rd_dir/shell.json.before" "$rd_user.next" && mv -T -- "$rd_user.next" "$rd_user"; } || status=1
+  return "$status"
+}
+smoke_row_abandon=(rd_restore)
+if [[ -e $home/.ssh || -L $home/.ssh ]]; then mv -T -- "$home/.ssh" "$rd_keep/ssh-home"; fi
+rd_ssh_owned=true
+mkdir -p -- "$home/.ssh/config.d"
 # smoke-sshd stands in the main file: ssh expands %d to the account's
 # home, where the include names nothing.
 printf 'Include %%d/.ssh/config.d/*.conf\nHost smoke-alpha\n  HostName 192.0.2.10\nHost smoke-sshd\n  HostName 127.0.0.1\n  Port %s\n  User %s\n' "$rd_port" "$(id -un)" >"$home/.ssh/config"
@@ -80,20 +134,26 @@ hashed = "|1|%s|%s" % (base64.b64encode(salt).decode(), base64.b64encode(hmac.ne
 key = " ".join(open(host_key).read().split()[:2])
 open(path, "w").write("smoke-alpha %s\n%s %s\n%s %s\n[127.0.0.1]:%s %s\n" % (key, hashed, key, long, key, port, key))
 PY
-printf '#!/usr/bin/env bash\n[[ ${1:-} == --version ]] && echo "gliff 0.4.1"\nexit 0\n' >"$shim/gliff"
+printf '#!/usr/bin/env bash\n[[ ${1:-} == --version ]] && echo "gliff 0.4.1"\nexit 0\n' >"$rd_keep/gliff.next"
 # systemd-cat(1), installed systemd 262.1: command mode connects stdout
 # and stderr to the journal, sharing a channel at equal priorities. exec
 # preserves the command's status; the fixture sink is not a journal.
 printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ ${1:-} == --version ]] && { echo "systemd 262.1"; exit 0; }\npython3 -c %q "$@" >>%q\n[[ ${1:-} == --identifier=* ]] || exit 64\nshift\nexec "$@" >>%q 2>&1\n' \
-  'import json,sys; print(json.dumps(["systemd-cat"] + sys.argv[1:]))' "$rd_dir/gliff.argv" "$rd_dir/gliff.output" >"$shim/systemd-cat"
-printf '#!%s\nimport time\nwhile True: time.sleep(3600)\n' "$rd_python" >"$shim/gliff-server"
+  'import json,sys; print(json.dumps(["systemd-cat"] + sys.argv[1:]))' "$rd_dir/gliff.argv" "$rd_dir/gliff.output" >"$rd_keep/systemd-cat.next"
+printf '#!%s\nimport time\nwhile True: time.sleep(3600)\n' "$rd_python" >"$rd_keep/gliff-server.next"
 printf '#!/usr/bin/env bash\nexec %q -F %q -o UserKnownHostsFile=%q -o IdentityFile=none "$@"\n' \
   "$rd_ssh_bin" "$home/.ssh/config" "$home/.ssh/known_hosts" >"$rd_dir/bin/ssh"
 printf '#!/usr/bin/env bash\nexec %q -F %q -o UserKnownHostsFile=%q -o IdentitiesOnly=yes -i %q "$@"\n' \
-  "$rd_ssh_bin" "$home/.ssh/config" "$home/.ssh/known_hosts" "$rd_dir/bootstrap" >"$shim/ssh"
+  "$rd_ssh_bin" "$home/.ssh/config" "$home/.ssh/known_hosts" "$rd_dir/bootstrap" >"$rd_keep/ssh.next"
 # The askpass answers ssh-add for the passphrase a user types.
 printf '#!/bin/sh\necho smoke-pass\n' >"$rd_dir/askpass"
-chmod 755 "$shim/gliff" "$shim/systemd-cat" "$shim/gliff-server" "$shim/ssh" "$rd_dir/bin/ssh" "$rd_dir/askpass"
+chmod 755 "$rd_dir/bin/ssh" "$rd_dir/askpass"
+for rd_name in "${rd_shims[@]}"; do
+  chmod 755 "$rd_keep/$rd_name.next"
+  rd_pending["$rd_name"]=1
+  mv -T -- "$rd_keep/$rd_name.next" "$shim/$rd_name"
+done
+rd_reply_owned=true
 device_reply systemctl 3 "" is-active --quiet sshd.service
 device_reply systemctl 0 loaded show --property=LoadState --value sshd.service
 terminal_stand_in
@@ -154,23 +214,27 @@ rd_refused() { [[ $(rd_sign_in "$@") == failed:* ]] && echo refused || echo ran;
 # rd_agent_calls: the last run's ssh-add argv lists, one JSON list each.
 rd_agent_calls() { if [[ -f $rd_dir/ssh-add.argv ]]; then paste -sd' ' -- "$rd_dir/ssh-add.argv"; else echo none; fi; }
 rd_new_key_signs_in() { SSH_AUTH_SOCK="$rd_agent_sock" "$rd_dir/bin/ssh" -o BatchMode=yes -o IdentitiesOnly=yes -i "$home/.ssh/id_ed25519" smoke-sshd true </dev/null && echo yes || echo no; }
-rd_restore() {
-  local pid
-  for pid in "$rd_pid" "$rd_sshd_pid" "$rd_agent_pid"; do [[ -z $pid ]] || kill -TERM -- "$pid" 2>/dev/null || true; done
-  rm -f -- "${shim:?}/gliff" "${shim:?}/systemd-cat" "${shim:?}/gliff-server" "${shim:?}/ssh"
-  rm -rf -- "${home:?}/.ssh"
-  device_reply_clear systemctl
+rd_finish() {
+  local pid active
+  active=" $(jobs -pr) $(jobs -ps) "
+  active="${active//$'\n'/ }"
+  for pid in "$rd_pid" "$rd_sshd_pid" "$rd_agent_pid"; do
+    [[ -n $pid ]] || continue
+    if [[ $active == *" $pid "* ]]; then
+      display_record_call stop-process "$pid" "$BASHPID" "$stop_lock_wait_s" >/dev/null || return
+    fi
+    wait "$pid" 2>/dev/null || :
+  done
   ipc shell hide window vgs.system >/dev/null || true
   ipc shell setPluginEnabled "$rd_id" false >/dev/null || true
   [[ $rd_launcher_before == True ]] || ipc shell setPluginEnabled vgs.launcher false >/dev/null || true
-  cp -p -- "$rd_dir/shell.json.before" "$rd_user.next" && mv -T -- "$rd_user.next" "$rd_user"
+  rd_restore || return
   ipc shell reloadConfig >/dev/null || true
 }
-smoke_row_abandon=(rd_restore)
 
 rd_launcher_before="$(plugin_enabled vgs.launcher)" || rd_launcher_before=unread
 rescan "a rescan after the stand-ins answers ok"
-leak_plugin_setup vgs.launcher true vgs.system true "$rd_id" true || { fail "remote-desktop: fixture precondition failed"; rd_restore; return 0; }
+leak_plugin_setup vgs.launcher true vgs.system true "$rd_id" true || { fail "remote-desktop: fixture precondition failed"; return 1; }
 expect_poll "the service is built" True record_exists "$rd_id"
 expect_poll "the seed writes one profile per computer known_hosts holds" "[\"smoke-beta\", \"$rd_long\", \"smoke-alpha\", \"smoke-sshd\"]" rd_settings
 expect_poll "the launcher lists one row per profile, the long host's too" 4 rd_values 'len(v.get("connectRows", []))'
@@ -311,9 +375,8 @@ rd_missing_control() {
    rd_connect_reading >"$rd_dir/missing-server-control.reading"
    echo "$failures")
 }
-if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-server-check && edit_tree remote-desktop-no-server-check shell/plugins/vgs.remote-desktop/Service.qml \
-    'if (completion !== null && completion.status === 0 && completion.code === 1)' \
-    'if (false && completion !== null && completion.status === 0 && completion.code === 1)'; then
+if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-server-check \
+    && python3 -B "$repo/scripts/smoke/mutate.py" remote-desktop-no-server-check "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-remote-desktop-no-server-check" "$sandbox/remote-desktop-no-server-check-qs.log"; then
     expect_poll "control: the unchecked service is built" True record_exists "$rd_id"
@@ -323,12 +386,13 @@ if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-server-check && edit_tre
   stop_shell || :
   start_shell "$repo" "$sandbox/remote-desktop-server-check-restored-qs.log" || fail "the missing-server control restores the repository shell"
   expect_poll "the checked service is restored" True record_exists "$rd_id"
+elif [[ -n $rd_sshd_bin ]]; then
+  fail "the missing-server control could not prepare its copy"
 fi
 
 # Removing only the wrapper prefix must fail the same present argv case.
-if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-journal-prefix && edit_tree remote-desktop-no-journal-prefix shell/plugins/vgs.remote-desktop/Remote.js \
-    '["systemd-cat", "--identifier=" + JOURNAL_IDENTIFIER, "env", "RUST_LOG=error,gliff=info", "gliff", "--release-hotkey", profile.releaseKey]' \
-    '["env", "RUST_LOG=error,gliff=info", "gliff", "--release-hotkey", profile.releaseKey]'; then
+if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-journal-prefix \
+  && python3 -B "$repo/scripts/smoke/mutate.py" remote-desktop-no-journal-prefix "$sandbox"; then
   stop_shell || :
   if start_shell "$sandbox/tree-remote-desktop-no-journal-prefix" "$sandbox/remote-desktop-no-journal-prefix-qs.log"; then
     expect_poll "control: the service without the prefix is built" True record_exists "$rd_id"
@@ -344,6 +408,8 @@ if [[ -n $rd_sshd_bin ]] && copy_tree remote-desktop-no-journal-prefix && edit_t
   stop_shell || :
   start_shell "$repo" "$sandbox/remote-desktop-journal-prefix-restored-qs.log" || fail "the prefix control restores the repository shell"
   expect_poll "the service with its prefix is restored" True record_exists "$rd_id"
+elif [[ -n $rd_sshd_bin ]]; then
+  fail "the journal-prefix control could not prepare its copy"
 fi
 
 # Hosting off: a session is ended, and pending-restart has its text.
@@ -367,8 +433,8 @@ rd_hides_after_leaving() {
    expect_poll "the poll hides the widget after the viewer left" false rd_widget shown >"$rd_dir/control.log"
    echo "$failures")
 }
-if copy_tree remote-desktop-no-poll && edit_tree remote-desktop-no-poll shell/plugins/vgs.remote-desktop/Service.qml \
-    'running: root.active' 'running: false'; then
+if copy_tree remote-desktop-no-poll \
+    && python3 -B "$repo/scripts/smoke/mutate.py" remote-desktop-no-poll "$sandbox"; then
   rd_set hosting true
   stop_shell || :
   if start_shell "$sandbox/tree-remote-desktop-no-poll" "$sandbox/remote-desktop-no-poll-qs.log"; then
@@ -384,7 +450,9 @@ if copy_tree remote-desktop-no-poll && edit_tree remote-desktop-no-poll shell/pl
   fi
   stop_shell || :
   start_shell "$repo" "$sandbox/remote-desktop-restored-qs.log" || fail "the remote desktop control restores the repository shell"
+else
+  fail "the no-poll control could not prepare its copy"
 fi
 
-rd_restore
+rd_finish
 smoke_row_abandon=()

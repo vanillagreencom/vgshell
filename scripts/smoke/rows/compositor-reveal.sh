@@ -21,6 +21,23 @@
 set -euo pipefail
 leak_plugin_setup acme.probe true || { fail "compositor-reveal: fixture precondition failed"; return 1; }
 expect_poll "the shared fixture is built before its dependent reads" True record_exists acme.probe
+reveal_keep="$(mktemp -d "$sandbox/reveal-shim.XXXXXX")"
+cp -a -- "$shim/hyprctl" "$reveal_keep/hyprctl"
+for reveal_shim in hyprctl.focus-close hyprctl.next; do
+  if [[ -e $shim/$reveal_shim || -L $shim/$reveal_shim ]]; then
+    fail "compositor-reveal: stand-in path is already occupied: $reveal_shim"
+    return 1
+  fi
+done
+reveal_focus_active=false
+reveal_restore_shim() {
+  [[ $reveal_focus_active == true ]] || return 0
+  cp -a -- "$reveal_keep/hyprctl" "$reveal_keep/hyprctl.next" || return
+  mv -T -- "$reveal_keep/hyprctl.next" "$shim/hyprctl" || return
+  rm -f -- "${shim:?}/hyprctl.focus-close" "$shim/hyprctl.next" || return
+  reveal_focus_active=false
+}
+smoke_row_abandon=(reveal_restore_shim)
 reveal_events="$sandbox/reveal-events.log"
 # Every line of Hyprland's event socket, as it arrives.
 spawn "$reveal_events" python3 -u -c '
@@ -254,6 +271,7 @@ if open_other "$sandbox/toplevel-reveal-other.log"; then
       reveal_other "close-$focus_mode"
       focus_gate="$sandbox/focus-$focus_mode"
       mkfifo "$focus_gate.release"
+      reveal_focus_active=true
       cat >"$shim/hyprctl.focus-close" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -345,7 +363,7 @@ PY
   else
     fail "the other-failure control window maps"
   fi
-  rm -f -- "${shim:?}/hyprctl.focus-close"
+  reveal_restore_shim
 
   close_other "the reveal rows' other window exits 0 on SIGTERM"
 else
@@ -358,3 +376,4 @@ expect_poll "the compositor is on workspace 1 after the reveal rows" 1 active_ws
 # this row provokes and does not expect is reported here, in its own row.
 check_unexpected_log "reveal shell log" "$instance_log"
 kill -TERM -- "$reveal_events_pid" 2>/dev/null || true
+smoke_row_abandon=()

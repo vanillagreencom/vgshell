@@ -72,7 +72,37 @@ set -euo pipefail
 
 sfx_file="$home/.config/vgshell/shell.json"
 sfx_fixture="$home/.config/vgshell/plugins/acme.sounds"
+sfx_config_saved=false
+sfx_fixture_owned=false
+sfx_player_active=false
+sfx_restore_config() { cp -- "$sandbox/shell-before-sounds-row.json" "$sfx_file.next" && mv -T -- "$sfx_file.next" "$sfx_file"; }
+sfx_remove_fixture() {
+  [[ $sfx_fixture_owned == true ]] || return 0
+  rm -rf -- "${sfx_fixture:?}" || return
+  sfx_fixture_owned=false
+}
+sfx_restore_player() {
+  [[ $sfx_player_active == true ]] || return 0
+  local recorded=0
+  grep -Fqx -- "$shim/pw-play" "$sentinels_stood" || recorded=$?
+  case "$recorded" in
+    0) sentinel_restore "$shim/pw-play" || return ;;
+    1) : ;;
+    *) return "$recorded" ;;
+  esac
+  rm -f -- "${shim:?}/pw-play.next" "$sfx_player_saved" || return
+  sfx_player_active=false
+}
+sfx_abandon() {
+  local status=0
+  sfx_restore_player || status=1
+  sfx_remove_fixture || status=1
+  if [[ $sfx_config_saved == true ]]; then sfx_restore_config || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(sfx_abandon)
 cp -- "$sfx_file" "$sandbox/shell-before-sounds-row.json"
+sfx_config_saved=true
 sfx_system_was="$(plugin_enabled vgs.system)" || fail "vgs.system's enabled state is unreadable"
 sfx_page_was="$(plugin_enabled vgs.sounds)" || fail "vgs.sounds's enabled state is unreadable"
 
@@ -134,7 +164,8 @@ sfx_hung_state() {
 sfx_focus() { ipc smoke activeFocusItem window vgs.sounds; }
 
 # The capabilities, through the fixture.
-mkdir -p "$sfx_fixture"
+mkdir -- "$sfx_fixture"
+sfx_fixture_owned=true
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.sounds/." "$sfx_fixture/"
 rescan "rescan discovers the sounds fixture"
 expect_poll "the sounds fixture is known" True plugin_known acme.sounds
@@ -163,6 +194,12 @@ expect "the burst started one player" "$((sfx_before + 2))" sfx_calls
 
 # The run limit, over a player that does not exit.
 expected_errors+=('sounds: unplayed sound=chime origin=acme\.sounds/ping exit=')
+sfx_player_saved="$(sentinel_saved "$shim/pw-play")"
+if [[ -e $sfx_player_saved || -L $sfx_player_saved || -e $shim/pw-play.next || -L $shim/pw-play.next ]]; then
+  fail "the sound player stand-in already has a saved or staged file"
+  return 1
+fi
+sfx_player_active=true
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >%q\nexec sleep 600\n' "$sfx_hung" | sentinel_stand_over "$shim/pw-play"
 expect "a play over a player that does not exit answers ok" ok sfx_play ping
 expect_poll "the sleeping player runs" alive sfx_hung_state
@@ -171,7 +208,7 @@ expect "a second play of the event in a later turn answers busy" busy sfx_play p
 expect_poll "the run limit empties the playing list" '[]' sfx_playing
 expect_poll "the run limit stopped the player's process" gone sfx_hung_state
 expect_log "the stopped run is logged as unplayed" 1 'sounds: unplayed sound=chime origin=acme\.sounds/ping exit='
-sentinel_restore "$shim/pw-play"
+sfx_restore_player
 sfx_before="$(sfx_calls)" || sfx_before=unread
 expect "the event plays again after the stopped run" ok sfx_play ping
 expect_poll "the player is started for the play after the limit" "$((sfx_before + 1))" sfx_calls
@@ -369,11 +406,12 @@ expect "the System window hides after the Sounds section" ok ipc shell hide wind
 expect_poll "the System window is gone after the Sounds section" 0 window_count 'System Settings'
 expect "disabling the sounds fixture is allowed" ok ipc shell setPluginEnabled acme.sounds false
 expect_poll "the sounds fixture is disabled" False plugin_enabled acme.sounds
-rm -rf -- "${sfx_fixture:?}"
+sfx_remove_fixture
 rescan "rescan removes the sounds fixture"
-cp -- "$sandbox/shell-before-sounds-row.json" "$sfx_file.next" && mv -T -- "$sfx_file.next" "$sfx_file"
+sfx_restore_config
 expect "the configuration reloads as the row found it" ok ipc shell reloadConfig
 expect_poll "vgs.system's enablement is as the row found it" "$sfx_system_was" plugin_enabled vgs.system
 expect_poll "vgs.sounds's enablement is as the row found it" "$sfx_page_was" plugin_enabled vgs.sounds
 expect_poll "vgs.voice's enablement is as the row found it" "$sfx_voice_was" plugin_enabled vgs.voice
 expect_poll "the fixture holds the sounds capability no more" False sfx_holds sounds
+smoke_row_abandon=()

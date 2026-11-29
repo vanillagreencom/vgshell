@@ -114,6 +114,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from textwrap import dedent
 
 STAMP = re.compile(r"open-split: (.*?)\s*$")
 OPENERS = {"request": "returned", "mount": "mounted"}
@@ -122,14 +123,12 @@ BUILD_SPANS = (("load_ms", "load", "loaded"), ("create_ms", "loaded", "created")
                ("settle_ms", "attached", "built"))
 
 
-def replace_once(path, old, new):
-    if path.is_symlink():
-        raise ValueError(f"open-split: refused: symlink={path}")
-    text = path.read_text()
-    if text.count(old) != 1 or old == new:
-        raise ValueError(f"open-split: match-count={text.count(old)} path={path} needle={old.splitlines()[0]!r}")
-    path.write_text(text.replace(old, new))
-
+PLUGINS = "shell/Core/Plugins.qml"
+SLOT = "shell/Hosts/PluginSlot.qml"
+SUMMON = "shell/Hosts/SummonHost.qml"
+PANES = "shell/Hosts/PaneHost.qml"
+VIEW = "shell/Ui/layout/FirstView.qml"
+TREES = {"tree-open-split", "tree-open-split-jarvis", "tree-open-split-control", "tree-open-split-eager"}
 
 PANE = '"pane"'
 
@@ -138,15 +137,13 @@ def mark(event, id_expr, kind_expr):
     return f'Plugins.openSplitMark("{event}", {id_expr}, {kind_expr});'
 
 
-PLUGINS_HELPERS = '''    // open-split instrument (scripts/smoke/open-split.py), harness copy only.
-    function openSplitKind(kind) { return Logic.SUMMONABLE_KINDS.indexOf(kind) !== -1 || kind === "pane"; }
-    function openSplitMark(event, id, kind) {
-        if (openSplitKind(kind)) console.info("open-split: " + JSON.stringify({ e: event, id: id, kind: kind, t: Date.now() }));
-    }
-    // The shown text of INSTANCE that meets its window: each visible Text
-    // inside the window and inside every clipping ancestor, as "Type:text",
-    // whatever its opacity; its initial focus target and the FirstViews in it.
-    function openSplitContent(instance) {
+def plugins_mark(event):
+    return f'openSplitMark("{event}", id, kind);'
+
+
+# The shown text meeting the window and every clipping ancestor, whatever
+# its opacity. Keep the first-frame and settled read on this same function.
+CONTENT = dedent(r"""
         const win = instance === null ? null : instance.Window.window;
         if (win === null || win === undefined) return { target: null, focus: false, active: false, views: 0, items: [] };
         const meets = item => {
@@ -165,7 +162,7 @@ PLUGINS_HELPERS = '''    // open-split instrument (scripts/smoke/open-split.py),
         const visit = item => {
             if (!item.visible) return;
             if (item instanceof Text && String(item.text) !== "" && item.width > 0 && item.height > 0 && meets(item))
-                items.push(String(item).replace(/(_QMLTYPE_\\d+)?\\(.*$/, "") + ":" + String(item.text));
+                items.push(String(item).replace(/(_QMLTYPE_\d+)?\(.*$/, "") + ":" + String(item.text));
             for (const child of item.children) visit(child);
         };
         visit(instance);
@@ -179,11 +176,11 @@ PLUGINS_HELPERS = '''    // open-split instrument (scripts/smoke/open-split.py),
         const focus = instance.initialFocus === undefined ? null : instance.initialFocus;
         return { target: focus === null ? null : String(focus), focus: focus !== null && focus.activeFocus === true,
             active: win.active === true, views: views, items: items };
-    }
-    // The slot's window can arrive after the build (Quickshell creates a
-    // window's backing QQuickWindow on its own schedule), so the hook
-    // follows PluginSlot.inputWindow until it has one.
-    function openSplitFrame(id, kind, slot) {
+""").strip()
+
+# Follow PluginSlot.inputWindow because Quickshell can supply the backing
+# QQuickWindow after the slot builds. Each connection releases after use.
+FRAME = dedent("""
         if (!openSplitKind(kind)) return;
         let hooked = false;
         const hook = () => {
@@ -210,89 +207,78 @@ PLUGINS_HELPERS = '''    // open-split instrument (scripts/smoke/open-split.py),
         };
         slot.inputWindowChanged.connect(hook);
         hook();
-    }
-
-'''
+""").strip()
 
 
 def prepare(tree):
-    plugins = tree / "shell/Core/Plugins.qml"
-    facade_end = "            facade[name] = providers[name];\n        return facade;\n    }\n"
-    replace_once(plugins, facade_end, facade_end + "\n" + PLUGINS_HELPERS)
-    replace_once(plugins, '        const refused = { state: "refused" };\n',
-                 '        openSplitMark("attempt", id, kind);\n        const refused = { state: "refused" };\n')
-    replace_once(plugins, "        const component = Qt.createComponent(url);\n",
-                 '        openSplitMark("load", id, kind);\n        const component = Qt.createComponent(url);\n'
-                 '        openSplitMark("loaded", id, kind);\n')
-    replace_once(plugins, "        const instance = component.createObject(parent);\n",
-                 '        const instance = component.createObject(parent);\n        openSplitMark("created", id, kind);\n')
-    replace_once(plugins, "            instance.shell = facadeFor(manifest, settings, row.providers);\n",
-                 '            openSplitMark("attach", id, kind);\n'
-                 "            instance.shell = facadeFor(manifest, settings, row.providers);\n"
-                 '            openSplitMark("attached", id, kind);\n')
-    replace_once(plugins, '        return { state: "built", instance: instance };\n',
-                 '        openSplitMark("built", id, kind);\n        return { state: "built", instance: instance };\n')
+    from mutation_core import (AddBinding, AddMethod, AssignmentStatement, CallStatement, FunctionName, Initializer,
+                        PrependStatement, ReturnStatement, mutate_timing_tree)
 
-    slot = tree / "shell/Hosts/PluginSlot.qml"
-    replace_once(slot, "        loadedHostKey = hostKey;\n        built(instance);\n",
-                 "        loadedHostKey = hostKey;\n        Plugins.openSplitFrame(pluginId, kind, slot);\n        built(instance);\n")
+    def observed_call(file, component, object_id, member, callee, start, end, **scope):
+        return (
+            CallStatement(file, component, member, callee, start, object_id, **scope),
+            CallStatement(file, component, member, callee, end, object_id, after=True, **scope),
+        )
 
-    summon = tree / "shell/Hosts/SummonHost.qml"
-    replace_once(summon, "    function summon(id, payloadJson, origin) {\n",
-                 "    function summon(id, payloadJson, origin) {\n"
-                 f"        {mark('request', 'id', 'host.kind')}\n"
-                 "        const reply = openSplitSummon(id, payloadJson, origin);\n"
-                 f"        {mark('returned', 'id', 'host.kind')}\n"
-                 "        return reply;\n"
-                 "    }\n"
-                 "    function openSplitSummon(id, payloadJson, origin) {\n")
-    replace_once(summon, "            instance.open(payloadJson);\n",
-                 f"            {mark('open', 'id', 'host.kind')}\n"
-                 "            instance.open(payloadJson);\n"
-                 f"            {mark('opened', 'id', 'host.kind')}\n")
-
-    view = tree / "shell/Ui/layout/FirstView.qml"
-    replace_once(view, "    readonly property bool firstViewRoot: true\n",
-                 "    readonly property bool firstViewRoot: true\n"
-                 "    // open-split instrument (scripts/smoke/open-split.py), harness copy only.\n"
-                 "    readonly property string openSplitView: \"view:\" + String(Math.random()).slice(2)\n"
-                 "    function openSplitMark(event, extra) {\n"
-                 "        console.info(\"open-split: \" + JSON.stringify(Object.assign({ e: event, id: openSplitView, kind: \"view\", t: Date.now() }, extra || {})));\n"
-                 "    }\n"
-                 "    onSettledChanged: openSplitMark(settled ? \"settled\" : \"unsettled\")\n"
-                 "    Component.onDestruction: openSplitMark(\"gone\")\n")
-    replace_once(view, "    Component.onCompleted: {\n        completed = true;\n",
-                 "    Component.onCompleted: {\n        openSplitMark(\"view\");\n        completed = true;\n")
-    replace_once(view, "    function step() {\n",
-                 "    function step() {\n"
-                 "        const begin = Date.now();\n"
-                 "        openSplitStep();\n"
-                 "        openSplitMark(\"step\", { t: begin, ms: Date.now() - begin });\n"
-                 "    }\n"
-                 "    function openSplitStep() {\n")
-    # A block's step only starts its load; the load runs on in the engine's
-    # incubation after step() returns, so its stamp is the load's end.
-    replace_once(view, "        property bool wanted: false\n",
-                 "        property bool wanted: false\n        property real openSplitBegin: 0\n")
-    replace_once(view, "            asynchronous = true;\n",
-                 "            openSplitBegin = begin;\n            asynchronous = true;\n")
-    replace_once(view, "            view.resume();\n",
-                 "            view.openSplitMark(\"step\", { t: openSplitBegin, ms: Date.now() - openSplitBegin, block: true });\n"
-                 "            view.resume();\n")
-
-    panes = tree / "shell/Hosts/PaneHost.qml"
-    replace_once(panes, "    function mount(ctx, id, container, payloadJson) {\n",
-                 "    function mount(ctx, id, container, payloadJson) {\n"
-                 f"        {mark('mount', 'id', PANE)}\n"
-                 "        const reply = openSplitMount(ctx, id, container, payloadJson);\n"
-                 f"        {mark('mounted', 'id', PANE)}\n"
-                 "        return reply;\n"
-                 "    }\n"
-                 "    function openSplitMount(ctx, id, container, payloadJson) {\n")
-    replace_once(panes, "                        instance.open(mounted.payloadJson);\n",
-                 f"                        {mark('open', 'mounted.pluginId', PANE)}\n"
-                 "                        instance.open(mounted.payloadJson);\n"
-                 f"                        {mark('opened', 'mounted.pluginId', PANE)}\n")
+    edits = (
+        AddMethod(PLUGINS, "Singleton", "openSplitFrame", FRAME, "id", "root", "id, kind, slot"),
+        AddMethod(PLUGINS, "Singleton", "openSplitContent", CONTENT, "id", "root", "instance"),
+        AddMethod(PLUGINS, "Singleton", "openSplitMark",
+                  'if (openSplitKind(kind)) console.info("open-split: " + JSON.stringify({ e: event, id: id, kind: kind, t: Date.now() }));',
+                  "id", "root", "event, id, kind"),
+        AddMethod(PLUGINS, "Singleton", "openSplitKind",
+                  'return Logic.SUMMONABLE_KINDS.indexOf(kind) !== -1 || kind === "pane";', "id", "root", "kind"),
+        PrependStatement(PLUGINS, "Singleton", "attemptInstance", plugins_mark("attempt"), "root"),
+        Initializer(PLUGINS, "Singleton", "attemptInstance", "component", plugins_mark("load"), before=True),
+        Initializer(PLUGINS, "Singleton", "attemptInstance", "component", plugins_mark("loaded"), after=True),
+        Initializer(PLUGINS, "Singleton", "attemptInstance", "instance", plugins_mark("created"), after=True),
+        AssignmentStatement(PLUGINS, "Singleton", "attemptInstance", "instance.shell", plugins_mark("attach"), "root",
+                            nested=True, before=True, source_call="facadeFor"),
+        AssignmentStatement(PLUGINS, "Singleton", "attemptInstance", "instance.shell", plugins_mark("attached"), "root",
+                            nested=True, after=True, source_call="facadeFor"),
+        ReturnStatement(PLUGINS, "Singleton", "attemptInstance", plugins_mark("built"), "root", before=True),
+        CallStatement(SLOT, "FocusScope", "reload", "built", "Plugins.openSplitFrame(pluginId, kind, slot);", "slot"),
+        FunctionName(SUMMON, "Scope", "summon", "openSplitSummon", "host"),
+        AddMethod(SUMMON, "Scope", "summon", "\n".join((
+            mark("request", "id", "host.kind"),
+            "const reply = openSplitSummon(id, payloadJson, origin);",
+            mark("returned", "id", "host.kind"),
+            "return reply;",
+        )), "id", "host", "id, payloadJson, origin"),
+        *observed_call(SUMMON, "Scope", "host", "callOpen", "instance.open",
+                       mark("open", "id", "host.kind"), mark("opened", "id", "host.kind"), nested=True),
+        FunctionName(PANES, "Scope", "mount", "openSplitMount", "host"),
+        AddMethod(PANES, "Scope", "mount", "\n".join((
+            mark("mount", "id", PANE),
+            "const reply = openSplitMount(ctx, id, container, payloadJson);",
+            mark("mounted", "id", PANE),
+            "return reply;",
+        )), "id", "host", "ctx, id, container, payloadJson"),
+        *observed_call(PANES, "PluginSlot", "slot", "onBuilt", "instance.open",
+                       mark("open", "mounted.pluginId", PANE), mark("opened", "mounted.pluginId", PANE),
+                       in_binding=True, nested=True),
+        AddBinding(VIEW, "Column", "openSplitView", '"view:" + String(Math.random()).slice(2)',
+                   "firstViewRoot", "root", declaration="readonly property string"),
+        AddMethod(VIEW, "Column", "openSplitMark",
+                  'console.info("open-split: " + JSON.stringify(Object.assign({ e: event, id: openSplitView, kind: "view", t: Date.now() }, extra || {})));',
+                  "openSplitView", "root", "event, extra"),
+        AddBinding(VIEW, "Column", "onSettledChanged", 'openSplitMark(settled ? "settled" : "unsettled")',
+                   "openSplitView", "root"),
+        AddBinding(VIEW, "Column", "Component.onDestruction", 'openSplitMark("gone")', "onSettledChanged", "root"),
+        AssignmentStatement(VIEW, "Column", "Component.onCompleted", "completed", 'openSplitMark("view");', "root",
+                            in_binding=True, before=True),
+        FunctionName(VIEW, "Column", "step", "openSplitStep", "root"),
+        AddMethod(VIEW, "Column", "step", 'const begin = Date.now();\nopenSplitStep();\n'
+                  'openSplitMark("step", { t: begin, ms: Date.now() - begin });', "openSplitView", "root"),
+        # The block's load can continue after step() returns. Its second stamp
+        # ends when the Loader reaches Ready or Error, before the view resumes.
+        AddBinding(VIEW, "Loader", "openSplitBegin", "0", "wanted", "block", declaration="property real"),
+        AssignmentStatement(VIEW, "Loader", "stepOnce", "asynchronous", "openSplitBegin = begin;", "block", before=True),
+        CallStatement(VIEW, "Loader", "onStatusChanged", "view.resume",
+                      'view.openSplitMark("step", { t: openSplitBegin, ms: Date.now() - openSplitBegin, block: true });',
+                      "block", in_binding=True),
+    )
+    mutate_timing_tree(tree, TREES, edits)
 
 
 def stamps(log, offset):

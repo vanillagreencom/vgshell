@@ -9,6 +9,7 @@
 # The version contract reads the startup log and IPC answer. Its control
 # changes only the IPC value in the existing skip-running copy.
 # loads: shell/shell.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py -- loads past the mutation process the row runs
 set -euo pipefail
 
 # Ceiling on latency_start_ms, the wall time from `vgshell start` to its
@@ -153,9 +154,7 @@ fi
 if copy_tree skip-running && edit_tree skip-running bin/vgshell \
     'if pid="$(shell_pid 2>/dev/null)"; then' \
     'if false && pid="$(shell_pid 2>/dev/null)"; then' \
-  && edit_tree skip-running shell/shell.qml \
-    'function version(): string { return root.startedVersion || "refused: version=unavailable"; }' \
-    'function version(): string { return "0.0.0"; }'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" skip-running "$sandbox"; then
   stop_shell || :
   start_and_check "control setup starts the skip-running copy" "$sandbox/tree-skip-running"
   if [[ $start_reply =~ ^ok\ pid=([0-9]+)$ ]]; then
@@ -168,6 +167,8 @@ if copy_tree skip-running && edit_tree skip-running bin/vgshell \
   fi
   skipped="$(running_start "$sandbox/tree-skip-running")"
   if [[ $skipped != ok\ running* ]]; then ok "control: skipping the running check does not answer ok running"; else fail "control: skipping the running check answered $skipped"; fi
+else
+  fail "the skip-running control could not prepare its copy"
 fi
 
 # A missing shell stops a row before any dependent check runs.

@@ -32,6 +32,8 @@ source "$repo/scripts/smoke/fonts.sh"
 expected_errors+=('NoticeHost[.]qml.*Unable to assign [[]undefined[]] to QString')
 drift="$home/.config/vgshell/plugins/acme.drift"
 drift_b="$home/.config/vgshell/plugins/acme.drift-b"
+drift_c="$home/.config/vgshell/plugins/acme.drift-c"
+drift_d="$home/.config/vgshell/plugins/acme.drift-d"
 drift_qmldir="$repo/shell/Ui/qmldir"
 drift_type="$repo/shell/Ui/DriftMark.qml"
 drift_owed() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["notices"]["restart"]))'; }
@@ -197,9 +199,54 @@ drift_read_poll() { # LABEL NAME TEXT
 }
 
 [[ $shell_tree == "$repo" ]] || fail "the row needs the sandbox's own tree as the running shell, found $shell_tree"
-mkdir -p -- "$drift_db"
-printf '#!/bin/sh\nprintf "%%s\\n" %q\n' "$drift_db/" >"$shim/pacman-conf"
-chmod 755 "$shim/pacman-conf"
+for drift_path in "$drift_type" "$drift" "$drift_b" "$drift_c" "$drift_d"; do
+  if [[ -e $drift_path || -L $drift_path ]]; then
+    fail "the drift fixture path is already occupied: $drift_path"
+    return 1
+  fi
+done
+drift_keep="$(mktemp -d "$sandbox/core-drift-state.XXXXXX")"
+if [[ -e $shim/pacman-conf || -L $shim/pacman-conf ]]; then
+  cp -a -- "$shim/pacman-conf" "$drift_keep/pacman-conf"
+fi
+mkdir -- "$drift_db"
+drift_pacman_active=false
+drift_core_active=false
+drift_font_backup=()
+drift_restore_pacman() {
+  [[ $drift_pacman_active == true ]] || return 0
+  if [[ -e $drift_keep/pacman-conf || -L $drift_keep/pacman-conf ]]; then
+    mv -T -- "$drift_keep/pacman-conf" "$shim/pacman-conf" || return
+  else
+    rm -f -- "${shim:?}/pacman-conf" || return
+  fi
+  drift_pacman_active=false
+}
+drift_restore_core() {
+  [[ $drift_core_active == true ]] || return 0
+  cp -- "$sandbox/core-drift-qmldir.orig" "$drift_qmldir" || return
+  rm -f -- "${drift_type:?}" || return
+  drift_core_active=false
+}
+drift_restore_fonts() {
+  (( ${#drift_font_backup[@]} )) || return 0
+  cp -p -- "${drift_font_backup[@]}" "$drift_fonts/" || return
+  drift_font_backup=()
+}
+drift_abandon() {
+  local status=0
+  drift_restore_fonts || status=1
+  drift_restore_core || status=1
+  rm -rf -- "${drift:?}" "${drift_b:?}" "${drift_c:?}" "${drift_d:?}" || status=1
+  drift_restore_pacman || status=1
+  rm -rf -- "${drift_db:?}" || status=1
+  return "$status"
+}
+smoke_row_abandon=(drift_abandon)
+printf '#!/bin/sh\nprintf "%%s\\n" %q\n' "$drift_db/" >"$drift_keep/stand-in"
+chmod 755 "$drift_keep/stand-in"
+drift_pacman_active=true
+mv -T -- "$drift_keep/stand-in" "$shim/pacman-conf"
 install_plugin_copy acme.drift acme.drift Drift
 install_plugin_copy acme.drift acme.drift-b DriftB
 expected_errors+=('plugins: acme\.drift failed to load: ')
@@ -246,6 +293,7 @@ owed_logs="$(log_lines 'notices: restart=owed')" || fail "the instance log is un
 drift_title_warnings="$(log_lines 'NoticeHost[.]qml.*Unable to assign [[]undefined[]] to QString')" || fail "the instance log is unreadable before the notice title binds"
 loads_after_control="$(log_lines 'plugins: acme\.drift failed to load: ')" || fail "the instance log is unreadable after the defect control"
 cp -- "$drift_qmldir" "$sandbox/core-drift-qmldir.orig"
+drift_core_active=true
 printf 'import QtQuick\nItem {\n    width: 20\n    height: 20\n}\n' >"$drift_type"
 printf 'DriftMark 1.0 DriftMark.qml\n' >>"$drift_qmldir"
 expect_poll "the core watcher raises restart debt without a rescan" true drift_owed
@@ -338,8 +386,7 @@ fi
 expect "disabling the drift fixture is allowed" ok ipc shell setPluginEnabled acme.drift false
 expect "disabling the second drift fixture is allowed" ok ipc shell setPluginEnabled acme.drift-b false
 rm -rf -- "${drift:?}" "${drift_b:?}"
-cp -- "$sandbox/core-drift-qmldir.orig" "$drift_qmldir"
-rm -f -- "${drift_type:?}"
+drift_restore_core
 if stop_shell && start_shell "$repo" "$sandbox/core-drift-qs.log"; then
   expect "the shell started again owes no restart notice" false drift_owed
 fi
@@ -356,7 +403,6 @@ fi
 # its summon under the lock reads the hold and owes the notice.
 # Must-fail control: the same block against bin/vgshell-scan before
 # VGS-2359 raises the notice while the lock is held, mapping fallback faces.
-drift_c="$home/.config/vgshell/plugins/acme.drift-c"
 install_plugin_copy acme.drift acme.drift-c DriftC
 rescan "rescan after adding the held-transaction fixture answers ok"
 expect_poll "the held-transaction fixture is discovered" True plugin_known acme.drift-c
@@ -365,8 +411,10 @@ pending_logs="$(log_lines 'plugins: core=pending')" || fail "the instance log is
 drift_faces >"$drift_faces_before" || fail "the shell's mapped faces are unreadable before the font block"
 mkdir -p -- "$sandbox/core-drift-fonts"
 cp -p -- "$drift_fonts/InterVariable.ttf" "$drift_fonts/JetBrainsMono-Variable.ttf" "$sandbox/core-drift-fonts/"
+drift_font_backup=("$sandbox/core-drift-fonts/InterVariable.ttf" "$sandbox/core-drift-fonts/JetBrainsMono-Variable.ttf")
 : >"$drift_db/db.lck"
 rm -- "${drift_fonts:?}/InterVariable.ttf" "${drift_fonts:?}/JetBrainsMono-Variable.ttf"
+drift_core_active=true
 printf 'import QtQuick\nItem {\n    width: 20\n    height: 20\n}\n' >"$drift_type"
 printf 'DriftMark 1.0 DriftMark.qml\n' >>"$drift_qmldir"
 expect_poll "the core watcher holds its report while the package lock is held" held drift_watch_hold
@@ -375,7 +423,7 @@ expect "a first build while the package lock is held is refused" "refused: resta
 expect "no restart is owed while the package lock is held" false drift_owed
 expect "no notice is drawn while the package lock is held" absent ipc smoke noticeDrawn
 expect "the shell maps no new fallback face while the package lock is held" none drift_faces "$drift_faces_before"
-cp -p -- "$sandbox/core-drift-fonts/InterVariable.ttf" "$sandbox/core-drift-fonts/JetBrainsMono-Variable.ttf" "$drift_fonts/"
+drift_restore_fonts
 rm -- "${drift_db:?}/db.lck"
 expect_poll "the core watcher raises restart debt once the package lock goes" true drift_owed
 expect_poll "the restart notice after the transaction is the one notice surface" 1 layer_count vgs:notice
@@ -383,8 +431,7 @@ expect_poll "the restart notice after the transaction names the action" '"Restar
 expect_poll "the restart notice maps the shell's font copies and no bundled font file" copies drift_copies
 expect "the restart notice maps no fallback face the shell did not map before" none drift_faces "$drift_faces_before"
 
-cp -- "$sandbox/core-drift-qmldir.orig" "$drift_qmldir"
-rm -f -- "${drift_type:?}"
+drift_restore_core
 expect "disabling the held-transaction fixture is allowed" ok ipc shell setPluginEnabled acme.drift-c false
 rm -rf -- "${drift_c:?}"
 if stop_shell && start_shell "$repo" "$sandbox/core-drift-qs.log"; then
@@ -408,7 +455,6 @@ fi
 # Must-fail control: this block against shell/Commons/Theme.qml and
 # bin/vgshell before VGS-2422 draws the notice's message with the wrong
 # glyphs and maps the rewritten bundled file.
-drift_d="$home/.config/vgshell/plugins/acme.drift-d"
 drift_words="Readable after the update"
 install_plugin_copy acme.drift acme.drift-d DriftD
 printf 'import QtQuick\nimport qs.Ui\nItem {\n    property var shell: null\n    implicitWidth: 720\n    implicitHeight: 160\n    function open(payloadJson) {}\n    function close() {}\n    Label {\n        anchors.centerIn: parent\n        role: "display"\n        text: "%s"\n    }\n}\n' "$drift_words" >"$drift_d/Panel.qml"
@@ -424,6 +470,7 @@ drift_sans_start="$(drift_font_env VGSHELL_FONT_SANS)" || fail "the shell's envi
 drift_faces >"$drift_faces_before" || fail "the shell's mapped faces are unreadable before the font changes"
 mkdir -p -- "$sandbox/core-drift-fonts"
 cp -p -- "$drift_fonts/InterVariable.ttf" "$sandbox/core-drift-fonts/"
+drift_font_backup=("$sandbox/core-drift-fonts/InterVariable.ttf")
 rm -- "${drift_fonts:?}/InterVariable.ttf"
 cat -- "$drift_fonts/JetBrainsMono-Variable.ttf" >"$drift_fonts/InterVariable.ttf"
 expect_poll "the core watcher raises restart debt for the rewritten font" true drift_owed
@@ -451,11 +498,12 @@ if stop_shell && start_shell "$repo" "$sandbox/core-drift-qs.log"; then
   expect "the panel hides after the restart" ok ipc shell hide panel acme.drift-d
 fi
 
-cp -p -- "$sandbox/core-drift-fonts/InterVariable.ttf" "$drift_fonts/"
+drift_restore_fonts
 expect "disabling the replaced-font fixture is allowed" ok ipc shell setPluginEnabled acme.drift-d false
 rm -rf -- "${drift_d:?}"
-rm -f -- "${shim:?}/pacman-conf"
+drift_restore_pacman
 rm -rf -- "${drift_db:?}" "${sandbox:?}/core-drift-fonts"
+smoke_row_abandon=()
 if stop_shell && start_shell "$repo" "$sandbox/core-drift-qs.log"; then
   expect "the shell started after the font blocks owes no restart notice" false drift_owed
 fi

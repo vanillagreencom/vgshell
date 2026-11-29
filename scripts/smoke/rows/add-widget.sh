@@ -22,6 +22,7 @@
 # click context. Each window can retake native keyboard focus.
 # A place-then-move chooser control must fail the ordinary one-write judge.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 
 aw_saved="$sandbox/add-widget-saved.json"
@@ -224,9 +225,7 @@ expect_poll "the widget-only chooser is gone" 0 window_count Bar
 aw_open left
 mkdir -p -- "$sandbox/tree-add-widget-writes/shell/plugins/vgs.bar"
 cp -- "$repo/shell/plugins/vgs.bar/AddWidget.qml" "$sandbox/tree-add-widget-writes/shell/plugins/vgs.bar/AddWidget.qml"
-if edit_tree add-widget-writes shell/plugins/vgs.bar/AddWidget.qml \
-    'const reply = shell.manager.insertWidget(id, payload.screen, payload.x);' \
-    $'const reply = shell.manager.setPlaced(id, true);\n        if (Reply.isOk(reply)) return shell.manager.moveWidget(id, "left", 0);'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" add-widget-writes "$sandbox"; then
   expect "control: the multi-write chooser uses the delivered manager" ok ipc smoke chooserControl "$sandbox/tree-add-widget-writes/shell/plugins/vgs.bar/AddWidget.qml"
   expect "control: the multi-write observer starts empty" 0 ipc smoke chooserCount true
   expect "control: Add runs the real placement and move" ok ipc smoke popupCallWith chooser-inventory addWidget acme.add-widget
@@ -234,6 +233,8 @@ if edit_tree add-widget-writes shell/plugins/vgs.bar/AddWidget.qml \
   expect "control: the multi-write chooser is released" ok ipc smoke popupDrop chooser-inventory
   expect "control: the fixture returns to unplaced" ok ipc shell setPluginPlaced acme.add-widget false
   expect_poll "control: the fixture is unplaced again" False aw_placed
+else
+  fail "the multi-write chooser control could not prepare its copy"
 fi
 expect "the chooser closes after the multi-write control" ok ipc shell hide window vgs.bar
 expect_poll "the multi-write chooser is gone" 0 window_count Bar
@@ -295,12 +296,13 @@ expect "Return moves the focus to the row's Switch" true aw_row acme.add-widget 
 expect "the focus a key moved shows its ring" '[true, true]' aw_ring
 mkdir -p -- "$sandbox/tree-add-widget-inventory/shell/plugins/vgs.bar"
 cp -- "$repo/shell/plugins/vgs.bar/AddWidget.qml" "$sandbox/tree-add-widget-inventory/shell/plugins/vgs.bar/AddWidget.qml"
-if edit_tree add-widget-inventory shell/plugins/vgs.bar/AddWidget.qml \
-    'plugin.kinds.indexOf("bar-widget") !== -1' 'false && plugin.kinds.indexOf("bar-widget") !== -1'; then
+if python3 -B "$repo/scripts/smoke/mutate.py" add-widget-inventory "$sandbox"; then
   expect "control: the disposable chooser reads the same delivered manager" ok ipc smoke chooserControl "$sandbox/tree-add-widget-inventory/shell/plugins/vgs.bar/AddWidget.qml"
   expect_poll "control: the same inventory reading rejects the omitted widget" False aw_inventory control
   expect "control: the empty chooser has no widget rows" '[]' ipc smoke popupRead chooser-inventory widgets
   expect "control: the disposable chooser is released" ok ipc smoke popupDrop chooser-inventory
+else
+  fail "the chooser inventory control could not prepare its copy"
 fi
 expect "the chooser closes after the control" ok ipc shell hide window vgs.bar
 

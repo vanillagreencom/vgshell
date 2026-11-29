@@ -27,87 +27,33 @@
 # reader as notices.sh must then find the refusal missing, while its typed
 # cause, trade and synchronous launcher-missing remain.
 # loads: shell/Core/TuiRunner.qml shell/Core/TuiRecords.qml -- a startup file the row observes
+# loads: shell/Core/Plugins.qml shell/Core/Notices.qml shell/Hosts/NoticeHost.qml scripts/qml_controls.py scripts/qml_source.py -- the source and readers the mutation process loads
 set -euo pipefail
+local notice_control_version_dir="" notice_control_terminal_owned=false
+notice_control_restore() {
+  local status=0 target="${shim:?}/vgs-smoke-old"
+  if [[ -n $notice_control_version_dir ]]; then
+    local staged="${notice_control_version_dir:?}/vgs-smoke-old"
+    if [[ ! -L $target && $target -ef $staged ]] && ! rm -f -- "${target:?}"; then
+      status=1
+    elif rm -f -- "${staged:?}" "${staged:?}.next" && rmdir -- "${notice_control_version_dir:?}"; then
+      notice_control_version_dir=""
+    else
+      status=1
+    fi
+  fi
+  if [[ $notice_control_terminal_owned == true ]]; then
+    if notice_terminal_restore; then notice_control_terminal_owned=false; else status=1; fi
+  fi
+  return "$status"
+}
 expected_errors+=('notices: installed=acme[.]needs unknown: acme[.]needs')
-mutant="$sandbox/notice-mutant"
-mkdir -p -- "$mutant"
-cp -R -- "$repo/shell" "$mutant/shell"
-cp -R -- "$repo/bin" "$mutant/bin"
-for dir in config themes; do ln -s -- "$repo/$dir" "$mutant/$dir"; done
-for file in VERSION LICENSE README.md; do cp -- "$repo/$file" "$mutant/$file"; done
-trigger='        if (enabled) Notices.enabled(id);
-'
-plugins_qml="$mutant/shell/Core/Plugins.qml"
-cp -- "$plugins_qml" "$sandbox/notice-mutant-Plugins.qml.orig"
-if python3 -c '
-import sys
-path, needle = sys.argv[1:]
-text = open(path).read()
-if text.count(needle) != 1:
-    sys.exit("the enable trigger occurs %d times" % text.count(needle))
-open(path, "w").write(text.replace(needle, ""))' "$plugins_qml" "$trigger" && ! cmp -s -- "$plugins_qml" "$sandbox/notice-mutant-Plugins.qml.orig"; then
-  ok "the control copy drops the enable trigger, which occurs once"
-else
-  fail "the control copy could not drop the enable trigger from $plugins_qml"
+if ! copy_tree notices-lifecycle ||
+   ! python3 -B "$repo/scripts/smoke/mutate.py" notices-lifecycle "$sandbox"; then
+  fail "the notice control copy could not be prepared"
+  return 1
 fi
-notices_qml="$mutant/shell/Core/Notices.qml"
-due='        const due = afterScans.filter(a => a.versions === versions && a.scan <= revision);
-'
-cp -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.orig"
-if python3 -c '
-import sys
-path, needle = sys.argv[1:]
-text = open(path).read()
-if text.count(needle) != 1:
-    sys.exit("the due filter occurs %d times" % text.count(needle))
-open(path, "w").write(text.replace(needle, needle.replace("a.scan <= revision", "a.scan < revision")))' "$notices_qml" "$due" && ! cmp -s -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.orig"; then
-  ok "the control copy runs no callback waiting for the scan that just ended, its due filter occurring once"
-else
-  fail "the control copy could not change the due filter in $notices_qml"
-fi
-rest_record='        next[notice.id] = now + Logic.NOTICE_OFFER_REST_MS;
-'
-cp -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.due"
-if python3 -c '
-import sys
-path, needle = sys.argv[1:]
-text = open(path).read()
-if text.count(needle) != 1:
-    sys.exit("the rest record occurs %d times" % text.count(needle))
-open(path, "w").write(text.replace(needle, ""))' "$notices_qml" "$rest_record" && ! cmp -s -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.due"; then
-  ok "the control copy's Not now records no rest, the record occurring once"
-else
-  fail "the control copy could not drop the rest record from $notices_qml"
-fi
-
-failed_close='            if (!ended && id !== Logic.CORE_OWNER && classified === null && notice !== undefined) root.close(notice);
-'
-cp -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.rest"
-if python3 -c '
-import sys
-path, needle = sys.argv[1:]
-text = open(path).read()
-if text.count(needle) != 1:
-    sys.exit("the failed install close occurs %d times" % text.count(needle))
-open(path, "w").write(text.replace(needle, needle.replace("if (!ended", "if (false && !ended")))' "$notices_qml" "$failed_close" && ! cmp -s -- "$notices_qml" "$sandbox/notice-mutant-Notices.qml.rest"; then
-  ok "the control copy keeps a failed install's notice, the close occurring once"
-else
-  fail "the control copy could not drop the failed install close from $notices_qml"
-fi
-
-host_qml="$mutant/shell/Hosts/NoticeHost.qml"
-cp -- "$host_qml" "$sandbox/notice-mutant-NoticeHost.qml.orig"
-if python3 -c '
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle="visible: win.consentMode ? win.consent.failure !== \"\" : Notices.failure !== null\n"
-if text.count(needle) != 1:
-    sys.exit("the generic failure visibility occurs %d times" % text.count(needle))
-p.write_text(text.replace(needle, needle.rstrip("\n") + " && win.shown.packageFailure === null\n"))' "$host_qml" && ! cmp -s -- "$host_qml" "$sandbox/notice-mutant-NoticeHost.qml.orig"; then
-  ok "the control copy restores the guard that hides a refusal beside a package failure"
-else
-  fail "the control copy could not restore the failure visibility guard in $host_qml"
-fi
+mutant="$sandbox/tree-notices-lifecycle"
 
 # acme.needs sits in the user plugin directory before the copy starts, so
 # its first scan finds it and its missing command.
@@ -148,18 +94,9 @@ expect "control: a Not now that records no rest fails the rest check" false noti
 pkg_stub '{"primary":{"id":"pacman","binary":"pacman"},"overlays":[{"id":"aur","binary":"paru"}],"sources":[]}'
 cp -- "$sandbox/vgshell-pkg.stub" "$mutant/bin/vgshell-pkg.next" && mv -T -- "$mutant/bin/vgshell-pkg.next" "$mutant/bin/vgshell-pkg"
 cp -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg"
-cp -- "$tui_terminal" "$sandbox/notice-control-terminal-before"
-python3 - "$tui_terminal" "$repo/scripts/smoke/fixtures/failing-install.js" "$install_fails" <<'PY_FAILING'
-import pathlib, shlex, sys
-p = pathlib.Path(sys.argv[1]); text = p.read_text()
-needle = 'if [[ $window == yes ]]; then\n'
-assert text.count(needle) == 2
-addition = ('if [[ ($key == core/requirements-install || $key == core/requirements-update) && -e ' + shlex.quote(sys.argv[3]) + ' ]]; then\n'
-    """  if [[ -e $hold ]]; then run[${#run[@]}-3]+='; shift; exec "$@"'; else unset 'run[-1]'; fi\n"""
-    '  run+=(/usr/bin/node ' + shlex.quote(sys.argv[2]) + ' "${@:4}")\n'
-    'fi\n')
-p.write_text(text.replace(needle, addition + needle, 1))
-PY_FAILING
+smoke_row_abandon=(notice_control_restore)
+notice_control_terminal_owned=true
+terminal_stand_in notice-install-failure
 copy_failure="[\"install\", [\"vgs-smoke-needs-pkg\"], $failed_lines, \"core/requirements-install\", true]"
 : >"$install_fails"
 expect "an offer in the copy raises the notice for its failing install" ok needs offer vgs-smoke-needs
@@ -209,7 +146,8 @@ release_runs
 expect_run_end "the install the restart interrupted ends" core/requirements-install
 rm -f -- "${install_fails:?}"
 expect_poll "an install that fails after a restart is kept for the Setup step" '["install", ["vgs-smoke-needs-pkg"], "core/requirements-install", true]' failure_kept acme.needs
-cp -- "$sandbox/notice-control-terminal-before" "$tui_terminal"
+notice_control_restore
+smoke_row_abandon=()
 
 expect "the notice control disables its row-only fixture" ok ipc shell setPluginEnabled acme.needs false
 expect_poll "the notice control releases its fixture service" False record_exists acme.needs
@@ -218,11 +156,20 @@ expect_poll "the notice control releases its fixture service" False record_exist
 # notices.sh. The control copy's delayed scan callback needs the same
 # second scan as its ordinary-failure check above.
 cp -R -- "$sandbox/notice-floor-fixture" "$home/.config/vgshell/plugins/acme.floor"
-old_version 1.9.0 || fail "the refusal control's outdated version fixture is not written"
+# The private staging directory holds the executable that the hard link
+# publishes without replacing any command already in the shim.
+notice_control_version_dir="$(mktemp -d "$sandbox/notice-control-version.XXXXXX")"
+smoke_row_abandon=(notice_control_restore)
+if ! (shim="$notice_control_version_dir"; old_version 1.9.0) ||
+   ! ln -T -- "$notice_control_version_dir/vgs-smoke-old" "$shim/vgs-smoke-old"; then
+  fail "the refusal control's outdated version fixture is not written"
+  return 1
+fi
 pkg_stub '{"primary":{"id":"pacman","binary":"pacman"},"overlays":[{"id":"aur","binary":"paru"}],"sources":[]}' aur
 cp -- "$sandbox/vgshell-pkg.stub" "$mutant/bin/vgshell-pkg.next" && mv -T -- "$mutant/bin/vgshell-pkg.next" "$mutant/bin/vgshell-pkg"
 cp -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg"
-cp -- "$sandbox/notice-check-terminal" "$tui_terminal"
+notice_control_terminal_owned=true
+terminal_stand_in notice-review
 printf '%s\n' available >"$notice_check_mode"
 rescan "the refusal control discovers its floor fixture"
 expect_poll "the refusal control finds acme.floor" True plugin_known acme.floor
@@ -244,8 +191,8 @@ expect_poll "Escape closes the refusal control's notice" null notice_shown
 expect "the refusal control disables acme.floor" ok ipc shell setPluginEnabled acme.floor false
 expect_poll "the refusal control releases acme.floor" False record_exists acme.floor
 rm -rf -- "${home:?}/.config/vgshell/plugins/acme.floor"
-rm -f -- "$notice_check_mode" "${shim:?}/vgs-smoke-old"
-cp -- "$sandbox/notice-control-terminal-before" "$tui_terminal"
+notice_control_restore
+smoke_row_abandon=()
 
 rm -rf -- "${home:?}/.config/vgshell/plugins/acme.needs"
 rescan "a rescan removes notices-control's disabled row-only fixtures"

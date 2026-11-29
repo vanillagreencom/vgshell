@@ -29,8 +29,18 @@ set -euo pipefail
 expected_errors+=("${dictation_absent_errors[@]}")
 leak_plugin_setup vgs.themes true || { fail "windows: fixture precondition failed"; return 1; }
 windows_lua="$home/.config/hypr/hyprland.lua"
-cp -- "$windows_lua" "$sandbox/hyprland-before-windows.lua"
+windows_lua_saved=false
 restore_windows_lua() { cp -- "$sandbox/hyprland-before-windows.lua" "$windows_lua.next" && mv -T -- "$windows_lua.next" "$windows_lua"; }
+windows_abandon() {
+  [[ $windows_lua_saved == true ]] || return 0
+  local reply
+  restore_windows_lua || return
+  reply="$(hypr reload config-only)" || return
+  [[ $reply == ok ]] || { printf 'windows: restore reload=%s\n' "$reply" >&2; return 1; }
+}
+smoke_row_abandon=(windows_abandon)
+cp -- "$windows_lua" "$sandbox/hyprland-before-windows.lua"
+windows_lua_saved=true
 # The titles of the shell process's clients, sorted.
 shell_clients() { hypr -j clients | py_reply 'import json,sys; print(json.dumps(sorted(c["title"] for c in json.load(sys.stdin) if c["pid"] == int(sys.argv[1]))))' "$shell_qs_pid"; }
 settings_search() { ipc smoke readDescendant window vgs.settings TextField text; }
@@ -212,3 +222,4 @@ expect "taking the Plugins plug off the bar after the window rows is allowed" ok
 for windows_file in "${shim:?}"/*; do
   [[ " ${windows_shim_before[*]} " == *" $windows_file "* ]] || rm -f -- "$windows_file"
 done
+smoke_row_abandon=()

@@ -229,6 +229,10 @@ SMOKE_CASES = {
         "scripts/smoke/rows/local.sh": 'local shared=2\nshared="$shared-more"\n',
         "scripts/smoke/rows/reader.sh": 'echo "$shared"\n',
     }, ["--row-reads", "early", "local", "reader"], ["+reads reader early variable", "-reads reader local variable"]),
+    "a compact empty array defines a variable": ({
+        "scripts/smoke/rows/reset.sh": "smoke_row_abandon=()\n",
+        "scripts/smoke/rows/reader.sh": 'printf "%s\\n" "${smoke_row_abandon[@]}"\n',
+    }, ["--row-reads", "reset", "reader"], ["+reads reader reset variable"]),
 }
 
 # name: ((rule text in the reader, its replacement in a disposable copy),

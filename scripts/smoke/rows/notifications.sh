@@ -45,10 +45,13 @@
 # loads: shell/Hosts/PluginSlot.qml -- a startup file the row observes
 # loads: themes/vgs/* -- theme package data the row applies by name
 # loads: scripts/smoke/fixtures/plugins/acme.probe/* scripts/smoke/fixtures/devices/* scripts/smoke/fixtures/slack/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.notifications/* -- a load past a process the row runs, or a copy
+# loads: bin/lib/qml-library.js shell/Commons/PageReference.js shell/plugins/vgs.settings/Steps.js shell/plugins/vgs.settings/StatusLine.qml -- a load past a process the row runs, or a copy
 set -euo pipefail
 # The row measures a row whose image is missing and the synthetic latency
 # controls refuse; a card measured while it is destroyed logs its settle.
-expected_errors+=('RowMeasure[.]qml.*Cannot open: file://' 'Panel[.]qml.*TypeError: Property .settleHeight. of object NotificationCard' 'ERROR qml: notifications: synthetic latency refusal')
+expected_errors+=('RowMeasure[.]qml.*Cannot open: file://' 'Panel[.]qml.*TypeError: Property .settleHeight. of object NotificationCard' 'ERROR qml: notifications: synthetic latency refusal'
+  'plugins: hidden by a higher-precedence plugin with the same id: vgs\.notifications at ')
 leak_plugin_setup acme.status false || { fail "notifications: fixture precondition failed"; return 1; }
 note_row_config="$sandbox/notifications-row-shell.json"
 note_row_focus="$(hypr -j activewindow | py_reply 'import json,sys; print(json.load(sys.stdin).get("address", ""))')"
@@ -57,6 +60,13 @@ note_audio_backup=""
 note_audio_profile=""
 note_audio_shell_stopped=no
 note_geometry_keys=()
+note_standins=()
+note_curl_owned=no
+note_rebuild_readme=""
+note_rebuild_readme_backup="$sandbox/notifications-rebuild-readme"
+note_latency_probe=""
+note_control_module=""
+note_keys_control=""
 # Geometry reads may outlive a toast's sender timeout. Use the same
 # per-card hold the inbox uses, without changing urgency or painted hover.
 notification_geometry_note() {
@@ -142,29 +152,87 @@ notification_audio_restore() {
   expect "the notification row restores stream-target settings" "$note_audio_target" notification_audio_setting node.stream.restore-target
   note_audio_backup=""
 }
+notifications_claim_sentinel() {
+  local file="$1" saved status=0
+  saved="$(sentinel_saved "$file")" || return 1
+  grep -Fxq -- "$file" "$sentinels_stood" || status=$?
+  if [[ $status != 1 || -e $saved || -L $saved || -e $file.next || -L $file.next ]]; then
+    fail "the notification row cannot acquire the ${file##*/} stand-in"
+    return 1
+  fi
+  note_standins+=("$file")
+}
+notifications_restore_sentinel() {
+  local status=0
+  if grep -Fxq -- "$1" "$sentinels_stood"; then
+    sentinel_restore "$1" || status=1
+  else
+    [[ $? -eq 1 ]] || status=1
+  fi
+  rm -f -- "$1.next" || status=1
+  return "$status"
+}
 notifications_restore_standins() {
-  sentinel_restore "$shim/secret-tool"
-  rm -f -- "${shim:?}/curl.row"
+  local status=0 file
+  for file in "${note_standins[@]}"; do
+    notifications_restore_sentinel "$file" || status=1
+  done
+  if [[ $note_curl_owned == yes ]]; then
+    if rm -f -- "$shim/curl.row"; then note_curl_owned=no; else status=1; fi
+  fi
+  return "$status"
+}
+notifications_restore_rebuild_readme() {
+  [[ -n $note_rebuild_readme ]] || return 0
+  cp -p -- "$note_rebuild_readme_backup" "$note_rebuild_readme" || return 1
+  note_rebuild_readme=""
+}
+notifications_unlink_latency_probe() {
+  [[ -n $note_latency_probe ]] || return 0
+  rm -f -- "$note_latency_probe" || return 1
+  note_latency_probe=""
+}
+notifications_restore_control() {
+  [[ -n $note_control_module ]] || return 0
+  release_plugin_control vgs.notifications "$note_control_module" || return
+  note_control_module=""
+}
+notifications_restore_keys_control() {
+  [[ -n $note_keys_control ]] || return 0
+  release_plugin_control vgs.settings "$note_keys_control" || return
+  note_keys_control=""
 }
 notifications_abandon() {
+  local status=0 reply
+  notifications_restore_control || status=1
+  notifications_restore_keys_control || status=1
+  notifications_restore_standins || status=1
+  notifications_restore_rebuild_readme || status=1
   if [[ $note_audio_shell_stopped == yes ]]; then
-    kill -CONT "$shell_qs_pid" || return 1
-    note_audio_shell_stopped=no
+    if kill -CONT "$shell_qs_pid"; then note_audio_shell_stopped=no; else status=1; fi
   fi
-  notifications_restore_standins
-  notification_geometry_release
-  ipc shell hide window vgs.settings >/dev/null
-  cp -p -- "$note_row_config" "$home/.config/vgshell/shell.json.next"
-  mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
-  expect "the notification row restores its configuration after an early end" ok ipc shell reloadConfig
-  expect_poll "the notification row has released its window and layers" False record_exists vgs.notifications
-  notification_audio_restore
+  if [[ -n $note_latency_probe ]]; then
+    reply="$(ipc smoke runnerDrop)" || status=1
+    [[ $reply == ok || $reply == absent ]] || status=1
+    notifications_unlink_latency_probe || status=1
+  fi
+  notification_geometry_release || status=1
+  ipc shell hide window vgs.settings >/dev/null || status=1
+  if cp -p -- "$note_row_config" "$home/.config/vgshell/shell.json.next" &&
+     mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"; then
+    expect "the notification row restores its configuration after an early end" ok ipc shell reloadConfig || status=1
+    expect_poll "the notification row has released its window and layers" False record_exists vgs.notifications || status=1
+  else
+    status=1
+  fi
+  notification_audio_restore || status=1
   if [[ -n $note_row_focus ]]; then
-    expect "the notification row restores its previous focus" ok hypr dispatch "hl.dsp.focus({ window = \"address:$note_row_focus\" })"
+    expect "the notification row restores its previous focus" ok hypr dispatch "hl.dsp.focus({ window = \"address:$note_row_focus\" })" || status=1
   fi
+  return "$status"
 }
-smoke_row_abandon=(notifications_abandon)
 source "$repo/scripts/fixtures/notifications/hold-native.sh"
+smoke_row_abandon=(notifications_abandon)
 # The sound rule is not loaded in the sandbox's WirePlumber until the
 # row's app sound part restarts it, so a mute that outlasts the grace
 # says so; the app sound part kills the pw-cli writer on purpose.
@@ -362,9 +430,15 @@ for id in ("T0ACME", "T0GLOBEX"):
 PY
 }
 seed_slack_photos
+notifications_claim_sentinel "$shim/secret-tool"
 secret_tool_stand_in "slack:T0ACME present;slack:T0GLOBEX present"
 # Enable photos for the synthetic workspace and token rows below.
 set_slack_photos on
+if ! (set -o noclobber; : >"$shim/curl.row"); then
+  fail "the notification row cannot acquire the curl delegate"
+  return 1
+fi
+note_curl_owned=yes
 cat >"$shim/curl.row" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' 'notifications-smoke: real Slack API refused' >&2
@@ -2224,16 +2298,8 @@ expect "clearing the one-card history is allowed" ok notes clear-history
 expect "Silence turns off after the inbox latency" off notes silence off
 expect_poll "no card is left before the run-per-card copy" 0 note_status onScreen
 # The control: a copy of the service whose card lookup runs the helper.
-service_qml="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$service_qml" "$sandbox/Service.qml.kept"
-python3 - "$service_qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = "return Logic.slackEmojiFor(slackPhotos.emoji,"
-assert text.count(needle) == 1, "the lookup to plant a run in occurs once"
-open(path, "w").write(text.replace(needle, "Qt.callLater(slackPhotos.load); " + needle))
-PY
+publish_plugin_control notifications-run-per-card vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-run-per-card control"; return 1; }
 rescan "a rescan builds the run-per-card copy"
 expect_poll "the run-per-card copy is built" True record_exists vgs.notifications
 expect_poll "the run-per-card copy made acme's emoji" 1 emoji_count T0ACME
@@ -2242,7 +2308,7 @@ copy_runs="$(note_status slack.runs)"
 notify Slack 0 "[acme] in control" ":smoke-party:" '[]' '{"desktop-entry": <"slack">}' 0 >/dev/null
 more_runs() { python3 -c 'import sys; print(int(sys.argv[1]) > int(sys.argv[2]))' "$(note_status slack.runs)" "$copy_runs"; }
 expect_poll "the run count sees the copy run the helper for a card" True more_runs
-cp -- "$sandbox/Service.qml.kept" "$service_qml"
+notifications_restore_control
 rescan "a rescan restores the service"
 expect_poll "the restored service is built" True record_exists vgs.notifications
 expect_poll "the restored service made acme's emoji" 1 emoji_count T0ACME
@@ -2389,26 +2455,8 @@ expect_poll "Tab reaches the Settings gear again" true drawer_settings_focus
 type_keys -k Space || fail "Space on the Settings gear failed"
 expect_poll "Space opens Settings on Notifications" '"vgs.notifications"' drawer_settings_page
 settings_page_close vgs.notifications
-header_qml="$repo/shell/plugins/vgs.notifications/InboxHeader.qml"
-cp -- "$header_qml" "$sandbox/InboxHeader.qml.kept"
-python3 - "$header_qml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-needle = '        objectName: "notificationSettingsGear"\n'
-assert text.count(needle) == 1, "the settings gear occurs once"
-text = text.replace(needle, needle + '        visible: false\n')
-# The Sound state control: the Sound icon loses its
-# checked state. The second control gives Do Not Disturb the old filled
-# checked box.
-for line in ('                checked: !header.sound\n',):
-    assert text.count(line) == 1, "the Sound icon's line occurs once: " + line
-    text = text.replace(line, "")
-needle = "                checked: header.dnd\n"
-assert text.count(needle) == 1
-text = text.replace(needle, needle + "                background: Rectangle { color: dndIcon.checked ? dndIcon.tokens.pressed : dndIcon.tokens.background }\n")
-path.write_text(text)
-PY
+publish_plugin_control notifications-header-legacy vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-header-legacy control"; return 1; }
 rescan "a rescan builds the drawer without a visible gear"
 expect_poll "the control notification service is built" True record_exists vgs.notifications
 expect "the control drawer opens" ok notes inbox
@@ -2426,7 +2474,7 @@ expect "Do Not Disturb turns off after the checked-box control" off notes silenc
 expect "Sound turns on again in the control drawer" on notes sound on
 expect "the control never opens a Settings page" absent drawer_settings_page
 expect "the control drawer closes" ok notes close
-cp -- "$sandbox/InboxHeader.qml.kept" "$header_qml"
+notifications_restore_control
 rescan "a rescan restores the drawer gear"
 expect_poll "the restored notification service is built" True record_exists vgs.notifications
 
@@ -2647,16 +2695,8 @@ expect "dismissing the focus-loss toast is allowed" ok notes dismiss-all
 expect_poll "the focus-loss toast is gone" 0 on_screen
 expect_poll "the screen is clear" 0 on_screen
 expect "Silence turns off before the Delete control" off notes silence off
-panel_qml="$repo/shell/plugins/vgs.notifications/Panel.qml"
-cp -- "$panel_qml" "$sandbox/Panel.qml.kept"
-python3 - "$panel_qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = 'choose(row.key, "dismiss");\n        return true;'
-assert text.count(needle) == 1, "the dismiss handler body occurs once"
-open(path, "w").write(text.replace(needle, 'return false;'))
-PY
+publish_plugin_control notifications-panel-no-delete vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-panel-no-delete control"; return 1; }
 rescan "a rescan builds the no-delete panel copy"
 expect_poll "the no-delete panel copy is built" True record_exists vgs.notifications
 notify smoke-app 0 "Delete control" "" '[]' '{"urgency": <byte 1>}' 0 >/dev/null
@@ -2666,7 +2706,7 @@ type_keys -k Delete || fail "sending Delete to the no-delete panel failed"
 expect "control: a Panel.qml copy without its dismiss handler leaves the row" True has_row panel "Delete control"
 expect "the no-delete panel closes" ok notes close
 expect "dismissing the Delete control notification is allowed" ok notes dismiss-all
-cp -- "$sandbox/Panel.qml.kept" "$panel_qml"
+notifications_restore_control
 rescan "a rescan restores the real panel"
 expect_poll "the restored panel is built" True record_exists vgs.notifications
 expect "clearing history before the keyboard path is allowed" ok notes clear-history
@@ -2786,16 +2826,8 @@ expect_poll "the History over the read entry closed" '""' read_notes panelMode
 # Must fail: a Service.qml copy whose dismissal of a stored Inbox row
 # deletes, as before the read mark. The same Delete on a row whose toast
 # left then leaves no history entry.
-service_qml="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$service_qml" "$sandbox/Service.qml.kept"
-python3 - "$service_qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = 'if (at === -1 && reason === "dismiss") store.dismissHistory(key, panelMode);'
-assert text.count(needle) == 1, "the stored row's dismissal occurs once"
-open(path, "w").write(text.replace(needle, 'if (at === -1 && reason === "dismiss") store.dismissHistory(key, "history");'))
-PY
+publish_plugin_control notifications-stored-dismiss-deletes vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-stored-dismiss-deletes control"; return 1; }
 rescan "a rescan builds the deleting service copy"
 expect_poll "the deleting service copy is built" True record_exists vgs.notifications
 notify smoke-app 0 "Stored control" "" '[]' '{"urgency": <byte 1>}' 0 >/dev/null
@@ -2809,7 +2841,7 @@ type_keys -k Delete || fail "sending Delete to the deleting service copy failed"
 expect_poll "control: a service copy that deletes a stored Inbox row keeps no history entry" False in_history "Stored control"
 expect "the inbox over the deleting service copy closes" ok notes close
 expect_poll "the inbox over the deleting service copy closed" '""' read_notes panelMode
-cp -- "$sandbox/Service.qml.kept" "$service_qml"
+notifications_restore_control
 rescan "a rescan restores the real service"
 expect_poll "the restored service is built" True record_exists vgs.notifications
 
@@ -2865,16 +2897,8 @@ expect "only the notification with Sound on again started a player" "$((note_sou
 # same notification then starts a player, which the two counts above read.
 expect "Sound turns off for the control" off notes sound off
 expect_poll "Sound off for the control is stored" false state_at sound
-service_qml="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$service_qml" "$sandbox/Service.qml.kept"
-python3 - "$service_qml" <<'PY'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-needle = "if (store.sound && !store.dnd) {"
-assert text.count(needle) == 1, "the sound gate occurs once"
-path.write_text(text.replace(needle, "if (!store.dnd) {"))
-PY
+publish_plugin_control notifications-sound-without-gate vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-sound-without-gate control"; return 1; }
 rescan "a rescan builds the service without the Sound gate"
 expect_poll "the control service is built" True record_exists vgs.notifications
 expect_poll "a rebuild keeps Sound off" false note_status sound
@@ -2884,7 +2908,7 @@ expect_poll "the control's notification with Sound off shows on screen" True has
 expect_poll "control: a service that does not read Sound starts a player with Sound off" "$((note_sound_before + 1))" note_sound_calls
 close_note "$note_sound_id"
 expect_poll "the control's notification closes" 0 note_status onScreen
-cp -- "$sandbox/Service.qml.kept" "$service_qml"
+notifications_restore_control
 rescan "a rescan restores the Sound gate"
 expect_poll "the restored service is built" True record_exists vgs.notifications
 expect_poll "the restored service reads Sound off" false note_status sound
@@ -2944,7 +2968,6 @@ expect_poll "a silenced notification joins the open inbox" True has_row panel "Q
 # Hold the real image helper before its copy. historyChanged must not
 # expose the pending path to an open panel, even if it refreshes again.
 # The control removes only that guard in the sandbox's service copy.
-cp -- "$service_qml" "$sandbox/Service.qml.image-kept"
 image_helper="$repo/shell/plugins/vgs.notifications/images.sh"
 cp -- "$image_helper" "$sandbox/images.sh.kept"
 image_gate="$sandbox/notification-image-gate"
@@ -2959,14 +2982,8 @@ assert text.count(needle) == 1, "the image copy occurs once"
 replacement = '      printf started >' + shlex.quote(entered) + '\n      read -r release <' + shlex.quote(gate) + '\n' + needle
 open(path, 'w').write(text.replace(needle, replacement))
 PY_IMAGE_GATE
-python3 - "$service_qml" <<'PY_IMAGE_CONTROL'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = 'if (Logic.hasOwn(silencedRefs, entry.key)) continue;'
-assert text.count(needle) == 1, "the pending-image guard occurs once"
-open(path, 'w').write(text.replace(needle, 'if (false && Logic.hasOwn(silencedRefs, entry.key)) continue;'))
-PY_IMAGE_CONTROL
+publish_plugin_control notifications-expose-pending-image vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-expose-pending-image control"; return 1; }
 rescan "the pending-image control service is built"
 expect_poll "the pending-image control service is ready" True record_exists vgs.notifications
 # That rescan rebuilt the plugin under the open inbox. The summon host opens
@@ -3045,7 +3062,7 @@ pending_image_case() { # SUMMARY CONTROL
   expect "$summary: the history releases the copied image" ok notes clear-history
 }
 pending_image_case "Pending image control" yes
-cp -- "$sandbox/Service.qml.image-kept" "$service_qml"
+notifications_restore_control
 rescan "the pending-image guard is restored"
 expect_poll "the service with the restored pending-image guard is ready" True record_exists vgs.notifications
 pending_image_case "Pending image fixed" no
@@ -3108,7 +3125,10 @@ notes silence off >/dev/null
 survivor_id="$(notify smoke-chat 0 "Survivor" "" '["default", "Open"]' '{"urgency": <byte 2>}' 0)"
 expect_poll "a toast to survive the rebuild shows" True has_row live "Survivor"
 notes silence on >/dev/null
-printf '\n' >>"$repo/shell/plugins/vgs.notifications/README.md"
+note_rebuild_readme_path="$repo/shell/plugins/vgs.notifications/README.md"
+cp -p -- "$note_rebuild_readme_path" "$note_rebuild_readme_backup"
+note_rebuild_readme="$note_rebuild_readme_path"
+printf '\n' >>"$note_rebuild_readme"
 rescan "a rescan after editing the plugin answers ok"
 expect_poll "the rebuilt service reattaches Survivor" True has_row live Survivor
 expect "the rebuilt service keeps Urgent CLI on screen" True has_row live "Urgent CLI"
@@ -3377,14 +3397,27 @@ expect_poll "the last toast's exit has played" 0 layer_count vgs:layer
 # plain text, its steps, its hint and the list's Create Slack app. The probe runs
 # when the service starts, so each set of states is read after a disable
 # and an enable. No state here makes the photo helper call Slack.
+note_logic_value() { # TREE MEMBER
+  node - "$1" "$2" <<'JS'
+const assert = require('node:assert/strict');
+const [repo, member] = process.argv.slice(2);
+const { load } = require(repo + '/bin/lib/qml-library.js');
+const PageReference = load(repo + '/shell/Commons/PageReference.js');
+const logic = load(repo + '/shell/plugins/vgs.notifications/NotificationLogic.js', { 'qs.Commons 1.0': { PageReference } });
+const value = logic[member];
+assert.ok(typeof value === 'string' && value !== '' || Number.isSafeInteger(value));
+process.stdout.write(String(value));
+JS
+}
+note_slack_token_hint="$(note_logic_value "$source_repo" SLACK_TOKEN_HINT)" || return 1
 token_row() { ipc smoke readInstance window vgs.settings plugins | py_reply 'import json,sys; r=[p for p in json.load(sys.stdin) if p["id"] == "vgs.notifications"][0]["status"]; print(json.dumps([[s["label"], s["report"], s["tone"], s["value"]] for s in r if s["key"] == "slackTokens"]))'; }
 # drawn_token_row: the texts the page draws, a key's hint followed by a
 # further sentence of the page's own, as a locked key's note, read as the
 # hint and `<note>`, so the row holds where the note stands and not its words.
-drawn_token_row() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,re,sys
-hint = re.search(r"^var SLACK_TOKEN_HINT = \"([^\"]*)\";$", open(sys.argv[1]).read(), re.M).group(1)
+drawn_token_row() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys
+hint = sys.argv[1]
 noted = lambda text: hint + " <note>" if text.startswith(hint + " ") and len(text) > len(hint) + 1 else text
-print(json.dumps([[noted(text) for text in row] for row in json.load(sys.stdin) if row]))' "$source_repo/shell/plugins/vgs.notifications/NotificationLogic.js"; }
+print(json.dumps([[noted(text) for text in row] for row in json.load(sys.stdin) if row]))' "$note_slack_token_hint"; }
 token_location() { ipc smoke settingKeyRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row["key"]=="slackTokens"]))'; }
 # want_rows rows|drawn|details ITEMS [ERRORED]: the manager row, the texts
 # the Settings page draws, or those a page that draws the keys on Details
@@ -3393,12 +3426,10 @@ token_location() { ipc smoke settingKeyRows window vgs.settings | py_reply 'impo
 # place. The list's label, hint and source and each item's hint are the
 # plugin's own (manifest.json, NotificationLogic.SLACK_TOKEN_HINT).
 want_rows() {
-  python3 - "$1" "$2" "$source_repo" "${3:-}" <<'PY'
-import json, re, sys
-what, items, repo, errored = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+  python3 - "$1" "$2" "$source_repo" "${3:-}" "$note_slack_token_hint" <<'PY'
+import json, sys
+what, items, repo, errored, hint = sys.argv[1:]
 entry = json.load(open(repo + "/shell/plugins/vgs.notifications/manifest.json"))["status"]["slackTokens"]
-logic = open(repo + "/shell/plugins/vgs.notifications/NotificationLogic.js").read()
-hint = re.search(r'^var SLACK_TOKEN_HINT = "([^"]*)";$', logic, re.M).group(1)
 source = entry["sourceAction"]["label"]
 # A name equal to its domain, case folded, is drawn once.
 labels = {"slack:T0ACME": "Acme Corp (acme)", "slack:T0GLOBEX": "Globex"}
@@ -3630,16 +3661,10 @@ expect_poll "the Settings window is gone before the placement control" 0 window_
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.settings')
 slack_states "slack:T0ACME present;slack:T0GLOBEX absent"
 restart_notes "for the placement control"
-keys_copy="$home/.config/vgshell/plugins/vgs.settings"
-rm -rf -- "${keys_copy:?}"
-mkdir -p -- "$(dirname -- "$keys_copy")"
-cp -R -- "$repo/shell/plugins/vgs.settings" "$keys_copy"
-keys_copy_edit() { python3 "$source_repo/scripts/smoke/fixtures/ai-usage/edit.py" "$keys_copy/$1" "$2" "$3"; }
-if keys_replace="$(sed -n '/^[[:space:]]*text: "Replace"$/{N;p;}' "$keys_copy/StatusLine.qml")" \
-  && keys_copy_edit Steps.js '    field.keyLists.forEach(function (key) {' '    [].forEach(function (key) {' \
-  && keys_copy_edit Steps.js 'entry.placement === "details"' 'entry.type === "presenceList" || entry.placement === "details"' \
-  && keys_copy_edit StatusLine.qml "$keys_replace" "${keys_replace/line.entering = true/line.entering = false}"
-then ok "the control copy draws its keys on Details and its Replace opens nothing"; else fail "the control copy could not be written"; fi
+mkdir -p -- "$home/.config/vgshell/plugins"
+publish_plugin_control notifications-keys-on-details vgs.settings note_keys_control ||
+  { fail "the control copy could not be written"; return 1; }
+ok "the control copy draws its keys on Details and its Replace opens nothing"
 rescan "a rescan picks the placement control copy"
 control_items="slack:T0ACME,present;slack:T0GLOBEX,absent"
 expect "the control copy's Settings page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
@@ -3663,7 +3688,7 @@ change_key_control() {
 expect "control: a Replace that opens nothing fails the field reading" 1 change_key_control
 expect "the Settings window closes after the placement control" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone after the placement control" 0 window_count Plugins
-rm -rf -- "${keys_copy:?}"
+notifications_restore_keys_control || return 1
 rescan "a rescan drops the placement control copy"
 expect "the Settings window opens on the shipped page again" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
 expect_poll "the shipped page draws the token lines beside Slack photos again" "$(want_rows drawn "$control_items")" drawn_token_row
@@ -3980,23 +4005,15 @@ expect_poll "the Settings window is gone before the end-hold control" 0 window_c
 # The control: a copy of the scroll frame that holds the end only when the
 # view changes size, not when the content grows, leaves a card arriving at
 # the bottom below the view.
-scroll_qml="$repo/shell/plugins/vgs.notifications/CardScroll.qml"
-cp -- "$scroll_qml" "$sandbox/CardScroll.qml.kept"
-python3 - "$scroll_qml" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = "        onContentHeightChanged: root.holdEnd()\n"
-assert text.count(needle) == 1, "the hold on content growth occurs once"
-open(path, "w").write(text.replace(needle, ""))
-PY
+publish_plugin_control notifications-stack-no-growth-hold vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-stack-no-growth-hold control"; return 1; }
 rescan "a rescan builds the scroll frame that does not hold the end on growth"
 expect_poll "the copy without the hold on growth is built" True record_exists vgs.notifications
 expect_poll "the copy restores the Place toasts" "$place_count" note_status onScreen
 notify smoke-app 0 "Place unheld" "A card that arrives under the control" '[]' '{"urgency": <byte 2>}' 0 >/dev/null
 geometry expect_poll "control: without the hold a card arriving at the bottom is off the edge" edge placed_at bottom-right "Place unheld" "Place $place_count"
 expect "dismissing the control's card is allowed" ok notes dismiss-latest
-cp -- "$sandbox/CardScroll.qml.kept" "$scroll_qml"
+notifications_restore_control
 rescan "a rescan restores the scroll frame"
 expect_poll "the restored scroll frame is built" True record_exists vgs.notifications
 geometry expect_poll "the restored bottom stack holds the newest card at the edge" placed placed_at bottom-right "${place_last[@]}"
@@ -4846,18 +4863,8 @@ done
 # same real pointer and keyboard captures then read the card in full, and
 # the assertion that it keeps the band's fade fails.
 fade_fixtures || fail "the lifted fade control fixtures are incomplete"
-fade_panel_qml="$repo/shell/plugins/vgs.notifications/Panel.qml"
-cp -- "$fade_panel_qml" "$sandbox/Panel.lifted-kept.qml"
-python3 - "$fade_panel_qml" <<'PY_LIFTED_MUTANT'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]);text=p.read_text()
-hover="HoverHandler { id: pointer }"
-focus="                Accessible.name: \"Notifications list\"\n"
-assert text.count(hover)==1 and text.count(focus)==1
-text=text.replace(hover,"HoverHandler { id: pointer; onHoveredChanged: listScroll.flickable.layer.enabled = !hovered }")
-p.write_text(text.replace(focus,focus+"                onActiveFocusChanged: listScroll.flickable.layer.enabled = !activeFocus\n"))
-PY_LIFTED_MUTANT
+publish_plugin_control notifications-active-card-lifts-fade vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-active-card-lifts-fade control"; return 1; }
 rescan "a rescan builds the panel whose hover and focus lift the fade"
 expect_poll "the lifted fade control is built" True record_exists vgs.notifications
 for state in hover keyboard-focus; do
@@ -4884,19 +4891,13 @@ print(all(type(s[k]) is int and s[k]>0 for k in ("referenceInkPixels","cardPixel
   hover 1 1 || fail "the control pointer leaves"
   expect "the lifted fade control closes" ok notes close
 done
-cp -- "$sandbox/Panel.lifted-kept.qml" "$fade_panel_qml"
+notifications_restore_control
 rescan "a rescan restores the panel that keeps the fade"
 expect_poll "the panel that keeps the fade is restored" True record_exists vgs.notifications
 # The same positive assertion must fail when only card content is hidden.
 # Opacity preserves every list and title box, so geometry cannot detect it.
-fade_qml="$repo/shell/plugins/vgs.notifications/CardScroll.qml"
-cp -- "$fade_qml" "$sandbox/CardScroll.fade-kept.qml"
-python3 - "$fade_qml" <<'PY_FADE'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text(); needle="        id: cards\n"
-assert text.count(needle)==1
-p.write_text(text.replace(needle,needle+"        opacity: 0\n"))
-PY_FADE
+publish_plugin_control notifications-cards-invisible vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-cards-invisible control"; return 1; }
 rescan "a rescan hides only the notification card content"
 expect_poll "the hidden-card control service is built" True record_exists vgs.notifications
 fade_open_mid
@@ -4911,7 +4912,7 @@ print(type(s["count"]) is int and s["count"]==0 and len(s["box"])==4 and s["box"
 }
 expect "control: hidden cards fail the same painted-ink assertion" 1 fade_hidden_control
 expect "the hidden-card control closes" ok notes close
-cp -- "$sandbox/CardScroll.fade-kept.qml" "$fade_qml"
+notifications_restore_control
 rescan "a rescan restores the painted notification cards"
 expect_poll "the restored pixel probe service is built" True record_exists vgs.notifications
 "${shell_env[@]}" "$repo/bin/vgshell" theme apply vgs >/dev/null || fail "the pixel probe restores the theme"
@@ -5067,22 +5068,8 @@ expect_poll "the shell reads no refusal sound choice" unset note_sound_chosen
 
 # The controls: a service copy whose key runs no click and sets no
 # refusal caption, and whose history rows use the former on-screen rule.
-act_service="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$act_service" "$sandbox/Service.act-kept.qml"
-python3 - "$act_service" <<'PY_ACT'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text(); needle='        choose(key, "open");\n    }\n\n    Timer {\n        id: noActionClock'
-assert text.count(needle)==1
-text=text.replace(needle, needle.replace('        choose(key, "open");\n', ''))
-for caption in ('            refusalCaption = "No notification";\n', '            refusalCaption = shown ? "" : "No action";\n'):
-    assert text.count(caption)==1, caption
-    text=text.replace(caption, '')
-resident='Logic.choicePlan(choice, offeredIds, notification && notification.resident)'
-assert text.count(resident)==1, resident
-text=text.replace(resident, resident.replace('notification &&', 'onScreen(key) && notification &&'))
-assert text != p.read_text()
-p.write_text(text)
-PY_ACT
+publish_plugin_control notifications-act-legacy vgs.notifications note_control_module ||
+  { fail "could not publish the notifications-act-legacy control"; return 1; }
 rescan "a rescan builds the service whose key runs no click"
 expect_poll "the no-click control service is built" True record_exists vgs.notifications
 act_control="$(notify smoke-chat 0 "Act control" "" '["default", "View"]' '{}' 0)"
@@ -5113,38 +5100,15 @@ old_resident_check() {
 }
 expect "control: the old on-screen rule fails the resident history check" 1 old_resident_check
 expect "the history control is cleared before the restore" ok notes clear-history
-cp -- "$sandbox/Service.act-kept.qml" "$act_service"
+notifications_restore_control
 rescan "a rescan restores the service whose key runs the click"
 expect_poll "the restored act service is built" True record_exists vgs.notifications
 act_silence_back=off
 [[ $act_silenced == true ]] && act_silence_back=on
 expect "Silence is put back after the act shortcut" "$act_silence_back" notes silence "$act_silence_back"
 
-# The harness owns this disposable probe. The runner disables file
-# watching. Quickshell 0.3.1 reload(false) starts another QML generation
-# in the same process (src/core/qmlglobal.cpp, QuickshellGlobal::reload).
-note_reload_probe="$repo/shell/Probe.qml"
-note_reload_probe_saved="$sandbox/notifications-reload-Probe.qml"
-note_reload_probe_staged="$sandbox/notifications-reload-staged.qml"
-cp -p -- "$note_reload_probe" "$note_reload_probe_saved" || return 1
-python3 - "$note_reload_probe" <<'PY' || return 1
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-source = path.read_text()
-needle = '        target: "smoke"\n'
-assert source.count(needle) == 1, "the reload fixture needs one smoke IPC handler"
-path.write_text(source.replace(needle, needle + '''
-        readonly property double notificationGeneration: Date.now()
-        function notificationReloadGeneration(): string { return String(notificationGeneration); }
-        function notificationReload(): string {
-            Qt.callLater(() => Quickshell.reload(false));
-            return "ok";
-        }
-'''))
-PY
-cp -p -- "$note_reload_probe" "$note_reload_probe_staged" || return 1
+# The runner disables file watching. The disposable Probe starts a soft
+# reload explicitly and tags each new QML generation with its creation time.
 notification_reload_generation() {
   local current
   current="$(ipc smoke notificationReloadGeneration)" || return
@@ -5163,9 +5127,6 @@ expect "Do Not Disturb turns on before the shell restart" on notes silence on
 expect_poll "Sound off is stored before the shell restart" false state_at sound
 expect_poll "Do Not Disturb on is stored before the shell restart" true state_at dnd
 if stop_shell && start_shell "$repo" "$sandbox/notifications-restart-qs.log"; then
-  # The loaded probe keeps its trigger. Restore the source before the
-  # safety check, which may end the sandbox without returning to this row.
-  cp -p -- "$note_reload_probe_saved" "$note_reload_probe" || return 1
   expect_poll "the restarted shell built the notification service" True record_exists vgs.notifications
   expect_poll "a shell restart keeps Sound off" false note_status sound
   expect "a shell restart keeps Do Not Disturb on" true note_status silence
@@ -5185,7 +5146,6 @@ if stop_shell && start_shell "$repo" "$sandbox/notifications-restart-qs.log"; th
   if ! reload_generation="$(ipc smoke notificationReloadGeneration)" || [[ ! $reload_generation =~ ^[0-9]+$ ]]; then
     fail "the QML generation before the reload could not be read"
   elif hypr_reload_clear "Quickshell QML reload"; then
-    cp -p -- "$note_reload_probe_staged" "$note_reload_probe" || return 1
     expect "the reload trigger accepts the request" ok ipc smoke notificationReload
     expect_poll "a fresh QML generation has loaded" replaced notification_reload_generation "$reload_generation"
     expect "the QML reload keeps the same Quickshell process" "$shell_qs_pid" "${shell_env[@]}" "$repo/bin/vgshell" pid
@@ -5201,7 +5161,6 @@ if stop_shell && start_shell "$repo" "$sandbox/notifications-restart-qs.log"; th
 else
   fail "the shell did not stop and start again for the Sound and Do Not Disturb restart"
 fi
-cp -p -- "$note_reload_probe_saved" "$note_reload_probe" || return 1
 
 # An app's own notification sound under Do Not Disturb or Sound off.
 # App audio uses only the sandbox's private PipeWire, WirePlumber and
@@ -5560,20 +5519,25 @@ LUA
   # Replay the quiet replacement the old metadata observer missed through
   # the shipped monitor callback. The private restart below also exercises
   # the real service without adding notification streams or node events.
-  node - "$repo/shell/plugins/vgs.notifications" "$repo" <<'JS'
+  note_sound_source="$repo/shell/plugins/vgs.notifications"
+  note_mutation_tree="$sandbox/tree-notifications-missed-rule-version"
+  note_mutant="$note_mutation_tree/shell/plugins/vgs.notifications/NotificationLogic.js"
+  mkdir -- "$note_mutation_tree" || return 1
+  install -D -m 644 -- "$note_sound_source/NotificationLogic.js" "$note_mutant" || return 1
+  python3 -B "$source_repo/scripts/smoke/mutate.py" notifications-missed-rule-version "$sandbox" || return 1
+  note_dump_body="$(python3 -B "$source_repo/scripts/smoke/mutate.py" --notifications-audio-body dump-line <"$note_sound_source/SoundRule.qml")" || return 1
+  note_hold_body="$(python3 -B "$source_repo/scripts/smoke/mutate.py" --notifications-audio-body hold-entry <"$note_sound_source/AppSounds.qml")" || return 1
+  node - "$note_sound_source" "$repo" "$note_mutant" "$note_dump_body" "$note_hold_body" <<'JS'
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
-const dir = process.argv[2];
-const { load } = require(process.argv[3] + '/bin/lib/qml-library.js');
-const logic = load(dir + '/NotificationLogic.js', { 'qs.Commons 1.0': { PageReference: load(process.argv[3] + '/shell/Commons/PageReference.js') } });
-const qml = fs.readFileSync(dir + '/SoundRule.qml', 'utf8');
-const match = qml.match(/function dumpLine\(text\) \{([\s\S]*?)\n    \}/);
-assert.ok(match, 'monitor callback must be exercised');
+const [dir, repo, mutant, dumpBody, holdBody] = process.argv.slice(2);
+const { load } = require(repo + '/bin/lib/qml-library.js');
+const modules = { 'qs.Commons 1.0': { PageReference: load(repo + '/shell/Commons/PageReference.js') } };
+const logic = load(dir + '/NotificationLogic.js', modules);
 function check(logic) {
     const context = { Logic: logic, metadataWatch: { metadataId: 31, pending: '' }, observed: 'previous', held: ['old'], stop(message) { throw new Error(message); }, console };
     vm.createContext(context);
-    vm.runInContext('function deliver(text) {' + match[1] + '\n}', context);
+    vm.runInContext('function deliver(text) {' + dumpBody + '\n}', context);
     const metadata = (id, entries) => ({ id, type: 'PipeWire:Interface:Metadata', props: { 'metadata.name': 'vgs-notification-sounds' }, metadata: entries });
     for (const [objects, version, held, id] of [
         [[{ id: 31, info: null }], '', [], 0],
@@ -5587,24 +5551,16 @@ function check(logic) {
     }
 }
 check(logic);
-const source = fs.readFileSync(dir + '/NotificationLogic.js', 'utf8');
-const guard = 'if (m.key === "version") next.version = typeof m.value === "string" ? m.value : "";';
-assert.equal(source.split(guard).length, 2);
-const mutant = source.replace(guard, 'if (m.key === "version") next.version = next.version;');
-const mutantContext = vm.createContext({});
-vm.runInContext(mutant.replace(/^\.pragma.*$/mg, '').replace(/^\.import.*$/mg, ''), mutantContext);
-assert.throws(() => check(mutantContext), assert.AssertionError, 'control: missing replacement version must fail');
+const mutantLogic = load(mutant, modules);
+assert.throws(() => check(mutantLogic), assert.AssertionError, 'control: missing replacement version must fail');
 console.log('notifications: metadata-order=pass control=missed-replacement-rejected');
-const appSounds = fs.readFileSync(dir + '/AppSounds.qml', 'utf8');
-const entry = appSounds.match(/function holdEntry\(pid\) \{([\s\S]*?)\n    \}/);
-assert.ok(entry, 'exercise the existing-stream hold writer');
 const heldNode = {};
 const freeNode = {};
 const context = { Logic: logic, ruleHold: { apps: ['smoke knock'] },
     streams: [{ serial: '9007199254740993', node: heldNode }, { serial: 'free-serial', node: freeNode, free: true }],
     holds: { '9007199254740993': { node: heldNode } }, Pipewire: { nodes: { values: [heldNode, freeNode] } } };
 vm.createContext(context);
-vm.runInContext('function holdEntry(pid) {' + entry[1] + '\n}', context);
+vm.runInContext('function holdEntry(pid) {' + holdBody + '\n}', context);
 assert.deepEqual(JSON.parse(context.holdEntry(42)), {
     pid: 42, apps: ['smoke knock'], roles: ['notification', 'event'], streams: ['9007199254740993'], released: ['free-serial'], deadlineMs: 15000
 }, 'the writer sends exact held and released serials without numeric conversion');
@@ -6258,7 +6214,10 @@ PY
   expect_poll "the sounds fixture is known for the shell's own sound" True plugin_known acme.sounds
   expect "enabling the sounds fixture for the shell's own sound is allowed" ok ipc shell setPluginEnabled acme.sounds true
   expect_poll "the sounds fixture builds for the shell's own sound" True record_exists acme.sounds
-  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(command -v pw-play)" | sentinel_stand_over "$shim/pw-play"
+  app_own_player="$(command -v pw-play)" || return 1
+  [[ $app_own_player == /* && $app_own_player != "$shim/pw-play" ]] || return 1
+  notifications_claim_sentinel "$shim/pw-play"
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$app_own_player" | sentinel_stand_over "$shim/pw-play"
   app_own_take="$sandbox/app-own-sound.wav"
   spawn "$sandbox/app-own-sound.log" "${shell_env[@]}" pw-record --target vgs-smoke-speakers -P '{ node.name = "app-take-recorder" stream.capture.sink = true }' --channels 1 --format s16 --rate 48000 "$app_own_take"
   app_own_rec="$spawn_pid"
@@ -6269,7 +6228,7 @@ PY
   kill -INT -- "-$app_own_rec" 2>/dev/null || true
   for _ in $(seq 1 30); do kill -0 "$app_own_rec" 2>/dev/null || break; sleep 0.1; done
   expect "the shell's own sound plays under Sound off" True python3 -c 'import sys; print(int(sys.argv[1]) >= 400)' "$(app_heard_ms "$app_own_take")"
-  sentinel_restore "$shim/pw-play"
+  notifications_restore_sentinel "$shim/pw-play"
   expect "disabling the sounds fixture is allowed" ok ipc shell setPluginEnabled acme.sounds false
   expect_poll "the sounds fixture is disabled" False plugin_enabled acme.sounds
   rm -rf -- "${app_sfx:?}"
@@ -6307,10 +6266,11 @@ expect "the latency observer slot is free" absent ipc smoke runnerRecord
 expect "notifications stop before the 100-row latency file" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the latency service is gone" False record_exists vgs.notifications
 mkdir -p -- "$home/.local/state/vgshell/notifications"
-python3 - "$repo/scripts/fixtures/notifications/state-v3.json" "$home/.local/state/vgshell/notifications/state.json" "$repo/scripts/smoke/fixtures/theme-image.jpg" "$repo/shell/plugins/vgs.notifications/NotificationLogic.js" <<'PYFIX'
-import json,pathlib,re,sys,time
-source,target,image,logic=map(pathlib.Path,sys.argv[1:]);v=json.loads(source.read_text())
-version=int(re.search(r'var STATE_VERSION = (\d+);',logic.read_text())[1])
+note_state_version="$(note_logic_value "$repo" STATE_VERSION)" || return 1
+python3 - "$repo/scripts/fixtures/notifications/state-v3.json" "$home/.local/state/vgshell/notifications/state.json" "$repo/scripts/smoke/fixtures/theme-image.jpg" "$note_state_version" <<'PYFIX'
+import json,pathlib,sys,time
+source,target,image=map(pathlib.Path,sys.argv[1:4]);v=json.loads(source.read_text())
+version=int(sys.argv[4])
 v.update(version=version, sound=True, dnd=False, readBefore=0, boot=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip())
 shift=int(time.time()*1000)-60000-v['history'][0]['timestamp']
 for row in v['history']:
@@ -6325,7 +6285,13 @@ mv -T -- "$home/.config/vgshell/theme.json.next" "$home/.config/vgshell/theme.js
 expect_poll "the 100-row timings use dark" vgs ipc smoke themeName
 expect "the latency history starts" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the latency service reads all hundred entries" 100 note_status history
-cat >"$repo/shell/NotificationLatencyProbe.qml" <<'QML'
+note_latency_probe_path="$repo/shell/NotificationLatencyProbe.qml"
+if ! (set -o noclobber; : >"$note_latency_probe_path"); then
+  fail "the notification row cannot acquire its latency observer"
+  return 1
+fi
+note_latency_probe="$note_latency_probe_path"
+cat >"$note_latency_probe" <<'QML'
 import QtQuick
 import QtQuick.Window
 import Quickshell
@@ -6529,7 +6495,7 @@ Scope {
     function record() { return reading; }
 }
 QML
-expect "the notification frame observer loads" ok ipc smoke runnerLoad "$repo/shell/NotificationLatencyProbe.qml"
+expect "the notification frame observer loads" ok ipc smoke runnerLoad "$note_latency_probe"
 panel_latency_record() { ipc smoke runnerRecord; }
 panel_latency_ready() { panel_latency_record | py_reply 'import json,sys;v=json.load(sys.stdin);print(v is not None and v["first"]>=0)'; }
 # The motion window runs 400 ms from the first full frame; the extra 300 ms
@@ -6771,7 +6737,10 @@ for geometry_theme in dark light; do
 done
 panel_geometry_evidence="$(mktemp -d "$smoke_log_dir/notifications-panel-geometry.XXXXXX")"
 cp -R -- "$panel_geometry_dir/." "$panel_geometry_evidence/"
-expect "the latency observer unloads" ok ipc smoke runnerDrop
+note_latency_drop_reply="$(ipc smoke runnerDrop)"
+expect "the latency observer unloads" ok printf '%s\n' "$note_latency_drop_reply"
+[[ $note_latency_drop_reply == ok ]] || return 1
+notifications_unlink_latency_probe
 expect "the latency history clears and resets refusal" ok notes clear-history
 write_theme "$panel_latency_saved_theme"
 expect_poll "the notification latency restores its original foreground" "$panel_latency_saved_ink" ipc smoke themeValue palette.foreground
@@ -6803,4 +6772,5 @@ expect "the images directory holds only what the stored entries own" '[]' orphan
 # sentinel comes back for every later row. The Slack curl delegate goes
 # too, while the shared AUR fixture remains.
 notifications_restore_standins
+notifications_restore_rebuild_readme
 notification_audio_restore

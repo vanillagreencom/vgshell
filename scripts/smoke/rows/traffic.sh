@@ -6,11 +6,17 @@
 # loads: scripts/fixtures/traffic/net-dev-after.txt scripts/fixtures/traffic/ss-after.txt scripts/fixtures/traffic/ss-before.txt scripts/smoke/fixtures/traffic/Service.qml scripts/smoke/fixtures/traffic/allow.sh -- a fixture a harness function the row calls starts or reads
 set -euo pipefail
 expected_errors+=('traffic: kill exit=1 kill: sending signal failed: No such process')
+if [[ $repo != "$sandbox/repo" || $shell_tree != "$repo" || $shell_host_path != "$sandbox/host-path" ||
+      -e $shim/bandwhich || -L $shim/bandwhich ]]; then
+  fail "Traffic needs the sandbox run tree and an unclaimed optional-tool stand-in"
+  return 1
+fi
 traffic_dir="$sandbox/traffic"
-mkdir -p -- "$traffic_dir"
+mkdir -m 700 -- "$traffic_dir"
 cp -- "$home/.config/vgshell/shell.json" "$traffic_dir/shell.json"
 traffic_source="$repo/shell/plugins/vgs.traffic"
 # loads: shell/plugins/vgs.traffic/Service.qml shell/plugins/vgs.traffic/Panel.qml -- the files the row patches
+# loads: scripts/qml_controls.py scripts/qml_source.py -- the source readers past the mutation process
 for file in Service.qml Panel.qml; do cp -- "$traffic_source/$file" "$traffic_dir/$file"; done
 cp -- "$traffic_source/tui/bandwhich.sh" "$traffic_dir/bandwhich.sh"
 cp -- "$repo/scripts/fixtures/traffic/net-dev-before.txt" "$traffic_dir/net-dev"
@@ -25,25 +31,80 @@ traffic_child="$spawn_pid"
 printf '{"Player": %d}\n' "$traffic_child" >"$traffic_dir/pids"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>%q\nif [[ -e %q ]]; then echo "kill: sending signal failed: No such process" >&2; exit 1; fi\n' "$traffic_dir/kills" "$traffic_dir/kill-fail" >"$traffic_dir/kill"
 chmod +x "$traffic_dir/ss" "$traffic_dir/readlink" "$traffic_dir/kill"
-cp -- "$repo/scripts/smoke/fixtures/tui/vgs.traffic/tui/bandwhich.sh" "$traffic_source/tui/bandwhich.sh"
-python3 - "$traffic_source/Service.qml" "$traffic_dir" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();root=sys.argv[2]
-for old,new in [('path: "/proc/net/dev"','path: "'+root+'/net-dev"'), ('["readlink", "-m", "--"]','["'+root+'/readlink", "-m", "--"]'), ('["ss", "-tinpeH", "state", "connected"]','["'+root+'/ss", "-tinpeH", "state", "connected"]'), ('["kill", "-TERM"]','["'+root+'/kill", "-TERM"]'),('shell.system.state["bandwhich-capture"]','root.fixtureCapture')]:
-    assert s.count(old)==1,old;s=s.replace(old,new)
-s=s.replace('shell !== null && shell.requirements.missing.indexOf("bandwhich") === -1', 'root.fixtureTool')
-s=s.replace('property bool registered: false','property bool registered: false\n    property bool fixtureTool: false\n    property var fixtureCapture: ({ state: "needed", reason: "capture-needed" })')
-s=s.replace('shell.ipc.handle("lease", root.lease);','shell.ipc.handle("lease", root.lease);\n            shell.ipc.handle("capture-fixture", arg => { const value = JSON.parse(arg); root.fixtureCapture = value; root.fixtureTool = value.tool === true; return "ok"; });')
-p.write_text(s)
-panel=pathlib.Path(sys.argv[1]).with_name("Panel.qml")
-s=panel.read_text();old='shell.tui.run("bandwhich")';assert s.count(old)==1
-s=s.replace(old, 'shell.tui.run("bandwhich", ["'+root+'/tui-hold"])')
-# A count of the row items the panel has built, read to show that a sample
-# changes rows in place.
-for old,new in [('property bool leased: false','property bool leased: false\n    property int rowsBuilt: 0'), ('                            cursor: listCursor\n','                            cursor: listCursor\n                            Component.onCompleted: root.rowsBuilt++\n')]:
-    assert s.count(old)==1,old;s=s.replace(old,new)
-panel.write_text(s)
-PY
+traffic_bandwhich_owned=false
+traffic_host_bandwhich="$shell_host_path/bandwhich"
+traffic_control_module=""
+traffic_tui_gate="$traffic_dir/tui-hold"
+traffic_tui_identity=""
+traffic_release_tui_gate() {
+  local identity
+  [[ -n $traffic_tui_identity ]] || return 0
+  [[ -f $traffic_tui_gate && ! -L $traffic_tui_gate && -O $traffic_tui_gate ]] || return 1
+  identity="$(stat -c '%d:%i' -- "$traffic_tui_gate")" || return 1
+  [[ $identity == "$traffic_tui_identity" ]] || return 1
+  unlink -- "$traffic_tui_gate" || return 1
+  traffic_tui_identity=""
+}
+traffic_install_bandwhich() {
+  [[ ! -e $shim/bandwhich && ! -L $shim/bandwhich ]] || return 1
+  traffic_bandwhich_owned=true
+  install -m 755 -- "$traffic_dir/bandwhich-present" "$shim/bandwhich"
+}
+traffic_remove_bandwhich() {
+  [[ $traffic_bandwhich_owned == true ]] || return 0
+  rm -f -- "${shim:?}/bandwhich" || return
+  traffic_bandwhich_owned=false
+}
+traffic_release_control() {
+  [[ -n $traffic_control_module ]] || return 0
+  release_plugin_control vgs.traffic "$traffic_control_module" || return
+  traffic_control_module=""
+}
+traffic_restore() {
+  local file status=0
+  traffic_release_tui_gate || status=1
+  traffic_release_control || status=1
+  # loads: shell/plugins/vgs.traffic/Service.qml shell/plugins/vgs.traffic/Panel.qml -- the files the row restores
+  for file in Service.qml Panel.qml; do cp -- "$traffic_dir/$file" "$traffic_source/$file" || status=1; done
+  cp -- "$traffic_dir/bandwhich.sh" "$traffic_source/tui/bandwhich.sh" || status=1
+  traffic_remove_bandwhich || status=1
+  if [[ -L $traffic_dir/host-bandwhich ]]; then
+    if [[ -e $traffic_host_bandwhich || -L $traffic_host_bandwhich ]] ||
+       ! mv -T -- "$traffic_dir/host-bandwhich" "$traffic_host_bandwhich"; then
+      status=1
+    fi
+  fi
+  user_config_restore "$traffic_dir/shell.json" || status=1
+  return "$status"
+}
+smoke_row_abandon=(traffic_restore)
+# Hide only the optional tool's link in the sandbox command catalog, so
+# the ordinary requirement reader sees the fixture change.
+if [[ -L $traffic_host_bandwhich ]]; then
+  mv -T -- "$traffic_host_bandwhich" "$traffic_dir/host-bandwhich"
+elif [[ -e $traffic_host_bandwhich ]]; then
+  fail "Traffic: the sandbox tool catalog did not contain a bandwhich link"
+  return 1
+fi
+printf '#!/usr/bin/env bash\nexit 0\n' >"$traffic_dir/bandwhich-present"
+traffic_fixture="$sandbox/tree-traffic-reader-fixture"
+mkdir -m 700 -- "$traffic_fixture"
+# The command operands resolve beside the sandbox's own running shell,
+# including after a behavior control publishes another plugin snapshot.
+for file in Service.qml Panel.qml; do
+  # loads: shell/plugins/vgs.traffic/Service.qml shell/plugins/vgs.traffic/Panel.qml -- install stages the two shipped files for mutation
+  install -D -m 644 -- "$traffic_source/$file" "$traffic_fixture/shell/plugins/vgs.traffic/$file"
+done
+if ! python3 -B "$repo/scripts/smoke/mutate.py" traffic-reader-fixture "$sandbox"; then
+  fail "Traffic: the reader fixture could not be prepared"
+  return 1
+fi
+for file in Service.qml Panel.qml; do
+  # loads: shell/plugins/vgs.traffic/Service.qml shell/plugins/vgs.traffic/Panel.qml -- publish the staged versions of those two shipped files
+  cp -- "$traffic_fixture/shell/plugins/vgs.traffic/$file" "$traffic_source/$file"
+done
+# The terminal verifies these bytes before adding the private hold.
+cp -- "$repo/scripts/smoke/fixtures/tui/vgs.traffic/tui/bandwhich.sh" "$traffic_source/tui/bandwhich.sh" || return 1
 traffic_read() { ipc smoke readInstance service vgs.traffic "$1"; }
 traffic_values() { ipc smoke statusValues vgs.traffic; }
 traffic_state() { traffic_values | py_reply 'import json,sys;print(json.dumps(json.load(sys.stdin)["traffic"]["state"]))'; }
@@ -112,14 +173,8 @@ traffic_click_mark() { # ROW
   expect_poll "the panel holds the keyboard again" true ipc smoke activeFocusIn panel vgs.traffic
 }
 traffic_click_kept() { expect "a row click leaves the list without keyboard focus" false ipc smoke readMatchingDescendant panel vgs.traffic ContentRow text "$1" highlighted; } # ROW
-traffic_panel_edit() { # OLD NEW
-  python3 - "$traffic_source/Panel.qml" "$1" "$2" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old,new=sys.argv[2:]
-assert s.count(old)==1,old;p.write_text(s.replace(old,new))
-PY
-}
 traffic_control_open() { # NAME
+  publish_plugin_control "traffic-$1" vgs.traffic traffic_control_module || return
   rescan "the $1 control is scanned"
   expect "the $1 control's widget is placed" ok ipc shell setPluginPlaced vgs.traffic true
   expect_poll "the $1 control's widget leases" 1 traffic_read leaseCount
@@ -130,6 +185,7 @@ traffic_control_close() { # NAME
   expect "the $1 control closes" ok ipc shell hide panel vgs.traffic
   expect "the $1 control's widget unplaces" ok ipc shell setPluginPlaced vgs.traffic false
   expect_poll "the $1 control releases every lease" 0 traffic_read leaseCount
+  traffic_release_control
 }
 rescan "Traffic's reader fixture is scanned"
 expect "Traffic enables" ok ipc shell setPluginEnabled vgs.traffic true
@@ -271,14 +327,13 @@ click 10 "$((mon_h - 10))" || fail "Traffic outside click failed"
 expect_poll "a click outside closes Traffic" hidden traffic_panel
 expect_poll "outside dismissal releases ss" 0 traffic_read socketLeaseCount
 expect "the keyboard popup is released" ok ipc smoke popupDrop traffic-keyboard
-# Actual requirement presence plus probe state seam, through production
-# status.act. The terminal stand-in never executes core/system.
-printf '#!/usr/bin/env bash\nexit 0\n' >"$shim/bandwhich"
-chmod +x "$shim/bandwhich"
+# The requirement catalog sees the row-owned tool. The capture fixture
+# supplies the reported step, while the terminal records the real action.
+traffic_install_bandwhich
 rescan "Traffic sees the optional tool"
 expect_poll "Traffic's widget reacquires after scan" 1 traffic_read leaseCount
 click_centre "$(bar_key)" vgs.traffic || fail "Traffic present-tool click failed"
-expect "the needed capture seam publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"needed","reason":"capture-needed","tool":true}'
+expect "the needed capture seam publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"needed","reason":"capture-needed"}'
 expect_poll "the installed optional tool shows the foot" true traffic_foot
 expect_poll "the foot offers Allow" true traffic_captured
 terminal_stand_in
@@ -289,26 +344,36 @@ expect "Allow uses the declared core system action" ok ipc smoke invokeInstance 
 expect_poll "Allow opens the core system step in a visible terminal" "$(core_words core/system 'System setup' org.vgs.tui system apply bandwhich-capture)" recorded
 release_runs
 expect_run_end "the capture terminal stand-in ends" core/system
-expect "the ready capture seam publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"ready","reason":"granted","tool":true}'
+expect "the ready capture seam publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"ready","reason":"granted"}'
 expect_poll "ready removes Allow" false traffic_captured
 # An absent step reads by the requirement Service.qml passes: bandwhich
 # found outside the trusted folders reads Not available with its why, and
 # a missing bandwhich names the install action, with another hint. The
 # row pins no wording.
-expect "the absent capture seam with bandwhich found publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing","tool":true}'
+expect "the absent capture seam with bandwhich found publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing"}'
 expect_poll "bandwhich outside the trusted folders reads Not available with a hint" '[false, false, true]' traffic_capture_reading
 traffic_found_hint="$(traffic_capture_hint)"
-expect "the absent capture seam with bandwhich missing publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing","tool":false}'
+traffic_remove_bandwhich
+rescan "Traffic sees the optional tool removed"
+expect_poll "the service finds no optional tool" false traffic_read bandwhichPresent
+expect "the absent capture seam with bandwhich missing publishes" ok ipc vgs.traffic invoke capture-fixture '{"state":"absent","reason":"bandwhich-missing"}'
 expect_poll "a missing bandwhich names the install action with a hint" '[true, "tools", true]' traffic_capture_reading
 if [[ $(traffic_capture_hint) != "$traffic_found_hint" ]]; then ok "the two absent readings give different hints"; else fail "the two absent readings give the same hint"; fi
-expect "the ready capture seam publishes again" ok ipc vgs.traffic invoke capture-fixture '{"state":"ready","reason":"granted","tool":true}'
+traffic_install_bandwhich
+rescan "Traffic sees the optional tool return"
+expect_poll "the service finds the optional tool again" true traffic_read bandwhichPresent
+expect "the ready capture seam publishes again" ok ipc vgs.traffic invoke capture-fixture '{"state":"ready","reason":"granted"}'
 expect_poll "ready again removes Allow" false traffic_captured
 click_centre "$(bar_key)" vgs.traffic || fail "Traffic ready-tool click failed"
 expect_poll "Traffic opens again after the capture terminal" shown traffic_panel
-: >"$traffic_dir/tui-hold"
+if ! (set -o noclobber; : >"$traffic_tui_gate"); then
+  fail "Traffic cannot acquire the private terminal hold"
+  return 1
+fi
+traffic_tui_identity="$(stat -c '%d:%i' -- "$traffic_tui_gate")" || return 1
 forget_record
 expect "See all launches the plugin's safe TUI fixture" ok ipc smoke invokeInstance panel vgs.traffic seeAll ""
-expect_poll "See all selects its declared TUI" "$(words vgs.traffic/bandwhich tui/bandwhich.sh "$traffic_dir/tui-hold")" recorded_tail
+expect_poll "See all selects its declared TUI" "$(words vgs.traffic/bandwhich tui/bandwhich.sh)" recorded_tail
 traffic_tui_window() { hypr -j clients | py_reply 'import json,sys; print(sum(c["class"]=="org.vgs.tui.wide" for c in json.load(sys.stdin)))'; }
 traffic_active_class() { hypr -j activewindow | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("class")))'; }
 expect_poll "See all opens one terminal" 1 traffic_tui_window
@@ -322,7 +387,7 @@ expect_poll "the second See all focuses its terminal" '"org.vgs.tui.wide"' traff
 expect "the second See all starts no second terminal" 1 traffic_tui_window
 kill "$traffic_other_pid" 2>/dev/null || true
 wait "$traffic_other_pid" 2>/dev/null || true
-rm -- "${traffic_dir:?}/tui-hold"
+traffic_release_tui_gate || return 1
 expect_run_end "the all-traffic terminal ends" vgs.traffic/bandwhich
 expect "Traffic closes after its footer cases" ok ipc shell hide panel vgs.traffic
 traffic_widget_box="$(ipc smoke instanceGeometry "$(bar_key)" vgs.traffic)"
@@ -339,11 +404,9 @@ expect_poll "no lease leaves ss running" false traffic_read ssRunning
 # A disposable panel that feeds its rows a plain list must fail the same
 # in-place assertion: the Repeater then rebuilds every row at each status
 # write. The control's log keeps the count it built.
-python3 - "$traffic_source/Panel.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='model: ScriptModel { values: root.rows; objectProp: "key" }'
-assert s.count(old)==1;s=s.replace(old,'model: root.rows');p.write_text(s)
-PY
+publish_plugin_control traffic-plain-list vgs.traffic traffic_control_module ||
+  { fail "could not publish the traffic-plain-list control"; return 1; }
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.traffic at ')
 rescan "the plain-list rows control is scanned"
 expect "the rows control's widget is placed" ok ipc shell setPluginPlaced vgs.traffic true
 expect_poll "the rows control's widget leases" 1 traffic_read leaseCount
@@ -356,45 +419,28 @@ printf '  control log: rows built %s -> %s while ss started %s -> %s\n' "$traffi
 expect "the rows control closes" ok ipc shell hide panel vgs.traffic
 expect "the rows control's widget unplaces" ok ipc shell setPluginPlaced vgs.traffic false
 expect_poll "the rows control releases every lease" 0 traffic_read leaseCount
-python3 - "$traffic_source/Panel.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='model: root.rows'
-assert s.count(old)==1;s=s.replace(old,'model: ScriptModel { values: root.rows; objectProp: "key" }');p.write_text(s)
-PY
+traffic_release_control
 # A disposable panel whose cursor sits in the rows' Column must fail the
 # hover read: the shown plate is laid out as the first row.
-traffic_list_cursor=$'                ListCursor { id: listCursor }\n'
-traffic_entries_open=$'                    id: entries\n                    width: parent.width\n'
-traffic_panel_edit "$traffic_list_cursor" ""
-traffic_cursor_in_column=$'                    ListCursor { id: listCursor }\n'
-traffic_panel_edit "$traffic_entries_open" "$traffic_entries_open$traffic_cursor_in_column"
-traffic_control_open "cursor-in-column"
+traffic_control_open "cursor-in-column" || { fail "the cursor control could not be prepared"; return 1; }
 traffic_hover_mark Player Browser
 traffic_hover_control() { (failures=0 behaviour_failures=0; traffic_hover_kept Player >"$traffic_dir/hover-control.log"; echo "$failures"); }
 expect "a cursor in the rows' Column breaks the hover test" 1 traffic_hover_control
 sed 's/^ */  control log: /' "$traffic_dir/hover-control.log"
 rest_pointer
 traffic_control_close "cursor-in-column"
-traffic_panel_edit "$traffic_entries_open$traffic_cursor_in_column" "$traffic_entries_open"
-traffic_panel_edit $'                Column {\n                    id: entries\n' "$traffic_list_cursor"$'                Column {\n                    id: entries\n'
 # A disposable panel whose row click takes the keyboard, as before, must
 # fail the click read.
-traffic_click_act='root.act(modelData, "menu", false);'
-traffic_panel_edit "$traffic_click_act" "$traffic_click_act appList.forceActiveFocus(Qt.MouseFocusReason);"
-traffic_control_open "click-focus"
+traffic_control_open "click-focus" || { fail "the click-focus control could not be prepared"; return 1; }
 traffic_click_mark Browser
 traffic_click_control() { (failures=0 behaviour_failures=0; traffic_click_kept Browser >"$traffic_dir/click-control.log"; echo "$failures"); }
 expect "a click that takes the keyboard breaks the click test" 1 traffic_click_control
 sed 's/^ */  control log: /' "$traffic_dir/click-control.log"
 traffic_control_close "click-focus"
-traffic_panel_edit "$traffic_click_act appList.forceActiveFocus(Qt.MouseFocusReason);" "$traffic_click_act"
 # A disposable panel with the wrong initial target must fail the same
 # search-focus assertion used before any click in the first open.
-python3 - "$traffic_source/Panel.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='readonly property Item initialFocus: search'
-assert s.count(old)==1;s=s.replace(old,'readonly property Item initialFocus: root');p.write_text(s)
-PY
+publish_plugin_control traffic-wrong-initial-focus vgs.traffic traffic_control_module ||
+  { fail "could not publish the traffic-wrong-initial-focus control"; return 1; }
 rescan "the wrong initial focus control is scanned"
 expect "the focus control's widget is placed" ok ipc shell setPluginPlaced vgs.traffic true
 expect_poll "the focus control's widget leases" 1 traffic_read leaseCount
@@ -406,18 +452,11 @@ expect "the wrong initial target breaks the focus test" 1 traffic_focus_control
 expect "the focus control closes" ok ipc shell hide panel vgs.traffic
 expect "the focus control's widget unplaces" ok ipc shell setPluginPlaced vgs.traffic false
 expect_poll "the focus control releases every lease" 0 traffic_read leaseCount
-python3 - "$traffic_source/Panel.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='readonly property Item initialFocus: root'
-assert s.count(old)==1;s=s.replace(old,'readonly property Item initialFocus: search');p.write_text(s)
-PY
+traffic_release_control
 # A disposable production panel copy omits its close release. Its reading
 # must report a surviving lease after Escape and widget unplacement.
-python3 - "$traffic_source/Panel.qml" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]);s=p.read_text();old='if (leased && shell !== null) shell.ipc.call("lease", JSON.stringify({ id: String(root), open: false }));'
-assert s.count(old)==1;s=s.replace(old,'if (false) shell.ipc.call("lease", JSON.stringify({ id: String(root), open: false }));');p.write_text(s)
-PY
+publish_plugin_control traffic-dropped-panel-release vgs.traffic traffic_control_module ||
+  { fail "could not publish the traffic-dropped-panel-release control"; return 1; }
 rescan "the dropped panel release control is scanned"
 expect "the release control's widget is placed" ok ipc shell setPluginPlaced vgs.traffic true
 expect_poll "the release control's widget leases" 1 traffic_read leaseCount
@@ -426,15 +465,11 @@ expect_poll "the release control's panel leases" 1 traffic_read socketLeaseCount
 expect "the release control closes" ok ipc shell hide panel vgs.traffic
 expect "the release control's widget unplaces" ok ipc shell setPluginPlaced vgs.traffic false
 expect_poll "the control leaves its dropped panel lease" 1 traffic_read leaseCount
-traffic_release_control() { (failures=0 behaviour_failures=0; expect "the panel must release its lease" 0 traffic_read leaseCount >"$traffic_dir/release-control.log"; echo "$failures"); }
-expect "a dropped release breaks the lease test" 1 traffic_release_control
+traffic_dropped_release_control() { (failures=0 behaviour_failures=0; expect "the panel must release its lease" 0 traffic_read leaseCount >"$traffic_dir/release-control.log"; echo "$failures"); }
+expect "a dropped release breaks the lease test" 1 traffic_dropped_release_control
 expect "Traffic disables after its row" ok ipc shell setPluginEnabled vgs.traffic false
 expect_poll "the service is destroyed" False record_exists vgs.traffic
-# loads: shell/plugins/vgs.traffic/Service.qml shell/plugins/vgs.traffic/Panel.qml -- the files the row restores
-for file in Service.qml Panel.qml; do cp -- "$traffic_dir/$file" "$traffic_source/$file"; done
-cp -- "$traffic_dir/bandwhich.sh" "$traffic_source/tui/bandwhich.sh"
-rm -f -- "${shim:?}/bandwhich"
-cp -- "$traffic_dir/shell.json" "$home/.config/vgshell/shell.json.next"
-mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
+traffic_restore
+smoke_row_abandon=()
 rescan "Traffic restores its files and configuration"
 rest_pointer

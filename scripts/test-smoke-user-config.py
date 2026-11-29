@@ -232,7 +232,10 @@ class RestoreTests(unittest.TestCase):
         for name in required:
             path = REPO / "scripts/smoke/rows" / (name + ".sh")
             text = path.read_text().replace("\r\n", "\n")
-            if any(line.startswith("user_config_restore ") for line in text.splitlines()):
+            if any(
+                line.lstrip(" \t").startswith(("user_config_restore ", "user_config_restore\t"))
+                for line in text.splitlines()
+            ):
                 consumers.add(path.stem)
         self.assertTrue(required <= consumers, "a repaired row bypasses the restore owner")
 

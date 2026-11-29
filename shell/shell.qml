@@ -162,6 +162,7 @@ ShellRoot {
     // The Hyprland layer's one writer, in the runner's shell alone.
     LazyLoader {
         id: hyprland
+        objectName: "vgs-hyprland-layer-loader"
         active: root.guarded
         HyprlandLayer {}
     }

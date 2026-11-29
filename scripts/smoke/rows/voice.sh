@@ -134,6 +134,7 @@
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Ui/feedback/shaders/* -- a run-time load by a computed name
 # loads: bin/vgshell-tui -- a load past a process the row runs, or a copy
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/plugins/vgs.voice/* -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/LayerHost.qml shell/Hosts/NoticeHost.qml -- a startup file the row observes
 set -euo pipefail
 
@@ -141,6 +142,60 @@ voice_installed="$sandbox/voice-model-installed"
 voice_bridge_log="$sandbox/voice-bridge.log"
 voice_bridge_drop="$sandbox/voice-bridge-drop"
 voice_theme="$home/.config/vgshell/theme.json"
+voice_motion_owned=false
+voice_control_phase=none
+voice_control_source=""
+voice_restore_file() { # SAVED TARGET
+  cp -p -- "$1" "$2.voice-next" && mv -T -- "$2.voice-next" "$2"
+}
+voice_edit_control() { # TARGET
+  local target="$1" staged="$1.voice-next"
+  [[ -f $target && ! -L $target ]] || return 1
+  cp -p -- "$target" "$staged" || return
+  python3 - "$staged" || return
+  mv -T -- "$staged" "$target"
+}
+voice_restore_control() {
+  case "$voice_control_phase" in
+    none) return 0 ;;
+    catalog)
+      release_plugin_control vgs.voice "$voice_control_source" || return
+      voice_control_source=""
+      ;;
+    manifest) voice_restore_file "$sandbox/voice-manifest-before" "$voice_manifest" ;;
+    *) return 1 ;;
+  esac || return
+  voice_control_phase=none
+}
+voice_abandon_controls() {
+  local status=0
+  if [[ $voice_control_phase != none || $voice_motion_owned == true ]]; then
+    # The running instance owns its published snapshot. The catalog link
+    # can be removed even if stopping that instance fails.
+    if [[ $voice_control_phase == catalog ]]; then voice_restore_control || status=1; fi
+    stop_shell || return
+  fi
+  voice_motion_restore || status=1
+  voice_restore_control || status=1
+  return "$status"
+}
+smoke_row_abandon=(voice_abandon_controls)
+voice_publish_control() { # MUTATION
+  if ! publish_plugin_control "$1" vgs.voice voice_control_source; then
+    fail "Voice could not publish control $1"
+    return 1
+  fi
+  voice_control_phase=catalog
+}
+voice_plugin_source() {
+  ipc shell listPlugins | py_reply 'import json,sys; print(next((p["dir"] for p in json.load(sys.stdin)["plugins"] if p["id"] == "vgs.voice"), "absent"))'
+}
+voice_rescan_control() { # VARIANT
+  rescan "the Voice $1 control copy is scanned"
+  if [[ $voice_control_phase == catalog ]]; then
+    expect "Voice loads the $1 control from the sandbox catalog" "$home/.config/vgshell/plugins/vgs.voice" voice_plugin_source
+  fi
+}
 voice_stub="$shim/voxtype"
 voice_wtype="$shim/wtype"
 voice_feedback="$sandbox/voice-feedback-value"
@@ -405,8 +460,9 @@ voice_frames_quiet() {
 # (VGS-1447).
 voice_motion_still() {
   local name
-  if [[ -e $voice_theme ]]; then cp -- "$voice_theme" "$sandbox/voice-theme-before"; else rm -f -- "$sandbox/voice-theme-before"; fi
+  if [[ -e $voice_theme ]]; then cp -- "$voice_theme" "$sandbox/voice-theme-before" || return; else rm -f -- "$sandbox/voice-theme-before" || return; fi
   name="$(ipc smoke themeValue name)" || return 1
+  voice_motion_owned=true
   python3 - "$voice_theme" "$name" <<'PY'
 import json, os, sys
 path, name = sys.argv[1], json.loads(sys.argv[2])
@@ -418,7 +474,9 @@ os.replace(path + ".tmp", path)
 PY
 }
 voice_motion_restore() {
-  if [[ -e $sandbox/voice-theme-before ]]; then mv -T -- "$sandbox/voice-theme-before" "$voice_theme"; else rm -f -- "$voice_theme"; fi
+  [[ $voice_motion_owned == true ]] || return 0
+  if [[ -e $sandbox/voice-theme-before ]]; then mv -T -- "$sandbox/voice-theme-before" "$voice_theme" || return; else rm -f -- "$voice_theme" || return; fi
+  voice_motion_owned=false
 }
 # The orb watched for two seconds at motion scale 0 while transcribing; the
 # theme and the watcher are put back whatever the reading. The two seconds
@@ -434,7 +492,7 @@ voice_still_frames() { # LABEL WANT
   expect_poll "$1: transcribing presents the display" presented voice_osd
   expect "$1: the display's window is watched" ok ipc smoke watchLayerFrames vgs.voice
   expect_poll "$1: the transcribing orb presents frames" advancing voice_frames_advancing
-  voice_motion_still || fail "$1: zero motion is written to the theme file"
+  voice_motion_still || { fail "$1: zero motion is written to the theme file"; return 1; }
   expect_poll "$1: zero motion reaches the shell" 0 ipc smoke themeValue motion.scale
   expect "$1: the orb's frames read $settled at zero motion" "$settled" voice_frames_settled
   expect "$1" "$2" voice_frames_quiet
@@ -853,24 +911,14 @@ expect_poll "the daemon reads idle after the fixture's recording" "ready idle -"
 # while nobody records; each fails the reading it breaks. Each copy is put
 # back before the next.
 expected_errors+=('WARN qml: voice: stop refused: dictation=not-holder holder=acme\.dictation')
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.voice at ')
 for voice_other_mutant in holder toggle; do
-  voice_other_file="$repo/shell/plugins/vgs.voice/VoiceLogic.js"
-  [[ $voice_other_mutant != toggle ]] || voice_other_file="$repo/shell/plugins/vgs.voice/Service.qml"
-  cp -- "$voice_other_file" "$sandbox/voice-other-before"
   expect "disabling Voice for the $voice_other_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-  python3 - "$voice_other_file" "$voice_other_mutant" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); assert not p.is_symlink()
-needle, replacement = {
-    "holder": ("if (state.holder === HOLDER) return { own: true, phase: state.phase };", 'if (state.holder !== "") return { own: true, phase: state.phase };'),
-    "toggle": ("return dictationState.holder === VoiceLogic.HOLDER ? stop() : start();", 'return dictationState.holder !== "" ? stop() : start();'),
-}[sys.argv[2]]
-s = p.read_text(); assert s.count(needle) == 1
-changed = s.replace(needle, replacement); assert changed != s
-p.write_text(changed)
-PY
-  rescan "the Voice $voice_other_mutant control copy is scanned"
+  case "$voice_other_mutant" in
+    holder) voice_publish_control voice-holder-foreign ;;
+    toggle) voice_publish_control voice-holder-toggle ;;
+  esac
+  voice_rescan_control "$voice_other_mutant"
   expect "enabling Voice for the $voice_other_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice true
   expect_poll "Voice builds for the $voice_other_mutant control" True record_exists vgs.voice
   expect_poll "control: the daemon reads idle for the $voice_other_mutant copy" "ready idle -" voice_state
@@ -883,9 +931,10 @@ PY
   expect "control: the fixture cancels its recording beside the $voice_other_mutant copy" ok voice_other cancel
   expect_poll "control: the daemon reads idle after the $voice_other_mutant copy" "ready idle -" voice_state
   expect "disabling Voice after the $voice_other_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-  cp -- "$sandbox/voice-other-before" "$voice_other_file"
+  voice_restore_control
 done
 rescan "the shipped Voice service is scanned again"
+expect "Voice returns to its bundled service after the holder controls" "$repo/shell/plugins/vgs.voice" voice_plugin_source
 expect "enabling Voice after the holder controls is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "Voice builds after the holder controls" True record_exists vgs.voice
 expect "disabling the dictation fixture is allowed" ok ipc shell setPluginEnabled acme.dictation false
@@ -1014,24 +1063,9 @@ expect_poll "idle unmaps the display again" unmapped voice_osd
 # rule; the same assertion must fail. Each copy is put back before the
 # next.
 for voice_osd_mutant in idle mask motion; do
-  voice_osd_file="$repo/shell/plugins/vgs.voice/Osd.qml"
-  [[ $voice_osd_mutant != motion ]] || voice_osd_file="$repo/shell/plugins/vgs.voice/Plasma.qml"
-  cp -- "$voice_osd_file" "$sandbox/voice-osd-before"
   expect "disabling Voice for the $voice_osd_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-  python3 - "$voice_osd_file" "$voice_osd_mutant" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); assert not p.is_symlink()
-needle, replacement = {
-    "idle": ("service !== null && service.osdActive && screen !== null", "service !== null && screen !== null"),
-    "mask": ("property var inputItems: []", "property var inputItems: []\n    property bool inputAll: true"),
-    "motion": ("root.active && root.visible && root.look.motion.scale > 0", "root.active && root.visible"),
-}[sys.argv[2]]
-s = p.read_text(); assert s.count(needle) == 1
-changed = s.replace(needle, replacement); assert changed != s
-p.write_text(changed)
-PY
-  rescan "the Voice $voice_osd_mutant control copy is scanned"
+  voice_publish_control "voice-osd-$voice_osd_mutant"
+  voice_rescan_control "$voice_osd_mutant"
   expect "enabling Voice for the $voice_osd_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice true
   expect_poll "Voice builds for the $voice_osd_mutant control" True record_exists vgs.voice
   case "$voice_osd_mutant" in
@@ -1051,9 +1085,10 @@ PY
       voice_still_frames "control: a driver that ignores the motion scale presents frames at zero motion" swapped ;;
   esac
   expect "disabling Voice after the $voice_osd_mutant control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-  cp -- "$sandbox/voice-osd-before" "$voice_osd_file"
+  voice_restore_control
 done
 rescan "the shipped Voice display is scanned again"
+expect "Voice returns to its bundled display after the display controls" "$repo/shell/plugins/vgs.voice" voice_plugin_source
 expect "enabling Voice after the display controls is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "Voice builds after the display controls" True record_exists vgs.voice
 
@@ -1188,8 +1223,9 @@ expect "Not now drops the Configure" '{}' voice_resumes
 # the script and raises no notice.
 voice_manifest="$repo/shell/plugins/vgs.voice/manifest.json"
 cp -- "$voice_manifest" "$sandbox/voice-manifest-before"
+voice_control_phase=manifest
 expect "disabling Voice for the requires control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-python3 - "$voice_manifest" <<'PY'
+voice_edit_control "$voice_manifest" <<'PY'
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1]); assert not p.is_symlink()
@@ -1208,7 +1244,7 @@ expect_poll "control: a Configure without requires launches its script" "$(words
 expect "control: a Configure without requires raises no notice" null notice_shown
 expect_run_end "control: the Configure run ends" vgs.voice/configure
 expect "disabling Voice after the requires control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-cp -- "$sandbox/voice-manifest-before" "$voice_manifest"
+voice_restore_control
 rescan "the shipped Voice manifest is scanned again"
 expect "enabling Voice after the requires control is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "Voice builds after the requires control" True record_exists vgs.voice
@@ -1390,26 +1426,16 @@ expect_poll "continuing failure leaves no child or follower" 'daemon=0 follower=
 # Control: remove the pending result from the same correction branch.
 # The child still fails, but the same user start no longer opens its page.
 settings_page_close vgs.voice
-voice_pending_file="$repo/shell/plugins/vgs.voice/Service.qml"
-cp -- "$voice_pending_file" "$sandbox/voice-pending-before"
 expect "disabling Voice for the pending correction control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-python3 - "$voice_pending_file" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); assert not p.is_symlink()
-needle = ' || answer === "refused: dictation=daemon-starting"'
-s = p.read_text(); assert s.count(needle) == 1
-changed = s.replace(needle, ""); assert changed != s
-p.write_text(changed)
-PY
-rescan "the Voice pending correction control copy is scanned"
+voice_publish_control voice-pending-correction
+voice_rescan_control "pending correction"
 expect "enabling Voice for the pending correction control is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "control: Voice reads the continuing child failure" "failed idle -" voice_state
 expect "control: a user start still reports pending" 'refused: dictation=daemon-starting' voice_toggle
 expect_poll "control: the pending retry still ends in actual failure" "failed idle -" voice_state
 expect "control: ignoring pending leaves the correction window closed" 0 window_count Plugins
 expect "disabling Voice after the pending correction control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-cp -- "$sandbox/voice-pending-before" "$voice_pending_file"
+voice_restore_control
 rescan "the shipped Voice correction branch is scanned again"
 expect "enabling Voice after the pending correction control is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "the restored service reads the continuing child failure" "failed idle -" voice_state
@@ -1548,19 +1574,9 @@ expect "the shell is the one that ran before the step, with no restart" "$voice_
 # service's handler that would restart has run once Voice reads the end,
 # so the core's record reads elsewhere then; the stand-in's notes are read
 # over three times the shipped restart's time, at least two seconds.
-voice_restart_file="$repo/shell/plugins/vgs.voice/VoiceLogic.js"
-cp -- "$voice_restart_file" "$sandbox/voice-restart-before"
 expect "disabling Voice for the stop-other control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-python3 - "$voice_restart_file" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); assert not p.is_symlink()
-needle, replacement = 'var RESTART_TUIS = ["configure", "model", "stop-other"];', 'var RESTART_TUIS = ["configure", "model"];'
-s = p.read_text(); assert s.count(needle) == 1
-changed = s.replace(needle, replacement); assert changed != s
-p.write_text(changed)
-PY
-rescan "the Voice stop-other control copy is scanned"
+voice_publish_control voice-restart-stop-other
+voice_rescan_control "stop-other"
 expect "enabling Voice for the stop-other control is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "Voice builds for the stop-other control" True record_exists vgs.voice
 expect_poll "control: the copy reads the core's daemon ready" "ready idle -" voice_state
@@ -1572,7 +1588,8 @@ expect "control: Voice still reads the daemon elsewhere" "elsewhere idle -" voic
 expect "control: Voice still reports the other service to stop" stop voice_setup_offered
 expect "control: no stand-in daemon runs" "daemon=0 follower=0 other=0" dictation_processes all
 expect "disabling Voice after the stop-other control is allowed" ok ipc shell setPluginEnabled vgs.voice false
-cp -- "$sandbox/voice-restart-before" "$voice_restart_file"
+voice_restore_control
+smoke_row_abandon=()
 rescan "the shipped Voice logic is scanned again after the stop-other control"
 expect "enabling Voice after the stop-other control is allowed" ok ipc shell setPluginEnabled vgs.voice true
 expect_poll "Voice builds after the stop-other control" True record_exists vgs.voice

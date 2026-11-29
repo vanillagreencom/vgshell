@@ -53,9 +53,12 @@
 # controls read after a native key marker on the same virtual keyboard.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Hosts/SummonHost.qml shell/Hosts/SummonLayer.qml shell/Ui/layout/SurfaceHeight.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
+# loads: shell/plugins/vgs.notifications/Panel.qml -- the QML source the row copies for the trace
 set -euo pipefail
-# The rows' cards hold an image that is not on disk.
-expected_errors+=('MediaSlot[.]qml.*Cannot open: file://' 'QML Loader [(]parent or ancestor of Image[)].*Cannot open: file://')
+# The cards hold an image that is not on disk, and the trace shadows the stock plugin.
+expected_errors+=('MediaSlot[.]qml.*Cannot open: file://' 'QML Loader [(]parent or ancestor of Image[)].*Cannot open: file://'
+  'plugins: hidden by a higher-precedence plugin with the same id: vgs[.]notifications at ')
 
 nk_hypr_lua="$home/.config/hypr/hyprland.lua"
 nk_press() { type_keys -M logo -k n -m logo; }
@@ -299,6 +302,40 @@ nk_warm_evidence() { # PRE-KEY INSTANCE LOG LINE STAGE STATUS
   nk_listing_end="${nk_listing_end:-$EPOCHREALTIME}"
   nk_unlisted_evidence "$1" "$2" "$3" warm >&2 || printf 'notification-unlisted-evidence: write-failed\n' >&2
 }
+nk_trace_release() {
+  local reply
+  reply="$(ipc smoke notificationKeyTraceStop)" || return
+  [[ $reply == ok ]] || { printf '%s\n' "$reply" >&2; return 1; }
+}
+nk_trace_inbox() { # READING TOGGLE...
+  local reply status=0
+  reply="$(ipc smoke notificationKeyTraceStart)" || return
+  [[ $reply == ok ]] || { printf '%s\n' "$reply" >&2; return 1; }
+  "$@" || status=$?
+  nk_trace_release || return
+  return "$status"
+}
+nk_control_module=""
+nk_release_control() {
+  [[ -n $nk_control_module ]] || return 0
+  release_plugin_control vgs.notifications "$nk_control_module" || return
+  nk_control_module=""
+}
+nk_panel_copy() { # MUTATION SOURCE
+  local name="$1" source="$2" tree="$sandbox/tree-$1"
+  mkdir -m 700 -- "$tree" &&
+    install -D -m 644 -- "$source" "$tree/$nk_panel_relative" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox"
+}
+nk_restore_panel() {
+  local before=$failures status=0
+  nk_trace_release || status=1
+  nk_release_control || status=1
+  cp -- "$sandbox/Panel.qml.keys-pristine" "$nk_panel" || return
+  rescan "a rescan removes the panel event instrumentation at row cleanup" || status=1
+  (( failures == before )) || status=1
+  return "$status"
+}
 # One open, read at the list top and at the full scroll travel. The end
 # reading checks the bottom without requiring the first card in view.
 # A fixed train, decided before input. Each event moves less than a
@@ -517,7 +554,7 @@ print("end" if v["contentY"]>0 and v["contentY"]>=v["contentHeight"]-v["height"]
   artifact="$(mktemp -d "$smoke_log_dir/notifications-height.XXXXXX")" || return
   tail -n +"$((trace + 1))" -- "$instance_log" >"$artifact/instance.log"
   printf 'result=%s\nplan=%s\n' "$stable" "$plan" >"$artifact/result.txt"
-  cp -- "$nk_panel" "$artifact/Panel.qml"
+  cp -- "${nk_control_module:-${nk_panel%/*}}/Panel.qml" "$artifact/Panel.qml" || return
   printf 'notification-height-artifact: %s\n' "$artifact" >&2
   read -r x y < <(nk_panel_outside_point) && hover "$x" "$y"
   nk_close_start="$EPOCHREALTIME"
@@ -965,80 +1002,42 @@ expect_poll "the long inbox holds its forty cards alone" 40 note_status history
 geometry expect "a long inbox opened by the key eight times shows its first card whole each time" fits long_inbox_cut nk_press
 ok "long inbox readings: $(long_inbox_readings)"
 expect "a second Super+N that reaches the shell while the first closes the long inbox opens it again as one panel the service knows" kept nk_second_press
-nk_panel="$repo/shell/plugins/vgs.notifications/Panel.qml"
+nk_panel_relative=shell/plugins/vgs.notifications/Panel.qml
+nk_panel="$repo/$nk_panel_relative"
+nk_panel_events="$sandbox/tree-notifications-panel-events/$nk_panel_relative"
+nk_panel_height="$sandbox/tree-notifications-panel-height/$nk_panel_relative"
 cp -- "$nk_panel" "$sandbox/Panel.qml.keys-pristine"
+smoke_row_abandon=(nk_restore_panel)
 expect "disabling notifications before height tracing is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the height-trace copy has no registered or installed inbox binding" 0 note_shortcuts
-nk_service="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$nk_service" "$sandbox/Service.qml.keys-events-pristine"
-# These are sandbox copies, not a product diagnostics API. The callback
-# marker is inside the registered handler; panel construction and close
-# markers follow the same instance log, so their ordering is retained even
-# if the panel disappears before the first listing read.
-python3 - "$nk_service" "$nk_panel" <<'PY_OPEN_EVENTS'
-from pathlib import Path
-import sys
-for file, changes in (
-    (sys.argv[1], [
-        ('shell.shortcut.register("inbox", "Notification inbox", () => root.togglePanel());',
-         'shell.shortcut.register("inbox", "Notification inbox", () => { console.log("notification-key-event:" + JSON.stringify({ event: "inbox-callback", at_ms: Date.now(), panelOpen: root.panelOpen })); return root.togglePanel(); });'),
-    ]),
-    (sys.argv[2], [
-        ('Component.onCompleted: Qt.callLater(() => initialLayoutReady = true)',
-         'Component.onCompleted: { console.log("notification-key-event:" + JSON.stringify({ event: "panel-created", at_ms: Date.now() })); Qt.callLater(() => initialLayoutReady = true); }'),
-        ('    function open(payloadJson) {',
-         '    function open(payloadJson) {\n        console.log("notification-key-event:" + JSON.stringify({ event: "panel-open", at_ms: Date.now() }));'),
-        ('    function close() {',
-         '    function close() {\n        console.log("notification-key-event:" + JSON.stringify({ event: "panel-closed", at_ms: Date.now() }));'),
-    ]),
-):
-    path = Path(file)
-    before = path.read_text()
-    after = before
-    for needle, replacement in changes:
-        assert after.count(needle) == 1, needle
-        after = after.replace(needle, replacement)
-    assert after != before
-    path.write_text(after)
-PY_OPEN_EVENTS
-cp -- "$nk_panel" "$sandbox/Panel.qml.keys-open-events"
-python3 - "$nk_panel" <<'PY_HEIGHT_TRACE'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]);s=p.read_text()
-needle="        if (cached.height === height) return;"
-assert s.count(needle)==1
-trace='        console.log("notification-height-trace:" + JSON.stringify({ key: key, summary: rows[indexOfKey(key)].summary, old: cached.height, height: height }));\n'
-p.write_text(s.replace(needle,trace+needle))
-PY_HEIGHT_TRACE
+# Probe marks entry to the shortcut handler. The disposable panel records
+# construction, open and close before its instance can disappear, and
+# observes the old cache value even when the measured height is unchanged.
+if ! nk_panel_copy notifications-panel-events "$nk_panel" ||
+   ! nk_panel_copy notifications-panel-height "$nk_panel_events" ||
+   ! cp -- "$nk_panel_height" "$nk_panel"; then
+  fail "the notification panel trace copy could not be prepared"
+  return 1
+fi
 rescan "a rescan reads height tracing"
 expect "enabling height tracing is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the height-traced service is built" True record_exists vgs.notifications
 expect_poll "the inbox shortcut is listed beside the height-traced service" 1 note_shortcuts
-geometry expect "the long inbox list reaches the panel bottom at both scroll ends" "top=fits end=fits" long_inbox_ends nk_press
-nk_panel="$repo/shell/plugins/vgs.notifications/Panel.qml"
+geometry expect "the long inbox list reaches the panel bottom at both scroll ends" "top=fits end=fits" nk_trace_inbox long_inbox_ends nk_press
 # Control: a real list with a reserved bottom gap fails both scroll ends.
 expect "disabling notifications before the bottom-gap copy is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the bottom-gap copy has no inbox shortcut yet" 0 note_shortcuts
-cp -- "$nk_panel" "$sandbox/Panel.qml.keys-kept"
-python3 - "$nk_panel" <<'PY_BOTTOM_GAP'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); text=p.read_text()
-needle="            anchors.fill: parent\n"
-assert text.count(needle)==1
-replacement="            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom; bottomMargin: Math.max(root.look.header.gap, column.stickyGap) }\n"
-p.write_text(text.replace(needle,replacement))
-PY_BOTTOM_GAP
+publish_plugin_control notifications-bottom-gap vgs.notifications nk_control_module ||
+  { fail "could not publish the notifications-bottom-gap control"; return 1; }
 rescan "a rescan reads the bottom-gap copy"
 expect "enabling notifications with the bottom-gap copy is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the bottom-gap service is built" True record_exists vgs.notifications
 expect_poll "the inbox shortcut is listed beside the bottom-gap service" 1 note_shortcuts
-geometry expect "control: a real reserved bottom gap fails at both ends" "top=bottom-gap=list end=bottom-gap=list" long_inbox_ends nk_press
-cp -- "$sandbox/Panel.qml.keys-kept" "$nk_panel"
+geometry expect "control: a real reserved bottom gap fails at both ends" "top=bottom-gap=list end=bottom-gap=list" nk_trace_inbox long_inbox_ends nk_press
+nk_release_control
 rescan "a rescan restores the row-free panel"
 expect_poll "the restored panel service is built" True record_exists vgs.notifications
-cp -- "$sandbox/Panel.qml.keys-open-events" "$nk_panel"
+cp -- "$nk_panel_events" "$nk_panel"
 rescan "a rescan removes the temporary height trace"
 notes dismiss-all >/dev/null # `none` once every toast's clock ran out
 expect "clearing the long inbox's history is allowed" ok notes clear-history
@@ -1069,23 +1068,16 @@ geometry expect "a long inbox opened by the key eight times in a short room show
 ok "short room long inbox readings: $(long_inbox_readings)"
 expect "disabling the notifications before the whole-height list copy is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the compositor lists no inbox shortcut before the whole-height list copy" 0 note_shortcuts
-cp -- "$nk_panel" "$sandbox/Panel.qml.keys-kept"
-python3 - "$nk_panel" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = "        height: Math.max(0, Math.min(listScroll.implicitHeight, root.height - y))\n"
-assert text.count(needle) == 1, "the list's room under the header occurs once"
-open(path, "w").write(text.replace(needle, "        height: listScroll.implicitHeight\n"))
-PY
+publish_plugin_control notifications-whole-list-height vgs.notifications nk_control_module ||
+  { fail "could not publish the notifications-whole-list-height control"; return 1; }
 rescan "a rescan reads the whole-height list copy"
 expect "enabling the notifications beside the whole-height list copy is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the service is built beside the whole-height list copy" True record_exists vgs.notifications
 expect_poll "the inbox shortcut is listed beside the whole-height list copy" 1 note_shortcuts
-long_inbox_warm nk_press || fail "the whole-height list copy's first open failed"
+nk_trace_inbox long_inbox_warm nk_press || fail "the whole-height list copy's first open failed"
 geometry expect "control: a panel whose list keeps its whole height runs a long inbox past the short room's panel on every open" "clipped=list" long_inbox_cut nk_press
 ok "control short room readings: $(long_inbox_readings)"
-cp -- "$sandbox/Panel.qml.keys-kept" "$nk_panel"
+nk_release_control
 rescan "a rescan restores the panel after the short room"
 # Control: a panel that reveals nothing when its view's height changes.
 # The room is whole again first, so the same shrink runs under its inbox.
@@ -1093,29 +1085,17 @@ expect "disabling the short-room fixture before the idle view-height copy is all
 expect_poll "the room is whole again before the idle view-height copy" "$nk_short_reserved_before" nk_bottom_reserved
 expect "disabling the notifications before the idle view-height copy is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the compositor lists no inbox shortcut before the idle view-height copy" 0 note_shortcuts
-python3 - "$nk_panel" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = "                    onViewHeightChanged: root.revealRow(root.currentIndex)\n"
-assert text.count(needle) == 1, "the view-height handler occurs once"
-replacement='''                    property real controlPreviousViewHeight: 0
-                    onViewHeightChanged: {
-                        const previous = controlPreviousViewHeight;
-                        controlPreviousViewHeight = viewHeight;
-                        if (viewHeight >= previous) root.revealRow(root.currentIndex);
-                    }
-'''
-open(path, "w").write(text.replace(needle, replacement))
-PY
+publish_plugin_control notifications-ignore-view-shrink vgs.notifications nk_control_module ||
+  { fail "could not publish the notifications-ignore-view-shrink control"; return 1; }
 rescan "a rescan reads the idle view-height copy"
 expect "enabling the notifications beside the idle view-height copy is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the service is built beside the idle view-height copy" True record_exists vgs.notifications
 expect_poll "the inbox shortcut is listed beside the idle view-height copy" 1 note_shortcuts
-long_inbox_warm nk_press || fail "the idle view-height copy's first open failed"
+nk_trace_inbox long_inbox_warm nk_press || fail "the idle view-height copy's first open failed"
+nk_trace_release || { fail "the inbox callback observer did not release"; return 1; }
 geometry expect "control: a panel that reveals nothing on a view-height decrease leaves the selected last card past the shrunken view's bottom" "cut-bottom=selected" nk_room_shrink
 ok "control room shrink readings: $(nk_room_shrink_readings)"
-cp -- "$sandbox/Panel.qml.keys-kept" "$nk_panel"
+nk_release_control
 rescan "a rescan restores the panel after the idle view-height copy"
 notes dismiss-all >/dev/null # `none` once every toast's clock ran out
 expect "clearing the short room's history is allowed" ok notes clear-history
@@ -1130,16 +1110,8 @@ expect_poll "the short-room fixture is gone" False plugin_known acme.notificatio
 # the compositor lists is the copy's and no press lands between the two.
 expect "disabling the notifications before the summon-only copy is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the compositor lists no inbox shortcut before the copy" 0 note_shortcuts
-nk_service="$repo/shell/plugins/vgs.notifications/Service.qml"
-cp -- "$nk_service" "$sandbox/Service.qml.keys-kept"
-python3 - "$nk_service" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = "if (panelOpen) return closePanel();"
-assert text.count(needle) == 1, "the shortcut's close branch occurs once"
-open(path, "w").write(text.replace(needle, "if (false) return closePanel();"))
-PY
+publish_plugin_control notifications-summon-only vgs.notifications nk_control_module ||
+  { fail "could not publish the notifications-summon-only control"; return 1; }
 rescan "a rescan reads the summon-only service copy"
 expect "enabling the summon-only service copy is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the summon-only service copy is built" True record_exists vgs.notifications
@@ -1155,7 +1127,7 @@ expect_poll "control summon-only: Escape closes the inbox" closed inbox_shown
 expect "disabling the summon-only service copy is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the summon-only service copy is gone" False record_exists vgs.notifications
 expect_poll "the summon-only copy releases its registered and installed inbox binding" 0 note_shortcuts
-cp -- "$sandbox/Service.qml.keys-kept" "$nk_service"
+nk_release_control
 rescan "a rescan restores the service"
 # A service can summon the same live panel again. Its selected row stays,
 # but action preview is keyboard state and must restart with no action ring.
@@ -1182,15 +1154,8 @@ type_keys -k Escape || fail "Escape closes the reopen focus proof"
 expect_poll "the reopen focus inbox closes" closed inbox_shown
 expect "disabling notifications for the retained-action control is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the retained-action copy has no registered or installed inbox binding" 0 note_shortcuts
-cp -- "$nk_panel" "$sandbox/Panel.qml.focus-kept"
-python3 - "$nk_panel" <<'PYCONTROL'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-needle = 'opened = true;\n        actionIndex = -1;'
-assert text.count(needle) == 1, "the open owner resets its action preview once"
-open(path, "w").write(text.replace(needle, 'opened = true;'))
-PYCONTROL
+publish_plugin_control notifications-retained-action vgs.notifications nk_control_module ||
+  { fail "could not publish the notifications-retained-action control"; return 1; }
 rescan "a rescan reads the retained-action control"
 expect "enabling the retained-action control is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the retained-action service is built" True record_exists vgs.notifications
@@ -1202,14 +1167,14 @@ sed 's/^/  CONTROL  /' "$sandbox/notifications-reopen-focus-control.log"
 type_keys -k Escape || fail "Escape closes the retained-action control"
 expect "disabling the retained-action control is allowed" ok ipc shell setPluginEnabled vgs.notifications false
 expect_poll "the retained-action control releases its registered and installed inbox binding" 0 note_shortcuts
-cp -- "$sandbox/Panel.qml.focus-kept" "$nk_panel"
+nk_release_control
 rescan "a rescan restores the shipped reopen focus owner"
 expect "the observer releases the notifications key ordering marker" ok ipc smoke holdMarkerStop
 # Control: a host whose dropped entry still reads its request. The shell
 # runs from a copy with that one binding changed, with the key marker and
 # the long inbox again, and the shipped shell comes back after it.
 if copy_tree unlatched-host \
-  && edit_tree unlatched-host shell/Hosts/SummonHost.qml 'readonly property var request: dropped ? undefined : held' 'readonly property var request: held'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" unlatched-host "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-unlatched-host" "$sandbox/unlatched-host.log" || fail "the unlatched host shell starts"
   expect "the unlatched host's observer provides the key ordering marker" ok ipc smoke holdMarkerStart
@@ -1229,9 +1194,10 @@ if copy_tree unlatched-host \
   expect "the unlatched host's observer releases the key ordering marker" ok ipc smoke holdMarkerStop
   stop_shell
   start_shell "$repo" "$sandbox/notifications-keys-restored.log" || fail "the shell starts after the unlatched host control"
+else
+  fail "the unlatched window host control could not prepare its copy"
 fi
-cp -- "$sandbox/Panel.qml.keys-pristine" "$nk_panel"
-cp -- "$sandbox/Service.qml.keys-events-pristine" "$nk_service"
-rescan "a rescan removes the inbox event instrumentation at row cleanup"
+nk_restore_panel
+smoke_row_abandon=()
 hypr_lua_restore notifications-keys || fail "the key rows put the harness hyprland.lua back"
 expect "the nested instance reloads the harness hyprland.lua after the key rows" ok hypr reload config-only

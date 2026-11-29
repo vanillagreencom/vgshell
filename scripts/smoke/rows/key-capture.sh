@@ -29,6 +29,7 @@
 # No latency is measured; each reading polls every 200 ms.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Core/HyprlandLayer.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/KeyCapture.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
 kc_hypr_lua="$home/.config/hypr/hyprland.lua"
@@ -157,7 +158,8 @@ expect_poll "the Unbind button stores null for the shortcut" null settings_key
 key_reset "key capture end"
 
 # The control: no enter request. The user bind takes the keys.
-if copy_tree key-capture-no-enter && edit_tree key-capture-no-enter shell/Core/KeyCapture.qml 'const answer = Compositor.passthrough(verb, reply => root.entered(at, reply));' 'const answer = "ok";'; then
+if copy_tree key-capture-no-enter && python3 -B "$repo/scripts/smoke/mutate.py" key-capture-no-enter "$sandbox"; then
+  ok "the no-enter control disables the enter request in its copy"
   stop_shell
   start_shell "$sandbox/tree-key-capture-no-enter" "$sandbox/key-capture-no-enter.log" || fail "the no-enter control shell starts"
   kc_open "control no-enter"
@@ -173,6 +175,8 @@ if copy_tree key-capture-no-enter && edit_tree key-capture-no-enter shell/Core/K
   expect_poll "control no-enter: Escape ends the capture" false settings_key_field capturing
   stop_shell
   start_shell "$repo" "$sandbox/key-capture-restart.log" || fail "the shell starts again after the key capture control"
+else
+  fail "the no-enter control could not prepare its copy"
 fi
 case "$kc_themes_before" in
   True) ;;

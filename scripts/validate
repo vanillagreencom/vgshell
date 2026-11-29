@@ -702,6 +702,7 @@ rows=(
   "tools|Jarvis actual local speech models|scripts/check-jarvis-local-speech.sh|shell/plugins/vgs.jarvis/backend/local-speech.py shell/plugins/vgs.jarvis/setup-local shell/plugins/vgs.jarvis/measure-local shell/plugins/vgs.jarvis/artifacts.json shell/plugins/vgs.jarvis/fixtures/* \$JARVIS_LOCAL_MODELS \$JARVIS_LOCAL_PYTHON||the suite builds a disposable Jarvis fixture tree and runs the backend from it"
   "tools|Jarvis self-test host-side controls|scripts/test-jarvis-selftest.sh|scripts/jarvis-selftest-cases/* shell/plugins/vgs.jarvis/* bin/lib/anchored.js bin/lib/account-folders.js shell/Commons/AccountDirectories.js bin/lib/qml-library.js .agents/skills/orch/scripts/* .agents/skills/agent-runtime/scripts/* .agents/skills/agent-runtime/runtime/* .agents/skills/orch/runtime/* .agents/skills/mailbox/scripts/* config/voxtype/*||the suite builds a disposable Jarvis fixture tree and runs the backend from it"
   "tools|QML source comment reader controls|python3 scripts/test-qml-source.py|"
+  "tools|smoke mutation controls|python3 scripts/test-smoke-mutate.py|"
   "tools|smoke edit needles|python3 scripts/check-smoke-needles.py|scripts/smoke/rows/*||computed path - the shell reader enumerates the smoke row sources before checking edit sites"
   "tools|smoke edit needle controls|python3 scripts/test-check-smoke-needles.py|scripts/smoke/tree.sh shell/* bin/vgshell-scan bin/lib/dbus_wire.py||the control runs the smoke helper with the copied harness and fixtures"
   "tools|JavaScript the engine lacks|python3 scripts/check-js-engine.py|shell/*.qml shell/*.js shell/*/qmldir scripts/*.qml scripts/*/qmldir scripts/qml-tests/*.js scripts/smoke/*.js scripts/shader/*.js scripts/fixtures/keyboard-ui/*.js||computed path - read_tree enumerates QML sources and qmldir entries for each root"
@@ -2512,6 +2513,8 @@ pass_tree="$(worktree_tree)"
 unset VGS_VALIDATE_CHANGED
 text_only=false
 comment_text=false
+comment_affected=()
+comment_library_rows=""
 smoke_scoped=false
 affected=()
 for i in "${!rows[@]}"; do affected[i]=true; done
@@ -2540,7 +2543,7 @@ if [[ -n $change_base ]]; then
         esac
       done
     fi
-    if [[ $text_only == true ]]; then
+    if [[ $text_only == true && $comment_text != true ]]; then
       export VGS_VALIDATE_CHANGED="$paths_file"
     elif ! rebased_scope "$paths_file"; then
       echo 'validate: selection=full reason=diff-unreadable' >&2
@@ -2550,15 +2553,22 @@ if [[ -n $change_base ]]; then
     fi
     for i in "${!rows[@]}"; do affected[i]=false; done
     for path in "${changed_paths[@]}"; do
+      source_comment=false
+      if [[ $text_only == true && $comment_text == true && ( $path == shell/*.qml || $path == shell/*.js ) ]]; then
+        source_comment=true
+      fi
       path_reach "$path"
       if [[ ${path_hit[$path]} == full ]]; then
-        [[ $text_only != true ]] || continue
+        [[ $text_only != true || $source_comment == true ]] || continue
         if [[ $full != true ]]; then
           printf 'validate: selection=full unknown-input=%q\n' "$path" >&2; full=true
         fi
         continue
       fi
-      for i in ${path_hit[$path]}; do affected[i]=true; done
+      for i in ${path_hit[$path]}; do
+        affected[i]=true
+        if [[ $source_comment == true ]]; then comment_affected[i]=true; fi
+      done
     done
     if [[ $full == true ]]; then
       for i in "${!rows[@]}"; do
@@ -2568,6 +2578,11 @@ if [[ -n $change_base ]]; then
       export VGS_VALIDATE_CHANGED="$paths_file"
       smoke_scoped=true
       smoke_table_reach
+    fi
+    if [[ $text_only == true && $comment_text == true ]]; then
+      export VGS_VALIDATE_CHANGED="$paths_file"
+      index_match row_index bin/lib/qml-library.js
+      comment_library_rows="$index_hits "
     fi
   fi
 fi
@@ -2579,9 +2594,24 @@ if [[ $restack_scope == true ]]; then
       affected[i]="$restack_qml_reached"
     elif [[ -z ${restack_rows[$i]-} ]]; then
       affected[i]=false
+      comment_affected[i]=false
     fi
   done
 fi
+
+offline_row() { # AREA OWNER
+  case "$1" in qml|unit|nix|package) return 1 ;; esac
+  [[ $2 != network ]]
+}
+
+# The ordinary table reach also keeps offline readers that can observe
+# these bytes even when the source comment has no product behavior.
+comment_offline_reached() { # I AREA OWNER
+  local i="$1"
+  [[ $2 != repo ]] && offline_row "$2" "$3" || return 1
+  if [[ ${row_required[i]} == true || ( $full == true && ${row_harness[i]} != true ) ]]; then return 0; fi
+  [[ ${comment_affected[i]-} == true && ( $2 == cli || $2 == logic || $comment_library_rows == *" $i "* ) ]]
+}
 
 # The row records, which outlive the run that wrote them; what they let a
 # run reuse is docs/architecture/validation.md § Selection. Each row that
@@ -2984,7 +3014,7 @@ for i in "${!rows[@]}"; do
   IFS='|' read -r row_area label command inputs owner _ <<<"${rows[i]}"
   case "$area" in
     all) ;;
-    offline) [[ $row_area == qml || $row_area == unit || $row_area == nix || $row_area == package || $owner == network ]] && continue ;;
+    offline) offline_row "$row_area" "$owner" || continue ;;
     *) [[ $area != "$row_area" ]] && continue ;;
   esac
   row_reached=true
@@ -2994,7 +3024,7 @@ for i in "${!rows[@]}"; do
       doc_limits_check) [[ ${affected[i]} == true ]] || row_reached=false ;;
       python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py|python3\ scripts/check-smoke-needles.py)
         [[ $comment_text == true ]] || row_reached=false ;;
-      *) row_reached=false ;;
+      *) [[ $comment_text == true ]] && comment_offline_reached "$i" "$row_area" "$owner" || row_reached=false ;;
     esac
   else
     [[ ${affected[i]} == true || ${row_required[i]} == true || $row_area == repo ]] || row_reached=false

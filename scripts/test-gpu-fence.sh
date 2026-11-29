@@ -1247,6 +1247,11 @@ throwaway_trees() {
   on_host "$1" empty start --throwaway-host --sys "$TMP_ROOT/host-empty"
   [[ $status -eq 0 && "$(<"$TMP_ROOT/out")" == $'status=2\ncommand=none' && "$(first_error)" == "gpu-fence: refused: throwaway=--sys" ]]
 }
+# A state fixture requires a private mount even on a declared throwaway host.
+throwaway_vpn_state() {
+  on_host "$1" empty start --throwaway-host --vpn-state
+  [[ $status -eq 0 && "$(<"$TMP_ROOT/out")" == $'status=2\ncommand=none' && "$(first_error)" == "gpu-fence: refused: throwaway=--vpn-state" ]]
+}
 # throwaway_undeclared FILE: the same empty host with no declaration takes
 # the bubblewrap world, which a PATH with no bwrap cannot make.
 throwaway_undeclared() {
@@ -1325,6 +1330,7 @@ cases=(
   "a throwaway host with an amdgpu node starts nothing|yes|throwaway_refused amdgpu amdgpu /dev/dri/card1"
   "a throwaway host with an admitted amdgpu node starts nothing|yes|throwaway_refused admitted amdgpu /dev/dri/card1"
   "a throwaway host named by --sys is refused|yes|throwaway_trees"
+  "a throwaway host cannot start a command with a VPN state mount|yes|throwaway_vpn_state"
   "a host that declares no throwaway world takes the bubblewrap world|yes|throwaway_undeclared"
   "a throwaway marker whose owner is no ancestor passes no check|yes|throwaway_foreign"
   "a no-progress stop ends a throwaway world that stalls before the harness records it|yes|throwaway_stalled"
@@ -1440,12 +1446,12 @@ controls=(
   '"${mounts[@]}" "${network[@]}"'
   'the namespace hides every amdgpu path, keeps the rest and proves both'
   'a host with a visible amdgpu node runs the command directly'
-  '! fenced || exposed || exec "$@"'
-  'exec "$@"'
+  'if [[ $fresh == false ]] && fenced && ! exposed; then'
+  'if [[ $fresh == false ]]; then'
   'the namespace hides every amdgpu path, keeps the rest and proves both'
   'outside a fence a host with no amdgpu node runs the command directly'
-  '! fenced || exposed || exec "$@"'
-  'exposed || exec "$@"'
+  'if [[ $fresh == false ]] && fenced && ! exposed; then'
+  'if [[ $fresh == false ]] && ! exposed; then'
   'a host with no amdgpu node runs the command in a PID namespace with every path kept'
   'the check passes outside a fence'
   'if exposed || ! fenced; then exit 1; fi'
@@ -1668,7 +1674,7 @@ run_controls controls
 # The loop's own control: a planted control whose label no case carries.
 # The loop runs in a substitution, so its failure count stays there.
 # shellcheck disable=SC2034 # run_controls reads the table by name
-planted_control=("a control with no case" '! fenced || exposed || exec "$@"' 'exec "$@"' "no case carries this label")
+planted_control=("a control with no case" 'if [[ $fresh == false ]] && fenced && ! exposed; then' 'if [[ $fresh == false ]]; then' "no case carries this label")
 planted_out="$(failures=0; run_controls planted_control; echo "failures=$failures")"
 if [[ $planted_out == "  FAIL  control: a control with no case names no case: no case carries this label"$'\n'"failures=1" ]]; then
   ok "control: a control that names no case fails the controls loop"
@@ -1994,6 +2000,102 @@ print(os.environ["VGSHELL_WORLD_ROOT"])
 PYWORLD
 then
   fail "world contract or disposable controls"
+fi
+
+# Give the fence a synthetic host /var which can prove both an absent
+# destination and a pre-existing one without reading the host's state.
+if [[ $namespace == true ]]; then
+  vpn_worlds="$TMP_ROOT/vpn-worlds"
+  mkdir -- "$vpn_worlds"
+  cat >"$TMP_ROOT/vpn-state.py" <<'PYVPN'
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+fence, bash, worlds, command_path = sys.argv[1:]
+host_state = Path("/var/lib/vgshell")
+assert not host_state.exists(), host_state
+neighbors = (Path("/var/neighbor"), Path("/var/lib/neighbor"))
+for neighbor in neighbors:
+    neighbor.write_text("outer\n")
+Path("/var/lib/neighbor-link").symlink_to("neighbor")
+
+# The inner world masks /tmp. Preserve only the input directory each run needs.
+probe_dir = Path("/tmp/vpn-probe")
+probe_dir.mkdir()
+probe = probe_dir / "vpn-state-probe.py"
+probe.write_text('''import errno, os, pathlib, subprocess, sys
+bash, fence = sys.argv[1:]
+assert not os.access(__file__, os.W_OK)
+canonical = pathlib.Path("/var/lib/vgshell")
+prefixed = pathlib.Path(os.environ["VGSHELL_WORLD_ROOT"]) / "system-root/var/lib/vgshell"
+assert canonical.samefile(prefixed) and not list(canonical.iterdir())
+(canonical / "vpn").mkdir()
+(canonical / "vpn/state").write_text("shell\\n")
+assert (prefixed / "vpn/state").read_text() == "shell\\n"
+(prefixed / "vpn/state").write_text("system-step\\n")
+assert (canonical / "vpn/state").read_text() == "system-step\\n"
+assert pathlib.Path("/var/lib/neighbor-link").is_symlink()
+for name in ("/var/neighbor", "/var/lib/neighbor", "/var/lib/neighbor-link"):
+    neighbor = pathlib.Path(name)
+    assert neighbor.read_text() == "outer\\n"
+    try:
+        neighbor.write_text("forbidden\\n")
+    except OSError as error:
+        assert error.errno == errno.EROFS, error
+    else:
+        raise AssertionError(neighbor)
+subprocess.run([bash, fence, "--vpn-state", "--check"], check=True)
+print("vpn-state: shared=system-step neighbors=readonly check=pass")
+''')
+
+env = {"PATH": command_path, "TMPDIR": worlds}
+def invoke(file, *argv):
+    return subprocess.run([bash, str(file), *argv], env=env, capture_output=True, text=True, timeout=20)
+
+def exercise():
+    result = invoke(fence, "--vpn-state", "--input", str(probe_dir), "--", "python3", str(probe), bash, fence)
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert result.stdout.strip() == "vpn-state: shared=system-step neighbors=readonly check=pass", result.stdout
+    assert all(neighbor.read_text() == "outer\n" for neighbor in neighbors)
+    print(result.stdout.strip())
+
+exercise()
+assert not host_state.exists(), host_state
+print("vpn-state: outer-destination=absent")
+
+host_state.mkdir()
+(host_state / "outer-marker").write_text("retained\n")
+exercise()
+assert [path.name for path in host_state.iterdir()] == ["outer-marker"]
+assert (host_state / "outer-marker").read_text() == "retained\n"
+print("vpn-state: outer-destination=unchanged")
+
+refusal = invoke(fence, "--vpn-state", "--out", str(host_state / "forbidden"), "--", "true")
+assert refusal.returncode == 2 and "reserved=/var/lib/vgshell" in refusal.stderr, refusal
+assert not (host_state / "forbidden").exists()
+
+launcher = Path(fence)
+source = launcher.read_text()
+needle = 'mounts+=(--bind "$fence_dir/system-root$vpn_state_path" "$vpn_state_path")'
+assert source.count(needle) == 1
+mutant_dir = Path("/tmp/vpn-mutant")
+mutant_dir.mkdir()
+shutil.copyfile(launcher.with_name("reap.sh"), mutant_dir / "reap.sh")
+mutant = mutant_dir / launcher.name
+mutant.write_text(source.replace(needle, ":"))
+result = invoke(mutant, "--vpn-state", "--input", str(mutant_dir), "--", "python3", "-c", 'print("command-started")')
+assert result.returncode == 77 and not result.stdout, result
+assert "status=not-measured reason=vpn-state-mount path=/var/lib/vgshell" in result.stderr, result
+print("vpn-state: missing-bind=refused command=unstarted")
+PYVPN
+  if ! timeout -k 2 90 env -i "$real_bwrap" --ro-bind / / --dev /dev --ro-bind "$TMP_ROOT/host-empty/class" /sys/class \
+    --tmpfs /var --dir /var/lib --tmpfs /tmp --ro-bind "$TMP_ROOT/vpn-state.py" "$TMP_ROOT/vpn-state.py" \
+    --bind "$vpn_worlds" "$vpn_worlds" --unshare-net --unshare-pid --proc /proc --die-with-parent \
+    -- "$(type -P python3)" -I "$TMP_ROOT/vpn-state.py" "$fence" "$BASH" "$vpn_worlds" "$PATH"; then
+    fail "VPN state shares only its owned backing directory"
+  fi
 fi
 
 # The wiring. A stand-in fence answers --check with the status in

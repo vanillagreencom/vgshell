@@ -21,6 +21,8 @@
 # view is turned twice fails the turned output's region.
 # loads: shell/Hosts/Summon* -- a run-time load by a computed name
 # loads: bin/vgshell-tui bin/vgshell-scan bin/lib/check-manifests.js bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
+# loads: scripts/qml_controls.py scripts/qml_source.py shell/Core/Dispatch.js -- loads past the mutation process the row runs
+# loads: shell/plugins/vgs.capture/* -- the control publisher copies the plugin before feeding it to the mutator
 # loads: shell/shell.qml shell/Hosts/FreezeHost.qml shell/Core/HyprlandLayer.qml shell/Core/ServiceGate.qml shell/Hosts/BarHost.qml shell/Hosts/NoticeHost.qml shell/Hosts/AppWindow.qml shell/Hosts/PluginSlot.qml shell/Hosts/ServiceHost.qml shell/Ui/* shell/Commons/AccountDirectories.js shell/Commons/Nmcli.js shell/Commons/SessionLockState.js shell/Commons/TextList.js shell/Hosts/LayerHost.qml -- a startup file the row observes
 # Expected rectangles come from Hyprland. Disposable copies remove each
 # screenshot choice and the owned tool deadline, and
@@ -29,17 +31,116 @@
 # Readbacks use the harness's state poll; the sequence below also checks
 # the issue's one-second clipboard requirement.
 set -euo pipefail
-expected_errors+=('notifications: sound rule: metadata watch: exit=.* restart=gave-up')
+expected_errors+=('notifications: sound rule: metadata watch: exit=.* restart=gave-up'
+  'plugins: hidden by a higher-precedence plugin with the same id: vgs\.capture at ')
 capture_state="$sandbox/capture-world"
 capture_saved="$sandbox/shell-before-capture.json"
 capture_real_grim="$(command -v grim)" || { fail "capture: grim is unavailable"; return 0; }
 capture_real_slurp="$(command -v slurp)" || { fail "capture: slurp is unavailable"; return 0; }
 capture_real_copy="$(command -v wl-copy)" || { fail "capture: wl-copy is unavailable"; return 0; }
 cp -- "$home/.config/vgshell/shell.json" "$capture_saved"
-mkdir -p "$capture_state/saved-shims"
-for capture_tool in grim slurp tesseract wl-copy gpu-screen-recorder ffmpeg pw-dump; do
-  if [[ -e $shim/$capture_tool ]]; then mv -- "$shim/$capture_tool" "$capture_state/saved-shims/$capture_tool"; fi
+mkdir -- "$capture_state"
+mkdir -- "$capture_state/saved-shims"
+# The generic row restoration restarts the shell but cannot restore the
+# fixture's plugin manifest.
+capture_manifest_file="$repo/shell/plugins/vgs.capture/manifest.json"
+capture_manifest_saved="$capture_state/manifest-original.json"
+cp -p -- "$capture_manifest_file" "$capture_manifest_saved"
+cp -a -- "$shim/hyprctl" "$capture_state/saved-shims/hyprctl"
+for capture_tool in hyprctl.capture hyprctl.next; do
+  if [[ -e $shim/$capture_tool || -L $shim/$capture_tool ]]; then
+    fail "capture: stand-in path is already occupied: $capture_tool"
+    return 1
+  fi
 done
+capture_tools=(grim slurp tesseract wl-copy gpu-screen-recorder ffmpeg pw-dump)
+declare -A capture_owned_tools=()
+capture_hyprctl_owned=false
+capture_gio_owned=false
+capture_control_module=""
+local capture_sequence_helper="" capture_sequence_identity=""
+
+capture_release_control() {
+  [[ -n $capture_control_module ]] || return 0
+  release_plugin_control vgs.capture "$capture_control_module" || return
+  capture_control_module=""
+}
+capture_restore_host_copy() {
+  local path="$shell_host_path/wl-copy" saved="$capture_state/host-wl-copy"
+  [[ -L $saved ]] || return 0
+  if [[ -e $path || -L $path ]]; then
+    fail "capture: the private host clipboard command was replaced"
+    return 1
+  fi
+  mv -T -- "$saved" "$path"
+}
+capture_restore_tools() {
+  local tool path saved link status=0
+  capture_restore_host_copy || status=1
+  for tool in "${!capture_owned_tools[@]}"; do
+    path="$shim/$tool"
+    saved="$capture_state/saved-shims/$tool"
+    if [[ -e $path || -L $path ]]; then
+      if ! link="$(readlink -- "$path")" || [[ $link != "$capture_state/bin/$tool" ]]; then
+        fail "capture: the stand-in was replaced: $tool"
+        status=1
+        continue
+      fi
+    fi
+    if [[ -e $saved || -L $saved ]]; then
+      mv -T -- "$saved" "$path" || { status=1; continue; }
+    else
+      rm -f -- "$path" || { status=1; continue; }
+    fi
+    unset 'capture_owned_tools[$tool]'
+  done
+  if [[ $capture_hyprctl_owned == true ]]; then
+    if cp -a -- "$capture_state/saved-shims/hyprctl" "$capture_state/hyprctl.next" &&
+      mv -T -- "$capture_state/hyprctl.next" "$shim/hyprctl" &&
+      rm -f -- "${shim:?}/hyprctl.capture" "$shim/hyprctl.next"; then
+      capture_hyprctl_owned=false
+    else
+      status=1
+    fi
+  fi
+  return "$status"
+}
+capture_gio_restore() {
+  [[ $capture_gio_owned == true ]] || return 0
+  local status=0
+  if [[ -e $capture_gio_saved ]]; then
+    sentinel_restore "$shim/gio" || status=1
+    [[ ! -e $capture_gio_saved ]] || status=1
+  fi
+  rm -f -- "${shim:?}/gio.next" || status=1
+  if [[ $status == 0 ]]; then capture_gio_owned=false; fi
+  return "$status"
+}
+capture_restore_sequence() {
+  [[ -n $capture_sequence_identity ]] || return 0
+  local identity
+  if [[ -L $capture_sequence_helper ]] ||
+     ! identity="$(stat -c '%d:%i' -- "$capture_sequence_helper")" || [[ $identity != "$capture_sequence_identity" ]]; then
+    fail "capture: the sequence helper was replaced before restoration"
+    return 1
+  fi
+  cp -p -- "$capture_state/sequence-original.py" "$capture_sequence_helper" || return
+  capture_sequence_identity=""
+}
+capture_abandon() {
+  local status=0
+  capture_restore_sequence || status=1
+  capture_release_control || status=1
+  capture_gio_restore || status=1
+  capture_restore_tools || status=1
+  if ! cmp -s -- "$capture_manifest_saved" "$capture_manifest_file"; then
+    { cp -p -- "$capture_manifest_saved" "$capture_state/manifest-restore.next" &&
+      mv -T -- "$capture_state/manifest-restore.next" "$capture_manifest_file"; } || status=1
+  fi
+  user_config_restore "$capture_saved" || status=1
+  return "$status"
+}
+smoke_row_abandon=(capture_abandon)
 # Kept past the world only when the stand-in ended a call itself, as the
 # row's end prints it.
 capture_hyprctl_log="$smoke_log_dir/capture-hyprctl-${sandbox##*/}.jsonl"
@@ -50,10 +151,17 @@ spec = importlib.util.spec_from_file_location("capture_test", source)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 module.plant(module.Path(state), {"real": {"grim": grim}, "hyprctl": os.path.join(shim, "hyprctl.real"), "display": display, "runtime": runtime, "clipboardHold": True}, log)
-for tool in module.TOOLS:
-    # The shell runs hyprctl all the row: shim_hyprctl swaps it whole.
-    os.symlink(os.path.join(state, "bin", tool), os.path.join(shim, "hyprctl.capture" if tool == "hyprctl" else tool))
 PY
+for capture_tool in "${capture_tools[@]}"; do
+  if [[ -e $shim/$capture_tool || -L $shim/$capture_tool ]]; then
+    [[ -f $shim/$capture_tool || -L $shim/$capture_tool ]]
+    mv -T -- "$shim/$capture_tool" "$capture_state/saved-shims/$capture_tool"
+  fi
+  capture_owned_tools[$capture_tool]=true
+  ln -sT -- "$capture_state/bin/$capture_tool" "$shim/$capture_tool"
+done
+capture_hyprctl_owned=true
+ln -sT -- "$capture_state/bin/hyprctl" "$shim/hyprctl.capture"
 shim_hyprctl capture
 capture_read() { ipc smoke readInstance service vgs.capture "$1"; }
 capture_phase() { capture_read phase | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
@@ -484,15 +592,16 @@ capture_cursor_geometry() {
   printf 'capture: cursor-geometry=unsettled value=%s\n' "$current" >&2
   return 1
 }
-capture_cursor_setup() {
-  local rect x y width height
-  capture_setting cursor true
-  expect "capture notices leave the cursor baseline" 0 capture_wait_cards
-  python3 - "$sandbox/capture-cursor.qml" "$sandbox" <<'PY'
+capture_cursor_fixture() { # PATH normal|loader|shield
+  python3 - "$1" "$sandbox" "$2" <<'PY'
 from pathlib import Path
 import sys
-fixture, sandbox = map(Path, sys.argv[1:])
+fixture, sandbox = map(Path, sys.argv[1:3])
+mode = sys.argv[3]
 assert fixture.parent.resolve().is_relative_to(sandbox.resolve()), "cursor fixture must stay in the sandbox"
+assert mode in {"normal", "loader", "shield"}, mode
+button = "owner.children[0]" if mode == "loader" else "owner.children.find(child => child instanceof T.AbstractButton)"
+shield = "    MouseArea { anchors.fill: parent }\n" if mode == "shield" else ""
 fixture.write_text('''import QtQuick
 import QtQuick.Templates as T
 Rectangle {
@@ -508,7 +617,7 @@ Rectangle {
     Component.onCompleted: {
         owner = parent;
         // BarWidget owns a Loader before the plugin's button.
-        button = owner.children.find(child => child instanceof T.AbstractButton);
+        button = %s;
         owner.implicitWidth = 160;
     }
     Component.onDestruction: {
@@ -517,9 +626,15 @@ Rectangle {
             owner.implicitWidth = Qt.binding(() => original.implicitWidth);
     }
     HoverHandler { id: pointer; cursorShape: Qt.PointingHandCursor }
-}
-''')
+%s}
+''' % (button, shield))
 PY
+}
+capture_cursor_setup() {
+  local rect x y width height
+  capture_setting cursor true
+  expect "capture notices leave the cursor baseline" 0 capture_wait_cards
+  capture_cursor_fixture "$sandbox/capture-cursor.qml" normal || return
   expect "the flat hand-cursor fixture builds on the bar" ok ipc smoke popupLoad capture-cursor "$sandbox/capture-cursor.qml" "$(bar_key)" vgs.capture '{}'
   expect_poll "the bar gives the cursor fixture its input width" 160 capture_cursor_width
   rect="$(capture_cursor_geometry)" || return 1
@@ -590,13 +705,21 @@ expect_poll "capture has the focused nested output" True capture_outputs
 # event gaps 326/233/246/250 ms; tmp/repro-vgs-2088/baseline-timing.jsonl.
 # Instrument only this sandbox's helper snapshot; production gains no test API.
 capture_sequence_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 - "$capture_sequence_helper" "$sandbox" "$rt_dir" "$capture_state" <<'PY'
+capture_sequence_helper="$(python3 - "$capture_sequence_helper" "$sandbox" "$rt_dir" <<'PY'
 from pathlib import Path
 import sys
-helper, sandbox, runtime, state = map(Path, sys.argv[1:])
-assert any(helper.resolve().is_relative_to(root.resolve()) for root in (sandbox, runtime))
-source = helper.read_text()
-(state / "sequence-original.py").write_text(source)
+helper, sandbox, runtime = (Path(value).resolve(strict=True) for value in sys.argv[1:])
+assert helper.is_file() and any(helper.is_relative_to(root) for root in (sandbox, runtime))
+print(helper)
+PY
+)"
+cp -p -- "$capture_sequence_helper" "$capture_state/sequence-original.py"
+capture_sequence_identity="$(stat -c '%d:%i' -- "$capture_sequence_helper")"
+python3 - "$capture_sequence_helper" "$capture_state" <<'PY'
+from pathlib import Path
+import sys
+helper, state = map(Path, sys.argv[1:])
+source = (state / "sequence-original.py").read_text()
 trace = str(state / "sequence-timing.jsonl")
 record = f'    with open({trace!r}, "a") as trace:\n        trace.write(json.dumps(dict(at=time.monotonic(), pid=os.getpid(), event=event, **fields)) + "\\n")\n'
 needle = 'def emit(event, **fields):\n'
@@ -729,7 +852,7 @@ PY
 expect_poll "sequence: replacing clipboard ends its foreground provider" True capture_sequence_replaced
 nested_input_check wl-copy || return 1
 "${shell_env[@]}" "$capture_real_copy" --clear
-cp -- "$capture_state/sequence-original.py" "$capture_sequence_helper"
+capture_restore_sequence
 capture_config real "{\"grim\":\"$capture_real_grim\"}"
 capture_setting delay 0
 # Seed the saved [Capture, peer] order through the same placement IPC as
@@ -938,22 +1061,10 @@ for capture_group_action in screenshot-area screenshot-window; do
   expect "the $capture_group_action offers the drawn group rectangle once" True capture_group_advertised
   expect "the $capture_group_action leaves the group tab unchanged" True capture_group_state
 done
-capture_group_service="$repo/shell/plugins/vgs.capture/Service.qml"
 expect "capture stops before the group-tab visibility control" ok capture_enable false
 expect_poll "the group-tab control releases the original service" False record_exists vgs.capture
-python3 - "$capture_group_service" "$sandbox" "$capture_state/group-service-original.qml" <<'PY'
-from pathlib import Path
-import sys
-service, sandbox, original = map(Path, sys.argv[1:])
-assert service.resolve().is_relative_to(sandbox.resolve()), "group-tab control must stay inside the sandbox"
-source = service.read_text()
-original.write_text(source)
-before = " && shell.compositor.onScreen(window, monitors)"
-assert source.count(before) == 1, "group-tab visibility control match"
-changed = source.replace(before, "")
-assert changed != source
-service.write_text(changed)
-PY
+publish_plugin_control capture-group-tab-visible vgs.capture capture_control_module ||
+  { fail "could not publish the capture-group-tab-visible control"; return 1; }
 rescan "the dropped group-tab visibility check is rescanned"
 expect "capture enables the group-tab visibility control" ok capture_enable true
 expect_poll "the group-tab visibility control is built" True record_exists vgs.capture
@@ -967,7 +1078,7 @@ for capture_group_action in screenshot-area screenshot-window; do
 done
 expect "capture stops after the group-tab visibility control" ok capture_enable false
 expect_poll "the group-tab visibility control releases its service" False record_exists vgs.capture
-cp -- "$capture_state/group-service-original.qml" "$capture_group_service"
+capture_release_control
 rescan "the original group-tab visibility check is rescanned"
 expect "capture enables the restored group-tab service" ok capture_enable true
 expect_poll "the restored group-tab service is built" True record_exists vgs.capture
@@ -1261,7 +1372,7 @@ host, sandbox = map(Path, sys.argv[1:])
 assert host.resolve().is_relative_to(sandbox.resolve()), "clipboard control must use the sandbox command directory"
 assert (host / "wl-copy").is_symlink(), "clipboard control requires the private host-command link"
 PY
-mv -- "$shell_host_path/wl-copy" "$capture_state/host-wl-copy"
+mv -T -- "$shell_host_path/wl-copy" "$capture_state/host-wl-copy"
 rm -f -- "${shim:?}/wl-copy"
 rescan "the missing clipboard command is rescanned for save-only"
 capture_missing_clipboard() { capture_read missing | py_reply 'import json,sys; print("wl-copy" in json.load(sys.stdin))'; }
@@ -1270,8 +1381,8 @@ capture_before="$(capture_counts)"
 expect "save-only remains available without the clipboard tool" ok ipc vgs.capture invoke screenshot ''
 expect_poll "save-only without the clipboard tool finishes" idle capture_phase
 expect "save-only without wl-copy keeps both deliverables correct" True capture_save_only
-mv -- "$capture_state/host-wl-copy" "$shell_host_path/wl-copy"
-ln -s -- "$capture_state/bin/wl-copy" "$shim/wl-copy"
+capture_restore_host_copy
+ln -sT -- "$capture_state/bin/wl-copy" "$shim/wl-copy"
 rescan "the restored clipboard command is rescanned"
 expect_poll "the service finds the restored clipboard command" False capture_missing_clipboard
 capture_setting processing '"save-copy"'
@@ -1371,18 +1482,7 @@ expect_poll "the second recording is active" recording capture_phase
 # width. Keep that defect in a disposable copy to prove the width readback
 # rejects it.
 capture_cursor_control="$(mktemp -d "$sandbox/capture-cursor-control.XXXXXX")"
-python3 - "$sandbox/capture-cursor.qml" "$capture_cursor_control/Item.qml" <<'PY'
-from pathlib import Path
-import sys
-source, control = map(Path, sys.argv[1:])
-original = source.read_text()
-before = "button = owner.children.find(child => child instanceof T.AbstractButton);"
-after = "button = false ? owner.children.find(child => child instanceof T.AbstractButton) : owner.children[0];"
-assert original.count(before) == 1, "cursor teardown control match"
-changed = original.replace(before, after)
-assert changed != original
-control.write_text(changed)
-PY
+capture_cursor_fixture "$capture_cursor_control/Item.qml" loader || { fail "the cursor teardown control cannot be prepared"; return 1; }
 expect "control: the cursor teardown copy builds" ok ipc smoke popupLoad capture-cursor-control "$capture_cursor_control/Item.qml" "$(bar_key)" vgs.capture '{}'
 expect_poll "control: the cursor copy takes its input width" 160 capture_cursor_width
 expect "control: the cursor teardown copy is released" ok ipc smoke popupDrop capture-cursor-control
@@ -1394,18 +1494,7 @@ capture_cursor_release
 # lands on the shield and never reaches the button. The stop readings must
 # fail on that click.
 capture_cursor_shield="$(mktemp -d "$sandbox/capture-cursor-shield.XXXXXX")"
-python3 - "$sandbox/capture-cursor.qml" "$capture_cursor_shield/Item.qml" <<'PY'
-from pathlib import Path
-import sys
-source, control = map(Path, sys.argv[1:])
-original = source.read_text()
-before = "    HoverHandler { id: pointer; cursorShape: Qt.PointingHandCursor }\n"
-after = before + "    MouseArea { anchors.fill: parent }\n"
-assert original.count(before) == 1, "click shield control match"
-changed = original.replace(before, after)
-assert changed != original
-control.write_text(changed)
-PY
+capture_cursor_fixture "$capture_cursor_shield/Item.qml" shield || { fail "the click shield control cannot be prepared"; return 1; }
 expect "control: the click shield copy builds" ok ipc smoke popupLoad capture-cursor-shield "$capture_cursor_shield/Item.qml" "$(bar_key)" vgs.capture '{}'
 expect_poll "control: the shield copy takes its input width" 160 capture_cursor_width
 click_centre "$(bar_key)" vgs.capture || fail "control: the shielded recording widget could not be clicked"
@@ -1443,39 +1532,13 @@ capture_unscrolled() { ipc smoke itemValues window vgs.capture ScrollArea visibl
 capture_shot_initial='["Button", "Take screenshot", false, false, true]'
 capture_shot_focus='["Button", "Take screenshot", true, true, true]'
 capture_record_focus='["Button", "Start recording", true, true, true]'
-capture_options_file="$repo/shell/plugins/vgs.capture/Options.qml"
 capture_options_plant() { # walk | focus | delay | original
   expect "capture stops before the $1 options copy" ok capture_enable false
   expect_poll "the $1 options copy releases the service" False record_exists vgs.capture
-  python3 - "$capture_options_file" "$sandbox" "$rt_dir" "$capture_state/options-original.qml" "$1" <<'PY'
-from pathlib import Path
-import sys
-options, sandbox, runtime, original, control = sys.argv[1:]
-options, original = Path(options), Path(original)
-assert any(options.resolve().is_relative_to(Path(root).resolve()) for root in (sandbox, runtime)), "options control must stay inside the sandbox or its private runtime"
-if not original.exists():
-    original.write_text(options.read_text())
-source = original.read_text()
-changes = {
-    "walk": [
-        ("readonly property string mode: modes[modeSwitch.currentIndex]", 'readonly property string mode: "Screenshot"'),
-        ("onActivated: index => root.chooseTarget(index)", "onActivated: index => {}"),
-        ("onClicked: root.invoke(root.primaryActionName)", 'onClicked: root.invoke("screenshot")'),
-    ],
-    "focus": [
-        ("property Item initialFocus: primaryAction", "property Item initialFocus: modeSwitch"),
-        ("onImplicitHeightChanged: if (", "onImplicitHeightChanged: if (false && "),
-    ],
-    "delay": [('root.save("delay", root.delayChoices[index].value);', "")],
-    "original": [],
-}
-changed = source
-for before, after in changes[control]:
-    assert changed.count(before) == 1, control + ": " + before
-    changed = changed.replace(before, after)
-assert control == "original" or changed != source, control
-options.write_text(changed)
-PY
+  capture_release_control || return
+  if [[ $1 != original ]]; then
+    publish_plugin_control "capture-options-$1" vgs.capture capture_control_module || return
+  fi
   rescan "the $1 options copy is rescanned"
   expect "capture enables the $1 options copy" ok capture_enable true
   expect_poll "the $1 options copy's service is built" True record_exists vgs.capture
@@ -1540,7 +1603,7 @@ expect_poll "the started action closes the options window" absent capture_option
 expect_poll "the started action leaves no Capture client" 0 window_count Capture
 expect "the same action cancels the options window's countdown" ok ipc vgs.capture invoke "$(capture_action)" ''
 expect_poll "the cancelled countdown leaves capture idle" idle capture_phase
-capture_options_plant walk
+capture_options_plant walk || { fail "the options walk control could not be prepared"; return 1; }
 expect "capture opens the walk copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "control: the walk copy opens on Take screenshot" "$capture_shot_initial" capture_focus
 expect "an options window built later shows the kept delay" 1 ipc smoke readMatchingDescendant window vgs.capture Select currentText "3 seconds" currentIndex
@@ -1565,7 +1628,7 @@ expect "control: a press of another action fails the pressed-action readback" Fa
 expect "control: the walk copy's action cancels its countdown" ok ipc vgs.capture invoke "$(capture_action)" ''
 expect_poll "control: the walk copy's countdown leaves capture idle" idle capture_phase
 expect_poll "control: the walk copy's options window closes" absent capture_options
-capture_options_plant focus
+capture_options_plant focus || { fail "the options focus control could not be prepared"; return 1; }
 expect "capture opens the focus copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "control: the focus copy opens on the mode switch" Tabs capture_focus_type
 capture_key Right
@@ -1578,14 +1641,14 @@ expect "capture closes the focus copy's options window" ok ipc vgs.capture invok
 expect_poll "the focus copy's options window unmaps" absent capture_options
 expect_poll "the toggle pressed again leaves no Capture client" 0 window_count Capture
 capture_setting delay 0
-capture_options_plant delay
+capture_options_plant delay || { fail "the options delay control could not be prepared"; return 1; }
 expect "capture opens the delay copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "control: the delay copy opens on Take screenshot" "$capture_shot_initial" capture_focus
 capture_delay_choose "control: "
 expect "control: a delay choice the options window drops fails the kept-delay readback" False capture_is capture_delay_kept 3
 expect "capture closes the delay copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "the delay copy's options window unmaps" absent capture_options
-capture_options_plant original
+capture_options_plant original || { fail "the original options could not be restored"; return 1; }
 # A selection started from the options window gives the keyboard back to
 # the window the options opened over, not to the options window, which the
 # press closes. Area waits on the windows read Smart selection takes;
@@ -1626,41 +1689,21 @@ done
 # A copy that takes the restore target at launch from the active toplevel
 # remembers the options window the press closes, so the second window keeps
 # the keyboard. The production read instead uses the pre-freeze reply.
-capture_restore_service="$repo/shell/plugins/vgs.capture/Service.qml"
 capture_restore_plant() { # active | original
   expect "capture stops before the $1 restore copy" ok capture_enable false
   expect_poll "the $1 restore copy releases the service" False record_exists vgs.capture
-  python3 - "$capture_restore_service" "$sandbox" "$capture_state/restore-service-original.qml" "$1" <<'PY'
-from pathlib import Path
-import sys
-service, sandbox, original, control = sys.argv[1:]
-service, original = Path(service), Path(original)
-assert service.resolve().is_relative_to(Path(sandbox).resolve()), "restore control must stay inside the sandbox"
-if not original.exists():
-    original.write_text(service.read_text())
-source = original.read_text()
-changes = {
-    "active": [
-        ("{ actionName: name, command:", "{ actionName: name, focusAddress: Hyprland.activeToplevel === null ? \"\" : Hyprland.activeToplevel.address, command:"),
-        ("job.focusAddress = restoreTarget(state.clients, state.monitors);", "job.focusAddress = job.focusAddress;"),
-    ],
-    "original": [],
-}
-changed = source
-for before, after in changes[control]:
-    assert changed.count(before) == 1, control + ": " + before
-    changed = changed.replace(before, after)
-assert control == "original" or changed != source, control
-service.write_text(changed)
-PY
+  capture_release_control || return
+  if [[ $1 == active ]]; then
+    publish_plugin_control capture-restore-active vgs.capture capture_control_module || return
+  fi
   rescan "the $1 restore copy is rescanned"
   expect "capture enables the $1 restore copy" ok capture_enable true
   expect_poll "the $1 restore copy's service is built" True record_exists vgs.capture
 }
-capture_restore_plant active
+capture_restore_plant active || { fail "the active restore control could not be prepared"; return 1; }
 capture_options_selection display
 expect_poll "control: a restore read from the active toplevel leaves the second window the keyboard" "$capture_disturbance_address" capture_active_address
-capture_restore_plant original
+capture_restore_plant original || { fail "the original restore behavior could not be prepared"; return 1; }
 capture_config slurpRelease false
 # The Settings page draws a field for each schema entry: none for the delay
 # or a time limit. The manifest copy declares both again.
@@ -1669,18 +1712,15 @@ capture_field() {
   reply="$(ipc smoke invokeInstance window vgs.settings fieldBoolean "{\"id\":\"vgs.capture\",\"key\":\"$1\"}")" || return 1
   case "$reply" in absent) echo absent ;; no-switch) echo number ;; *) echo switch ;; esac
 }
-capture_manifest_file="$repo/shell/plugins/vgs.capture/manifest.json"
 capture_manifest_plant() { # fields | original
   expect "capture stops before the $1 manifest copy" ok capture_enable false
   expect_poll "the $1 manifest copy releases the service" False record_exists vgs.capture
-  python3 - "$capture_manifest_file" "$sandbox" "$rt_dir" "$capture_state/manifest-original.json" "$1" <<'PY'
+  python3 - "$capture_manifest_file" "$sandbox" "$rt_dir" "$capture_manifest_saved" "$1" <<'PY'
 from pathlib import Path
 import json, sys
 manifest, sandbox, runtime, original, control = sys.argv[1:]
 manifest, original = Path(manifest), Path(original)
 assert any(manifest.resolve().is_relative_to(Path(root).resolve()) for root in (sandbox, runtime)), "manifest control must stay inside the sandbox or its private runtime"
-if not original.exists():
-    original.write_text(manifest.read_text())
 value = json.loads(original.read_text())
 if control == "fields":
     assert "delay" not in value["schema"] and "timeout" not in value["schema"] and "timeout" not in value["settings"], control
@@ -1737,7 +1777,7 @@ expect_poll "missing OCR raises the core install notice" tesseract capture_notic
 expect_poll "the install notice holds the keyboard after Capture closes" true ipc smoke noticeFocused
 type_keys -k Escape || fail "capture: closing the install notice failed"
 expect_poll "Escape closes the install notice" 0 layer_count vgs:notice
-ln -s -- "$capture_state/bin/tesseract" "$shim/tesseract"
+ln -sT -- "$capture_state/bin/tesseract" "$shim/tesseract"
 rescan "the restored OCR command is rescanned"
 expect_poll "the restored OCR command is found" False capture_missing
 # Mutate only the helper in this disposable runtime tree. Each control uses
@@ -2015,10 +2055,12 @@ source "$source_repo/scripts/smoke/fixtures/capture/notifications.sh"
 capture_notice_tools "$capture_state"
 # Stand over the harness's gio sentinel for the Show presses. Keep its
 # launch protection and record only argv and the variable Show passes.
-capture_gio_restore() {
-  if [[ -e $(sentinel_saved "$shim/gio") ]]; then sentinel_restore "$shim/gio"; fi
-}
-smoke_row_abandon=(capture_gio_restore)
+capture_gio_saved="$(sentinel_saved "$shim/gio")"
+if [[ -e $capture_gio_saved || -L $capture_gio_saved || -e $shim/gio.next || -L $shim/gio.next ]]; then
+  fail "capture: the gio stand-in is already in use"
+  return 1
+fi
+capture_gio_owned=true
 capture_gio_ready=false
 if [[ -f $shim/gio && ! -L $shim/gio && $(shell_resolves gio) == "$shim/gio" ]] &&
   printf '#!/usr/bin/env bash
@@ -2027,7 +2069,7 @@ exec %q "$@"
 ' "$(command -v python3)" 'import json, os, sys
 with open(sys.argv[1], "a") as output:
     output.write(json.dumps({"program": "gio", "argv": sys.argv[2:], "showFile": os.environ.get("VGS_SHOW_FILE")}) + "\n")
-' "$capture_open/sequence.jsonl" "$(sentinel_saved "$shim/gio")" | sentinel_stand_over "$shim/gio"; then
+' "$capture_open/sequence.jsonl" "$capture_gio_saved" | sentinel_stand_over "$shim/gio"; then
   capture_gio_ready=true
 else
   fail "capture: the sandbox's gio stand-in could not be installed"
@@ -2195,7 +2237,6 @@ if [[ $capture_gio_ready == true ]]; then
   expect_poll "Show sends the recording folder and VGS_SHOW_FILE to gio" "$capture_expected_calls" capture_notice_calls
 fi
 capture_gio_restore
-smoke_row_abandon=()
 expect "the recording's link is on the clipboard" True capture_uri
 capture_quiet "text notification"
 expect "text capture for its notification" ok ipc vgs.capture invoke text ''
@@ -2218,45 +2259,27 @@ expect "capture is enabled after its notification closes" ok capture_enable true
 expect_poll "capture is built after its notification closes" True record_exists vgs.capture
 # Disposable Service copies: one without the buttons, one that closes no
 # notification when it goes.
-capture_notice_service="$repo/shell/plugins/vgs.capture/Service.qml"
 capture_notice_control() { # NAME
   expect "capture stops before the $1 control" ok capture_enable false
   expect_poll "the $1 control releases the original service" False record_exists vgs.capture
-  python3 - "$capture_notice_service" "$sandbox" "$capture_state/notice-service-original.qml" "$1" <<'PY'
-from pathlib import Path
-import sys
-service, sandbox, original, control = sys.argv[1:]
-service, sandbox, original = Path(service), Path(sandbox), Path(original)
-assert service.resolve().is_relative_to(sandbox.resolve()), "notification control must stay inside the sandbox"
-source = original.read_text() if original.exists() else service.read_text()
-original.write_text(source)
-before = {
-    "no-buttons": 'actions: (event.actions || []).map(action => ({ id: action.id, label: action.label }))',
-    "no-close": "    function closeKnownNotice(run) {\n",
-}[control]
-after = {"no-buttons": "actions: []", "no-close": "    function closeKnownNotice(run) {\n        return;\n"}[control]
-assert source.count(before) == 1, control
-changed = source.replace(before, after)
-assert changed != source
-service.write_text(changed)
-PY
+  publish_plugin_control "capture-notice-$1" vgs.capture capture_control_module || return
   rescan "the $1 control service is rescanned"
   expect "capture enables the $1 control" ok capture_enable true
   expect_poll "the $1 control is built" True record_exists vgs.capture
-  capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
+  capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
   python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
 }
 capture_notice_restore() { # NAME
   expect "capture stops after the $1 control" ok capture_enable false
   expect_poll "the $1 control releases its service" False record_exists vgs.capture
-  cp -- "$capture_state/notice-service-original.qml" "$capture_notice_service"
+  capture_release_control || return
   rescan "the original service is rescanned after the $1 control"
   expect "capture enables the restored service after the $1 control" ok capture_enable true
   expect_poll "the restored service is built after the $1 control" True record_exists vgs.capture
   capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
   python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
 }
-capture_notice_control no-buttons
+capture_notice_control no-buttons || { fail "the no-buttons notice control could not be prepared"; return 1; }
 capture_quiet "control: no buttons"
 expect "control: a screenshot without buttons" ok ipc vgs.capture invoke screenshot ''
 expect_poll "control: the screenshot without buttons finishes" idle capture_phase
@@ -2264,10 +2287,10 @@ expect_poll "control: the copy's notification shows" '["Dismiss"]' capture_label
 capture_screenshot_labels() { capture_labels "Screenshot saved"; }
 expect "control: dropping the buttons fails the saved screenshot's button readback" False capture_is capture_screenshot_labels "$capture_screenshot_actions"
 capture_notice_restore no-buttons
-capture_notice_control no-close
+capture_notice_control no-close || { fail "the no-close notice control could not be prepared"; return 1; }
 capture_waiting "control: no close"
 expect "control: a notification the copy left open stays held" 1 capture_held_count
-cp -- "$capture_state/notice-service-original.qml" "$capture_notice_service"
+capture_release_control
 rescan "the original service is rescanned after the no-close control"
 expect "capture enables the restored service after the no-close control" ok capture_enable true
 expect_poll "the restored service is built after the no-close control" True record_exists vgs.capture
@@ -2434,7 +2457,6 @@ PY_CHECK
   expect "$1: notices expire" 0 capture_wait_cards
 }
 capture_held "held post-process" 'refused: capture=busy'
-capture_stopped_service="$repo/shell/plugins/vgs.capture/Service.qml"
 # capture_layer_reload BOUND MARK: once the Hyprland layer binds capture
 # (BOUND true) or binds it no more (false) and the writer has settled, so
 # the reload that change owes has run, `stand-in` when the hyprctl stand-in
@@ -2462,26 +2484,15 @@ capture_hyprctl_mark="$(wc -l <"$capture_hyprctl_log")"
 expect "capture stops before the stopped-event control" ok capture_enable false
 expect_poll "control: a capture disable on the stand-in reads stand-in" stand-in capture_layer_reload false "$capture_hyprctl_mark"
 expect_poll "the stopped-event control releases the original service" False record_exists vgs.capture
-python3 - "$capture_stopped_service" "$sandbox" "$capture_state/stopped-service-original.qml" <<'PY'
-from pathlib import Path
-import sys
-service, sandbox, original = map(Path, sys.argv[1:])
-assert service.resolve().is_relative_to(sandbox.resolve()), "stopped-event control must stay inside the sandbox"
-source = service.read_text()
-original.write_text(source)
-before = '            lastPath = event.path;\n            phase = "stopping";\n'
-assert source.count(before) == 1, "stopped-event control match"
-changed = source.replace(before, "            lastPath = event.path;\n            finishAction(job);\n")
-assert changed != source
-service.write_text(changed)
-PY
+publish_plugin_control capture-stopped-release vgs.capture capture_control_module ||
+  { fail "could not publish the capture-stopped-release control"; return 1; }
 rescan "the stopped-event control service is rescanned"
 expect "capture enables the stopped-event control" ok capture_enable true
 expect_poll "the stopped-event control is built" True record_exists vgs.capture
 capture_held "control: stopped releases the action early" ok
 expect "capture stops after the stopped-event control" ok capture_enable false
 expect_poll "the stopped-event control releases its service" False record_exists vgs.capture
-cp -- "$capture_state/stopped-service-original.qml" "$capture_stopped_service"
+capture_release_control
 rescan "the original stopped-event service is rescanned"
 expect "capture enables the restored stopped-event service" ok capture_enable true
 expect_poll "the restored stopped-event service is built" True record_exists vgs.capture
@@ -2754,10 +2765,11 @@ capture_setting cursor false
 cp -- "$capture_state/helper-original.py" "$capture_helper"
 # A disposable tree turns the held view twice; the saved-region comparison
 # must reject that transform.
-copy_tree capture-unturned
-edit_tree capture-unturned shell/Hosts/FreezeHost.qml \
-  $'                    anchors.fill: parent\n                    captureSource: surface.modelData.screen' \
-  $'                    readonly property bool turned: surface.modelData.screen.name === "'"$capture_turned"$'"\n                anchors.centerIn: parent\n                width: turned ? parent.height : parent.width\n                height: turned ? parent.width : parent.height\n                rotation: turned ? 90 : 0\n                captureSource: surface.modelData.screen'
+if ! copy_tree capture-unturned ||
+  ! python3 -B "$repo/scripts/smoke/mutate.py" capture-unturned "$sandbox"; then
+  fail "the unturned capture control could not prepare its copy"
+  return 1
+fi
 capture_restart "$sandbox/tree-capture-unturned" unturned
 rest_pointer || fail "capture: parking the pointer failed"
 capture_turned_case unturned "$capture_turned"
@@ -2833,7 +2845,6 @@ expect_poll "disabling capture ends a held selection's selector and freeze" 0 ca
 expect_poll "disabled capture releases its status" null capture_status
 expect_poll "disabling capture releases all owned clipboard providers" True capture_released
 expect_poll "the end-of-row reload reaches real hyprctl" real capture_layer_reload false "$capture_hyprctl_mark"
-rm -f -- "${shim:?}/hyprctl.capture"
 # The shell keeps no stderr of the hyprctl it runs, so each call the
 # stand-in ended itself prints here, before the shell-log failure it
 # causes; a log that holds none goes.
@@ -2846,7 +2857,7 @@ sys.exit(1 if exits else 0)
 PY
 }
 if capture_hyprctl_exits; then rm -f -- "$capture_hyprctl_log"; fi
-cp -- "$capture_saved" "$home/.config/vgshell/shell.json.next" && mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
+user_config_restore "$capture_saved"
 rescan "the capture fixture cleanup is rescanned"
 expect_poll "the notifications service is as the row found it" "$capture_notes_found" record_exists vgs.notifications
 
@@ -2940,10 +2951,11 @@ expect "Settings opens over the calendar on the same screen" ok ipc shell summon
 expect_poll "a successful window open removes the covering calendar layer" 0 layer_count vgs:panel
 expect_poll "Settings takes focus after the panel yields" "[\"$shell_class\", \"Plugins\"]" active_window
 expect "Settings closes after the panel yield reading" ok ipc shell hide window vgs.settings
-copy_tree capture-settings-no-raise
-edit_tree capture-settings-no-raise shell/Core/Dispatch.js \
-  'var raise = usingLua ? "hl.dsp.window.alter_zorder({ mode = \"top\", window = \"address:" + clients[0].address + "\" })" : "alterzorder top,address:" + clients[0].address;' \
-  'var raise = usingLua ? "hl.dsp.no_op()" : "nop"; // control: var raise = usingLua ? "hl.dsp.window.alter_zorder({ mode = \"top\", window = \"address:" + clients[0].address + "\" })" : "alterzorder top,address:" + clients[0].address;'
+if ! copy_tree capture-settings-no-raise ||
+  ! python3 -B "$repo/scripts/smoke/mutate.py" capture-settings-no-raise "$sandbox"; then
+  fail "the Settings raise control could not prepare its copy"
+  return 1
+fi
 stop_shell || :
 start_shell "$sandbox/tree-capture-settings-no-raise" "$capture_settings_dir/no-raise-shell.log" bar
 capture_stage_arm
@@ -2959,10 +2971,8 @@ expect_poll "Capture's service returns to its prior enablement" "$capture_settin
 
 # The Settings-link case re-enables Capture, so keep its required tools
 # until that last consumer ends instead of raising an unrelated notice.
-for capture_tool in grim slurp tesseract wl-copy gpu-screen-recorder ffmpeg pw-dump; do
-  rm -f -- "${shim:?}/$capture_tool"
-  if [[ -e $capture_state/saved-shims/$capture_tool ]]; then mv -- "$capture_state/saved-shims/$capture_tool" "$shim/$capture_tool"; fi
-done
+capture_restore_tools
 rescan "the capture tools are restored after its Settings link"
 
 expect "capture teardown-stage producer disarms after restoration" off ipc smoke captureStageProbe false
+smoke_row_abandon=()

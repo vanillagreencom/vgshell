@@ -17,23 +17,24 @@
 # there to remove it, with Cancel focused and no focus ring and no drag
 # held; Cancel and Escape write nothing, and Remove leaves it unplaced as
 # Hide does. After a drop on an empty workspace, and after the question
-# closes, the bar holds no keyboard. Controls run a copy whose move
-# ignores the index, a copy whose drag capture is missing, a copy whose
-# BarWidget cannot drag, a copy with the old cancel of a release outside
+# closes, the bar holds no keyboard. Controls run a copy whose drag
+# capture is missing, a copy whose BarWidget cannot drag, a copy with the
+# old cancel of a release outside
 # the bar, a copy whose grab leaves the bar's keyboard
 # interactivity alone, a copy with neither the focus grab nor that step,
 # and a copy whose remove question takes the keyboard's focus reason once
-# its window is active. A copy whose neighbours slide for a minute must
+# its window is active. A drag whose neighbours slide slowly must
 # still pick the slot before the plugin neighbour, and that copy reading
 # the neighbours' drawn boxes picks the slot after it. Over a left zone
 # crowded with separators, a drag held at the zone's end reaches the
 # section's last slot and drops there, one held at its start reaches the
 # slot before the workspaces, and a drag that left the end steps the zone
-# no further. Controls run a copy whose hold timer never runs, a copy whose
-# zone slides for a minute, which must still reach the last slot and still
-# slide then, that copy reading the section's drawn place, that copy ending
-# its slide on every scroll change, and a copy that keeps the end the drag
-# once stood past. Over a right zone crowded before its widgets, a drag
+# no further. Controls run a copy whose hold timer never runs and a copy
+# that keeps the end the drag once stood past. When the probe slows the
+# zone slide, stock reaches the last slot with the section still moving,
+# a copy reading the section's drawn place stays short while it moves,
+# and a copy ending its slide on each scroll change settles. Over a right
+# zone crowded before its widgets, a drag
 # held at its start reaches the section's first slot and drops there, and
 # one held at its end reaches the last slot. No tooltip opens while a drag
 # is held, and at rest a zone button's tooltip opens on hover. A drag held
@@ -47,20 +48,20 @@
 # them and enabled again.
 # loads: scripts/smoke/rows/plugins.sh scripts/smoke/rows/manager.sh scripts/smoke/rows/settings.sh scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: config/shell.json shell/Hosts/BarHost.qml shell/shell.qml -- a startup file the row observes
-# loads: scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml -- copy_fixed_builtin_tree supplies the fixed builtin
+# loads: scripts/smoke/fixtures/FixtureBar.qml scripts/smoke/fixtures/plugins/fixed-builtin/FixedItem.qml -- copy_fixed_builtin_tree supplies the fixed bar and its member
+# loads: shell/Commons/ThemeLogic.js shell/Commons/Tokens.js -- startup files the long-motion check observes through the applied theme
+# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan bin/lib/dbus_wire.py shell/Ui/BarWidget.qml shell/Core/Plugins.qml shell/plugins/vgs.bar/Bar.qml -- loads past the mutation process the row runs
+# loads: shell/Core/PluginLogic.js shell/plugins/vgs.settings/Window.qml -- copies edited by the named placement mutations
 set -euo pipefail
 leak_plugin_setup acme.probe true || { fail "placement: fixture precondition failed"; return 1; }
 expect_poll "the shared fixture is built before its dependent reads" True record_exists acme.probe
 placement_file="$home/.config/vgshell/shell.json"
 placement_saved="$sandbox/shell-before-placement.json"
 local placement_entry="$sandbox/shell-placement-entry.json" placement_tree="$sandbox/tree-placement"
+local placement_fixed_tree="$sandbox/tree-placement-fixed" placement_fixed_saved="$sandbox/shell-placement-fixed-item.json"
 cp -- "$placement_file" "$placement_entry"
-copy_fixed_builtin_tree placement || { fail "placement: fixed builtin tree could not be prepared"; return 1; }
-stop_shell || return 1
-user_config_write fixed_builtin_layout "$placement_file" || { fail "placement: fixed builtin profile could not be written"; return 1; }
-cp -- "$placement_file" "$placement_saved"
-start_shell "$placement_tree" "$sandbox/placement-fixed-item.log" || return 1
-expect_builtins "the disposable bar registers the fixed item" '["vgs.bar/fixed-item"]'
+copy_fixed_builtin_tree placement-fixed || { fail "placement: fixed builtin tree could not be prepared"; return 1; }
+copy_tree placement || { fail "placement: stock tree could not be prepared"; return 1; }
 # [enabled, placed] of plugin ID in listPlugins.
 placement_listed() { ipc shell listPlugins | py_reply 'import json,sys; r=[p for p in json.load(sys.stdin)["plugins"] if p["id"] == sys.argv[1]]; print(json.dumps([r[0]["enabled"], r[0]["placed"]]) if r else "absent")' "$1"; }
 # Whether each bar draws the fixture's widget, as the set of answers over
@@ -76,25 +77,6 @@ placement_page() { ipc smoke readInstance window vgs.settings plugins | py_reply
 placement_unchanged() { if cmp -s -- "$placement_file" "$placement_saved"; then echo unchanged; else echo changed; fi; }
 placement_same_as() { if cmp -s -- "$placement_file" "$1"; then echo unchanged; else echo changed; fi; }
 placement_order() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({s:[e["id"] for e in d["bar"]["layout"][s]] for s in ("left", "center", "right")}))' "$placement_file"; }
-# The operations change these four entries. Every other saved entry,
-# including disabled widgets, must retain its section and relative order.
-placement_expected_order() {
-  py_reply 'import json,sys
-baseline=json.load(sys.stdin)["bar"]["layout"]; want=json.loads(sys.argv[1])
-owned={"acme.tick","acme.probe","vgs.bar/fixed-item","vgs.workspaces"}
-print(json.dumps({s:want[s]+[e["id"] for e in baseline[s] if e["id"] not in owned] for s in want}))' "$1" <"$placement_saved"
-}
-placement_drawn_start='{"left": ["vgs.workspaces"], "center": ["acme.probe", "vgs.bar/fixed-item", "acme.tick"], "right": []}'
-placement_drawn_before='{"left": ["vgs.workspaces"], "center": ["vgs.bar/fixed-item", "acme.probe", "acme.tick"], "right": []}'
-placement_drawn_after='{"left": ["vgs.workspaces"], "center": ["vgs.bar/fixed-item", "acme.tick", "acme.probe"], "right": []}'
-placement_drawn_left='{"left": ["acme.probe", "vgs.workspaces"], "center": ["vgs.bar/fixed-item", "acme.tick"], "right": []}'
-placement_drawn_pointer_left='{"left": ["vgs.workspaces", "acme.probe"], "center": ["vgs.bar/fixed-item", "acme.tick"], "right": []}'
-placement_drawn_right='{"left": ["vgs.workspaces"], "center": ["vgs.bar/fixed-item", "acme.tick"], "right": ["acme.probe"]}'
-for placement_expected in start before after left pointer_left right; do
-  placement_drawn_name="placement_drawn_$placement_expected"
-  placement_full="$(placement_expected_order "${!placement_drawn_name}")" || fail "the complete placement expectation is unreadable"
-  printf -v "placement_want_$placement_expected" '%s' "$placement_full"
-done
 placement_visual_order() {
   local key records ids section id box rows=""
   key="$(bar_key)" && records="$(ipc shell built)" || return 1
@@ -313,41 +295,6 @@ placement_reads() {
   expect "disabledPlugins is unchanged by $1" "$placement_disabled_before" placement_disabled
 }
 
-expect_poll "the fixture starts enabled and placed" '[true, true]' placement_listed acme.probe
-expect_poll "the fixture is drawn after the disposable tree starts" '[true]' placement_in_bars
-placement_disabled_before="$(placement_disabled)" || fail "the user file's disabledPlugins is unreadable"
-
-# A gap joins the fixed builtin at the left section's end. Reordering
-# the two builtins exercises the production model's delegate moves.
-placement_add_gap() {
-  python3 - "$placement_file" <<'PY'
-import json,os,sys
-path=sys.argv[1]; config=json.load(open(path)); config["bar"]["layout"]["left"].append({"id": "vgs.bar/gap-1"})
-with open(path+".tmp","w") as out: json.dump(config,out)
-os.replace(path+".tmp",path)
-PY
-}
-# Whether the bar draws the gap before the fixed item.
-placement_left_builtin_order() {
-  local gap item
-  gap="$(ipc smoke instanceGeometry "$(bar_key)" vgs.bar/gap-1)" || return
-  item="$(ipc smoke instanceGeometry "$(bar_key)" vgs.bar/fixed-item)" || return
-  py_reply 'import json,sys; a=json.load(sys.stdin); b=json.loads(sys.argv[1]); print(a[0]<b[0])' "$item" <<<"$gap"
-}
-placement_add_gap || fail "the gap could not be written into the left section"
-expect_builtins "a gap joins the fixed item as a second builtin" '["vgs.bar/fixed-item","vgs.bar/gap-1"]'
-expect "the fixed item moves beside workspaces through the ordinary API" ok ipc shell movePluginWidget vgs.bar/fixed-item left 0
-expect_builtins "both builtins keep their IDs in the left section" '["vgs.bar/fixed-item","vgs.bar/gap-1"]'
-expect "the builtin reorder snapshot includes both builtins and the widgets" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.bar/gap-1","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
-expect "the gap moves before the fixed item through the ordinary API" ok ipc shell movePluginWidget vgs.bar/gap-1 left 0
-geometry expect_poll "the ordinary API reorders the existing builtins" True placement_left_builtin_order
-expect "builtin section transfer and reorder keep all objects" '[]' ipc smoke barWidgetIdentities
-expect "the builtin snapshot is released" ok ipc smoke forgetBarWidgets
-expect "the fixed item returns to center after its ordinary reorder" ok ipc shell movePluginWidget vgs.bar/fixed-item center 0
-expect "the gap leaves the bar through the ordinary API" ok ipc shell setPluginPlaced vgs.bar/gap-1 false
-expect_builtins "the gap's registration is released" '["vgs.bar/fixed-item"]'
-expect_poll "the ordinary reorder restores the complete saved profile" "$placement_want_right" placement_order
-
 placement_builtin_section() {
   ipc shell listShellConfig | py_reply 'import json,sys; layout=json.load(sys.stdin)["bar"]["layout"]; print(json.dumps([s for s in ("left","center","right") for e in layout[s] if e["id"]==sys.argv[1]]))' "$1"
 }
@@ -363,7 +310,7 @@ placement_zone_point() {
 placement_fixed_item_hidden() {
   local records before
   records="$(ipc shell built)" || return
-  before="$(cat "$sandbox/shell-placement-fixed-item.json")" || return
+  before="$(cat "$placement_fixed_saved")" || return
   ipc shell listShellConfig | py_reply 'import json,sys; effective=json.load(sys.stdin); records=json.loads(sys.argv[1]); before=json.loads(sys.argv[2]); user=json.load(open(sys.argv[3])); bars=[rows for host,rows in records.items() if host.startswith("bar:")]; layout=effective.get("bar",{}).get("layout",{}); placed=any(row.get("id")=="vgs.bar/fixed-item" for rows in layout.values() for row in rows); built=any(row.get("id")=="vgs.bar/fixed-item" for rows in bars for row in rows); unchanged=all(user.get(key)==before.get(key) for key in ("plugins","disabledPlugins")); print(json.dumps({"placed":placed,"built":built,"ownerEnabled":"vgs.bar" not in effective.get("disabledPlugins",[]),"settingsKept":unchanged}) if bars else "absent")' "$records" "$before" "$placement_file"
 }
 placement_fixed_item_hide_menu() {
@@ -402,9 +349,16 @@ placement_before_fixed_item() {
   ipc shell listShellConfig | py_reply 'import json,sys; d=json.load(sys.stdin); item,tick,bounds=[json.loads(a) if a.startswith("[") else [] for a in sys.argv[1:]]; center=[r["id"] for r in d.get("bar",{}).get("layout",{}).get("center",[]) if r.get("id") in ("vgs.bar/fixed-item","acme.tick")]; visual=all(len(b)==4 and b[2]>0 for b in (item,tick,bounds)) and tick[0]+tick[2]<=item[0]+1 and tick[0]>=bounds[0]-1 and item[0]+item[2]<=bounds[0]+bounds[2]+1; print(json.dumps({"center":center,"before":visual}))' "$item" "$tick" "$bounds"
 }
 
+# A test-owned bar exercises the core's fixed catalogue and widget frame.
+stop_shell || return 1
+user_config_write fixed_builtin_layout "$placement_file" || { fail "placement: fixed builtin profile could not be written"; return 1; }
+start_shell "$placement_fixed_tree" "$sandbox/placement-fixed-item.log" || return 1
+expect_builtins "the disposable bar registers the fixed item" '["vgs.bar/fixed-item"]'
+geometry read_bar_settled "the fixed-item bar maps and reserves its top space"
+
 # Each fixed item interaction uses the complete settled profile as its restore point.
 expect "the fixed item starts its interaction checks in center" ok ipc shell movePluginWidget vgs.bar/fixed-item center 0
-cp -- "$placement_file" "$sandbox/shell-placement-fixed-item.json"
+cp -- "$placement_file" "$placement_fixed_saved"
 expect "the fixed item move snapshot includes its wrapper" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
 for item_zone in left center right; do
   read -r item_x item_y < <(placement_zone_point "$item_zone") || fail "the fixed item zone target is unreadable"
@@ -414,21 +368,24 @@ for item_zone in left center right; do
   expect_poll "fixed item transfer releases keyboard capture" default key_submap
 done
 expect "the fixed item move snapshot is released" ok ipc smoke forgetBarWidgets
-cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+user_config_restore "$placement_fixed_saved" || return 1
 expect_poll "the settled fixed item profile returns" '["center"]' placement_builtin_section vgs.bar/fixed-item
 expect "the neighbor moves away before its drop to the fixed item's left" ok ipc shell movePluginWidget acme.tick right 0
+expect "the fixed item is in the neighbor drag snapshot" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
 read -r item_x item_y < <(placement_before vgs.bar/fixed-item acme.tick) || fail "the point before the fixed item is unreadable"
 placement_drag_widget acme.tick "$item_x" "$item_y" || fail "the neighbor pointer drop completes"
 geometry expect_poll "a widget pointer drop reaches the fixed item's left in center" '{"center": ["acme.tick", "vgs.bar/fixed-item"], "before": true}' placement_before_fixed_item
 expect_poll "the neighbor drop releases keyboard capture" default key_submap
-cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+expect "dropping beside the fixed item keeps its wrapper and every other widget" '[]' ipc smoke barWidgetIdentities
+expect "the neighbor drag snapshot is released" ok ipc smoke forgetBarWidgets
+user_config_restore "$placement_fixed_saved" || return 1
 expect_poll "the fixed item profile returns before Hide" '["center"]' placement_builtin_section vgs.bar/fixed-item
 placement_fixed_item_hide_menu || fail "the fixed item shared Hide action completes"
 expect_poll "fixed item Hide removes only its ordinary placement" '{"placed": false, "built": false, "ownerEnabled": true, "settingsKept": true}' placement_fixed_item_hidden
 expect_poll "fixed item Hide releases keyboard capture" default key_submap
 expect "Settings opens the bar's placement fields after fixed item Hide" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bar"}'
 expect_poll "the hidden fixed item retains its existing boolean field" '{"type":"boolean","value":false,"checked":false,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
-cp -- "$sandbox/shell-placement-fixed-item.json" "$sandbox/shell-before-builtin-field.json"
+cp -- "$placement_fixed_saved" "$sandbox/shell-before-builtin-field.json"
 placement_builtin_toggle vgs.bar/fixed-item || fail "the fixed item recovery switch executes"
 expect_poll "the fixed item switch restores the sole layout state" '{"sections": ["center"], "otherStateKept": true}' placement_builtin_saved vgs.bar/fixed-item
 expect_poll "the restored fixed item field reads its ordinary membership" '{"type":"boolean","value":true,"checked":true,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
@@ -440,7 +397,7 @@ expect_poll "the fixed item field remains available when its wrapper is absent" 
 placement_builtin_toggle vgs.bar/fixed-item || fail "the fixed item switch restores again"
 expect_poll "the fixed item switch recovers again" '{"sections": ["center"], "otherStateKept": true}' placement_builtin_saved vgs.bar/fixed-item
 expect "Settings closes after builtin recovery" ok ipc shell hide window vgs.settings
-cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+user_config_restore "$placement_fixed_saved" || return 1
 expect_builtins "restoring the settled profile registers the fixed item" '["vgs.bar/fixed-item"]'
 placement_bar_cleanups() {
   ipc shell built | py_reply 'import json,sys; bars=[rows for host,rows in json.load(sys.stdin).items() if host.startswith("bar:")]; counts=[r["pendingCleanups"] for rows in bars for r in rows if r["id"]=="vgs.bar" and r["origin"]=="core"]; print(json.dumps(sorted(counts)) if len(counts)==len(bars) and bars else "absent")'
@@ -450,7 +407,7 @@ for builtin_round in 1 2; do
   for builtin_id in vgs.bar/fixed-item; do
     expect "an ordinary builtin can leave its owner bar" ok ipc shell setPluginPlaced "$builtin_id" false
     expect_poll "builtin removal leaves no ordinary placement" '[]' placement_builtin_section "$builtin_id"
-    cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+    user_config_restore "$placement_fixed_saved" || return 1
     expect_builtins "the whole settled profile restores one registration per builtin" '["vgs.bar/fixed-item"]'
     expect_poll "builtin restore balances its owner's registration releases" "$placement_cleanup_baseline" placement_bar_cleanups
   done
@@ -461,7 +418,182 @@ for builtin_round in 1 2; do
   expect_builtins "bar re-enable registers each builtin once" '["vgs.bar/fixed-item"]'
   expect_poll "the new owner has the same pending registrations" "$placement_cleanup_baseline" placement_bar_cleanups
 done
-cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+
+if copy_tree placement-fixed-item-zone-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-fixed-item-zone-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-fixed-item-zone-control" "$sandbox/placement-fixed-item-zone-control.log" || return 1
+  read -r item_x item_y < <(placement_zone_point left) || fail "control: the left fixed item target is unreadable"
+  placement_drag_widget vgs.bar/fixed-item "$item_x" "$item_y" || fail "control: the fixed item pointer reaches the left zone"
+  expect_poll "control: a forced center target makes the fixed item zone reader reject left" '{"sections": ["center"], "inside": false}' placement_fixed_item_zone left
+  expect_poll "control: fixed item zone capture is released" default key_submap
+else
+  fail "the fixed item zone control could not prepare its copy"
+fi
+
+if copy_tree placement-fixed-item-before-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-fixed-item-before-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-fixed-item-before-control" "$sandbox/placement-fixed-item-before-control.log" || return 1
+  expect "control: the neighbor starts away from center" ok ipc shell movePluginWidget acme.tick right 0
+  read -r item_x item_y < <(placement_before vgs.bar/fixed-item acme.tick) || fail "control: the point before the fixed item is unreadable"
+  placement_drag_widget acme.tick "$item_x" "$item_y" || fail "control: the neighbor pointer reaches the fixed item's left"
+  geometry expect_poll "control: an ignored neighbor makes the same center-before reader reject the drop" '{"center": ["vgs.bar/fixed-item", "acme.tick"], "before": false}' placement_before_fixed_item
+  expect_poll "control: fixed item neighbor capture is released" default key_submap
+else
+  fail "the fixed item neighbor control could not prepare its copy"
+fi
+
+if copy_tree placement-fixed-item-hide-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-fixed-item-hide-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-fixed-item-hide-control" "$sandbox/placement-fixed-item-hide-control.log" || return 1
+  placement_fixed_item_hide_menu || fail "control: the real fixed item menu executes"
+  expect_poll "control: an inert shared Hide callback makes the same removal reader reject it" '{"placed": true, "built": true, "ownerEnabled": true, "settingsKept": true}' placement_fixed_item_hidden
+  expect_poll "control: fixed item Hide capture is released" default key_submap
+else
+  fail "the fixed item Hide control could not prepare its copy"
+fi
+
+# Each control invokes the drawn field's keyboard path, not a manager substitute.
+if copy_tree placement-builtin-field-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-builtin-field-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-builtin-field-control" "$sandbox/placement-builtin-field-control.log" || return 1
+  expect "control: the fixed item leaves its ordinary entry" ok ipc shell setPluginPlaced vgs.bar/fixed-item false
+  cp -- "$placement_file" "$sandbox/shell-before-builtin-field.json"
+  expect "control: Settings opens the hidden builtin field" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bar"}'
+  expect_poll "control: the hidden fixed item switch remains available" '{"type":"boolean","value":false,"checked":false,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
+  placement_builtin_toggle vgs.bar/fixed-item || fail "control: the real field receives Space"
+  expect_poll "control: an inert field callback makes the restore reader reject it" '{"sections": [], "otherStateKept": true}' placement_builtin_saved vgs.bar/fixed-item
+  expect "control: a refused restore keeps the checked value bound" '{"type":"boolean","value":false,"checked":false,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
+else
+  fail "the builtin field control could not prepare its copy"
+fi
+if copy_tree placement-builtin-catalogue-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-builtin-catalogue-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-builtin-catalogue-control" "$sandbox/placement-builtin-catalogue-control.log" || return 1
+  expect "control: the fixed item leaves its ordinary entry" ok ipc shell setPluginPlaced vgs.bar/fixed-item false
+  expect "control: Settings opens the catalogue with the hidden fixed item" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bar"}'
+  expect_poll "control: placement-dependent discovery loses the hidden fixed item field" absent placement_builtin_field vgs.bar/fixed-item
+else
+  fail "the builtin catalogue control could not prepare its copy"
+fi
+if copy_tree placement-builtin-confirm-control "$placement_fixed_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-builtin-confirm-control "$sandbox"; then
+  stop_shell || return 1
+  user_config_restore "$placement_fixed_saved" || return 1
+  start_shell "$sandbox/tree-placement-builtin-confirm-control" "$sandbox/placement-builtin-confirm-control.log" || return 1
+  placement_fixed_item_hide_menu || fail "control: the actual Hide menu executes"
+  expect_poll "control: a confirmation leaves the fixed item placed" '{"placed": true, "built": true, "ownerEnabled": true, "settingsKept": true}' placement_fixed_item_hidden
+  expect_poll "control: the confirmation reader rejects direct Hide" true ipc smoke readInstance "$(bar_key)" vgs.bar/fixed-item frameDialogOpen
+  type_keys -k Escape
+  expect_poll "control: Escape releases confirmation capture" default key_submap
+else
+  fail "the builtin confirmation control could not prepare its copy"
+fi
+
+# Run the plugin widget drags, zone scrolling and spacer checks on stock Bar.
+stop_shell || return 1
+user_config_restore "$placement_entry" || { fail "placement: the stock profile could not be restored"; return 1; }
+start_shell "$placement_tree" "$sandbox/placement-stock.log" || return 1
+expect_poll "the fixture starts enabled and placed" '[true, true]' placement_listed acme.probe
+expect_poll "the fixture is drawn after the stock tree starts" '[true]' placement_in_bars
+placement_disabled_before="$(placement_disabled)" || fail "the user file's disabledPlugins is unreadable"
+expect "Clock starts the stock drag checks in center" ok ipc shell movePluginWidget vgs.clock center 0
+cp -- "$placement_file" "$placement_saved"
+# The operations change these four entries. Every other saved entry,
+# including disabled widgets, must retain its section and relative order.
+placement_expected_order() {
+  py_reply 'import json,sys
+baseline=json.load(sys.stdin)["bar"]["layout"]; want=json.loads(sys.argv[1])
+owned={"acme.tick","acme.probe","vgs.clock","vgs.workspaces"}
+print(json.dumps({s:want[s]+[e["id"] for e in baseline[s] if e["id"] not in owned] for s in want}))' "$1" <"$placement_saved"
+}
+placement_drawn_start='{"left": ["vgs.workspaces"], "center": ["acme.probe", "vgs.clock", "acme.tick"], "right": []}'
+placement_drawn_before='{"left": ["vgs.workspaces"], "center": ["vgs.clock", "acme.probe", "acme.tick"], "right": []}'
+placement_drawn_after='{"left": ["vgs.workspaces"], "center": ["vgs.clock", "acme.tick", "acme.probe"], "right": []}'
+placement_drawn_left='{"left": ["acme.probe", "vgs.workspaces"], "center": ["vgs.clock", "acme.tick"], "right": []}'
+placement_drawn_pointer_left='{"left": ["vgs.workspaces", "acme.probe"], "center": ["vgs.clock", "acme.tick"], "right": []}'
+placement_drawn_right='{"left": ["vgs.workspaces"], "center": ["vgs.clock", "acme.tick"], "right": ["acme.probe"]}'
+for placement_expected in start before after left pointer_left right; do
+  placement_drawn_name="placement_drawn_$placement_expected"
+  placement_full="$(placement_expected_order "${!placement_drawn_name}")" || fail "the complete placement expectation is unreadable"
+  printf -v "placement_want_$placement_expected" '%s' "$placement_full"
+done
+
+# These stock families exercise the production model across a section move
+# and a reorder without a fixed catalogue.
+placement_spacer_layout() {
+  python3 - "$placement_file" <<'PY'
+import json, sys
+
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+layout = config["bar"]["layout"]
+layout["left"].append({"id": "vgs.bar/gap-1"})
+layout["center"].insert(0, {"id": "vgs.bar/separator-1"})
+print(json.dumps(config))
+PY
+}
+placement_left_builtin_order() {
+  local key gap separator left
+  key="$(bar_key)" && gap="$(ipc smoke instanceGeometry "$key" vgs.bar/gap-1)" \
+    && separator="$(ipc smoke instanceGeometry "$key" vgs.bar/separator-1)" \
+    && left="$(ipc smoke barSectionGeometry "$key" left)" || return 1
+  [[ $gap == \[* && $separator == \[* && $left == \[* ]] || { echo absent; return; }
+  py_reply 'import json,sys
+gap=json.load(sys.stdin); separator,left=map(json.loads,sys.argv[1:])
+print(left[0]-1 <= gap[0] < separator[0] <= left[0]+left[2]-separator[2]+1)' "$separator" "$left" <<<"$gap"
+}
+placement_reorder_spacers() { # PREFIX IDENTITY_LABEL REPLACED_IDS
+  local prefix="$1"
+  user_config_write placement_spacer_layout || { fail "${prefix}the spacers could not be placed"; return 1; }
+  expect_builtins "${prefix}the gap and separator register in their original sections" '["vgs.bar/gap-1","vgs.bar/separator-1"]'
+  expect_poll "${prefix}the separator starts in center" '["center"]' placement_builtin_section vgs.bar/separator-1
+  expect "${prefix}the snapshot includes both builtins and the widgets" '["acme.probe","acme.tick","vgs.bar/gap-1","vgs.bar/separator-1","vgs.clock","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
+  expect "${prefix}the separator moves beside workspaces through the ordinary API" ok ipc shell movePluginWidget vgs.bar/separator-1 left 0
+  expect_builtins "${prefix}both builtins keep their IDs after the section move" '["vgs.bar/gap-1","vgs.bar/separator-1"]'
+  expect_poll "${prefix}the separator reaches the left section" '["left"]' placement_builtin_section vgs.bar/separator-1
+  expect "${prefix}the gap moves before the separator through the ordinary API" ok ipc shell movePluginWidget vgs.bar/gap-1 left 0
+  geometry expect_poll "${prefix}the ordinary API reorders the existing builtins" True placement_left_builtin_order
+  expect "$2" "$3" ipc smoke barWidgetIdentities
+  expect "${prefix}the builtin snapshot is released" ok ipc smoke forgetBarWidgets
+}
+placement_reorder_spacers "" "builtin section transfer and reorder keep all objects" '[]' || return 1
+expect "the separator returns to center after its ordinary reorder" ok ipc shell movePluginWidget vgs.bar/separator-1 center 0
+expect "the gap leaves the bar through the ordinary API" ok ipc shell setPluginPlaced vgs.bar/gap-1 false
+expect_builtins "the gap's registration is released" '["vgs.bar/separator-1"]'
+expect "the separator leaves the bar through the ordinary API" ok ipc shell setPluginPlaced vgs.bar/separator-1 false
+expect_builtins "the separator's registration is released" '[]'
+expect_poll "the ordinary reorder restores the complete saved profile" "$placement_want_right" placement_order
+
+# Read the two sides of the slot decision before sending the pointer motion.
+placement_workspaces_split() { # POINTER_X SPACING
+  local key drag center clock tick
+  key="$(bar_key)" && drag="$(ipc smoke barDragGeometry "$key")" \
+    && center="$(ipc smoke barSectionGeometry "$key" center)" \
+    && clock="$(ipc smoke instanceGeometry "$key" vgs.clock)" \
+    && tick="$(ipc smoke instanceGeometry "$key" acme.tick)" || return 1
+  [[ $drag == \{* && $center == \[* && $clock == \[* && $tick == \[* ]] || { echo absent; return; }
+  py_reply 'import json,sys
+pointer, spacing=map(float,sys.argv[1:3]); drag,center,clock,tick=map(json.loads,sys.argv[3:])
+if (drag["section"],drag["index"]) != ("center",0):
+    print("preview-moved"); sys.exit()
+# The gap stands first, then Clock and the tick. Their widths
+# and the section origin give the two settled midpoints.
+clock_x=center[0]+drag["gap"][2]+spacing
+settled=clock_x+clock[2]+spacing+tick[2]/2
+left=max(clock[0]+clock[2]/2,clock_x+clock[2]/2,tick[0]+tick[2]/2)
+print("split" if left+1<=pointer<=settled-1 else "left=%g pointer=%g settled=%g" % (left,pointer,settled))' \
+    "$1" "$2" "$drag" "$center" "$clock" "$tick" <<<'{}'
+}
 # Hold the workspaces widget's shared frame across a section move into a
 # plugin neighbour. The same pointer barrier proves it stays the grabbed object.
 # PATH `stepped` holds the drag just inside the centre third until the
@@ -475,7 +607,7 @@ placement_held_workspaces() { # PATH WANT SLOT LABEL
   read -r x y < <(placement_point vgs.workspaces) || return 1
   # The gap widens the centred section by the dragged width and spacing,
   # so the tick settles half that distance right of its original box.
-  # Aim one pixel before that settled edge: before the fixed item or before
+  # Aim one pixel before that settled edge: before Clock or before
   # the tick, the gap leaves this point between their settled middles.
   read -r tx ty < <(placement_point acme.tick) || return 1
   source_box="$(ipc smoke instanceGeometry "$(bar_key)" vgs.workspaces)" || return 1
@@ -485,14 +617,15 @@ placement_held_workspaces() { # PATH WANT SLOT LABEL
   if [[ $path == stepped ]]; then
     px="$(surface_box vgs:bar | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/3)+2)')" || return 1
   fi
-  expect "${label}the workspaces drag snapshot includes all widgets" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
+  expect "${label}the workspaces drag snapshot includes all widgets" '["acme.probe","acme.tick","vgs.clock","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
   hover "$((x + 1))" "$y" || return 1
   coproc builtin_hold { "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$px" "$ty" hold; }
   out_fd="${builtin_hold[0]}" in_fd="${builtin_hold[1]}" hold_pid="$builtin_hold_PID"
   read -r -t 10 barrier <&"$out_fd" || return 1
   [[ $barrier == "holding $px $ty" ]] || return 1
   if [[ $path == stepped ]]; then
-    expect_poll "${label}the workspaces preview enters the centre before the fixed item" '["center", 0]' placement_preview_slot
+    expect_poll "${label}the workspaces preview enters the centre before Clock" '["center", 0]' placement_preview_slot
+    geometry expect "${label}the next pointer position separates the tick's drawn and settled midpoints" split placement_workspaces_split "$tx" "$gap"
     hover "$tx" "$ty" || return 1
   fi
   expect_poll "${label}the workspaces drag holds keyboard capture" vgs:passthrough key_submap
@@ -613,7 +746,7 @@ placement_held_preview() {
   read -r x y < <(placement_point acme.probe) || return 1
   read -r tx ty < <(placement_before acme.tick acme.probe) || return 1
   before_x="$(ipc smoke instanceGeometry "$(bar_key)" acme.tick | py_reply 'import json,sys; print(json.load(sys.stdin)[0])')" || return 1
-  expect "the identity snapshot includes built-ins and mounted widgets" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
+  expect "the identity snapshot includes every mounted widget" '["acme.probe","acme.tick","vgs.clock","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
   hover "$((x + 1))" "$y" || return 1
   coproc placement_preview { "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$tx" "$ty" hold; }
   out_fd="${placement_preview[0]}" in_fd="${placement_preview[1]}" hold_pid="$placement_preview_PID"
@@ -629,7 +762,7 @@ placement_held_preview() {
   printf '  held_motion expected=%s observed=%s samples=%s\n' "$motion" "$motion_seen" "${samples[*]}"
   geometry expect "the held neighbor's successive positions show $motion motion" "$motion" printf '%s\n' "$motion_seen"
   printf '  held_operation source=%s,%s target=%s,%s drag=%s frame=%s submap=%s pointer=%s profile=%s\n' "$x" "$y" "$tx" "$ty" "$(ipc smoke barDragGeometry "$(bar_key)")" "$(ipc smoke readInstance "$(bar_key)" acme.probe frameDragging)" "$(key_submap)" "$(hypr cursorpos)" "$(ipc shell listShellConfig)"
-  for placement_held_id in acme.probe acme.tick vgs.bar/fixed-item; do
+  for placement_held_id in acme.probe acme.tick vgs.clock; do
     printf '  held_geometry id=%s value=%s\n' "$placement_held_id" "$(ipc smoke descendantGeometry "$(bar_key)" "$placement_held_id")"
   done
   geometry expect_poll "the held widget draws nothing behind its drag image while the target widget slides around its gap" '{"section": "center", "index": 1, "slid": true, "hidden": true, "gap": true}' placement_live_gap "$before_x"
@@ -651,10 +784,23 @@ cp -- "$placement_file" "$sandbox/shell-before-live-drop.json"
 placement_motion_theme="$home/.config/vgshell/theme.json"
 placement_motion_original_duration="$(ipc smoke themeValue motion.duration.normal)" || fail "the original motion duration is unreadable"
 placement_motion_had_theme=false
-if [[ -f $placement_motion_theme ]]; then
-  cp -- "$placement_motion_theme" "$sandbox/placement-motion-theme.json"
+if [[ -e $placement_motion_theme || -L $placement_motion_theme ]]; then
+  [[ -f $placement_motion_theme && ! -L $placement_motion_theme ]] || { fail "the motion checks need a regular sandbox theme file"; return 1; }
+  cp -p -- "$placement_motion_theme" "$sandbox/placement-motion-theme.json"
   placement_motion_had_theme=true
 fi
+placement_restore_motion_theme() {
+  [[ $placement_motion_owned == true ]] || return 0
+  if [[ $placement_motion_had_theme == true ]]; then
+    cp -p -- "$sandbox/placement-motion-theme.json" "$placement_motion_theme.tmp" \
+      && mv -T -- "$placement_motion_theme.tmp" "$placement_motion_theme" || return 1
+  else
+    rm -f -- "$placement_motion_theme" "$placement_motion_theme.tmp" || return 1
+  fi
+  placement_motion_owned=false
+}
+placement_motion_owned=true
+smoke_row_abandon=(placement_restore_motion_theme)
 printf '%s\n' '{"schemaVersion":1,"name":"bar-motion","tokens":{"motion":{"scale":4}}}' >"$placement_motion_theme.tmp"
 mv -T -- "$placement_motion_theme.tmp" "$placement_motion_theme"
 expect_poll "the slowed motion reaches the held widget check" 600 ipc smoke themeValue motion.duration.normal
@@ -662,7 +808,7 @@ placement_held_preview moving || fail "the held preview press completes"
 expect "the fixture returns to right before the other pointer checks" ok ipc shell movePluginWidget acme.probe right 0
 expect_poll "the fixture is back in right" "$placement_want_right" placement_order
 if copy_tree placement-motion-control "$placement_tree" \
-  && edit_tree placement-motion-control shell/Ui/BarWidget.qml 'enabled: !root.frameDragging && root.bar !== null' 'enabled: false && !root.frameDragging && root.bar !== null'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-motion-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-motion-control" "$sandbox/placement-motion-control.log" || fail "the horizontal motion control shell starts"
@@ -671,6 +817,8 @@ if copy_tree placement-motion-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-motion-restored.log" || fail "the shell starts after the horizontal motion control"
+else
+  fail "the horizontal motion control could not prepare its copy"
 fi
 printf '%s\n' '{"schemaVersion":1,"name":"bar-motion-off","tokens":{"motion":{"scale":0}}}' >"$placement_motion_theme.tmp"
 mv -T -- "$placement_motion_theme.tmp" "$placement_motion_theme"
@@ -680,7 +828,7 @@ placement_held_preview still || fail "Motion off keeps the held neighbours still
 expect "the fixture returns to right after Motion off" ok ipc shell movePluginWidget acme.probe right 0
 expect_poll "Motion off restores the complete profile" "$placement_want_right" placement_order
 if copy_tree placement-reduced-motion-control "$placement_tree" \
-  && edit_tree placement-reduced-motion-control shell/Ui/BarWidget.qml 'duration: Theme.motion.duration.normal;' 'duration: Theme.motion.duration.normal === 0 ? 600 : Theme.motion.duration.normal;'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-reduced-motion-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-reduced-motion-control" "$sandbox/placement-reduced-motion-control.log" || fail "the Motion off control shell starts"
@@ -690,13 +838,10 @@ if copy_tree placement-reduced-motion-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-reduced-motion-restored.log" || fail "the shell starts after the Motion off control"
-fi
-if [[ $placement_motion_had_theme == true ]]; then
-  cp -- "$sandbox/placement-motion-theme.json" "$placement_motion_theme.tmp"
-  mv -T -- "$placement_motion_theme.tmp" "$placement_motion_theme"
 else
-  rm -- "$placement_motion_theme"
+  fail "the Motion off control could not prepare its copy"
 fi
+placement_restore_motion_theme
 expect_poll "the original motion returns after the held checks" "$placement_motion_original_duration" ipc smoke themeValue motion.duration.normal
 
 read -r tick_x tick_y < <(placement_before acme.tick acme.probe) || fail "the tick widget point is unreadable"
@@ -726,7 +871,7 @@ expect_poll "a drag released near below the bar's left third drops after workspa
 geometry expect_poll "a drag released near below the bar's left third draws the fixture after workspaces" "$placement_drawn_pointer_left" placement_visual_order
 expect_poll "the near drop releases keyboard capture" default key_submap
 expect "the bar gives the keyboard back after an empty-workspace drop" left placement_keyboard_left
-expect "the outside snapshot includes every widget" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
+expect "the outside snapshot includes every widget" '["acme.probe","acme.tick","vgs.clock","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
 placement_leave_return() {
   read -r far_x far_y < <(placement_bar_far_left) || fail "the point far below the bar is unreadable"
   read -r tick_x tick_y < <(placement_before acme.tick acme.probe) || fail "the point before tick is unreadable"
@@ -850,28 +995,11 @@ expect_poll "the fixture is back in the right section after restart" "$placement
 
 cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
 expect_poll "the restored user file is ready for placement controls" "$placement_want_right" placement_order
-if copy_tree placement-move-control "$placement_tree" \
-  && edit_tree placement-move-control shell/Core/PluginLogic.js 'target.splice(at, 0, entry);' 'target.push(entry);'; then
-  stop_shell
-  start_shell "$sandbox/tree-placement-move-control" "$sandbox/placement-move-control.log" || fail "the placement move control shell starts"
-  expect "control: moving the fixture before tick answers ok" ok ipc shell movePluginWidget acme.probe center 1
-  control_order="$(placement_order)" || fail "control: the moved order is unreadable"
-  if [[ $control_order == "$placement_want_after" ]]; then
-    ok "control: withMoved ignoring the index reads red"
-    geometry expect_poll "control: the drawn ordinary order also rejects the ignored index" "$placement_drawn_after" placement_visual_order
-  else
-    fail "control: withMoved ignoring the index did not read red: $control_order"
-  fi
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-move-control-restored.log" || fail "the shell starts again after the move control"
-fi
 
 # The cancel this change removed: a release outside the bar's box writes
 # nothing, so the near drop reads red.
 if copy_tree placement-outside-cancel-control "$placement_tree" \
-  && edit_tree placement-outside-cancel-control shell/Core/Plugins.qml '        if (outside > Theme.bar.height) {' '        if (outside > 0) { cancelBarDrag(); return "none"; }
-        if (outside > Theme.bar.height) {'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-outside-cancel-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-outside-cancel-control" "$sandbox/placement-outside-cancel-control.log" || fail "the outside cancel control shell starts"
@@ -884,12 +1012,14 @@ if copy_tree placement-outside-cancel-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-outside-cancel-restored.log" || fail "the shell starts again after the outside cancel control"
+else
+  fail "the outside cancel control could not prepare its copy"
 fi
 
 # A grab that leaves the bar's keyboard interactivity alone leaves the bar
 # holding the keyboard after the release on an empty workspace.
 if copy_tree placement-keyboard-control "$placement_tree" \
-  && edit_tree placement-keyboard-control shell/Core/Plugins.qml '        if (layer !== null) layer.keyboardFocus = WlrKeyboardFocus.OnDemand;' ''; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-keyboard-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-keyboard-control" "$sandbox/placement-keyboard-control.log" || fail "the keyboard control shell starts"
@@ -902,6 +1032,8 @@ if copy_tree placement-keyboard-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-keyboard-restored.log" || fail "the shell starts again after the keyboard control"
+else
+  fail "the keyboard control could not prepare its copy"
 fi
 
 # Without the focus grab and the OnDemand interactivity, either of which
@@ -909,8 +1041,7 @@ fi
 # Hyprland ends the press at the bar's edge on the sandbox's empty
 # workspace, so the drag out and back reads red.
 if copy_tree placement-grab-control "$placement_tree" \
-  && edit_tree placement-grab-control shell/Core/Plugins.qml $'\n        barPressGrab.active = true;' $'\n        barPressGrab.active = false;' \
-  && edit_tree placement-grab-control shell/Core/Plugins.qml '        if (layer !== null) layer.keyboardFocus = WlrKeyboardFocus.OnDemand;' ''; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-grab-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-grab-control" "$sandbox/placement-grab-control.log" || fail "the grab control shell starts"
@@ -924,25 +1055,14 @@ if copy_tree placement-grab-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-grab-restored.log" || fail "the shell starts again after the grab control"
+else
+  fail "the grab control could not prepare its copy"
 fi
 
 # A remove question that takes the keyboard's focus reason once its window
 # is active draws the ring at open, so the no-ring check reads red.
 if copy_tree placement-ring-control "$placement_tree" \
-  && edit_tree placement-ring-control shell/Ui/BarWidget.qml \
-    'Qt.callLater(() => dialog.forceActiveFocus(Qt.OtherFocusReason));' \
-    'Qt.callLater(() => {
-                    dialog.forceActiveFocus(Qt.OtherFocusReason);
-                    if (kind === "remove") {
-                        const keyboardInitial = () => {
-                            if (!dialog.Window.window.active) return;
-                            dialog.focusInitial();
-                            dialog.buttons()[dialog.focusIndex].focusReason = Qt.TabFocusReason;
-                        };
-                        dialog.Window.window.activeChanged.connect(keyboardInitial);
-                        keyboardInitial();
-                    }
-                });'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-ring-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-ring-control" "$sandbox/placement-ring-control.log" || fail "the ring control shell starts"
@@ -954,10 +1074,12 @@ if copy_tree placement-ring-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-ring-restored.log" || fail "the shell starts again after the ring control"
+else
+  fail "the ring control could not prepare its copy"
 fi
 
 if copy_tree placement-escape-control "$placement_tree" \
-  && edit_tree placement-escape-control shell/Core/Plugins.qml '        Capabilities.keyCapture.begin(ctx, item, { anyWindow: true });' ';'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-escape-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-escape-control" "$sandbox/placement-escape-control.log" || fail "the placement Escape control shell starts"
@@ -976,10 +1098,12 @@ if copy_tree placement-escape-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-escape-control-restored.log" || fail "the shell starts again after the Escape control"
+else
+  fail "the Escape control could not prepare its copy"
 fi
 
 if copy_tree placement-drag-control "$placement_tree" \
-  && edit_tree placement-drag-control shell/Ui/BarWidget.qml 'root.frame.dragStart(root.dragPoint());' 'return;'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-drag-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-drag-control" "$sandbox/placement-drag-control.log" || fail "the placement drag control shell starts"
@@ -991,58 +1115,58 @@ if copy_tree placement-drag-control "$placement_tree" \
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-drag-control-restored.log" || fail "the shell starts again after the drag control"
+else
+  fail "the placement drag control could not prepare its copy"
 fi
 
-if copy_tree placement-fixed-item-zone-control "$placement_tree" \
-  && edit_tree placement-fixed-item-zone-control shell/Core/PluginLogic.js 'var section = x < width / 3 ? "left" : x < 2 * width / 3 ? "center" : "right";' 'var section = "center";'; then
+# ThemeLogic admits 10 s before scaling. At scale 4 an inCubic slide
+# travels at most 1/64 of its distance during the 10 s pass-through lease.
+placement_slow_center_motion() {
+  placement_motion_owned=true
+  if ! python3 - "$placement_motion_theme" "$placement_motion_had_theme" >"$placement_motion_theme.tmp" <<'PY'
+import json, sys
+path, had_theme = sys.argv[1:]
+theme = {"schemaVersion": 1, "name": "bar-slide", "tokens": {}}
+if had_theme == "true":
+    with open(path, encoding="utf-8") as saved:
+        theme = json.load(saved)
+motion = theme.setdefault("tokens", {}).setdefault("motion", {})
+motion["scale"] = 4
+motion.setdefault("duration", {})["normal"] = 10000
+motion.setdefault("easing", {})["standard"] = "inCubic"
+print(json.dumps(theme))
+PY
+  then
+    return 1
+  fi
+  mv -T -- "$placement_motion_theme.tmp" "$placement_motion_theme"
+}
+
+# The gap moves before the last pointer motion. The control picks its slot
+# from the neighbours' drawn boxes while the stock shell uses settled boxes.
+if copy_tree placement-slide-control "$placement_tree" \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-slide-control "$sandbox"; then
   stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-fixed-item-zone-control" "$sandbox/placement-fixed-item-zone-control.log" || fail "the fixed item zone control starts"
-  read -r item_x item_y < <(placement_zone_point left) || fail "control: the left fixed item target is unreadable"
-  placement_drag_widget vgs.bar/fixed-item "$item_x" "$item_y" || fail "control: the fixed item pointer reaches the left zone"
-  expect_poll "control: a forced center target makes the fixed item zone reader reject left" '{"sections": ["center"], "inside": false}' placement_fixed_item_zone left
-  expect_poll "control: fixed item zone capture is released" default key_submap
-  stop_shell
+  placement_slow_center_motion || { fail "the slow center theme could not be written"; return 1; }
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-fixed-item-zone-restored.log" || fail "the shell starts after the fixed item zone control"
-fi
-
-if copy_tree placement-fixed-item-before-control "$placement_tree" \
-  && edit_tree placement-fixed-item-before-control shell/Core/PluginLogic.js 'var before = target !== null ? clone(target.locator) : null;' 'var before = null;'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-fixed-item-before-control" "$sandbox/placement-fixed-item-before-control.log" || fail "the fixed item neighbor control starts"
-  expect "control: the neighbor starts away from center" ok ipc shell movePluginWidget acme.tick right 0
-  read -r item_x item_y < <(placement_before vgs.bar/fixed-item acme.tick) || fail "control: the point before the fixed item is unreadable"
-  placement_drag_widget acme.tick "$item_x" "$item_y" || fail "control: the neighbor pointer reaches the fixed item's left"
-  geometry expect_poll "control: an ignored neighbor makes the same center-before reader reject the drop" '{"center": ["vgs.bar/fixed-item", "acme.tick"], "before": false}' placement_before_fixed_item
-  expect_poll "control: fixed item neighbor capture is released" default key_submap
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-fixed-item-before-restored.log" || fail "the shell starts after the fixed item neighbor control"
-fi
-
-# A neighbour slides to its place while a drag is on, and the slot must not
-# read how far that slide has come. Both copies slide for a minute, so the
-# neighbours still stand where the gap's arrival left them when the last
-# motion picks the slot. The second copy reads their drawn boxes.
-placement_slide='NumberAnimation { duration: Theme.motion.duration.normal; easing.type: Theme.motion.easing.standard }'
-if copy_tree placement-slide "$placement_tree" \
-  && edit_tree placement-slide shell/Ui/BarWidget.qml "$placement_slide" 'NumberAnimation { duration: 60000 }' \
-  && copy_tree placement-slide-control "$placement_tree" \
-  && edit_tree placement-slide-control shell/Ui/BarWidget.qml "$placement_slide" 'NumberAnimation { duration: 60000 }' \
-  && edit_tree placement-slide-control shell/Core/Plugins.qml 'const x = sectionPoint.x + restX(placed.slice(0, placed.indexOf(entry.widget)), container.spacing);' 'const x = entry.widget.mapToItem(null, 0, 0).x;'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-slide" "$sandbox/placement-slide.log" || fail "the slow slide copy starts"
+  start_shell "$placement_tree" "$sandbox/placement-slide.log" || fail "the slow slide shell starts"
+  expect_poll "the slow slide receives the long duration" 40000 ipc smoke themeValue motion.duration.normal
+  placement_slide_easing="$(ipc smoke themeValue easings.inCubic)" || fail "the slow-start easing is unreadable"
+  expect "the slow slide uses the slow-start easing" "$placement_slide_easing" ipc smoke themeValue motion.easing.standard
   placement_held_workspaces stepped '["center", 1]' "slow slide: the workspaces preview selects before its plugin neighbour while the neighbours slide" "slow slide: " || fail "the slow slide held pointer move completes"
   stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-slide-control" "$sandbox/placement-slide-control.log" || fail "the slide control starts"
+  expect_poll "the slide control receives the long duration" 40000 ipc smoke themeValue motion.duration.normal
+  expect "the slide control uses the slow-start easing" "$placement_slide_easing" ipc smoke themeValue motion.easing.standard
   placement_held_workspaces stepped '["center", 2]' "control: a slot read from the neighbours' drawn boxes makes the same reader name the slot after the plugin neighbour" "control: " || fail "control: the held pointer move over drawn boxes completes"
   stop_shell
+  placement_restore_motion_theme
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-slide-restored.log" || fail "the shell starts after the slide control"
+  expect_poll "the original motion returns after the slide control" "$placement_motion_original_duration" ipc smoke themeValue motion.duration.normal
+else
+  fail "the slide control could not prepare its copy"
 fi
 
 # A side zone that does not fit scrolls by whole widgets, and a dragged
@@ -1143,12 +1267,23 @@ placement_edge_release() {
   pointer_at="$placement_edge_to"
   return "$status"
 }
-# placement_edge_reach SLOT DEPTH: `reached` once the held drag's preview
-# names the zone section's SLOT, polled until the bound smoke_poll_tries
-# gives DEPTH has passed on the clock since the press; at the bound `short`
-# for a preview on another slot of that section, `no-drag` when no drag is
-# held, else `elsewhere`. The bound is time since the press, never a count
-# of reads: Hyprland ends a held drag's key capture
+# placement_edge_sample SLOT [sliding]: judge the preview and, when asked,
+# require the same sample to show a drawn section away from its settled x.
+placement_edge_sample() {
+  local key
+  key="$(bar_key)" || return 1
+  ipc smoke barDragGeometry "$key" | py_reply 'import json,sys
+sample=json.load(sys.stdin)
+if sample["section"]!=sys.argv[1]: print("elsewhere")
+elif sys.argv[3] and "edgeMotion" not in sample: print("motion-absent")
+elif sys.argv[3] and abs(sample["edgeMotion"][0]-sample["edgeMotion"][1])<0.5: print("settled")
+else: print("reached" if sample["index"]==int(sys.argv[2]) else "short")' "$placement_edge_side" "$1" "${2:-}"
+}
+# placement_edge_reach SLOT DEPTH [sliding]: `reached` once the held
+# drag's preview names SLOT, or `short` for a different slot at the bound
+# smoke_poll_tries gives DEPTH. A requested slide must be present in the
+# deciding sample. The bound is time since the press, never a count of
+# reads: Hyprland ends a held drag's key capture
 # HyprlandLayer.KEY_PASSTHROUGH.timeoutMs, 10 s, after it began and the
 # shell then cancels the drag, so a control, whose poll runs to its 5 s
 # bound, takes its last reading and releases while the drag is still held.
@@ -1162,12 +1297,13 @@ placement_edge_reach() {
   bound=$((placement_edge_pressed + smoke_poll_n * 200))
   while :; do
     placement_edge_open_tips >>"$placement_edge_tip_file" || return 1
-    got="$(placement_preview_slot)" || return 1
-    [[ $got == "[\"$placement_edge_side\", $1]" ]] && { echo reached; return; }
+    got="$(placement_edge_sample "$1" "${3:-}")" || return 1
+    [[ $got != reached ]] || break
     (( $(now_ms) < bound )) || break
     sleep 0.2
   done
-  case $got in "[\"$placement_edge_side\", "*) echo short ;; absent) echo no-drag ;; *) echo elsewhere ;; esac
+  [[ $got != absent ]] || got=no-drag
+  printf '%s\n' "$got"
 }
 # placement_edge_scrolls start|end DEPTH: True once the zone shows no
 # button at that end, having scrolled all the way there, or False at the
@@ -1190,14 +1326,14 @@ placement_edge_dropped() {
 at=ids.index("acme.probe") if "acme.probe" in ids else -1
 print("away" if at<0 else "last" if at==len(ids)-1 else "first" if at==int(sys.argv[3]) else "inner")' "$placement_file" "$placement_edge_side" "$placement_edge_first"
 }
-# placement_edge_held END SLOT DEPTH REACH LABEL: the fixture held at the
-# zone's END, start or end; LABEL holds when the preview reads REACH for
-# the zone section's SLOT. Then the release.
+# placement_edge_held END SLOT DEPTH REACH LABEL [sliding]: hold the fixture
+# at the zone's END, start or end, then release. LABEL holds when the
+# preview reads REACH for SLOT and, if asked, the section is sliding.
 placement_edge_held() {
   local x y
   read -r x y < <(placement_edge_point "$1") || { fail "$5: the $placement_edge_side zone's $1 is unreadable"; return; }
   placement_edge_hold "$x" || { fail "$5: the held drag reaches the $placement_edge_side zone's $1"; return; }
-  expect "$5" "$4" placement_edge_reach "$2" "$3"
+  expect "$5" "$4" placement_edge_reach "$2" "$3" "${6:-}"
   placement_edge_release || fail "$5: the held drag releases"
   expect_poll "$5: the release leaves rearrange mode" absent ipc smoke barDragGeometry "$(bar_key)"
 }
@@ -1237,47 +1373,75 @@ expect_poll "the release at the start lands the fixture before the workspaces" f
 geometry expect_poll "the held drag left the zone at its start" '[false, true, true]' placement_edge_ends
 placement_edge_leave 0 False "a drag that left the zone's end steps the zone no further"
 # Controls. A copy whose hold timer never runs stays on the slot the last
-# motion picked and drops there. A copy whose zone slides for a minute
+# motion picked and drops there. A zone whose lag animates for a minute
 # still reaches the last slot, since each step reads the slot from where
-# the section settles, and its zone is still sliding then: the preview
-# gap's moves end no slide. That copy reading the section's drawn place
-# stops short of the last slot, and that copy ending its slide on every
-# scroll change stands settled. A copy that keeps the end it once stood
-# past steps on after the drag has left it.
-placement_edge_slide='            duration: Theme.motion.duration.normal'
-placement_edge_settled='const sectionPoint = scrolled ? container.parent.mapToItem(null, container.settledX, 0) : drawn;'
-placement_edge_read='edge: barDragEdge(barDrag.gap.parent, point.x) });'
+# the section settles. It still slides when that slot is read, as does
+# the control that reads the drawn place and stays short. The control
+# ending its slide on every scroll change stands settled. A copy that
+# keeps the end it once stood past steps on after the drag has left it.
+placement_edge_slide_pid=""
+placement_edge_hold_slide() {
+  local key reply
+  key="$(bar_key)" || return 1
+  placement_edge_slide_pid="$shell_qs_pid"
+  if reply="$(ipc smoke holdBarEdgeSlide "$key" "bar-zone-$placement_edge_side")" && [[ $reply == held ]]; then return 0; fi
+  fail "the $placement_edge_side zone's slide does not take the held duration: ${reply:-unreadable}"
+  return 1
+}
+placement_edge_release_slide() {
+  local reply
+  [[ -n $placement_edge_slide_pid ]] || return 0
+  if [[ -n ${shell_pid:-} && ${shell_qs_pid:-} == "$placement_edge_slide_pid" ]]; then
+    if ! reply="$(ipc smoke releaseBarEdgeSlide)" || [[ $reply != ok ]]; then
+      fail "the held zone slide could not be released: ${reply:-unreadable}"
+      return 1
+    fi
+  fi
+  placement_edge_slide_pid=""
+}
+placement_edge_abandon() {
+  local ipc_timeout_log="$sandbox/rows/placement.edge-restore.ipc-timeout.log" status=0
+  : >"$ipc_timeout_log" || status=1
+  placement_edge_release_slide || status=1
+  placement_restore_motion_theme || status=1
+  return "$status"
+}
+smoke_row_abandon=(placement_edge_abandon)
 if copy_tree placement-edge-control "$placement_tree" \
-  && edit_tree placement-edge-control shell/Core/Plugins.qml 'running: root.barDrag !== null && root.barDrag.edge !== 0' 'running: false && root.barDrag !== null && root.barDrag.edge !== 0' \
-  && copy_tree placement-edge-slide "$placement_tree" \
-  && edit_tree placement-edge-slide shell/plugins/vgs.bar/Bar.qml "$placement_edge_slide" '            duration: 60000' \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-edge-control "$sandbox" \
   && copy_tree placement-edge-slide-control "$placement_tree" \
-  && edit_tree placement-edge-slide-control shell/plugins/vgs.bar/Bar.qml "$placement_edge_slide" '            duration: 60000' \
-  && edit_tree placement-edge-slide-control shell/Core/Plugins.qml "$placement_edge_settled" 'const sectionPoint = drawn;' \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-edge-slide-control "$sandbox" \
   && copy_tree placement-edge-snap-control "$placement_tree" \
-  && edit_tree placement-edge-snap-control shell/plugins/vgs.bar/Bar.qml "$placement_edge_slide" '            duration: 60000' \
-  && edit_tree placement-edge-snap-control shell/plugins/vgs.bar/Bar.qml '        property real lag: 0' $'        property real lag: 0\n        onScrollChanged: { slide.stop(); lag = 0; }' \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-edge-snap-control "$sandbox" \
   && copy_tree placement-edge-leave-control "$placement_tree" \
-  && edit_tree placement-edge-leave-control shell/Core/Plugins.qml "$placement_edge_read" 'edge: barDrag.edge !== 0 ? barDrag.edge : barDragEdge(barDrag.gap.parent, point.x) });'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-edge-leave-control "$sandbox"; then
   if placement_edge_start placement-edge-control; then
     placement_edge_held end "$placement_edge_last" 0 short "control: without the hold timer the held drag stays short of the last slot"
     expect_poll "control: without the hold timer the release lands the fixture short of the last slot" inner placement_edge_dropped
   fi
-  if placement_edge_start placement-edge-slide; then
-    placement_edge_held end "$placement_edge_last" 1 reached "slow slide: the held drag reaches the last slot while the zone still slides"
+  if placement_edge_start placement; then
+    placement_edge_hold_slide || return 1
+    placement_edge_held end "$placement_edge_last" 1 reached "slow slide: the held drag reaches the last slot while the zone still slides" sliding
     expect_poll "slow slide: the release lands the fixture last in the left section" last placement_edge_dropped
     geometry expect "slow slide: the zone still slides after its last step" '[true, false, false]' placement_edge_ends
+    placement_edge_release_slide || return 1
   fi
   if placement_edge_start placement-edge-slide-control; then
-    placement_edge_held end "$placement_edge_last" 0 short "control: a slot read from the section's drawn place stays short of the last slot"
+    placement_edge_hold_slide || return 1
+    placement_edge_held end "$placement_edge_last" 0 short "control: a slot read from the section's drawn place stays short while the zone still slides" sliding
     expect_poll "control: over the section's drawn place the release lands the fixture short of the last slot" inner placement_edge_dropped
+    placement_edge_release_slide || return 1
   fi
   if placement_edge_start placement-edge-snap-control; then
+    placement_edge_hold_slide || return 1
     placement_edge_held end "$placement_edge_last" 1 reached "control: a zone that ends its slide on a scroll change still reaches the last slot"
     geometry expect_poll "control: a zone that ends its slide on a scroll change stands settled after its last step" '[true, false, true]' placement_edge_ends
+    placement_edge_release_slide || return 1
   fi
   placement_edge_start placement-edge-leave-control \
     && placement_edge_leave 1 True "control: a copy that keeps the end it stood past steps the zone to its end after the drag left"
+else
+  fail "the left-zone controls could not prepare their copies"
 fi
 stop_shell
 cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
@@ -1333,12 +1497,10 @@ expect "a side zone's room holds while the preview gap stands in the centre" ste
 # takes no share of OverlayState and whose zones follow the centre during
 # a drag opens the < button's tooltip during the hold, and the preview gap
 # in the centre narrows the zones.
-placement_right_scroll='readonly property real scroll: edge === Qt.LeftEdge ? Math.min(held, travel) : resting ? 0 : Math.max(0, travel - held)'
 if copy_tree placement-edge-right-control "$placement_tree" \
-  && edit_tree placement-edge-right-control shell/plugins/vgs.bar/Bar.qml "$placement_right_scroll" 'readonly property real scroll: Math.min(held, travel)' \
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-edge-right-control "$sandbox" \
   && copy_tree placement-tip-room-control "$placement_tree" \
-  && edit_tree placement-tip-room-control shell/Ui/BarWidget.qml 'onFrameDraggingChanged: shareDrag(frameDragging)' 'onFrameDraggingChanged: shareDrag(false)' \
-  && edit_tree placement-tip-room-control shell/plugins/vgs.bar/Bar.qml 'readonly property bool dragging: children.some(item => item.frameDragging === true)' 'readonly property bool dragging: false'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-tip-room-control "$sandbox"; then
   if placement_edge_start placement-edge-right-control; then
     placement_edge_held start "$placement_edge_first" 0 short "control: a right zone scrolled as a left zone stays short of the first slot"
     expect_poll "control: in a right zone scrolled as a left zone the release lands the fixture short of the first slot" inner placement_edge_dropped
@@ -1350,118 +1512,65 @@ if copy_tree placement-edge-right-control "$placement_tree" \
     placement_room_reading "control: a drag held over the centre with zones that follow it"
     expect "control: zones that follow the centre change their room while the preview gap stands there" changed cat "$sandbox/placement-room"
   fi
+else
+  fail "the right-zone controls could not prepare their copies"
 fi
 placement_edge_side=left
 stop_shell
 cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
 start_shell "$placement_tree" "$sandbox/placement-edge-right-restored.log" || fail "the shell starts after the right zone controls"
 
-if copy_tree placement-fixed-item-hide-control "$placement_tree" \
-  && edit_tree placement-fixed-item-hide-control shell/Core/Plugins.qml 'hide: () => root.setPlaced(id, false),' 'hide: () => "ok",'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-fixed-item-hide-control" "$sandbox/placement-fixed-item-hide-control.log" || fail "the fixed item Hide control starts"
-  placement_fixed_item_hide_menu || fail "control: the real fixed item menu executes"
-  expect_poll "control: an inert shared Hide callback makes the same removal reader reject it" '{"placed": true, "built": true, "ownerEnabled": true, "settingsKept": true}' placement_fixed_item_hidden
-  expect_poll "control: fixed item Hide capture is released" default key_submap
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-fixed-item-hide-restored.log" || fail "the shell starts after the fixed item Hide control"
-fi
-
-# Each control invokes the drawn field's keyboard path, not a manager substitute.
-if copy_tree placement-builtin-field-control "$placement_tree" \
-  && edit_tree placement-builtin-field-control shell/plugins/vgs.settings/Window.qml 'return keep(pageId, shell.manager.setPlaced(id, placed));' 'return "ok";'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-builtin-field-control" "$sandbox/placement-builtin-field-control.log" || fail "the builtin field control starts"
-  expect "control: the fixed item leaves its ordinary entry" ok ipc shell setPluginPlaced vgs.bar/fixed-item false
-  cp -- "$placement_file" "$sandbox/shell-before-builtin-field.json"
-  expect "control: Settings opens the hidden builtin field" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bar"}'
-  expect_poll "control: the hidden fixed item switch remains available" '{"type":"boolean","value":false,"checked":false,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
-  placement_builtin_toggle vgs.bar/fixed-item || fail "control: the real field receives Space"
-  expect_poll "control: an inert field callback makes the restore reader reject it" '{"sections": [], "otherStateKept": true}' placement_builtin_saved vgs.bar/fixed-item
-  expect "control: a refused restore keeps the checked value bound" '{"type":"boolean","value":false,"checked":false,"enabled":true}' placement_builtin_field vgs.bar/fixed-item
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-builtin-field-restored.log" || fail "the shell starts after the field control"
-fi
-if copy_tree placement-builtin-catalogue-control "$placement_tree" \
-  && edit_tree placement-builtin-catalogue-control shell/Core/Plugins.qml 'return bar.builtinNames.map(name => ({' 'return bar.builtinNames.filter(name => Logic.layoutPositionOf(Config.effective, id + "/" + name, null) !== null).map(name => ({'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-builtin-catalogue-control" "$sandbox/placement-builtin-catalogue-control.log" || fail "the catalogue control starts"
-  expect "control: the fixed item leaves its ordinary entry" ok ipc shell setPluginPlaced vgs.bar/fixed-item false
-  expect "control: Settings opens the catalogue with the hidden fixed item" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bar"}'
-  expect_poll "control: placement-dependent discovery loses the hidden fixed item field" absent placement_builtin_field vgs.bar/fixed-item
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-builtin-catalogue-restored.log" || fail "the shell starts after the catalogue control"
-fi
-if copy_tree placement-builtin-confirm-control "$placement_tree" \
-  && edit_tree placement-builtin-confirm-control shell/Ui/BarWidget.qml 'if (root.frame.describe().builtin) {' 'if (false) {'; then
-  stop_shell
-  cp -- "$sandbox/shell-placement-fixed-item.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$sandbox/tree-placement-builtin-confirm-control" "$sandbox/placement-builtin-confirm-control.log" || fail "the confirmation control starts"
-  placement_fixed_item_hide_menu || fail "control: the actual Hide menu executes"
-  expect_poll "control: a confirmation leaves the fixed item placed" '{"placed": true, "built": true, "ownerEnabled": true, "settingsKept": true}' placement_fixed_item_hidden
-  expect_poll "control: the confirmation reader rejects direct Hide" true ipc smoke readInstance "$(bar_key)" vgs.bar/fixed-item frameDialogOpen
-  type_keys -k Escape
-  expect_poll "control: Escape releases confirmation capture" default key_submap
-  stop_shell
-  cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
-  start_shell "$placement_tree" "$sandbox/placement-builtin-confirm-restored.log" || fail "the shell starts after the confirmation control"
-fi
-
-# A real ordinary plugin can share a catalogue suffix after the bar prefix's
-# length. Removing the bar's prefix filter must mount an extra fixed item.
+# The foreign plugin's ID ends in gap-1 after eight characters, the
+# length of vgs.bar/. Removing the prefix filter registers that stock gap.
 placement_foreign_builtin_state() {
-  ipc shell built | py_reply 'import json,sys; bars=[rows for host,rows in json.load(sys.stdin).items() if host.startswith("bar:")]; states={(any(r.get("id")=="vgs.bar/fixed-item" for r in rows),any(r.get("id")=="acme.xyzfixed-item" for r in rows)) for rows in bars}; print(json.dumps(sorted(states)) if bars else "absent")'
+  ipc shell built | py_reply 'import json,sys; bars=[rows for host,rows in json.load(sys.stdin).items() if host.startswith("bar:")]; states={(any(r.get("id")=="vgs.bar/gap-1" for r in rows),any(r.get("id")=="acme.xyzgap-1" for r in rows)) for rows in bars}; print(json.dumps(sorted(states)) if bars else "absent")'
 }
-cp -- "$placement_file" "$sandbox/shell-placement-catalogue-entry.json"
-install_plugin_copy acme.tick acme.xyzfixed-item "Catalogue suffix fixture"
+placement_remove_catalogue_fixture() {
+  rm -rf -- "$home/.config/vgshell/plugins/acme.xyzgap-1"
+}
+local placement_catalogue_dir="$home/.config/vgshell/plugins/acme.xyzgap-1"
+[[ ! -e $placement_catalogue_dir && ! -L $placement_catalogue_dir ]] || { fail "the catalogue suffix fixture path is occupied"; return 1; }
+expect_builtins "no stock gap is placed before the foreign catalogue check" '[]'
+smoke_row_abandon=(placement_remove_catalogue_fixture)
+install_plugin_copy acme.tick acme.xyzgap-1 "Catalogue suffix fixture"
 rescan "the private catalogue suffix plugin is discovered"
-expect_poll "the private catalogue suffix fixture is enabled" True plugin_enabled acme.xyzfixed-item
-expect "the real fixed item is removed before the foreign catalogue read" ok ipc shell setPluginPlaced vgs.bar/fixed-item false
-expect_poll "the bar rejects a foreign ID with its fixed item suffix" '[[false, true]]' placement_foreign_builtin_state
-cp -- "$placement_file" "$sandbox/shell-placement-catalogue-settled.json"
+expect_poll "the private catalogue suffix fixture is enabled" True plugin_enabled acme.xyzgap-1
+expect "the foreign plugin has an ordinary placement" ok ipc shell setPluginPlaced acme.xyzgap-1 true
+expect_poll "the bar rejects a foreign ID with its stock gap suffix" '[[false, true]]' placement_foreign_builtin_state
 if copy_tree placement-catalogue-control "$placement_tree" \
-  && edit_tree placement-catalogue-control shell/plugins/vgs.bar/Bar.qml '.filter(entry => shell !== null && entry.id.indexOf(shell.manifest.id + "/") === 0)' '.filter(entry => true)'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-catalogue-control "$sandbox"; then
   stop_shell
   start_shell "$sandbox/tree-placement-catalogue-control" "$sandbox/placement-catalogue-control.log" || fail "the independent bar catalogue control starts"
   expect_poll "control: removing the bar prefix filter makes its registration reader reject the foreign ID" '[[true, true]]' placement_foreign_builtin_state
+else
+  fail "the independent bar catalogue control could not prepare its copy"
 fi
 stop_shell
-rm -rf -- "$home/.config/vgshell/plugins/acme.xyzfixed-item"
-cp -- "$sandbox/shell-placement-catalogue-entry.json" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
+placement_remove_catalogue_fixture
+smoke_row_abandon=()
+user_config_restore "$placement_saved" || return 1
 start_shell "$placement_tree" "$sandbox/placement-catalogue-restored.log" || fail "the shell starts after the independent catalogue control"
-expect_builtins "the full settled profile restores its builtin registration" '["vgs.bar/fixed-item"]'
+expect_builtins "restoring the stock profile leaves no spacer registrations" '[]'
 
 if copy_tree placement-rebuild-control "$placement_tree" \
-  && edit_tree placement-rebuild-control shell/Core/Plugins.qml 'if (at !== -1) {' 'if (false) {' \
-  && edit_tree placement-rebuild-control shell/plugins/vgs.bar/Bar.qml 'const names = JSON.parse(key);' 'const names = JSON.parse(key); model.clear();'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" placement-rebuild-control "$sandbox"; then
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$sandbox/tree-placement-rebuild-control" "$sandbox/placement-rebuild-control.log" || fail "the rebuild control shell starts"
   expect_poll "control: the fixture is mounted before its snapshot" '[true]' placement_in_bars
-  expect "control: the identity snapshot includes the widgets" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
+  expect "control: the identity snapshot includes the widgets" '["acme.probe","acme.tick","vgs.clock","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
   read -r tick_x tick_y < <(placement_before acme.tick acme.probe) || fail "control: the target point is unreadable"
   placement_drag_widget acme.probe "$tick_x" "$tick_y" || fail "control: the pointer drop completes"
   expect_poll "control: the rebuild still commits the same order" "$placement_want_before" placement_order
-  expect "control: restoring the rebuild makes the object check red" '["acme.probe","acme.tick","vgs.workspaces"]' ipc smoke barWidgetIdentities
+  expect "control: restoring the rebuild makes the object check red" '["acme.probe","acme.tick","vgs.clock","vgs.workspaces"]' ipc smoke barWidgetIdentities
   expect "control: the identity snapshot is released" ok ipc smoke forgetBarWidgets
-  placement_add_gap || fail "control: the gap could not be written into the left section"
-  expect_builtins "control: a gap joins the fixed item as a second builtin" '["vgs.bar/fixed-item","vgs.bar/gap-1"]'
-  expect "control: fixed item moves into left with the same ID" ok ipc shell movePluginWidget vgs.bar/fixed-item left 0
-  expect_builtins "control: both builtin IDs remain registered" '["vgs.bar/fixed-item","vgs.bar/gap-1"]'
-  expect "control: the builtin identity snapshot includes both builtins and the widgets" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.bar/gap-1","vgs.workspaces"]' ipc smoke rememberBarWidgets "$(bar_key)"
-  expect "control: the gap moves before the fixed item" ok ipc shell movePluginWidget vgs.bar/gap-1 left 0
-  geometry expect_poll "control: the rebuild still reorders the builtins" True placement_left_builtin_order
-  expect "control: rebuilding builtin delegates makes the object check red" '["acme.probe","acme.tick","vgs.bar/fixed-item","vgs.bar/gap-1","vgs.workspaces"]' ipc smoke barWidgetIdentities
-  expect "control: the builtin snapshot is released" ok ipc smoke forgetBarWidgets
+  placement_reorder_spacers "control: " "control: rebuilding builtin delegates makes the object check red" \
+    '["acme.probe","acme.tick","vgs.bar/gap-1","vgs.bar/separator-1","vgs.clock","vgs.workspaces"]' || return 1
   stop_shell
   cp -- "$placement_saved" "$placement_file.tmp" && mv -T -- "$placement_file.tmp" "$placement_file"
   start_shell "$placement_tree" "$sandbox/placement-rebuild-restored.log" || fail "the shell starts after the rebuild control"
+else
+  fail "the rebuild control could not prepare its copy"
 fi
 
 stop_shell || return 1

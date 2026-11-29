@@ -347,7 +347,39 @@ expect_poll "the active bar's toggle is bound to SUPER+SHIFT+SPACE" '[[65, "SPAC
 expect_poll "the nested instance holds no other vgs bind than Plugins' SUPER+PERIOD, System Settings' SUPER+COMMA and Windows' SUPER+CTRL+G" '[[64, "COMMA", "HL.Dispatcher(global)", "vgs.system:toggle"], [64, "PERIOD", "HL.Dispatcher(global)", "vgs.settings:toggle"], [68, "G", "HL.Dispatcher(global)", "vgs.windows:group-lock"]]' vgs_binds
 expect "the nested configuration, the floating TUIs' window rules included, holds no error" '[]' hypr_reload_errors
 
+hyprland_app_saved=false
+hyprland_main_saved=false
+hyprland_key_saved=false
+hyprland_restore_appearance() {
+  [[ $hyprland_app_saved == true ]] || return 0
+  cp -- "$sandbox/shell-before-appearance.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config" || return
+  hyprland_app_saved=false
+}
+hyprland_restore_main_config() {
+  [[ $hyprland_main_saved == true ]] || return 0
+  cp -- "$sandbox/shell-before-hyprland.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config" || return
+  hyprland_main_saved=false
+}
+hyprland_restore_key_manifest() {
+  cp -- "$sandbox/probe-before-keycode.json" "$probe_manifest.next" && mv -T -- "$probe_manifest.next" "$probe_manifest"
+}
+hyprland_restore_key_config() {
+  cp -- "$sandbox/shell-before-keycode.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config" || return
+  hyprland_key_saved=false
+}
+hyprland_abandon_config() {
+  local status=0
+  if [[ $hyprland_key_saved == true ]]; then
+    hyprland_restore_key_manifest || status=1
+    if [[ $hyprland_main_saved != true ]]; then hyprland_restore_key_config || status=1; fi
+  fi
+  hyprland_restore_main_config || status=1
+  hyprland_restore_appearance || status=1
+  return "$status"
+}
+smoke_row_abandon=(hyprland_abandon_config)
 cp -- "$user_config" "$sandbox/shell-before-appearance.json"
+hyprland_app_saved=true
 expect "enabling the themes plugin for the appearance rows is allowed" ok ipc shell setPluginEnabled vgs.themes true
 probe_theme="$home/.config/vgshell/themes/hyprland-probe"
 mkdir -p "$probe_theme"
@@ -419,7 +451,7 @@ set_appearance "$own_hyprland"
 expect "the shell reloads with window animations off" ok ipc shell reloadConfig
 expect_poll "window animations off removes the windows animation line" no layer_matches '^[[:space:]]*hl\.animation\(\{ leaf = "windows"'
 expect_poll "window animations off restores the windows animation leaf" "$motion_before" animation_leaf windows
-cp -- "$sandbox/shell-before-appearance.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
+hyprland_restore_appearance
 expect "the shell reloads the restored theme settings" ok ipc shell reloadConfig
 expect "vgs applies after the Hyprland appearance probe" "ok theme=vgs" applied vgs
 rm -rf -- "$probe_theme"
@@ -496,6 +528,7 @@ fi
 # Enabled plugins' sections. shell.json is kept first, so the row can put
 # it back with both plugins disabled.
 cp -- "$user_config" "$sandbox/shell-before-hyprland.json"
+hyprland_main_saved=true
 expect "enabling the launcher for the Hyprland rows is allowed" ok ipc shell setPluginEnabled vgs.launcher true
 expect "enabling the notifications for the Hyprland rows is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "both plugins' binds reach the nested instance" "$both_binds" vgs_binds
@@ -571,6 +604,7 @@ probe_manifest="$home/.config/vgshell/plugins/acme.probe/manifest.json"
 probe_enabled_before="$(plugin_enabled acme.probe)"
 cp -- "$probe_manifest" "$sandbox/probe-before-keycode.json"
 cp -- "$user_config" "$sandbox/shell-before-keycode.json"
+hyprland_key_saved=true
 python3 - "$probe_manifest" <<'PY'
 import json, os, sys
 path = sys.argv[1]
@@ -603,9 +637,9 @@ set_keys '{"acme.probe": {}}'
 expect_poll "removing the override restores the manifest key" '{"ping":"SUPER+code:108"}' fixture_keys
 expect "disabling the shortcut fixture is allowed" ok ipc shell setPluginEnabled acme.probe false
 expect_poll "the disabled fixture bind leaves the nested compositor" '[]' fixture_bind
-cp -- "$sandbox/probe-before-keycode.json" "$probe_manifest.next" && mv -T -- "$probe_manifest.next" "$probe_manifest"
+hyprland_restore_key_manifest
 rescan "rescanning the restored neutral fixture is allowed"
-cp -- "$sandbox/shell-before-keycode.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
+hyprland_restore_key_config
 expect "the fixture manifest is restored byte for byte" same bash -c 'cmp -s -- "$1" "$2" && echo same' _ "$sandbox/probe-before-keycode.json" "$probe_manifest"
 expect "the fixture configuration is restored byte for byte" same bash -c 'cmp -s -- "$1" "$2" && echo same' _ "$sandbox/shell-before-keycode.json" "$user_config"
 expect_poll "the fixture's original enabled state is restored" "$probe_enabled_before" plugin_enabled acme.probe
@@ -666,7 +700,7 @@ expect_poll "with the line the launcher's bind is back" "$rebound_alone" vgs_bin
 
 # Leave the sandbox as the row found it: shell.json as before the row, which
 # disables both plugins again, and hyprland.lua as the consent row left it.
-cp -- "$sandbox/shell-before-hyprland.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
+hyprland_restore_main_config
 expect_poll "the launcher is disabled again" False plugin_enabled vgs.launcher
 expect_poll "the notifications are disabled again" False plugin_enabled vgs.notifications
 expect_poll "the shared fixture keeps its original enabled state after the Hyprland rows" "$probe_enabled_before" plugin_enabled acme.probe
@@ -674,3 +708,4 @@ restore_hypr_lua || fail "hyprland.lua is put back after the Hyprland rows"
 expect "the nested instance reloads the consent-wired hyprland.lua" ok hypr reload config-only
 expect_poll "the nested instance holds no vgs bind after the Hyprland rows but Plugins' SUPER+PERIOD, System Settings' SUPER+COMMA and Windows' SUPER+CTRL+G" '[[64, "COMMA", "HL.Dispatcher(global)", "vgs.system:toggle"], [64, "PERIOD", "HL.Dispatcher(global)", "vgs.settings:toggle"], [68, "G", "HL.Dispatcher(global)", "vgs.windows:group-lock"]]' vgs_binds
 expect "the configuration after the Hyprland rows holds no error" '[]' hypr_reload_errors
+smoke_row_abandon=()

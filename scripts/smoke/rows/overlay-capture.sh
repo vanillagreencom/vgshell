@@ -8,6 +8,7 @@
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/vgshell -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonLayer.qml shell/Ui/layout/SurfaceHeight.qml -- a startup file the row observes
+# loads: shell/Core/HyprlandLayer.js -- the copied layer generator supplies the control's emitted Lua
 set -euo pipefail
 overlay_capture_entry="${leak_starts[-1]}"
 printf 'overlay-capture: entry snapshot=%s\n' "$overlay_capture_entry"
@@ -152,45 +153,11 @@ capture_focus_row() {
   expect_poll "$label: the focus browser closes" 0 layer_count vgs:overlay
 }
 
-copy_capture_tree() {
-  local tree="$sandbox/overlay-capture-$1" file old new target
-  if [[ $# -eq 3 ]]; then
-    file="shell/Core/HyprlandLayer.js"
-    old="$2"
-    new="$3"
-  elif [[ $# -eq 4 ]]; then
-    file="$2"
-    old="$3"
-    new="$4"
-  else
-    return 2
-  fi
-  rm -rf -- "$tree"
-  mkdir -p -- "$tree"
-  cp -R -- "$repo/shell" "$tree/shell"
-  cp -R -- "$repo/bin" "$tree/bin"
-  for dir in config themes; do ln -s -- "$repo/$dir" "$tree/$dir"; done
-  for target in VERSION LICENSE README.md; do cp -- "$repo/$target" "$tree/$target"; done
-  target="$tree/$file"
-  python3 - "$target" "$old" "$new" <<'PY' || return 1
-import pathlib, sys
-path, old, new = sys.argv[1:]
-text = pathlib.Path(path).read_text()
-if text.count(old) != 1:
-    raise SystemExit(f"control text occurs {text.count(old)} times: {old}")
-pathlib.Path(path).write_text(text.replace(old, new))
-PY
-  python3 - "$tree/shell/Core/HyprlandLayer.js" <<'PY' || return 1
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-old = '        "    local capture = hl.__vgs_overlay_capture or { directions = setmetatable({}, { __mode = \\"k\\" }) }",'
-new = '        "    hl.__vgs_overlay_capture = nil",\n' + old
-if text.count(old) != 1:
-    raise SystemExit(f"control isolation text occurs {text.count(old)} times")
-path.write_text(text.replace(old, new))
-PY
-  echo "$tree"
+copy_capture_tree() { # CONTROL
+  local name="overlay-capture-$1"
+  copy_tree "$name" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox" &&
+    printf '%s\n' "$sandbox/tree-$name"
 }
 
 start_capture_tree() {
@@ -205,7 +172,7 @@ start_capture_tree() {
 
 control_open_dispatch() {
   local marker="$sandbox/overlay-capture-no-open-marker" tree before
-  tree="$(copy_capture_tree no-open 'hl.dispatch(hl.dsp.submap(capture.submap))' '-- no capture submap dispatch')" || { fail "the no-open control copy is made"; return; }
+  tree="$(copy_capture_tree no-open)" || { fail "the no-open control copy is made"; return; }
   start_capture_tree "$tree" "$sandbox/overlay-capture-no-open.log" "$marker"
   rm -f -- "$marker"
   expect "control no-open: browser summon is allowed" ok ipc shell summon overlay vgs.themes '{"view":"themes"}'
@@ -220,7 +187,7 @@ control_open_dispatch() {
 
 control_closed_hook() {
   local marker="$sandbox/overlay-capture-no-close-marker" tree before submap_after
-  tree="$(copy_capture_tree no-close 'vgs_overlay_capture_update(layer)' 'local _ = layer')" || { fail "the no-close control copy is made"; return; }
+  tree="$(copy_capture_tree no-close)" || { fail "the no-close control copy is made"; return; }
   start_capture_tree "$tree" "$sandbox/overlay-capture-no-close.log" "$marker"
   rm -f -- "$marker"
   open_browser_for_capture "control no-close"
@@ -245,7 +212,7 @@ control_closed_hook() {
 
 control_launcher_close_hook() {
   local marker="$sandbox/overlay-capture-closing-layer-marker" tree before
-  tree="$(copy_capture_tree reset-on-close 'vgs_overlay_capture_update(layer)' 'hl.dispatch(hl.dsp.submap(\"reset\"))')" || { fail "the reset-on-close control copy is made"; return; }
+  tree="$(copy_capture_tree reset-on-close)" || { fail "the reset-on-close control copy is made"; return; }
   start_capture_tree "$tree" "$sandbox/overlay-capture-reset-on-close.log" "$marker"
   rm -f -- "$marker"
   open_browser_for_capture "control closing-layer"
@@ -265,7 +232,7 @@ control_launcher_close_hook() {
 
 control_bind_wrapper() {
   local marker="$sandbox/overlay-capture-no-bind-marker" tree first
-  tree="$(copy_capture_tree no-bind 'local direction = capture.directions[dispatcher]' 'local direction = nil -- no learning wrapper')" || { fail "the no-bind control copy is made"; return; }
+  tree="$(copy_capture_tree no-bind)" || { fail "the no-bind control copy is made"; return; }
   start_capture_tree "$tree" "$sandbox/overlay-capture-no-bind.log" "$marker"
   open_browser_for_capture "control no-bind"
   expect_poll "control no-bind: the focus browser holds the keyboard" true ipc smoke activeFocusIn overlay vgs.themes
@@ -281,7 +248,7 @@ control_bind_wrapper() {
 
 control_on_demand_typing() {
   local marker="$sandbox/overlay-capture-on-demand-marker" tree
-  tree="$(copy_capture_tree on-demand shell/Hosts/SummonLayer.qml 'WlrKeyboardFocus.Exclusive' 'WlrKeyboardFocus.OnDemand')" || { fail "the OnDemand control copy is made"; return; }
+  tree="$(copy_capture_tree on-demand)" || { fail "the OnDemand control copy is made"; return; }
   start_capture_tree "$tree" "$sandbox/overlay-capture-on-demand.log" "$marker"
   open_browser_for_capture "control OnDemand"
   capture_typing_probe "control OnDemand" received

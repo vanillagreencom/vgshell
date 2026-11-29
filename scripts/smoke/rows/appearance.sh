@@ -72,7 +72,23 @@ set -euo pipefail
 app_file="$home/.config/vgshell/shell.json"
 app_layer="$home/.local/state/vgshell/hypr/vgs.lua"
 app_fixture="$home/.config/vgshell/plugins/acme.appearance"
+app_config_saved=false
+app_fixture_owned=false
+app_restore_config() { cp -- "$sandbox/shell-before-appearance-row.json" "$app_file.next" && mv -T -- "$app_file.next" "$app_file"; }
+app_remove_fixture() {
+  [[ $app_fixture_owned == true ]] || return 0
+  rm -rf -- "${app_fixture:?}" || return
+  app_fixture_owned=false
+}
+app_abandon() {
+  local status=0
+  app_remove_fixture || status=1
+  if [[ $app_config_saved == true ]]; then app_restore_config || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(app_abandon)
 cp -- "$app_file" "$sandbox/shell-before-appearance-row.json"
+app_config_saved=true
 hypr_lua_save appearance
 app_system_was="$(plugin_enabled vgs.system)" || fail "vgs.system's enabled state is unreadable"
 
@@ -184,7 +200,8 @@ app_font_list() { ipc smoke readMatchingDescendant window vgs.fonts Select place
 app_follows() { log_lines 'INFO qml: theme: follow='; }
 
 # The capability, through the fixture.
-mkdir -p "$app_fixture"
+mkdir -- "$app_fixture"
+app_fixture_owned=true
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.appearance/." "$app_fixture/"
 rescan "rescan discovers the appearance fixture"
 expect_poll "the appearance fixture is known" True plugin_known acme.appearance
@@ -302,7 +319,7 @@ expect "window glass is unset after the glow" ok app_unset windowGlass
 expect "the user file holds no Appearance value after the glow" null app_saved
 expect "disabling the appearance fixture is allowed" ok ipc shell setPluginEnabled acme.appearance false
 expect_poll "the appearance fixture is disabled" False plugin_enabled acme.appearance
-rm -rf -- "${app_fixture:?}"
+app_remove_fixture
 rescan "rescan removes the appearance fixture"
 
 # The Windows section.
@@ -449,10 +466,11 @@ expect "the theme runner is idle after the section's follow" idle theme_idle
 expect "the terminal font leaves the reading text" '"Inter Variable"' ipc smoke themeValue text.body.family
 
 expect "the System window hides after the Appearance sections" ok ipc shell hide window vgs.system
-cp -- "$sandbox/shell-before-appearance-row.json" "$app_file.next" && mv -T -- "$app_file.next" "$app_file"
+app_restore_config
 expect "the configuration reloads as the row found it" ok ipc shell reloadConfig
 expect_poll "the control radius is the theme's again" 0 ipc smoke themeValue button.radius
 expect_log "the terminal font the row put back ends with a theme follow" "$((app_followed + 2))" 'INFO qml: theme: follow='
 expect "the theme runner is idle as the row found it" idle theme_idle
 expect_poll "Hyprland's animations are the user's own again" no app_layer_has '^[[:space:]]*hl\.animation\(\{ leaf = "windows"'
 expect_poll "vgs.system's enablement is as the row found it" "$app_system_was" plugin_enabled vgs.system
+smoke_row_abandon=()

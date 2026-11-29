@@ -8,6 +8,7 @@
 # existing harness bound and interval; this row adds no performance ceiling.
 # loads: scripts/smoke/rows/start-order.sh -- state another row leaves
 # loads: bin/vgshell-scan bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
+# loads: scripts/qml_controls.py scripts/qml_source.py -- loads past the mutation process the row runs
 # loads: shell/Core/Plugins.qml shell/Core/Registry.qml shell/Core/PluginLogic.js shell/Core/Config.qml shell/Core/ConfigLogic.js shell/Hosts/ServiceHost.qml -- a startup file the row observes
 set -euo pipefail
 
@@ -76,7 +77,7 @@ if stop_shell && copy_tree startup-migrations-original; then
     *)
       git -C "$source_repo" show 0b9b185809ea8bfa13a2f892c4caabaec239698f:shell/Core/Plugins.qml >"$sandbox/tree-startup-migrations-original/shell/Core/Plugins.qml"
       migrations_setup "$sandbox/tree-startup-migrations-original"
-      if edit_tree startup-migrations-original shell/Core/Registry.qml $'\n        Plugins.startMigrations();' '' \
+      if python3 -B "$repo/scripts/smoke/mutate.py" startup-migrations-original "$sandbox" \
         && start_shell "$sandbox/tree-startup-migrations-original" "$sandbox/startup-migrations-original.log"; then
         expect_poll "control: the original core builds the unrelated enabled service" True record_exists acme.migrate-e-enabled
         expect "control: the original startup leaves the planted old units" 2 migrations_old_units
@@ -88,15 +89,15 @@ if stop_shell && copy_tree startup-migrations-original; then
         fi
         expect "control: the original startup runs no hook" '{}' migrations_attempts
         check_unexpected_log "original startup log" "$instance_log"
+      else
+        fail "the original startup migration control could not start its copy"
       fi
       ;;
   esac
 fi
 
 if stop_shell && copy_tree startup-migrations \
-  && edit_tree startup-migrations shell/Core/Plugins.qml \
-    'interval: (1220 + 30) * 1000' \
-    'interval: root.migration !== null && root.migration.id === "acme.migrate-c-timeout" ? 1 : (1220 + 30) * 1000'; then
+  && python3 -B "$repo/scripts/smoke/mutate.py" startup-migrations "$sandbox"; then
   migrations_setup "$sandbox/tree-startup-migrations"
   if start_shell "$sandbox/tree-startup-migrations" "$sandbox/startup-migrations.log"; then
     expect_poll "a launch failure is recorded without stopping startup" 1 migrations_failure a-launch start-failed
@@ -141,6 +142,9 @@ if stop_shell && copy_tree startup-migrations \
     expect "rescan does not retry a timed-out hook" 1 migrations_failure c-timeout timeout
     check_unexpected_log "startup migration log" "$instance_log"
   fi
+else
+  fail "the migration deadline case could not prepare its copy"
+  return 1
 fi
 
 # A new shell starts a new queue. Reset the planted state and original

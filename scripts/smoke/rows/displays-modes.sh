@@ -45,7 +45,33 @@
 set -euo pipefail
 
 user_config="$home/.config/vgshell/shell.json"
+display_modes_config_saved=false
+display_modes_greeter_dirty=false
+display_modes_layer_dirty=false
+display_modes_restore_config() {
+  cp -- "$sandbox/shell-before-displays-modes.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
+}
+display_modes_restore_greeter() {
+  [[ $display_modes_greeter_dirty == true ]] || return 0
+  cp -- "$sandbox/layout-service.saved" "$repo/shell/plugins/vgs.displays/Service.qml" || return
+  cp -- "$sandbox/layout-helper.saved" "$repo/bin/lib/greeter-layout.js" || return
+  display_modes_greeter_dirty=false
+}
+display_modes_restore_layer() {
+  [[ $display_modes_layer_dirty == true ]] || return 0
+  cp -- "$sandbox/layer-before-colour-control.lua" "$hypr_layer.next" && mv -T -- "$hypr_layer.next" "$hypr_layer" || return
+  display_modes_layer_dirty=false
+}
+display_modes_restore_early() {
+  local status=0
+  display_modes_restore_greeter || status=1
+  display_modes_restore_layer || status=1
+  if [[ $display_modes_config_saved == true ]]; then display_modes_restore_config || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(display_modes_restore_early)
 cp -- "$user_config" "$sandbox/shell-before-displays-modes.json"
+display_modes_config_saved=true
 
 read_displays() { ipc smoke readInstance service vgs.displays "$1"; }
 invoke_displays() {
@@ -156,6 +182,7 @@ layout_fixture="$sandbox/greeter-layout-copy"
 mkdir -p -- "$layout_fixture"
 cp -- "$repo/shell/plugins/vgs.displays/Service.qml" "$sandbox/layout-service.saved"
 cp -- "$repo/bin/lib/greeter-layout.js" "$sandbox/layout-helper.saved"
+display_modes_greeter_dirty=true
 python3 - "$repo/shell/plugins/vgs.displays/Service.qml" "$repo/bin/lib/greeter-layout.js" "$layout_fixture" <<'PY'
 from pathlib import Path
 import json, sys
@@ -264,7 +291,7 @@ display_modes_redock() {
   return 1
 }
 display_modes_abandon() {
-  local main_off main_on
+  local main_off main_on status=0
   main_off="$(disabled_of "$output")" || main_off=unreadable
   # With $output off and no second output, only FALLBACK is lit, and the
   # next reload would abort Hyprland: the second output comes back first.
@@ -291,7 +318,9 @@ display_modes_abandon() {
   # resume_run_base reloads; hypr ends the run before a reload while
   # Hyprland lists FALLBACK (scripts/smoke/hypr-call.sh).
   expect_poll "abandon waits for FALLBACK to go before the run base is held again" no fallback_listed
-  resume_run_base "display modes"
+  display_modes_restore_early || status=1
+  resume_run_base "display modes" || status=1
+  return "$status"
 }
 suspend_run_base "display modes"
 smoke_row_abandon=(display_modes_abandon)
@@ -358,8 +387,7 @@ expect_poll "the kept rule survives reload" "$trial_scale" scale_of "$output"
 expect "clearing saved display rules is allowed" ok invoke_displays clearRules ""
 expect_poll "the layer drops the saved monitor rule" no layer_has_rule
 expect_poll "clear hands the greeter the running layout and keeps the primary" "$(greeter_copy_json '{}' "$output")" layout_copy_value
-cp -- "$sandbox/layout-service.saved" "$repo/shell/plugins/vgs.displays/Service.qml"
-cp -- "$sandbox/layout-helper.saved" "$repo/bin/lib/greeter-layout.js"
+display_modes_restore_greeter
 rescan "the production readiness input and fixed destination are restored"
 expect "reload drops the saved rule" ok hypr reload config-only
 release_mode "display modes restores $output" "$output" "$base" 1
@@ -494,9 +522,10 @@ expect "$output shows sRGB after the reload" srgb preset_of "$output"
 # Control: a colour value Hyprland rejects, put in the layer by hand, is
 # what the configuration errors read after a reload name.
 cp -- "$hypr_layer" "$sandbox/layer-before-colour-control.lua"
+display_modes_layer_dirty=true
 printf 'hl.monitor({ output = "%s", cm = "rec709" })\n' "$output" >>"$hypr_layer"
 expect "control: a colour value Hyprland rejects is named in the configuration errors" yes reload_names_cm
-cp -- "$sandbox/layer-before-colour-control.lua" "$hypr_layer.next" && mv -T -- "$hypr_layer.next" "$hypr_layer"
+display_modes_restore_layer
 expect "the layer reloads with no configuration error after the control" '[]' hypr_reload_errors
 expect "a first HDR trial finds the panels unread" "refused: monitors.$output support=unread" invoke_displays trialRules "{\"$output\":{\"cm\":\"hdr\"}}"
 expect_poll "the judge refuses an HDR trial on a panel without HDR" "refused: monitors.$output.cm=unsupported cm=hdr" invoke_displays trialRules "{\"$output\":{\"cm\":\"hdr\"}}"
@@ -551,8 +580,10 @@ expect "reload drops the user's monitor line" ok hypr reload config-only
 release_mode "display modes restores $output after the user's line" "$output" "$base" 1
 resume_run_base "display modes"
 
-cp -- "$sandbox/shell-before-displays-modes.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
+smoke_row_abandon=(display_modes_restore_early)
+display_modes_restore_config
 expect "disabling vgs.displays after display modes is allowed" ok ipc shell setPluginEnabled vgs.displays false
 display_observer_stop="$(ipc smoke displayEventStop displays-modes-end)" || display_observer_stop=unavailable
 display_observer_state="$(ipc smoke displayEventState)" || display_observer_state=unavailable
 display_record_call mark displays-row-end "$display_observer_stop" "$display_observer_state" >/dev/null || true
+smoke_row_abandon=()

@@ -19,7 +19,7 @@ Singleton {
     // it }, replaced whole on every change so bindings re-evaluate once.
     property var held: ({})
 
-    ShortcutRegistry { id: shortcuts; bindsSource: hyprlandState }
+    ShortcutRegistry { id: shortcuts; objectName: "vgs-shortcut-registry"; bindsSource: hyprlandState }
     IdleRegistry { id: idleWatches }
     IpcRegistry { id: commands }
     HandoffRegistry { id: handoffs; manifests: Registry.manifests; enabledIds: Registry.enabledIds }

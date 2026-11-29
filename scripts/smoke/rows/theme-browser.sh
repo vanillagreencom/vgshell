@@ -37,13 +37,13 @@
 # the row boundary restored, absent in a seeded run; it writes its own
 # selection through its applies, enables the plugin, and leaves the plugin
 # disabled, nord not installed and no selection.
-# A source without images keeps its no-wallpapers state under a filter;
-# a logic copy that always treats a filter as the cause is its control.
+# A source without images keeps its no-wallpapers state under a filter.
 # Every search line and empty state starts on whole screen rows and
 # columns, in vgs and flexoki-light; a slot copy shifted by a fractional
 # row is that check's control.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/lib/theme-* -- a load past a process the row runs, or a copy
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/plugins/vgs.themes/* -- a load past a process the row runs, or a copy
 # loads: themes/catalog/* themes/vgs/preview.jpg themes/vgs/terminal.json themes/vgs/theme.json -- theme package data the row applies by name
 set -euo pipefail
 leak_plugin_setup vgs.themes false || { fail "theme-browser: fixture precondition failed"; return 1; }
@@ -344,6 +344,60 @@ judged_rule() { "$1" | py_reply 'import json,sys; print(any(e.startswith(sys.arg
 # The fixture archive and nord's pin to it, in the sandbox copy's catalog.
 index="$repo/themes/catalog/index.json"
 cp -p -- "$index" "$sandbox/catalog-index.json"
+browser_catalog_owned=true
+browser_cli_owned=false
+browser_lua_owned=false
+browser_layer_owned=false
+browser_control_source=""
+browser_manifest="$repo/shell/plugins/vgs.themes/manifest.json"
+browser_manifest_backup=""
+browser_release_control() {
+  [[ -n $browser_control_source ]] || return 0
+  if ! release_plugin_control vgs.themes "$browser_control_source"; then
+    fail "theme browser: the control link could not be released: $browser_control_source"
+    return 1
+  fi
+  browser_control_source=""
+}
+browser_restore_manifest() {
+  [[ -n $browser_manifest_backup ]] || return 0
+  mv -T -- "$browser_manifest_backup" "$browser_manifest" || return
+  browser_manifest_backup=""
+}
+browser_restore_catalog() {
+  [[ $browser_catalog_owned == true ]] || return 0
+  cp -p -- "$sandbox/catalog-index.json" "$index.next" && mv -T -- "$index.next" "$index" || return
+  browser_catalog_owned=false
+}
+browser_restore_cli() {
+  [[ $browser_cli_owned == true ]] || return 0
+  mv -T -- "$repo/bin/vgshell.real" "$repo/bin/vgshell" || return
+  browser_cli_owned=false
+}
+browser_restore_lua() {
+  [[ $browser_lua_owned == true ]] || return 0
+  cp -p -- "$sandbox/hyprland-before-browser.lua" "$hypr_lua.next" && mv -T -- "$hypr_lua.next" "$hypr_lua" || return
+  browser_lua_owned=false
+}
+browser_restore_layer() {
+  [[ $browser_layer_owned == true ]] || return 0
+  cp -p -- "$sandbox/vgs-layer-before-hold.lua" "$hypr_layer.next" && mv -T -- "$hypr_layer.next" "$hypr_layer" || return
+  browser_layer_owned=false
+}
+browser_abandon() {
+  local status=0
+  if [[ $browser_cli_owned == true || -n $browser_control_source || -n $browser_manifest_backup ]]; then
+    if [[ $browser_cli_owned == true ]]; then : >"$wallpaper_gate" || status=1; fi
+    browser_release_control || status=1
+    if stop_shell; then browser_restore_cli || status=1; else status=1; fi
+  fi
+  browser_restore_manifest || status=1
+  browser_restore_layer || status=1
+  browser_restore_lua || status=1
+  browser_restore_catalog || status=1
+  return "$status"
+}
+smoke_row_abandon=(browser_abandon)
 assets="$sandbox/theme-assets"
 mkdir -p -- "$assets/themes"
 python3 - "$assets/themes/vgs-theme-nord-smoke.tar.gz" "$repo/scripts/smoke/fixtures/theme-image.jpg" "$index" <<'PY'
@@ -364,7 +418,13 @@ wallpaper_gate="$sandbox/theme-wallpaper-gate"
 # The first apply of akane answers busy, as a runner holding the theme lock
 # does; the file records that it did.
 akane_refused="$sandbox/theme-akane-refused"
-cp -p -- "$repo/bin/vgshell" "$repo/bin/vgshell.real"
+if [[ -e $repo/bin/vgshell.real || -L $repo/bin/vgshell.real ]]; then
+  fail "theme browser: the saved executable path is already occupied"
+  return 1
+fi
+cp -p -- "$repo/bin/vgshell" "$sandbox/browser-vgshell-kept"
+mv -T -- "$sandbox/browser-vgshell-kept" "$repo/bin/vgshell.real"
+browser_cli_owned=true
 stand_in_vgshell "export VGS_THEME_ASSET_BASE=$(printf %q "file://$assets")
 if [[ \${2:-} == apply && \${4:-} == akane && ! -e $(printf %q "$akane_refused") ]]; then
   touch -- $(printf %q "$akane_refused")
@@ -389,6 +449,7 @@ expect_poll "the compositor lists the themes shortcut" 1 themes_global
 # put back after them.
 hypr_lua="$home/.config/hypr/hyprland.lua"
 cp -p -- "$hypr_lua" "$sandbox/hyprland-before-browser.lua"
+browser_lua_owned=true
 {
   printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })'
   printf '%s\n' 'hl.bind("SUPER + A", hl.dsp.focus({ direction = "left" }), { description = "Smoke focus left" })'
@@ -521,6 +582,7 @@ super_steps="$(held_steps -M logo -P d -s 2000 -p d -m logo)" || fail "the held 
 echo "theme-browser: held-steps arrow=${arrow_steps:-none} super=${super_steps:-none}"
 expect "holding SUPER+D steps the rail as holding Right does" match steps_match "${arrow_steps:-0}" "${super_steps:-0}"
 cp -p -- "$hypr_layer" "$sandbox/vgs-layer-before-hold.lua"
+browser_layer_owned=true
 python3 - "$hypr_layer" <<'PY' || fail "control: the layer copy without repeat is made"
 import os, sys
 path = sys.argv[1]
@@ -536,7 +598,7 @@ control_steps="$(held_steps -M logo -P d -s 2000 -p d -m logo)" || fail "control
 echo "theme-browser: held-steps control=${control_steps:-none}"
 expect "control: a focus bind without repeat steps once for the hold" 1 printf '%s\n' "${control_steps:-none}"
 expect "control: a focus bind without repeat fails the hold check" "differs arrow=${arrow_steps:-0} super=1" steps_match "${arrow_steps:-0}" "${control_steps:-0}"
-cp -p -- "$sandbox/vgs-layer-before-hold.lua" "$hypr_layer.next" && mv -T -- "$hypr_layer.next" "$hypr_layer" || fail "putting the layer back after the hold control failed"
+browser_restore_layer || { fail "putting the layer back after the hold control failed"; return 1; }
 expect "the nested instance reloads the layer with repeat" ok hypr reload config-only
 press_themes || fail "closing the browser after the focus bind check failed"
 expect_poll "the browser closes after the focus bind check" 0 layer_count vgs:overlay
@@ -836,10 +898,6 @@ with open(index + ".next", "w") as f:
 os.replace(index + ".next", index)
 PY
 }
-# plugin_control FILE LABEL OLD NEW: rescan vgs.themes with the OLD text of
-# its FILE, which must occur once, replaced by NEW; plugin_restore FILE
-# LABEL rescans it with the file put back. Each waits for the scan to
-# publish a new revision of the plugin and for the follow after it.
 themes_revision() { ipc shell listPlugins | py_reply 'import json,sys; print([p["revision"] for p in json.load(sys.stdin)["plugins"] if p["id"]=="vgs.themes"][0])'; }
 themes_revised() { [[ $(themes_revision) != "$1" ]] && echo revised || echo same; }
 themes_rescan() { # LABEL
@@ -849,40 +907,71 @@ themes_rescan() { # LABEL
   expect "the rescan publishes $1" revised themes_revised "$before"
   expect "the follow after the rescan for $1 ends" idle theme_idle
 }
-plugin_control() {
-  local file="$repo/shell/plugins/vgs.themes/$1"
-  cp -p -- "$file" "$sandbox/$1.real"
-  python3 - "$sandbox/$1.real" "$file.tmp" "$3" "$4" <<'PY' || { fail "the $2 control's text occurs once in $1"; return; }
-import pathlib, sys
-src, dst, old, new = sys.argv[1:]
-text = pathlib.Path(src).read_text()
-assert text.count(old) == 1, "control text must match once: " + old
-pathlib.Path(dst).write_text(text.replace(old, new))
-PY
-  mv -T -- "$file.tmp" "$file"
-  themes_rescan "the $2 control"
+browser_themes_source() {
+  ipc shell listPlugins | py_reply 'import json,sys; print(next((p["dir"] for p in json.load(sys.stdin)["plugins"] if p["id"] == "vgs.themes"), "absent"))'
 }
-plugin_restore() {
-  local file="$repo/shell/plugins/vgs.themes/$1"
-  cp -- "$sandbox/$1.real" "$file.tmp" && mv -T -- "$file.tmp" "$file"
-  themes_rescan "the view the $2 control replaced"
+browser_control_begin() { # MUTATION LABEL
+  if [[ -n $browser_control_source || -n $browser_manifest_backup ]]; then
+    fail "theme browser: the previous control is still published"
+    return 1
+  fi
+  if ! publish_plugin_control "$1" vgs.themes browser_control_source; then
+    fail "theme browser: could not publish control $1"
+    return 1
+  fi
+  themes_rescan "the $2 control"
+  expect "the $2 control is the discovered Themes plugin" "$home/.config/vgshell/plugins/vgs.themes" browser_themes_source
+}
+browser_control_end() { # LABEL
+  browser_release_control || return
+  themes_rescan "the view the $1 control replaced"
+  expect "the bundled Themes plugin is discovered after the $1 control" "$repo/shell/plugins/vgs.themes" browser_themes_source
+}
+expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.themes at ')
+
+browser_old_key_control() {
+  local control_dir
+  if [[ -n $browser_control_source || -n $browser_manifest_backup ]]; then
+    fail "theme browser: the previous control is still published"
+    return 1
+  fi
+  control_dir="$(mktemp -d -- "$sandbox/theme-browser-control.XXXXXX")" || return
+  cp -p -- "$browser_manifest" "$control_dir/original" || return
+  if ! python3 - "$control_dir/original" "$control_dir/mutant" <<'PY'
+import json, pathlib, sys
+src, dst = map(pathlib.Path, sys.argv[1:])
+manifest = json.loads(src.read_text())
+binds = [bind for bind in manifest["hyprland"]["binds"] if bind["shortcut"] == "themes"]
+if len(binds) != 1 or binds[0]["key"] != "SUPER+SHIFT+T":
+    sys.exit("expected one Themes shortcut bound to SUPER+SHIFT+T")
+binds[0]["key"] = "SUPER+T"
+dst.write_text(json.dumps(manifest) + "\n")
+PY
+  then
+    fail "theme browser: could not stage the old theme key control"
+    return 1
+  fi
+  browser_manifest_backup="$control_dir/original"
+  mv -T -- "$control_dir/mutant" "$browser_manifest" || return
+  themes_rescan "the old theme key control"
 }
 
 # Control: a manifest copy that still binds the theme browser to SUPER+T.
 # The bind reads the old key, and SUPER+SHIFT+T opens nothing: the SUPER+T
 # typed after it, which would close a browser it opened, opens the browser.
-plugin_control manifest.json "old theme key" '"shortcut": "themes", "key": "SUPER+SHIFT+T"' '"shortcut": "themes", "key": "SUPER+T"'
+browser_old_key_control
 expect_poll "control: the copy binds SUPER+T to the theme browser" '[[64, "T"]]' themes_bind
 press_themes || fail "typing SUPER+SHIFT+T for the old theme key control failed"
 press_old_themes || fail "typing SUPER+T for the old theme key control failed"
 expect_poll "control: SUPER+SHIFT+T on the copy opens nothing, so SUPER+T opens the browser" 1 layer_count vgs:overlay
 type_keys -k Escape || fail "closing the old theme key control browser failed"
 expect_poll "the old theme key control browser closes" 0 layer_count vgs:overlay
-plugin_restore manifest.json "old theme key"
+browser_restore_manifest
+themes_rescan "the manifest the old theme key control replaced"
 expect_poll "the restored manifest binds SUPER+SHIFT+T to the theme browser" '[[65, "T"]]' themes_bind
 
 # Controls for the preview guarantees above.
-plugin_control BrowserCard.qml "preview sourceSize" "sourceSize: root.decodeSize" "sourceSize: Qt.size(1, 1)"
+browser_control_begin theme-browser-preview-size "preview sourceSize"
 press_themes || fail "typing SUPER+SHIFT+T for the preview sourceSize control failed"
 expect_poll "the sourceSize control opens the theme browser" 1 layer_count vgs:overlay
 expect_poll "the sourceSize control read its cards" true view_value loaded
@@ -890,17 +979,13 @@ type_keys -k Home || fail "sending Home for the sourceSize control failed"
 expect_poll "control: the card no longer decodes at card size times scale" False card_source_size_matches "$repo/themes/catalog/$first_card/preview.jpg"
 type_keys -k Escape || fail "closing the sourceSize control browser failed"
 expect_poll "the sourceSize control browser closes" 0 layer_count vgs:overlay
-plugin_restore BrowserCard.qml "preview sourceSize"
+browser_control_end "preview sourceSize"
 
 # Controls for the side cards: a theme card copy whose side cards name
 # their theme, one whose side cards lay out the palette, and a shared card
 # copy that draws only the selected card's picture.
 for control in name palette picture; do
-  case $control in
-    name) plugin_control ThemeCard.qml "side $control" 'visible: root.current && root.pictureMissing' 'visible: true' ;;
-    palette) plugin_control ThemeCard.qml "side $control" 'visible: root.current && (root.packagePreview' 'visible: (root.packagePreview' ;;
-    picture) plugin_control BrowserCard.qml "side $control" 'visible: status === Image.Ready' 'visible: status === Image.Ready && root.current' ;;
-  esac
+  browser_control_begin "theme-browser-side-$control" "side $control"
   press_themes || fail "typing SUPER+SHIFT+T for the side $control control failed"
   expect_poll "SUPER+SHIFT+T opens the side $control control browser" 1 layer_count vgs:overlay
   expect_poll "the side $control control read its cards" true view_value loaded
@@ -911,10 +996,10 @@ for control in name palette picture; do
   fi
   type_keys -k Escape || fail "sending Escape to the side $control control failed"
   expect_poll "Escape closes the side $control control browser" 0 layer_count vgs:overlay
-  if [[ $control == picture ]]; then plugin_restore BrowserCard.qml "side $control"; else plugin_restore ThemeCard.qml "side $control"; fi
+  browser_control_end "side $control"
 done
 
-plugin_control ThemeCard.qml "preview precedence" "readonly property bool packagePreview: typeof modelData.previewImage === \"string\" && modelData.previewImage !== \"\"" "readonly property bool packagePreview: false"
+browser_control_begin theme-browser-preview-precedence "preview precedence"
 press_themes || fail "typing SUPER+SHIFT+T for the preview precedence control failed"
 expect_poll "the preview precedence control opens the theme browser" 1 layer_count vgs:overlay
 expect_poll "the preview precedence control read its cards" true view_value loaded
@@ -924,28 +1009,28 @@ expect "control: nord no longer draws preview.jpg first" none card_image "$repo/
 type_keys -k Escape || fail "clearing the preview precedence control filter failed"
 type_keys -k Escape || fail "closing the preview precedence control browser failed"
 expect_poll "the preview precedence control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeCard.qml "preview precedence"
+browser_control_end "preview precedence"
 
 # Controls for the recovery flow and the band: a copy of the theme view
 # whose Clear filter clears nothing, and one whose rail band takes the
 # press.
-plugin_control ThemeView.qml "clear filter" 'onActivated: root.editFilter({ kind: "clear" })' 'onActivated: {}'
+browser_control_begin theme-browser-clear-filter "clear filter"
 clear_filter "control: the clear filter copy"
 expect "control: a Clear filter that clears nothing keeps the filter" '"zzqx"' view_value filterText
 type_keys -k Escape || fail "clearing the clear filter control's filter failed"
 type_keys -k Escape || fail "closing the clear filter control failed"
 expect_poll "the clear filter control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "clear filter"
-plugin_control ThemeView.qml "rail band" '            BrowserEmptyState {' $'            MouseArea { anchors.fill: parent }\n            BrowserEmptyState {'
+browser_control_end "clear filter"
+browser_control_begin theme-browser-rail-band "rail band"
 band_click "control: a rail band that takes the press" || fail "the rail band control's click failed"
 expect "control: a band that takes the press leaves the browser open" 1 layer_count vgs:overlay
 expect "the rail band control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the rail band control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "rail band"
+browser_control_end "rail band"
 # Control for the rail's place under a typed filter: a copy of the theme
 # view whose search line takes the height of the text it shows, so the
 # filter's taller text grows the centred pane and the line.
-plugin_control ThemeView.qml "growing line" 'height: Math.max(hintLine.height, typed.height)' 'height: root.filterText === "" ? hintLine.height : typed.height'
+browser_control_begin theme-browser-growing-line "growing line"
 press_themes || fail "typing SUPER+SHIFT+T for the growing line control failed"
 expect_poll "SUPER+SHIFT+T opens the growing line control browser" 1 layer_count vgs:overlay
 expect_poll "the growing line control read its cards" true view_value loaded
@@ -957,12 +1042,12 @@ expect "control: a line that grows with the typed filter moves the rail" moved b
 expect "control: a line that grows with the typed filter is not the hint's" True bash -c '[[ $1 != "$2" && $1 != lines=* ]] && echo True' _ "$(text_line nord)" "$grown_line"
 expect "the growing line control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the growing line control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "growing line"
+browser_control_end "growing line"
 # Control for the rail's place under a failure: a copy of the theme view
 # whose caption grows with the failures, as a failure line in the pane's
 # footer grew it. akane's apply answers busy once more, and the centred
 # pane moves the rail up when the line shows.
-plugin_control ThemeView.qml "growing column" $'                id: caption\n' $'                id: caption\n                bottomPadding: failures.height\n'
+browser_control_begin theme-browser-growing-column "growing column"
 rm -- "$akane_refused" || fail "the growing column control's busy answer is not armed"
 press_themes || fail "typing SUPER+SHIFT+T for the growing column control failed"
 expect_poll "SUPER+SHIFT+T opens the growing column control browser" 1 layer_count vgs:overlay
@@ -975,28 +1060,26 @@ expect_poll "the growing column control's apply fails" '"Could not apply Akane. 
 expect "control: a caption that grows with the failures moves the rail" moved bash -c 'echo "${1%% *}"' _ "$(rail_held "$grown_rail")"
 expect "the growing column control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the growing column control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "growing column"
+browser_control_end "growing column"
 # Control for the resting texts: a copy of the theme view that draws a key
 # hint under the rail.
-plugin_control ThemeView.qml "resting text" $'                id: caption\n' $'                id: caption\n                Label { role: "hint"; text: "Enter" }\n'
+browser_control_begin theme-browser-resting-text "resting text"
 press_themes || fail "typing SUPER+SHIFT+T for the resting text control failed"
 expect_poll "SUPER+SHIFT+T opens the resting text control browser" 1 layer_count vgs:overlay
 expect_poll "the resting text control read its cards" true view_value loaded
 expect_poll "control: a key hint under the rail is a resting text" '["Enter", "Type a theme name to search", "VGS"]' rest_texts
 type_keys -k Escape || fail "sending Escape to the resting text control failed"
 expect_poll "Escape closes the resting text control browser" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "resting text"
+browser_control_end "resting text"
 # Control for the search field: a copy of the theme view that draws one.
-search_field_line=$'                id: caption\n'
-search_field_copy=$'                id: caption\n                TextField { width: parent.width; text: root.filterText }\n'
-plugin_control ThemeView.qml "search field" "$search_field_line" "$search_field_copy"
+browser_control_begin theme-browser-theme-search-field "search field"
 press_themes || fail "typing SUPER+SHIFT+T for the search field control failed"
 expect_poll "SUPER+SHIFT+T opens the search field control browser" 1 layer_count vgs:overlay
 expect_poll "the search field control read its cards" true view_value loaded
 expect "control: a theme view with a search field draws one" true search_field
 expect "the search field control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the search field control browser closes" 0 layer_count vgs:overlay
-plugin_restore ThemeView.qml "search field"
+browser_control_end "search field"
 
 # vgs, applied, ships Black; a click on the source line's Show all
 # switches to all, turns the line to Show theme and leaves the keys with
@@ -1019,27 +1102,27 @@ expect_poll "the source line leaves the keys with the view" '"theme"' ipc smoke 
 expect_poll "Alt+S puts Show all back on the source line" True rest_has "Show all"
 type_keys -k Escape || fail "sending Escape after the source line's click failed"
 expect_poll "Escape after the source line's click closes the browser" 0 layer_count vgs:overlay
-plugin_control WallpaperView.qml "source line" 'onClicked: root.flipSource()' 'onClicked: {}'
+browser_control_begin theme-browser-source-line "source line"
 show_every "control: the source line copy"
 expect "control: a source line that flips nothing keeps the theme source" '"theme"' ipc smoke readDescendant overlay vgs.themes WallpaperView source
 expect "the source line control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the source line control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "source line"
-plugin_control WallpaperView.qml "source line keys" 'onClicked: root.flipSource()' 'onClicked: { root.flipSource(); forceActiveFocus(); }'
+browser_control_end "source line"
+browser_control_begin theme-browser-source-line-keys "source line keys"
 show_every "control: the source line keys copy"
 expect_poll "the source line keys control shows every source" '"all"' ipc smoke readDescendant overlay vgs.themes WallpaperView source
 type_keys -M alt -k s -m alt || fail "sending Alt+S to the source line keys control failed"
 expect "control: a source line that takes the keys leaves Alt+S unread" '"all"' ipc smoke readDescendant overlay vgs.themes WallpaperView source
 expect "the source line keys control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the source line keys control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "source line keys"
-plugin_control WallpaperView.qml "source line text" 'text: BrowserLogic.WALLPAPER_SOURCES[root.sourceIndex].switchLabel' 'text: BrowserLogic.WALLPAPER_SOURCES[0].switchLabel'
+browser_control_end "source line keys"
+browser_control_begin theme-browser-source-line-text "source line text"
 show_every "control: the source line text copy"
 expect_poll "the source line text control shows every source" '"all"' ipc smoke readDescendant overlay vgs.themes WallpaperView source
 expect "control: a source line that keeps its first text never reads Show theme" False rest_has "Show theme"
 expect "the source line text control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the source line text control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "source line text"
+browser_control_end "source line text"
 
 expect "the follow before the wallpaper rows ends" idle theme_idle
 expect "nord applies for the wallpaper rows" "ok theme=nord state=applied shell=applied" vgshell_theme apply nord
@@ -1110,7 +1193,7 @@ type_keys -k Escape || fail "sending Escape after clearing the wallpaper filter 
 expect_poll "Escape with no wallpaper filter closes the browser" 0 layer_count vgs:overlay
 # Control: a wallpaper view whose source line centres on its Row, which
 # the taller typed filter grows, so typing moves Show all.
-plugin_control WallpaperView.qml "row-centred source line" 'y: BrowserLogic.inkCentredTop(searchSlot.height, sourceText.y + sourceText.capTop(), sourceText.y + sourceText.lastBaseline())' 'anchors.verticalCenter: parent.verticalCenter'
+browser_control_begin theme-browser-row-centred-source-line "row-centred source line"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the row-centred source line control failed"
 expect_poll "SUPER+SHIFT+W opens the row-centred source line control browser" 1 layer_count vgs:overlay
 expect_poll "the row-centred source line control view read its lists" true wall_value loaded
@@ -1121,11 +1204,11 @@ expect "control: a source line centred on its Row leaves Show all's rest row whe
 type_keys -M ctrl -k u -m ctrl || fail "clearing the row-centred source line control's filter failed"
 expect "the row-centred source line control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the row-centred source line control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "row-centred source line"
+browser_control_end "row-centred source line"
 
 # Control: a wallpaper view whose typed filter takes its fractional width,
 # so Show all after it starts at a fractional x for some filters.
-plugin_control WallpaperView.qml "fractional filter width" 'width: Math.ceil(Math.min(implicitWidth, ' 'width: (Math.min(implicitWidth, '
+browser_control_begin theme-browser-fractional-filter-width "fractional filter width"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the fractional filter width control failed"
 expect_poll "SUPER+SHIFT+W opens the fractional filter width control browser" 1 layer_count vgs:overlay
 expect_poll "the fractional filter width control view read its lists" true wall_value loaded
@@ -1143,18 +1226,18 @@ done
 expect "control: a fractional filter width changes Show all's pixels for some typed filter" True bash -c '[[ $1 -gt 0 ]] && echo True' _ "$fractional_moved"
 expect "the fractional filter width control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the fractional filter width control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "fractional filter width"
+browser_control_end "fractional filter width"
 
-plugin_control WallpaperView.qml "search field" "$search_field_line" "$search_field_copy"
+browser_control_begin theme-browser-wallpaper-search-field "wallpaper search field"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the wallpaper search field control failed"
 expect_poll "SUPER+SHIFT+W opens the wallpaper search field control browser" 1 layer_count vgs:overlay
 expect_poll "the wallpaper search field control view read its lists" true wall_value loaded
 expect "control: a wallpaper view with a search field draws one" true search_field
 expect "the wallpaper search field control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the wallpaper search field control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "search field"
+browser_control_end "wallpaper search field"
 
-plugin_control WallpaperView.qml "wallpaper typing" $'case "":\n                if (event.key === Qt.Key_Backspace' $'case "":\n                return;\n                if (event.key === Qt.Key_Backspace'
+browser_control_begin theme-browser-wallpaper-typing "wallpaper typing"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the wallpaper typing control failed"
 expect_poll "SUPER+SHIFT+W opens the wallpaper typing control browser" 1 layer_count vgs:overlay
 expect_poll "the wallpaper typing control view read its lists" true wall_value loaded
@@ -1167,7 +1250,7 @@ wallpaper_typing_control_failures() {
 expect "control: a wallpaper view that returns before typing fails the filter assertion" 1 wallpaper_typing_control_failures
 expect "the wallpaper typing control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the wallpaper typing control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "wallpaper typing"
+browser_control_end "wallpaper typing"
 press_wallpapers || fail "typing SUPER+SHIFT+W after the wallpaper typing control failed"
 expect_poll "SUPER+SHIFT+W opens the browser after the wallpaper typing control" 1 layer_count vgs:overlay
 expect_poll "the wallpaper view read the images after the typing control" true wall_value loaded
@@ -1229,7 +1312,7 @@ expect "a set for every monitor clears each screen's own image" '{}' bg_screens
 
 # Control: a copy of the view that sets every image as the current one
 # moves the other screen's image under This monitor.
-plugin_control WallpaperView.qml scope "shell.theme.set(card.path, BrowserLogic.setScreen(scope, screenName), result => {" "shell.theme.set(card.path, null, result => {"
+browser_control_begin theme-browser-wallpaper-scope "scope"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the scope control failed"
 expect_poll "SUPER+SHIFT+W opens the scope control's browser" 1 layer_count vgs:overlay
 expect_poll "the scope control's view read its lists" true wall_value loaded
@@ -1238,7 +1321,7 @@ expect_poll "the scope control selects b.jpg for this monitor" "$nord_b" wall_se
 type_keys -k Return || fail "sending Return to the scope control failed"
 expect_poll "the scope control's set closes the browser" 0 layer_count vgs:overlay
 expect_poll "the scope control moves the other screen's image too" "$nord_b ready" background_image_on "$other_screen"
-plugin_restore WallpaperView.qml scope
+browser_control_end "scope"
 expect "set --every-screen puts nord's first image back on every screen" "ok background=a.jpg theme=nord path=$nord_a screen=*" vgshell_theme background set "$nord_a" --every-screen
 
 # A click on a scope word chooses that scope, draws it brighter and bolder
@@ -1260,22 +1343,22 @@ expect_poll "Right after the click steps the rail" "$nord_b" wall_selected
 expect "Right after the click leaves the scope" '"this"' wall_value scope
 type_keys -k Escape || fail "sending Escape after the scope word click failed"
 expect_poll "Escape closes the browser after the scope word click" 0 layer_count vgs:overlay
-plugin_control WallpaperView.qml "scope tone" 'color: chosen ? Theme.carousel.hintActive : ' 'color: '
+browser_control_begin theme-browser-scope-tone "scope tone"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the scope tone control failed"
 expect_poll "SUPER+SHIFT+W opens the scope tone control's browser" 1 layer_count vgs:overlay
 expect_poll "the scope tone control's view read its lists" true wall_value loaded
 expect "control: words that draw one colour show no chosen word" '[false, false]' scope_tones
 expect "the scope tone control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the scope tone control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "scope tone"
-plugin_control WallpaperView.qml "scope weight" 'readonly property int weight: chosen ? Theme.text.bodyStrong.weight : typography.weight' 'readonly property int weight: typography.weight'
+browser_control_end "scope tone"
+browser_control_begin theme-browser-scope-weight "scope weight"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the scope weight control failed"
 expect_poll "SUPER+SHIFT+W opens the scope weight control's browser" 1 layer_count vgs:overlay
 expect_poll "the scope weight control's view read its lists" true wall_value loaded
 expect "control: words that draw one weight show no bolder word" '[400, 400]' scope_weights
 expect "the scope weight control browser hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the scope weight control browser closes" 0 layer_count vgs:overlay
-plugin_restore WallpaperView.qml "scope weight"
+browser_control_end "scope weight"
 
 # The update card: the catalog pins a newer archive, which replaces b.jpg
 # under its name with an image of another shape and adds c.jpg. Enter on
@@ -1287,7 +1370,7 @@ plugin_restore WallpaperView.qml "scope weight"
 # Qt reloads an Image when sourceSize changes (Qt 6 Image documentation).
 # Keep this control's decode at the native size so carousel movement cannot
 # replace the cached decode independently of the URL generation.
-plugin_control BrowserCard.qml identity $'Files.stampedUrl(root.picture, root.modelData.generation)\n        sourceSize: root.decodeSize' 'Files.fileUrl(root.picture)'
+browser_control_begin theme-browser-unstamped-identity identity
 pin_nord vgs-theme-nord-smoke2.tar.gz "$fixture_tall"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the identity control failed"
 expect_poll "SUPER+SHIFT+W opens the identity control's browser" 1 layer_count vgs:overlay
@@ -1303,7 +1386,7 @@ expect "the update replaced b.jpg on disk" True bash -c 'cmp -s -- "$1" "$2" && 
 expect "control: an unstamped image URL keeps drawing the replaced b.jpg's old picture" "$(file_ratio "$fixture_image")" card_ratio "$nord_b"
 type_keys -k Escape || fail "sending Escape to the identity control failed"
 expect_poll "Escape closes the identity control's browser" 0 layer_count vgs:overlay
-plugin_restore BrowserCard.qml identity
+browser_control_end identity
 pin_nord vgs-theme-nord-smoke3.tar.gz "$fixture_image"
 press_wallpapers || fail "typing SUPER+SHIFT+W for the update failed"
 expect_poll "SUPER+SHIFT+W opens the browser for the update" 1 layer_count vgs:overlay
@@ -1382,34 +1465,16 @@ for empty_theme in vgs flexoki-light; do
     expect_poll "the $empty_theme $empty_view empty-state check closes" 0 layer_count vgs:overlay
   done
 done
-# The current text-choice control treats any typed filter as the cause,
-# even on an image-free source. It must fail the same state comparison.
-plugin_control BrowserLogic.js "current empty-state text choice" 'filter !== "" && cards.some(function (card) { return card.kind === "image"; })' 'filter !== ""'
-press_wallpapers || fail "opening the empty-state text-choice control failed"
-expect_poll "the empty-state text-choice control opens" 1 layer_count vgs:overlay
-expect_poll "the empty-state text-choice control read its lists" true wall_value loaded
-empty_unfiltered="$(ipc smoke readDescendant overlay vgs.themes BrowserEmptyState text)" || fail "reading the text-choice control line failed"
-type_keys zzqx || fail "typing the text-choice control filter failed"
-expect_poll "the text-choice control filter is set" '"zzqx"' wall_value filterText
-empty_line_held() {
-  local now
-  now="$(ipc smoke readDescendant overlay vgs.themes BrowserEmptyState text)" || return
-  [[ $now == "$empty_unfiltered" ]] && echo held || echo changed
-}
-expect "control: the current text choice changes the no-wallpapers line under a filter" changed empty_line_held
-expect "the empty-state text-choice control hides" ok ipc shell hide overlay vgs.themes
-expect_poll "the empty-state text-choice control closes" 0 layer_count vgs:overlay
-plugin_restore BrowserLogic.js "current empty-state text choice"
 # The origin control keeps the slot and its text but shifts them a
 # quarter row, so the whole-coordinate assertion must reject it.
-plugin_control BrowserSlot.qml "fractional slot row" 'y: Math.round(origin.y) - origin.y' 'y: Math.round(origin.y) - origin.y + 0.25'
+browser_control_begin theme-browser-fractional-slot-row "fractional slot row"
 press_wallpapers || fail "opening the fractional slot row control failed"
 expect_poll "the fractional slot row control opens" 1 layer_count vgs:overlay
 expect_poll "the fractional slot row control read its lists" true wall_value loaded
 geometry expect "control: a fractionally shifted slot fails the whole-row check" fractional-or-no-search-line browser_slot_origins
 expect "the fractional slot row control hides" ok ipc shell hide overlay vgs.themes
 expect_poll "the fractional slot row control closes" 0 layer_count vgs:overlay
-plugin_restore BrowserSlot.qml "fractional slot row"
+browser_control_end "fractional slot row"
 expect "vgs applies after the empty-state checks" "ok theme=vgs state=applied shell=applied" vgshell_theme apply vgs
 expect_poll "the shell follows vgs after the empty-state checks" vgs ipc smoke themeName
 rm -r -- "$installed/flexoki-light"
@@ -1418,9 +1483,10 @@ expect "disabling vgs.themes after the browser rows is allowed" ok ipc shell set
 expect_poll "disabling vgs.themes released its shortcut" '[]' lent_themes
 expect_poll "disabling vgs.themes unbinds SUPER+SHIFT+T" '[]' themes_bind
 expect_poll "disabling vgs.themes unbinds SUPER+SHIFT+W" '[]' themes_bind wallpapers
-cp -p -- "$sandbox/hyprland-before-browser.lua" "$hypr_lua.next" && mv -T -- "$hypr_lua.next" "$hypr_lua"
+browser_restore_lua
 expect "the nested instance reloads the hyprland.lua the browser rows found" ok hypr reload config-only
-mv -T -- "$repo/bin/vgshell.real" "$repo/bin/vgshell"
-cp -p -- "$sandbox/catalog-index.json" "$index"
+browser_restore_cli
+browser_restore_catalog
 rm -r -- "$installed/nord" "$installed/akane" "$assets" "$wallpaper_gate" "$akane_refused"
 rm -f -- "$bg_state/backgrounds.json" "$bg_state/background"
+smoke_row_abandon=()

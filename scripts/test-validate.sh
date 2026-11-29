@@ -220,20 +220,98 @@ mkdir -p "$d/shell/plugins/acme.widget"
 for control in test-qml-smoke.sh test-gpu-fence.sh test-qml-unit.sh; do
   printf '#!/bin/bash\ncp shell/plugins/acme.widget/Panel.qml "$TMPDIR/panel.qml"\n' >"$d/scripts/$control"
 done
-printf '#!/bin/bash\n' >"$d/scripts/qml-unit.sh"
-printf '#!/bin/bash\n' >"$d/scripts/qml-smoke.sh"
-printf 'Item {}\n' >"$d/shell/plugins/acme.widget/Panel.qml"
+printf '#!/bin/bash\nexit 99\n' >"$d/scripts/qml-unit.sh"
+printf '#!/bin/bash\nexit 99\n' >"$d/scripts/qml-smoke.sh"
+product_panel=shell/plugins/acme.widget/Panel.qml
+raw_source=shell/plugins/vgs.ai-usage/backend/usage.js
+library_child=shell/Commons/CommentChild.js
+mkdir -p -- "$d/${raw_source%/*}" "$d/${library_child%/*}"
+printf 'Item {\n    // An ordinary comment.\n}\n' >"$d/$product_panel"
+printf 'const ORIGIN = "https://api.anthropic.com";\n' >"$d/$raw_source"
+printf 'AI Usage\n' >"$d/shell/plugins/vgs.ai-usage/README.md"
+cat >"$d/scripts/test-ai-usage.js" <<'JS'
+const fs = require("node:fs");
+const source = fs.readFileSync("shell/plugins/vgs.ai-usage/backend/usage.js", "utf8");
+if (source.split('const ORIGIN = "https://api.anthropic.com";').length !== 2) process.exit(99);
+JS
+cp -- "$d/scripts/test-ai-usage.js" "$d/scripts/check-comment-logic.js"
+printf 'process.exit(99);\n' >"$d/scripts/check-comment-unrelated.js"
+cp -- "$repo/bin/lib/qml-library.js" "$d/bin/lib/qml-library.js"
+cat >"$d/scripts/check-comment-library.js" <<'JS'
+const { load } = require("../bin/lib/qml-library.js");
+if (load("shell/Commons/CommentParent.js").answer !== 42) process.exit(99);
+JS
+printf '.pragma library\n.import "CommentChild.js" as Child\nvar answer = Child.answer;\n' >"$d/shell/Commons/CommentParent.js"
+printf '.pragma library\n.import "CommentFirst.js" as First\n.import "CommentSecond.js" as Second\nvar answer = First.value + Second.value;\n' >"$d/$library_child"
+printf '.pragma library\nvar value = 20;\n' >"$d/shell/Commons/CommentFirst.js"
+printf '.pragma library\nvar value = 22;\n' >"$d/shell/Commons/CommentSecond.js"
+plant "$d/scripts/validate" $'rows=(\n' $'rows=(\n  "logic|raw source comment reader|node scripts/check-comment-logic.js|"\n  "logic|unrelated comment reader|node scripts/check-comment-unrelated.js|"\n  "manifests|canonical comment library reader|node scripts/check-comment-library.js|"\n'
 commit "$d" controls
-printf 'changed\n' >"$d/shell/plugins/acme.widget/Panel.qml"
+printf 'changed\n' >"$d/$product_panel"
 test_area=all test_args=(--changed HEAD --list)
 row "product boot selects smoke without harness controls" "$d" 0 "" \
   "scripts/qml-smoke.sh" "!scripts/test-qml-smoke.sh" "!scripts/test-qml-unit.sh" "!scripts/test-gpu-fence.sh" "!scripts/test-validate.sh"
+
+"${base_env[@]}" git -C "$d" restore --worktree -- "$product_panel"
+plant "$d/$product_panel" '// An ordinary comment.' $'/* An ordinary comment\n       on two lines. */'
+row "unreached source comments keep text checks and the needle guard" "$d" 0 "" \
+  whitespace_check md_refs_check 'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' \
+  'python3 scripts/check-smoke-needles.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh' \
+  '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' '!node scripts/check-comment-library.js'
+test_area=qml
+row "explicit QML keeps ordinary source comment reach" "$d" 0 "" 'scripts/qml-smoke.sh'
+"${base_env[@]}" git -C "$d" restore --worktree -- "$product_panel"
+
+printf '// const ORIGIN = "https://api.anthropic.com";\n' >>"$d/$raw_source"
+test_area=offline
+row "raw CLI and logic readers keep ordinary source comment reach" "$d" 0 "" \
+  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
+  '!node scripts/check-comment-unrelated.js' '!node scripts/check-comment-library.js' '!scripts/qml-smoke.sh' '!validate: load-unread'
+test_area=all
+row "raw comment readers do not select the nested or unit runners" "$d" 0 "" \
+  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh'
+"${base_env[@]}" git -C "$d" restore --worktree -- "$raw_source"
+
+printf '\nInstructions only.\n' >>"$d/shell/plugins/vgs.ai-usage/README.md"
+test_area=offline
+row "ordinary Markdown omits the reader whose input pattern covers it" "$d" 0 "" \
+  whitespace_check md_refs_check '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js'
+"${base_env[@]}" git -C "$d" restore --worktree -- shell/plugins/vgs.ai-usage/README.md
+
+(cd -- "$d" && "${base_env[@]}" node scripts/check-comment-library.js)
+plant "$d/$library_child" '.import "CommentSecond.js" as Second' $'// Break the consecutive header imports.\n.import "CommentSecond.js" as Second'
+library_status=0
+library_error="$(cd -- "$d" && "${base_env[@]}" node scripts/check-comment-library.js 2>&1)" || library_status=$?
+if [[ $library_status == 2 && $library_error == 'qml-library: refused: import='*CommentChild.js ]]; then
+  ok "the canonical library reader refuses the changed child header"
+else
+  fail "canonical library reader: status=$library_status output=[$library_error]"
+fi
+row "a canonical library reader keeps transitive comment reach outside CLI and logic" "$d" 0 "" \
+  'node scripts/check-comment-library.js' '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' \
+  '!node scripts/check-comment-unrelated.js' '!scripts/qml-smoke.sh' '!validate: load-unread'
+test_area=all
 for spec in 'qml-smoke.sh test-qml-smoke.sh' 'smoke/gpu-fence.sh test-gpu-fence.sh' 'qml-unit.sh test-qml-unit.sh'; do
   read -r runner control <<<"$spec"
   "${base_env[@]}" git -C "$d" restore --worktree -- scripts shell
   printf '# harness change\n' >>"$d/scripts/$runner"
   row "$runner selects its harness control" "$d" 0 "" "scripts/$control"
 done
+
+d="$tmp/plan-smoke-mutation"; fresh "$d"
+cp -- "$repo/scripts/test-smoke-mutate.py" "$d/scripts/test-smoke-mutate.py"
+for file in mutate.py startup-controls.py mutation_core.py; do
+  printf '# mutation fixture input\n' >"$d/scripts/smoke/$file"
+done
+mkdir -p "$d/scripts/fixtures/jarvis"
+printf '// mutation fixture input\n' >"$d/scripts/fixtures/jarvis/scripted.js"
+commit "$d" smoke-mutation
+printf '# a changed writer\n' >>"$d/scripts/smoke/mutation_core.py"
+test_area=tools
+row "the smoke mutation writer selects its registered controls" "$d" 0 "" \
+  'python3 scripts/test-smoke-mutate.py' '!validate: selection=full'
+
 d="$tmp/plan-runner-updates"; fresh "$d"
 mkdir -p "$d/scripts/smoke/rows"
 printf '# changed\n' >"$d/scripts/smoke/rows/updates.sh"

@@ -94,6 +94,37 @@ if w2 <= 0 or h2 <= 0:
 print(sx, sy, sentinel2_x, sy, move1_x, move1_y, move2_x, move2_y, w1, h1, w2, h2, cx0, cy0, cx1, cy1)' "$1"
 }
 
+dispatch_keep="$(mktemp -d "$sandbox/dispatch-shim.XXXXXX")"
+cp -a -- "$shim/hyprctl" "$dispatch_keep/hyprctl"
+for dispatch_shim in hyprctl.dispatch-noop hyprctl.dispatch-slow hyprctl.power-trace hyprctl.next; do
+  if [[ -e $shim/$dispatch_shim || -L $shim/$dispatch_shim ]]; then
+    fail "compositor-dispatchers: stand-in path is already occupied: $dispatch_shim"
+    return 1
+  fi
+done
+dispatch_config_saved=false
+dispatch_output_owned=false
+dispatch_restore_config() {
+  local reply
+  cp -- "$sandbox/hyprland-before-dispatch.lua" "$dispatch_config.next" || return
+  mv -T -- "$dispatch_config.next" "$dispatch_config" || return
+  reply="$(hypr reload config-only)" || return
+  printf '%s\n' "$reply"
+  [[ $reply == ok ]] || return 1
+}
+dispatch_restore_shim() {
+  cp -a -- "$dispatch_keep/hyprctl" "$dispatch_keep/hyprctl.next" || return
+  mv -T -- "$dispatch_keep/hyprctl.next" "$shim/hyprctl" || return
+  rm -f -- "${shim:?}/hyprctl.next" "$shim/hyprctl.dispatch-noop" "$shim/hyprctl.dispatch-slow" "$shim/hyprctl.power-trace"
+}
+dispatch_abandon() {
+  local status=0
+  dispatch_restore_shim || status=1
+  if [[ $dispatch_output_owned == true ]]; then create_output_remove "$dispatch_output" || status=1; fi
+  if [[ $dispatch_config_saved == true ]]; then dispatch_restore_config || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(dispatch_abandon)
 cat >"$shim/hyprctl.dispatch-noop" <<EOF
 #!/usr/bin/env bash
 if [[ \${1:-} == dispatch ]]; then
@@ -354,20 +385,25 @@ ACTIONS
     # so pointer movement cannot replace the explicit monitor focus.
     dispatch_config="$home/.config/hypr/hyprland.lua"
     cp -- "$dispatch_config" "$sandbox/hyprland-before-dispatch.lua"
+    dispatch_config_saved=true
     printf '%s\n' 'hl.config({ input = { follow_mouse = 0 }, cursor = { no_warps = true }, misc = { mouse_move_focuses_monitor = false } })' >>"$dispatch_config"
     expect "the nested configuration holds explicit monitor focus" ok hypr reload config-only
     dispatch_first_monitor="$(dispatch_monitor)"
     dispatch_output=SMOKE-DISPATCH
-    expect "the nested compositor adds the focus target monitor" ok create_output "$dispatch_output"
+    dispatch_output_created="$(create_output "$dispatch_output")"
+    dispatch_output_owned=true
+    expect "the nested compositor adds the focus target monitor" ok printf '%s' "$dispatch_output_created"
     dispatch_noop_control "focusMonitor $dispatch_output" "$dispatch_output" dispatch_monitor
     expect "monitor focus is accepted" ok probe dispatch "focusMonitor $dispatch_output"
     expect_poll "monitor focus changes Hyprland's focused monitor" "$dispatch_output" dispatch_monitor
     expect "monitor focus returns to the original monitor" ok probe dispatch "focusMonitor $dispatch_first_monitor"
     expect_poll "the original monitor has the focus again" "$dispatch_first_monitor" dispatch_monitor
-    expect "the nested compositor removes the focus target monitor" ok hypr output remove "$dispatch_output"
-    cp -- "$sandbox/hyprland-before-dispatch.lua" "$dispatch_config.next"
-    mv -T -- "$dispatch_config.next" "$dispatch_config"
-    expect "the nested configuration restores its mouse focus settings" ok hypr reload config-only
+    create_output_remove "$dispatch_output"
+    dispatch_output_owned=false
+    ok "the nested compositor removes the focus target monitor"
+    dispatch_reloaded="$(dispatch_restore_config)"
+    dispatch_config_saved=false
+    expect "the nested configuration restores its mouse focus settings" ok printf '%s' "$dispatch_reloaded"
 
     close_toplevel "$dispatch_other_pid" "the other dispatch window exits"
   else
@@ -378,4 +414,5 @@ else
   fail "the target dispatch window maps"
 fi
 expect "the dispatch row returns to workspace 1" ok probe dispatch "focusWorkspace 1"
-rm -f -- "${shim:?}/hyprctl.dispatch-noop" "${shim:?}/hyprctl.dispatch-slow" "${shim:?}/hyprctl.power-trace"
+dispatch_restore_shim
+smoke_row_abandon=()
