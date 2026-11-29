@@ -352,7 +352,7 @@ T.Control {
     // WORDS as Markdown that Qt reads back as exactly those characters:
     // every one but a letter, a digit or a space is a numeric character
     // reference, so no mark, tag or entity of the words takes effect.
-    function referenced(words) {
+    function asReferences(words) {
         return Array.from(words).map(c => /[A-Za-z0-9 ]/.test(c) ? c : "&#" + c.codePointAt(0) + ";").join("");
     }
     // WORDS in COLOUR, as Markdown. Qt's importer collects inline HTML,
@@ -361,7 +361,7 @@ T.Control {
     // MD_TEXT_ENTITY), so the words take the colour and no anchor.
     function tinted(words, colour) {
         const part = value => ("0" + Math.round(value * 255).toString(16)).slice(-2);
-        return "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + referenced(words) + "</font>";
+        return "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + asReferences(words) + "</font>";
     }
 
     // The runs of the twin's characters that lie under one link, as
@@ -412,7 +412,7 @@ T.Control {
             const words = plain.slice(run.start, run.end);
             const web = /^https?:\/\/\S+$/i.test(run.url);
             twin.remove(run.start, run.end);
-            twin.insert(run.start, web ? tinted(words, linkColor) : referenced(words));
+            twin.insert(run.start, web ? tinted(words, linkColor) : asReferences(words));
             if (web) found.unshift({ start: run.start, end: run.end, words: words, page: "", tab: "", url: run.url });
         }
         let expected = plain;

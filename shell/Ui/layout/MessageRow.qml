@@ -223,15 +223,15 @@ Item {
             // read no width of this item, so the choice holds no loop.
             readonly property bool linkBeside: hasButtons && hasLink
                 && buttons.lineWidth + Theme.stack.page + sourceLink.implicitWidth <= width
-            readonly property real top: hasButtons ? Theme.stack.inline : 0
-            readonly property real line: linkBeside ? Math.max(buttons.implicitHeight, sourceLink.height) : buttons.implicitHeight
+            readonly property real rowTop: hasButtons ? Theme.stack.inline : 0
+            readonly property real rowHeight: linkBeside ? Math.max(buttons.implicitHeight, sourceLink.height) : buttons.implicitHeight
             visible: hasButtons || hasLink
             width: parent.width
-            implicitHeight: hasLink && !linkBeside ? sourceLink.y + sourceLink.height : top + line
+            implicitHeight: hasLink && !linkBeside ? sourceLink.y + sourceLink.height : rowTop + rowHeight
             RowActions {
                 id: buttons
                 visible: answers.hasButtons
-                y: answers.top + (answers.line - implicitHeight) / 2
+                y: answers.rowTop + (answers.rowHeight - implicitHeight) / 2
                 width: answers.linkBeside ? lineWidth : parent.width
                 gap: Theme.stack.page
                 Repeater {
@@ -258,8 +258,8 @@ Item {
                 visible: answers.hasLink
                 width: answers.linkBeside ? implicitWidth : parent.width
                 x: answers.linkBeside ? parent.width - width : 0
-                y: answers.linkBeside ? answers.top + (answers.line - height) / 2
-                    : answers.hasButtons ? answers.top + buttons.implicitHeight + Theme.row.lineGap : 0
+                y: answers.linkBeside ? answers.rowTop + (answers.rowHeight - height) / 2
+                    : answers.hasButtons ? answers.rowTop + buttons.implicitHeight + Theme.row.lineGap : 0
                 text: root.linkText
                 link: root.linkText
                 wrapMode: Text.Wrap
