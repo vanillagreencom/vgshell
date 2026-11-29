@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stand-in paru for rows/updates.sh: one AUR update, or a failed RPC
-# request when fail-paru is present in the row's state directory.
+# request when fail-paru is present in the row's state directory. The
+# held-check case adds another result so the old and new counts differ.
 set -euo pipefail
 root="${XDG_STATE_HOME:?}/vgshell/updates-smoke"
 mkdir -p -- "$root"
@@ -12,3 +13,4 @@ fi
 cat <<'OUT'
 helper-git 1 -> 2
 OUT
+if [[ -f $root/more-paru ]]; then printf '%s\n' 'aur-example 1 -> 2'; fi

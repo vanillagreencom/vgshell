@@ -318,6 +318,7 @@ FocusScope {
                         hint: entry.description ?? ""
                         info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
                         error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
+                        onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                         onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
 
                         // The binding comes back after a choice, so the

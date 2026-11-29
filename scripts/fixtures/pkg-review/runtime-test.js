@@ -28,11 +28,18 @@ try{
  function updatesRoot(folder,owner=path.resolve(__dirname,"../../../bin/vgshell-pkg")){
   const world=create(path.join(scratch,folder)),bin=path.join(world.root,"check-bin");
   fs.mkdirSync(path.join(bin,"lib"),{recursive:true});
-  for(const file of ["qml-library.js","owned-group.sh","owned-group.py"])fs.symlinkSync(path.resolve(__dirname,"../../../bin/lib",file),path.join(bin,"lib",file));
+  for(const file of ["qml-library.js","judge-files.js","owned-group.py"])fs.symlinkSync(path.resolve(__dirname,"../../../bin/lib",file),path.join(bin,"lib",file));
   fs.mkdirSync(path.join(world.root,"shell/Commons"),{recursive:true});
   fs.symlinkSync(path.resolve(__dirname,"../../../shell/Commons/PageReference.js"),path.join(world.root,"shell/Commons/PageReference.js"));
   const probe=path.join(bin,"vgshell");
-  fs.writeFileSync(probe,'#!/usr/bin/bash\ncase "$1 $2" in\n"self status") printf \'{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}\\n\' ;;\n*) printf \'[]\\n\' ;;\nesac\n',{mode:0o755});
+  fs.writeFileSync(probe,String.raw`#!/usr/bin/bash
+case "$*" in
+"pkg check --stream") printf '%s\n' '{"kind":"start","sources":[]}' ;;
+"self status --json --aur-result") printf '%s\n' '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}' ;;
+"plugin outdated --json"|"theme outdated --json") printf '%s\n' '[]' ;;
+*) exit 2 ;;
+esac
+`,{mode:0o755});
   const parent=path.join(world.env.XDG_RUNTIME_DIR,"vgshell"),updates=path.join(parent,"updates");
   const result=cp.spawnSync("/usr/bin/bash",["-c",'umask 002 && exec /usr/bin/bash "$0" "$@"',path.resolve(__dirname,"../../../shell/plugins/vgs.updates/bin/check"),"--vgshell",probe],{env:{...world.env,PATH:world.env.PATH+":/usr/bin:/bin"},encoding:"utf8",timeout:30000});
   assert.equal(result.status,0,"updates check: "+result.stderr);

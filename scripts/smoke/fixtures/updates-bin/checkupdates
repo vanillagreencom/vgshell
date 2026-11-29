@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Stand-in checkupdates for rows/updates.sh. Marker files under the row's
 # state directory select a mode: fail-checkupdates exits 1 as a network
-# failure does, many-checkupdates lists 1400 updates, slow-checkupdates
-# holds the check for two seconds so a second request meets it running.
+# failure does, many-checkupdates lists 1400 updates. A row-owned FIFO
+# holds the check until the row releases it or the check is terminated.
 set -euo pipefail
 root="${XDG_STATE_HOME:?}/vgshell/updates-smoke"
 mkdir -p -- "$root"
 printf 'checkupdates %s\n' "$*" >>"$root/calls.log"
-if [[ -f $root/slow-checkupdates ]]; then sleep 2; fi
+if [[ -p $root/checkupdates-release ]]; then
+  # Open both ends so an abandoned row cannot leave the stand-in stuck in
+  # open(2). The read also has its own bound if the writer never replies.
+  exec {gate}<>"$root/checkupdates-release"
+  : >"$root/checkupdates-held"
+  read -r -t 45 -u "$gate" release
+  [[ $release == release ]]
+  exec {gate}>&-
+fi
 if [[ -f $root/fail-checkupdates ]]; then echo 'network down' >&2; exit 1; fi
 if [[ -f $root/many-checkupdates ]]; then
   for i in $(seq 1 1400); do printf 'pkg-%04d 1.0-1 -> 2.0-1\n' "$i"; done

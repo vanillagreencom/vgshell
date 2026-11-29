@@ -294,7 +294,8 @@
 # behind=true|false step=self|rebuild|install-helper|aur-upgrade|none
 # [reason=...]`, or with --json one
 # line `{ version, method, package, current, latest, behind, step, reason,
-# error }`. `step` is what an update runs: `self` (`vgshell self update`,
+# error }`. Updates passes its already-read package result on stdin with
+# `--aur-result`. `step` is what an update runs: `self` (`vgshell self update`,
 # for a checkout or a curl install that is behind), `rebuild` (the AUR
 # helper `vgshell pkg detect` finds rebuilds a vgshell-git that is behind),
 # `install-helper` (paru is installed before that rebuild), `aur-upgrade`
@@ -340,7 +341,7 @@
 # `system` runs bin/vgshell-system, which holds the closed table of system
 # steps and states its output and refusals. `apply` and `undo` ask one
 # question and run sudo, so each needs a terminal; the core floating TUI
-# `core/system` runs `vgshell system apply <step>` when a plugin's status
+# `core/system` runs `vgshell system apply <step> [value]` when a plugin's status
 # action names the step: docs/architecture/commands-are-data.md § System steps.
 #
 # `tui present` hands argv, never a shell string, to `bin/vgshell-tui launch`
@@ -567,7 +568,7 @@ Subcommands:
   detect [--json]                         Show available package managers
   present <command>...                    Check which commands are installed
   plan install|reinstall|update|remove|upgrade <manager> [names...]
-  check [--json] [--source <manager>]     Count pending updates
+  check [--json|--stream] [--source <manager>] Count pending updates
   run install|reinstall|update|remove|upgrade [--manager <id>] [names...]
   run upgrade [--manager <id>] --ignore <name>...
   run update [--manager <id>] <name>... --install <name>...
@@ -624,7 +625,7 @@ Usage: vgshell system <subcommand> [arguments]
 
 Subcommands:
   status [--json]      Show each one-time system step's state
-  apply <step>         Show and apply a system step
+  apply <step> [value] Show and apply a system step
   undo <step>          Undo only what VGS changed for the step
 EOF_HELP
       ;;
@@ -642,6 +643,7 @@ Usage: vgshell self <subcommand> [arguments]
 
 Subcommands:
   status [--json]    Show how VGS is installed and whether an update is available
+         [--aur-result] Read the existing AUR check result from stdin
   update             Update VGS and restart the shell
   repair [--plan]    Restore VGS files through the tool that installed them
 EOF_HELP
@@ -2053,8 +2055,11 @@ self_main_commit() {
 # an installed path, else the newest release, for a package the AUR
 # helper, and self.js's report, which judges `behind` and the step. A
 # step's refusal is the report's error.
-self_status() { # FORMAT
-  local version checkout=false method=- package=- current=- manager=- latest=- count=- helper=- error=-
+self_status() { # FORMAT [--aur-result]
+  local version checkout=false method=- package=- current=- manager=- latest=- count=- helper=- error=- aur_result
+  if [[ ${2:-} == --aur-result ]]; then
+    aur_result="$(cat)" || refuse 1 "aur-check=unreadable" "VGS could not read the AUR result."
+  fi
   version="$(version_line)" || exit 1
   tree_is_checkout && checkout=true
   if step_run node "$self_judge" detect "$root" "$data_home" "$version" "$checkout"; then
@@ -2084,7 +2089,12 @@ self_status() { # FORMAT
   else
     error="$step_error"
   fi
-  node "$self_judge" report "$1" "$version" "$method" "$package" "$current" "$manager" "$latest" "$count" "$helper" "$error"
+  local report=(node "$self_judge" report "$1" "$version" "$method" "$package" "$current" "$manager" "$latest" "$count" "$helper" "$error")
+  if [[ ${2:-} == --aur-result ]]; then
+    "${report[@]}" --aur-result <<<"$aur_result"
+  else
+    "${report[@]}"
+  fi
 }
 
 # Hold the self-update lock on descriptor 8 until this process exits or
@@ -3074,8 +3084,8 @@ case "$cmd" in
       status)
         format=text
         if [[ ${1:-} == --json ]]; then format=json; shift; fi
-        if [[ $# -gt 0 ]]; then printf 'vgshell: refused: argument=%s\nThis command does not accept that argument. Check the command help for the accepted options.\n' "$1" >&2; try_help; exit 2; fi
-        self_status "$format"
+        if [[ $# -gt 0 && ( $# -ne 1 || $1 != --aur-result ) ]]; then printf 'vgshell: refused: argument=%s\nThis command does not accept that argument. Check the command help for the accepted options.\n' "$1" >&2; try_help; exit 2; fi
+        self_status "$format" "$@"
         ;;
       update)
         if [[ $# -gt 0 ]]; then printf 'vgshell: refused: argument=%s\nThis command does not accept that argument. Check the command help for the accepted options.\n' "$1" >&2; try_help; exit 2; fi

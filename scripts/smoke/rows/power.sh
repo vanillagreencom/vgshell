@@ -156,6 +156,9 @@
 # lending record clear. Its controls, acme.power-noend,
 # acme.power-nocritical and acme.power-writes, are
 # power_stay_awake_controls' too.
+# Power button and lid choices write only Settings until Setup opens the
+# core terminal. The terminal records argv, and fake systemd replies test
+# the fresh applied reading without sending power events.
 # loads: scripts/smoke/rows/device-fakes.sh -- state another row leaves
 # loads: bin/vgshell-scan bin/vgshell-system config/system/udev/69-vgs-disk-sleep.rules config/system/udev/* bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/LockHost.qml shell/Hosts/PaneHost.qml shell/Hosts/NoticeHost.qml shell/Hosts/SummonHost.qml shell/Hosts/CoverHost.qml -- a startup file the row observes
@@ -304,11 +307,12 @@ power_pane_fields() { ipc smoke itemTexts window vgs.power Field | py_reply 'imp
 schema = json.load(open(sys.argv[1]))["schema"]
 drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
 print(json.dumps(sorted(k for k in json.loads(sys.argv[2]) if schema[k]["label"].lower() in drawn)))' "$repo/shell/plugins/vgs.power/manifest.json" "$power_battery_keys"; }
-# power_pane_choices TYPE: each shown TYPE's current index in the section's
-# settings groups. Stay awake's list and the timeline's Lock after list,
-# the lock owner's, carry no label of Power's schema, so they are left out.
-power_pane_choices() { ipc smoke itemValues window vgs.power "$1" currentIndex,visible,Accessible.name | py_reply 'import json,sys
-labels = {entry["label"] for entry in json.load(open(sys.argv[1]))["schema"].values()}
+# Indexes of the display, sleep, alert and profile lists under test, in
+# the order drawn. Other choices have their own checks.
+power_pane_choices() { ipc smoke itemValues window vgs.power Select currentIndex,visible,Accessible.name | py_reply 'import json,sys
+schema = json.load(open(sys.argv[1]))["schema"]
+keys = ("displayOffSeconds", "sleepAfterSeconds", "lowThreshold", "criticalThreshold", "chargerProfile", "batteryProfile")
+labels = {schema[key]["label"] for key in keys}
 print(json.dumps([r["currentIndex"] for r in json.load(sys.stdin) if r["visible"] and r["Accessible.name"] in labels]))' "$repo/shell/plugins/vgs.power/manifest.json"; }
 power_pane_list_open() { ipc smoke itemValues window vgs.power Select listOpen | py_reply 'import json,sys; print(any(r["listOpen"] for r in json.load(sys.stdin)))'; }
 
@@ -401,8 +405,9 @@ power_profiles_presence() { ipc smoke statusValues vgs.power | py_reply 'import 
 # each row's page reference, which LinkText reads as the link's words and
 # target, and whether the row draws a warning. A timeline row is the
 # FormRow holding its LinkText in its control slot.
-power_timeline() { ipc smoke itemValues window vgs.power LinkText text,parent.parent.warning | py_reply 'import json,sys
-print(json.dumps([[r["text"], r["parent.parent.warning"] != ""] for r in json.load(sys.stdin) if "](page:" in r["text"]]))'; }
+power_timeline() { ipc smoke itemValues window vgs.power LinkText text,role,parent.parent.warning | py_reply 'import json,sys
+rows = [r for r in json.load(sys.stdin) if r["role"] == "value" and "](page:" in r["text"]]
+print("warning-unreadable" if any("parent.parent.warning" not in r for r in rows) else json.dumps([[r["text"], r["parent.parent.warning"] != ""] for r in rows]))'; }
 # power_lock_editor HOST ID: each Lock after editor the surface draws, as
 # [value, the warning it reads, the Immediately time, the owner's reason,
 # the owner]; Settings draws one per page row of the lock stage.
@@ -775,6 +780,92 @@ print(json.dumps([run for run in runs if any(word in methods for word in run)]))
 power_sleep_count() { power_sleep_calls | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'; }
 power_sleep_choices() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.dumps([row["value"] for row in json.load(sys.stdin).get("sleepActions", [])]))'; }
 power_sleep_presence() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.load(sys.stdin).get("hibernate", "unreported"))'; }
+power_button_choices() { ipc smoke statusValues vgs.power | py_reply 'import json,sys
+s=json.load(sys.stdin); print(json.dumps([[v["value"] for v in s.get(key, [])] for key in ("keyActions", "lidActions")]))'; }
+power_button_action() { ipc smoke statusValues vgs.power | py_reply 'import json,sys
+s=json.load(sys.stdin).get(sys.argv[1], {}); print(json.dumps([s.get("action", False), s.get("actionValue")]))' "${1:-powerKey}"; }
+power_button_override() { if [[ -e $devices_system_root/etc/systemd/logind.conf.d/60-vgs-power-key.conf || -L $devices_system_root/etc/systemd/logind.conf.d/60-vgs-power-key.conf ]]; then echo present; else echo absent; fi; }
+power_button_live() { system_logind_status | py_reply 'import json,sys; print(json.load(sys.stdin)["power-key"]["value"])'; }
+power_buttons_check() {
+  local action_failures hash
+  local override="$devices_system_root/etc/systemd/logind.conf.d/60-vgs-power-key.conf"
+  local record="$devices_system_root/var/lib/vgshell/system/power-key"
+  expect "Settings opens Power's saved button choices" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
+  expect_poll "the default power button choice needs no Apply" '[false, null]' power_button_action
+  expect_poll "an input lid exposes its Settings field" shown power_sleep_field vgs.settings lidAction
+  terminal_stand_in
+  terminal_ready "power button choice"
+  forget_record
+  settings_press --type Select "Shut down" Field "Power button" || fail "the power button choice did not open"
+  type_keys -k Home -k Down -k Return || fail "choosing Sleep for the power button failed"
+  expect_poll "choosing Sleep saves suspend" '"suspend"' power_setting powerKeyAction
+  expect_poll "the saved change offers Apply with its current value" '[true, "suspend"]' power_button_action
+  expect "saving a choice alone opens no root terminal" absent recorded
+  expect "saving a choice leaves the fake live policy alone" poweroff power_button_live
+  expect "saving a choice writes no privileged override" absent power_button_override
+  settings_setup
+  hold_runs
+  action_failures="$failures"
+  settings_press --type RowAction Apply EntryRow "Power button choice" || fail "the Setup Apply press failed"
+  expect_poll "Setup Apply opens the existing core TUI with the saved suspend value" \
+    "$(core_words core/system "System setup" org.vgs.tui system apply power-key suspend)" recorded
+  expect_poll "the saved choice terminal stays live until released" busy key_idle core/system
+  if ((failures != action_failures)); then release_runs; return; fi
+  # The terminal only records argv. Plant the new property for the re-probe;
+  # no root operation or real logind reload runs in this row.
+  device_reply systemctl 0 suspend show-session --property=HandlePowerKey --value --no-pager
+  release_runs
+  expect_run_end "the button choice core/system run ends" core/system
+  expect_poll "terminal completion refreshes the core's applied button policy" '"suspend"' lent system.steps.power-key.value
+  expect_poll "fresh applied state withdraws Apply" '[false, null]' power_button_action
+  settings_details
+  expect_poll "Details reports the applied power button choice read-only" '"Sleep"' \
+    ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Power button applied" text
+  settings_tab_click Settings || fail "the click on Power's Settings tab failed"
+  expect_poll "the saved button controls return to Settings" Settings settings_tab_text
+  forget_record
+  settings_press --type Select "Sleep" Field "Power button" || fail "the saved power button choice did not open"
+  type_keys -k Home -k Return || fail "reselecting Shut down for the power button failed"
+  expect_poll "reselecting Shut down saves the explicit poweroff value" '"poweroff"' power_setting powerKeyAction
+  expect_poll "the default power button choice remains applicable" '[true, "poweroff"]' power_button_action
+  settings_press --type Select "Sleep" Field "Close the lid" || fail "the lid choice did not open"
+  type_keys -k End -k Return || fail "choosing Do nothing for the lid failed"
+  expect_poll "choosing Do nothing saves ignore for the lid" '"ignore"' power_setting lidAction
+  expect_poll "the saved lid choice offers Apply" '[true, "ignore"]' power_button_action lidSwitch
+  settings_press --type Select "Do nothing" Field "Close the lid" || fail "the saved lid choice did not open"
+  type_keys -k Home -k Return || fail "reselecting Sleep for the lid failed"
+  expect_poll "reselecting Sleep saves the explicit suspend value" '"suspend"' power_setting lidAction
+  expect_poll "the default lid choice matches its live value" '[false, null]' power_button_action lidSwitch
+  expect "reselecting the defaults opens no root terminal" absent recorded
+  expect "reselecting the defaults leaves the applied power button choice alone" suspend power_button_live
+  expect "reselecting the defaults writes no privileged override" absent power_button_override
+  # Plant just the owned-file and live-policy disagreement a failed
+  # reload leaves. The stand-in terminal still only records argv.
+  mkdir -p -- "${override%/*}" "${record%/*}"
+  (set -o noclobber; printf '[Login]\nHandlePowerKey=suspend\n' >"$override")
+  hash="$(sha256sum -- "$override")" || { fail "the fake Power override could not be hashed"; return 0; }
+  (set -o noclobber; printf 'uid=%s\nvalue=suspend\ndropin=%s\n' "$UID" "${hash%% *}" >"$record")
+  system_logind_fixture
+  expect "Power requests a fresh policy reading" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","keyActions"]}'
+  expect_poll "the core reports the default live with policy still to reconcile" '"reconcile"' lent system.steps.power-key.reason
+  expect "the ready default is live before recovery" poweroff power_button_live
+  expect_poll "the matching live value still offers Apply for owned recovery" '[true, "poweroff"]' power_button_action
+  settings_setup
+  hold_runs
+  action_failures="$failures"
+  settings_press --type RowAction Apply EntryRow "Power button choice" || fail "the default Setup Apply press failed"
+  expect_poll "Setup applies the explicit default through the existing core TUI" \
+    "$(core_words core/system "System setup" org.vgs.tui system apply power-key poweroff)" recorded
+  expect_poll "the default choice terminal stays live until released" busy key_idle core/system
+  power_unlink "$override"
+  power_unlink "$record"
+  if ((failures != action_failures)); then release_runs; return; fi
+  release_runs
+  expect_run_end "the default button choice core/system run ends" core/system
+  expect_poll "default completion refreshes the core's reconciled button policy" '"live"' lent system.steps.power-key.reason
+  expect_poll "the restored default matches without Apply" '[false, null]' power_button_action
+  settings_page_close vgs.power
+}
 power_sleep_problem() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; value=json.load(sys.stdin).get("sleepProblem"); print("reported" if isinstance(value,str) and value.strip() else "clear")'; }
 power_sleep_field() { # PLUGIN KEY: a drawn field, with the timer anchoring the page
   ipc smoke itemValues window "$1" Field label,visible | py_reply 'import json,sys
@@ -804,6 +895,7 @@ power_sleep_after_idle() {
   expect "Power enables behind its sleep transport fence" ok ipc shell setPluginEnabled vgs.power true
   expect "the display timer is Never during sleep checks" ok power_idle_set vgs.power displayOffSeconds 0
   expect_poll "only suspend is offered without hibernation support" '["suspend"]' power_sleep_choices
+  expect_poll "button choices omit hibernate without a yes from logind" '[["poweroff", "suspend", "ignore"], ["suspend", "ignore"]]' power_button_choices
   expect_poll "hibernation support reads absent" absent power_sleep_presence
   expect_poll "Settings hides the unsupported action field" hidden power_sleep_field vgs.settings sleepAction
   expect "System Settings opens the Sleep section" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
@@ -831,6 +923,7 @@ power_sleep_after_idle() {
   printf 'yes\n' >"$power_sleep_replies/CanSuspendThenHibernate"
   expect "Power reads the hibernation-capable stand-in" ok ipc shell setPluginEnabled vgs.power true
   expect_poll "each yes capability offers its action" '["suspend", "hibernate", "suspend-then-hibernate"]' power_sleep_choices
+  expect_poll "button choices offer hibernate only after logind answers yes" '[["poweroff", "suspend", "hibernate", "ignore"], ["suspend", "hibernate", "ignore"]]' power_button_choices
   expect_poll "hibernation support reads present" present power_sleep_presence
   expect_poll "Settings shows the supported action field" shown power_sleep_field vgs.settings sleepAction
   expect "the pane opens with hibernation supported" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
@@ -1418,6 +1511,7 @@ power_main() {
   power_logind_start
   smoke_row_abandon=(power_logind_stop)
   expect "Power's system step resolves in the fake tree" prefixed devices_system_tree
+  system_logind_fixture
   devices_usb_wake disabled
   local mac name class allowed path
   while read -r mac name class allowed; do
@@ -1687,26 +1781,27 @@ PY_REVISE
   # then the profile back, so the battery profile the later
   # bar picks are judged against is the one the panel stored.
   expect "before the pane's pick the battery profile is Performance" '"performance"' power_setting batteryProfile
-  expect "before the pane's pick both profile Selects mark Performance" '[3, 0, 1, 1, 2, 2]' power_pane_choices Select
+  expect "before the pane's pick both profile Selects mark Performance" '[3, 0, 1, 1, 2, 2]' power_pane_choices
   power_pane_pick "On battery" Select "Performance" || fail "the click on On battery's list failed"
   expect_poll "On battery's list opens" True power_pane_list_open
   type_keys -k Home -k Return || fail "choosing Power saver in On battery's list failed"
   expect_poll "choosing On battery's Power saver stores it" '"power-saver"' power_setting batteryProfile
-  expect_poll "On battery marks Power saver and When charging keeps Performance" '[3, 0, 1, 1, 2, 0]' power_pane_choices Select
+  expect_poll "On battery marks Power saver and When charging keeps Performance" '[3, 0, 1, 1, 2, 0]' power_pane_choices
   power_pane_pick "On battery" Select "Power saver" || fail "the second click on On battery's list failed"
   expect_poll "On battery's list reopens" True power_pane_list_open
   type_keys -k End -k Return || fail "choosing Performance in On battery's list failed"
   expect_poll "choosing On battery's Performance stores it" '"performance"' power_setting batteryProfile
-  expect_poll "On battery marks Performance again" '[3, 0, 1, 1, 2, 2]' power_pane_choices Select
+  expect_poll "On battery marks Performance again" '[3, 0, 1, 1, 2, 2]' power_pane_choices
   expect "before the pane's pick the low alert holds no stored value" null power_setting lowThreshold
-  expect "before the pane's pick the display and alert lists mark their defaults" '[3, 0, 1, 1, 2, 2]' power_pane_choices Select
+  expect "before the pane's pick the display and alert lists mark their defaults" '[3, 0, 1, 1, 2, 2]' power_pane_choices
   power_pane_pick "Low battery alert" Select "20%" || fail "the click on Low battery alert's list failed"
   expect_poll "Low battery alert's list opens" True power_pane_list_open
   type_keys -k Down -k Return || fail "typing Down and Return in Low battery alert's list failed"
   expect_poll "Return closes Low battery alert's list" False power_pane_list_open
   expect_poll "Down and Return in the list store 25 percent" 25 power_setting lowThreshold
-  expect_poll "Low battery alert marks 25 percent while the other lists keep their defaults" '[3, 0, 2, 1, 2, 2]' power_pane_choices Select
+  expect_poll "Low battery alert marks 25 percent while the other lists keep their defaults" '[3, 0, 2, 1, 2, 2]' power_pane_choices
   expect "System Settings hides after Power's section" ok ipc shell hide window vgs.system
+  power_buttons_check
   expect "disabling the dim owner fixture is allowed" ok ipc shell setPluginEnabled acme.power-dim false
   expect "disabling the away owner fixture is allowed" ok ipc shell setPluginEnabled acme.power-away false
   power_move_away "$power_dim_dir"
