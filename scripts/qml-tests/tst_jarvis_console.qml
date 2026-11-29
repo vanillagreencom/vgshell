@@ -767,6 +767,78 @@ Item {
             verify(displayedTextItems(dialog).some(item => displayedText(item).indexOf(refused) !== -1), "the dialog still shows the reply's notice");
         }
 
+        function test_a_refused_reply_keeps_its_notice_across_ask_pages() {
+            const first = ask("first", "Choose the voice for the briefing.");
+            const second = ask("second", "Choose the time for the briefing.");
+            const previous = { kind: "answered", home: "",
+                request: { action: "done", id: "earlier-ask", requestId: "earlier-done", expectedRevision: "one", text: "", until: null },
+                result: { v: 1, requestId: "earlier-done", kind: "accepted", state: "checking", cause: "" } };
+            let shell, sent, pageRequest;
+            let refusePage = false;
+            showAsks(jarvisConsole, [first], fixture => {
+                shell = fixture;
+                shell.status.values.ownerAsks.activeCount = 2;
+                shell.status.values.ownerAsks.activeNextCursor = "second-page";
+                shell.status.values.ownerAskAnswer = previous;
+                shell.ipc.call = (name, arg) => {
+                    if (name === "owner-ask-action") {
+                        sent = JSON.parse(arg);
+                        return "refused: jarvis=not-ready";
+                    }
+                    if (name === "owner-asks-page") {
+                        pageRequest = JSON.parse(arg);
+                        return refusePage ? "refused: jarvis=not-ready" : "ok";
+                    }
+                    return "ok";
+                };
+            });
+            const firstPage = shell.status.values.ownerAsks;
+            const secondPage = Object.assign({}, firstPage, { active: [second], activeCursor: "second-page", activeNextCursor: null });
+
+            askRow(jarvisConsole, first.id).actionAt(0).clicked();
+            const dialog = shownDialog(jarvisConsole);
+            verify(dialog !== undefined, "Reply opens the editor");
+            const draft = "Use the current voice.";
+            collect(dialog, n => n.placeholderText === "Write your reply", [])[0].text = draft;
+            collect(dialog, n => n instanceof Button && n.text === "Send reply", [])[0].clicked();
+            verify(sent !== undefined, "Send reply reaches the refusing service");
+            compare([sent.action, sent.id, sent.text], ["reply", first.id, draft]);
+            verify(renderedFrame(dialog), "the reply editor draws the refusal");
+            const refused = displayedTextItems(dialog).map(item => displayedText(item)).find(line => line.includes("could not be sent"));
+            verify(refused !== undefined, "the editor shows that the reply was not sent");
+
+            collect(dialog, n => n instanceof Button && n.text === "Cancel", [])[0].clicked();
+            verify(shownDialog(jarvisConsole) === undefined, "Cancel closes the reply editor");
+            const visibleNotice = () => collect(jarvisConsole, n => n instanceof Callout && n.tone === "danger" && n.visible, [])
+                .map(notice => displayedTextItems(notice).map(item => displayedText(item)).join(" ")).join(" ");
+            verify(renderedFrame(jarvisConsole), "Needs you draws after the editor closes");
+            compare(visibleNotice(), refused, "Needs you shows the refused reply");
+
+            for (const step of [
+                { button: "Next asks", cursor: "second-page", landing: secondPage },
+                { button: "Back to first", cursor: null, landing: firstPage },
+                { button: "Next asks", cursor: "second-page", landing: null },
+                { button: "Next asks", cursor: "second-page", landing: secondPage }
+            ]) {
+                refusePage = step.landing === null;
+                pageRequest = null;
+                const control = collect(jarvisConsole, n => n instanceof RowAction && n.text === step.button && n.visible, [])[0];
+                verify(control !== undefined, step.button + " is visible");
+                control.clicked();
+                compare(pageRequest, { view: "active", cursor: step.cursor, expectedRevision: firstPage.revision });
+                if (step.landing !== null) {
+                    const values = Object.assign({}, shell.status.values,
+                        { ownerAsks: step.landing, ownerAskAnswer: JSON.parse(JSON.stringify(previous)) });
+                    jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
+                }
+                verify(renderedFrame(jarvisConsole), "Needs you draws after " + step.button);
+                verify(askCard(jarvisConsole, (step.landing || firstPage).active[0].id) !== undefined, "the expected ask page is visible");
+                const notice = visibleNotice();
+                verify(notice.includes(refused), "the reply refusal stays visible after " + step.button);
+                compare(notice.includes("This page changed"), refusePage, "the page refusal shows until a page change succeeds");
+            }
+        }
+
         // Recovery names the ask its Retry acts on, for each
         // action, while the ask is on the page.
         function test_ask_recovery_names_its_ask_data() {

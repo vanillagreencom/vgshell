@@ -36,9 +36,13 @@ FocusScope {
     readonly property var snoozedAsks: asksReady ? asksState.snoozed : []
     readonly property var askOperation: values.ownerAskAnswer === undefined || values.ownerAskAnswer === null
         || values.ownerAskAnswer.home !== currentHome ? null : values.ownerAskAnswer
+    // PluginStatus.valuesOf copies the operation on every status publication.
+    // Key the notice reset by request and phase so unrelated status leaves it alone.
+    readonly property string askOperationKey: askOperation === null ? "" : askOperation.kind + ":" + askOperation.request.requestId
     readonly property var askAnswer: askOperation !== null && askOperation.kind === "answered" ? askOperation.result : null
     property bool snoozedExpanded: false
     property string askProblem: ""
+    property string askPageProblem: ""
     // What an ask link's launch left, apart from the action's own notice,
     // so opening a link neither clears nor hides an unsent reply's.
     property string askLinkProblem: ""
@@ -74,9 +78,10 @@ FocusScope {
     readonly property bool showProblems: tab === 2 && !readingHistory && (historyType === 0 || historyType === 3)
     readonly property Item sessionList: conversationsBlock.item === null ? null : conversationsBlock.item.list
     readonly property string currentHome: shell === null ? "" : shell.settings.home
-    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askLinkProblem = ""; }
-    onAskOperationChanged: {
+    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askPageProblem = ""; askLinkProblem = ""; }
+    onAskOperationKeyChanged: {
         askProblem = "";
+        askPageProblem = "";
         if (askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
                 && editingAsk !== null && editingAsk.id === askOperation.request.id && editingAsk.revision === askOperation.request.expectedRevision
                 && editingAction === askOperation.request.action && (editingAction === "reply" ? replyField.text === askOperation.request.text
@@ -88,12 +93,13 @@ FocusScope {
         if (shell === null) return;
         const reply = shell.ipc.call("owner-asks-refresh", "");
         askProblem = reply !== "ok" ? "Jarvis is not ready to refresh your asks." : "";
+        askPageProblem = "";
     }
     function askPage(view, first) {
         if (!asksReady || shell === null) return;
         const cursor = first ? null : asksState[view + "NextCursor"];
         const reply = shell.ipc.call("owner-asks-page", JSON.stringify({ view: view, cursor: cursor, expectedRevision: asksState.revision }));
-        askProblem = reply === "ok" ? "" : "This page changed. Press Refresh to start again.";
+        askPageProblem = reply === "ok" ? "" : "This page changed. Press Refresh to start again.";
     }
     function askActions(row) {
         return ["reply", "done", "later"].map(action => ({ id: action,
@@ -105,6 +111,7 @@ FocusScope {
     function chooseAsk(action, row, source) {
         if (pendingAsk !== "" || unconfirmedRequest !== null || !row.actions[action].allowed) return;
         askProblem = "";
+        askPageProblem = "";
         askLinkProblem = "";
         returnAskFocus = source;
         if (action === "done") { sendAsk(action, row, "", null); return; }
@@ -156,6 +163,7 @@ FocusScope {
     // cannot go now.
     function retryAsk() {
         if (unconfirmedRequest === null) return;
+        askPageProblem = "";
         if (askRetryReason !== "") { askProblem = askRetryReason; return; }
         sendAskRequest(unconfirmedRequest);
     }
@@ -432,6 +440,7 @@ FocusScope {
         problem = "";
         closeDialogs();
         askProblem = "";
+        askPageProblem = "";
         historySearch.text = "";
         historyType = 3;
         if (tab === 2) Qt.callLater(focusTab);
@@ -463,6 +472,7 @@ FocusScope {
         tab = 0;
         closeDialogs();
         askProblem = "";
+        askPageProblem = "";
         refreshAsks();
         Qt.callLater(() => root.composerFocus.forceActiveFocus());
         // An open from Jarvis's reply card names its answer.
@@ -1139,7 +1149,7 @@ FocusScope {
                     tone: "danger"
                     iconName: "circle-alert"
                     plain: true
-                    text: [root.askProblem || root.askOutcome, root.askLinkProblem].filter(line => line !== "").join(" ")
+                    text: [root.askProblem || root.askOutcome, root.askPageProblem, root.askLinkProblem].filter(line => line !== "").join(" ")
                 }
                 // One notice for the ask action Jarvis has not confirmed, or
                 // is sending, with Retry while it waits for the person.
