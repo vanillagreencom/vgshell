@@ -275,6 +275,7 @@ function captureWanted(s) {
     return (canEngage(s) || checking)
         && (s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
+        && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held")
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1
         && (s.conversation.kind !== "ended" && !previewConversation(s) || checking);
 }
@@ -731,9 +732,8 @@ function reduce(state, e, restartFor) {
     case "talk-down":
         if (s.approval.kind === "held") {
             if (s.input.kind !== "held" && !bounced(s, e.at)) {
-                // Toggle can reopen capture before the brain proposes a hold.
-                // Its transcript owns no answer identity. Talk replaces it,
-                // then capture-closed admits an answer bound to this hold.
+                // In toggle mode Talk replaces automatic answer capture
+                // with capture for this press once the old recorder closes.
                 // Talk to answer cuts a line that holds no reply, as a
                 // barge-in does; a reply, or a line a reply waits behind,
                 // plays out, and the answer's capture opens once playback is

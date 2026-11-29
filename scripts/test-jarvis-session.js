@@ -701,7 +701,9 @@ const table = [
     }],
     ["stop-retains-conversation", logic => {
         for (const holdToTalk of [false, true]) {
-            const before = speaking(logic, holdToTalk);
+            const recording = listening(logic, holdToTalk);
+            const request = step(logic, recording, callback("final", recording.turn, 30, { text: "test" })).state;
+            const before = step(logic, request, callback("play", request.turn, 40, { interruptible: true })).state;
             const r = step(logic, before, event("stop", 700));
             assert.deepEqual([r.state.gen, r.state.conversation.kind, r.state.cue.kind], [before.gen, "active", "none"]);
             assert.equal(r.state.conversation.purpose, "conversation", "Stop retains the actual conversation purpose");
@@ -712,14 +714,12 @@ const table = [
             let s = step(logic, r.state, callback("flushed", r.state.playback, 701)).state;
             s = step(logic, s, callback("cancelled", s.turn, 702)).state;
             assert.deepEqual(s.brain, before.brain, "acknowledged cancellation preserves brain history");
-            if (!holdToTalk) {
-                assert.equal(s.capture.kind, "closing", "the recorder started between turns must still acknowledge closure");
-                const retired = s.capture;
-                const closed = step(logic, s, callback("capture-closed", retired, 703));
-                assert.equal(has(closed, "capture-open"), true, "automatic capture resumes on the recorder acknowledgment");
-                s = closed.state;
-                assert.notEqual(s.capture.op, retired.op, "the new recorder has its own identity");
-            }
+            assert.equal(s.capture.kind, "closing", "the first recorder must still acknowledge closure");
+            const retired = s.capture;
+            const closed = step(logic, s, callback("capture-closed", retired, 703));
+            assert.equal(has(closed, "capture-open"), !holdToTalk, "only automatic capture resumes on the recorder acknowledgment");
+            s = closed.state;
+            if (!holdToTalk) assert.notEqual(s.capture.op, retired.op, "the new recorder has its own identity");
             assert.equal(s.capture.kind, holdToTalk ? "closed" : "opening");
             assert.equal(logic.indicatorWanted(s), true);
         }
@@ -856,15 +856,16 @@ const table = [
         }
     }],
     ["half-duplex", logic => {
-        let s = thinking(logic, false);
-        s = step(logic, s, callback("capture-opened", s.capture, 32)).state;
+        let s = listening(logic, false);
+        s = step(logic, s, callback("final", s.turn, 30, { text: "request" })).state;
         const reply = step(logic, s, callback("play", s.turn, 40, { interruptible: true }));
         assert.deepEqual([reply.state.capture.kind, reply.state.playback.admission.kind], ["closing", "waiting"]);
         assert.equal(has(reply, "playback-start"), false);
         const closed = step(logic, reply.state, callback("capture-closed", reply.state.capture, 41));
         assert.equal(has(closed, "playback-start"), true);
         assert.equal(closed.state.capture.kind, "closed");
-        assert.equal(step(logic, closed.state, callback("played", closed.state.playback, 42)).state.capture.kind, "opening");
+        const done = step(logic, closed.state, callback("brain-done", closed.state.turn, 42)).state;
+        assert.equal(step(logic, done, callback("played", done.playback, 43)).state.capture.kind, "opening");
         s = duplexListening(logic);
         const waiting = step(logic, s, callback("speak", s.speech, 30));
         assert.deepEqual([waiting.state.speech.reply.kind, waiting.state.playback.kind], ["waiting", "idle"]);
@@ -872,14 +873,36 @@ const table = [
         assert.equal(has(released, "playback-start"), false);
         assert.equal(has(step(logic, released.state, callback("capture-closed", released.state.capture, 611, { speech: true })), "playback-start"), true);
     }],
+    ["toggle-capture-after-reply", logic => {
+        for (const engine of ["chained", "dictation"]) {
+            const readyState = ready(logic, { holdToTalk: false }, engine);
+            const pressed = step(logic, readyState, event("talk-down"));
+            assert.equal(record(pressed, "capture-open").length, 1);
+            const opened = step(logic, pressed.state, callback("capture-opened", pressed.state.capture));
+            const final = step(logic, opened.state, callback("final", opened.state.turn, 30, { text: "request" }));
+            assert.equal(has(final, "brain-send"), true);
+            assert.equal(has(final, "capture-open"), false);
+            const thinking = step(logic, final.state, callback("capture-closed", final.state.capture, 31));
+            assert.equal(thinking.state.turn.kind, "thinking");
+            assert.equal(has(thinking, "capture-open"), false, engine + ": thinking leaves the microphone closed");
+
+            const line = step(logic, thinking.state, callback("feedback", thinking.state.turn, 40, { cue: "line" }));
+            const quiet = step(logic, line.state, callback("played", line.state.playback, 41));
+            assert.equal(has(quiet, "capture-open"), false, engine + ": an acknowledgement is not the reply");
+            const reply = step(logic, quiet.state, callback("play", quiet.state.turn, 42, { interruptible: true }));
+            const done = step(logic, reply.state, callback("brain-done", reply.state.turn, 43));
+            assert.equal(has(done, "capture-open"), false, engine + ": playback still owns audio");
+            const played = step(logic, done.state, callback("played", done.state.playback, 44));
+            assert.equal(record(played, "capture-open").length, 1);
+            assert.equal(has(played, "collect"), true);
+        }
+    }],
     ["echo-route-admission", logic => {
         for (const engine of ["chained", "dictation", "duplex"]) for (const echoCancel of [false, true]) {
             let s = listening(logic, false, engine);
             s = step(logic, s, snapshot({ at: 21, engine, settings: s.settings, echoCancel })).state;
             if (engine !== "duplex") {
                 s = step(logic, s, callback("final", s.turn, 22, { text: "request" })).state;
-                s = step(logic, s, callback("capture-closed", s.capture, 23)).state;
-                s = step(logic, s, callback("capture-opened", s.capture, 24)).state;
             }
             const reply = step(logic, s, callback(engine === "duplex" ? "speak" : "play",
                 engine === "duplex" ? s.speech : s.turn, 30, { interruptible: true }));
@@ -1103,8 +1126,10 @@ const table = [
             assert.equal(r.state.input.kind, "conversation", decision + ": default Talk keeps listening demand");
             assert.equal(r.state.capture.kind, "closing", decision + ": old answer capture closes");
             const next = step(logic, r.state, callback("capture-closed", r.state.capture, at + 1));
-            assert.equal(next.state.capture.kind, "opening", decision + ": default resumes after acknowledgment");
+            assert.equal(next.state.capture.kind, "closed", decision + ": answer cleanup does not reopen capture mid-turn");
             assert.equal(next.state.conversation.kind, "active");
+            const done = step(logic, next.state, callback("brain-done", next.state.turn, at + 2));
+            assert.equal(has(done, "capture-open"), true, decision + ": default resumes once thinking ends");
         }
     }],
     ["tool-lifetime", logic => {
@@ -1810,7 +1835,6 @@ const table = [
     // today's path: its fault, a stopped record and no restart.
     ["restart-refused-reopen", logic => {
         const open = thinking(logic, false);
-        assert.equal(open.capture.kind, "opening", "the open conversation listens while it thinks");
         const refused = { ...open, fault: { kind: "error", reason: "capture=failed", category: "other" } };
         assert.deepEqual([refused.turn.kind, refused.fault.kind, logic.canEngage(refused)], ["thinking", "error", false]);
         const r = step(logic, refused, failure(refused, 40, RESTART));

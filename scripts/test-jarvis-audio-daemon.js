@@ -92,16 +92,20 @@ async function run(file, trigger) {
         await until(() => output.includes('"phase":"listening"'), "real daemon captured fixture PCM: " + error);
         await until(() => !unlocked(), "detached child reached its lock");
         if (half) {
-            const state = () => output.split("\n").slice(0, -1).map(JSON.parse)
-                .filter(row => row.type === "state").at(-1).state;
+            const states = () => output.split("\n").slice(0, -1).map(JSON.parse)
+                .filter(row => row.type === "state").map(row => row.state);
+            const state = () => states().at(-1);
             fs.writeFileSync(path.join(process.env.HOME, "final"), "");
-            await until(() => state().turn.kind === "thinking" && state().capture.kind === "open",
-                "actual daemon reopens conversation capture while thinking");
+            await until(() => state().turn.kind === "thinking" && state().capture.kind === "closed",
+                "actual daemon closes the recorder while the brain waits");
             fs.writeFileSync(path.join(process.env.HOME, "brain"), "");
-            await until(() => state().playback.kind === "playing" && state().playback.admission.kind === "started"
-                && state().turn.kind === "none", "actual daemon reaches playback");
-            assert.equal(state().duplex.kind, "half");
-            assert.equal(state().capture.kind, "closed", "daemon closes recorder before speech");
+            // brain-done sets the playback deadline. Observe that state
+            // even if a faulty reducer immediately starts another collection.
+            const speaking = () => states().find(row => row.playback.kind === "playing"
+                && row.playback.admission.kind === "started" && row.playback.deadline !== null);
+            await until(speaking, "actual daemon reaches playback");
+            assert.equal(speaking().duplex.kind, "half");
+            assert.equal(speaking().capture.kind, "closed", "daemon closes recorder before speech");
             const intent = name => child.stdin.write(JSON.stringify({ v: 1, type: "intent", gen: state().gen,
                 revision: "a".repeat(64), intent: name }) + "\n");
             if (trigger === "speaking-complete") {
@@ -224,7 +228,9 @@ async function inside() {
     const admissionChanged = sessionSource.replace(admissionNeedle, '(true || s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")');
     assert.notEqual(admissionChanged, sessionSource);
     fs.writeFileSync(sessionFile, admissionChanged);
-    await assert.rejects(() => run(admission, "speaking-complete"), assert.AssertionError);
+    await assert.rejects(() => run(admission, "speaking-complete"), {
+        code: "ERR_ASSERTION", operator: "strictEqual", actual: "opening", expected: "closed"
+    });
     // No audio program may run if setpriv's installation happened after the
     // parent died. A wrong expected PID reaches the same bootstrap refusal.
     const bootstrap = path.join(plugin, "backend/audio-child.py");

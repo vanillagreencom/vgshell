@@ -722,7 +722,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // retried is that prompt once it was asked again after unjudged words.
         const c = { gen, plan: activePlan, entry: 0, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
-            collection: null, unbound: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
+            collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
             turns: 0, historyLabels: new Set(), resume: null, selection, prior: null, closingPlayback: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
@@ -807,7 +807,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (c.last !== null) unheard(c, c.last);
         if (c.turn !== null) stop(c.turn);
         if (c.last !== null) c.last.speech?.end();
-        for (const utterance of [c.collection?.utterance, c.unbound])
+        for (const utterance of [c.collection?.utterance, c.answerUtterance])
             if (utterance) utterance.abort();
         const ownedBrain = c.brainOwner.value;
         let quiet = ownedBrain === null ? c.quiet : keepHistory
@@ -969,19 +969,14 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // dictation recording's words are awaited; concluded: final delivered
         // or failed; aborted: abandoned by the conversation or by its
         // replacement. begin starts the dictation recording once a turn takes
-        // the words: a live collection, or the held request it answers. A
-        // capture no turn takes, as Toggle reopens one while Jarvis thinks,
-        // records nothing.
-        const utterance = { state: "running", collection: null, heard: false, sink: null, answers: answer !== null, abort() {
+        // the words: a live collection, or the held request it answers.
+        const utterance = { state: "running", collection: null, sink: null, answers: answer !== null, abort() {
             if (utterance.state !== "running" && utterance.state !== "ending") return;
             utterance.state = "aborted";
             input.drop();
             void output?.return?.();
             record?.cancel();
-        }, begin() {
-            if (utterance.heard) utterance.collection?.done("collect-heard");
-            record?.begin();
-        } };
+        }, begin() { record?.begin(); } };
         // Audio's teardown ends the utterance. A conversation that ended
         // with it aborts the utterance in end().
         const input = captured(() => utterance.state === "running");
@@ -1006,7 +1001,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // Dictation's stop can answer after Audio destroyed this sink.
                 // The utterance still owns its held answer, not the recorder's
                 // later close operation. Session judges the unchanged hold.
-                if (conversation === c && c.unbound === utterance)
+                if (conversation === c && c.answerUtterance === utterance)
                     dispatch({ type: "approval-input-failed", gen: e.gen, op: answer.op,
                         id: answer.id, digest: answer.digest, reason });
                 if (!sink.destroyed) sink.destroy();
@@ -1055,7 +1050,6 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     const event = step.value;
                     if (event === null || typeof event !== "object") fail("transcript");
                     if (event.kind === "heard") {
-                        utterance.heard = true;
                         utterance.collection?.done("collect-heard");
                     } else if (event.kind === "partial" && typeof event.text === "string") {
                         if (!Number.isSafeInteger(event.rev) || event.rev <= rev) fail("transcript-revision");
@@ -2354,8 +2348,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const current = conversation !== null ? conversation.plan : plan;
             return current.kind === "ready" && current.brain.provider.images;
         },
-        // A live collection adopts the new utterance; otherwise it waits
-        // unbound, replacing and abandoning any earlier unbound one.
+        // Session either starts a collection before Audio opens its sink
+        // or admits the microphone for a held answer.
         captureSink(e) {
             if (e.mode === "check") return spotting(e);
             const c = current(e.gen);
@@ -2367,24 +2361,17 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 collection.utterance = utterance;
                 utterance.begin();
             } else {
-                c.unbound?.abort();
-                c.unbound = utterance;
+                c.answerUtterance?.abort();
+                c.answerUtterance = utterance;
                 if (utterance.answers) utterance.begin();
             }
             return utterance.sink;
         },
-        // Only a running unbound utterance answers a new collection; one that
-        // already concluded spoke before the collection existed.
         collect(e, done, failed) {
             const c = current(e.gen);
-            const adopted = c.unbound !== null && c.unbound.state === "running" ? c.unbound : null;
-            if (adopted === null) c.unbound?.abort();
-            c.collection = { op: e.op, done, failed, utterance: adopted };
-            if (adopted !== null) {
-                adopted.collection = c.collection;
-                adopted.begin();
-            }
-            c.unbound = null;
+            c.answerUtterance?.abort();
+            c.answerUtterance = null;
+            c.collection = { op: e.op, done, failed, utterance: null };
         },
         // Audio's {readable, spoken}: conversation cues and a voice preview are
         // not Jarvis's spoken words, so voice mute leaves them audible.
