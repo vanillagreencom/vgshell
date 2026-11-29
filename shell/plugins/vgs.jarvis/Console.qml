@@ -38,6 +38,9 @@ FocusScope {
     readonly property var askAnswer: askOperation !== null && askOperation.kind === "answered" ? askOperation.result : null
     property bool snoozedExpanded: false
     property string askProblem: ""
+    // What an ask link's launch left, apart from the action's own notice,
+    // so opening a link neither clears nor hides an unsent reply's.
+    property string askLinkProblem: ""
     readonly property string pendingAsk: askOperation !== null && (askOperation.kind === "first-pending" || askOperation.kind === "retry-pending")
         ? askOperation.request.requestId : ""
     readonly property var unconfirmedRequest: askOperation !== null && (askOperation.kind === "unknown" || askOperation.kind === "retry-pending")
@@ -63,7 +66,7 @@ FocusScope {
     readonly property bool showTasks: tab === 2 && (historyType === 0 || historyType === 2)
     readonly property bool showProblems: tab === 2 && (historyType === 0 || historyType === 3)
     readonly property string currentHome: shell === null ? "" : shell.settings.home
-    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; }
+    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askLinkProblem = ""; }
     onAskOperationChanged: {
         askProblem = "";
         if (askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
@@ -94,6 +97,7 @@ FocusScope {
     function chooseAsk(action, row, source) {
         if (pendingAsk !== "" || unconfirmedRequest !== null || !row.actions[action].allowed) return;
         askProblem = "";
+        askLinkProblem = "";
         returnAskFocus = source;
         if (action === "done") { sendAsk(action, row, "", null); return; }
         editingAsk = row;
@@ -160,7 +164,7 @@ FocusScope {
     function openAskLink(url) {
         if (shell === null) return;
         const reply = shell.run.detached(DesktopLaunch.open(url));
-        askProblem = reply === "ok" ? "" : "The link could not be opened.";
+        askLinkProblem = reply === "ok" ? "" : "The link could not be opened.";
     }
     // A time in the shell's one wording, against the shared minute clock,
     // so a recent one reads as its age. A snooze names its return in a
@@ -230,7 +234,14 @@ FocusScope {
             onClicked: {
                 const reason = visualFocus ? focusReason : -1;
                 askBody.card.open = false;
-                if (reason !== -1) Qt.callLater(() => question.forceActiveFocus(reason));
+                // The rebuilt summary selects its first link, which can be
+                // a web link, so More.., the last link and the only one
+                // with no address, takes the selection.
+                if (reason !== -1) Qt.callLater(() => {
+                    const more = question.links.length - 1;
+                    if (more >= 0 && question.links[more].url === "") question.currentLink = more;
+                    question.forceActiveFocus(reason);
+                });
             }
         }
         Label {
@@ -1078,7 +1089,7 @@ FocusScope {
                     tone: "danger"
                     iconName: "circle-alert"
                     plain: true
-                    text: root.askProblem || root.askOutcome
+                    text: [root.askProblem || root.askOutcome, root.askLinkProblem].filter(line => line !== "").join(" ")
                 }
                 // One notice for the ask action Jarvis has not confirmed, or
                 // is sending, with Retry while it waits for the person.
@@ -1516,7 +1527,7 @@ FocusScope {
                     }
                     // The editor hides the list's recovery notice, so it names
                     // the action Jarvis has not confirmed itself.
-                    Label { id: askNotice; visible: text !== ""; width: parent.width; role: "hint"; text: root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+                    Label { id: askNotice; visible: text !== ""; width: parent.width; role: "hint"; text: [root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""), root.askLinkProblem].filter(line => line !== "").join(" "); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
                     RowActions {
                         id: askButtons
                         Button {

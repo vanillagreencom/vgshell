@@ -687,7 +687,8 @@ Item {
         // apart at U+2029 and a list's markers are drawn, not characters.
         // A link to an http or https address is a link where it stands;
         // a page, a file or a script reads as its words, and an image or a
-        // tag loads nothing.
+        // tag loads nothing. A link's words keep each space Qt read, and
+        // the trailing link follows the last word.
         function test_markdown_reads_as_formatted_text_with_web_links_data() {
             const plan = "https://example.invalid/plan";
             return [
@@ -697,11 +698,14 @@ Item {
                 { tag: "bold-link", text: "**[VGS-7](" + plan + ")**: choose", plain: "VGS-7: choose", links: [["VGS-7", plan]] },
                 { tag: "other-schemes", text: "[page](page:vgs.settings) [file](file:///etc/passwd) [run](javascript:alert(1))", plain: "page file run", links: [] },
                 { tag: "image", text: "![the cover](https://example.invalid/cover.png) stays", plain: "the cover stays", links: [] },
-                { tag: "tag", text: "<b>bold</b>", plain: "<\u2060b>bold<\u2060/b>", links: [] }
+                { tag: "tag", text: "<b>bold</b>", plain: "<\u2060b>bold<\u2060/b>", links: [] },
+                { tag: "spaced-code-links", text: "Run [`make  check`](" + plan + ")\nbefore [`git  push`](page:vgs.settings)\n\nThen [`say  so`](" + plan + ").",
+                    trailing: "More..", plain: "Run make  check before git  push\u2029Then say  so.\u00a0More..",
+                    links: [["make  check", plan], ["say  so", plan], ["More..", ""]] }
             ];
         }
         function test_markdown_reads_as_formatted_text_with_web_links(data) {
-            const item = made(data.text);
+            const item = made(data.text, data.trailing);
             compare(item.plain, data.plain);
             compare(JSON.stringify(item.links.map(link => [link.words, link.url])), JSON.stringify(data.links));
             for (const link of item.links) compare(item.plain.slice(link.start, link.end), link.words, "a link's span holds its words");

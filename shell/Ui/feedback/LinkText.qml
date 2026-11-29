@@ -355,13 +355,20 @@ T.Control {
     function asReferences(words) {
         return Array.from(words).map(c => /[A-Za-z0-9 ]/.test(c) ? c : "&#" + c.codePointAt(0) + ";").join("");
     }
-    // WORDS in COLOUR, as Markdown. Qt's importer collects inline HTML,
-    // the references inside it included, and inserts it with insertHtml
-    // (Qt 6.11 qtextmarkdownimporter.cpp, cbText MD_TEXT_HTML and
-    // MD_TEXT_ENTITY), so the words take the colour and no anchor.
-    function tinted(words, colour) {
+    // WORDS as inline HTML in Markdown, in COLOUR when one is given. Qt's
+    // importer collects inline HTML, the references inside it included,
+    // and inserts it with insertHtml (Qt 6.11 qtextmarkdownimporter.cpp,
+    // cbText MD_TEXT_HTML and MD_TEXT_ENTITY), so the words take the
+    // colour and no anchor. HTML reads a run of spaces as one, and
+    // Markdown drops a paragraph's leading and trailing spaces;
+    // `white-space: pre-wrap` keeps every space and still wraps at them
+    // (https://doc.qt.io/qt-6/richtext-html-subset.html, CSS Properties),
+    // so the words keep the characters and positions Qt first read.
+    function verbatim(words, colour) {
         const part = value => ("0" + Math.round(value * 255).toString(16)).slice(-2);
-        return "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + asReferences(words) + "</font>";
+        const inner = colour === undefined ? asReferences(words)
+            : "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + asReferences(words) + "</font>";
+        return "<span style=\"white-space: pre-wrap\">" + inner + "</span>";
     }
 
     // The runs of the twin's characters that lie under one link, as
@@ -394,8 +401,11 @@ T.Control {
     // reads Markdown in this format (Qt 6.11 qquicktextedit.cpp, insert and
     // remove). Each run's words go back in place, a web address's in
     // `linkColor`, so the characters and their positions stay those Qt
-    // read; a run that does not come back as its characters is logged and
-    // every link reads as its words.
+    // read. A document that does not come back as those characters is
+    // logged under a fixed key that carries none of its text, which can
+    // hold what the person was asked about (docs/architecture/secrets.md),
+    // and its web links read as their words. The trailing link follows
+    // the document, so it stays a link while the document ends in it.
     function readMarkdown() {
         if (rewriting || !unread) return;
         unread = false;
@@ -412,21 +422,19 @@ T.Control {
             const words = plain.slice(run.start, run.end);
             const web = /^https?:\/\/\S+$/i.test(run.url);
             twin.remove(run.start, run.end);
-            twin.insert(run.start, web ? tinted(words, linkColor) : asReferences(words));
+            twin.insert(run.start, web ? verbatim(words, linkColor) : verbatim(words));
             if (web) found.unshift({ start: run.start, end: run.end, words: words, page: "", tab: "", url: run.url });
         }
-        let expected = plain;
-        if (trailingLink !== "") {
-            const join = plain === "" ? "" : "\u00a0";
-            twin.insert(twin.length, tinted(join + trailingLink, linkColor));
-            expected = plain + join + trailingLink;
-            found.push({ start: expected.length - trailingLink.length, end: expected.length, words: trailingLink, page: "", tab: "", url: "" });
-        }
+        const join = trailingLink === "" || plain === "" ? "" : "\u00a0";
+        if (trailingLink !== "") twin.insert(twin.length, verbatim(join + trailingLink, linkColor));
         const read = twin.getText(0, twin.length);
         rewriting = false;
-        const same = read.replace(/\u00a0/g, " ") === expected.replace(/\u00a0/g, " ");
-        if (!same) console.error("LinkText: the Markdown links did not come back as their words: " + JSON.stringify(read.slice(0, 80)));
-        reading = { text: read, links: same ? found : [] };
+        const loose = value => value.replace(/\u00a0/g, " ");
+        const same = loose(read) === loose(plain + join + trailingLink);
+        if (!same) console.error("LinkText: markdown-rewrite=mismatch");
+        const trailing = trailingLink === "" || !loose(read).endsWith(loose(join + trailingLink)) ? []
+            : [{ start: read.length - trailingLink.length, end: read.length, words: trailingLink, page: "", tab: "", url: "" }];
+        reading = { text: read, links: (same ? found : []).concat(trailing) };
     }
 
     function onWords(x, y) {
@@ -451,6 +459,18 @@ T.Control {
         tabLinked = next;
     }
     onLinksChanged: syncLinks()
+    // A ScrollArea reveals the focused item only when the focus moves to
+    // it, the whole text, and the keys move the selected link while the
+    // focus stays here. So the text reveals the ring's box itself, in
+    // each area around it, innermost first, as each area maps the box
+    // through those inside it. It runs a turn later: after the area's own
+    // reveal of the text, and once the box's bindings have followed it.
+    function revealLink() {
+        if (!visualFocus || !linked) return;
+        for (let at = parent; at !== null; at = at.parent) if (at instanceof ScrollArea) at.reveal(linkFrame);
+    }
+    onLinkBoxChanged: if (visualFocus) Qt.callLater(root.revealLink)
+    onVisualFocusChanged: if (visualFocus) Qt.callLater(root.revealLink)
     onClicked: {
         const target = links[currentLink];
         if (target !== undefined && target.url !== undefined && target.url !== "") addressActivated(target.url);
@@ -593,6 +613,7 @@ T.Control {
     // FocusRing stands `focusRing.offset` outside this item, the words'
     // box, on every side.
     Item {
+        id: linkFrame
         x: root.linkBox.x
         y: root.linkBox.y
         width: root.linkBox.width

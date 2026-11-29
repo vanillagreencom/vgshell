@@ -105,12 +105,16 @@ jarvis_asks_action() { # QUESTION ACTION
   click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$1" Button "$2"
 }
 # `shown` while the shown ask row that draws QUESTION holds a shown TYPE
-# reading TEXT, else the probe's `absent`. An ask row draws its question in
+# reading TEXT, which the probe answers as its box, four numbers; else the
+# reply's word, such as the probe's `absent` or py_reply's `empty`, and a
+# reply that is neither fails the read. An ask row draws its question in
 # its body and sets no title. The read scrolls nothing, so a poll can repeat it.
 jarvis_asks_row_shows() { # QUESTION TYPE TEXT
-  local box
-  box="$(ipc smoke scopedWindowGeometry window vgs.jarvis MessageRow "$1" "$2" "$3")" || return
-  [[ $box == absent ]] && echo absent || echo shown
+  ipc smoke scopedWindowGeometry window vgs.jarvis MessageRow "$1" "$2" "$3" | py_reply '
+import json,sys
+box=json.load(sys.stdin)
+assert isinstance(box,list) and len(box)==4 and all(type(v) in (int,float) for v in box), box
+print("shown")'
 }
 jarvis_asks_badge() {
   ipc smoke itemValues "$(bar_key)" vgs.jarvis QQuickLoader objectName,active,item.text,item.displayedText | py_reply '

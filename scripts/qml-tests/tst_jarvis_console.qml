@@ -122,14 +122,16 @@ Item {
                 actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
         }
         // CONSOLE on Needs you over the ACTIVE asks; the list it returns
-        // gathers each command the console starts.
-        function showAsks(console, active) {
+        // gathers each command the console starts. ADJUST, when given,
+        // changes the shell's stand-ins before the console reads it.
+        function showAsks(console, active, adjust) {
             const values = root.values({});
             values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", active: active, snoozed: [],
                 activeCount: active.length, snoozedCount: 0, activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
             const opened = [];
             const shell = root.shellWith(values);
             shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
+            if (adjust !== undefined) adjust(shell);
             console.shell = shell;
             console.tab = 1;
             wait(0);
@@ -491,6 +493,14 @@ Item {
                 keyClick(Qt.Key_Return);
                 compare(question.plain, preview + "\u00a0More..");
                 tryCompare(question, "activeFocus", true, 1000, "Show less returns the focus to the question");
+                // On More.., not on the summary's first link: Return opens
+                // the card again and no browser.
+                keyClick(Qt.Key_Return);
+                compare(opened.length, 0, "Return after Show less opens no link");
+                compare(question.plain, "DEMO-42: " + words + "\u2029Context: The sample uses synthetic data.", "Return after Show less opens the card");
+                tryCompare(less, "activeFocus", true, 1000);
+                keyClick(Qt.Key_Return);
+                tryCompare(question, "activeFocus", true, 1000);
                 compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
                 verify(message.linkControl.visible);
@@ -605,7 +615,9 @@ Item {
         // Each dialog keeps a long question inside the console at its
         // default size and at a small one: the question scrolls in its own
         // area, the dialog stays inside the window, and the field and
-        // the buttons lie in view while the keys reach them.
+        // the buttons lie in view while the keys reach them. The keys keep
+        // the question's selected link in view, its first and its last,
+        // so Return opens a link that shows.
         function test_ask_dialogs_hold_a_long_question_data() {
             return [
                 { tag: "reply-default", action: "reply", width: 760, height: 900 },
@@ -616,10 +628,11 @@ Item {
         }
         function test_ask_dialogs_hold_a_long_question(data) {
             const paragraph = "Choose whether the shell keeps the current layout for the Needs you tab or moves the actions under the question, and say what to change in either.";
-            const what = "**[VGS-7](https://linear.example.invalid/VGS-7)**: " + paragraph + "\n\n" + Array(12).fill(paragraph).join("\n\n");
+            const issue = "https://linear.example.invalid/VGS-7", plan = "https://example.invalid/plan";
+            const what = "**[VGS-7](" + issue + ")**: " + paragraph + "\n\n" + Array(12).fill(paragraph).join("\n\n") + " See [the plan](" + plan + ").";
             root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: data.width, height: data.height });
             const sized = root.recoveryConsole;
-            showAsks(sized, [ask("long", what)]);
+            const opened = showAsks(sized, [ask("long", what)]);
             askRow(sized, "long").actionAt(data.action === "reply" ? 0 : 2).clicked();
             const dialog = shownDialog(sized);
             verify(dialog !== undefined, "the action shows its dialog");
@@ -649,6 +662,60 @@ Item {
                 tryVerify(() => shown(item), 1000, "it lies in view");
                 if (data.height === 900) verify(controls.concat(buttons).every(shown), "at the default size the field and the buttons show together");
             }
+            // The selected link's middle lies in every view around it, the
+            // question's own and the dialog body's: a view shorter than the
+            // link and the reveal's margins shows that much of it.
+            const linkShown = () => {
+                const box = question.linkBox;
+                for (let view = question.parent; view !== null; view = view.parent) {
+                    if (view.fadeExtent === undefined) continue;
+                    const middle = question.mapToItem(view, 0, box.y + box.height / 2).y;
+                    if (middle < 0 || middle > view.height) return false;
+                }
+                return true;
+            };
+            question.forceActiveFocus(Qt.TabFocusReason);
+            for (const step of [{ key: Qt.Key_End, url: plan }, { key: Qt.Key_Home, url: issue }]) {
+                keyClick(step.key);
+                tryVerify(linkShown, 1000, "the selected link lies in view");
+                keyClick(Qt.Key_Return);
+                compare(JSON.stringify(opened[opened.length - 1]), JSON.stringify(["gio", "open", step.url]), "Return opens the link that shows");
+            }
+            compare(opened.length, 2);
+        }
+
+        // A reply Jarvis refused keeps its notice while a link of the
+        // question opens or fails to: each operation clears its own.
+        function test_a_refused_reply_keeps_its_notice_while_a_link_opens() {
+            const plan = "https://example.invalid/plan";
+            let launch = "ok";
+            root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: 760, height: 900 });
+            const sized = root.recoveryConsole;
+            const opened = showAsks(sized, [ask("linked", "See [the plan](" + plan + ").")], shell => {
+                shell.ipc.call = (name, arg) => name === "owner-ask-action" ? "unavailable" : "ok";
+                const record = shell.run.detached;
+                shell.run.detached = argv => { record(argv); return launch; };
+            });
+            askRow(sized, "linked").actionAt(0).clicked();
+            const dialog = shownDialog(sized);
+            verify(dialog !== undefined, "Reply shows its dialog");
+            collect(dialog, n => n.placeholderText === "Write your reply", [])[0].text = "Keep the plan.";
+            sized.submitAskEditor();
+            const refused = sized.askProblem;
+            verify(refused !== "", "the refused reply leaves its notice");
+            const question = askText(dialog);
+            tryVerify(() => question.links.some(item => item.words === "the plan"), 1000, "the plan is a link");
+            launch = "failed";
+            clickWords(question, "the plan");
+            compare(opened.length, 1);
+            verify(sized.askLinkProblem !== "", "the failed launch leaves its own notice");
+            compare(sized.askProblem, refused, "the failed launch leaves the reply's notice");
+            launch = "ok";
+            clickWords(question, "the plan");
+            compare(opened.length, 2);
+            compare(sized.askLinkProblem, "", "the launch that opens clears its own notice");
+            compare(sized.askProblem, refused, "and leaves the reply's");
+            verify(displayedTextItems(dialog).some(item => displayedText(item).indexOf(refused) !== -1), "the dialog still shows the reply's notice");
         }
 
         // Recovery names the ask its Retry acts on, for each
