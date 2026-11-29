@@ -1458,14 +1458,17 @@ FocusScope {
             busy: root.pendingAsk !== ""
             actions: []
             onRejected: if (root.pendingAsk === "") root.closeAskEditor()
-            Column {
+            // The question over the controls that answer it. The controls'
+            // place and the body's height follow the question's height
+            // through bindings, never a positioner's later pass: a Column
+            // holding both kept its children where an earlier question height
+            // put them once Pane's paddings settled and the question shrank,
+            // and pushed the buttons past the body's view (VGS-2791 diagnostic
+            // run, qmltestrunner, Qt 6.12, 2026-11-28).
+            Item {
                 id: askContent
-                // What the controls under the question take, each with the
-                // gap before it.
-                readonly property real below: [replyField, laterChoice, askNotice, askButtons]
-                    .reduce((sum, item) => sum + (item.visible ? item.height + spacing : 0), 0)
                 width: parent.width
-                spacing: Theme.stack.page
+                implicitHeight: questionScroll.height + Theme.stack.page + editorControls.height
                 // The question scrolls in its own area, which takes the room
                 // the dialog has left once the controls under it have
                 // theirs (Dialog.bodyRoom), so the field and the buttons
@@ -1481,7 +1484,7 @@ FocusScope {
                     // The question's own height, as the message box's draft
                     // area takes it: the area's content height reads back
                     // through this binding.
-                    height: Math.min(dialogQuestion.implicitHeight + 2 * focusInset, Math.max(Theme.row.height, askDialog.bodyRoom - askContent.below))
+                    height: Math.min(dialogQuestion.implicitHeight + 2 * focusInset, Math.max(Theme.row.height, askDialog.bodyRoom - Theme.stack.page - editorControls.height))
                     keyboardScroll: true
                     AskText {
                         id: dialogQuestion
@@ -1489,40 +1492,46 @@ FocusScope {
                         question: root.editingAsk === null ? "" : root.editingAsk.what
                     }
                 }
-                TextArea {
-                    id: replyField
-                    visible: root.editingAction === "reply"
-                    width: parent.width
-                    placeholderText: "Write your reply"
-                    Accessible.name: "Reply to the original ask"
-                    readOnly: root.pendingAsk !== "" || root.unconfirmedRequest !== null
-                }
                 Column {
-                    id: laterChoice
-                    visible: root.editingAction === "later"
+                    id: editorControls
+                    y: questionScroll.height + Theme.stack.page
                     width: parent.width
                     spacing: Theme.stack.page
-                    Label { role: "body"; text: "Choose when this ask returns." }
-                    DateField { id: laterDate; width: parent.width }
-                    ResultsFilter { id: laterTime; accessibleLabel: "Return time"; model: ["9:00 am", "Noon", "5:00 pm"] }
-                }
-                // The editor hides the list's recovery notice, so it names
-                // the action Jarvis has not confirmed itself.
-                Label { id: askNotice; visible: text !== ""; width: parent.width; role: "hint"; text: root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
-                RowActions {
-                    id: askButtons
-                    Button {
-                        id: askSubmit
-                        text: root.editingAction === "reply" ? "Send reply" : "Snooze"
-                        disabledReason: root.editorReason()
-                        onClicked: root.submitAskEditor()
+                    TextArea {
+                        id: replyField
+                        visible: root.editingAction === "reply"
+                        width: parent.width
+                        placeholderText: "Write your reply"
+                        Accessible.name: "Reply to the original ask"
+                        readOnly: root.pendingAsk !== "" || root.unconfirmedRequest !== null
                     }
-                    Button {
-                        id: askCancel
-                        text: "Cancel"
-                        variant: "secondary"
-                        disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."
-                        onClicked: root.closeAskEditor()
+                    Column {
+                        id: laterChoice
+                        visible: root.editingAction === "later"
+                        width: parent.width
+                        spacing: Theme.stack.page
+                        Label { role: "body"; text: "Choose when this ask returns." }
+                        DateField { id: laterDate; width: parent.width }
+                        ResultsFilter { id: laterTime; accessibleLabel: "Return time"; model: ["9:00 am", "Noon", "5:00 pm"] }
+                    }
+                    // The editor hides the list's recovery notice, so it names
+                    // the action Jarvis has not confirmed itself.
+                    Label { id: askNotice; visible: text !== ""; width: parent.width; role: "hint"; text: root.askProblem || root.askOutcome || (root.askUnconfirmed ? root.askRecoveryText : ""); color: Theme.color.danger; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+                    RowActions {
+                        id: askButtons
+                        Button {
+                            id: askSubmit
+                            text: root.editingAction === "reply" ? "Send reply" : "Snooze"
+                            disabledReason: root.editorReason()
+                            onClicked: root.submitAskEditor()
+                        }
+                        Button {
+                            id: askCancel
+                            text: "Cancel"
+                            variant: "secondary"
+                            disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."
+                            onClicked: root.closeAskEditor()
+                        }
                     }
                 }
             }
