@@ -42,6 +42,11 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // when it leaves the key unaccepted, and Escape rejects while `modal`
 // holds. While `busy` holds, every action is disabled, a Spinner turns
 // beside them, and no key and no press answers.
+//
+// `bodyRoom` is the height the content can take under the cap, Pane's own:
+// it reads no height of the content, so an item sized from it, such as a
+// long question that scrolls above a field, fills what the header, the
+// rest of the content and the actions leave without a binding loop.
 FocusScope {
     id: root
 
@@ -59,6 +64,7 @@ FocusScope {
     readonly property var entries: dismissable(actions.map(entryOf))
     readonly property int acceptIndex: entries.findIndex(entry => entry.role === "accept")
     readonly property int focusIndex: entries.findIndex(entry => entry.focused)
+    readonly property alias bodyRoom: pane.bodyRoom
     readonly property real maximumHeight: {
         const height = availableHeight > 0 ? availableHeight : root.screenHeight();
         return height > 0 ? height * Theme.dialog.maxHeightShare : Theme.size.panel.maxHeight;
@@ -210,8 +216,14 @@ FocusScope {
 
     // An item that takes Tab focus moves the focus along Qt's own chain
     // before the key reaches the dialog, out of it on Backtab; the dialog's
-    // cycle moves it instead.
-    Binding { target: root.initialFocus; property: "activeFocusOnTab"; value: false; when: root.modal && root.initialFocus !== null }
+    // cycle moves it instead. Qt refuses activeFocusOnTab false on the
+    // active focus item and logs it (QQuickItem::setActiveFocusOnTab; Qt
+    // 6.12 qmltestrunner, 2026-11-28), and `tabItems` can change while one
+    // of the content items holds the focus, which rebuilds every Binding
+    // below. So a Binding holds off while its item has the focus and
+    // applies once the focus leaves it; the dialog's own Tab handlers below
+    // take the key from a focused item either way.
+    Binding { target: root.initialFocus; property: "activeFocusOnTab"; value: false; when: root.modal && root.initialFocus !== null && !root.initialFocus.activeFocus }
     Instantiator {
         model: root.tabItems
         delegate: Binding {
@@ -219,7 +231,7 @@ FocusScope {
             target: modelData
             property: "activeFocusOnTab"
             value: false
-            when: root.modal
+            when: root.modal && !modelData.activeFocus
         }
     }
     Keys.onReturnPressed: pressFocused()

@@ -62,9 +62,13 @@ Item {
             compare(reply.size, "sm");
             compare(reply.height, Theme.size.control.sm);
             compare(done.x - reply.x - reply.width, Theme.stack.page);
-            const linkBottom = message.linkControl.mapToItem(message, 0, message.linkControl.height).y;
-            const buttonTop = reply.mapToItem(message, 0, 0).y;
-            verify(buttonTop - linkBottom >= Theme.stack.inline);
+            // The link stands apart from the buttons: stack.page clear
+            // beside the last one on their line, or under them.
+            const link = message.linkControl.mapToItem(message, 0, 0);
+            const lastBox = later.mapToItem(message, 0, 0);
+            const beside = link.x >= lastBox.x + later.width + Theme.stack.page;
+            const under = link.y >= lastBox.y + later.height;
+            verify(beside || under, "the link stands apart from the buttons");
             message.linkControl.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(linkSpy.count, 1);

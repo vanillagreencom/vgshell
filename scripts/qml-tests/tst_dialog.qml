@@ -700,6 +700,24 @@ Item {
             tall.destroy();
         }
 
+        // Content sized from bodyRoom fills the dialog to its cap and no
+        // further; a longer message and the busy footer take room from it.
+        function test_content_sized_from_body_room_fills_the_cap() {
+            const made = Qt.createQmlObject("import QtQuick\nimport qs.Ui\nDialog { id: d; width: 360; availableHeight: 400; title: \"Room\"; message: \"Short.\"; Rectangle { width: parent.width; height: d.bodyRoom; color: \"transparent\" } }", root);
+            const cap = 400 * Theme.dialog.maxHeightShare;
+            tryVerify(() => Math.abs(made.implicitHeight - cap) <= 1, 1000, "the content fills the dialog to its cap");
+            verify(!pane(made).scrollArea.overflowing, "content sized from bodyRoom does not scroll");
+            const short = made.bodyRoom;
+            made.message = Array(8).fill("A longer message line.").join(" ");
+            tryVerify(() => made.bodyRoom < short, 1000, "a taller header leaves less room");
+            tryVerify(() => Math.abs(made.implicitHeight - cap) <= 1, 1000, "the dialog stays at its cap");
+            const idle = made.bodyRoom;
+            made.busy = true;
+            tryVerify(() => made.bodyRoom < idle, 1000, "the busy footer takes its room");
+            tryVerify(() => Math.abs(made.implicitHeight - cap) <= 1, 1000, "the busy dialog stays at its cap");
+            made.destroy();
+        }
+
         // The stand-in QsWindow answers the test window for every item, and
         // the window's screen is its output.
         function test_the_default_maximum_height_comes_from_the_output() {

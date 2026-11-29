@@ -10,13 +10,15 @@ import qs.Unit
 // cuts the body at that many lines and `bodyTruncated` says so, and only a
 // cut body shows `cutHint`, in the text column under the body;
 // `bodyComponent` draws its item in the body's place; `marked` stands the
-// row on `messageRow.mark` over its whole box and moves no text. Expected
-// values are worked by hand from the defaults in Tokens.js: a 24 px avatar
-// and a 12 px group gap.
+// row on `messageRow.mark` over its whole box and moves no text; a source
+// link ends the buttons' line while it fits there `stack.page` clear of
+// them, goes under them when it does not, and answers its own keys.
+// Expected values are worked by hand from the defaults in Tokens.js: a
+// 24 px avatar and a 12 px group gap.
 Item {
     id: scene
     width: 640
-    height: 600
+    height: 700
 
     MessageRow {
         id: row
@@ -36,6 +38,17 @@ Item {
         bodyComponent: Component { Rectangle { objectName: "slotItem"; width: parent ? parent.width : 0; height: 40 } }
     }
 
+    MessageRow {
+        id: asked
+        y: 440
+        width: 600
+        sender: "Jarvis"
+        title: "Choose the voice for tomorrow's briefing"
+        linkText: "Slack thread"
+        actions: [{ id: "reply", label: "Reply" }, { id: "done", label: "Done" }, { id: "later", label: "Later" }]
+    }
+    SignalSpy { id: sourceSpy; target: asked; signalName: "sourceActivated" }
+
     UnitCase {
         name: "message_row"
         when: windowShown
@@ -45,6 +58,8 @@ Item {
             row.bodyLines = 0;
             row.marked = false;
             row.bodyText = "A short answer.";
+            asked.width = 600;
+            sourceSpy.clear();
             // Resetting a long body leaves the content Column's layout pending.
             // https://doc.qt.io/qt-6/qml-qttest-testcase.html#waitForPolish-method
             verify(waitForPolish(scene.Window.window));
@@ -123,6 +138,45 @@ Item {
             compare([after.x, after.y], [before.x, before.y], "the mark moves no text");
             row.marked = false;
             tryCompare(plate, "opacity", 0);
+        }
+
+        function buttonsBottom(item) {
+            let bottom = 0;
+            for (let i = 0; i < item.actions.length; i++) {
+                const button = item.actionAt(i);
+                bottom = Math.max(bottom, button.mapToItem(item, 0, button.height).y);
+            }
+            return bottom;
+        }
+
+        function test_the_source_link_ends_the_buttons_line_while_it_fits() {
+            const link = asked.linkControl;
+            const last = asked.actionAt(asked.actions.length - 1);
+            const at = link.mapToItem(asked, 0, 0);
+            const lastAt = last.mapToItem(asked, 0, 0);
+            compare(at.x + link.width, asked.width - asked.paddingX, "the link ends at the text's end edge");
+            verify(at.x >= lastAt.x + last.width + Theme.stack.page, "the link stands stack.page clear of the last button");
+            fuzzyCompare(at.y + link.height / 2, lastAt.y + last.height / 2, 1, "the link centres on the buttons' line");
+            verify(asked.height - Math.max(buttonsBottom(asked), at.y + link.height) >= asked.paddingY - 0.5, "the row holds the line and its padding");
+        }
+
+        function test_the_source_link_goes_under_the_buttons_when_the_line_is_full() {
+            asked.width = 260;
+            verify(waitForPolish(scene.Window.window));
+            const link = asked.linkControl;
+            const first = asked.actionAt(0);
+            tryVerify(() => link.mapToItem(asked, 0, 0).y >= buttonsBottom(asked) + Theme.row.lineGap - 0.5, 1000, "the link stands under the buttons");
+            compare(link.mapToItem(asked, 0, 0).x, first.mapToItem(asked, 0, 0).x, "the link starts at the buttons' start edge");
+            verify(asked.height - link.mapToItem(asked, 0, link.height).y >= asked.paddingY - 0.5, "the row holds the link and its padding");
+        }
+
+        function test_the_source_link_answers_its_own_keys() {
+            asked.linkControl.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(sourceSpy.count, 1, "Return on the link opens the source");
+            asked.actionAt(0).forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(sourceSpy.count, 1, "a button answers without opening the source");
         }
     }
 }
