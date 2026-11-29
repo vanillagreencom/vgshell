@@ -30,6 +30,8 @@ audio method body from its source on stdin without evaluating it.
 mutate.py --ai-usage-control CONTROL SANDBOX edits an owned AI Usage copy.
 mutate.py --ai-usage-origin PROVIDER SANDBOX PORT uses the private loopback
 stand-in for the chosen vendor in that copy.
+mutate.py --updates-control CONTROL SANDBOX edits an owned Updates copy.
+mutate.py --power-control CONTROL SANDBOX prepares an owned Power control.
 """
 
 import argparse
@@ -53,9 +55,9 @@ from mutation_core import (
     RemoveChild, RemoveGlobalArrayElement, RemoveIfDisjunct, ReturnStatement,
     ReturnedArrayElement, ReturnedObjectProperty, SwitchCaseStatement, TRY_BLOCK,
     apply_edits, apply_tree_edits, braced_controls, canonical_parts,
-    comma_separated_spans, delimiter_end, depth_tokens, direct_functions,
-    direct_tokens, dotted_name, function_block, identity, javascript_declarations,
-    matching_if, mutate_file, mutate_named_tree, object_member, owned, replace_assignment_statement,
+    comma_separated_spans, delimiter_end, depth_tokens, direct_functions, direct_return,
+    direct_tokens, dotted_name, function_block, global_initializer, identity, javascript_declarations,
+    matching_if, mutate_file, mutate_named_tree, object_member, owned, replace_assignment_statement, replace_value,
     replace_located_if_body, statement_blocks, statement_starts, statement_value_end,
     string_spellings, unique, value_span,
 )
@@ -1992,6 +1994,154 @@ def control_sandbox(sandbox, operation):
     return len(world), parts
 
 
+POWER_SERVICE = "Service.qml"
+POWER_LOGIC = "PowerLogic.js"
+POWER_CONTROLS = {
+    "acme.power-wol": (
+        Binding(POWER_SERVICE, "Item", "wiredDevices",
+                "Networking.devices.values.filter(d => d.type === DeviceType.Wired)", "root"),
+        ReturnedObjectProperty(POWER_LOGIC, None, "wakeInitial", "written", "null"),
+        Initializer(POWER_LOGIC, None, "wakeObserved", "write",
+                    "reading.present && (reading.on !== previous.written || moved)", declaration="var"),
+    ),
+    "acme.power-noend": (
+        IfBody(POWER_SERVICE, "Item", "releaseStayAwake", "hold",
+               'console.warn("power: control kept the hold at End");', "root"),
+    ),
+    "acme.power-nocritical": (
+        CallStatement(POWER_SERVICE, "Item", "onBatteryCriticalChanged", "releaseStayAwake",
+                      'console.warn("power: control kept the hold at critical");', "root",
+                      nested=True, in_binding=True),
+        CallStatement(POWER_SERVICE, "Item", "onBatteryCriticalChanged", "releaseStayAwake",
+                      object_id="root", nested=True, in_binding=True),
+    ),
+    "acme.power-writes": (
+        PrependStatement(POWER_SERVICE, "Item", "stayAwakeRequest", 'shell.configure.set("displayOffSeconds", 0);',
+                         "root", before_if="stayAwakeMinutes"),
+    ),
+    "acme.power-relatch": (
+        AssignmentStatement(POWER_LOGIC, None, "notices", "next.low", "false", if_reference="n"),
+    ),
+    "acme.power-nocharge": (
+        ReturnedObjectProperty(POWER_LOGIC, None, "widgetView", "batteryIcon",
+                               'cupHost === "battery" ? CUP : batteryIcon(Number(battery.level || 0), false)'),
+    ),
+    "acme.power-order": (
+        IfBody(POWER_SERVICE, "Process", "onExited", "root.profileWanted",
+               'console.warn("power: control dropped wanted=" + root.profileWanted);',
+               "profileWriter", in_binding=True),
+        CallStatement(POWER_SERVICE, "Process", "onExited", "root.readProfiles",
+                      object_id="profileWriter", nested=True, in_binding=True),
+    ),
+    "acme.power-busenv": (
+        Binding(POWER_SERVICE, "Item", "profilesBus",
+                '(Quickshell.env("VGS_SMOKE_UNSET_BUS_ADDRESS") === "" ? ["--system"] : '
+                '["--address", Quickshell.env("VGS_SMOKE_UNSET_BUS_ADDRESS")]).concat('
+                '["--dest", profilesInterface, "--object-path", "/org/freedesktop/UPower/PowerProfiles"])',
+                "root"),
+    ),
+    "acme.power-once": (
+        Binding(POWER_SERVICE, "SplitParser", "onRead",
+                'line => { if (line.indexOf("Monitoring signals") === 0) root.readProfiles(); '
+                'else console.warn("power: control ignored watch line=" + line); }', parent_id="profileWatch"),
+        IfBody(POWER_SERVICE, "Item", "onProfilesMissingChanged", "registered",
+               'console.warn("power: control skipped scan read");', "root", in_binding=True),
+    ),
+    "acme.power-quiet": (
+        Binding(POWER_SERVICE, "SplitParser", "onRead",
+                'line => { if (line.indexOf("Monitoring signals") === 0) root.readProfiles(); '
+                'else console.warn("power: quiet ignored watch line=" + line); }', parent_id="profileWatch"),
+    ),
+}
+
+
+def power_notice_without_icon_and_tone(text):
+    code = blank_comments(text, literals=False)
+    location = "JavaScript.noticePayload.returned-object"
+    function, _, _ = function_block(code, None, "noticePayload")
+    returned, _ = direct_return(code, function, location)
+    opening = returned.end()
+    if code[opening:opening + 1] != "{":
+        raise Refused(f"locator={location} expected-returned-object")
+    closing = delimiter_end(code, opening, function.close_at, location)
+    fields = [object_member(code, opening, closing, name, location, keyed_only=True)[0]
+              for name in ("tone", "icon")]
+    remaining = [text[left:right] for left, right in comma_separated_spans(code, opening, closing, location)
+                 if not any(left <= field < right for field in fields)]
+    return text[:opening + 1] + ",".join(remaining) + text[closing:]
+
+
+def power_manifest(name, text):
+    manifest = json.loads(text)
+    if not isinstance(manifest, dict) or manifest.get("id") != "vgs.power":
+        raise Refused("locator=Power.manifest.id expected=vgs.power")
+    manifest["id"] = name
+    manifest["name"] = name
+    return json.dumps(manifest, indent=2)
+
+
+def prepare_power_control(name, sandbox):
+    depth, parts = control_sandbox(sandbox, "power")
+    tree = (*parts, f"tree-{name}", "plugin")
+    edits = POWER_CONTROLS[name]
+    if name == "acme.power-relatch":
+        mutate_file(depth, tree, POWER_LOGIC,
+                    lambda text: power_notice_without_icon_and_tone(apply_edits(edits, text)))
+    else:
+        apply_tree_edits(depth, tree, edits)
+    mutate_file(depth, tree, "manifest.json", partial(power_manifest, name))
+
+
+UPDATES_CONTROLS = ("package-timeout", "widget-hidden")
+
+
+def updates_timeout(text):
+    code, literals = blank_comments(text, literals=False), blank_comments(text)
+    location = "JavaScript.MANAGERS.pacman.check.checkupdates.timeout"
+
+    def objects(start, stop):
+        if code[start] != "[" or delimiter_end(code, start, stop, location) != stop - 1:
+            raise Refused(f"locator={location} expected-array")
+        for left, right in comma_separated_spans(code, start, stop - 1, location):
+            if not code[left:right].strip():
+                continue
+            first, last = value_span(code, left, right, location)
+            if code[first] != "{" or delimiter_end(code, first, last, location) != last - 1:
+                raise Refused(f"locator={location} expected-array-object")
+            yield first, last - 1
+
+    def member(owner, key):
+        start, stop, _ = object_member(code, *owner, key, location, keyed_only=True)
+        return start, stop
+
+    def checkupdates(owner):
+        start, stop = member(owner, "argv")
+        if code[start] != "[" or delimiter_end(code, start, stop, location) != stop - 1:
+            return False
+        return literals[start + 1:stop - 1].strip() in string_spellings("checkupdates")
+
+    start, stop = global_initializer(code, "var", "MANAGERS", location)
+    managers = objects(*value_span(code, start, stop, location))
+    pacman = unique([owner for owner in managers
+                     if literals[slice(*member(owner, "id"))] in string_spellings("pacman")], location)
+    check = unique([owner for owner in objects(*member(pacman, "check")) if checkupdates(owner)], location)
+    start, stop = member(check, "timeout")
+    if not re.fullmatch(r"[1-9][0-9]*", code[start:stop]):
+        raise Refused(f"locator={location} expected-positive-seconds")
+    return replace_value(text, code, start, stop, "1", location)
+
+
+def prepare_updates_control(name, sandbox):
+    depth, parts = control_sandbox(sandbox, "updates")
+    state = (*parts, "home", ".local", "state", "vgshell", "updates-smoke")
+    if name == "package-timeout":
+        mutate_file(depth, (*state, "pkg-short-timeout"), "shell/Core/PackageManagers.js", updates_timeout)
+    else:
+        edit = ReturnedObjectProperty("UpdatesLogic.js", None, "widgetView", "hidden",
+                                      'hideWhenCurrent === true && state !== "checking"')
+        apply_tree_edits(depth, (*state, "hiding-plugin"), (edit,))
+
+
 def prepare_network_control(name, sandbox):
     protected_depth, parts = control_sandbox(sandbox, "network")
     if name == "popup-close-first":
@@ -2789,6 +2939,8 @@ def main():
     jarvis.add_argument("--notifications-audio-body", choices=NOTIFICATIONS_AUDIO_METHODS, metavar="SITE")
     jarvis.add_argument("--ai-usage-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     jarvis.add_argument("--ai-usage-origin", nargs=3, metavar=("PROVIDER", "SANDBOX", "PORT"))
+    jarvis.add_argument("--updates-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
+    jarvis.add_argument("--power-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     parser.add_argument("name", nargs="?", choices=MUTATIONS)
     parser.add_argument("sandbox", nargs="?")
     args = parser.parse_args()
@@ -2796,12 +2948,16 @@ def main():
         parser.error("--ai-usage-control requires a named AI Usage control")
     if args.ai_usage_origin is not None and args.ai_usage_origin[0] not in AI_USAGE_ORIGINS:
         parser.error("--ai-usage-origin requires claude or gateway")
+    if args.updates_control is not None and args.updates_control[0] not in UPDATES_CONTROLS:
+        parser.error("--updates-control requires a named Updates control")
+    if args.power_control is not None and args.power_control[0] not in POWER_CONTROLS:
+        parser.error("--power-control requires a named Power control")
     fixture = any(value is not None for value in
                   (args.jarvis_gate_daemon,
                    args.jarvis_scripted_engine, args.jarvis_held_approvals, args.jarvis_instrument,
                    args.jarvis_console_data, args.jarvis_row_control, args.jarvis_key_records,
                    args.jarvis_bubble_routes, args.network_control, args.notifications_audio_body,
-                   args.ai_usage_control, args.ai_usage_origin))
+                   args.ai_usage_control, args.ai_usage_origin, args.updates_control, args.power_control))
     if fixture and (args.name is not None or args.sandbox is not None):
         parser.error("fixture mode takes no mutation name or sandbox")
     if not fixture and (args.name is None or args.sandbox is None):
@@ -2832,6 +2988,10 @@ def main():
             prepare_ai_usage_control(*args.ai_usage_control)
         elif args.ai_usage_origin is not None:
             prepare_ai_usage_origin(*args.ai_usage_origin)
+        elif args.updates_control is not None:
+            prepare_updates_control(*args.updates_control)
+        elif args.power_control is not None:
+            prepare_power_control(*args.power_control)
         else:
             mutate_named_tree(os.environ.get("VGSHELL_WORLD_ROOT", ""), args.sandbox,
                               args.name, MUTATIONS[args.name])
@@ -2860,6 +3020,10 @@ def main():
             name = args.ai_usage_control[0]
         elif args.ai_usage_origin is not None:
             name = "ai-usage-origin"
+        elif args.updates_control is not None:
+            name = args.updates_control[0]
+        elif args.power_control is not None:
+            name = args.power_control[0]
         else:
             name = args.name
         print(f"smoke-mutation: refused name={name} {error}", file=sys.stderr)

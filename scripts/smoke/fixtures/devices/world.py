@@ -18,6 +18,9 @@ one line and exiting 1 with `world=failed reason=<key>` on a D-Bus error:
                               bluetoothctl stand-in's transcript pairs it
                               once the agent's prompt is answered
                               (stand-in.py). Prints its path.
+                              A failed method setup removes the new device.
+                              If removal fails, the error names the MAC and
+                              path with reason=add-device-rollback-unproved.
   discovery confirm|hold      StartDiscovery confirms Discovering at once,
                               or records the call and confirms nothing
                               until a row sets it. Prints the mode.
@@ -135,6 +138,23 @@ def fill_device(bus, path, held):
     return device
 
 
+def add_device(bus, root, adapter_path, address, name, held):
+    path = root.AddDevice(ADAPTER_ID, address, name)
+    try:
+        fill_device(bus, path, held)
+    except dbus.DBusException as error:
+        # AddDevice has published this path. RemoveDevice removes the object
+        # and emits InterfacesRemoved before it returns (dbusmock bluez5).
+        try:
+            adapter = dbus.Interface(bus.get_object(BLUEZ, adapter_path), ADAPTER)
+            adapter.RemoveDevice(dbus.ObjectPath(path))
+        except dbus.DBusException as rollback_error:
+            refuse(f"add-device-rollback-unproved mac={address} path={path} "
+                   f"error={error.get_dbus_name()} rollback-error={rollback_error.get_dbus_name()}")
+        raise
+    return str(path)
+
+
 def plant_bluez(bus):
     root = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock")
     adapter_path = root.AddAdapter(ADAPTER_ID, ADAPTER_NAME)
@@ -190,8 +210,7 @@ def drive(bus, verb, args):
         addresses = [f"02:56:00:00:00:{i:02X}" for i in range(count)]
         if verb == "add-nearby":
             for i, address in enumerate(addresses):
-                path = root.AddDevice(ADAPTER_ID, address, f"Nearby Radio {i:02d}")
-                fill_device(bus, path, True)
+                add_device(bus, root, adapter_path, address, f"Nearby Radio {i:02d}", True)
             return f"nearby={count}"
         adapter = dbus.Interface(bus.get_object(BLUEZ, adapter_path), ADAPTER)
         paths = [adapter_path + "/dev_" + address.replace(":", "_") for address in addresses]
@@ -231,9 +250,7 @@ def drive(bus, verb, args):
         return "removed"
     if verb == "add-device" and len(args) in (2, 3) and args[2:] in ([], ["held"]):
         root = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock")
-        path = root.AddDevice(ADAPTER_ID, args[0], args[1])
-        fill_device(bus, path, args[2:] == ["held"])
-        return str(path)
+        return add_device(bus, root, adapter_path, args[0], args[1], args[2:] == ["held"])
     if verb == "discovery" and args in (["confirm"], ["hold"]):
         held = args[0] == "hold"
         dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).HoldDiscovery(dbus.Boolean(held))

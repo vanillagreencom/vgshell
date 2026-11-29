@@ -661,6 +661,8 @@ rows=(
   "tools|smoke hyprctl bound controls|scripts/test-smoke-hypr-bound.sh|shell/Core/MonitorLogic.js bin/lib/qml-library.js||the control runs the smoke helper with the copied harness and fixtures"
   "tools|mode hold controls|scripts/test-mode-hold.sh|"
   "tools|smoke row readers|python3 scripts/check-smoke-readers.py|scripts/smoke/*.sh bin/lib/ipc-reply.sh scripts/smoke/rows.list||computed path - check_leaves checks sources named by the smoke row inventory"
+  "tools|smoke row abandonment registrations|python3 scripts/check-smoke-abandon.py --report|"
+  "tools|smoke row abandonment registration controls|python3 scripts/test-check-smoke-abandon.py|"
   "tools|smoke dump transport controls|python3 scripts/test-smoke-dumps.py|bin/vgshell bin/lib/ipc-reply.sh||the control runs the smoke helper with the copied harness and fixtures"
   "tools|smoke row reader controls|python3 scripts/test-check-smoke-readers.py|scripts/smoke/rows/* scripts/smoke/*.sh bin/lib/ipc-reply.sh scripts/smoke/rows.list||the control runs the smoke helper with the copied harness and fixtures"
   "tools|compositor reveal barrier controls|python3 scripts/test-compositor-reveal.py|"

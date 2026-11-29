@@ -312,6 +312,21 @@ test_area=tools
 row "the smoke mutation writer selects its registered controls" "$d" 0 "" \
   'python3 scripts/test-smoke-mutate.py' '!validate: selection=full'
 
+d="$tmp/plan-smoke-abandon"; fresh "$d"
+cp -- "$repo/scripts/check-smoke-abandon.py" "$repo/scripts/test-check-smoke-abandon.py" "$d/scripts/"
+mkdir -p "$d/scripts/smoke/rows"
+printf ':\n' >"$d/scripts/smoke/rows/sample.sh"
+commit "$d" smoke-abandon
+printf '# a changed smoke row\n' >>"$d/scripts/smoke/rows/sample.sh"
+row "smoke row source selects the abandonment inventory" "$d" 0 "" \
+  'python3 scripts/check-smoke-abandon.py --report' '!python3 scripts/test-check-smoke-abandon.py' '!validate: selection=full'
+for input in check-smoke-abandon.py shell_source.py; do
+  "${base_env[@]}" git -C "$d" restore --worktree -- scripts
+  printf '# a changed input\n' >>"$d/scripts/$input"
+  row "$input selects the abandonment inventory and controls" "$d" 0 "" \
+    'python3 scripts/check-smoke-abandon.py --report' 'python3 scripts/test-check-smoke-abandon.py' '!validate: selection=full'
+done
+
 d="$tmp/plan-runner-updates"; fresh "$d"
 mkdir -p "$d/scripts/smoke/rows"
 printf '# changed\n' >"$d/scripts/smoke/rows/updates.sh"

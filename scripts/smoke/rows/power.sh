@@ -163,6 +163,7 @@
 # loads: bin/vgshell-scan bin/vgshell-system config/system/udev/69-vgs-disk-sleep.rules config/system/udev/* bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/LockHost.qml shell/Hosts/PaneHost.qml shell/Hosts/NoticeHost.qml shell/Hosts/SummonHost.qml shell/Hosts/CoverHost.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/devices/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/qml_controls.py scripts/qml_source.py -- the Power mutation process reads these source locators
 set -euo pipefail
 source "$repo/scripts/smoke/power-fakes.sh"
 
@@ -184,10 +185,18 @@ power_short_dir="$home/.config/vgshell/plugins/acme.power-short"
 power_writes_dir="$home/.config/vgshell/plugins/acme.power-writes"
 power_order_dir="$home/.config/vgshell/plugins/acme.power-order"
 power_wol_dir="$home/.config/vgshell/plugins/acme.power-wol"
+power_fixture_plugins=(
+  "$power_dim_dir" "$power_away_dir" "$power_relatch_dir" "$power_nocharge_dir"
+  "$power_busenv_dir" "$power_once_dir" "$power_quiet_dir" "$power_noend_dir"
+  "$power_nocritical_dir" "$power_short_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
+)
 power_notify_calls="$sandbox/power-notify-send.calls"
 power_moved_count=0
 power_watch_ends=0
 power_notify_base=0
+power_fixture_backup=""
+power_wired_live=false
+power_wake_devices=()
 
 power_move_away() { # PATH
   local path="$1" dest
@@ -584,6 +593,17 @@ for file_name, old, new in zip(edits[0::3], edits[1::3], edits[2::3]):
 PY_MUTANT
 }
 
+# The scanner only sees the copy after the shared writer finishes all edits.
+power_install_control() { # ID DIR
+  local name="$1" dir="$2" tree="$sandbox/tree-$1"
+  [[ $name =~ ^acme[.]power-[a-z]+$ && $dir == "$home/.config/vgshell/plugins/$name" &&
+    ! -e $dir && ! -L $dir ]] || return 1
+  mkdir -m 700 -- "$tree" &&
+    cp -R -T -- "$repo/shell/plugins/vgs.power" "$tree/plugin" &&
+    python3 -B "$repo/scripts/smoke/mutate.py" --power-control "$name" "$sandbox" &&
+    mv -T -- "$tree/plugin" "$dir"
+}
+
 # Wake on LAN over the nmcli stand-in and the NetworkManager mock's wired
 # fakes (scripts/smoke/fixtures/devices/network.py wired, unmanage and
 # unwired). The stand-in lists two wired connections and a Wi-Fi one;
@@ -635,7 +655,8 @@ power_wake_on_lan() {
   expect_poll "Power's section is mounted for Wake on LAN" '["vgs.power"]' window_panes
   expect "with no wired device the section draws no Wake on LAN field" hidden power_wol_field
   base="$(power_nmcli_count)" || { fail "power: the nmcli record is unreadable"; base=0; }
-  power_wol_net wired >/dev/null || fail "power: the mock adds its wired devices"
+  power_wired_live=true
+  power_wol_net wired >/dev/null || return
   expect_poll "with a wired device the service publishes ethernet present" '"present"' power_wol_presence
   expect_poll "with a wired device the section draws Wake on LAN off" off power_wol_field
   expect "Settings opens on Power's Settings tab with a wired device" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
@@ -673,15 +694,7 @@ power_wake_on_lan() {
   # manage and, with the setting never set, writes at its first reading and
   # at each device change, whichever comes first once nmcli is scanned, so
   # the presence, field and write readers above see what they rule out.
-  power_install_fixture acme.power-wol "$power_wol_dir" Service.qml \
-    'd.type === DeviceType.Wired && d.nmManaged' \
-    'd.type === DeviceType.Wired' \
-    PowerLogic.js \
-    'return { present: false, wired: "", written: false, chosen: chosen === true };' \
-    'return { present: false, wired: "", written: null, chosen: chosen === true };' \
-    PowerLogic.js \
-    '(previous.chosen && moved)' \
-    'moved'
+  power_install_control acme.power-wol "$power_wol_dir"
   base="$(power_nmcli_count)" || { fail "power: the nmcli record is unreadable"; base=0; }
   rescan "rescan after adding the Wake on LAN fixture answers ok"
   expect "enabling the Wake on LAN fixture is allowed" ok ipc shell setPluginEnabled acme.power-wol true
@@ -694,7 +707,8 @@ power_wake_on_lan() {
   unset power_id
   expect "disabling the Wake on LAN fixture is allowed" ok ipc shell setPluginEnabled acme.power-wol false
   power_move_away "$power_wol_dir"
-  power_wol_net unwired >/dev/null || fail "power: the mock removes its wired devices"
+  power_wol_net unwired >/dev/null || return
+  power_wired_live=false
   rescan "rescan after removing the Wake on LAN fixture answers ok"
 }
 
@@ -843,7 +857,7 @@ power_buttons_check() {
   # reload leaves. The stand-in terminal still only records argv.
   mkdir -p -- "${override%/*}" "${record%/*}"
   (set -o noclobber; printf '[Login]\nHandlePowerKey=suspend\n' >"$override")
-  hash="$(sha256sum -- "$override")" || { fail "the fake Power override could not be hashed"; return 0; }
+  hash="$(sha256sum -- "$override")" || { fail "the fake Power override could not be hashed"; return 1; }
   (set -o noclobber; printf 'uid=%s\nvalue=suspend\ndropin=%s\n' "$UID" "${hash%% *}" >"$record")
   system_logind_fixture
   expect "Power requests a fresh policy reading" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","keyActions"]}'
@@ -1057,6 +1071,7 @@ EOF_IDLE
   expect_poll "a nested key wakes every output through Hyprland" True power_idle_outputs true
   # Equal stage times exercise the real Cover/lock boundary. The ordinary
   # deadline is shortened, but stays beyond lock plus the short delay.
+  rm -rf -- "$home/.config/vgshell/plugins/acme.cover"
   install_plugin_copy acme.cover acme.cover Cover
   rescan "rescan after adding the display-off cover fixture answers ok"
   expect "the display-off cover fixture enables" ok ipc shell setPluginEnabled acme.cover true
@@ -1350,9 +1365,7 @@ SCOPES
 # acme.power-short, whose hold lasts 10 s for any duration, reads the core
 # timer's end through vgs.power's onEnd: status, cup and lending record.
 power_stay_awake_controls() {
-  power_install_fixture acme.power-noend "$power_noend_dir" Service.qml \
-    '        if (hold !== null) hold.end();' \
-    '        if (hold !== null) console.warn("power: control kept the hold at End");'
+  power_install_control acme.power-noend "$power_noend_dir"
   expected_errors+=('power: control kept the hold at End$')
   rescan "rescan after adding the noend fixture answers ok"
   expect "enabling the noend fixture is allowed" ok ipc shell setPluginEnabled acme.power-noend true
@@ -1365,9 +1378,7 @@ power_stay_awake_controls() {
   expect_poll "disabling the noend fixture ends its hold" '[]' power_stay_holds
   power_move_away "$power_noend_dir"
 
-  power_install_fixture acme.power-nocritical "$power_nocritical_dir" Service.qml \
-    '            releaseStayAwake();' \
-    '            console.warn("power: control kept the hold at critical");'
+  power_install_control acme.power-nocritical "$power_nocritical_dir"
   expected_errors+=('power: control kept the hold at critical$')
   rescan "rescan after adding the nocritical fixture answers ok"
   expect "enabling the nocritical fixture is allowed" ok ipc shell setPluginEnabled acme.power-nocritical true
@@ -1407,10 +1418,7 @@ power_stay_awake_controls() {
   expect "disabling the short fixture is allowed" ok ipc shell setPluginEnabled acme.power-short false
   power_move_away "$power_short_dir"
 
-  power_install_fixture acme.power-writes "$power_writes_dir" Service.qml \
-    '        if (minutes !== stayAwakeMinutes) {' \
-    '        shell.configure.set("displayOffSeconds", 0);
-        if (minutes !== stayAwakeMinutes) {'
+  power_install_control acme.power-writes "$power_writes_dir"
   rescan "rescan after adding the writes fixture answers ok"
   expect "enabling the writes fixture is allowed" ok ipc shell setPluginEnabled acme.power-writes true
   power_stay_keep
@@ -1505,25 +1513,110 @@ power_lock_shared() {
   expect "System Settings hides after the shared edits" ok ipc shell hide window vgs.system
 }
 
+power_add_wake_device() { # MAC NAME CLASS WAKE_ALLOWED
+  local mac="$1" name="$2" class="$3" allowed="$4" path status
+  if path="$(bluez add-device "$mac" "$name")"; then
+    power_wake_devices+=("$mac")
+  else
+    status=$?
+    if [[ $path == "world=failed reason=add-device-rollback-unproved mac=$mac "* ]]; then
+      power_wake_devices+=("$mac")
+    fi
+    printf 'power: adding wake fixture %s failed: %s\n' "$mac" "$path" >&2
+    return "$status"
+  fi
+  expect "the $name fake is paired with a wake policy mismatch" updated bluez update "$path" org.bluez.Device1 "{\"Paired\":true,\"Class\":$class,\"Appearance\":0,\"WakeAllowed\":$allowed}"
+}
+
+power_remove_wake_devices() {
+  local mac reply status=0 remaining=()
+  for mac in "${power_wake_devices[@]}"; do
+    if reply="$(bluez remove-device "$mac")" && [[ $reply == removed ]]; then
+      ok "the Bluetooth wake fixture $mac is removed"
+    else
+      fail "power: the Bluetooth wake fixture $mac could not be removed"
+      remaining+=("$mac")
+      status=1
+    fi
+  done
+  power_wake_devices=("${remaining[@]}")
+  return "$status"
+}
+
+power_fixture_cleanup() {
+  local name saved listed parked status=0
+  for name in gdbus notify-send systemd-inhibit; do
+    saved="$(sentinel_saved "$shim/$name")" || { status=1; continue; }
+    if [[ -e $saved || -L $saved ]]; then
+      system_release_sentinel "$shim/$name" || status=1
+    else
+      listed=0
+      grep -Fxq -- "$shim/$name" "$sentinels_stood" || listed=$?
+      [[ $listed == 1 ]] || status=1
+    fi
+  done
+  if [[ -n $power_gdbus_saved && -L $power_gdbus_saved/gdbus ]]; then
+    parked="$power_gdbus_saved/override"
+    if device_fixture_path "$parked" && rm -f -- "$parked"; then
+      power_restore_gdbus_path || status=1
+    else
+      status=1
+    fi
+  fi
+  release_runs || status=1
+  power_remove_wake_devices || status=1
+  if [[ $power_wired_live == true ]]; then
+    if power_wol_net unwired >/dev/null; then power_wired_live=false; else status=1; fi
+  fi
+  device_fixture_restore "$power_fixture_backup" "${power_fixture_paths[@]}" || status=1
+  return "$status"
+}
+
 power_main() {
   devices_ready power || return 0
-  power_display_read || fail "power: display-power requests unread from shell/Core/Dispatch.js"
+  devices_require_system_tree
+  power_display_read || { fail "power: display-power requests unread from shell/Core/Dispatch.js"; return 1; }
+  local path
+  for path in "${power_fixture_plugins[@]}" "$sandbox/run-hold"; do
+    [[ ! -e $path && ! -L $path ]] || { fail "power: fixture path occupied path=$path"; return 1; }
+  done
+  power_fixture_paths=(
+    "${power_fixture_plugins[@]}"
+    "$home/.config/vgshell/plugins/acme.cover"
+    "$shim/gdbus" "$shim/gdbus.next" "$shim/notify-send" "$shim/notify-send.next"
+    "$shim/systemd-inhibit" "$shim/systemd-inhibit.next"
+    "$shim/hyprctl" "$shim/hyprctl.next" "$shim/hyprctl.power-idle"
+    "$shim/hdparm" "$shell_host_path/hdparm" "$devices_system_root/usr/bin/hdparm"
+    "$devices_system_root/usr/bin/loginctl" "$devices_system_root/usr/bin/stat"
+    "$devices_sysfs_root/block/sda" "$devices_sysfs_root/bus/usb/devices/usb99"
+    "$devices_sysfs_root/class/input/input-vgs-lid"
+    "$devices_system_root/etc/systemd/logind.conf.d/60-vgs-power-key.conf"
+    "$devices_system_root/var/lib/vgshell/system/power-key"
+    "$devices_dir/replies/systemctl.json" "$devices_dir/replies/systemctl.json.next"
+    "$devices_dir/replies/nmcli.json" "$devices_dir/replies/nmcli.json.next"
+    "$home/.config/vgshell/shell.json" "$home/.config/vgshell/shell.json.power-sleep"
+    "$home/.config/vgshell/shell.json.power-idle" "$home/.config/vgshell/shell.json.power-scope"
+    "$home/.config/vgshell/shell.json.power-lock"
+    "$home/.config/hypr/hyprland.lua" "$home/.config/hypr/hyprland.lua.next"
+  )
+  power_fixture_backup="$(mktemp -d -- "$sandbox/power-incoming.XXXXXX")"
+  device_fixture_keep "$power_fixture_backup" "${power_fixture_paths[@]}"
+  smoke_row_abandon=(power_fixture_cleanup)
   power_logind_start
-  smoke_row_abandon=(power_logind_stop)
-  expect "Power's system step resolves in the fake tree" prefixed devices_system_tree
+  devices_system_stat
+  rm -rf -- "$devices_sysfs_root/bus/usb/devices/usb99" "$devices_sysfs_root/class/input/input-vgs-lid"
   system_logind_fixture
   devices_usb_wake disabled
-  local mac name class allowed path
+  local mac name class allowed
   while read -r mac name class allowed; do
-    path="$(bluez add-device "$mac" "$name")" || { fail "power: adding $name failed"; return 0; }
-    expect "the $name fake is paired with a wake policy mismatch" updated bluez update "$path" org.bluez.Device1 "{\"Paired\":true,\"Class\":$class,\"Appearance\":0,\"WakeAllowed\":$allowed}"
+    power_add_wake_device "$mac" "$name" "$class" "$allowed"
   done <<'WAKE_DEVICES'
 02:19:10:00:00:01 WakeKeyboard 1344 false
 02:19:10:00:00:02 WakeMouse 1408 false
 02:19:10:00:00:03 WakeGamepad 1288 true
 WAKE_DEVICES
-  power_was_enabled="$(plugin_enabled vgs.power)" || { fail "power: vgs.power's enabled state is unreadable"; return 0; }
-  power_was_placed="$(bar_widget_ids | py_reply 'import json,sys; print("True" if any("vgs.power" in ids for ids in json.load(sys.stdin)) else "False")')" || { fail "power: vgs.power's placement is unreadable"; return 0; }
+  power_was_enabled="$(plugin_enabled vgs.power)"
+  power_was_placed="$(bar_widget_ids | py_reply 'import json,sys; print("True" if any("vgs.power" in ids for ids in json.load(sys.stdin)) else "False")')"
 
   : >"$power_notify_calls"
   power_stand notify-send <<EOF_STAND
@@ -1561,7 +1654,7 @@ EOF_STAND
   power_charge_setup
   power_discharging 51.0 5400
   stop_shell || fail "power: the shell stops before the UPower restart"
-  start_shell "$repo" "$sandbox/qs-power.log" || return 0
+  start_shell "$repo" "$sandbox/qs-power.log"
   rescan "rescan after adding power stand-ins answers ok"
   expect_poll "the power profiles service requirement is present after mocks start" present power_requirement_state
   expect "enabling vgs.power is allowed" ok ipc shell setPluginEnabled vgs.power true
@@ -1576,9 +1669,7 @@ EOF_STAND
   expect_poll "the live USB wake permission makes Power's step ready" ready power_wake_step
   expect_poll "Power finishes the paired Bluetooth wake policy" ready power_bluetooth_wake
   expect "Power enables keyboard and mouse wake and disables gamepad wake" '[["/org/bluez/hci0/dev_02_19_10_00_00_01", "<true>"], ["/org/bluez/hci0/dev_02_19_10_00_00_02", "<true>"], ["/org/bluez/hci0/dev_02_19_10_00_00_03", "<false>"]]' power_wake_writes
-  for mac in 02:19:10:00:00:01 02:19:10:00:00:02 02:19:10:00:00:03; do
-    expect "the Bluetooth wake fixture $mac is removed" removed bluez remove-device "$mac"
-  done
+  power_remove_wake_devices
   devices_usb_wake remove
   rescan "rescan after removing the wake fixtures answers ok"
   expect "the service's watch and reads name the system bus and no address" '["--system"]' power_service_buses
@@ -1660,15 +1751,15 @@ EOF_STAND
   expect_poll "with a battery and the profiles service the section draws Power's four battery fields" "$power_battery_keys" power_pane_fields
   expect "with the profiles service present the section offers no install" no power_install_shown
   expect_poll "with no rotational disk the pane draws no Disk sleep row" 0 power_disk_drawn
-  system_disk_fixture || { fail "power: the disk fixture could not be planted"; return 0; }
+  system_disk_fixture
   # The scanner reads the session PATH, while the system step resolves its
   # safe system directories. Hide only private PATH links to reproduce a
   # session PATH that omits the directory containing an installed hdparm.
-  [[ $shell_host_path == "$sandbox/host-path" && -d $shell_host_path && ! -L $shell_host_path ]] || { fail "power: the scanner PATH is not sandbox-owned"; return 0; }
+  [[ $shell_host_path == "$sandbox/host-path" && -d $shell_host_path && ! -L $shell_host_path ]] || { fail "power: the scanner PATH is not sandbox-owned"; return 1; }
   power_hdparm_saved=""
   if [[ -e $shell_host_path/hdparm || -L $shell_host_path/hdparm ]]; then
-    [[ -L $shell_host_path/hdparm ]] || { fail "power: the private hdparm PATH entry is not a link"; return 0; }
-    power_hdparm_saved="$(mktemp -d "$sandbox/power-hdparm.XXXXXX")" || { fail "power: the private hdparm link could not be kept"; return 0; }
+    [[ -L $shell_host_path/hdparm ]] || { fail "power: the private hdparm PATH entry is not a link"; return 1; }
+    power_hdparm_saved="$(mktemp -d "$sandbox/power-hdparm.XXXXXX")"
     mv -T -- "$shell_host_path/hdparm" "$power_hdparm_saved/hdparm"
   fi
   rm -f -- "${shim:?}/hdparm"
@@ -1690,7 +1781,7 @@ EOF_STAND
   expect_poll "the hdparm requirement notice holds the keyboard" true ipc smoke noticeFocused
   type_keys -k Escape || fail "sending Escape to the hdparm requirement notice failed"
   expect_poll "Escape closes the hdparm requirement notice" null notice_shown
-  system_disk_fixture || { fail "power: the disk dependency fixture could not be restored"; return 0; }
+  system_disk_fixture
   rm -f -- "${shim:?}/hdparm"
   rescan "rescan after adding the rotational disk answers ok"
   expect_poll "the session PATH scanner misses the installed hdparm" missing power_requirement_state hdparm
@@ -1847,16 +1938,7 @@ PY_REVISE
 
   expect "disabling vgs.power for controls is allowed" ok ipc shell setPluginEnabled vgs.power false
   power_stay_awake_controls
-  power_install_fixture acme.power-relatch "$power_relatch_dir" PowerLogic.js \
-    'if (!next.low) out.push({ threshold: "low", urgency: "normal", level: n });
-        next.low = true;' \
-    'if (!next.low) out.push({ threshold: "low", urgency: "normal", level: n });
-        next.low = false;' \
-    PowerLogic.js \
-    '        tone: critical ? "danger" : "warning",
-        icon: critical ? "battery-warning" : "battery-low",
-' \
-    ''
+  power_install_control acme.power-relatch "$power_relatch_dir"
   rescan "rescan after adding the relatch fixture answers ok"
   expect "enabling the relatch fixture is allowed" ok ipc shell setPluginEnabled acme.power-relatch true
   power_id=acme.power-relatch
@@ -1874,9 +1956,7 @@ PY_REVISE
   expect "disabling the relatch fixture is allowed" ok ipc shell setPluginEnabled acme.power-relatch false
   power_move_away "$power_relatch_dir"
 
-  power_install_fixture acme.power-nocharge "$power_nocharge_dir" PowerLogic.js \
-    'batteryIcon(Number(battery.level || 0), battery.charging === true),' \
-    'batteryIcon(Number(battery.level || 0), false),'
+  power_install_control acme.power-nocharge "$power_nocharge_dir"
   rescan "rescan after adding the nocharge fixture answers ok"
   expect "enabling the nocharge fixture is allowed" ok ipc shell setPluginEnabled acme.power-nocharge true
   expect "placing the nocharge fixture is allowed" ok ipc shell setPluginPlaced acme.power-nocharge true
@@ -1889,13 +1969,7 @@ PY_REVISE
   expect "disabling the nocharge fixture is allowed" ok ipc shell setPluginEnabled acme.power-nocharge false
   power_move_away "$power_nocharge_dir"
 
-  power_install_fixture acme.power-order "$power_order_dir" Service.qml \
-    '            if (root.profileWanted !== "") root.writeProfile(root.profileWanted);' \
-    '            if (root.profileWanted !== "") console.warn("power: control dropped wanted=" + root.profileWanted);' \
-    Service.qml \
-    '                console.warn("power: profile write exit=" + code);
-                root.readProfiles();' \
-    '                console.warn("power: profile write exit=" + code);'
+  power_install_control acme.power-order "$power_order_dir"
   expected_errors+=('power: control dropped wanted=')
   power_profile_set_mock performance
   rescan "rescan after adding the order fixture answers ok"
@@ -1923,15 +1997,7 @@ PY_REVISE
   power_move_away "$power_order_dir"
 
 
-  power_install_fixture acme.power-busenv "$power_busenv_dir" Service.qml \
-    'import Quickshell.Io
-' \
-    'import Quickshell
-import Quickshell.Io
-' \
-    Service.qml \
-    '    readonly property var profilesBus: ["--system", "--dest", profilesInterface, "--object-path", "/org/freedesktop/UPower/PowerProfiles"]' \
-    '    readonly property var profilesBus: (Quickshell.env("VGS_SMOKE_UNSET_BUS_ADDRESS") === "" ? ["--system"] : ["--address", Quickshell.env("VGS_SMOKE_UNSET_BUS_ADDRESS")]).concat(["--dest", profilesInterface, "--object-path", "/org/freedesktop/UPower/PowerProfiles"])'
+  power_install_control acme.power-busenv "$power_busenv_dir"
   expected_errors+=('power: profile watch ended exit=')
   power_watch_ends="$(log_lines 'power: profile watch ended exit=')" || { fail "power: the instance log is unreadable before the busenv fixture"; power_watch_ends=0; }
   # A scan builds a plugin it meets for the first time, so the record is
@@ -1992,12 +2058,7 @@ import Quickshell.Io
   power_stop_mock "$power_profiles_pid"
   power_profiles_pid=""
   expect_poll "the later profile mock releases its bus name" false power_bus_has org.freedesktop.UPower.PowerProfiles
-  power_install_fixture acme.power-once "$power_once_dir" Service.qml \
-    'stdout: SplitParser { onRead: () => root.readProfiles() }' \
-    'stdout: SplitParser { onRead: line => { if (line.indexOf("Monitoring signals") === 0) root.readProfiles(); else console.warn("power: control ignored watch line=" + line); } }' \
-    Service.qml \
-    'if (registered && !profilesMissing) readProfiles();' \
-    'if (registered && !profilesMissing) console.warn("power: control skipped scan read");'
+  power_install_control acme.power-once "$power_once_dir"
   # Before the mock starts the watch prints that the name has no owner, so
   # the wait is for a line the daemon's start or its first signal causes.
   expected_errors+=('power: control ignored watch line=' 'power: control skipped scan read$')
@@ -2023,9 +2084,7 @@ import Quickshell.Io
   power_stop_mock "$power_profiles_pid"
   power_profiles_pid=""
   expect_poll "the once profile mock releases its bus name" false power_bus_has org.freedesktop.UPower.PowerProfiles
-  power_install_fixture acme.power-quiet "$power_quiet_dir" Service.qml \
-    'stdout: SplitParser { onRead: () => root.readProfiles() }' \
-    'stdout: SplitParser { onRead: line => { if (line.indexOf("Monitoring signals") === 0) root.readProfiles(); else console.warn("power: quiet ignored watch line=" + line); } }'
+  power_install_control acme.power-quiet "$power_quiet_dir"
   expected_errors+=('power: quiet ignored watch line=')
   : >"$power_gdbus_calls"
   rescan "rescan after adding the quiet fixture answers ok"
@@ -2045,12 +2104,11 @@ import Quickshell.Io
   power_sleep_after_idle
 
   expect "restoring vgs.system's enablement is allowed" ok ipc shell setPluginEnabled vgs.system "$([[ $power_system_was == True ]] && echo true || echo false)"
-  power_restore_stand notify-send "$power_notify_stood"
-  power_logind_stop
-  smoke_row_abandon=()
   power_stop_mocks
   stop_shell || fail "power: the shell stops after UPower mocks"
-  start_shell "$repo" "$sandbox/qs-power-restored.log" || return 0
+  power_fixture_cleanup
+  smoke_row_abandon=()
+  start_shell "$repo" "$sandbox/qs-power-restored.log"
 }
 
 power_main

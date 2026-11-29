@@ -69,9 +69,9 @@
 # after each choice. Update all while unanswered opens the offer
 # without a run. Keep and dismissal start the update; VGS only starts it
 # after the held setup terminal ends. A saved answer starts it directly.
-# loads: scripts/smoke/rows/system-steps.sh -- state another row leaves
 # loads: bin/lib/connectivity.js bin/vgshell bin/vgshell-pkg bin/vgshell-system bin/lib/self.js bin/lib/pkg-file.js bin/lib/judge-files.js shell/Core/PackageManagers.js -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
+# loads: scripts/qml_controls.py scripts/qml_source.py -- the Updates mutation process reads these source locators
 set -euo pipefail
 updates_dir="$home/.config/vgshell/plugins/vgs.updates"
 updates_state="$home/.local/state/vgshell/updates-smoke"
@@ -80,7 +80,8 @@ if ! command -v unshare >/dev/null 2>&1 || ! unshare -rm true 2>/dev/null; then
   printf 'qml-smoke: status=not-measured missing=unprivileged-mount-namespace\n'
   exit 77
 fi
-mkdir -p "$updates_dir" "$updates_state"
+devices_ready updates || return 0
+devices_require_system_tree
 
 # Use the world's NetworkManager mock, never the host's connectivity.
 updates_nm_state() { "${shell_env[@]}" busctl --system --json=short get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Connectivity | py_reply 'import json,sys; print(json.load(sys.stdin)["data"])'; }
@@ -93,29 +94,80 @@ updates_gate_start() {
 }
 updates_gate_held() { if [[ -f $updates_state/checkupdates-held ]]; then echo held; else echo waiting; fi; }
 updates_gate_release() {
+  local status=0
   [[ -n $updates_gate_fd ]] || return 0
-  rm -f -- "$updates_state/checkupdates-release" "$updates_state/checkupdates-held"
-  printf 'release\n' >&"$updates_gate_fd"
-  exec {updates_gate_fd}>&-
+  rm -f -- "$updates_state/checkupdates-release" "$updates_state/checkupdates-held" || status=1
+  printf 'release\n' >&"$updates_gate_fd" || status=1
+  exec {updates_gate_fd}>&- || return
   updates_gate_fd=""
+  return "$status"
 }
 updates_timeout_root="$updates_state/pkg-short-timeout"
 updates_timeout_flag="$updates_state/short-timeout"
 updates_hiding="$home/.config/vgshell/plugins/vgs.updates-hide-smoke"
 updates_shipped_copy="$updates_state/normal-plugin"
+updates_control="$home/.config/vgshell/plugins/acme.updates-control"
+updates_control_output=SMOKE-UPDATES-CONTROL
+updates_output_active=false
+updates_state_acquired=false
+updates_notice_hook="$devices_system_root/usr/share/libalpm/hooks/cachyos-reboot-required.hook"
+updates_notice_link="$devices_system_root/etc/pacman.d/hooks/cachyos-reboot-required.hook"
+updates_notice_record="$devices_system_root/var/lib/vgshell/system/reboot-notice"
+updates_fixture_paths=(
+  "$updates_dir" "$updates_hiding" "$updates_control"
+  "$updates_notice_hook" "$updates_notice_link" "$updates_notice_record" "$devices_system_root/usr/bin/stat"
+  "$repo/bin/vgshell-tui" "$home/.local/state/vgshell/updates/status.json"
+  "$tui_terminal" "$tui_terminal_written" "$tui_terminal.next"
+)
 updates_restore_widget() {
   [[ ! -d $updates_shipped_copy ]] || {
     rm -rf -- "$updates_hiding"
     mv -T -- "$updates_shipped_copy" "$updates_dir"
   }
 }
-updates_abandon() {
-  updates_gate_release
-  updates_restore_widget
-  rm -f -- "$updates_state/more-paru" "$updates_timeout_flag"
-  updates_nm_set "$updates_nm_original" >/dev/null
+updates_release_output() {
+  [[ $updates_output_active == true ]] || return 0
+  create_output_remove "$updates_control_output" || return
+  updates_output_active=false
 }
+updates_abandon() {
+  local status=0 enabled reply before="$failures"
+  updates_gate_release || status=1
+  release_runs || status=1
+  if enabled="$(plugin_enabled vgs.updates)"; then
+    case "$enabled" in
+      True) reply="$(ipc shell setPluginEnabled vgs.updates false)" && [[ $reply == ok ]] || status=1 ;;
+      False) ;;
+      *) status=1 ;;
+    esac
+  else
+    status=1
+  fi
+  updates_release_output || status=1
+  device_fixture_restore "$updates_saved" "${updates_fixture_paths[@]}" || status=1
+  updates_nm_set "$updates_nm_original" >/dev/null || status=1
+  if [[ $updates_state_acquired == true ]]; then
+    if rm -rf -- "${updates_state:?}"; then updates_state_acquired=false; else status=1; fi
+  fi
+  rescan "rescan after removing the updates copies answers ok" || status=1
+  expect_poll "the updates control is gone" False plugin_known acme.updates-control || status=1
+  (( failures == before )) || status=1
+  return "$status"
+}
+for updates_path in "$updates_state" "$updates_hiding" "$updates_control" "$sandbox/run-hold"; do
+  [[ ! -e $updates_path && ! -L $updates_path ]] || {
+    fail "updates: fixture path occupied path=$updates_path"; return 1;
+  }
+done
+updates_saved="$(mktemp -d -- "$sandbox/updates-incoming.XXXXXX")"
+device_fixture_keep "$updates_saved" "${updates_fixture_paths[@]}"
 smoke_row_abandon=(updates_abandon)
+mkdir -p -- "${updates_state%/*}"
+mkdir -- "$updates_state"
+updates_state_acquired=true
+rm -rf -- "${updates_dir:?}"
+mkdir -- "$updates_dir"
+rm -f -- "$updates_notice_hook" "$updates_notice_link" "$updates_notice_record"
 expect "the Updates world has full connectivity" ok updates_nm_set 4
 cp -R "$repo/shell/plugins/vgs.updates/." "$updates_dir/"
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs\.updates')
@@ -196,6 +248,7 @@ chmod 755 "$updates_dir/tui/finish.sh"
 
 # The stand-in terminal with no window; the widget's rows below write it
 # again with its window.
+rm -f -- "$tui_terminal.next" "$tui_terminal_written"
 terminal_stand_in windowless
 
 # The accepted status record, as every instance reads it.
@@ -326,7 +379,6 @@ updates_reboot_cleanup_cases() {
 }
 expect "the Settings tab draws no Reboot notice field while its step reads absent" absent updates_reboot_field
 expect "an absent hook offers no panel" absent updates_offer
-updates_notice_hook="$devices_system_root/usr/share/libalpm/hooks/cachyos-reboot-required.hook"
 mkdir -p -- "${updates_notice_hook%/*}"
 printf '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = linux\n\n[Action]\nWhen = PostTransaction\nExec = /usr/bin/true\n' >"$updates_notice_hook"
 rescan "the planted CachyOS hook is probed"
@@ -412,17 +464,10 @@ expect_poll "the service is idle after the answered run" idle updates_idle
 updates_reboot_checks="$(checks)"
 forget_record
 
-# Reuse the system-steps owner's stat fixture before that later row runs:
-# it reads the sandbox's own records as root-owned. No root command runs.
-(
-  system_root="$devices_system_root"
-  system_bin="$system_root/usr/bin"
-  eval "$(sed -n '/^printf .* >"\$system_bin\/stat"$/p; /^chmod 755 "\$system_bin\/stat"$/p' "$repo/scripts/smoke/rows/system-steps.sh")"
-)
+# The shared stat fixture reads the sandbox's own records as root-owned.
+devices_system_stat
 expect "Updates leaves the page before testing other probe states" ok ipc smoke invokeInstance window vgs.settings back ''
 expect "the other probe states use an unanswered fixture" ok ipc smoke invokeInstance window vgs.settings applySetting '{"id":"vgs.updates","key":"rebootNoticeAnswered","value":false}'
-updates_notice_link="$devices_system_root/etc/pacman.d/hooks/cachyos-reboot-required.hook"
-updates_notice_record="$devices_system_root/var/lib/vgshell/system/reboot-notice"
 mkdir -p -- "${updates_notice_link%/*}" "${updates_notice_record%/*}"
 ln -s -- /dev/null "$updates_notice_link"
 printf 'uid=%s\nlink=1\n' "$(id -u)" >"$updates_notice_record"
@@ -1206,15 +1251,7 @@ mkdir -p -- "$updates_timeout_root/bin" "$updates_timeout_root/shell/Core"
 cp -- "$repo/bin/vgshell-pkg" "$updates_timeout_root/bin/"
 ln -s -- "$repo/bin/lib" "$updates_timeout_root/bin/lib"
 cp -- "$repo/shell/Core/PackageManagers.js" "$updates_timeout_root/shell/Core/"
-python3 - "$updates_timeout_root/shell/Core/PackageManagers.js" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1])
-assert not p.is_symlink()
-text=p.read_text()
-needle='argv: ["checkupdates"], exits: { "0": "updates", "2": "none" }, parser: "arrow", timeout: 120'
-assert text.count(needle) == 1
-p.write_text(text.replace(needle, needle.removesuffix("120") + "1"))
-PY
+python3 -B "$repo/scripts/smoke/mutate.py" --updates-control package-timeout "$sandbox"
 updates_gate_start
 touch "$updates_timeout_flag"
 expect "a check that reaches the System timer starts" started ipc vgs.updates invoke check ''
@@ -1275,13 +1312,7 @@ expect "hideWhenCurrent leaves a failed check shown" true widget_visible
 # The visibility reading must catch a widget that hides on a failed check.
 updates_mutant="$updates_state/hiding-plugin"
 cp -R -- "$updates_dir" "$updates_mutant"
-python3 -c '
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-needle = "hidden: hideWhenCurrent === true && state === \"current\""
-assert text.count(needle) == 1, text.count(needle)
-path.write_text(text.replace(needle, "hidden: hideWhenCurrent === true && state !== \"checking\""))' "$updates_mutant/UpdatesLogic.js"
+python3 -B "$repo/scripts/smoke/mutate.py" --updates-control widget-hidden "$sandbox"
 before="$(checks)"
 mv -T -- "$updates_dir" "$updates_shipped_copy"
 mv -T -- "$updates_mutant" "$updates_hiding"
@@ -1323,8 +1354,7 @@ expect_poll "the check publishes the pending count again" '["pending", "refresh-
 expect_poll "the service is idle after the rebuild's check" idle updates_idle
 
 # Control: a copy that checks per widget probes once per bar.
-updates_control="$home/.config/vgshell/plugins/acme.updates-control"
-mkdir -p "$updates_control"
+mkdir -- "$updates_control"
 cat >"$updates_control/manifest.json" <<'JSON'
 { "schemaVersion": 1, "id": "acme.updates-control", "name": "Updates control", "version": "0.1.0", "author": "acme", "description": "A copy of the updates check that every widget runs itself", "kinds": ["bar-widget"], "entryPoints": { "bar-widget": "Widget.qml" }, "defaultSection": "right" }
 JSON
@@ -1344,8 +1374,9 @@ EOF
 # A new bar widget lands enabled and placed on discovery, so its widgets
 # check as the scan builds them: the monitor and its bar come first and
 # the count is read before the scan.
-control_output=SMOKE-UPDATES-CONTROL
-expect "the nested compositor adds a monitor for the control" ok create_output "$control_output"
+updates_output_reply="$(create_output "$updates_control_output")"
+[[ $updates_output_reply == ok ]] || { fail "updates: the control output could not be created"; return 1; }
+updates_output_active=true
 expect_poll "the control monitor gets a bar" "$((monitors + 1))" bar_count
 before="$(checks)"
 rescan "rescan after adding the per-widget control answers ok"
@@ -1355,7 +1386,7 @@ control_widgets() { ipc shell built | py_reply 'import json,sys; print(sum(1 for
 expect_poll "the control is built on every bar" "$((monitors + 1))" control_widgets
 expect_poll "the control probes once per widget, not once per check" "$((before + monitors + 1))" checks
 expect "disabling the per-widget control is allowed" ok ipc shell setPluginEnabled acme.updates-control false
-expect "the nested compositor removes the control monitor" ok hypr output remove "$control_output"
+updates_release_output
 expect_poll "the control monitor's bar is gone" "$monitors" bar_count
 
 # No manager detected: only the VGS rows remain.
@@ -1365,11 +1396,5 @@ expect "a check with no package manager starts" started ipc vgs.updates invoke c
 expect_poll "with no manager detected only the VGS rows remain" '["vgs", "plugins", "themes"]' updates_source_names
 expect_poll "no package query ran" STEADY checks_settle_at "$before"
 
-expect "the NetworkManager mock gets back its original connectivity" ok updates_nm_set "$updates_nm_original"
+updates_abandon
 smoke_row_abandon=()
-
-# Leave the later rows the shipped plugin, disabled.
-expect "disabling the updates service is allowed" ok ipc shell setPluginEnabled vgs.updates false
-rm -rf -- "$updates_dir" "$updates_control"
-rescan "rescan after removing the updates copies answers ok"
-expect_poll "the updates control is gone" False plugin_known acme.updates-control

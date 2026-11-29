@@ -66,22 +66,90 @@ system_question="Run these commands as root?"
 # vgs_tui_confirm's prompt (bin/lib/tui.sh): the question, a blank line and
 # the key help line in the terminal's own text colour, with no theme.
 system_prompt="$system_question"$'\n\n\e[22m\e[39m←→ choose • Enter confirm • y Yes • n No\e[0m'
-expect "the sandbox copy's system steps resolve in the fakes' tree" prefixed devices_system_tree
+devices_require_system_tree
+system_dir="$home/.config/vgshell/plugins/acme.system"
+system_capture_dir="$home/.config/vgshell/plugins/acme.capture"
+system_owned_plugins=()
+system_fixture_paths=(
+  "$shim/hdparm" "$system_bin/hdparm" "$system_bin/stat" "$system_bin/sudo" "$system_bin/loginctl"
+  "$system_bin/bandwhich" "$system_bin/getcap" "$system_bin/setcap" "$system_bin/bandwhich.caps" "$system_bin/capture.calls"
+  "$devices_sysfs_root/block/sda" "$devices_sysfs_root/bus/usb/devices/usb99"
+  "$devices_sysfs_root/class/input/input-vgs-lid" "$system_rule"
+  "$system_root/var/lib/vgshell/system/apple-displays"
+  "$devices_dir/replies/systemctl.json" "$devices_dir/replies/systemctl.json.next"
+  "$devices_dir/replies/gum.json" "$devices_dir/replies/gum.json.next"
+  "$devices_dir/replies/udevadm.json" "$devices_dir/replies/udevadm.json.next"
+)
+system_release_sentinel() { # FILE
+  local saved reading=0
+  saved="$(sentinel_saved "$1")" || return
+  if [[ -f $saved ]]; then sentinel_restore "$1" || return; fi
+  [[ ! -e $saved && ! -L $saved && -f $1 ]] || return 1
+  grep -Fxq -- "$1" "$sentinels_stood" || reading=$?
+  [[ $reading == 1 ]]
+}
+system_steps_cleanup() {
+  local status=0 fixture before="$failures"
+  # Undo stand-overs before the saved incoming system sudo is restored.
+  if [[ -f $system_bin/sudo || -e $(sentinel_saved "$system_bin/sudo") ]]; then
+    system_release_sentinel "$system_bin/sudo" || status=1
+  fi
+  system_release_sentinel "$shim/udevadm" || status=1
+  rm -f -- "$system_bin/sudo.next" "$shim/udevadm.next" || status=1
+  release_runs || status=1
+  chmod -- "$system_hidraw_mode" "$system_hidraw" || status=1
+  device_fixture_restore "$system_saved" "${system_fixture_paths[@]}" || status=1
+  for fixture in "${system_owned_plugins[@]}"; do
+    if ! device_fixture_path "$fixture" || ! rm -rf -- "$fixture"; then status=1; fi
+  done
+  if (( ${#system_owned_plugins[@]} )); then
+    rescan "a rescan removes system-steps's disabled row-only fixtures" || status=1
+    expect_poll "acme.system is absent after system-steps cleanup" False plugin_known acme.system || status=1
+    expect_poll "acme.capture is absent after system-steps cleanup" False plugin_known acme.capture || status=1
+  fi
+  (( failures == before )) || status=1
+  return "$status"
+}
+for system_path in "$system_dir" "$system_capture_dir" "$sandbox/run-hold" "$system_bin/sudo.next" "$shim/udevadm.next"; do
+  if [[ -e $system_path || -L $system_path ]]; then
+    fail "system steps: fixture path occupied path=$system_path"
+    return 1
+  fi
+done
+for system_path in "$system_bin/sudo" "$shim/udevadm"; do
+  system_sentinel_backup="$(sentinel_saved "$system_path")"
+  if [[ -e $system_sentinel_backup || -L $system_sentinel_backup ]]; then
+    fail "system steps: stand-over already owned path=$system_path"
+    return 1
+  fi
+done
+[[ -f $system_hidraw && ! -L $system_hidraw && -O $system_hidraw ]] || {
+  fail "system steps: the HID fake planted no owned hidraw0"; return 1;
+}
+system_hidraw_mode="$(stat -c %a -- "$system_hidraw")"
+system_saved="$(mktemp -d -- "$sandbox/system-steps-incoming.XXXXXX")"
+device_fixture_keep "$system_saved" "${system_fixture_paths[@]}"
+smoke_row_abandon=(system_steps_cleanup)
+rm -rf -- "$devices_sysfs_root/block/sda" "$devices_sysfs_root/bus/usb/devices/usb99" \
+  "$devices_sysfs_root/class/input/input-vgs-lid"
+rm -f -- "$system_bin/loginctl" "$system_rule" "$system_root/var/lib/vgshell/system/apple-displays" \
+  "$system_bin/bandwhich.caps" "$system_bin/capture.calls"
+devices_system_stat
 # Shared with the Power row and its screenshot scene. No disk node exists.
 system_disk_fixture() {
   local unused_binary
   unused_binary="$(type -P false)" || return 1
-  mkdir -p "$devices_sysfs_root/block/sda/queue"
-  printf '1\n' >"$devices_sysfs_root/block/sda/queue/rotational"
-  ln -sfn -- "$unused_binary" "$devices_system_root/usr/bin/hdparm"
-  ln -sfn -- "$unused_binary" "$shim/hdparm"
+  mkdir -p "$devices_sysfs_root/block/sda/queue" &&
+    printf '1\n' >"$devices_sysfs_root/block/sda/queue/rotational" &&
+    ln -sfn -- "$unused_binary" "$devices_system_root/usr/bin/hdparm" &&
+    ln -sfn -- "$unused_binary" "$shim/hdparm"
 }
 system_disk_state() {
   "${sandbox_env[@]}" "$repo/bin/vgshell" system status --json | py_reply 'import json,sys; s=json.load(sys.stdin)["steps"]["disk-sleep"]; print(s["state"] + " " + s["reason"])'
 }
 mkdir -p "$devices_sysfs_root/block"
 expect "disk sleep reads no fake rotational disk absent" "absent no-disk" system_disk_state
-system_disk_fixture || { fail "system steps: the disk fixture could not be planted"; return 0; }
+system_disk_fixture
 expect "disk sleep reads the fake rotational disk needed" "needed not-set-up" system_disk_state
 printf '0\n' >"$devices_sysfs_root/block/sda/queue/rotational"
 expect "disk sleep hides when the fake whole disk is nonrotational" "absent no-disk" system_disk_state
@@ -122,11 +190,8 @@ system_engine_repository() {
   "${sandbox_env[@]}" "$repo/bin/vgshell" system status --json | py_reply 'import json,sys; s=json.load(sys.stdin)["steps"]["vgs-quickshell-repository"]; print(s["state"] + " " + s["reason"])'
 }
 expect "the engine repository step cannot reach a host package manager" "absent command-missing" system_engine_repository
-system_hidraw_mode="$(stat -c %a -- "$system_hidraw")" || { fail "system steps: the HID fake planted no hidraw0"; return 0; }
 chmod 0000 "$system_hidraw"
-printf '#!/bin/sh\nfor last; do :; done\nif [ "$1 $2" = "-c %%u %%a" ]; then\n case %q in "$last"/*) echo "0 755"; exit 0 ;; esac\n [ "$last" = / ] && { echo "0 755"; exit 0; }\nfi\nout="$(%q "$@")" || exit $?\nprintf "%%s\\n" "$out" | sed "s/^%s /0 /"\n' "$system_root/" "$(command -v stat)" "$(id -u)" >"$system_bin/stat"
-chmod 755 "$system_bin/stat"
-cp -- "$shim/sudo" "$system_bin/sudo"
+cp -pT --remove-destination -- "$shim/sudo" "$system_bin/sudo"
 for unit in bluetooth.service tailscaled.service greetd.service; do
   device_reply systemctl 3 "" is-active --quiet "$unit"
   device_reply systemctl 0 not-found show --property=LoadState --value "$unit"
@@ -136,8 +201,8 @@ device_reply udevadm 0 "" control --reload
 device_reply udevadm 0 "" trigger --subsystem-match=hidraw --action=change --settle
 expect "the tree's sudo is the harness's sentinel" sentinel sentinel_state "$system_bin/sudo"
 
-system_dir="$home/.config/vgshell/plugins/acme.system"
-mkdir -p "$system_dir"
+mkdir -- "$system_dir"
+system_owned_plugins+=("$system_dir")
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.system/." "$system_dir/"
 system_core() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["system"]["steps"]; print("unreported" if s is None else s["apple-displays"]["state"] + " " + s["apple-displays"]["reason"])'; }
 system_holders() { ipc shell lent | py_reply 'import json,sys; print(json.dumps([p for p in json.load(sys.stdin)["holders"].get("system", []) if p == "acme.system"]))'; }
@@ -172,8 +237,8 @@ expect_poll "Allow hands the terminal vgshell system apply with its step" \
 # from the counts before its apply.
 system_calls_since() { device_calls "$1" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[int(sys.argv[1]):]))' "$2"; }
 system_call_count() { device_calls "$1" | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'; }
-system_gum_before="$(system_call_count gum)" || { fail "system steps: the gum stand-in's calls are unreadable"; return 0; }
-system_udevadm_before="$(system_call_count udevadm)" || { fail "system steps: the udevadm stand-in's calls are unreadable"; return 0; }
+system_gum_before="$(system_call_count gum)"
+system_udevadm_before="$(system_call_count udevadm)"
 : >"$system_calls"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%q\ncase "$1" in -k|-n) exit 0 ;; esac\n[ "$1" = -- ] && shift\nexec %q -r "$@"\n' \
   "$system_calls" "$(command -v unshare)" | sentinel_stand_over "$system_bin/sudo"
@@ -238,10 +303,10 @@ settings_page_close acme.system
 chmod "$system_hidraw_mode" "$system_hidraw"
 
 # No host program named bandwhich, getcap or setcap enters this tree.
-system_capture_dir="$home/.config/vgshell/plugins/acme.capture"
-mkdir -p "$system_capture_dir"
+mkdir -- "$system_capture_dir"
+system_owned_plugins+=("$system_capture_dir")
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.capture/." "$system_capture_dir/"
-cp -- "$repo/scripts/smoke/fixtures/system/capture/"* "$system_bin/"
+cp --remove-destination -- "$repo/scripts/smoke/fixtures/system/capture/"* "$system_bin/"
 chmod 0755 "$system_bin/bandwhich" "$system_bin/getcap" "$system_bin/setcap"
 system_capture_core() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["system"]["steps"]; print("unreported" if s is None else s["bandwhich-capture"]["state"] + " " + s["bandwhich-capture"]["reason"])'; }
 system_capture_lent() { ipc smoke readInstance service acme.capture systemState | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))'; }
@@ -299,12 +364,5 @@ expect_poll "capture without bandwhich reads absent" "absent bandwhich-missing" 
 expect_poll "an absent capture step offers no Allow" '[["capture", "Allow", false]]' offered_actions acme.capture
 expect "disabling the capture fixture is allowed" ok ipc shell setPluginEnabled acme.capture false
 settings_page_close acme.capture
-rm -f -- "$system_bin/getcap" "$system_bin/setcap" "$system_bin/bandwhich.caps" "$system_bin/capture.calls"
-device_reply_clear systemctl
-device_reply_clear gum
-device_reply_clear udevadm
-
-rm -rf -- "${system_dir:?}" "${system_capture_dir:?}"
-rescan "a rescan removes system-steps's disabled row-only fixtures"
-expect_poll "acme.system is absent after system-steps cleanup" False plugin_known acme.system
-expect_poll "acme.capture is absent after system-steps cleanup" False plugin_known acme.capture
+system_steps_cleanup
+smoke_row_abandon=()

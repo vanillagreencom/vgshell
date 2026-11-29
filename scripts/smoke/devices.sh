@@ -653,6 +653,77 @@ open(path, "w").write(text.replace("\nprefix=\n", "\nprefix=" + root + "\n"))
 print("prefixed")
 PY
 }
+
+# Rows that run system commands require the harness's already-prefixed copy.
+devices_require_system_tree() {
+  local world="${VGSHELL_WORLD_ROOT:-}" helper="$repo/bin/vgshell-system" prefix reading
+  if [[ -z $world || ${VGS_TEST_RUN:-} != 1 || ${sandbox%/*} != "$world/tmp" ||
+    $sandbox != "$world/tmp"/vgshell-smoke.* || $repo != "$sandbox/repo" ||
+    $devices_system_root != "$sandbox/system-root" || ! -d $devices_system_root ||
+    ! -O $devices_system_root || ! -f $helper || ! -x $helper || ! -O $helper ]] ||
+    [[ $(realpath -e -- "$devices_system_root") != "$devices_system_root" ||
+       $(realpath -e -- "$helper") != "$helper" ]] ||
+    ! prefix="$(grep '^prefix=' -- "$helper")" || [[ $prefix != "prefix=$devices_system_root" ]] ||
+    ! reading="$(devices_system_tree)" || [[ $reading != prefixed ]]; then
+    row_class=operation fail "system-fixture: private system command unavailable path=$helper"
+    return 1
+  fi
+}
+
+# Keep only each row's named fixture entries. cp -a preserves links themselves
+# and their targets, bytes and modes. Missing entries take no snapshot slot.
+device_fixture_path() { # PATH
+  local path="$1" parent
+  [[ $path == "$sandbox/"* && ${path##*/} != . && ${path##*/} != .. && -n ${path##*/} ]] &&
+    parent="$(realpath -m -- "${path%/*}")" && [[ $parent == "${path%/*}" ]]
+}
+
+device_fixture_keep() { # BACKUP PATH...
+  local backup="$1" path i=0
+  shift
+  device_fixture_path "$backup" && [[ -d $backup && ! -L $backup ]] || return 1
+  for path; do
+    device_fixture_path "$path" || { fail "fixture snapshot: path=$path is outside the sandbox"; return 1; }
+    if [[ -e $path || -L $path ]]; then
+      cp -a -- "$path" "$backup/$i" || return
+    else
+      : >"$backup/$i.absent" || return
+    fi
+    i=$((i + 1))
+  done
+}
+
+device_fixture_restore() { # BACKUP PATH...
+  local backup="$1" path i=0 status=0
+  shift
+  device_fixture_path "$backup" && [[ -d $backup && ! -L $backup ]] || return 1
+  for path; do
+    if ! device_fixture_path "$path" ||
+      [[ ! -e $backup/$i && ! -L $backup/$i && ! -f $backup/$i.absent ]] ||
+      ! rm -rf -- "$path" ||
+      { [[ ! -f $backup/$i.absent ]] && ! cp -a -- "$backup/$i" "$path"; }; then
+      fail "fixture restore: path=$path could not be restored"
+      status=1
+    fi
+    i=$((i + 1))
+  done
+  return "$status"
+}
+
+# stat sees user-owned files as root-owned for the system-step fixtures,
+# as they read inside the stand-in sudo's unshare -r.
+devices_system_stat() {
+  local system_root="$devices_system_root" system_bin="$devices_system_root/usr/bin" stage tool uid
+  tool="$(command -v stat)" && uid="$(id -u)" || return
+  stage="$(mktemp -- "$system_bin/.stat.XXXXXX")" || return
+  if printf '#!/bin/sh\nfor last; do :; done\nif [ "$1 $2" = "-c %%u %%a" ]; then\n case %q in "$last"/*) echo "0 755"; exit 0 ;; esac\n [ "$last" = / ] && { echo "0 755"; exit 0; }\nfi\nout="$(%q "$@")" || exit $?\nprintf "%%s\\n" "$out" | sed "s/^%s /0 /"\n' \
+      "$system_root/" "$tool" "$uid" >"$stage" && chmod 755 "$stage" && mv -T -- "$stage" "$system_bin/stat"; then
+    return 0
+  fi
+  rm -f -- "$stage"
+  return 1
+}
+
 # devices_vpn_state_file: the sandbox copy of vgs.vpn's VpnLogic.js with its
 # STATE_FILE line rewritten to the kill switch's state file under the fakes'
 # tree, $devices_system_root/var/lib/vgshell/vpn/state, where the copy of
