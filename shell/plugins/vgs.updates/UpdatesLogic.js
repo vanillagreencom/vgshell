@@ -1025,6 +1025,72 @@ function sourceChipCount(row) {
 
 var SYSTEM_FIRST_TEXT = "System packages update first so package versions stay compatible.";
 
+// The pipeline asks once with candidate sources to admit the system step,
+// then again with the accepted sources and the snapshot probe's result.
+// The window knows only the setting and plans the single row's Update.
+function updatePlan(input) {
+    var sources = input.sources;
+    var files = sources.filter(function (id) { return hasOwn(SOURCES, id) && /-file$/.test(id); });
+    var aur = sources.indexOf("aur") !== -1;
+    var vgs = sources.indexOf("vgs") !== -1;
+    var step = vgs ? input.step : "";
+    var reason = input.reason || "";
+    var systemFirst = aur || files.length > 0 || ["rebuild", "install-helper", "aur-upgrade"].indexOf(step) !== -1;
+    if (input.addSystem && input.primary && systemFirst && sources.indexOf(input.primary) === -1)
+        sources = [input.primary].concat(sources);
+
+    // The tracked build runs inside AUR when AUR was admitted. A press on
+    // the VGS row alone rebuilds it separately with the available helper.
+    if (step === "aur-upgrade" && !aur) step = "rebuild";
+    if (step === "rebuild" && input.helperPresent === false) step = "install-helper";
+    if (step === "install-helper" && input.helperPresent === true) step = "rebuild";
+    if (step === "none" && reason === "no-aur-helper" && input.packageName === "vgshell" && input.aurAvailable)
+        reason = "package-manager";
+
+    var rebuild = step === "rebuild" || step === "install-helper";
+    var upgrades = aur || files.length > 0 || (!!input.primary && sources.indexOf(input.primary) !== -1);
+    var replaces = !input.systemBlocked && (upgrades || rebuild);
+    var snapshot = replaces && input.snapshotSetting === "auto" && !!input.snapshotTool && !!input.elevator;
+    var snapshotLine = "";
+    if (replaces) {
+        if (input.snapshotSetting === "off") snapshotLine = "Snapshot: off in the plugin's settings";
+        else if (!input.snapshotTool) snapshotLine = "Snapshot: none, no snapper or timeshift found";
+        else if (!input.elevator) snapshotLine = "Snapshot: unavailable because administrator access is not available";
+        else snapshotLine = "Snapshot: " + input.snapshotTool + " through " + input.elevator + ", first";
+    }
+
+    var after = aur ? "after AUR updates" : "after the system upgrade";
+    var label;
+    switch (step) {
+    case "self": label = "update VGS"; break;
+    case "rebuild": label = "rebuild the VGS package " + after; break;
+    case "install-helper": label = "install paru, then rebuild the VGS package " + after; break;
+    case "aur-upgrade":
+        label = "the AUR updates install the new VGS package";
+        label += input.buildVersion ? " (" + input.buildVersion + ")." : ". The build version could not be checked.";
+        label += " paru's list shows the recipe's stored version, which may be older.";
+        break;
+    case "none":
+        switch (reason) {
+        case "no-aur-helper": label = "the " + input.packageName + " package is behind, and no AUR helper is here to update it"; break;
+        case "package-manager": label = "the " + input.packageName + " package updates with its package manager"; break;
+        case "nix": label = "its flake updates it"; break;
+        default: label = "current";
+        }
+        break;
+    default: label = "could not check for an update";
+    }
+    if (input.systemBlocked && (rebuild || step === "aur-upgrade"))
+        label = "skip the package update because the system upgrade is unavailable";
+    var snapshotDetail = vgs && rebuild && input.snapshotSetting === "auto"
+        ? "This update takes a snapshot first if Snapper or Timeshift is set up." : "";
+    return {
+        sources: sources, fileSources: files, step: step, upgrades: upgrades, rebuild: rebuild, replaces: replaces,
+        systemText: systemFirst ? SYSTEM_FIRST_TEXT : "", snapshot: snapshot, snapshotLine: snapshotLine,
+        snapshotDetail: snapshotDetail, vgsLine: vgs ? "VGS: " + label : ""
+    };
+}
+
 function checkingName(source) {
     var label = sourceLabel(source);
     if (label === "System") return "system packages";
@@ -1052,33 +1118,37 @@ function retryableSource(sources, id) {
 
 // A row's badge, Update and detail: an error first, then the VGS
 // row's note, then the count. The window wraps unique detail under the row.
-function rowReading(row) {
+function rowReading(row, snapshotSetting) {
     var failed = row.count === null;
     var error = row.error === null || row.error === undefined ? "" : String(row.error);
     var count = sourceChipCount(row);
     var timed = packageTimeout(row);
     if (timed > 0) {
-        var detail = timeoutDetail(row.source, timed);
-        if (typeof row.retryFailure === "string" && row.retryFailure !== "") detail += " " + row.retryFailure;
-        return { badge: "Failed", badgeTone: "warning", updatable: false, retryable: true, detail: detail };
+        var timedDetail = timeoutDetail(row.source, timed);
+        if (typeof row.retryFailure === "string" && row.retryFailure !== "") timedDetail += " " + row.retryFailure;
+        return { badge: "Failed", badgeTone: "warning", updatable: false, retryable: true, detail: timedDetail };
     }
     if (error !== "") return { badge: failed ? "Failed" : badgeText(count), badgeTone: "warning", updatable: !failed && row.count > 0, detail: errorText(error, true) };
     if (failed) return { badge: "Failed", badgeTone: "neutral", updatable: false, detail: "" };
     var note = row.note === undefined ? null : row.note;
     var badge = { badge: badgeText(count), badgeTone: count > 0 ? "accent" : "neutral" };
+    var isGitPackage = row.source === "vgs" && (row.packages || []).some(function (pkg) { return pkg.name === "vgshell-git"; });
+    var step = note && note.kind === "installHelper" ? "install-helper"
+        : note && note.kind === "aurUpgrade" ? "aur-upgrade"
+        : isGitPackage && row.count > 0 ? "rebuild" : "";
+    var plan = updatePlan({ sources: [row.source], step: step, snapshotSetting: snapshotSetting });
+    var detail = [plan.systemText, plan.snapshotDetail].filter(Boolean).join(" ");
     if (note !== null) {
         switch (note.kind) {
-        case "installHelper": return Object.assign(badge, { updatable: row.count > 0, actionText: "Install paru and update", detail: "VGS needs an AUR helper to update. " + SYSTEM_FIRST_TEXT + " The update window asks for your password if needed." });
+        case "installHelper": return Object.assign(badge, { updatable: row.count > 0, actionText: "Install paru and update", detail: "VGS needs an AUR helper to update. " + detail + " The update window asks for your password if needed." });
         case "reason":
             if (!hasOwn(SELF_REASON_TEXT, note.reason)) throw new Error("updates: self reason " + JSON.stringify(note.reason) + " has no text");
             return Object.assign(badge, { updatable: false, detail: SELF_REASON_TEXT[note.reason] });
-        case "aurUpgrade": return Object.assign(badge, { updatable: true, detail: SYSTEM_FIRST_TEXT });
+        case "aurUpgrade": return Object.assign(badge, { updatable: true, detail: detail });
         default: throw new Error("updates: row note " + JSON.stringify(note.kind) + " is not one of installHelper, aurUpgrade, reason");
         }
     }
-    var systemFirst = ["aur", "verified-file", "deb-file", "rpm-file"].indexOf(row.source) !== -1
-        || row.source === "vgs" && (row.packages || []).some(function (pkg) { return pkg.name === "vgshell-git"; });
-    return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 && systemFirst ? SYSTEM_FIRST_TEXT : "" });
+    return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 ? detail : "" });
 }
 
 // The window's rows, one per published source in the service's order:
@@ -1088,14 +1158,14 @@ function rowReading(row) {
 // source with an error keeps its row and names the error; only a source
 // with a count above zero offers its own Update, and the VGS row offers it
 // for a step that runs, also `aur-upgrade`, whose update the AUR row counts.
-function windowRows(values) {
+function windowRows(values, snapshotSetting) {
     var v = valuesOf(values);
     var sources = sourcesOf(v);
     var historical = lastKnown(v);
     var rows = [];
     for (var i = 0; i < sources.length; i++) {
         var row = sources[i];
-        var reading = rowReading(row);
+        var reading = rowReading(row, snapshotSetting);
         var packages = Array.isArray(row.packages) ? row.packages : [];
         var spinning = v.checking === true && row.checking === true;
         var actionable = v.checking === true ? row.checking === false

@@ -1963,13 +1963,14 @@ tree_is_checkout() {
   command -v git >/dev/null && top="$(git_plain -C "$root" rev-parse --show-toplevel 2>/dev/null)" && [[ $top == "$root" ]]
 }
 
-# Prints commit REV of this checkout in the describe form the header
+# Prints commit REV of REPO in the describe form the header
 # states, X.Y.Z.r<N>.g<hash>, VERSION_TEXT standing in for X.Y.Z when no
-# release tag is reachable from REV.
-describe_of() { # VERSION_TEXT REV
-  local out tag count hash
+# release tag is reachable from REV. The build plan reads VERSION from REV
+# in that case, using the bounded remote runner for the missing blob.
+describe_of() { # VERSION_TEXT REV [REPO]
+  local version="$1" repo="${3:-$root}" out tag count hash
   # The globs keep tags of v, digits and dots: v3-beta and nightly never count.
-  out="$(git_or_refuse "git=describe path=$root" -C "$root" describe --long --tags --always --abbrev=7 --match 'v[0-9]*' --exclude 'v*[!0-9.]*' "$2")" || exit 1
+  out="$(git_or_refuse "git=describe path=$repo" -C "$repo" describe --long --tags --always --abbrev=7 --match 'v[0-9]*' --exclude 'v*[!0-9.]*' "$2")" || exit 1
   if [[ $out =~ ^(.+)-([0-9]+)-g([0-9a-f]+)$ ]]; then
     tag="${BASH_REMATCH[1]}" count="${BASH_REMATCH[2]}" hash="${BASH_REMATCH[3]}"
     [[ ${tag#v} =~ $version_re ]] || refuse 1 "tag=$tag reason=not-a-version" "A Git release tag has an invalid version. Check the release tags in this VGS checkout."
@@ -1977,9 +1978,14 @@ describe_of() { # VERSION_TEXT REV
   elif [[ $out =~ ^[0-9a-f]+$ ]]; then
     # --always printed the abbreviated commit alone: no release tag is
     # reachable, so the distance is from the root.
-    count="$(git_or_refuse "git=rev-list path=$root" -C "$root" rev-list --count "$2")" || exit 1
-    [[ $count =~ ^[0-9]+$ ]] || refuse 1 "git=rev-list path=$root" "count=$count" "VGS cannot read this checkout's version history. Check the Git checkout before trying again."
-    printf '%s.r%s.g%s\n' "$1" "$count" "$out"
+    if [[ -z $version ]]; then
+      unattended_git "remote=build-version commit=$2" -C "$repo" show "$2:VERSION"
+      version="$git_out"
+      [[ $version =~ $version_re ]] || refuse 1 "version=malformed commit=$2" "VGS cannot read the build's version file."
+    fi
+    count="$(git_or_refuse "git=rev-list path=$repo" -C "$repo" rev-list --count "$2")" || exit 1
+    [[ $count =~ ^[0-9]+$ ]] || refuse 1 "git=rev-list path=$repo" "count=$count" "VGS cannot read this checkout's version history. Check the Git checkout before trying again."
+    printf '%s.r%s.g%s\n' "$version" "$count" "$out"
   else
     refuse 1 "git=describe path=$root" "VGS cannot read this checkout's version. Check the Git checkout before trying again."
   fi
@@ -2047,6 +2053,26 @@ self_main_commit() {
   [[ $git_out =~ ^([0-9a-f]{40}|[0-9a-f]{64})[[:space:]]refs/heads/main$ ]] ||
     refuse 1 "remote=unreadable url=$url" "VGS cannot read the latest update from GitHub. Check your connection, then try again."
   printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# `self build-version COMMIT` is the Updates terminal's read for paru's
+# tracked build. Read the same
+# commit its status selected, with the history and tags pkgver() needs.
+# A bare clone with tree:0 keeps commits and tags without downloading
+# historical trees and blobs (https://git-scm.com/docs/git-rev-list).
+self_build_version() { # COMMIT
+  local commit="$1"
+  [[ $commit =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || refuse 2 "build-version=invalid-commit" "VGS cannot identify the commit for this build."
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+  build_repo="$(mktemp -d)" || refuse 1 "build-version=scratch-failed" "VGS cannot prepare the build version check."
+  trap 'rm -rf -- "${build_repo:?}"' EXIT
+  unattended_git "remote=build-version commit=$commit" clone --quiet --no-local --bare --filter=tree:0 --branch main \
+    "https://github.com/$self_repository.git" "$build_repo"
+  # With no lazy fetch, a missing commit cannot start an unowned network
+  # request. The clone already holds the complete commit history of main.
+  GIT_NO_LAZY_FETCH=1 git_plain -C "$build_repo" merge-base --is-ancestor "$commit" refs/heads/main ||
+    refuse 1 "build-version=not-on-main commit=$commit" "VGS cannot find this commit on its main branch."
+  describe_of "" "$commit" "$build_repo"
 }
 
 # Prints the install method's status in FORMAT, as the header states: the
@@ -3086,6 +3112,10 @@ case "$cmd" in
         if [[ ${1:-} == --json ]]; then format=json; shift; fi
         if [[ $# -gt 0 && ( $# -ne 1 || $1 != --aur-result ) ]]; then printf 'vgshell: refused: argument=%s\nThis command does not accept that argument. Check the command help for the accepted options.\n' "$1" >&2; try_help; exit 2; fi
         self_status "$format" "$@"
+        ;;
+      build-version)
+        [[ $# == 1 ]] || refuse 2 "build-version=arguments" "VGS needs one commit for the build version check."
+        self_build_version "$1"
         ;;
       update)
         if [[ $# -gt 0 ]]; then printf 'vgshell: refused: argument=%s\nThis command does not accept that argument. Check the command help for the accepted options.\n' "$1" >&2; try_help; exit 2; fi

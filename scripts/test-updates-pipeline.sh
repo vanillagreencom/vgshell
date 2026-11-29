@@ -208,6 +208,13 @@ case "$1 $2" in
       *) echo "vgshell: refused: manager=$4 action=upgrade reason=unsupported" >&2; exit 1 ;;
     esac ;;
   "self status") [ ! -e "$FIX/fail-self-status" ] || exit 3; cat "$FIX/self.json" ;;
+  "self build-version")
+    if [ -e "$FIX/fail-build-version" ]; then
+      echo "vgshell: refused: remote=build-version" >&2
+      exit 1
+    fi
+    [ "$3" = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ] || exit 99
+    echo 0.1.0.r738.gbbbbbbb ;;
   "self update") echo "ok updated=vgs from=a to=b" ;;
   "plugin outdated") cat "$FIX/plugins.json" ;;
   "theme outdated") cat "$FIX/themes.json" ;;
@@ -840,6 +847,7 @@ row_system_failed() {
     fi
     assert "$fixture lists the clean-up skipped with its cause" result_has "Orphaned packages skipped. $cause, and clean-up runs only after a system upgrade."
     if [[ $fixture == unread-pacman ]]; then
+      assert "an unread system check says the VGS package is skipped in the plan" out_has "VGS: skip the package update because the system upgrade is unavailable"
       assert "an unread system check stores its own title and next step" outcome_is failed "System packages could not update" "VGS could not check them for updates. Update again later." ""
     fi
   done <<'ROWS'
@@ -1775,6 +1783,8 @@ row_vgs_only() {
   assert "a VGS rebuild alone drops the credential after it" before "vgshell pkg run reinstall --manager aur vgshell-git" "sudo -k"
   assert "a VGS rebuild alone restarts the running shell" has_call "vgshell restart"
   assert "a VGS rebuild alone upgrades the system before the rebuild" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run reinstall --manager aur vgshell-git"
+  assert "the VGS-only plan names the system upgrade" out_has "VGS: rebuild the VGS package after the system upgrade"
+  assert "the VGS-only plan names no AUR upgrade" out_lacks "after AUR updates"
   # The terminal plan is the product's result before permission is asked.
   assert "the single VGS plan discloses the system count and partial-upgrade reason" "$node_bin" - "$tmp/out" <<'JS'
 const assert=require("node:assert/strict"),fs=require("node:fs");
@@ -1825,6 +1835,7 @@ row_vgs_git() {
   pipeline update.sh
   assert "a package tree runs no self update" test "$(grep -c 'self update' "$tmp/seq")" == 0
   assert "a behind vgshell-git is rebuilt after the AUR" before "vgshell pkg run upgrade --manager aur" "vgshell pkg run reinstall --manager aur vgshell-git"
+  assert "the separate rebuild names the AUR only when it runs" out_has "VGS: rebuild the VGS package after AUR updates"
   assert "the credential is dropped after the rebuild" before "vgshell pkg run reinstall --manager aur vgshell-git" "sudo -k"
   assert "a replaced VGS package restarts the running shell" has_call "vgshell restart"
 }
@@ -1856,7 +1867,7 @@ row_vgs_devel() {
     error=-
     if [[ $fact == error ]]; then error=compare=failed; fi
     "${base_env[@]}" PATH="$stubs:$tools" CALLS="$calls" FIX="$fix" "$node_bin" "$source_status" report json \
-      0.1.0 package vgshell-git 0.1.0.r1.gabc1234 pacman b "${fact:-true}" paru "$error" >"$fix/self.json"
+      0.1.0 package vgshell-git 0.1.0.r1.gabc1234 pacman bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "${fact:-true}" paru "$error" >"$fix/self.json"
     assert "$pending aur=${aur:-automatic} keeps the status/count contract" "${base_env[@]}" "$node_bin" - "$tree/bin/lib/qml-library.js" "${PLUGIN:-$plugin}/UpdatesLogic.js" "$tree/shell/Commons/PageReference.js" "$fix" "$count" "$expected" "$aur" <<'JS'
 const fs = require("node:fs"), assert = require("node:assert/strict");
 const [loader, source, page, fix, count, expected, aur] = process.argv.slice(2);
@@ -1904,7 +1915,7 @@ JS
       assert "$pending aur=${aur:-automatic} Update of VGS alone runs no AUR upgrade" no_call "vgshell pkg run upgrade --manager aur"
       rm -f -- "${fix:?}/owner-asked"
     fi
-    pipeline update.sh
+    PIPE_COLUMNS=200 pipeline update.sh
     assert "$pending aur=${aur:-automatic} exits 0" test "$status" == 0
     local builds=0
     if [[ $expected != current ]]; then builds=1; fi
@@ -1922,7 +1933,8 @@ JS
       fi
     elif [[ $expected == aur ]]; then
       assert "tracked devel update has no separate rebuild" no_call "vgshell pkg run reinstall --manager aur"
-      assert "tracked devel update plans the AUR upgrade for VGS" out_has "VGS: the AUR updates install the new VGS package"
+      assert "the tracked build plan gives the actual build version" out_has "VGS: the AUR updates install the new VGS package (0.1.0.r738.gbbbbbbb)."
+      assert "the tracked build plan explains paru's version" out_has "paru's list shows the recipe's stored version, which may be older."
     elif [[ $expected == unknown ]]; then
       assert "$pending advisory failure skips the VGS rebuild" no_call "vgshell pkg run reinstall --manager aur"
       assert "$pending advisory failure is a skipped part without a protocol failure" result_has "VGS skipped. VGS could not check it for updates. Update again later."
@@ -1934,6 +1946,12 @@ JS
       if [[ $aur == "yay -Sua" ]]; then assert "configured yay retains its original argv" has_call "yay -Sua"; fi
     fi
     if [[ $expected != current ]]; then assert "$pending devel update restarts replaced VGS" has_call "vgshell restart"; fi
+    if [[ $expected == aur ]]; then
+      touch "$fix/fail-build-version"
+      PIPE_COLUMNS=200 pipeline update.sh
+      assert "an unread build version is disclosed in the plan" out_has "The build version could not be checked."
+      assert "the build version probe does not prevent the AUR upgrade" has_call "vgshell pkg run upgrade --manager aur"
+    fi
     if [[ $pending == tracked && ( $expected == current || $expected == unknown ) ]]; then
       pipeline update-source.sh aur
       assert "AUR alone reads the VGS judge" has_call "vgshell self status --json"
@@ -2334,10 +2352,10 @@ control aur-unguarded '      vgs_tui_sudo_session guard' '      :' row_aur_failu
 control session-ignores-elevator 'if [[ $replaces == 1 && $elevator == sudo ]]; then session=1; fi' 'if [[ $replaces == 1 ]] && command -v sudo >/dev/null; then session=1; fi' row_doas
 control session-without-package-step 'if [[ $replaces == 1 && $elevator == sudo ]]; then session=1; fi' 'if [[ $elevator == sudo ]]; then session=1; fi' row_snapshot
 control system-step-when-current '          else plan+=("$label: current")' '          else kept+=("$id"); plan+=("$label: current")' row_snapshot
-control aur-without-system-step '    if [[ $id == aur ]] || _updates_file_source "$id"; then more=1; fi' '    if _updates_file_source "$id"; then more=1; fi' row_full
+control aur-without-system-step 'var systemFirst = aur || files.length' 'var systemFirst = files.length' row_full UpdatesLogic.js
 control snapshot-ignores-elevator '_updates_snapshot "$snapshot_tool" "$elevator" || status=$?' '_updates_snapshot "$snapshot_tool" sudo || status=$?' row_doas
-control rebuild-by-package '[[ $vgs_step == rebuild || $vgs_step == install-helper ]]; then rebuild=1' '[[ $vgs_package == vgshell-git ]]; then rebuild=1' row_vgs_step
-control release-aur-command-unread '&& $aur_here == 1 ]]; then vgs_reason=package-manager' '&& false ]]; then vgs_reason=package-manager' row_vgs_step
+control rebuild-by-package 'var rebuild = step === "rebuild" || step === "install-helper";' 'var rebuild = input.packageName === "vgshell-git";' row_vgs_step UpdatesLogic.js
+control release-aur-command-unread '&& input.aurAvailable)' '&& false)' row_vgs_step UpdatesLogic.js
 control no-recovery "trap '_updates_failed \$?' ERR" ':' row_stopped
 control no-reboot-question '  _updates_reboot "${_updates_core[@]}"' '  :' row_reboot
 control reboot-from-earlier-upgrade '  _updates_reboot "${_updates_core[@]}"' '  _updates_reboot Hyprland' row_reboot
@@ -2346,7 +2364,9 @@ control no-desktop-is-failure 'if [[ $restart_status == 69 && $restart_first =='
 control outcome-migration-not-persisted 'if (before.version !== current.version)' 'if (false)' row_outcome_migration bin/facts
 control trap-outcome-wordless '"${_updates_failed_text:-VGS could not find the cause. Update again.}"' '"${_updates_failed_text:-}"' row_uncaused_outcomes
 control killed-outcome-wordless 'ended=failed title="$part failed" text="VGS could not find the cause. Update again."' 'ended=failed title="$part failed" text=""' row_uncaused_outcomes
-control system-plan-silent 'system_plan="System: $_updates_pending_count $update_word. System packages update first so package versions stay compatible."' 'system_plan="System: install available updates"' row_vgs_only
+control system-plan-silent 'system_plan="System: $_updates_pending_count $update_word. $system_text"' 'system_plan="System: install available updates"' row_vgs_only
+control vgs-plan-names-unused-aur 'var after = aur ? "after AUR updates" : "after the system upgrade";' 'var after = "after AUR updates";' row_vgs_only UpdatesLogic.js
+control vgs-plan-omits-build-version 'input.buildVersion ? " (" + input.buildVersion + ")."' 'input.buildVersion ? "."' row_vgs_devel UpdatesLogic.js
 control custom-config-lost 'custom_config_args=(--config "$custom_config")' 'custom_config_args=()' row_helper_configs
 control later-powers '    1) echo "Reboot later to run the updated system." ;;' '    1) "$_updates_vgshell" power reboot ;;' row_reboot
 control no-success-recheck '  _updates_recheck' '  :' row_reboot
@@ -2435,7 +2455,7 @@ control log-closes-unread "trap 'status=\$?; [[ \$status == 0 ]] || vgs_tui_clos
 control verified-file-left-out 'for arg in verified-file deb-file rpm-file flatpak mise; do' 'for arg in deb-file rpm-file flatpak mise; do' row_verified_file
 control release-file-left-out 'for arg in verified-file deb-file rpm-file flatpak mise; do' 'for arg in verified-file flatpak mise; do' row_release_file
 control release-file-unknown '      verified-file|deb-file|rpm-file|flatpak|mise) _updates_in' '      verified-file|flatpak|mise) _updates_in' row_release_file
-control release-file-unused-kept '  [[ $1 == verified-file || $1 == deb-file || $1 == rpm-file ]]' '  [[ $1 == verified-file ]]' row_release_file
+control release-file-unused-kept 'hasOwn(SOURCES, id) && /-file$/.test(id)' 'id === "verified-file"' row_release_file UpdatesLogic.js
 control verified-file-unused-kept '        [[ $status != 1 ]] || continue' '        :' row_verified_file
 control verified-file-unknown '      verified-file|deb-file|rpm-file|flatpak|mise) _updates_in' '      deb-file|rpm-file|flatpak|mise) _updates_in' row_verified_file
 control unknown-source-unchecked '_updates_refuse 2 "source=$only reason=unknown"' \

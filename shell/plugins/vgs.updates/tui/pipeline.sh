@@ -1075,12 +1075,6 @@ _updates_in() { # WORD LIST...
   return 1
 }
 
-# Whether SOURCE is a file row of the package table, whose packages are
-# files VGS fetches: verified files and release files.
-_updates_file_source() { # SOURCE
-  [[ $1 == verified-file || $1 == deb-file || $1 == rpm-file ]]
-}
-
 # updates_main all ARG... | updates_main source SOURCE ARG...: the pipeline
 # over every source, or over SOURCE alone, named as a status row names it:
 # the primary manager's id, aur, verified-file, deb-file, rpm-file,
@@ -1129,12 +1123,13 @@ _updates_main() {
   _updates_yes_flag=()
   if [[ $trust == true ]]; then _updates_yes_flag=(--yes); fi
 
-  local primary="" present=() aur_binary=""
+  local primary="" present=() file_sources=() aur_binary=""
   out="$("$_updates_vgshell" pkg detect --json)"
   facts="$(_updates_facts detect <<<"$out")"
   while read -r key value; do
     case "$key" in
       primary) primary="$value" ;;
+      file-source) file_sources+=("$value") ;;
       present)
         present+=("${value%% *}")
         if [[ ${value%% *} == aur ]]; then aur_binary="${value#* }"; fi
@@ -1155,7 +1150,7 @@ _updates_main() {
       # A file source is present wherever its primary is; it joins only
       # while its check offers one of its installed packages newer, or
       # could not be read, which leaves the step to find out.
-      if _updates_file_source "$arg"; then
+      if _updates_in "$arg" "${file_sources[@]}"; then
         status=0
         _updates_pending "$arg" || status=$?
         [[ $status != 1 ]] || continue
@@ -1185,14 +1180,15 @@ _updates_main() {
   # Each source's plan, for the box and the steps. A package source whose
   # plan the table refuses, as it refuses nix's, leaves the run.
   local -A labels=()
-  local plan=() kept=() id label vgs_package="" vgs_step="" vgs_reason="" vgs_unread=0 plugins=() themes=()
-  local primary_planned=0 elevator="" elevator_refused=""
+  local plan=() kept=() id label vgs_package="" vgs_step="" vgs_reason="" vgs_latest="" vgs_unread=0 plugins=() themes=()
+  local elevator="" elevator_refused=""
   local _updates_plan_text _updates_plan_elevator _updates_plan_elevator_refused
   if _updates_in vgs "${run[@]}" || _updates_in aur "${run[@]}"; then
     if out="$("$_updates_vgshell" self status --json)" && facts="$(_updates_facts self <<<"$out")"; then
       while read -r key value; do
         case "$key" in
           package) vgs_package="$value" ;;
+          latest) vgs_latest="$value" ;;
           step) vgs_step="$value" ;;
           reason) vgs_reason="$value" ;;
           error) _updates_diagnostic "VGS: $value"; vgs_unread=1 ;;
@@ -1214,19 +1210,15 @@ _updates_main() {
   if [[ $vgs_unread == 0 && $vgs_package == vgshell-git && $vgs_step == none && -z $vgs_reason ]]; then
     aur_ignore=(--ignore vgshell-git)
   fi
-  # The package steps besides the system's: the AUR, a file source and the
-  # VGS package. Each runs only after a successful system upgrade in this
-  # run, so the system step runs for them with nothing of its own
-  # pending, and a system step that cannot run skips them
-  # (system_blocked, the cause).
-  local more=0 system_blocked="" system_unread=0
-  for id in "${run[@]}"; do
-    if [[ $id == aur ]] || _updates_file_source "$id"; then more=1; fi
-  done
-  case "$vgs_step" in rebuild|install-helper|aur-upgrade) more=1 ;; esac
-  if [[ $mode == source && $more == 1 && -n $primary && $only != "$primary" ]]; then
-    run=("$primary" "${run[@]}")
-  fi
+  local system_text="" system_blocked="" system_unread=0
+  facts="$(_updates_facts run-sources "$primary" "$mode" "$vgs_step" "${run[@]}")"
+  run=()
+  while read -r key value; do
+    case "$key" in
+      source) run+=("$value") ;;
+      system-text) system_text="$value" ;;
+    esac
+  done <<<"$facts"
   for id in "${run[@]}"; do
     case "$id" in
       vgs|plugins|themes) kept+=("$id"); continue ;;
@@ -1247,23 +1239,23 @@ _updates_main() {
       # their system step always runs. A source of its own runs its step.
       status=0
       local system_plan="$label: install available updates" count_status=0
-      if [[ $id == "$primary" ]] && { [[ $mode == all && $id == pacman ]] || [[ $more == 1 ]]; }; then
+      if [[ $id == "$primary" ]] && { [[ $mode == all && $id == pacman ]] || [[ -n $system_text ]]; }; then
         _updates_pending "$id" || count_status=$?
         if [[ $mode == all && $id == pacman ]]; then status="$count_status"; fi
-        if [[ $more == 1 ]]; then
+        if [[ -n $system_text ]]; then
           if [[ -n $_updates_pending_count ]]; then
             local update_word=updates
             [[ $_updates_pending_count != 1 ]] || update_word=update
-            system_plan="System: $_updates_pending_count $update_word. System packages update first so package versions stay compatible."
+            system_plan="System: $_updates_pending_count $update_word. $system_text"
           else
-            system_plan="System: update count unavailable. System packages update first so package versions stay compatible."
+            system_plan="System: update count unavailable. $system_text"
           fi
         fi
       fi
       case "$status" in
         0) kept+=("$id"); plan+=("$system_plan") ;;
         1)
-          if [[ $more == 1 ]]; then kept+=("$id"); plan+=("$system_plan")
+          if [[ -n $system_text ]]; then kept+=("$id"); plan+=("$system_plan")
           else plan+=("$label: current")
           fi ;;
         *)
@@ -1276,40 +1268,42 @@ _updates_main() {
       [[ $id != "$primary" ]] || system_blocked="VGS cannot update the system"
     fi
     if [[ $id == "$primary" ]]; then
-      primary_planned=1
       elevator="$_updates_plan_elevator"
       elevator_refused="$_updates_plan_elevator_refused"
     fi
   done
   run=("${kept[@]}")
   if [[ $aur_current == 1 ]]; then plan+=("AUR: current"); fi
-  if _updates_in vgs "${run[@]}"; then
-    # paru's tracked devel vgshell-git (`aur-upgrade`) builds in this run's
-    # AUR upgrade when the AUR step runs, so VGS runs no step of its own.
-    # A run without that step, an Update of VGS alone, rebuilds it.
-    if [[ $vgs_step == aur-upgrade ]] && ! _updates_in aur "${run[@]}"; then vgs_step=rebuild; fi
-    # The status and this run each read `vgshell pkg detect`; use this
-    # run's helper state before choosing whether installation is needed.
-    if [[ $vgs_step == rebuild && -z $aur_binary ]]; then vgs_step=install-helper; fi
-    if [[ $vgs_step == install-helper && -n $aur_binary ]]; then vgs_step=rebuild; fi
-    # With no AUR helper, the `aurCommand` words run the AUR step (aur_here),
-    # and they update the release `vgshell` package from the AUR, as
-    # UpdatesLogic.publishedNote tells the Updates window. `vgshell-git`
-    # installs its helper first: its rebuild runs `<helper> -S vgshell-git`.
-    if [[ $vgs_step:$vgs_reason == none:no-aur-helper && $vgs_package == vgshell && $aur_here == 1 ]]; then vgs_reason=package-manager; fi
-    case "$vgs_step:$vgs_reason" in
-      self:) label="VGS: update VGS" ;;
-      rebuild:) label="VGS: rebuild the VGS package after AUR updates" ;;
-      install-helper:) label="VGS: install paru, then rebuild the VGS package" ;;
-      aur-upgrade:) label="VGS: the AUR updates install the new VGS package" ;;
-      none:no-aur-helper) label="VGS: the $vgs_package package is behind, and no AUR helper is here to update it" ;;
-      none:package-manager) label="VGS: the $vgs_package package updates with its package manager" ;;
-      none:nix) label="VGS: its flake updates it" ;;
-      none:) label="VGS: current" ;;
-      *) label="VGS: could not check for an update" ;;
-    esac
-    plan=("$label" "${plan[@]}")
+  local snapshot_tool="" snapshot_line="" upgrades=0 rebuild=0 replaces=0 build_version=""
+  if [[ $snapshot_setting == auto && -z $system_blocked ]]; then
+    snapshot_tool="$(_updates_snapshot_tool)" || snapshot_tool=""
   fi
+  if [[ $vgs_step == aur-upgrade && -z $system_blocked ]] && _updates_in vgs "${run[@]}" && _updates_in aur "${run[@]}"; then
+    status=0
+    build_version="$("$_updates_vgshell" self build-version "$vgs_latest" 2>"$_updates_run_dir/build-version-error")" || status=$?
+    case "$status" in
+      0) ;;
+      129|130|143) exit "$status" ;;
+      *) _updates_diagnostic "$(<"$_updates_run_dir/build-version-error")"; build_version="" ;;
+    esac
+  fi
+  facts="$(_updates_facts run-plan "$primary" "$vgs_step" "$vgs_reason" "$vgs_package" "$aur_binary" "$aur_here" \
+    "$system_blocked" "$snapshot_setting" "$snapshot_tool" "$elevator" "$build_version" "${run[@]}")"
+  while read -r key value; do
+    case "$key" in
+      vgs-step) vgs_step="$value" ;;
+      vgs-line) plan=("$value" "${plan[@]}") ;;
+      upgrades) upgrades="$value" ;;
+      rebuild) rebuild="$value" ;;
+      replaces) replaces="$value" ;;
+      snapshot-line) snapshot_line="$value" ;;
+      snapshot)
+        if [[ $value == 0 ]]; then
+          if [[ -n $snapshot_line && -n $snapshot_tool && -z $elevator ]]; then _updates_diagnostic "snapshot: $elevator_refused"; fi
+          snapshot_tool=""
+        fi ;;
+    esac
+  done <<<"$facts"
   if [[ ${#aur_command[@]} -gt 0 ]] && _updates_in aur "${run[@]}"; then plan+=("AUR: install updates after system updates"); fi
   if _updates_in plugins "${run[@]}"; then
     if _updates_outdated plugin plugins; then
@@ -1328,42 +1322,6 @@ _updates_main() {
     fi
   fi
 
-  # A snapshot and the VGS version check guard every step that replaces
-  # packages: the upgrades, the system's, a file source's and the AUR's,
-  # and the vgshell-git rebuild. The orphans follow the upgrades alone.
-  # With the system step blocked none of them runs.
-  local upgrades=0 rebuild=0 replaces=0 step_source
-  if _updates_in aur "${run[@]}" || { [[ -n $primary ]] && _updates_in "$primary" "${run[@]}"; }; then upgrades=1; fi
-  for step_source in "${run[@]}"; do
-    if _updates_file_source "$step_source"; then upgrades=1; fi
-  done
-  if _updates_in vgs "${run[@]}" && [[ $vgs_step == rebuild || $vgs_step == install-helper ]]; then rebuild=1; fi
-  if [[ $upgrades == 1 || $rebuild == 1 ]]; then replaces=1; fi
-  if [[ -n $system_blocked ]]; then replaces=0; fi
-  local snapshot_line="" snapshot_tool=""
-  if [[ $replaces == 1 ]]; then
-    if [[ $snapshot_setting == off ]]; then
-      snapshot_line="Snapshot: off in the plugin's settings"
-    elif ! snapshot_tool="$(_updates_snapshot_tool)"; then
-      snapshot_tool=""
-      snapshot_line="Snapshot: none, no snapper or timeshift found"
-    else
-      # The primary's plan names the elevation command, also when the run
-      # leaves the system step out; a refused plan leaves its refusal in
-      # elevator_refused, for the box.
-      if [[ $primary_planned == 0 && -n $primary ]]; then
-        _updates_plan "$primary" || true
-        elevator="$_updates_plan_elevator"
-        elevator_refused="$_updates_plan_elevator_refused"
-      fi
-      if [[ -n $elevator ]]; then
-        snapshot_line="Snapshot: $snapshot_tool through $elevator, first"
-      else
-        snapshot_tool=""
-        _updates_diagnostic "snapshot: $elevator_refused"; snapshot_line="Snapshot: unavailable because administrator access is not available"
-      fi
-    fi
-  fi
   # The password session serves the snapshot and the package steps, so a
   # run that replaces no package asks none.
   local session=0
@@ -1420,7 +1378,7 @@ _updates_main() {
     local skipped=() skipped_text="" i
     if [[ -n $primary ]] && _updates_in "$primary" "${run[@]}"; then skipped+=("system packages"); fi
     for id in "${run[@]}"; do
-      if _updates_file_source "$id"; then skipped+=("${labels[$id],,}"); fi
+      if _updates_in "$id" "${file_sources[@]}"; then skipped+=("${labels[$id],,}"); fi
     done
     if _updates_in aur "${run[@]}"; then skipped+=("AUR packages"); fi
     if [[ $rebuild_run == 1 ]]; then skipped+=("the VGS package"); fi
@@ -1471,8 +1429,8 @@ _updates_main() {
     case "$id" in
       vgs|plugins|themes|aur) ;;
       *)
-        if [[ $denied == 1 ]] && { [[ $id == "$primary" ]] || _updates_file_source "$id"; }; then continue; fi
-        if [[ -n $system_blocked ]] && _updates_file_source "$id"; then
+        if [[ $denied == 1 ]] && { [[ $id == "$primary" ]] || _updates_in "$id" "${file_sources[@]}"; }; then continue; fi
+        if [[ -n $system_blocked ]] && _updates_in "$id" "${file_sources[@]}"; then
           _updates_results+=("${labels[$id]} skipped. ${system_blocked^}, and these packages install against it.")
           continue
         fi

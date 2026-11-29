@@ -34,7 +34,7 @@ FocusScope {
     readonly property var values: requestState === "opening" ? Object.assign({}, published, { checking: true })
         : requestState === "failed" ? Object.assign({}, published, { checking: false, admission: "unavailable" }) : published
     readonly property var view: Logic.widgetView(values, false)
-    readonly property var rows: Logic.windowRows(values)
+    readonly property var rows: Logic.windowRows(values, shell?.settings?.snapshot)
     readonly property bool waitingForSources: view.spinning && !rows.some(row => row.spinning)
     readonly property string refreshDisabledReason: view.spinning ? "An update check is running. Wait for it to finish." : ""
     // How the last update run ended (UpdatesLogic.runOutcome), or null.

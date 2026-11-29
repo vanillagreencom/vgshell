@@ -10,16 +10,24 @@
 //
 //   facts <loader> detect           `vgshell pkg detect --json`
 //       `primary <id>` when a primary serves the system, then
-//       `present <id> <binary>` for each overlay and source
+//       `present <id> <binary>` for each overlay and source, and
+//       `file-source <id>` for each file source
 //   facts <loader> plan             `vgshell pkg plan upgrade <id>`
 //       `elevate true|false`, `elevator <command>` or
 //       `elevator-refused <refusal>` when the plan elevates, then
 //       `step <argv joined by spaces>` per step
 //   facts <loader> self             `vgshell self status --json`
 //       `error <refusal>` when the status names one; else `package <name>`
-//       when a package owns the tree, `current <version>`, `step
+//       when a package owns the tree, `current <version>`, `latest <target>`, `step
 //       self|rebuild|install-helper|aur-upgrade|none` and `reason <reason>` when a step of none
 //       names one
+//   facts <loader> run-sources <primary> <add-system> <step> [<source>...]
+//       `source <id>` in run order and `system-text <text>` when required
+//   facts <loader> run-plan <primary> <step> <reason> <package> <helper>
+//       <aur-available> <system-blocked> <snapshot-setting> <tool>
+//       <elevator> <build-version> [<source>...]
+//       `vgs-step`, `vgs-line`, `snapshot-line` when applicable, and the
+//       `upgrades`, `rebuild`, `replaces` and `snapshot` decisions as 0 or 1
 //   facts <loader> check <source>   `vgshell pkg check --json --source <source>`
 //       `count <n>` when the check counted SOURCE's updates, `error <error>`
 //       when it could not, and nothing when the system takes no package
@@ -141,7 +149,9 @@ case "detect": {
     const answer = json();
     if (!isObject(answer) || !Array.isArray(answer.overlays) || !Array.isArray(answer.sources)) refuse("detect=malformed", 1);
     if (answer.primary !== null) line("primary", answer.primary.id);
-    for (const row of answer.overlays.concat(answer.sources)) line("present", row.id + " " + row.binary);
+    const rows = answer.overlays.concat(answer.sources);
+    for (const row of rows) line("present", row.id + " " + row.binary);
+    for (const id of logic().updatePlan({ sources: rows.map(row => row.id) }).fileSources) line("file-source", id);
     break;
 }
 case "plan": {
@@ -170,8 +180,30 @@ case "self": {
         refuse("self=malformed", 1);
     if (answer.package !== null) line("package", answer.package);
     line("current", answer.current);
+    if (typeof answer.latest === "string") line("latest", answer.latest);
     line("step", answer.step);
     if (answer.reason !== null) line("reason", answer.reason);
+    break;
+}
+case "run-sources": {
+    const [primary, addSystem, step, ...sources] = process.argv.slice(4);
+    if (step === undefined) refuse("run-sources=missing-arguments", 2);
+    const plan = logic().updatePlan({ primary, addSystem: addSystem === "source", step, sources });
+    for (const id of plan.sources) line("source", id);
+    if (plan.systemText) line("system-text", plan.systemText);
+    break;
+}
+case "run-plan": {
+    const [primary, step, reason, packageName, helper, aurAvailable, systemBlocked,
+        snapshotSetting, snapshotTool, elevator, buildVersion, ...sources] = process.argv.slice(4);
+    if (buildVersion === undefined) refuse("run-plan=missing-arguments", 2);
+    const plan = logic().updatePlan({ primary, step, reason, packageName, helperPresent: helper !== "",
+        aurAvailable: aurAvailable === "1", systemBlocked: systemBlocked !== "", snapshotSetting,
+        snapshotTool, elevator, buildVersion, sources });
+    if (plan.step) line("vgs-step", plan.step);
+    if (plan.vgsLine) line("vgs-line", plan.vgsLine);
+    if (plan.snapshotLine) line("snapshot-line", plan.snapshotLine);
+    for (const key of ["upgrades", "rebuild", "replaces", "snapshot"]) line(key, Number(plan[key]));
     break;
 }
 case "check": {

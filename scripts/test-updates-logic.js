@@ -374,6 +374,11 @@ function verifySelf(logic) {
     assert.equal(Object.hasOwn(row, "secondary"), false, name);
     assert.equal(row.detail !== "", note !== null || count === null || (status.package === "vgshell-git" && count > 0), name + ": a note, joined system step or failure has its detail");
     assert.equal(row.lines.length, count !== null && status.behind === true ? 1 : 0, name);
+    const snapshotText = "This update takes a snapshot first if Snapper or Timeshift is set up.";
+    const auto = logic.windowRows(values, "auto").find(r => r.source === "vgs");
+    const off = logic.windowRows(values, "off").find(r => r.source === "vgs");
+    assert.equal(auto.detail.includes(snapshotText), want.updatable && status.package === "vgshell-git", name + ": Automatic explains when the update takes a snapshot");
+    assert.equal(off.detail, row.detail, name + ": Off adds no snapshot detail");
     seen[name] = row;
   }
   // Each reason and a failed check read apart from an update and from up
@@ -717,7 +722,8 @@ const controls = [
   ["the checked line reads the shared wording at now", "return \"Checked \" + timeText(lastCheck, now);", "return \"Checked \" + timeText(lastCheck, lastCheck);"],
   ["a source with no count reads failed in the tooltip", 'var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";', "var value = row.count;"],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
-  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 && systemFirst ? SYSTEM_FIRST_TEXT : "" });', 'return Object.assign(badge, { updatable: true, detail: row.count > 0 && systemFirst ? SYSTEM_FIRST_TEXT : "" });'],
+  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 ? detail : "" });', 'return Object.assign(badge, { updatable: true, detail: row.count > 0 ? detail : "" });'],
+  ["the VGS row discloses its automatic snapshot", 'vgs && rebuild && input.snapshotSetting === "auto"', 'vgs && rebuild && input.snapshotSetting === "off"'],
   ["a known failure cause is the row's detail", "detail: errorText(error, true) };", "detail: \"\" };"],
   ["a row's failure adds no recovery instructions", "detail: errorText(error, true) };", "detail: errorText(error) };"],
   ["the window ending names Refresh, not Open", 'return cause + " " + RETRY_ENDINGS[ending][inWindow === true ? "window" : "hint"];', 'return cause + " " + RETRY_ENDINGS[ending].hint;'],

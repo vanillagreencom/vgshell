@@ -261,6 +261,15 @@ EOF
 bound_bin "$pkg_root" "$tmp/bound-vgshell"
 g config --file "$tmp/home/.gitconfig" "url.$upstream.insteadOf" https://github.com/vanillagreencom/vgshell.git
 main_commit="$(g -C "$upstream" rev-parse main)"
+g -C "$upstream" config uploadpack.allowFilter true
+INST_BIN="$tmp/bound-vgshell" inst "an untagged build reads main's VERSION and revision" "$cfg" "$rt_empty" 0 \
+  "$(describe "$seed" "$main_commit")" "" self build-version "$main_commit"
+g -C "$seed" tag v0.2.0 "$main_commit^"
+g -C "$seed" push -q "$upstream" refs/tags/v0.2.0
+INST_BIN="$tmp/bound-vgshell" inst "a tagged build uses the release tag and revision distance" "$cfg" "$rt_empty" 0 \
+  "0.2.0.r1.g${main_commit:0:7}" "" self build-version "$main_commit"
+g -C "$upstream" tag -d v0.2.0 >/dev/null
+g -C "$seed" tag -d v0.2.0 >/dev/null
 built_commit="${main_commit:0:7}"
 built="$version_text.r7.g$built_commit"
 inst_env+=(STUB_OWNED="$pkg_root/VERSION" STUB_PACKAGE=vgshell-git STUB_PKGVER="$built")
