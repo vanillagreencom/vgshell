@@ -60,9 +60,12 @@ import "../foundation/LineBreak.js" as LineBreak
 // `addressActivated` with the address. Any other link, a page, a file or
 // a script, reads as its words. `trailingLink` names words drawn after
 // the document's last word, a no-break space apart, as a link that emits
-// `activated` with them, such as a summary's More.. link. The mode keeps
-// no page reference, cited word or space wrapping, and its ink readings
-// are its label font's first line, not the document's.
+// `activated` with them, such as a summary's More.. link. The document
+// keeps the plain mode's rhythm: every line takes the label's line box,
+// and a block gap, `space.sm`, stands between blocks, a paragraph, a list
+// item or a heading alike. The mode keeps no page reference, cited word or
+// space wrapping, and its ink readings are its label font's first line,
+// not the document's.
 T.Control {
     id: root
 
@@ -79,14 +82,19 @@ T.Control {
     // one per document position, and its links in them as
     // { start, end, words, page, tab, url }.
     property var reading: ({ text: "", links: [] })
-    // Whether the twin holds a document Qt read that readMarkdown has not,
-    // while it rewrites one, and a count that changes the twin's text
-    // whenever the colour or the trailing words do.
-    property bool unread: true
+    // Whether readMarkdown is building the document, and whether the
+    // control is complete, before which there is nothing to read.
     property bool rewriting: false
-    property int generation: 0
-    onLinkColorChanged: generation++
-    onTrailingLinkChanged: generation++
+    property bool built: false
+    // The drawn document's line box and the gap between its blocks.
+    readonly property real lineBox: label.lineBox
+    readonly property real blockGap: Theme.space.sm
+    onTextChanged: readMarkdown()
+    onMarkdownChanged: readMarkdown()
+    onLinkColorChanged: readMarkdown()
+    onTrailingLinkChanged: readMarkdown()
+    onLineBoxChanged: readMarkdown()
+    onBlockGapChanged: readMarkdown()
     property bool dottedUnderline: false
     property bool underlineAtRest: false
     readonly property alias labelItem: label
@@ -136,7 +144,7 @@ T.Control {
     onLayoutChanged: breakLines()
     onWidthChanged: breakLines()
     onWrapAtSpacesChanged: breakLines()
-    Component.onCompleted: { syncLinks(); breakLines(); }
+    Component.onCompleted: { built = true; readMarkdown(); syncLinks(); breakLines(); }
     // The selected link and the marks against its end, as the
     // [start, end) indices of `drawn`.
     readonly property var run: linked && currentLink < layout.links.length ? [layout.links[currentLink].start, marked(layout.links[currentLink].end)] : [0, 0]
@@ -146,8 +154,8 @@ T.Control {
     // follow. A new text reaches the twin before `run` follows it, so the
     // box waits for a run that lies inside the text; the twin has no
     // position past its end.
-    readonly property rect linkBox: linked && twin.length === drawn.length && run[1] > run[0] && run[1] <= drawn.length
-        ? (markdown ? markdownBox(twin.contentWidth, twin.contentHeight, twin.lineCount) : wordsBox(twin.contentWidth, twin.contentHeight, twin.lineCount))
+    readonly property rect linkBox: linked && !rewriting && shapedLength === drawn.length && run[1] > run[0] && run[1] <= drawn.length
+        ? (markdown ? markdownBox(page.contentWidth, page.contentHeight, page.lineCount) : wordsBox(twin.contentWidth, twin.contentHeight, twin.lineCount))
         : Qt.rect(0, 0, width, height)
     readonly property real ringBelow: linkBox.y + linkBox.height + Theme.focusRing.offset + Theme.focusRing.width - height
     // Each occurrence's span on each line it is laid out on, as
@@ -155,9 +163,12 @@ T.Control {
     // the pointer reaches the words and where a hovered one is underlined.
     // The Markdown mode's lines are not evenly pitched, so its spans hold
     // their line's `top` and `height` in place of a usable `line`.
-    readonly property var underlined: linked && twin.length === drawn.length
-        ? (markdown ? markdownSpans(twin.contentWidth, twin.contentHeight, twin.lineCount) : wordSpans(twin.contentWidth, twin.contentHeight, twin.lineCount))
+    readonly property var underlined: linked && !rewriting && shapedLength === drawn.length
+        ? (markdown ? markdownSpans(page.contentWidth, page.contentHeight, page.lineCount) : wordSpans(twin.contentWidth, twin.contentHeight, twin.lineCount))
         : []
+    // The length of the document that lays out `drawn`: the Markdown
+    // mode's drawn page, else the plain twin.
+    readonly property int shapedLength: markdown ? page.length : twin.length
     // The label's distance from one line's baseline to the next.
     readonly property real linePitch: label.contentHeight / Math.max(1, label.lineCount)
     readonly property real underlineThickness: Inset.underlineWidth(underline.lineWidth)
@@ -293,7 +304,7 @@ T.Control {
             const item = layout.links[index];
             let span = null;
             for (let i = item.start; i < item.end; i++) {
-                const glyph = twin.positionToRectangle(i);
+                const glyph = page.positionToRectangle(i);
                 const right = glyph.x + underline.advanceWidth(drawn.charAt(i));
                 if (span !== null && span.top === glyph.y) {
                     span.right = right;
@@ -307,8 +318,8 @@ T.Control {
     }
 
     function markdownBox(twinWidth, twinHeight, twinLines) {
-        const from = twin.positionToRectangle(run[0]);
-        const to = twin.positionToRectangle(run[1] - 1);
+        const from = page.positionToRectangle(run[0]);
+        const to = page.positionToRectangle(run[1] - 1);
         const held = drawn.slice(run[0], run[1]);
         const top = Math.floor(from.y + underline.ascent + underline.tightBoundingRect(held).y);
         const bottom = Math.ceil(to.y + underline.ascent + underlineOffset + underlineThickness);
@@ -370,6 +381,30 @@ T.Control {
             : "<font color=\"#" + part(colour.r) + part(colour.g) + part(colour.b) + "\">" + asReferences(words) + "</font>";
         return "<span style=\"white-space: pre-wrap\">" + inner + "</span>";
     }
+    // HTML, Qt's own export of the page, with every block on `lineBox`,
+    // as a fixed line height, and `blockGap` under each block but the
+    // last, in place of the margins Markdown gave it. Qt's export opens
+    // each paragraph, list item, heading and code block with its own tag
+    // and style; `white-space: pre-wrap` keeps a heading's runs of spaces
+    // as its stylesheet keeps a paragraph's. CSS properties:
+    // https://doc.qt.io/qt-6/richtext-html-subset.html
+    function spaced(html) {
+        const block = /<(p|li|pre|h[1-6])((?:\s[^>]*)?)>/g;
+        const found = [];
+        for (let match = block.exec(html); match !== null; match = block.exec(html)) found.push(match);
+        let out = "";
+        let at = 0;
+        for (let i = 0; i < found.length; i++) {
+            const match = found[i];
+            const rules = "margin-top:0px; margin-bottom:" + (i === found.length - 1 ? 0 : blockGap) + "px; line-height:" + lineBox
+                + "px; -qt-line-height-type:fixed; white-space:pre-wrap;";
+            const kept = /\sstyle="([^"]*)"/.exec(match[2]);
+            const style = kept === null ? "" : kept[1].replace(/(margin-top|margin-bottom|line-height|-qt-line-height-type|white-space)\s*:[^;]*;?/g, "");
+            out += html.slice(at, match.index) + "<" + match[1] + match[2].replace(/\sstyle="[^"]*"/, "") + " style=\"" + style + " " + rules + "\">";
+            at = match.index + match[0].length;
+        }
+        return out + html.slice(at);
+    }
 
     // The runs of the twin's characters that lie under one link, as
     // { start, end, url }. TextEdit names a link by a point alone: the
@@ -378,11 +413,11 @@ T.Control {
     // https://doc.qt.io/qt-6/qml-qtquick-textedit.html#linkAt-method
     function anchorRuns(plain) {
         const runs = [];
-        let here = twin.positionToRectangle(0);
+        let here = page.positionToRectangle(0);
         for (let at = 0; at < plain.length; at++) {
-            const next = twin.positionToRectangle(at + 1);
+            const next = page.positionToRectangle(at + 1);
             const x = next.y === here.y && next.x > here.x ? (here.x + next.x) / 2 : here.x;
-            const url = /[\u2028\u2029]/.test(plain.charAt(at)) ? "" : twin.linkAt(x, here.y + here.height / 2);
+            const url = /[\u2028\u2029]/.test(plain.charAt(at)) ? "" : page.linkAt(x, here.y + here.height / 2);
             here = next;
             if (url === "") continue;
             const last = runs[runs.length - 1];
@@ -392,8 +427,8 @@ T.Control {
         return runs;
     }
 
-    // Read the Markdown twin once Qt has read its document, then take each
-    // link's anchor out of it: Qt draws an anchor in the application
+    // Read the Markdown into the drawn page, then take each link's anchor
+    // out of it: Qt draws an anchor in the application
     // palette's link colour, which its foreground brush keeps over any
     // colour the item sets (Qt 6.11 qtextmarkdownimporter.cpp, cbEnterSpan
     // MD_SPAN_A; qquicktextnodeengine.cpp, addTextBlock). TextEdit's insert
@@ -406,28 +441,42 @@ T.Control {
     // hold what the person was asked about (docs/architecture/secrets.md),
     // and its web links read as their words. The trailing link follows
     // the document, so it stays a link while the document ends in it.
+    // Markdown sets no line height and TextEdit has none (Qt 6.12
+    // qquicktextedit_p.h), and only HTML sets a block's, so the page then
+    // turns to rich text, which keeps the document Qt read, and takes its
+    // own HTML again with each block's line box and gap (`spaced`). The
+    // check below holds that the characters came through, and
+    // tst_linktext's rhythm case that the formatting and spacing did.
     function readMarkdown() {
-        if (rewriting || !unread) return;
-        unread = false;
+        if (rewriting || !built) return;
         if (!markdown) {
             if (reading.text !== "" || reading.links.length > 0) reading = ({ text: "", links: [] });
+            if (page.text !== "") page.text = "";
             return;
         }
         rewriting = true;
-        const plain = twin.getText(0, twin.length);
+        // Cleared first: TextEdit keeps a text that equals its document's
+        // own (Qt 6.11 qquicktextedit.cpp, setText), so the same words
+        // read afresh still bring their anchors back.
+        page.text = "";
+        page.textFormat = TextEdit.MarkdownText;
+        page.text = inertMarkdown(text);
+        const plain = page.getText(0, page.length);
         const runs = anchorRuns(plain);
         const found = [];
         for (let i = runs.length - 1; i >= 0; i--) {
             const run = runs[i];
             const words = plain.slice(run.start, run.end);
             const web = /^https?:\/\/\S+$/i.test(run.url);
-            twin.remove(run.start, run.end);
-            twin.insert(run.start, web ? verbatim(words, linkColor) : verbatim(words));
+            page.remove(run.start, run.end);
+            page.insert(run.start, web ? verbatim(words, linkColor) : verbatim(words));
             if (web) found.unshift({ start: run.start, end: run.end, words: words, page: "", tab: "", url: run.url });
         }
         const join = trailingLink === "" || plain === "" ? "" : "\u00a0";
-        if (trailingLink !== "") twin.insert(twin.length, verbatim(join + trailingLink, linkColor));
-        const read = twin.getText(0, twin.length);
+        if (trailingLink !== "") page.insert(page.length, verbatim(join + trailingLink, linkColor));
+        page.textFormat = TextEdit.RichText;
+        page.text = spaced(page.getFormattedText(0, page.length));
+        const read = page.getText(0, page.length);
         rewriting = false;
         const loose = value => value.replace(/\u00a0/g, " ");
         const same = loose(read) === loose(plain + join + trailingLink);
@@ -507,8 +556,8 @@ T.Control {
         return height - label.y - label.height + (lastUnderlined ? Math.min(glyphs, label.height - underlineBottom(label.lineCount - 1)) : glyphs);
     }
 
-    implicitWidth: markdown ? twin.implicitWidth : label.implicitWidth
-    implicitHeight: markdown ? twin.implicitHeight : label.implicitHeight
+    implicitWidth: markdown ? page.implicitWidth : label.implicitWidth
+    implicitHeight: markdown ? page.implicitHeight : label.implicitHeight
     height: implicitHeight
     activeFocusOnTab: tabLinked
     Accessible.name: plain
@@ -572,31 +621,38 @@ T.Control {
         }
     }
 
-    // The Markdown mode draws this document itself, so its spans are the
-    // drawn text's own. A new colour or new trailing words set the text
-    // again, a trailing space apart from the last, which Markdown reads as
-    // nothing, so Qt reads the document afresh: TextEdit keeps a text that
-    // equals its document's own Markdown (Qt 6.11 qquicktextedit.cpp,
-    // setText).
     TextEdit {
         id: twin
+        visible: false
+        readOnly: true
+        activeFocusOnPress: false
+        selectByMouse: false
+        width: label.width
+        color: label.color
+        textFormat: TextEdit.PlainText
+        text: root.markdown ? "" : root.drawn
+        font: label.font
+        wrapMode: label.wrapMode
+        horizontalAlignment: label.horizontalAlignment
+    }
+    // The Markdown mode's document, which readMarkdown builds and which
+    // draws itself, so its spans are the drawn text's own. Its HTML names
+    // the label's font, so a new font builds it again.
+    TextEdit {
+        id: page
         visible: root.markdown
         readOnly: true
         activeFocusOnPress: false
         selectByMouse: false
         width: label.width
         color: label.color
-        textFormat: root.markdown ? TextEdit.MarkdownText : TextEdit.PlainText
-        text: root.markdown ? root.inertMarkdown(root.text) + (root.generation % 2 === 1 ? " " : "") : root.drawn
         font: label.font
         wrapMode: label.wrapMode
         horizontalAlignment: label.horizontalAlignment
-        onTextChanged: {
-            if (root.rewriting) return;
-            root.unread = true;
-            root.readMarkdown();
-        }
-        Component.onCompleted: root.readMarkdown()
+    }
+    Connections {
+        target: label
+        function onFontChanged() { root.readMarkdown(); }
     }
 
     FontMetrics {
@@ -628,7 +684,7 @@ T.Control {
     // keyboard-path: Return, Enter and Space activate the focused link
     MouseArea {
         id: pointer
-        anchors.fill: root.markdown ? twin : label
+        anchors.fill: root.markdown ? page : label
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
         onPressed: mouse => { mouse.accepted = root.onWords(mouse.x, mouse.y); }

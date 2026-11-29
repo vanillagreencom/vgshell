@@ -537,8 +537,7 @@ Item {
             clickWords(question, "More..");
             tryCompare(question, "plain", "Choose the cover\u2029Context: the old one\u2029the old cover\u2029<\u2060img src=\"file:///etc/hostname\">\u2029the new cover");
             compare(displayedTextItems(message).filter(item => item.question !== undefined).length, 1, "the open ask draws its question once");
-            const source = collect(question, n => n instanceof TextEdit && n.textFormat === TextEdit.MarkdownText, [])[0];
-            verify(source !== undefined, "Qt reads the question's Markdown");
+            verify(question.markdown && collect(question, n => n instanceof TextEdit && n.visible, []).length === 1, "Qt's reading of the Markdown draws the question");
             const fed = question.inertMarkdown(question.text);
             verify(!/!\[/.test(fed), "no image can start: " + fed);
             verify(!/<[A-Za-z\/!?]/.test(fed), "no HTML tag can start: " + fed);

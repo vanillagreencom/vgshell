@@ -668,8 +668,8 @@ Item {
             compare(inlineActivated.count, 1, "the link's words activate it");
         }
 
-        // The Markdown mode's drawn document: its TextEdit twin.
-        function markdownTwin(item) { return item.children.find(child => child instanceof TextEdit); }
+        // The Markdown mode's drawn document.
+        function markdownTwin(item) { return item.children.find(child => child instanceof TextEdit && child.visible); }
         function made(text, trailing) {
             const item = markdownLink.createObject(root, { text: text, trailingLink: trailing === undefined ? "" : trailing });
             tryVerify(() => item.plain !== "" || text === "", 1000, "the Markdown is read");
@@ -711,6 +711,34 @@ Item {
             for (const link of item.links) compare(item.plain.slice(link.start, link.end), link.words, "a link's span holds its words");
             verify(markdownTwin(item).visible, "the document draws");
             verify(!labelOf(item).visible, "the plain label does not");
+            item.destroy();
+        }
+
+        // The drawn document keeps the plain mode's rhythm: a wrapped line
+        // follows on the label's line box, and a block gap stands after a
+        // paragraph, a list item and a heading alike. The heading keeps its
+        // larger type and the list item its indent through the spacing.
+        function test_markdown_lines_and_blocks_keep_the_body_rhythm() {
+            const words = "The briefing reads the calendar, the weather and the open asks, in that order, and stops at the first question you answer.";
+            const item = made(words + "\n\n- one\n- two\n\n## Heading\n\n**Bold** " + words);
+            compare(item.plain, words + "\u2029one\u2029two\u2029Heading\u2029Bold " + words);
+            const page = markdownTwin(item);
+            const top = index => page.positionToRectangle(index).y;
+            const starts = [0];
+            for (let at = 0; at < item.plain.length; at++) if (item.plain.charAt(at) === "\u2029") starts.push(at + 1);
+            const box = item.labelItem.lineBox, gap = Theme.space.sm;
+            let second = 1;
+            while (second < starts[1] && top(second) === top(0)) second++;
+            verify(second < starts[1] - 1, "the first paragraph wraps");
+            fuzzyCompare(top(second) - top(0), box, 1, "a wrapped line follows on the line box");
+            fuzzyCompare(top(starts[1]) - top(starts[1] - 2), box + gap, 1, "a block gap follows a paragraph");
+            fuzzyCompare(top(starts[2]) - top(starts[1]), box + gap, 1, "and a list item");
+            fuzzyCompare(top(starts[4]) - top(starts[2]), 2 * (box + gap), 1, "and a heading, on one line box");
+            const body = Qt.createQmlObject("import QtQuick\nTextMetrics { text: \"Heading\" }", root);
+            body.font = item.labelItem.font;
+            verify(page.positionToRectangle(starts[3] + 7).x - page.positionToRectangle(starts[3]).x > body.advanceWidth + 1, "the heading keeps its larger type");
+            verify(page.positionToRectangle(starts[1]).x > page.positionToRectangle(0).x, "the list item keeps its indent");
+            body.destroy();
             item.destroy();
         }
 
