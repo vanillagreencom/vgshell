@@ -12,6 +12,7 @@ var TASK_TERMINALS = ["auto", "tmux", "floating"];
 var CLOUD_VISION = ["ask", "allow", "never"];
 var MEMORY_NOTES = ["ask", "save"];
 var TRANSCRIPT_CHARS = Session.TRANSCRIPT_CHARS;
+var FORWARD_CHARS = 32768;
 // The Voice setting's offers, and the lines of the home's instructions as a
 // Settings state carries them: PluginLogic's STATUS_LIST_MAX, STATUS_LABEL_MAX
 // and STATUS_TEXT_MAX bound each.
@@ -552,6 +553,10 @@ function instructionsText(text) {
 }
 
 // Return the judged message, or throw a keyed protocol error.
+function forwardKey(value) {
+    return typeof value === "string" && /^forward-[a-f0-9]{64}$/.test(value);
+}
+
 function accept(line, direction) {
     if (typeof line !== "string") fail("line-not-string");
     bounded(line);
@@ -996,18 +1001,30 @@ function accept(line, direction) {
         keys(message, ["v", "type", "gen", "revision", "grant", "label"], "allow");
         if (!grantItem({ grant: message.grant, label: message.label })) fail("allow");
         break;
+    case "forward-notice":
+        if (direction !== "shell") fail("direction-forward-notice");
+        keys(message, ["v", "type", "gen", "revision", "key", "delivery"], "forward-notice");
+        if (!forwardKey(message.key) || (message.delivery !== "delivered" && message.delivery !== "failed"))
+            fail("forward-notice");
+        break;
+    case "forward-answer":
+        if (direction !== "daemon") fail("direction-forward-answer");
+        keys(message, ["v", "type", "gen", "revision", "key", "text", "more"], "forward-answer");
+        if (!forwardKey(message.key)
+                || typeof message.more !== "boolean" || typeof message.text !== "string"
+                || message.text.length === 0 || message.text.length > FORWARD_CHARS || /[\x00-\x09\x0b-\x1f\x7f]/.test(message.text))
+            fail("forward-answer");
+        break;
     case "transcript":
         if (direction !== "daemon") fail("direction-transcript");
-        var fields = ["v", "type", "gen", "revision", "role", "text", "stage", "rev"];
-        if (message.origin !== undefined) {
-            if (message.role !== "user" || typeof message.origin !== "string" || !/^[1-9]\d{0,15}:[\s\S]{1,512}$/.test(message.origin))
-                fail("transcript-origin");
-            fields.push("origin");
-        }
-        keys(message, fields, "transcript");
+        keys(message, ["v", "type", "gen", "revision", "role", "text", "stage", "rev", "source", "origin"], "transcript");
+        if (["conversation", "preview", "context-reset"].indexOf(message.source) === -1
+                || message.source === "context-reset" && (message.role !== "user" || message.origin === null || message.stage !== "final"))
+            fail("transcript-source");
+        if (message.origin !== null && (message.role !== "user" || !Session.turnOrigin(message.origin))) fail("transcript-origin");
         if (message.role !== "user" && message.role !== "assistant") fail("transcript-role");
         if (message.stage !== "partial" && message.stage !== "final") fail("transcript-stage");
-        const retract = message.origin !== undefined && message.stage === "final";
+        const retract = message.origin !== null && message.source === "conversation" && message.stage === "final";
         if (typeof message.text !== "string" || (!retract && message.text.length === 0) || message.text.length > TRANSCRIPT_CHARS
                 || /[\x00-\x1f\x7f]/.test(message.text)) fail("transcript-text");
         if (!Number.isSafeInteger(message.rev) || message.rev < 1) fail("transcript-rev");

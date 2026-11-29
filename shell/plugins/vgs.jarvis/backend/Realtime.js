@@ -836,6 +836,15 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         }
     };
 
+    // A daemon relay has no provider input item. Give its released words
+    // their own playback account on this open conversation.
+    function beginRelay() {
+        if (live === null || live.state.kind !== "running" && !live.renewing || replyPending(live)) return null;
+        live.said = [];
+        live.delegation = Symbol("relay");
+        return live.delegation;
+    }
+
     function commentary(id, item, options = {}) {
         const session = live;
         if (session === null || session.state.kind !== "running" && !session.renewing || session.delegation !== id) return false;
@@ -1006,7 +1015,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         });
     }
 
-    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, heard });
+    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, beginRelay, heard });
 }
 
 module.exports = { create, VOICES };

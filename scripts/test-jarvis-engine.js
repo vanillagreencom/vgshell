@@ -3261,6 +3261,25 @@ async function cases(kit, server, only = null, mutation = false) {
             }, "Jarvis speaks: " + line);
         await playOut(w, playOver);
     }
+    await run("forwarded-answer", async w => {
+        await opened(w);
+        const from = control.spoken.length, cards = [], receipts = [], requests = server.requests.length;
+        const item = { content: "The build passed.", labels: ["agent"] };
+        const delivery = key => ({ gen: w.s().gen, current: () => true, open: () => cards.push(item.content),
+            spoken: () => receipts.push(key) });
+        w.tasks.voice.answer(item, delivery("spoken-answer"));
+        await w.observed(() => control.spoken.slice(from).join(" ") === "From my main brain: The build passed.",
+            "the chained voice synthesizes the forwarded answer");
+        await playOut(w);
+        assert.ok(control.labels.has("agent"));
+        assert.deepEqual(receipts, ["spoken-answer"], "playback settles the exact forwarded answer");
+        assert.deepEqual(cards, []);
+        w.runner.dispatch({ type: "voice-mute-toggle" });
+        w.tasks.voice.answer(item, delivery("muted-answer"));
+        assert.deepEqual(cards, [item.content], "a muted answer opens locally");
+        assert.deepEqual(receipts, ["spoken-answer"], "notification handoff does not settle as playback");
+        assert.equal(server.requests.length, requests, "neither relay sends the answer to the brain");
+    }, { tasks: true });
     await run("task-relay", async w => {
         const t = w.tasks;
         t.task("earlier");
@@ -3563,8 +3582,8 @@ async function taskControls(root, server) {
             ["relay-withheld-silent", "tasks.withheld(c.gen, text, turn.relay.ask ?? turn.relay.about ?? null);", "void text;", "task-release-declined"],
             ...["task-close-spoken", "task-line-failed"].map(scenario => ["relay-end-forgets-" + scenario,
                 "        if (!relay || relay.done) return;\n", "        return;\n", scenario]),
-            ["relay-reply-rules", "                const speakable = Speakable.create(LANGUAGE);\n                for (const sentence of [...speakable.push(text)",
-                "                const speakable = Speakable.create(LANGUAGE, { tools: [] });\n                for (const sentence of [...speakable.push(text)",
+            ["relay-reply-rules", "const speakable = Speakable.create(LANGUAGE);\n                if (!turn.relay.done)",
+                "const speakable = Speakable.create(LANGUAGE, { tools: [] });\n                if (!turn.relay.done)",
                 "task-permission-command"],
             ["relay-retry-captures", "if (prompt !== null && answer === null && c.retried === c.relay) {",
                 "if (false) {", "task-permission-release"],
@@ -4411,8 +4430,8 @@ async function groupPlants(root, server) {
         ["fast-fallthrough", "if (!Object.hasOwn(FAST_LINES, outcome)) {", "if (false) {", "fast-path-refused"],
         ["fast-late-account", "if (late.fast !== undefined) c.results.push(", "if (false) c.results.push(", "fast-path-interrupted"],
         ["fast-proposer", ', proposer: "matcher" };', " };", "fast-path"],
-        ["fast-heard", "if (turn.fast !== undefined || turn.labels.size === 0) return;",
-            "if (turn.labels.size === 0) return;", "fast-path-barge-in"],
+        ["fast-heard", "if (c.live !== null && turn.relay || turn.fast !== undefined || turn.labels.size === 0) return;",
+            "if (c.live !== null && turn.relay || turn.labels.size === 0) return;", "fast-path-barge-in"],
         ["fast-late", 'if (turn.phase === "fast" && turn.routing !== null) c.late.set(', "if (false) c.late.set(", "fast-path-interrupted"],
         ["history-taint", "router.observe(turn, labels);", "void reply;", "history-taint"],
         ["toggle-adoption", 'c.unbound !== null && c.unbound.state === "running" ? c.unbound : null',
@@ -4463,7 +4482,7 @@ async function groupPlants(root, server) {
         ["dictation-reply-dropped", 'settle(ok(result) ? { kind: "text", text: result.data.text }',
             'settle(ok(result) ? { kind: "text", text: "" }', "dictation-hold-turn"],
         ...["close", "lock", "daemon-end"].map(trigger => ["dictation-abort-records-on-" + trigger,
-            "            record?.cancel();\n        }, begin() { record?.begin(); } };", "        }, begin() { record?.begin(); } };",
+            "            record?.cancel();\n        }, begin() {", "        }, begin() {",
             "dictation-cancel-" + trigger]),
         ["dictation-silence-stopped", 'if (!event.speech || answer === null && utterance.collection === null) {',
             'if (answer === null && utterance.collection === null) {', "dictation-silent"],

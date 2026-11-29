@@ -7,6 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { load } = require("../bin/lib/qml-library.js");
+const { SessionRunner, unavailable } = require("../shell/plugins/vgs.jarvis/backend/session-runner.js");
+const TaskVoice = require("../shell/plugins/vgs.jarvis/backend/TaskVoice.js");
 const file = path.resolve(__dirname, "../shell/plugins/vgs.jarvis/Session.js");
 const Session = load(file);
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -1349,6 +1351,64 @@ const table = [
             assert.equal(has(step(logic, busy, event("preview", 50, { voice: "VoiceA" })), "brain-send"), false);
             assert.equal(logic.relayRefusal(busy), "busy");
         }
+        const answer = event("relay", 31, { answer: true, ask: null, labels: ["agent"], text: "Answer" });
+        for (const idle of [listening(logic, false), duplexListening(logic, false)]) {
+            assert.equal(idle.capture.kind, "open");
+            assert.equal(step(logic, idle, answer).effects.find(e => e.kind === "brain-send")?.relay.answer, true,
+                idle.engine.kind + " admits its answer while listening between turns");
+        }
+        const quiet = listening(logic, false);
+        const collecting = step(logic, quiet, callback("partial", quiet.turn, 30, { text: "My question" })).state;
+        const protectedTurn = step(logic, collecting, answer);
+        assert.deepEqual(protectedTurn.state.turn, collecting.turn);
+        assert.equal(has(protectedTurn, "capture-close") || has(protectedTurn, "brain-send"), false);
+    }],
+    ["answer-preserves-detected-speech", logic => {
+        const quiet = listening(logic, false, "dictation");
+        assert.equal(logic.relayRefusal(quiet, true), null, "an idle microphone can receive an answer");
+        const heard = step(logic, quiet, callback("collect-heard", quiet.turn, 30)).state;
+        assert.equal(heard.turn.partial, "", "no caption has arrived");
+        assert.equal(logic.relayRefusal(heard, true), "busy");
+        const answer = step(logic, heard, event("relay", 31, { answer: true, ask: null, labels: ["agent"], text: "Answer" }));
+        assert.deepEqual(answer.state.turn, heard.turn);
+        assert.equal(has(answer, "capture-close") || has(answer, "brain-send"), false);
+        const final = step(logic, answer.state, callback("final", quiet.turn, 32, { text: "My next request" }));
+        assert.equal(final.effects.find(e => e.kind === "brain-send").text, "My next request");
+    }],
+    ["forwarded-answer-retired-conversation", logic => {
+        for (const when of ["deadline", "after-admission", "after-playback"]) {
+            const initial = between(logic);
+            let at = initial.quiet.deadline - 1;
+            const deferred = [], deliveries = [];
+            const ports = unavailable();
+            let relay = null;
+            ports.brain.send = effect => { relay = effect; };
+            const runner = new SessionRunner(logic, ports, { now: () => at, set: () => ({}), clear() {} }, () => voice.session());
+            runner.state = initial;
+            const voice = TaskVoice.create({ session: logic, state: () => runner.state,
+                dispatch: input => runner.dispatch(input), defer: fn => deferred.push(fn),
+                notify: () => assert.fail("a forwarded answer has its own notification route"), log() {} });
+            voice.answer({ content: "The build is ready.", labels: ["agent"] }, {
+                gen: initial.gen, current: () => runner.state.gen === initial.gen,
+                open: () => deliveries.push("notification"), spoken: () => deliveries.push("spoken")
+            });
+            assert.equal(deferred.length, 1, "the call appeared eligible before dispatch");
+            if (when === "deadline") at = initial.quiet.deadline;
+            deferred.shift()();
+            if (when === "deadline") {
+                assert.equal(relay, null, "the quiet deadline rejects the relay before the engine sees it");
+            } else {
+                assert.equal(relay?.gen, initial.gen, "the engine received the admitted relay");
+                if (when === "after-playback") voice.spoken(relay.gen, relay.relay.text);
+                runner.dispatch({ type: "close" });
+                voice.withheld(relay.gen, relay.relay.text, null);
+                voice.spoken(relay.gen, relay.relay.text);
+            }
+            assert.equal(runner.state.conversation.kind, "ended");
+            assert.deepEqual(deliveries, [when === "after-playback" ? "spoken" : "notification"], when);
+            voice.close();
+            runner.close();
+        }
     }],
     ["preview-native-completion", logic => {
         let r = step(logic, ready(logic, { sounds: true }, "duplex"), event("preview", 50, { voice: "marin" }));
@@ -1846,7 +1906,7 @@ for (const required of ["talk-down", "talk-up", "stop", "capture-opened", "captu
     assert.equal(events.includes(required), true, required);
 const owners = {
     "capture-opened": "capture", "capture-closed": "capture", "capture-failed": "capture", "input-silent": "capture", "input-sound": "capture", "input-unbroken": "capture",
-    partial: "turn", final: "turn", "collect-failed": "turn", "brain-done": "turn", "brain-failed": "turn", "conversation-reset": "turn", cancelled: "turn", play: "turn", feedback: "turn",
+    partial: "turn", final: "turn", "collect-heard": "turn", "collect-failed": "turn", "brain-done": "turn", "brain-failed": "turn", "conversation-reset": "turn", cancelled: "turn", play: "turn", feedback: "turn",
     "playback-failed": "playback", played: "playback", flushed: "playback", tool: "turn", "tool-done": "action", approval: "turn", shown: "approval", confirm: "approval", "approval-cancel": "approval", "approval-input-failed": "approval",
     speak: "speech", "speech-due": "speech", transcript: "speech", "speech-idle": "speech", "speech-failed": "speech", delegation: "speech", "speech-input-ended": "speech", "speech-input-discarded": "speech",
     "voice-checked": "check", "voice-check-failed": "check", deadline: "quiet"
@@ -1857,7 +1917,7 @@ function fixture(type, s, at) {
         locked: false, configured: true, engine: s.engine.kind, echoCancel: s.duplex.kind === "full", settings: s.settings, shown: true, bar: "gone",
         text: "fixture", reason: type === "conversation-reset" ? "turn-limit" : "fixture", restart: RESTART, outcome: "completed", tool: "fixture", timeoutMs: 100, cancellable: true,
         interruptible: true, id: s.approval.id || "fixture", digest: s.approval.digest || "a".repeat(64), physical: true,
-        source: "key", cue: "line", always: true, grantable: true, label: "Fixture kind", role: "user", stage: "partial", rev: 1, ask: null, due: true,
+        source: "key", cue: "line", always: true, grantable: true, label: "Fixture kind", role: "user", stage: "partial", rev: 1, ask: null, due: true, waiting: true,
         result: "ready", device: "fixture.mic", capture: s.input.source || s.capture.op || 1, empty: false, speech: true, voice: "VoiceA" });
 }
 function invariants(before, e, r) {
@@ -1969,7 +2029,8 @@ try {
         ["stop-tool-cancel", 's.action.cancellation.kind !== "available"', 'false', "tool-lifetime"],
         ["brain-retain", 'if (s.brain.kind === "closed") s.brain =', 'if (true) s.brain =', "brain-lifetime"],
         ["history-reset-epoch", 'epoch: s.history.epoch + 1, reason: reason', 'epoch: s.history.epoch, reason: reason', "new-conversation"],
-        ["history-attempted-message", 'userTranscript(s, effects, e.text, 1);', 'void e.text;', "turn-limit-reset"],
+        ["history-attempted-message", 'userTranscript(s, effects, e.text, 1, s.turn.origin, "context-reset");', 'void e.text;', "turn-limit-reset"],
+        ["relay-protects-uncaptioned-input", '!s.turn.heard && s.turn.partial.trim() === ""', 's.turn.partial.trim() === ""', "answer-preserves-detected-speech"],
         ["stale-op", 'e.op === owner.op', 'true', "stale-callbacks"],
         ["close-idle", 'if (!canClose(s)) return;', 'if (!canStop(s)) return;', "control-states"],
         ["phase-priority", 'if (s.approval.kind === "held") return "confirming";', 'if (false) return "confirming";', "phase-priority"],

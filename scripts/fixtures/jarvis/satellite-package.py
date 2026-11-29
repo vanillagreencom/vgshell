@@ -4,8 +4,8 @@ for tests and sandbox scenes. A test copies it to
 <home>/.agents/skills/jarvis/scripts/jarvis-session. It opens no connection.
 
 The verbs are the installed package's `status --home HOME --main`,
-`forward --home HOME --record PATH` (scripts/lib/session.py, forward.py)
-and its setter `main-host --home HOME --set VALUE` (session.py main_host),
+`forward --home HOME --record PATH` and `forward-wait --home HOME --key KEY`
+(scripts/lib/session.py, forward.py), and its setter `main-host --home HOME --set VALUE` (session.py main_host),
 which judges VALUE by the package's role rule first and refuses one that is
 neither empty nor DEST:/abs/home with `jarvis-session: main-host=refused
 cause=setting-invalid` and exit 2, storing nothing, then prints
@@ -23,21 +23,31 @@ satellite.json beside itself, all keys optional:
              setter that cannot read the settings or write the private
              file, which refuses as settings-unreadable or
              private-file-unwritable and stores nothing;
+  "waiter":  "absent" for a package that supports forwarding but refuses
+             forward-wait as an unknown verb;
   "main":    the stored setting, "" for the main, which main-host writes;
   "reachable": the last probe's answer, true, false or null;
   "forward": {"exit": 0} delivered, {"exit": 75, "cause": KEY} queued,
-             {"exit": 2, "cause": KEY} refused.
+             {"exit": 2, "cause": KEY} refused. Optional "key" supplies a receipt;
+             "hold_receipt": true writes the accepted request and holds stdout
+             until the test ends the process;
+  "waits": keyed outcomes for forward-wait. A null outcome holds the wait;
+  "requests": rows supplied to status --main;
+  "answers": rows supplied to status --main.
 """
-import json, os, re, sys
+import json, os, re, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 state_file = os.path.join(here, "satellite.json")
 argv = sys.argv[1:]
-try:
-    with open(state_file) as source:
-        state = json.load(source)
-except FileNotFoundError:
-    state = {}
+def read_state():
+    try:
+        with open(state_file) as source:
+            return json.load(source)
+    except FileNotFoundError:
+        return {}
+
+state = read_state()
 
 
 def option(name):
@@ -107,15 +117,40 @@ if verb == "status" and "--main" in argv:
     print(json.dumps({"v": 1, "role": "satellite", "main": match[1] if match else None,
                       "reachable": reachable, "checked_at": None,
                       "cause": "setting-invalid" if not match else "main-unreachable" if reachable is False else None,
-                      "last_answer": None, "requests": []}))
+                      "last_answer": None, "requests": state.get("requests", []), "answers": state.get("answers", [])}))
     sys.exit(0)
 if verb == "forward" and "record" in call:
     answer = state.get("forward", {"exit": 0})
     if answer["exit"] == 2:
         refuse("jarvis-session: forward=refused cause=" + answer["cause"])
     queued = answer["exit"] == 75
-    print(json.dumps({"v": 1, "request": call["record"]["request"]["ref"], "key": "forward-stand-in",
-                      "state": "queued" if queued else "delivered", "forwarded": None if queued else "stand-in-1",
-                      "cause": answer.get("cause") if queued else None}))
+    receipt = {"v": 1, "request": call["record"]["request"]["ref"], "key": answer.get("key", "forward-stand-in"),
+               "state": "queued" if queued else "delivered", "forwarded": None if queued else "stand-in-1",
+               "cause": answer.get("cause") if queued else None}
+    if answer.get("hold_receipt"):
+        state.setdefault("requests", []).append({name: receipt[name] for name in ("request", "key", "state")})
+        state.setdefault("waits", {})[receipt["key"]] = None
+        with open(state_file + ".next", "w") as out:
+            json.dump(state, out)
+        os.replace(state_file + ".next", state_file)
+        while True:
+            time.sleep(0.01)
+    print(json.dumps(receipt))
     sys.exit(answer["exit"])
+if verb == "forward-wait":
+    if state.get("waiter") == "absent":
+        refuse("jarvis-session: arguments=invalid")
+    key = option("--key")
+    if not key or not re.fullmatch(r"forward-[a-f0-9]{64}", key):
+        refuse("jarvis-session: arguments=invalid")
+    while True:
+        waits = read_state().get("waits", {})
+        if key not in waits:
+            refuse("jarvis-session: forward-wait=refused cause=key-unknown")
+        outcome = waits[key]
+        if outcome is not None:
+            print(json.dumps({"v": 1, "key": key, "state": outcome["state"],
+                              "answer": outcome.get("answer"), "cause": outcome.get("cause")}))
+            sys.exit(outcome["exit"])
+        time.sleep(0.01)
 refuse("jarvis-session: arguments=invalid")

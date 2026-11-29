@@ -176,7 +176,7 @@ async function inside() {
                     gate: { kind: "down", reason: locked ? "locked" : "unconfigured" },
                     voiceMute: { kind: "off" }, capture: { kind: "closed" }, turn: { kind: "none" }, brain: { kind: "closed" },
                     playback: { kind: "idle" }, action: { kind: "none" }, approval: { kind: "none" }, fault: { kind: "none" },
-                    conversation: { kind: "ended" }, history: { kind: "current", epoch: 1 },
+                    conversation: { kind: "ended" }, history: { kind: "current", epoch: 1 }, forwardWait: { kind: "none" },
                     input: { kind: "released" }, quiet: { kind: "none" }, sound: { kind: "none" }, cue: { kind: "none" },
                     indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" }, orbSize: { kind: "normal" },
                     duplex: { kind: "half" }, toggleAt: null,
@@ -1729,7 +1729,8 @@ async function inside() {
         fs.writeFileSync(path.join(duplexGates, "transcript"), "");
         await w.wait(() => w.messages.some(m => m.type === "transcript"));
         assert.deepEqual(w.messages.filter(m => m.type === "transcript"), [{ v: 1, type: "transcript", gen: open.gen,
-            revision: hello.revision, role: "user", text: "scripted words", stage: "partial", rev: 1 }]);
+            revision: hello.revision, role: "user", text: "scripted words", stage: "partial", rev: 1,
+            source: "conversation", origin: null }]);
         await w.closeTalk(duplexGates);
         const ended = await w.wait(m => m.state.speech.kind === "closed");
         fs.writeFileSync(path.join(duplexGates, "transcript"), "");

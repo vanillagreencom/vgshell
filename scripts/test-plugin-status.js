@@ -275,7 +275,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 ["task-list", { rows: [] }, ["request"]],
                 ["audit-failures", { rows: [] }, ["request"]],
                 ["level", { level: { capture: 0, playback: 0 } }, ["request"]],
-                ["transcript", { role: "user", text: "Fixture", stage: "final", rev: 1 }, ["request"]],
+                ["transcript", { role: "user", text: "Fixture", stage: "final", rev: 1, source: "conversation", origin: null }, ["request"]],
                 ["state", { seq: 1, state: protocol.Session.initial(), phase: "down", brain: "Fixture" }, ["request"]],
                 ["status", { daemon: "ready", causes: [], cautions: [] }, ["tui-state", "refresh-shell", "main-host", "drift", "request"]]
             ]) {
@@ -283,7 +283,8 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 world.shell.shortcut = { keys: null };
                 const events = [], broken = [], queue = [];
                 root = loadReader({ ...SERVICE_IMPORTS, shell: world.shell, Gate: GATE, Protocol: protocol, Session: protocol.Session,
-                    Conversation: load(path.join(JARVIS, "Conversation.js")), conversationLog: [], outputTail: "", cause: "", childSerial: 1,
+                    Conversation: load(path.join(JARVIS, "Conversation.js")), conversationLog: [], conversationStarted: 0,
+                    outputTail: "", cause: "", childSerial: 1,
                     lifetime: { kind: "starting" }, sessionState: protocol.Session.initial(),
                     setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, startTextOver: {},
                     localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null },

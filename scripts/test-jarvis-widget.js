@@ -31,7 +31,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const KEYS = { talk: "Super+J", "voice-mute": "Super+Ctrl+M", stop: "Super+Ctrl+X", close: null, confirm: "Super+Ctrl+Y", deny: null, console: "Super+Alt+C" };
 const UNBOUND = Object.fromEntries(Object.keys(KEYS).map(key => [key, null]));
 const OPEN = { capture: { kind: "open", gen: 1, op: 2, mode: "conversation" }, conversation: { kind: "active", purpose: "conversation" } };
-const THINKING = { turn: { kind: "thinking", gen: 1, op: 4, deadline: 70 } };
+const THINKING = { turn: { kind: "thinking", gen: 1, op: 4, origin: 4, deadline: 70 } };
 function detail(regions = {}) {
     const state = Object.assign(copy(Session.initial()), { gate: { kind: "up" } }, copy(regions));
     assert.equal(Session.validate(state), true, "the fixture follows the current Session record");
@@ -475,13 +475,18 @@ voiceFaultControls();
     const matches = [...service.matchAll(/^    function conversationChanged\(previous, current\) \{\n[\s\S]*?^    \}/gm)];
     assert.equal(matches.length, 1);
     const notices = [];
-    const ctx = vm.createContext({ View: load(path.join(dir, "WidgetView.js")), notice: value => notices.push(value) });
+    let now = 1000;
+    const ctx = vm.createContext({ View: load(path.join(dir, "WidgetView.js")), notice: value => notices.push(value),
+        conversationStarted: 0, Date: { now: () => now++ } });
     const deliver = vm.runInContext("(" + matches[0][0] + ")", ctx);
-    let previous = { history: { kind: "current", epoch: 1 } };
+    let previous = { gen: 1, conversation: { kind: "active", purpose: "conversation" }, history: { kind: "current", epoch: 1 } };
     deliver(null, previous);
+    assert.equal(ctx.conversationStarted, 1000, "Talk's opening time precedes its first caption");
+    deliver(previous, previous);
+    assert.equal(ctx.conversationStarted, 1000);
     assert.equal(notices.length, 0, "startup is not a reset");
     for (const [epoch, reason] of [[2, "requested"], [3, "turn-limit"]]) {
-        const current = { history: { kind: "reset", epoch, reason } };
+        const current = { ...previous, history: { kind: "reset", epoch, reason } };
         deliver(previous, current);
         const expected = notices.length;
         deliver(current, current);
@@ -596,10 +601,79 @@ function verifyRestartNotice(service, view) {
 }
 const serviceSource = fs.readFileSync(path.join(dir, "Service.qml"), "utf8");
 verifyRestartNotice(serviceSource, load(path.join(dir, "WidgetView.js")));
+// The production decoder and service assemble a private answer. Only the
+// action of its own notice hands the full text to the Console.
+{
+    const notices = [], windows = [], acknowledgements = [];
+    const revision = "a".repeat(64), key = "forward-" + "b".repeat(64);
+    let noticeReply = "ok", locked = false;
+    const ctx = vm.createContext({ Protocol: load(path.join(dir, "JarvisProtocol.js")), outputTail: "", cause: "", lifetime: { kind: "ready" },
+        childSerial: 1, child: { running: true }, answerChunks: null, lockObservation: () => locked, broken: value => assert.fail(value),
+        send: fields => acknowledgements.push(copy(fields)),
+        shell: { manifest: { __revision: revision }, notify: { send(options, done) { notices.push({ options: copy(options), done }); return noticeReply; } },
+            surfaces: { summon(kind, payload) { windows.push([kind, JSON.parse(payload)]); return "ok"; } } } });
+    for (const name of ["receive", "forwardAnswer", "notice"]) {
+        const found = serviceSource.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(found, name);
+        ctx[name] = vm.runInContext("(" + found[0] + ")", ctx);
+    }
+    const part = (key, text, more) => ctx.receive(JSON.stringify({ v: 1, type: "forward-answer", revision, gen: 4, key, text, more }) + "\n");
+    part(key, "Private first paragraph", true);
+    assert.equal(notices.length, 0);
+    assert.deepEqual(acknowledgements, [], "a partial answer leaves the receipt pending");
+    part(key, "\nPrivate last paragraph", false);
+    const [notice] = notices;
+    assert.equal(notices.length, 1);
+    assert.deepEqual(acknowledgements, [], "a started notice leaves the receipt pending");
+    assert.ok(!JSON.stringify(notice.options).includes("Private"));
+    assert.equal(notice.options.actions.length, 1);
+    notice.done(notice.options.actions[0].id, "delivered");
+    assert.deepEqual(windows, [["window", { forwardedAnswer: "Private first paragraph\nPrivate last paragraph" }]]);
+    const acknowledgement = (key, delivery) => ({ type: "forward-notice", key, delivery });
+    const opened = acknowledgement(key, "delivered");
+    assert.deepEqual(acknowledgements, [opened], "the completed notice acknowledges its answer once");
+
+    const dismissedKey = "forward-" + "c".repeat(64);
+    part(dismissedKey, "Private answer on a dismissed notice", false);
+    notices[1].done("", "delivered");
+    assert.equal(windows.length, 1, "dismiss leaves the answer private");
+    const dismissed = acknowledgement(dismissedKey, "delivered");
+    assert.deepEqual(acknowledgements, [opened, dismissed]);
+
+    const failedKey = "forward-" + "d".repeat(64);
+    part(failedKey, "Private answer on a failed notice", false);
+    assert.deepEqual(acknowledgements, [opened, dismissed]);
+    notices[2].done("", "failed");
+    const failed = acknowledgement(failedKey, "failed");
+    assert.deepEqual(acknowledgements, [opened, dismissed, failed], "a failed completion reports failure");
+
+    noticeReply = "refused: notify=fixture";
+    const refusedKey = "forward-" + "e".repeat(64);
+    part(refusedKey, "Private answer on a refused notice", false);
+    const refused = acknowledgement(refusedKey, "failed");
+    assert.deepEqual(acknowledgements, [opened, dismissed, failed, refused], "a refusal reports failure without a callback");
+
+    noticeReply = "ok";
+    const retiredKey = "forward-" + "f".repeat(64);
+    const retiredAnswer = "Private answer from a replaced daemon";
+    part(retiredKey, retiredAnswer, false);
+    ctx.childSerial++;
+    notices[4].done(notices[4].options.actions[0].id, "delivered");
+    assert.deepEqual(windows.slice(1), [["window", { forwardedAnswer: retiredAnswer }]], "Open still displays the answer after daemon replacement");
+    assert.deepEqual(acknowledgements, [opened, dismissed, failed, refused], "a retired callback cannot acknowledge the replacement daemon");
+
+    part(retiredKey, retiredAnswer, false);
+    ctx.childSerial++;
+    locked = true;
+    notices[5].done(notices[5].options.actions[0].id, "delivered");
+    assert.equal(windows.length, 2, "a replaced daemon's notice cannot open while locked");
+    assert.deepEqual(acknowledgements, [opened, dismissed, failed, refused]);
+}
 {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-restart-control-"));
     try {
-        for (const name of ["SetupGate.js", "Session.js", "WidgetView.js", "History.js"]) fs.copyFileSync(path.join(dir, name), path.join(temp, name));
+        for (const name of ["SetupGate.js", "Session.js", "WidgetView.js", "History.js"])
+            fs.copyFileSync(path.join(dir, name), path.join(temp, name));
         const historySource = fs.readFileSync(historyFile, "utf8");
         for (const [label, file, needle, replacement] of [
             ["new category exposes a diagnostic", "WidgetView.js", '"audio": "', '"audio": "audio=fixture '],

@@ -34,8 +34,9 @@ function contract(logic) {
     assert.deepEqual(overlapping, [first, draft], "each native input owns a preview");
     assert.deepEqual(logic.update(overlapping.concat([log[0]]), retract), [first, log[0]], "only the empty completion's own provisional row is removed");
     assert.deepEqual(logic.update([first], retract), [first], "a retraction creates no row");
-    let genLog = logic.update([entry(1, "assistant", "old", "partial")], entry(2, "assistant", "new", "partial"));
-    assert.deepEqual(genLog, [entry(1, "assistant", "old", "partial"), entry(2, "assistant", "new", "partial")], "generation change appends");
+    const nextGen = { ...entry(2, "assistant", "new", "partial"), session: "session-1" };
+    const genLog = logic.update([entry(1, "assistant", "old", "partial")], nextGen);
+    assert.deepEqual(genLog, [entry(1, "assistant", "old", "partial"), nextGen], "generation change appends within retained brain context");
     let many = [];
     for (let i = 0; i < 80; i++) many = logic.update(many, entry(i, "assistant", "row" + i, "final"));
     assert.equal(many.length, 64);
@@ -48,22 +49,85 @@ function contract(logic) {
 }
 contract(Conversation);
 
+function previewBetweenTurns(logic) {
+    const Session = logic.Protocol.Session;
+    let state = Session.initial(), log = [], time = 0;
+    function dispatch(type, fields = {}) {
+        const result = Session.reduce(state, { at: ++time, type, ...fields });
+        state = result.state;
+        for (const effect of result.effects.filter(item => item.kind === "transcript")) {
+            log = logic.update(log, { ...effect, at: time, session: "child:" + state.history.epoch, started: 1 });
+        }
+        return result.effects;
+    }
+    const turn = () => ({ op: state.turn.op, gen: state.gen });
+    const caption = (text, stage) => dispatch("transcript", { ...turn(), role: "assistant", rev: time, text, stage });
+    dispatch("snapshot", { locked: false, configured: true, engine: "chained", settings: { holdToTalk: true } });
+    dispatch("say", { text: "Question about a train" });
+    caption("There is one at eight", "final");
+    dispatch("brain-done", turn());
+    assert.deepEqual(log.map(row => row.text), ["Question about a train", "There is one at eight"]);
+    const before = log;
+    assert.ok(dispatch("preview", { voice: "Fixture" }).some(e => e.kind === "brain-send" && e.preview));
+    for (const [text, stage] of [["This is how", "partial"], ["This is how I sound when I answer you.", "final"]]) {
+        assert.ok(caption(text, stage).some(e => e.kind === "transcript"), "preview still produces its live caption");
+        assert.equal(log, before, "preview leaves the conversation log untouched");
+    }
+}
+previewBetweenTurns(Conversation);
+
 // History reads its fault rows' plain words from WidgetView, whose links
 // come from the shell's PageReference.
 const historyModules = { "qs.Commons 1.0": { PageReference: load(path.resolve(__dirname, "../shell/Commons/PageReference.js")) } };
 const History = load(path.resolve(__dirname, "../shell/plugins/vgs.jarvis/History.js"), historyModules);
 const morning = new Date(2026, 10, 1, 9).getTime(), nextDay = new Date(2026, 10, 2, 9).getTime();
 const transcript = [
-    { ...entry(1, "user", "Voice question", "final"), at: morning, session: "first" },
-    { ...entry(2, "assistant", "Answer", "final"), at: morning + 1000, session: "first" },
-    { ...entry(3, "user", "Same day, other session", "final"), at: morning + 2000, session: "second" },
-    { ...entry(4, "assistant", "Next day", "final"), at: nextDay, session: "first" }
+    { ...entry(1, "user", "Voice question", "final"), at: morning + 100, started: morning, session: "first" },
+    { ...entry(1, "assistant", "Answer", "final"), at: morning + 1000, started: morning, session: "first" },
+    { ...entry(2, "user", "Same day, other call", "final"), at: morning + 2000, session: "first" },
+    { ...entry(2, "assistant", "Next day", "final"), at: nextDay, session: "second" }
 ];
-assert.deepEqual(History.messages(transcript, "").map(row => row.text), ["Voice question", "Answer", "Same day, other session", "Next day"],
-    "every session and day in one list, oldest first");
-assert.deepEqual(History.messages(transcript, "VOICE").map(row => row.text), ["Voice question"]);
-assert.deepEqual(History.messages(transcript, "jarvis").map(row => row.text), ["Answer", "Next day"], "a speaker's name matches its turns");
-assert.equal(History.messages(transcript, "missing").length, 0);
+function grouping(logic) {
+    const sessions = logic.sessions(transcript);
+    assert.deepEqual(sessions.map(row => [row.title, row.started]), [
+        ["Conversation", nextDay], ["Same day, other call", morning + 2000], ["Voice question", morning]
+    ]);
+    for (const query of ["VOICE", "Answer"]) {
+        assert.deepEqual(History.search(sessions, query).map(session => session.turns.map(row => row.text)), [["Voice question", "Answer"]]);
+    }
+    assert.equal(History.search(sessions, "Jarvis").length, 2, "a speaker matches the sessions in which they speak");
+    assert.equal(History.search(sessions, "missing").length, 0);
+    const sample = "This is how I sound when I answer you.";
+    assert.deepEqual(logic.sessions([entry(1, "assistant", sample, "final"), entry(2, "user", sample, "final"),
+        { ...entry(3, "assistant", sample, "final"), source: "conversation" }]).map(session => session.id),
+        ["session-3:3", "session-2:2"], "only the unmarked assistant preview is excluded");
+}
+grouping(Conversation);
+
+let retained = [];
+for (let i = 0; i < 70; i++) {
+    retained = Conversation.update(retained,
+        { ...entry(1, i % 2 ? "assistant" : "user", "Message " + i, "final"), started: 200, at: 300 + i });
+}
+assert.deepEqual(Conversation.sessions(retained).map(s => [s.title, s.started, s.expired, s.turns.length]), [["Message 0", 200, true, 64]]);
+
+const native = (session, origin, text, stage = "final", source = "conversation") => ({
+    ...entry(1, "user", text, stage), session, origin, source, started: session === "child:0" ? 100 : 200
+});
+const boundary = [
+    native("child:0", "4:earlier", "Again"),
+    native("child:0", "4:boundary", "At the limit"),
+    native("child:0", "4:boundary", "second seg", "partial"),
+    native("child:1", "4:boundary", "At the limit second segment", "final", "context-reset"),
+    native("child:1", "4:boundary", "second segment"),
+    native("child:1", "4:another", "Again")
+].reduce(Conversation.update, []);
+const grouped = Conversation.sessions(boundary);
+assert.deepEqual(grouped.map(session => session.turns.map(row => row.text)), [
+    ["At the limit", "second segment", "Again"], ["Again"]
+], "the reset moves the whole input once and keeps other turns in their original sessions");
+assert.equal(History.search(grouped, "Again").length, 2, "distinct requests can contain the same words");
+
 const refusal = { time: new Date(morning).toISOString(), tool: "files.delete", decision: "refuse", outcome: "cancelled", refusal: "identity", cause: null };
 const shown = History.problems([refusal], "")[0];
 assert.equal(shown.title, "Deleting a file was refused.");
@@ -140,13 +204,13 @@ for (const name of ["Session.js", "WidgetView.js", "SetupGate.js"])
     fs.copyFileSync(path.resolve(__dirname, "../shell/plugins/vgs.jarvis", name), path.join(root, name));
 let controls = 0;
 try {
-    function control(name, needle, replacement) {
+    function control(name, needle, replacement, check = contract) {
         assert.equal(source.split(needle).length - 1, 1, name + " mutation match");
         const changed = source.replace(needle, replacement);
         assert.notEqual(changed, source);
         const copy = path.join(root, name + ".js");
         fs.writeFileSync(copy, changed);
-        assert.throws(() => contract(load(copy)), assert.AssertionError, name + " must turn red");
+        assert.throws(() => check(load(copy)), assert.AssertionError, name + " must turn red");
         controls++;
     }
     const historyFile = path.resolve(__dirname, "../shell/plugins/vgs.jarvis/History.js");
@@ -164,12 +228,14 @@ try {
         assert.throws(() => faultContract(load(historyCopy, historyModules)), assert.AssertionError, "control: " + name + " must fail");
         controls++;
     }
-    control("retract-empty", 'if (next.text === "") rows.splice(index, 1);', 'if (next.text === "") rows[index] = next;');
+    control("retract-empty", "rows.splice(index, 1);", "rows[index] = next;");
     control("replace-open", "if (last !== null && open(last) && sameSegment(last, next))", "if (false && last !== null && open(last) && sameSegment(last, next))");
     control("close-final", "return entry.stage === \"partial\";", "return true;");
     control("same-role", "a.gen === b.gen && a.role === b.role", "a.gen === b.gen");
     control("same-gen", "a.gen === b.gen && a.role === b.role", "a.role === b.role");
-    control("count-ceiling", "while (rows.length > MAX_ENTRIES) rows.shift();", "");
-    control("byte-ceiling", "while (rows.length > 0 && Protocol.bytes(JSON.stringify(rows)) > MAX_BYTES) rows.shift();", "");
+    control("count-ceiling", "while (rows.length > MAX_ENTRIES) dropOldest(rows);", "");
+    control("byte-ceiling", "while (rows.length > 0 && Protocol.bytes(JSON.stringify(rows)) > MAX_BYTES) dropOldest(rows);", "");
+    control("session-generation", 'return row.session + ":" + row.gen;', "return row.session;", grouping);
+    control("preview-log", 'if (segment.source === "preview") return log;', "", previewBetweenTurns);
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
 console.log("test-jarvis-conversation: ok controls=" + controls);

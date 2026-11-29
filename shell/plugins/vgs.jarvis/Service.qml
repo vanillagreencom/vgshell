@@ -71,6 +71,8 @@ Item {
     property bool echoRefreshPending: false
     property var sessionState: null
     property var conversationLog: []
+    property double conversationStarted: 0
+    property var answerChunks: null
     // Jarvis's reply card under the bar J on the focused output, which the
     // widget's ReplyCard draws from the `replyCard` status: what it shows
     // (WidgetView.replyCard) until `replyCard.duration` after its answer
@@ -519,6 +521,7 @@ Item {
         publishEchoCancel();
         sessionState = null;
         indicatorDelivery = { kind: "unknown" };
+        answerChunks = null;
         const result = StatusPublication.write(shell.status, "detail", null);
         if (!shell.status.isOk(result)) throw new Error("jarvis: " + result);
         if (result !== "ok") return;
@@ -672,6 +675,10 @@ Item {
     }
 
     function conversationChanged(previous, current) {
+        if (current.conversation.kind !== "ended" && current.conversation.purpose === "conversation"
+                && (previous === null || previous.gen !== current.gen || previous.history.epoch !== current.history.epoch
+                    || previous.conversation.kind === "ended" || previous.conversation.purpose !== "conversation"))
+            conversationStarted = Date.now();
         if (current.history.kind !== "reset" || previous !== null && previous.history.epoch === current.history.epoch) return;
         notice(View.conversationResetNotice(current.history.reason));
     }
@@ -1265,10 +1272,39 @@ Item {
     }
 
     // One system notification; the core sends it and no other path draws it.
-    // DONE, when given, receives the pressed action's id (shell.notify.send).
+    // DONE, when given, receives the action id and delivery outcome (shell.notify.send).
     function notice(options, done) {
         const reply = shell.notify.send(options, done);
         if (reply !== "ok") console.error("jarvis: notice " + reply);
+        return reply === "ok";
+    }
+
+    function forwardAnswer(message) {
+        if (answerChunks === null) answerChunks = { key: message.key, parts: [] };
+        if (answerChunks.key !== message.key) throw new Error("jarvis: protocol=forward-answer-order");
+        answerChunks.parts.push(message.text);
+        if (message.more) return;
+        const answer = answerChunks.parts.join("");
+        answerChunks = null;
+        const serial = childSerial;
+        const done = (action, delivery) => {
+            if (delivery === "delivered" && action === "open") {
+                if (lockObservation()) delivery = "failed";
+                else if (shell.surfaces.summon("window", JSON.stringify({ forwardedAnswer: answer })) !== "ok") {
+                    console.error("jarvis: forwarded answer window could not open");
+                    delivery = "failed";
+                }
+            }
+            // The notice carries its answer across a daemon restart. Only
+            // the daemon that sent the answer can settle its receipt.
+            if (serial !== childSerial || lifetime.kind !== "ready" || !child.running) return;
+            send({ type: "forward-notice", key: message.key, delivery: delivery });
+        };
+        // The send's return accepts the operation. Delivery is known
+        // after the user acts or dismisses, or the notification fails.
+        const posted = notice({ title: "Jarvis main answered", message: "", tone: "info", icon: "vgs-letter-j",
+            actions: [{ id: "open", label: "Open answer" }] }, done);
+        if (!posted) done("", "failed");
     }
 
     function voiceRenewal(message) {
@@ -1661,6 +1697,10 @@ Item {
                     if (reach !== "ok") return;
                     continue;
                 }
+                if (message.type === "forward-answer") {
+                    forwardAnswer(message);
+                    continue;
+                }
                 if (message.type === "transcript") {
                     // A caption from an ended conversation never replaces the current one.
                     if (sessionState !== null && message.gen === sessionState.gen) {
@@ -1670,8 +1710,8 @@ Item {
                         if (reply !== "ok") return;
                         replyCaption = { gen: message.gen, role: message.role, text: message.text };
                         const segment = { gen: message.gen, role: message.role, text: message.text, stage: message.stage,
+                            source: message.source, origin: message.origin, started: conversationStarted,
                             at: Date.now(), session: childSerial + ":" + sessionState.history.epoch };
-                        if (message.origin !== undefined) segment.origin = message.origin;
                         conversationLog = Conversation.update(conversationLog, segment);
                         const history = StatusPublication.write(shell.status, "conversation", conversationLog);
                         if (!shell.status.isOk(history)) throw new Error("jarvis: " + history);

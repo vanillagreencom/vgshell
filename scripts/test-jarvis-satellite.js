@@ -4,6 +4,7 @@
 "use strict";
 const { assert, fs, path, tree, world, mutant, qmlCopy, fsFault } = require("./fixtures/jarvis/policy.js");
 const cp = require("node:child_process");
+const crypto = require("node:crypto");
 const { load } = require("../bin/lib/qml-library.js");
 const backend = path.join(tree, "shell/plugins/vgs.jarvis/backend");
 const satelliteFile = path.join(backend, "Satellite.js");
@@ -23,7 +24,12 @@ world(async () => {
         fs.copyFileSync(fixture, path.join(scripts, "jarvis-session"));
         fs.chmodSync(path.join(scripts, "jarvis-session"), 0o755);
         return { folder,
-            state: value => fs.writeFileSync(path.join(scripts, "satellite.json"), JSON.stringify(value)),
+            state: value => {
+                const next = path.join(scripts, "satellite-test.next");
+                fs.writeFileSync(next, JSON.stringify(value));
+                fs.renameSync(next, path.join(scripts, "satellite.json"));
+            },
+            snapshot: () => JSON.parse(fs.readFileSync(path.join(scripts, "satellite.json"), "utf8")),
             stored: () => JSON.parse(fs.readFileSync(path.join(scripts, "satellite.json"), "utf8")).main,
             remove: () => fs.rmSync(path.join(scripts, "jarvis-session")),
             calls: () => fs.existsSync(path.join(scripts, "calls.log"))
@@ -311,6 +317,291 @@ world(async () => {
         }
     }
 
+    async function forwardedAnswers(Satellite) {
+        const h = home(), main = "main:" + h.folder;
+        const key = digit => "forward-" + digit.repeat(64);
+        const notices = [], visible = [], logs = [], watchEnded = [];
+        let selected = main, timer = null, acknowledge = true;
+        let waiter = "current", reach = null;
+        const live = { gen: 7, conversation: { kind: "active", purpose: "conversation" }, stops: 0 };
+        const waits = {}, replies = [{ key: key("f"), request: "other", answer: "other", text: "x".repeat(24000) }];
+        const ledger = path.join(h.folder, "receipts.json");
+        const read = () => fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, "utf8")) : [];
+        function snapshot(forward) { h.state({ main: selected, reachable: true, waits, answers: replies, forward, waiter }); }
+        const start = () => Satellite.create({ home: () => h.folder, mainHost: () => selected, acceptReach: Protocol.mainReach,
+            runtime: path.join(process.env.JARVIS_TEST_ROOT, "answer-runtime"),
+            environment: { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: "/scratch/unused-agent.sock" },
+            publish(value) { reach = value; }, log: line => logs.push(line), waiting: (gen, active) => visible.push([gen, active]),
+            receipts: { read, write: rows => fs.writeFileSync(ledger, JSON.stringify(rows)) },
+            answer(item, gen, id, current, settle) {
+                notices.push([item.content, item.labels, gen, id, current()]);
+                if (acknowledge !== null) settle(acknowledge);
+            },
+            run: async (file, argv, options) => {
+                const result = await require(path.join(backend, "Child.js")).run(file, argv, options);
+                if (argv.includes("forward-wait")) watchEnded.push([argv[argv.indexOf("--key") + 1], result.kind, result.reason]);
+                return result;
+            },
+            clock: { set(fn, ms) { return timer = { fn, ms }; }, clear() { timer = null; } } });
+        let s = start();
+        const callsFor = digit => h.calls().filter(call => call.argv[0] === "forward-wait" && call.argv.includes(key(digit)));
+
+        function send(digit) {
+            const at = "2026-11-19T01:00:00.000Z";
+            return new Promise(resolve => s.executor.start({ args: { text: "Fixture request." } }, resolve,
+                () => ({ kind: "allow" }), undefined, { request: { ref: digit, at },
+                    confirmation: { ref: digit, at, method: "physical" }, session: s.session() }));
+        }
+
+        async function issue(digit, exit = 0) {
+            waits[key(digit)] = null;
+            snapshot({ key: key(digit), exit });
+            const result = await send(digit);
+            assert.equal(result.outcome, "completed");
+            await until(() => callsFor(digit).length === 1, "the package starts a wait for " + digit);
+            assert.equal(callsFor(digit)[0].env.SSH_AUTH_SOCK, undefined, "the local wait takes no SSH agent");
+        }
+
+        async function ready(digit, canSpeak, gen = 7) {
+            const count = notices.length, id = key(digit), answer = "answer-" + digit;
+            replies.push({ key: id, request: digit, answer: "previous-" + digit, text: "Previous answer." },
+                { key: id, request: digit, answer, text: "Answer " + digit });
+            waits[id] = { exit: 0, state: "answered", answer };
+            snapshot();
+            await until(() => notices.length === count + 1, "a keyed arrival delivers without advancing the reach timer: " + digit);
+            assert.deepEqual(notices.at(-1), ["Answer " + digit, ["agent"], gen, id, canSpeak]);
+            assert.ok(timer === null || timer.ms === Satellite.READ_EVERY_MS, "answer delivery does not drive fast reach polls");
+        }
+
+        try {
+            snapshot();
+            s.sync(live);
+            s.refresh();
+            await until(() => timer !== null, "initial reach read");
+            await issue("1");
+            await issue("2", 75);
+            assert.deepEqual(visible, [[7, true]], "two pending requests share a waiting line");
+            await ready("2", true);
+            assert.deepEqual(visible, [[7, true]], "one delivered answer leaves the other wait visible");
+            s.newRequest();
+            assert.deepEqual(visible, [[7, true], [7, false]], "a new request clears waiting immediately");
+            await ready("1", false);
+            assert.equal(read().length, 0, "both delivered keys retired");
+
+            await issue("3");
+            s.sync({ ...live, stops: ++live.stops });
+            assert.deepEqual(visible.at(-1), [7, false], "Stop clears the visible wait");
+            await ready("3", false);
+            await issue("4");
+            s.sync({ ...live, conversation: { kind: "ended" } });
+            assert.deepEqual(visible.at(-1), [7, false], "closing the conversation clears the visible wait");
+            await ready("4", false);
+            s.sync(live);
+
+            await issue("5");
+            waits[key("5")] = { exit: 1, state: "failed", cause: "answer-unseen" };
+            snapshot();
+            await until(() => read().length === 0, "the package's terminal negative answer retires the key");
+            assert.deepEqual(visible.at(-1), [7, false]);
+            assert.equal(notices.length, 4, "a failed package wait has no answer to present");
+
+            await issue("6");
+            acknowledge = null;
+            await ready("6", true);
+            assert.deepEqual(Object.keys(read()[0]).sort(), ["key", "ref", "route"], "the receipt stores identifiers only");
+            await issue("7");
+            await s.close();
+            assert.ok(watchEnded.some(row => row[0] === key("7") && row[1] === "stopped" && row[2] === "cancelled"),
+                "close reaps its pending package wait");
+            assert.equal(read().length, 2, "restart can recover accepted keys");
+            s = start();
+            acknowledge = true;
+            selected = "other:" + h.folder;
+            snapshot();
+            s.sync(live);
+            await s.choose("mainHost");
+            await until(() => timer !== null, "a different route reaches its own package");
+            assert.equal(callsFor("6").length, 1, "another route cannot read the old receipt");
+            selected = main;
+            snapshot();
+            s.sync(live);
+            await s.choose("mainHost");
+            await until(() => notices.length === 6, "restart recovers an unconsumed answer from its original route");
+            assert.deepEqual(notices.at(-1), ["Answer 6", ["agent"], null, key("6"), false]);
+            await until(() => callsFor("7").length === 2, "restart waits for the original still pending key");
+            await ready("7", false, null);
+            s.refresh();
+            await until(() => timer !== null, "an extra reach read");
+            assert.equal(notices.length, 7, "confirmed deliveries do not replay");
+            assert.equal(read().length, 0);
+            assert.deepEqual(logs, [], "the successful and terminal package paths need no diagnostics");
+
+            await issue("8");
+            acknowledge = false;
+            await ready("8", true);
+            assert.equal(read().length, 1, "a failed notification leaves the answer recoverable");
+            await until(() => timer !== null, "the ordinary reach timer is armed");
+            acknowledge = true;
+            timer.fn();
+            await until(() => notices.length === 9, "the ordinary reach read retries the failed notification");
+            assert.deepEqual(notices.at(-1), ["Answer 8", ["agent"], 7, key("8"), false],
+                "retry uses another notification even if the conversation survives");
+            assert.equal(read().length, 0, "only a successful retry retires the key");
+
+            // A package already able to forward can lack the newer read.
+            // Probe the changed route before any request leaves the host.
+            selected = "old:" + h.folder;
+            waiter = "absent";
+            snapshot();
+            await s.choose("mainHost");
+            await until(() => reach.host === "old", "the package without the wait verb is reported");
+            assert.deepEqual(reach, { kind: "unavailable", host: "old", cause: "package-old" });
+            assert.equal(s.executor.available(), false);
+            const sent = h.calls().filter(call => call.argv[0] === "forward").length;
+            assert.deepEqual(await send("9"), { outcome: "failed", content: "fleet-forward:package-old" });
+            assert.equal(h.calls().filter(call => call.argv[0] === "forward").length, sent,
+                "an old package accepted no forward");
+            waiter = "current";
+            snapshot();
+            await until(() => timer !== null, "the old package can be rechecked");
+            timer.fn();
+            await until(() => s.executor.available(), "updating the package restores the route");
+        } finally { await s.close(); }
+    }
+
+    function sendReceipt(s, ref) {
+        const at = "2026-11-19T01:00:00.000Z";
+        return new Promise(resolve => s.executor.start({ args: { text: "Fixture request." } }, resolve,
+            () => ({ kind: "allow" }), undefined, { request: { ref, at },
+                confirmation: { ref, at, method: "physical" }, session: s.session() }));
+    }
+
+    async function receiptRecovery(Satellite, through) {
+        const h = home(), main = "fixture:/main";
+        const route = value => crypto.createHash("sha256").update(JSON.stringify([h.folder, value])).digest("hex");
+        const key = "forward-" + "f".repeat(64), ref = "interrupted";
+        const reservation = { key: null, ref, route: route(main) };
+        const unaccepted = { ...reservation, ref: "unaccepted" };
+        const reply = { key, request: ref, answer: "late-reply", text: "Recovered answer." };
+        let ledger = [], timer = null, at = 0, childResult;
+        const notices = [];
+        const child = require(path.join(backend, "Child.js"));
+        const start = () => Satellite.create({ home: () => h.folder, mainHost: () => main, acceptReach: Protocol.mainReach,
+            environment: { PATH: process.env.PATH, HOME: process.env.HOME },
+            receipts: { read: () => ledger, write: rows => { ledger = rows; } },
+            answer(item, gen, id, current, settle) {
+                notices.push([item.content, gen, id, current()]);
+                settle(true);
+            },
+            clock: { set(fn, ms) { return timer = { fn, ms }; }, clear() { timer = null; } }, now: () => at,
+            publish() {}, log() {},
+            run: async (file, argv, options) => {
+                const result = await child.run(file, argv, options);
+                if (argv.includes("--record")) childResult = result;
+                return result;
+            }
+        });
+        const live = { gen: 1, conversation: { kind: "active", purpose: "conversation" }, stops: 0 };
+        let old = start(), replacement;
+        try {
+            h.state({ main, reachable: true, forward: { exit: 75, key, hold_receipt: true } });
+            old.sync(live);
+            old.refresh();
+            await until(() => old.executor.available(), "the package wait contract is usable");
+            const sending = sendReceipt(old, ref);
+            assert.deepEqual(ledger, [reservation], "the authorized correlation is durable before the package accepts it");
+            await until(() => h.snapshot().requests?.some(row => row.key === key), "the package retains its queued request before stdout");
+            assert.equal(childResult, undefined, "the package has not reported a result");
+            const accepted = h.snapshot();
+            await old.close();
+            assert.equal(childResult?.reason, "cancelled", "managed close cancels its still-running package child");
+            assert.equal((await sending).outcome, "unknown", "no receipt arrived on stdout");
+            assert.deepEqual(ledger, [reservation], "the closed owner leaves its durable reservation in place");
+            assert.deepEqual(notices, []);
+
+            // Simulate an earlier provisional record whose package call did
+            // not accept. An absence read before the old process grace
+            // cannot distinguish it from a still-running forward.
+            ledger = [reservation, unaccepted];
+            if (through === "answer") {
+                accepted.requests = [];
+                accepted.answers = [reply];
+                accepted.waits[key] = { exit: 0, state: "answered", answer: reply.answer };
+            }
+            h.state(accepted);
+            replacement = start();
+            replacement.sync(live);
+            replacement.refresh();
+            await until(() => timer !== null, "the first replacement read schedules a second read");
+            assert.deepEqual(ledger, [reservation, unaccepted], "the old process grace keeps provisional references");
+            assert.ok(timer.ms < Satellite.READ_EVERY_MS, "recovery wakes at the grace deadline");
+
+            if (through === "answer") {
+                at += timer.ms;
+                h.state({ ...accepted, requests: null, answers: [] });
+                timer.fn();
+                await until(() => timer?.ms === Satellite.READ_EVERY_MS, "a partial package reading has ended");
+                assert.deepEqual(ledger, [reservation, unaccepted], "a partial status cannot retire references");
+                h.state({ ...accepted, requests: [{ key: "forward-" + "e".repeat(64), request: ref, state: "read" }] });
+                replacement.refresh();
+                await until(() => timer !== null, "a complete ambiguous package reading has ended");
+                assert.deepEqual(ledger, [reservation], "an ambiguous reference does not bind an arbitrary key");
+                assert.deepEqual(notices, []);
+            } else at += timer.ms;
+            h.state(accepted);
+            replacement.refresh();
+            if (through === "request") {
+                await until(() => ledger[0]?.key === key, "the replacement recovers a key from the package's requests");
+                assert.deepEqual(ledger, [{ ...reservation, key }]);
+                h.state({ ...accepted, requests: [], answers: [reply],
+                    waits: { [key]: { exit: 0, state: "answered", answer: reply.answer } } });
+            }
+            await until(() => notices.length === 1, "the replacement uses the recovered key to match the answer");
+            assert.deepEqual(notices, [[reply.text, null, key, false]], "a recovered answer goes to notification after restart");
+            assert.deepEqual(ledger, [], "successful notification and proven absence release their own slots");
+        } finally { await old.close(); await replacement?.close(); }
+    }
+
+    async function receiptCapacity(Satellite) {
+        const h = home(), first = "old:/first", second = "other:/second", third = "fixture:/third";
+        const route = value => crypto.createHash("sha256").update(JSON.stringify([h.folder, value])).digest("hex");
+        const rowsFor = (remote, count, base) => Array.from({ length: count }, (_, index) =>
+            ({ route: route(remote), key: "forward-" + (index + base).toString(16).padStart(64, "0"), ref: base + "-" + index }));
+        const initial = [...rowsFor(first, 16, 1), ...rowsFor(second, 15, 17)];
+        const newest = { route: route(third), ref: "replacement", key: "forward-" + "f".repeat(64) };
+        const waits = Object.fromEntries([...initial, newest].map(row => [row.key, null]));
+        const seen = [];
+        let ledger = initial, main = third, timer = null;
+        const s = Satellite.create({ home: () => h.folder, mainHost: () => main, acceptReach: Protocol.mainReach,
+            environment: { PATH: process.env.PATH, HOME: process.env.HOME },
+            receipts: { read: () => ledger, write: rows => { ledger = rows; } },
+            answer(item, _gen, key, _current, settle) { seen.push([item.content, key]); settle(true); },
+            clock: { set(fn, ms) { return timer = { fn, ms }; }, clear() { timer = null; } }, publish() {}, log() {} });
+        const state = { main, reachable: true, waits, forward: { exit: 0, key: newest.key } };
+        try {
+            h.state(state);
+            s.sync({ gen: 1, conversation: { kind: "active", purpose: "conversation" }, stops: 0 });
+            s.refresh();
+            await until(() => s.executor.available(), "the new route is ready");
+            assert.equal((await sendReceipt(s, newest.ref)).outcome, "completed", "a full earlier route leaves a replacement slot");
+            assert.deepEqual(ledger, [...initial, newest], "no accepted original was displaced");
+            const before = h.calls().filter(call => call.argv[0] === "forward").length;
+            assert.deepEqual(await sendReceipt(s, "over-cap"), { outcome: "failed", content: "fleet-forward:answer-receipts-full" });
+            assert.equal(h.calls().filter(call => call.argv[0] === "forward").length, before, "global exhaustion refuses before the package runs");
+            assert.deepEqual(ledger, [...initial, newest]);
+
+            const original = initial[0], answer = "original-reply";
+            main = first;
+            h.state({ ...state, main, answers: [{ key: original.key, request: original.ref, answer, text: "Original answer." }],
+                waits: { ...waits, [original.key]: { exit: 0, state: "answered", answer } } });
+            await s.choose("mainHost");
+            await until(() => seen.length === 1, "returning to the original route still delivers its answer");
+            assert.deepEqual(seen, [["Original answer.", original.key]]);
+            assert.deepEqual(ledger, [...initial.slice(1), newest], "only completing the original answer releases its slot");
+            assert.ok(timer === null || timer.ms === Satellite.READ_EVERY_MS);
+        } finally { await s.close(); }
+    }
+
     async function handoff(Satellite) {
         for (const [label, state] of [["package names this computer", {}], ["package names another main", { main: "other:/srv/jarvis" }]]) {
             const h = home(), other = home();
@@ -523,6 +814,12 @@ world(async () => {
     console.log("case=startup passed");
     await handoff(require(satelliteFile));
     console.log("case=handoff passed");
+    await forwardedAnswers(require(satelliteFile));
+    console.log("case=forwarded-answers passed");
+    for (const through of ["request", "answer"]) await receiptRecovery(require(satelliteFile), through);
+    console.log("case=forward-receipt-recovery passed");
+    await receiptCapacity(require(satelliteFile));
+    console.log("case=forward-receipt-capacity passed");
     await leasePublication(require(satelliteFile));
     console.log("case=lease-publication passed");
     await grantEnds(require(satelliteFile));
@@ -532,6 +829,18 @@ world(async () => {
 
     const sessionFile = path.join(backend, "SessionCommand.js");
     for (const [name, file, needle, replacement, check] of [
+        ["answer-new-request", satelliteFile, "item.request === request && item.binding === binding",
+            "item.binding === binding", forwardedAnswers],
+        ["answer-failed-settlement", satelliteFile, "if (success === true) retireReceipt(id, item);",
+            "if (success === true || success === false) retireReceipt(id, item);", forwardedAnswers],
+        ["old-answer-package", satelliteFile, 'if (ARGUMENTS.test(result.stderr)) return "package-old";',
+            'if (ARGUMENTS.test(result.stderr)) { waitRoute = route; return ""; }', forwardedAnswers],
+        ["answer-receipt-close", satelliteFile, "pending.set(receiptId(issuing), issuing);\n                saveReceipts();",
+            "pending.set(receiptId(issuing), issuing);", Satellite => receiptRecovery(Satellite, "answer")],
+        ["answer-receipt-grace", satelliteFile, "const recoverAfter = now() + REPLACEMENT_GRACE_MS;",
+            "const recoverAfter = now();", Satellite => receiptRecovery(Satellite, "answer")],
+        ["answer-route-capacity", satelliteFile, " || pending.size >= STORED_RECEIPTS",
+            "", receiptCapacity],
         ["caller-claim", satelliteFile, 'if (claims(call.args.text)) return failed("caller-claim");', "", live],
         ["session-lease-retirement", satelliteFile, "fs.unlinkSync(held.file.path);", "void held.file.path;", grantEnds],
         ["session-identity", satelliteFile, 'const uuid = crypto.randomUUID();', 'const uuid = "00000000-0000-4000-8000-000000000000";', grantEnds],
@@ -558,8 +867,8 @@ world(async () => {
             "Object.assign(picked, kept);", live],
         ["host-mismatch", satelliteFile, ' || answer.role === "satellite" && answer.main !== host', "", readings],
         ["package-host-admission", satelliteFile, " && acceptReach(held)", "", readings],
-        ["empty-startup", satelliteFile, "        const value = mainHost();\n",
-            '        const value = mainHost();\n        if (value === "") return { kind: "main" };\n',
+        ["empty-startup", satelliteFile, "        const value = mainHost();\n        const location = locate();\n",
+            '        const value = mainHost();\n        if (value === "") return { kind: "main" };\n        const location = locate();\n',
             Satellite => startup(Satellite, "empty field reports retained main")]
     ]) {
         await mutant(file, name, needle, replacement, check, "Satellite.js");
