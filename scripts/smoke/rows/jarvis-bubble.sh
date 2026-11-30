@@ -32,6 +32,12 @@
 # 20261130T091635Z-8574, 2026-11-30, world pressure under the limit). With
 # the Gallery shown a close's warm window also misses frames, so those
 # opens are read and printed, not judged.
+# The leak check runs twelve opens and closes, every other one a call
+# whose console read a hyprctl stand-in fails, so it maps and is never
+# placed. It must leave the compositor's vgs:layer count at its base, no
+# Jarvis layer shown and the shell's VmRSS within a provisional bound
+# that no reading calibrates yet. A copy that holds its mapped layer must
+# fail both layer readings.
 # Jarvis's words are read as the bubble hands them to Words, published at
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
@@ -1255,6 +1261,87 @@ cp -p -- "$jarvis_bubble_motion_config" "$home/.config/vgshell/shell.json.next"
 mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
 expect "the shell reloads its glass after the motion reading" ok ipc shell reloadConfig
 expect_poll "the shell's Hyprland layer returns after the motion reading" "$jarvis_bubble_motion_layer_was" jarvis_bubble_motion_layer
+# The leak check (VGS-2660): twelve opens and closes, every other one a
+# call the console read never places, so the overlay maps its layer and
+# draws nothing, must leave the compositor's vgs:layer count where it
+# began, no Jarvis layer shown, and the shell's resident size within
+# jarvis_bubble_leak_kib of its reading after the first two. A stand-in
+# for the shell's hyprctl fails only the window-state read (Dispatch.js
+# WINDOW_STATE_REQUEST, the batch of j/clients), which leaves the call
+# unplaced. The resident bound is provisional: no reading calibrates it
+# yet, so each cycle prints the shell's VmRSS for the Home run to set it.
+jarvis_bubble_leak_cycles=12
+jarvis_bubble_leak_kib=32768
+# shellcheck disable=SC2016 # the stand-in's own arguments, expanded when it runs
+printf '#!/usr/bin/env bash\n[[ $# == 2 && $1 == --batch && $2 == *j/clients* ]] && exit 1\nexec %q "$@"\n' "$hyprctl_bin" >"$shim/hyprctl.unplaced"
+chmod 755 "$shim/hyprctl.unplaced"
+expected_errors+=('jarvis: console-box=refused: windows=read-failed windows=failed status=1')
+# The Jarvis layer: `presented`, `mapped` while shown and presenting
+# nothing, `unmapped`, or `rows=N` for more than one shown.
+jarvis_bubble_leak_state() {
+  ipc smoke layerWindows vgs.jarvis | py_reply '
+import json,sys
+rows=[r for r in json.load(sys.stdin) if r["shown"] or r["visible"]]
+print("unmapped" if not rows else "rows=%d"%len(rows) if len(rows)>1 else "presented" if rows[0]["presented"] else "mapped")'
+}
+# `clean` when the compositor maps BASE vgs:layer surfaces, else the
+# difference.
+jarvis_bubble_leak_layers() { # BASE
+  local count
+  count="$(layer_count vgs:layer)" || return 1
+  [[ $count =~ ^[0-9]+$ ]] || { echo "count=$count"; return 0; }
+  if ((count == $1)); then echo clean; else echo "layers=$((count - $1))"; fi
+}
+# One open and close, placed or unplaced; `wait` waits for the layer to
+# unmap after the close, which the planted hold below never does.
+jarvis_bubble_leak_cycle() { # placed|unplaced wait|nowait
+  if [[ $1 == placed ]]; then shim_hyprctl real; else shim_hyprctl unplaced; fi
+  jarvis_key_talk_down
+  if [[ $1 == placed ]]; then
+    expect_poll "the leak check's placed call presents its overlay" presented jarvis_bubble_leak_state
+  else
+    expect_poll "a call the console read never places maps its layer and presents nothing" mapped jarvis_bubble_leak_state
+  fi
+  jarvis_key_talk_up
+  if [[ $(jarvis_key_state conversation) != ended ]]; then
+    expect "Close ends the leak check's call" ok ipc vgs.jarvis invoke close ''
+  fi
+  expect_poll "the leak check's call ends" ended jarvis_key_state conversation
+  shim_hyprctl real
+  [[ $2 == nowait ]] || expect_poll "the leak check's layer unmaps after its close" hidden jarvis_bubble_motion_hidden
+}
+jarvis_bubble_leak_check() { # BASE
+  expect_poll "opens and closes leave no extra layer surface" clean jarvis_bubble_leak_layers "$1"
+  expect "opens and closes leave no Jarvis layer shown" hidden jarvis_bubble_motion_hidden
+}
+# `within` when the resident size grew by at most the bound, `unread`
+# when either reading is missing, else the growth.
+jarvis_bubble_leak_rss() { # WARM_KIB END_KIB BOUND_KIB
+  if [[ ! $1 =~ ^[1-9][0-9]*$ || ! $2 =~ ^[1-9][0-9]*$ ]]; then echo "unread warm=$1 end=$2"
+  elif (($2 - $1 <= $3)); then echo within
+  else echo "grew_kib=$(($2 - $1))"
+  fi
+}
+jarvis_bubble_leak_count() { # COUNT
+  if [[ $1 =~ ^[0-9]+$ ]]; then echo ok; else echo "count=$1"; fi
+}
+jarvis_bubble_leak_control() { # BASE
+  (failures=0 behaviour_failures=0
+   jarvis_bubble_leak_check "$1" >"$sandbox/jarvis-bubble-leak-control.log" 2>&1
+   echo "$failures")
+}
+jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
+expect "the leak check reads its base layer count" ok jarvis_bubble_leak_count "$jarvis_bubble_leak_base"
+jarvis_bubble_leak_warm=0
+for ((jarvis_bubble_leak_n = 1; jarvis_bubble_leak_n <= jarvis_bubble_leak_cycles; jarvis_bubble_leak_n++)); do
+  if ((jarvis_bubble_leak_n % 2)); then jarvis_bubble_leak_cycle placed wait; else jarvis_bubble_leak_cycle unplaced wait; fi
+  shell_memory_note
+  ((jarvis_bubble_leak_n != 2)) || jarvis_bubble_leak_warm="$rss_kib"
+done
+jarvis_bubble_leak_check "$jarvis_bubble_leak_base"
+printf '        jarvis_bubble_leak rss_warm_kib=%s rss_end_kib=%s bound_kib=%s\n' "$jarvis_bubble_leak_warm" "$rss_kib" "$jarvis_bubble_leak_kib"
+expect "the shell's resident size stays within the leak bound over the opens and closes" within \
+  jarvis_bubble_leak_rss "$jarvis_bubble_leak_warm" "$rss_kib" "$jarvis_bubble_leak_kib"
 jarvis_bubble_begin
 # One long request: the scripted brain states a step at once, a second step
 # behind its gate and the answer behind the reply gate. Each line's playback
@@ -1712,6 +1799,27 @@ expect "control: the same host disappears after acquisition" ok ipc smoke layerW
 expect "control: ignoring presentation fails lost-host capture teardown" 2 jarvis_bubble_loss_control
 jarvis_key_talk_up
 jarvis_key_stop
+jarvis_disable
+# The leak check's control: a disposable copy whose overlay, once mapped,
+# keeps its layer after the call ends. The same check must turn red on
+# both its readings.
+jarvis_bubble_select
+python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); assert not p.is_symlink()
+s=p.read_text(); needle="    readonly property bool shown: mapWanted || rest > 0\n"
+assert s.count(needle)==1
+changed=s.replace(needle, "    property bool held: false\n    onMapWantedChanged: if (mapWanted) held = true\n    readonly property bool shown: mapWanted || rest > 0 || held\n")
+assert changed!=s
+p.write_text(changed)
+PY
+jarvis_rescan
+jarvis_enable
+jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
+jarvis_bubble_leak_cycle unplaced nowait
+expect "control: a planted hold fails both leak readings" 2 jarvis_bubble_leak_control "$jarvis_bubble_leak_base"
+jarvis_key_talk_up
 jarvis_disable
 rm -f -- "${home:?}/.local/state/vgshell/jarvis/voice-mute.json"
 rm -f -- "${home:?}/.local/state/vgshell/jarvis/hidden.json"
