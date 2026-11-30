@@ -197,6 +197,12 @@ var TOKENS = {
         // with, so the readability judge's 3:1 boundary floor holds on
         // every resting surface.
         borderControl: color("mix(mix({palette.background}, {palette.foreground}, 0.075), contrast({palette.background}), 0.5)"),
+        // The resting outline of a box a label names, a text field, a list
+        // (Select) or a bordered button: halfway from the background to
+        // `borderControl`, below the boundary floor, since the box's text
+        // and its place name it; hover and focus hold the floor (owner,
+        // Slack 1794791406.335879; VGS-2341).
+        borderRest: color("mix({palette.background}, {color.borderControl}, 0.5)"),
         text: color("{palette.foreground}"),
         textHeading: color("mix({palette.foreground}, contrast({palette.background}), 0.55)"),
         textMuted: faded(0.21),
@@ -588,7 +594,7 @@ var TOKENS = {
                 foreground: color("{color.text}"),
                 hover: color("{color.surfaceHover}"),
                 pressed: color("{color.surfaceRaised}"),
-                border: color("{color.borderStrong}")
+                border: color("{color.borderRest}")
             }),
             tertiary: merge(variant("button.variant.tertiary", "{color.surface}", 500, "palette.foreground", "palette.foreground"), {
                 foreground: color("{color.text}"),
@@ -740,8 +746,10 @@ var TOKENS = {
         paddingX: step(2.5),
         searchPadding: length(0),
         gap: length("{control.gap}"),
-        background: color("{color.surfaceSunken}"),
-        borderColor: color("{color.borderControl}"),
+        // Halfway between the raised surface and the hover fill, near the
+        // switcher's chosen segment (`segmented.selected`).
+        background: color("mix({color.surfaceRaised}, {color.surfaceHover}, 0.5)"),
+        borderColor: color("{color.borderRest}"),
         hover: color("{color.textFaint}"),
         focus: color("{color.focus}"),
         error: color("{color.danger}"),

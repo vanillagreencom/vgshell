@@ -20,8 +20,11 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // measures (Field). `inkEnd` is where the track,
 // or the text after it, ends, or the unlock mark after them.
 // A set `disabledReason` disables the switch: it stays a Tab stop, takes
-// no click or key, draws faded with no hover or press, and shows the
-// reason on hover and keyboard focus (DisabledReason). With `unlock` set,
+// no click or key, draws no hover or press, and shows the reason on hover
+// and keyboard focus (DisabledReason). A disabled switch, by a reason or by
+// `enabled`, draws its track and knob in `disabledTrack` and
+// `disabledKnob` at full strength, so an on switch shows no accent, and
+// fades its text. With `unlock` set,
 // `{ label, run }`, a lock-open mark after the track, or after the text,
 // runs that step (UnlockMark); the switch is that much wider.
 // Its tokens are `Theme.toggle`, since `switch` is a JavaScript keyword.
@@ -69,7 +72,7 @@ T.Switch {
     spacing: Theme.toggle.gap
     hoverEnabled: !lockState.locked
     PointerCursor { enabled: !lockState.locked }
-    opacity: enabled ? 1 : Theme.opacity.disabled
+    readonly property bool disabled: lockState.locked || !enabled
     Accessible.name: text
     Keys.onReturnPressed: KeyNavLogic.activate(root)
     Keys.onEnterPressed: KeyNavLogic.activate(root)
@@ -80,7 +83,9 @@ T.Switch {
         implicitHeight: root.sizeTokens.height
         y: root.contentItem.indicatorY(height)
         radius: Theme.toggle.radius
-        color: lockState.faded(root.checked ? (root.down ? Theme.toggle.onPressed : root.hovered ? Theme.toggle.onHover : Theme.toggle.on) : root.down ? Theme.toggle.offPressed : root.hovered ? Theme.toggle.offHover : Theme.toggle.off)
+        color: root.disabled ? Theme.toggle.disabledTrack
+            : root.checked ? (root.down ? Theme.toggle.onPressed : root.hovered ? Theme.toggle.onHover : Theme.toggle.on)
+            : root.down ? Theme.toggle.offPressed : root.hovered ? Theme.toggle.offHover : Theme.toggle.off
         Behavior on color { ColorAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
 
         Rectangle {
@@ -89,16 +94,15 @@ T.Switch {
             height: parent.height - 2 * inset
             y: inset
             x: inset + root.visualPosition * (parent.width - width - 2 * inset)
-            opacity: lockState.fade
-            color: root.checked ? Theme.toggle.knobOn : Theme.toggle.knobOff
             radius: Theme.toggle.knobRadius
+            color: root.disabled ? Theme.toggle.disabledKnob : root.checked ? Theme.toggle.knobOn : Theme.toggle.knobOff
             Behavior on x { enabled: !root.down; NumberAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
         }
 
         FocusRing { target: root; outside: true }
     }
 
-    contentItem: IndicatorLabel { control: root; opacity: lockState.fade }
+    contentItem: IndicatorLabel { control: root; opacity: root.disabled ? Theme.opacity.disabled : 1 }
 
     DisabledReason { id: lockState; control: root }
     UnlockMark { id: mark; control: root; bodyEnd: root.inkEnd - mark.room; centreY: root.indicator.y + root.indicator.height / 2 }

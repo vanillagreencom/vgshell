@@ -477,11 +477,14 @@ var READABILITY_PAIRS = [
 // An input that shows its state by its outline or indicator must meet WCAG
 // 2.2 SC 1.4.11 non-text contrast, 3:1: each boundary and selected
 // indicator on each resting surface, each switch knob on its track, and
-// the chosen segment's mark on its segment and on the track.
+// the chosen segment's mark on its segment and on the track. A text field's
+// resting outline (`color.borderRest`) is not judged: the field's text and
+// label name it, and its hover and focus outlines hold the floor.
 var BOUNDARY_ROLES = [
     "checkbox.borderColor",
     "radio.borderColor",
-    "textField.borderColor",
+    "textField.hover",
+    "textField.focus",
     "segmented.border",
     "tileGroup.border",
     "toggle.off",
@@ -547,7 +550,7 @@ var READABILITY_NAMES = {
     "listItem.selectedForeground": "Selected row text", "listItem.selected": "selected row backgrounds",
     "checkbox.borderColor": "Checkbox outline", "checkbox.checked": "Selected checkbox",
     "checkbox.mark": "Checkbox mark", "radio.borderColor": "Radio outline", "radio.checked": "Selected radio",
-    "textField.borderColor": "Text field outline", "toggle.off": "Switch off track", "toggle.on": "Switch on track",
+    "textField.hover": "Hovered text field outline", "textField.focus": "Focused text field outline", "toggle.off": "Switch off track", "toggle.on": "Switch on track",
     "segmented.border": "Choice outline", "tileGroup.border": "Tile group outline",
     "toggle.knobOff": "Switch off knob", "toggle.knobOn": "Switch on knob",
     "segmented.indicatorColor": "Selected choice mark", "dialog.border": "Dialog outline",

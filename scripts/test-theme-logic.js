@@ -199,14 +199,21 @@ const DEFAULTS = [
     ["field.labelGap", 12],
     // An input boundary: the raised surface's colour, mix(#000000,
     // #d7d7d9, 0.075) = 16.125, moved halfway toward white,
-    // contrast(#000000): 16.125 + 0.5 * 238.875 = 135.56. The off track
-    // moves it 0.46 instead, 125.99, then 0.08 toward black: 115.91; the
-    // knob on it is the white that contrasts with it best.
+    // contrast(#000000): 16.125 + 0.5 * 238.875 = 135.56. The resting
+    // outline of a field is that halfway from the background: 67.78. The
+    // off track moves it 0.46 instead, 125.99, then 0.08 toward black,
+    // 115.91, then 0.3 toward the accent #ff5a36: 157.6, 108.1, 97.3; the
+    // knob on it is white, 4.4:1 there. A field's fill is halfway from the
+    // raised surface, 16.125, to the hover fill, 0.11 * 215 = 23.65: 19.9.
     ["color.borderControl", "#888888ff"],
     ["checkbox.borderColor", "#888888ff"],
     ["segmented.border", "#888888ff"],
     ["tileGroup.border", "#888888ff"],
-    ["toggle.off", "#747474ff"],
+    ["color.borderRest", "#444444ff"],
+    ["textField.borderColor", "#444444ff"],
+    ["button.variant.secondary.border", "#444444ff"],
+    ["textField.background", "#141414ff"],
+    ["toggle.off", "#9e6c61ff"],
     ["toggle.knobOff", "#ffffffff"],
     ["toggle.size.sm.width", 28],
     ["toggle.size.sm.height", 16],
@@ -715,7 +722,7 @@ const CATALOG_REFUSED = [
 const catalogTheme = (name, mode, accent) => JSON.stringify({ schemaVersion: 1, name, tokens: { scheme: { mode }, palette: Object.assign({}, CATALOG_PALETTE, { accent }) } });
 const READABILITY_ROLES = ["color.text", "color.textHeading", "color.textMuted", "color.textFaint", "text.keyHint.color", "color.accent", "color.success", "color.warning", "color.danger", "color.info"];
 const READABILITY_SURFACES = ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"];
-const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.borderColor", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
+const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.hover", "textField.focus", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
 const CALLOUT_INKS = [
     ["title", "text", "bodyStrong"],
     ["text", "textMuted", "body"],
@@ -903,6 +910,14 @@ function verify(judge) {
     const knobFailure = judge.accept(TOKENS, document({ toggle: { knobOff: "{toggle.off}" } }));
     assert.equal(knobFailure.ok, true, knobFailure.ok ? "" : judge.refusalLine(knobFailure));
     assert.deepEqual(plain(readability(judge, knobFailure.values)), [{ text: "toggle.knobOff", surface: "toggle.off", ratio: 1, floor: 3 }]);
+    // A field's resting outline has no floor, its text and label name it;
+    // its hover and focus outlines hold 3:1 on every resting surface.
+    const restingField = judge.accept(TOKENS, document({ color: { borderRest: "{color.surface}" } }));
+    assert.deepEqual(plain(readability(judge, restingField.values)), [], "a resting field outline has no floor");
+    for (const state of ["hover", "focus"]) {
+        const failure = judge.accept(TOKENS, document({ textField: { [state]: "{color.surface}" } }));
+        assert.deepEqual(plain(readability(judge, failure.values).map(row => [row.text, row.surface, row.floor])), READABILITY_SURFACES.map(surface => ["textField." + state, surface, 3]), "a field's " + state + " outline holds the floor");
+    }
     // A modal card over a scrim the colour of the background, with a
     // strong border: in a light theme that scrim lightens the page past
     // the card's fill, so fill and border fall under the 3:1 floor on
@@ -1948,7 +1963,7 @@ verifyMidToneThemes(load(judgeFile));
 // endpoint whose weakest ground reads best: a field's selection mark in
 // these themes reaches no hint margin.
 function verifyUnreachedHintGround(judge) {
-    for (const [name, part] of [["catalog/eldritch", "key"], ["catalog/kurayami", "key"], ["catalog/lunar", "word"], ["catalog/lunar", "key"]]) {
+    for (const [name, part] of [["catalog/eldritch", "key"], ["catalog/kurayami", "key"], ["catalog/lunar", "word"], ["catalog/dracula", "key"]]) {
         const values = JUDGED_THEMES.find(theme => theme.name === name).values;
         const plate = judge.overlay(judge.parseColor(values.color.selection), judge.parseColor(values.textField.background));
         const ground = part === "key" ? judge.overlay(judge.parseColor(values.kbd.background), plate) : plate;
