@@ -60,6 +60,26 @@ Item {
     // its disc, which then reads as two halves over a half-light window.
     property real rest: wanted ? 1 : 0
     Behavior on rest { NumberAnimation { duration: root.look.orb.move; easing.type: root.look.orb.moveEasing } }
+    // Keeps the animation driver running while the call is wanted on this
+    // screen and its console read has not yet placed it, so the open's move
+    // ticks as soon as the new window's first frame returns. A started
+    // animation reaches a stopped driver only through two queued calls
+    // (Qt 6.12.1 QQmlAnimationTimer::registerAnimation queues
+    // startAnimations, QUnifiedTimer::startAnimationTimer queues
+    // startTimers), and each open's new window holds the GUI thread through
+    // its first frame (QSGRenderThread::sync in an expose). With the driver
+    // stopped, `rest` started only after that frame: Home's render-loop log
+    // of the jarvis-bubble opens (VGS-2660 diagnostic, 2026-11-30) reads
+    // "- done with handleExposure()" then "- animationStarted()" in 9 of
+    // 10 Gallery-hidden opens, and the tenth, its driver already running,
+    // moved on its first frame. The animation has no handler; it only
+    // runs, on the focused screen, until the placed call's `rest` has left
+    // 0, or for the call while its console read fails.
+    FrameAnimation {
+        running: root.service !== null && root.screen !== null && root.service.bubbleWanted
+            && (root.menuOpened || root.screen.name === root.service.focusedOutput)
+            && (!root.service.callPlaced || root.rest === 0)
+    }
     // Whether the layer maps the overlay (LayerHost reads `shown`): while
     // it is wanted and while it closes. Read rest directly so a wanted
     // change cannot clear placement before the closing binding updates.
