@@ -1087,7 +1087,19 @@ Scope {
     // doc.qt.io/qt-6/qquickwindow.html#frameSwapped.
     // Presentation feedback is asked only while the host's frame is pending
     // (LayerHost.qml framePending), so a close records none.
+    // Until that first swap after `end`, a record also keeps where the GUI
+    // thread's time went, since a frameSwapped delivered late shows only
+    // that it was busy: `ticks`, each afterAnimating, the start of a frame
+    // on the GUI thread; `states`, [ms, capture kind, turn end] for each
+    // change of the service's sessionState, the turn end being when a
+    // Qt.callLater queued at the change ran, after the rest of that
+    // daemon read and every binding it set off, and after any event queued
+    // before it, so an upper bound; `writes`, each status write that
+    // changed the watched plugin's record; and `bytes`, that record's size
+    // at the `wanted` change, which every whole-status copy a write or a
+    // `status.values` read takes scales with (PluginStatus.valuesOf).
     property Item orbMotionItem: null
+    property string orbMotionPlugin: ""
     property var orbMotionRecords: []
     property var orbMotionCurrent: null
     readonly property QtObject orbMotionWindow: orbMotionItem === null ? null : orbMotionItem.Window.window
@@ -1109,7 +1121,9 @@ Scope {
         function onWantedChanged() {
             const item = root.orbMotionItem;
             const at = Date.now();
+            const held = PluginStatus.recordOf(root.orbMotionPlugin);
             root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassOn(false),
+                bytes: held === null ? null : held.bytes, ticks: [], states: [], writes: [],
                 map: item.shown ? root.orbMotionMapAt - at : null,
                 window: root.orbMotionWindow === null ? null : root.orbMotionWindowAt - at,
                 listening: item.orbPhase === "listening" ? 0 : null, polish: null, restPolish: null, swap: null, restSwap: null,
@@ -1136,6 +1150,7 @@ Scope {
         function onAfterAnimating() {
             root.orbMotionPolished.push(root.orbMotionItem.rest);
             const record = root.orbMotionCurrent;
+            if (record !== null && !record.done) record.ticks.push(root.orbMotionSince());
             if (record === null || record.polish !== null || record.window === null) return;
             record.polish = root.orbMotionSince();
             record.restPolish = root.orbMotionItem.rest;
@@ -1161,6 +1176,26 @@ Scope {
         function onFeedbackPresented(serial) {
             const record = root.orbMotionCurrent;
             if (record !== null && record.presented === null) record.presented = root.orbMotionSince();
+        }
+    }
+    Connections {
+        target: root.orbMotionItem === null ? null : root.orbMotionItem.service
+        function onSessionStateChanged() {
+            const record = root.orbMotionCurrent;
+            if (record === null || record.done) return;
+            const state = root.orbMotionItem.service.sessionState;
+            const entry = [root.orbMotionSince(), state === null ? null : state.capture.kind, null];
+            record.states.push(entry);
+            Qt.callLater(() => { entry[2] = Date.now() - record.at; });
+        }
+    }
+    Connections {
+        target: PluginStatus
+        function onSerialChanged() {
+            const record = root.orbMotionCurrent;
+            if (record === null || record.done) return;
+            const held = PluginStatus.recordOf(root.orbMotionPlugin);
+            if (held !== null && held.serial === PluginStatus.serial) record.writes.push(root.orbMotionSince());
         }
     }
 
@@ -3059,6 +3094,7 @@ Scope {
             root.orbMotionItem = null;
             root.orbMotionCurrent = null;
             root.orbMotionRecords = [];
+            root.orbMotionPlugin = id;
             if (id === "") return "ok";
             const entry = Layers.entries.find(e => e.pluginId === id);
             if (entry === undefined) return "absent";

@@ -18,7 +18,10 @@
 # The open and close motion: Probe.qml's recorder times each open and
 # close from the overlay's `wanted` change, its layer's map request and
 # window, its first listening phase, first frame and every swap through
-# the move, at GUI-thread delivery with no poll, with glass off and on and
+# the move, at GUI-thread delivery with no poll, and, unjudged, where the
+# GUI thread's time went over the move: each frame it started, each
+# service state change and when its turn ended, each Jarvis status write
+# and the status's size, with glass off and on and
 # the Gallery drawing and not. Each record goes to the row log and to
 # jarvis-orb-motion.jsonl in the row's logs, and every open and close must
 # be read whole. Each open with the Gallery hidden must draw `rest` above
@@ -1162,6 +1165,8 @@ for r in rows:
     fields=["glass="+glass,"idle="+idle,"phase="+r["phase"]]
     fields+=["%s=%s"%(k,json.dumps(r[k])) for k in ("map","window","listening","polish","restPolish","swap","restSwap","presented","end","hidden")]
     fields+=["swaps=%d"%len(times),"max_gap=%s"%(max(gaps) if gaps else None),"gaps="+",".join(map(str,gaps))]
+    fields+=["bytes=%s"%json.dumps(r["bytes"]),"ticks="+",".join(map(str,r["ticks"])),
+             "states="+",".join("%s:%s:%s"%tuple(s) for s in r["states"]),"writes="+",".join(map(str,r["writes"]))]
     print("        jarvis_orb_motion "+" ".join(fields),file=sys.stderr)
 phases=[r["phase"] for r in rows]
 if phases!=["open","close"]*opens:
