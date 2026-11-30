@@ -4,7 +4,7 @@
   "name": "Tailscale",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Connect to your tailnet and choose an exit node.",
+  "description": "Connect to your Tailscale network and route traffic through an exit node.",
   "license": "MIT",
   "icon": "route",
   "kinds": [
@@ -57,7 +57,7 @@
     "pollSeconds": {
       "type": "number",
       "label": "Check every",
-      "description": "How often VGS reads Tailscale while its flyout and System Settings section are closed",
+      "description": "While the Tailscale flyout and System Settings section are closed",
       "unit": "seconds",
       "presets": [
         {

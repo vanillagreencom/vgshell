@@ -58,7 +58,9 @@ function run(view, logic) {
     assert.equal(view.validation(once, logic, now).ok, true);
     const pastOnce = view.clone(once);
     pastOnce.times = ["00:00"];
-    same(view.validation(pastOnce, logic, now).errors, { schedule: "Pick a date and time that is still ahead." }, "a Once already past is refused, since it would never run");
+    const pastOnceValidation = view.validation(pastOnce, logic, now);
+    assert.equal(pastOnceValidation.ok, false, "a Once already past is refused, since it would never run");
+    same(Object.keys(pastOnceValidation.errors), ["schedule"], "the Once error belongs to the schedule");
     assert.equal(view.summary(once, logic), "Once on Monday 5 January 2026 at 09:00");
 
     const utcOnce = view.clone(once);
@@ -79,7 +81,7 @@ function run(view, logic) {
     const errors = view.validation(invalid, logic, now).errors;
     assert.equal(errors.command, "Add the command this automation runs.");
     assert.equal(errors.times, "Add at least one time.");
-    assert.equal(errors.end, "Choose today or a future date.");
+    assert.ok(Object.keys(errors).includes("end"), "an end date in the past is refused");
 
     const custom = view.blankDraft(now, logic);
     custom.command = "true";

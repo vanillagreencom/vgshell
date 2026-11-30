@@ -42,7 +42,7 @@
     "hidden": {
       "type": "boolean",
       "label": "Hide top bar",
-      "description": "Hides the bar on every screen, and windows use its space",
+      "description": "Windows fill the bar's space on every screen",
       "group": "Bar"
     }
   },

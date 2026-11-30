@@ -180,7 +180,7 @@ FocusScope {
                 visible: root.updateRow !== null
                 inline: true
                 label: "Check for updates"
-                hint: root.updateRow !== null && !root.updateRow.enabled ? "Turn this on to change the update options" : ""
+                hint: root.updateRow !== null && !root.updateRow.enabled ? "Updates must be on to change the options" : ""
                 Switch {
                     id: updateToggle
                     size: "sm"
@@ -232,7 +232,7 @@ FocusScope {
                 width: parent.width
                 inline: true
                 label: "Before installing"
-                hint: beforeInstalling.currentIndex === 2 ? "Ask each time, with no review selected if no AI agent is found"
+                hint: beforeInstalling.currentIndex === 2 ? "VGS asks each time. If no AI agent is available, it leaves review off by default."
                     : "Asks first with a custom AUR command"
                 Select {
                     id: beforeInstalling
@@ -285,7 +285,7 @@ FocusScope {
                 id: commandField
                 width: parent.width
                 key: "command"
-                spec: ({ type: "string", label: "Review command", description: "Optional command to use instead of the selected AI agent", info: "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox.", presets: [{ value: "", label: "Use the selected AI agent" }], allowCustom: true })
+                spec: ({ type: "string", label: "Review command", description: "Custom… runs your own review command", info: "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox.", presets: [{ value: "", label: "Use the AI agent above" }], allowCustom: true })
                 value: root.review.command || ""
                 onApply: value => root.changeReview("command", value)
             }

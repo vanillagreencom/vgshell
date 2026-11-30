@@ -30,7 +30,7 @@
     "idleSeconds": {
       "type": "number",
       "label": "Start after",
-      "description": "This time and the lock time both count from the start of inactivity",
+      "description": "Counts from the start of inactivity, as the lock time does",
       "min": 1,
       "max": 86400,
       "step": 30,
@@ -51,7 +51,7 @@
     "art": {
       "type": "string",
       "label": "Art",
-      "description": "Choose Custom… to type the full path of a PNG or SVG image or a text file",
+      "description": "Custom… takes the full path of a PNG or SVG image or a text file",
       "presets": [{ "value": "", "label": "VGS logo" }],
       "allowCustom": true,
       "group": "Screensaver"

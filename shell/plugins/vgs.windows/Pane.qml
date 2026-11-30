@@ -79,7 +79,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Shape"
-            description: "Set the corners and borders of windows."
         }
 
         Column {
@@ -140,7 +139,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Glass"
-            description: "Set frosted glass for the launcher, notifications and windows."
         }
 
         Column {

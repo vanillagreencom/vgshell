@@ -30,12 +30,12 @@
     "pads": {
       "type": "list",
       "label": "Pads",
-      "description": "Set the key of each pad under [Keys](page:vgs.scratchpads/Settings)",
+      "description": "Each pad's shortcut is under [Keys](page:vgs.scratchpads/Settings)",
       "items": {
         "command": {
           "type": "string",
           "label": "App",
-          "info": "Choose a terminal or enter the command that starts the app.",
+          "info": "Use a terminal from the list or enter the app's launch command.",
           "presets": [
             { "value": "xdg-terminal-exec --app-id=org.vgs.pad", "label": "Terminal" },
             { "value": "xdg-terminal-exec --app-id=org.vgs.pad.2", "label": "Second terminal" },

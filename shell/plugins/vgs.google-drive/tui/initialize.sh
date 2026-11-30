@@ -34,7 +34,7 @@ for id in "${ids[@]}"; do [[ $id != "$selected" ]] || found=true; done
   vgs_tui_refuse "$log" 1 "google-drive: refused: pair=unknown" "This folder pair no longer exists." || exit
 # Keep stdout on the terminal: the runner shows roots and old evidence;
 # rclone's preview goes to the visible terminal.
-vgs_tui_step "VGS compares both folders and shows a preview. No is selected until you confirm."
+vgs_tui_step "VGS compares both folders and shows a preview. The confirmation defaults to No."
 if "$runner" initialize --pair "$selected" 2>>"$log"; then
   vgs_tui_success "Setup ended. A canceled action changes no synced file."
   exit 0

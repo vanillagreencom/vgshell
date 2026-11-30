@@ -54,7 +54,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Motion"
-            description: "Set how the shell and your windows move."
         }
 
         Column {

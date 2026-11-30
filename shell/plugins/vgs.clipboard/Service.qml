@@ -224,14 +224,14 @@ Item {
     function unsent(action, reason) {
         console.warn("clipboard: " + action + " key not sent: " + reason);
         if (action === "pasteEntry") {
-            notice("Paste failed", "The entry is on the clipboard. Paste it with the key of the application.", true);
+            notice("Paste failed", "Copied to the clipboard. Paste it in the app.", true);
             return;
         }
         const cause = History.unsentCause(reason);
         if (cause === "busy") return;
         notice(action === "copy" ? "Copy failed" : action === "cut" ? "Cut failed" : "Paste failed",
-            cause === "unknown" ? "VGS does not know the application that has the keyboard. Use the key of the application."
-                : "VGS did not send the key. Use the key of the application.", true);
+            cause === "unknown" ? "VGS could not find the active app. Paste the entry in your app."
+                : "VGS could not paste the entry. Paste it in your app.", true);
     }
 
     // A TRANSIENT notice answers one key press and stays out of History; a

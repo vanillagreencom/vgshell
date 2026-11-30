@@ -4,7 +4,7 @@ set -euo pipefail
 source "$VGS_TUI_LIB"
 
 config_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
-vgs_tui_header "Choose Voice model" "Select a speech model. VGS enables its speech engine and downloads it."
+vgs_tui_header "Dictation model" "VGS enables the model's engine and downloads the model."
 # The core opens this script only once voxtype is found; a run from
 # elsewhere without it stops here, before anything changes.
 if ! command -v voxtype >/dev/null; then
@@ -110,7 +110,7 @@ if [[ -z $choices ]]; then
   exit 1
 fi
 status=0
-chosen="$(vgs_tui_choose --label-delimiter=$'\t' --header "Choose a speech model" <<<"$choices")" || status=$?
+chosen="$(vgs_tui_choose --label-delimiter=$'\t' <<<"$choices")" || status=$?
 case "$status" in 0) ;; 1|130) exit 130 ;; *) exit "$status" ;; esac
 IFS=: read -r engine model compiled <<<"$chosen"
 if [[ $compiled != 1 ]]; then

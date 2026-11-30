@@ -1831,20 +1831,20 @@ console.log(JSON.stringify([commands, shown]));
             and failed["message"] == "Recording cleanup failed.\nRecorder log"
             and notice_shape(no_log, styled, [], None) and no_log["message"] == "Recording cleanup failed."
             and notice_shape(done, styled, pairs[:1], "/videos/b.mp4")
-            and notice_shape(text, styled, [], None)
+            and notice_shape(text, styled, [], None, empty_body=True)
             and notice_shape(copied, styled, [], None)
             and language["tone"] == crash["tone"] == "danger" and language["icon"] == crash["icon"] == "camera"
             and language["title"] != crash["title"]
             and language["message"] == "no deu data" and crash["message"].endswith("[Recorder log](file:%2Fstate%2Frecorder.log)"))
 
 
-def notice_shape(request, hints, actions, path):
+def notice_shape(request, hints, actions, path, *, empty_body=False):
     """The transport receives presentation data and action keys only."""
     body = request["message"]
     return (set(request) == {"title", "message", "hints", "actions"}
             and isinstance(request["title"], str) and request["title"] != ""
             and request["hints"] == hints and request["actions"] == actions
-            and isinstance(body, str) and 0 < len(body) <= 200
+            and isinstance(body, str) and (body == "" if empty_body else 0 < len(body) <= 200)
             and (path is None or body == path or body.startswith(path + "\n")))
 
 

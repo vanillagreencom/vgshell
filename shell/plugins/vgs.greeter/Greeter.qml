@@ -171,11 +171,11 @@ Item {
         }
         const user = userName();
         if (user === "") {
-            say("Choose an account", true);
+            say("An account is required", true);
             return;
         }
         if (chosenSession === null || !chosenSession.available) {
-            say("Choose a session that can start", true);
+            say("An available session is required", true);
             return;
         }
         pending = field.text.length > 0 ? field.text : null;

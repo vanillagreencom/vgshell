@@ -339,7 +339,7 @@ class Capture:
                 choices = boxes
                 target = next((r for r in choices if r["x"] <= x < r["x"] + r["width"] and r["y"] <= y < r["y"] + r["height"]), None)
                 if target is None:
-                    raise RuntimeError("No capture target contains the selected point")
+                    raise RuntimeError("There is no window or display at that point")
                 picked = rectangle_geometry(target), tuple(str(target[k]) for k in ("x", "y", "width", "height"))
         return picked
 
@@ -537,7 +537,7 @@ class Capture:
                     raise CaptureFailure(reason, message.format(*found.groups()))
             raise RuntimeError("tesseract: " + detail)
         if not text.strip():
-            raise RuntimeError("No text found in the selected area")
+            raise RuntimeError("No text found in this area")
         child = self.copy(io.BytesIO(text.rstrip(b"\r\n")), "text/plain;charset=utf-8")
         emit("copied")
         self.clipboard_exit(child)
@@ -581,7 +581,7 @@ class Capture:
                 raise CaptureFailure("camera-unavailable", "No camera is connected")
             camera = request["webcamDevice"] or cameras[0]
             if camera not in cameras:
-                raise CaptureFailure("camera-unavailable", "The chosen camera is not connected")
+                raise CaptureFailure("camera-unavailable", "The camera is not connected")
         audio = recorder_audio(request, devices)
         region = None
         if request["action"] == "record-portal":
@@ -707,7 +707,7 @@ class Capture:
             raise RuntimeError(f"The selected screen was not recorded. The Picker recording started first and was stopped, so {path} may be incomplete.")
         if name not in [output["name"] for output in outputs]:
             path.unlink()
-            raise RuntimeError(f"The selected screen {name} is not an enabled display. Nothing was recorded.")
+            raise RuntimeError(f"Display {name} is unavailable. Nothing was recorded.")
         emit("portal-released")
         return name
 
@@ -1083,7 +1083,7 @@ def capture_folder(setting, kind, leaf):
     if setting:
         folder = Path(os.path.expanduser(setting))
         if not folder.is_absolute():
-            raise RuntimeError("Choose an absolute capture folder")
+            raise RuntimeError("The capture folder needs its full path")
     else:
         folder = home / ("Pictures" if kind == "PICTURES" else "Videos")
         config = Path(os.environ.get("XDG_CONFIG_HOME", str(home / ".config"))) / "user-dirs.dirs"

@@ -135,7 +135,7 @@ Column {
             wrapMode: Text.Wrap
             visible: root.audio !== null && Logic.showInputAvailabilityHint(root.audio.currentInput.availability)
             text: root.audio !== null && root.audio.currentInput.availability === "pending"
-                ? "Checking input availability…" : "Input availability could not be read. You can still choose an input."
+                ? "Checking input availability…" : "VGS could not check which inputs are available. The input list still works."
         }
         FormRow {
             width: parent.width

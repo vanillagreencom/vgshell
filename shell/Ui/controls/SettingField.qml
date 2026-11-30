@@ -398,7 +398,7 @@ Column {
             variant: "secondary"
             iconName: "chevron-down"
             readonly property bool listOpen: menu.opened
-            text: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "Choose…"
+            text: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "None selected"
                 : root.selectedTokens.length > 2 ? root.selectedTokens.length + " selected"
                 : root.selectedTokens.map(token => {
                     const preset = root.spec.presets[root.offerIndex(token)];

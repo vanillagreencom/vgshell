@@ -917,10 +917,12 @@ def scrolled(i):
 def shown(i): return inside(rows[i]['box'], rows[area]['box'] if scrolled(i) else rows[0]['box'])
 preview=next(i for i,r in enumerate(rows) if r['type']=='ScreencopyPreview')
 image=rows[rows[preview]['parent']]['parent']
-hint=next(i for i,r in enumerate(rows) if r['displayedOwner'] and r.get('role')=='hint' and r['visible'] and (r['words'] or '').startswith('Choose'))
+# The control moves both siblings into the scrolling body.
+hints=[i for i,r in enumerate(rows) if r['parent']==rows[image]['parent']
+       and r['displayedOwner'] and r.get('role')=='hint' and r['visible']]
 items=[i for i,r in enumerate(rows) if r['type']=='ContentRow' and r['visible']]
 row=count>=11 and selected==count-1 and len(items)==count and len(scroll)==1 and scroll[0]['contentY']>0 and shown(items[-1])
-print(row if part=='row' else row and shown(image) and shown(hint))
+print(row if part=='row' else row and shown(image) and len(hints)==1 and shown(hints[0]))
 PY
 }
 share_last_row_shown() { share_sticky_view row; }

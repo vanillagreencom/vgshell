@@ -202,7 +202,7 @@ Item {
     function handed(text) {
         const facts = Debug.syncFacts(text) ?? Debug.jarvisFacts(text);
         if (facts === null) return { ok: false, reason: "Agent Debug could not read this failure." };
-        if (draft !== null) return { ok: false, reason: "Agent Debug already holds a diagnosis. Run or cancel it first." };
+        if (draft !== null) return { ok: false, reason: "A diagnosis is already waiting. Run or cancel it first." };
         draft = facts;
         const reply = shell.surfaces.summon("window", JSON.stringify({ draft: true }));
         if (reply === "ok") return { ok: true, reason: "" };

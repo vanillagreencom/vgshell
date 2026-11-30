@@ -43,7 +43,7 @@
     "hideWhenIdle": {
       "type": "boolean",
       "label": "Hide when idle",
-      "description": "Idle means no agents run and no problems need attention",
+      "description": "When no agents run and nothing needs attention",
       "group": "Display"
     },
     "notify": {
@@ -61,7 +61,7 @@
     "warden": {"type": "state", "label": "Warden"},
     "setup": {"type": "state", "label": "Warden setup", "action": {"label": "Set up", "tui": "setup"}, "setup": true},
     "agents": {"type": "count", "label": "Agents running"},
-    "lastCheck": {"type": "time", "label": "Last check", "info": "If this time stops changing, open the Agent Warden panel.\nSelect Start checks."},
+    "lastCheck": {"type": "time", "label": "Last check", "info": "If this time stops changing, open Agent Warden and press Start checks."},
     "detail": {"type": "data", "label": "Detail"}
   },
   "hyprland": {

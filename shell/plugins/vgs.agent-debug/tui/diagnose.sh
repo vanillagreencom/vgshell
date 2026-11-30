@@ -54,7 +54,7 @@ case "$kind" in
 esac
 # An agent removed since the last requirement scan, which the select still
 # offered.
-command -v "$agent" >/dev/null || { vgs_tui_error "$name is not installed. Choose an installed agent on the Agent Debug page in Settings."; exit 1; }
+command -v "$agent" >/dev/null || { vgs_tui_error "$name is not installed. Set an installed agent in Agent Debug settings."; exit 1; }
 
 shipped="${VGS_PLUGIN_DIR:?}/skills/vgs-diagnose/SKILL.md"
 folder="$skills/vgs-diagnose"

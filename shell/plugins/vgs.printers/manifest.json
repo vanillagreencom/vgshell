@@ -4,7 +4,7 @@
   "name": "Printers",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Add, choose and remove your printers.",
+  "description": "Add or remove printers and set your default.",
   "license": "MIT",
   "icon": "printer",
   "kinds": ["service", "pane"],

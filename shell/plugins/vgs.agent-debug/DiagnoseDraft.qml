@@ -59,7 +59,7 @@ FocusScope {
         title: root.facts !== null && root.facts.kind === "jarvis" ? "Diagnose a Jarvis error" : "Diagnose a failed sync job"
         header: Label {
             width: layout.contentWidth
-            text: root.agent === "" ? "Choose an agent in Agent Debug's settings, then run the diagnosis." : "Run opens " + root.agent + " with these facts. The agent asks you before it runs a command."
+            text: root.agent === "" ? "Set an agent in Agent Debug settings, then run the diagnosis." : "Run opens " + root.agent + " with these facts. The agent asks you before it runs a command."
             color: Theme.color.textMuted
             wrapMode: Text.Wrap
         }
@@ -85,7 +85,7 @@ FocusScope {
                 id: run
                 text: "Run"
                 iconName: "play"
-                disabledReason: root.agent === "" ? "Choose an agent in Agent Debug's settings first." : ""
+                disabledReason: root.agent === "" ? "Set an agent in Agent Debug settings first." : ""
                 onClicked: root.runDraft()
             }
             Button { text: "Cancel"; variant: "secondary"; onClicked: root.shell.surfaces.hide("window") }

@@ -74,7 +74,7 @@ if [[ $verb == version && $# -eq 2 ]]; then
     exit "$status"
   fi
   status=0
-  picked="$(printf '%s\n' "$versions" | vgs_tui_filter --header "Pick a version")" || status=$?
+  picked="$(printf '%s\n' "$versions" | vgs_tui_filter --header "Version")" || status=$?
   case "$status" in 0) ;; 1) exit 0 ;; *) exit "$status" ;; esac
   [[ -n $picked ]] || exit 0
   if [[ $picked == Latest ]]; then run_plain use "$id" latest; fi
@@ -107,7 +107,7 @@ while IFS= read -r line; do
   words+=("${line#*$'\t'}")
 done <<<"$targets"
 status=0
-picked="$(printf '%s\n' "${labels[@]}" | vgs_tui_filter --header "Pick a tool to $verb")" || status=$?
+picked="$(printf '%s\n' "${labels[@]}" | vgs_tui_filter --header "Tool to $verb")" || status=$?
 # gum filter answers 1 for Esc and 130 for Ctrl-C.
 case "$status" in
   0) ;;

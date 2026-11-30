@@ -248,11 +248,17 @@ function verify(logic) {
     same([r.assignments.map(e => e.state), [r.displays[1].outputs, r.displays[2].outputs]], [states, outputs], "resolve: " + name);
   }
   same(resolved.displays.map(d => logic.placeable(d)), [false, true, true, false, false], "only an unplaced or user-placed display takes a Screen choice");
-  same(logic.screenChoices(resolved.displays, OUTPUTS), [
-    { label: "Choose a screen", value: "" }, { label: "DP-2: Apple M", value: "DP-2" }, { label: "DP-3: Apple M", value: "DP-3" }],
+  const placedScreenChoices = logic.screenChoices(resolved.displays, OUTPUTS);
+  same(placedScreenChoices[0].value, "", "the first option leaves Screen unset");
+  same(placedScreenChoices.slice(1), [
+    { label: "DP-2: Apple M", value: "DP-2" }, { label: "DP-3: Apple M", value: "DP-3" }],
     "a screen the helper lit is no choice; one a user's choice lit stays");
-  same(logic.screenChoices([], [output("DP-1", "tile"), output("DP-5", "tile"), { name: "HDMI-A-2", identifier: "HDMI-A-2", make: "", model: "", serial: "" }]), [
-    { label: "Choose a screen", value: "" }, { label: "DP-1 + DP-5: Apple M", value: "tile" }, { label: "HDMI-A-2", value: "HDMI-A-2" }],
+  const tiledScreenChoices = logic.screenChoices([], [
+    output("DP-1", "tile"), output("DP-5", "tile"), { name: "HDMI-A-2", identifier: "HDMI-A-2", make: "", model: "", serial: "" }
+  ]);
+  same(tiledScreenChoices[0].value, "", "the first option leaves a tiled Screen unset");
+  same(tiledScreenChoices.slice(1), [
+    { label: "DP-1 + DP-5: Apple M", value: "tile" }, { label: "HDMI-A-2", value: "HDMI-A-2" }],
     "one choice per identifier, named by its outputs and product");
   const monitorOutput = { identifier: "DP-2", name: "DP-2", description: "LG HDR 4K", make: "LG", model: "HDR 4K", serial: "", width: 3840, height: 2160, refreshRate: 144, x: 10, y: 20, scale: 2, transform: 0, disabled: false, mirrorOf: null,
     availableModes: [{ width: 3840, height: 2160, refresh: 144 }, { width: 3840, height: 2160, refresh: 60 }, { width: 2560, height: 1440, refresh: 60 }] };

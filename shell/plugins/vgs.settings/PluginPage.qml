@@ -1059,7 +1059,7 @@ FocusScope {
                             title: "Keys"
                             referenceable: true
                             referenced: page.revealedRow === keysSection
-                            description: "Select a shortcut and press its new keys"
+                            description: "Activate a shortcut field, then press the new keys"
                             // design-system.md § Copy: a line that states a time
                             // says why the limit exists.
                             info: page.panel === null || !page.panel.capture ? ""

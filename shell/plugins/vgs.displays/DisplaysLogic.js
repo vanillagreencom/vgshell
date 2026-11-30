@@ -879,7 +879,7 @@ function screenChoices(displays, outputs) {
     displays.forEach(function (d) {
         if (!d.assigned) d.outputs.forEach(function (name) { helperLit[name] = true; });
     });
-    var choices = [{ label: "Choose a screen", value: "" }];
+    var choices = [{ label: "No screen", value: "" }];
     outputGroups(outputs).forEach(function (g) {
         if (g.names.some(function (name) { return helperLit[name] === true; })) return;
         choices.push({ label: groupLabel(g), value: g.identifier });

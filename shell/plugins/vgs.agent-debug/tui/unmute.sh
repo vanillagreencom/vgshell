@@ -10,9 +10,9 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$VGS_TUI_LIB"
 [[ $# == 1 ]] ||
-  { vgs_tui_error "Select Unmute beside a program on the Agent Debug page in Settings."; exit 2; }
+  { vgs_tui_error "Use Unmute beside a program in Agent Debug settings."; exit 2; }
 program="$1"
-vgs_tui_header "Unmute a program" "Agent Debug notifies you again when this program crashes."
+vgs_tui_header "Unmute a program" "Crash notifications resume for this program."
 vgs_tui_step "$program"
 # gum confirm answers 1 for No, which ends the script as a success. 130 is a
 # Ctrl-C, which present closes on without a prompt, and any other status is

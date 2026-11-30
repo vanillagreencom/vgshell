@@ -186,7 +186,7 @@ BindField {
         },
         RowAction {
             objectName: "pickAnotherKey"
-            text: "Pick another key"
+            text: "Enter another shortcut"
             visible: root.editable && root.userHolds && root.capture !== null
             onClicked: root.pickAnotherKey()
         },

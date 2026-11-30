@@ -24,7 +24,7 @@ FocusScope {
     readonly property var initialFocus: sharing ? tabs : captureControls.item === null ? null : captureControls.item.initialFocus
     readonly property real areaHeight: 4 * Theme.row.height + 3 * Theme.stack.row
     readonly property real compactAreaHeight: 2 * Theme.row.height + Theme.stack.row
-    readonly property var hints: ["Choose what the app can see.", "Drag over the preview, or adjust the area below."]
+    readonly property var hints: ["The app sees the screen or window you share.", "Drag over the preview, or adjust the area below."]
     // The window host maps once, at the Screens tab open() switches to, no
     // taller than the one cap on a shell window's height
     // (OverlayState.windowRoom); a shown floating window takes no later size

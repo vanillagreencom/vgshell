@@ -239,7 +239,7 @@ FocusScope {
             Label {
                 width: parent.width
                 role: "hint"
-                text: "Adding, removing and choosing printers needs the printer helper."
+                text: "Required to add or remove printers or set a default printer."
                 wrapMode: Text.Wrap
             }
             RowAction {

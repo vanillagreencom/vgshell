@@ -31,7 +31,7 @@
     "apps": {
       "type": "list",
       "label": "Web apps",
-      "description": "Find each web app in the launcher by its name",
+      "description": "Each appears in the launcher under its name",
       "items": {
         "url": {
           "type": "string",

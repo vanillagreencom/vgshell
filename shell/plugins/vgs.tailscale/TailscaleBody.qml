@@ -727,7 +727,7 @@ FocusScope {
                 width: parent.width
                 visible: root.expanded && root.tailscale.state !== "missing"
                 label: "Check every"
-                hint: "How often VGS reads Tailscale while its flyout and this section are closed"
+                hint: "While the Tailscale flyout and this section are closed"
                 inline: true
 
                 Select {

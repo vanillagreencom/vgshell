@@ -4,7 +4,7 @@
   "name": "Packages",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Choose update options and how an AI agent reviews packages before installation.",
+  "description": "Manage package updates and AI review before installation.",
   "license": "MIT",
   "icon": "package",
   "kinds": ["pane"],

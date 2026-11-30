@@ -1691,7 +1691,7 @@ function initializeRefusal(result, pair) {
     case "credential-absent": case "credential-locked": case "credential-unavailable":
     case "authorization-required": action = "Sign in to Google Drive and unlock your keyring before trying again"; break;
     case "local-root-missing": action = "Restore the local folder before trying again"; break;
-    case "identity-unknown": case "identity-unreadable": action = "Check the signed-in account and choose an existing, uniquely named Drive folder"; break;
+    case "identity-unknown": case "identity-unreadable": action = "Check the signed-in account. Use an existing Drive folder with a unique name"; break;
     case "baseline-evidence-unreadable": action = "Restore readable saved sync records before trying again; they were kept"; break;
     case "control-unreadable": action = "Restore readable saved sync controls before trying again"; break;
     case "comparison-incomplete": case "listing-unreadable": action = "Make every file readable and available for a complete comparison before trying again"; break;
@@ -1729,7 +1729,7 @@ function initializeVerb(words) {
         const reviewedEvidence = baselineEvidence(pair);
         if (!reviewedEvidence.ok) initializeRefusal(reviewedEvidence, pair);
         process.stdout.write("Local folder: " + pair.local + "\nGoogle Drive folder: " + pair.remote
-            + "\nEarlier records (evidence, not removal instructions):\n" + JSON.stringify(reviewedEvidence.records, null, 2) + "\n");
+            + "\nEarlier sync records for review only:\n" + JSON.stringify(reviewedEvidence.records, null, 2) + "\n");
         writeAtomic(bisyncFilters(pair), BISYNC_FILTERS);
         const before = equalSet(pair, env, secrets, fd, credential.address, reviewedEvidence, true);
         if (!before.ok) initializeRefusal(before, pair);

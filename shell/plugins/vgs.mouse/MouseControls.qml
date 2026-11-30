@@ -55,7 +55,6 @@ Column {
     SectionHeader {
         width: parent.width
         text: "Pointer"
-        description: "Set mouse movement and scrolling."
     }
 
     Column {
@@ -144,7 +143,6 @@ Column {
         visible: root.hasTouchpad && !root.compact
         width: parent.width
         text: "Touchpad"
-        description: "Set taps, clicks and touchpad scrolling."
     }
 
     Column {

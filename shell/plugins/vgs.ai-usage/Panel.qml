@@ -245,7 +245,7 @@ Item {
             visible: root.rows.length === 0
             role: "body"
             wrapMode: Text.Wrap
-            text: root.usage === null ? "Checking your sign-ins." : "No visible account is signed in. Check your AI Usage settings."
+            text: root.usage === null ? "Checking your sign-ins." : "Sign in to an account or unhide one in AI Usage settings."
         }
 
         // Keyed by account: Time.now's minute tick, a new check and any

@@ -72,7 +72,7 @@
   },
   "tui": {
     "configure": {"script": "tui/configure.sh", "title": "Configure Voice", "requires": ["voxtype"], "entry": {"label": "Configure", "icon": "sliders-horizontal", "group": "Voice", "settings": true}},
-    "model": {"script": "tui/model.sh", "title": "Choose Voice model", "requires": ["voxtype"], "entry": {"label": "Choose model", "icon": "brain", "group": "Voice"}},
+    "model": {"script": "tui/model.sh", "title": "Dictation model", "requires": ["voxtype"], "entry": {"label": "Choose model", "icon": "brain", "group": "Voice"}},
     "stop-other": {"script": "tui/stop-other.sh", "title": "Stop the other voxtype", "requires": ["systemctl", "voxtype"]}
   },
   "sounds": {

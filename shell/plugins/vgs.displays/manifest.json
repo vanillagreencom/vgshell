@@ -32,7 +32,7 @@
   "schema": {
     "primaryOutput": {"type": "string", "label": "Primary display", "optionsFrom": "primaryOutputs", "info": "The login form uses this display.\nIf it is disconnected, off or mirroring, the form uses another display until this one is available.", "group": "Displays"},
     "vrr": {"type": "number", "label": "Variable refresh rate", "description": "Applies to all capable displays", "min": 0, "max": 3, "step": 1, "presets": [{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Fullscreen only"}, {"value": 3, "label": "Fullscreen game or video"}], "group": "Displays"},
-    "automaticHdr": {"type": "boolean", "label": "Automatic HDR", "description": "Switch only for HDR content on a supported display", "shownWhen": "hdrDisplay", "group": "Displays"},
+    "automaticHdr": {"type": "boolean", "label": "Automatic HDR", "description": "Turns HDR on only for HDR content on a supported display", "shownWhen": "hdrDisplay", "group": "Displays"},
     "brightnessStep": {"type": "number", "label": "Key and scroll step", "info": "Each brightness key press or bar scroll changes the level by this amount.\nChange the current level in [Displays](page:vgs.displays).", "min": 1, "max": 25, "step": 1, "unit": "%", "group": "Brightness"},
     "keysTarget": {"type": "enum", "label": "Brightness keys change", "options": [{"value": "focused", "label": "Focused display"}, {"value": "all", "label": "All displays"}], "group": "Brightness"},
     "linked": {"type": "boolean", "label": "Link displays", "info": "Changing brightness moves every display by the same amount.", "group": "Brightness"},

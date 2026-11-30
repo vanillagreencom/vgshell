@@ -113,7 +113,7 @@ FocusScope {
                 Label {
                     width: parent.width
                     role: "hint"
-                    text: "No automations yet. Create a blank automation or start from a template."
+                    text: "No automations yet."
                     visible: page.rows.length === 0
                     wrapMode: Text.Wrap
                 }

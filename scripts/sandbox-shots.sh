@@ -11783,8 +11783,12 @@ scene_plugin-messages() { # MODE
   fi
   expect_poll "the clipboard history's store is ready" '"ready"' ipc smoke readInstance service vgs.clipboard store
   expect_poll "no message shows at first" 0 messages_shown
+  local paste_failure='The entry is on the clipboard. Paste it with the key of the application.'
+  if tree_has shell/plugins/vgs.clipboard/Service.qml '"Copied to the clipboard. Paste it in the app."'; then
+    paste_failure='Copied to the clipboard. Paste it in the app.'
+  fi
   expect "the clipboard's paste failure is sent" "" ipc smoke invokeInstanceArgs service vgs.clipboard notice \
-    '{"args": ["Paste failed", "The entry is on the clipboard. Paste it with the key of the application.", true]}'
+    "{\"args\": [\"Paste failed\", \"$paste_failure\", true]}"
   expect_poll "the paste failure shows" 1 messages_shown
   park_pointer
   take "plugin-messages-$1-transient"
@@ -12124,8 +12128,12 @@ scene_automations() { # MODE
   type_keys -k Escape || fail "closing the Repeat every list failed"
   expect_poll "the Repeat every list closes" false automation_select_open
   automation_click Radio On || fail "showing the end date field failed"
-  ipc smoke revealScopedText window vgs.automations Field Ends IconButton "Pick date" >/dev/null || fail "revealing the end date's picker failed"
-  click_scoped_in window:Automations window vgs.automations Field Ends IconButton "Pick date" || fail "opening the date picker failed"
+  local date_picker_label="Pick date"
+  if tree_has shell/Ui/controls/DateField.qml 'label: "Open calendar"'; then
+    date_picker_label="Open calendar"
+  fi
+  ipc smoke revealScopedText window vgs.automations Field Ends IconButton "$date_picker_label" >/dev/null || fail "revealing the end date's picker failed"
+  click_scoped_in window:Automations window vgs.automations Field Ends IconButton "$date_picker_label" || fail "opening the date picker failed"
   automation_date_open() { ipc smoke itemValues window vgs.automations DateField pickerOpen | py_reply 'import json,sys; print(str(any(r["pickerOpen"] for r in json.load(sys.stdin))).lower())'; }
   expect_poll "the date picker opens" true automation_date_open
   take_posed "automations-$1-date-picker"

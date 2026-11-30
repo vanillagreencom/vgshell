@@ -39,11 +39,11 @@ function versionOf(text) {
 // capability's `daemon` word, "" for one that needs no line: `starting`
 // and `ready`.
 var DAEMON_LINES = {
-    absent: "Dictation is not running. Select Set up to start it.",
+    absent: "Dictation is stopped. Press Set up.",
     starting: "",
     ready: "",
     elsewhere: "Another voxtype is already running. Stop the other voxtype so VGS can start its own.",
-    failed: "Dictation is not running. Select Set up to start it."
+    failed: "Dictation is stopped. Press Set up."
 };
 
 // Set up's state from READS, the core's typed setup readings, with
@@ -72,7 +72,7 @@ function setupState(reads, daemon) {
     var model = reads.model || DEFAULT_MODEL;
     var lines = [];
     // Set up is offered on every path but `stop`, whose row offers no action.
-    if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Select Set up to fix it."));
+    if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Press Set up."));
     if (!reads.installed) lines.push("The " + model + " speech model is not installed.");
     if (DAEMON_LINES[daemon] !== "" && (daemon !== "absent" || lines.length === 0)) lines.push(DAEMON_LINES[daemon]);
     if (lines.length > 0) return { tone: "warning", text: "To do", lines: lines, action: daemon === "elsewhere" ? "stop" : "setup", engine: engine, model: model };

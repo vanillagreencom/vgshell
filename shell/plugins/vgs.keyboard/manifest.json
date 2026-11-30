@@ -4,7 +4,7 @@
   "name": "Keyboard",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Choose input sources and key repeat.",
+  "description": "Change keyboard layouts and key repeat.",
   "license": "MIT",
   "icon": "keyboard",
   "kinds": [

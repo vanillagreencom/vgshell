@@ -16,10 +16,10 @@ source "$VGS_TUI_LIB"
 # The C locale makes the ranges plain ASCII whatever locale the terminal has.
 one_unit() { local LC_ALL=C; (( $# == 1 )) && [[ $1 =~ ^[A-Za-z0-9:_.@-]+\.service$ ]]; }
 if ! one_unit "$@"; then
-  vgs_tui_error "Local Sync cannot show this job's log. Select View log on the job again."
+  vgs_tui_error "Could not show this job's log. Use View log on the job again."
   exit 2
 fi
 unit="$1"
 
-vgs_tui_text "The newest lines this sync job wrote to its log."
+vgs_tui_text "Recent sync log entries"
 journalctl --user -u "$unit" -n 200 --no-pager

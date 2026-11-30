@@ -173,7 +173,7 @@ FocusScope {
 
                     Field {
                         label: "Command"
-                        hint: page.draft.saved ? "Test the saved automation and view its output." : "Save the automation before a test run."
+                        hint: page.draft.saved ? "" : "Save the automation before a test run."
                         error: page.validation.errors.command || ""
                         width: parent.width
                         TextArea {
@@ -234,7 +234,6 @@ FocusScope {
 
                 Section {
                     title: "Run settings"
-                    description: "Set how this automation runs."
                     headerInset: 0
                     width: parent.width
 
@@ -259,7 +258,7 @@ FocusScope {
                     Field {
                         width: parent.width
                         label: "Timeout"
-                        info: "Choose from 1 second to 24 hours.\nThe limit stops commands that do not finish, so they cannot keep using the computer indefinitely.\nThe 24-hour maximum permits long tasks while keeping a limit."
+                        info: "From 1 second to 24 hours.\nThe limit stops commands that would otherwise keep running."
                         inline: true
                         error: page.validation.errors.timeout || ""
                         Column {

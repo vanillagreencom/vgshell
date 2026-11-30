@@ -25,7 +25,7 @@
     "defaultDuration": {
       "type": "string",
       "label": "Default duration",
-      "info": "This duration is selected first. You can choose another each time.\nIndefinitely stays on after a restart until you turn it off.",
+      "info": "You can use a different duration each time you turn it on.\nWith Indefinitely, passwordless access stays on after a restart and lasts until you turn it off.",
       "group": "Turning it on",
       "presets": [
         {

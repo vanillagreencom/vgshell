@@ -121,6 +121,10 @@ A private control or literal drawing value creates a second style system that th
 ### Copy
 
 - Write user text in ASD-STE100 Simplified Technical English. State results and user actions, not diagnostic keys or internal operations. Map plugin messages to plain sentences; preserve user commands and output. Review holds wording.
+- Use the user's words in labels. Name the setting with a short phrase and make each choice say what happens. Let the control show the actions it offers. Omit “choose”, “select”, “pick”, “turn on to” and “set the” when the control already shows that action.
+- Use a short setting label, such as “Capture on click” in place of “Click to select a window or display”.
+- Name an empty value, such as “No agent” in place of “Choose an agent”.
+- Give setup help the fact the controls leave out. “Hourly sync starts when you add the first folder pair” replaces “Choose the first folders to keep on this computer and in Google Drive. The hourly sync turns on with them.”
 - Use short action labels as icon-button tooltips. Use shared Tooltip, FormRow and disabled-reason placement instead of local positioning. `scripts/qml-tests/tst_formrow.qml` and `tst_reasontip.qml` check clearance.
 - Keep descriptions to one or two short sentences and hints to one necessary sentence that adds a limit, side effect or condition, never a label restatement. Put further help behind InfoButton, each line one idea in at most two short sentences, with no blank lines in the source (owner, Slack 1792469888 and 1792470048). `PluginLogic.infoError` judges the source; `bin/lib/check-manifests.js` checks redundant hints; review holds meaning.
 - Make info help explain the setting and the user's action in new-user terms, not implementation (owner, Slack 1792182387.487899 and 1792182511.072549). A one-sentence Settings hint has no full stop; longer hints end each sentence with one (Jarvis delegated ruling, 2026-10-13). `PluginLogic.validateManifest` checks punctuation.

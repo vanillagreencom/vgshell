@@ -241,7 +241,7 @@ var PROBLEM_TEXT = {
 };
 
 // Where a file that needs the user is shown: the bar icon's popover.
-var NEEDS_HINT = "Select the Google Drive icon in the bar to see what to do.";
+var NEEDS_HINT = "Open Google Drive from the bar for the next step.";
 
 // The Google Drive folder and the folder on this computer a pair joins,
 // as a pair's second line shows them.
@@ -618,8 +618,8 @@ function syncValue(cloud, now) {
 var SCHEDULE_HINTS = {
     on: "Google Drive syncs every hour while you are logged in, also while VGS is closed. It turned on with your first folder pair.",
     off: "Google Drive syncs every hour while you are logged in. The hourly sync turns on with your first folder pair.",
-    stale: "The hourly sync is from an earlier version of VGS. Select Set up again to update it.",
-    failed: "VGS could not turn on the hourly sync. Select Set up again beside Hourly sync."
+    stale: "The hourly sync needs an update. Press Set up again.",
+    failed: "The hourly sync could not start. Press Set up again beside Hourly sync."
 };
 
 // Whether the hourly units UNITS want Set up again: while they are out of
@@ -698,7 +698,7 @@ function pairListValue(cloud) {
 // Settings tab's Add a folder pair stays open throughout.
 function firstPairValue(cloud, presence) {
     if (!pairListValid(cloud))
-        return { tone: "warning", text: "The folder pair list cannot be read", available: false, hint: "Select Start the folder pair list again, then add a folder pair" };
+        return { tone: "warning", text: "The folder pair list cannot be read", available: false, hint: "Use Start the folder pair list again, then add a pair" };
     if (cloud.pairs.length > 0) return { tone: "ok", text: "A folder pair is ready" };
     if (presence !== null && presence.token.presence !== "present")
         return { tone: "info", text: "Sign-in needed", available: false, hint: "Sign in to Google first" };
@@ -710,7 +710,7 @@ var KEY_ITEMS = [
     { label: "Client ID", account: "client-id", hint: "Ends in .apps.googleusercontent.com",
         info: "In Google Cloud, open Clients and select your client.\nCopy its Client ID and paste it here." },
     { label: "Client secret", account: "client-secret", hint: "Starts with GOCSPX-. Google shows it only once.",
-        info: "Google shows the Client secret only when you create it. Copy it then and paste it here.\nIf you lost it, open your client in Google Cloud.\nSelect Add secret and paste the new secret here." }
+        info: "Google shows the Client secret only when you create it. Copy it then and paste it here.\nIf you lost it, open your client in Google Cloud. Use Add secret and paste the new secret here." }
 ];
 
 // The `keys` presence list: the client ID and secret, each with the
@@ -1002,8 +1002,8 @@ function problemCallout(cloud, now) {
 // incomplete sync, otherwise every folder pair while in sync.
 var PAUSED_BODY = "The hourly sync copies nothing until you resume it.";
 var STATE_BODY = {
-    "out-of-date": "Google Drive missed its hourly sync. Select Sync now to sync again.",
-    "not-synced": "No sync has finished yet. Select Sync now to start one."
+    "out-of-date": "The hourly sync did not run. Press Sync now.",
+    "not-synced": "No sync has finished yet. Press Sync now."
 };
 function panelContent(cloud, now) {
     var head = headline(cloud, now);
@@ -1117,7 +1117,7 @@ function pairCanSync(pair) {
 
 // Why Sync now cannot start while the footer shows.
 var SYNC_REASONS = {
-    paused: "Select Resume first, because the sync is paused",
+    paused: "Sync is paused. Press Resume.",
     running: "Wait until the sync that runs now ends",
     mode: "Wait until VGS saves the selected sync mode for the hourly runner"
 };

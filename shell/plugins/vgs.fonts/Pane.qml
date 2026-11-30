@@ -89,7 +89,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Fonts"
-            description: "Set the font of the shell and of your terminals."
         }
 
         Column {

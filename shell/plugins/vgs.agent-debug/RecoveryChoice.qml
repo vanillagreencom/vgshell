@@ -50,7 +50,7 @@ FocusScope {
             color: Theme.color.warning
             wrapMode: Text.Wrap
         }
-        Label { width: parent.width; text: "Open this failure with Claude Code or Codex instead. Your saved agent stays selected."; wrapMode: Text.Wrap }
+        Label { width: parent.width; text: "Your saved agent stays the same."; wrapMode: Text.Wrap }
         Label { width: parent.width; visible: root.problem !== ""; text: root.problem; color: Theme.color.danger; wrapMode: Text.Wrap }
         footer: RowActions {
             Button { text: "Claude Code"; disabledReason: root.missing("claude"); onClicked: root.choose("claude") }

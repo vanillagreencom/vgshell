@@ -107,7 +107,7 @@ Item {
             root.changed(text);
         }
         Keys.onDownPressed: picker.open()
-        actions: [ IconButton { iconName: "calendar"; label: "Pick date"; size: "sm"; onClicked: picker.toggle() } ]
+        actions: [ IconButton { iconName: "calendar"; label: "Open calendar"; size: "sm"; onClicked: picker.toggle() } ]
     }
 
     Popover {

@@ -39,7 +39,7 @@
   },
   "schema": {
     "glass": {"type": "boolean", "label": "VGlass", "description": "Works only while [VGlass in Appearance > Windows](page:vgs.windows) is set to Each surface decides"},
-    "slackPhotos": {"type": "boolean", "label": "Slack photos", "group": "Slack", "info": "Each Slack workspace needs its own User OAuth Token.\nSelect Create Slack app on the workspace row to create one."},
+    "slackPhotos": {"type": "boolean", "label": "Slack photos", "group": "Slack", "info": "Each Slack workspace needs its own User OAuth Token.\nUse Create Slack app on the workspace row to create one."},
     "duration": {"type": "number", "label": "Notification duration", "description": "Urgent notifications stay until you close them, and a sender can ask for more time", "min": 2, "max": 30, "step": 1, "unit": "seconds"},
     "position": {"type": "enum", "label": "Position", "options": [{"value": "top-left", "label": "Top left"}, {"value": "top-center", "label": "Top center"}, {"value": "top-right", "label": "Top right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom-center", "label": "Bottom center"}, {"value": "bottom-right", "label": "Bottom right"}]},
     "customEmoji": {"type": "boolean", "label": "Slack custom emoji", "group": "Slack"}
@@ -47,7 +47,7 @@
   "status": {
     "soundRuleSetup": {"type": "state", "label": "App notification sounds", "setup": "optional"},
     "panelRevision": {"type": "count", "label": "Panel revision", "hidden": true},
-    "slackTokens": {"type": "presenceList", "label": "Slack workspaces", "hint": "No Slack workspace token fields are available. Sign in to a workspace in the Slack desktop app. If you are already signed in, turn Notifications off and on here to read its workspaces again.", "setting": "slackPhotos", "sourceAction": {"label": "Create Slack app", "tui": "setup-slack"}}
+    "slackTokens": {"type": "presenceList", "label": "Slack workspaces", "hint": "Sign in to a workspace in the Slack desktop app. If you are already signed in, turn Notifications off and on to reload your workspaces.", "setting": "slackPhotos", "sourceAction": {"label": "Create Slack app", "tui": "setup-slack"}}
   },
   "secrets": {
     "service": "vgs-notifications",

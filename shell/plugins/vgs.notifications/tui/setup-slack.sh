@@ -36,13 +36,13 @@ slack_steps() {
   vgs_tui_step '1. Choose the workspace'
   vgs_tui_text "Sign in if asked. Select $slack_workspace."
   vgs_tui_step '2. Create the app'
-  vgs_tui_text 'Review the requested permissions, then select Create.'
+  vgs_tui_text 'Review the requested permissions, then press Create.'
   vgs_tui_step '3. Install the app'
-  vgs_tui_text 'Open OAuth & Permissions. Select Install to Workspace and allow access.'
+  vgs_tui_text 'Open OAuth & Permissions. Press Install to Workspace and allow access.'
   vgs_tui_step '4. Copy the token'
   vgs_tui_text "Copy the User OAuth Token for $slack_workspace, not a Bot User OAuth Token."
   vgs_tui_step '5. Save it in Notifications'
-  vgs_tui_text "Return to the open masked field for $slack_workspace. Paste the token and select Save."
+  vgs_tui_text "Return to Notifications. Paste the token in $slack_workspace's masked field and press Save."
 }
 
 slack_state=intro
@@ -52,7 +52,7 @@ while :; do
   case "$slack_state" in
     intro)
       vgs_tui_text "VGS fills the Slack app details. You choose $slack_workspace and approve access in your browser. The app reads sender photos, workspace details and custom emoji. It does not request message or channel access."$'\n\n''After installation, copy the User OAuth Token and paste it into the masked field in Notifications.'
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Open Slack' 'Cancel')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Open Slack' 'Cancel')" || slack_action=Cancel
       ;;
     opening)
       vgs_tui_text 'Opening Slack in your browser…'
@@ -69,23 +69,23 @@ while :; do
       ;;
     steps)
       slack_steps
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Return to Notifications' 'Open Slack again' 'App approval needed' 'Cancel')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Return to Notifications' 'Open Slack again' 'App approval needed' 'Cancel')" || slack_action=Cancel
       ;;
     open-failed)
       vgs_tui_text 'VGS could not open Slack in your browser.'
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Retry opening' 'Continue in browser' 'Cancel')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Retry opening' 'Continue in browser' 'Cancel')" || slack_action=Cancel
       ;;
     prepare-failed)
       vgs_tui_text 'VGS could not prepare the Slack app page. Close this guide and try again.'
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Close')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Close')" || slack_action=Cancel
       ;;
     approval)
       vgs_tui_text "$slack_workspace needs an administrator to approve VGS notification photos. Ask its administrator to approve the app, then open these steps again to install it. Your saved token has not changed."
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Back to steps' 'Return to Notifications')" || slack_action=Cancel
+      slack_action="$(vgs_tui_choose -- 'Back to steps' 'Return to Notifications')" || slack_action=Cancel
       ;;
     return)
-      vgs_tui_text "In Notifications, paste $slack_workspace's User OAuth Token into its masked field and select Save. VGS stores it in your keyring."
-      slack_action="$(vgs_tui_choose --header 'Choose:' -- 'Close')" || slack_action=Cancel
+      vgs_tui_text "In Notifications, paste $slack_workspace's User OAuth Token in its masked field and press Save. VGS stores it in your keyring."
+      slack_action="$(vgs_tui_choose -- 'Close')" || slack_action=Cancel
       ;;
     cancelled)
       vgs_tui_cancelled 'Setup cancelled. Your saved tokens have not changed.'

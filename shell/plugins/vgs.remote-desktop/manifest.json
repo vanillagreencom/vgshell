@@ -72,7 +72,7 @@
           "label": "Computer",
           "info": "Enter a name from your SSH settings, or user@address.",
           "optionsFrom": "hosts",
-          "placeholder": "Choose a computer",
+          "placeholder": "No computer",
           "allowCustom": true
         },
         "screen": {
@@ -108,7 +108,7 @@
         "video": {
           "type": "enum",
           "label": "Video",
-          "info": "This selects how this computer reads the incoming picture. The remote computer chooses how to send it.\nGraphics card uses less power and works with AMD and Intel graphics.\nProcessor works on every computer.",
+          "info": "This controls how your computer reads incoming video. The other computer sets how it sends video.\nGraphics card uses less power and works with AMD and Intel graphics. Processor works on every computer.",
           "options": [
             { "value": "auto", "label": "Automatic" },
             { "value": "gpu", "label": "Graphics card" },
@@ -138,7 +138,7 @@
         "capture": {
           "type": "enum",
           "label": "Capture",
-          "info": "Choose Read back frames if Automatic gives a black picture, such as in a virtual machine.",
+          "info": "Use Read back frames if Automatic gives a black picture, such as in a virtual machine.",
           "options": [
             { "value": "auto", "label": "Automatic" },
             { "value": "dmabuf", "label": "Graphics memory" },

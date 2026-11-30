@@ -509,7 +509,7 @@ Item {
             Label {
                 width: parent.width
                 role: "hint"
-                text: "Native documents stay on Drive. Their separate copies are download-only. A move between folder pairs is an addition and a removal, not one physical rename."
+                text: "Files from Google’s own apps, such as Docs and Sheets, stay in Google Drive. Their downloaded copies do not sync back. Moving a file between folder pairs adds it to one pair and removes it from the other."
                 wrapMode: Text.Wrap
             }
             GroupList {

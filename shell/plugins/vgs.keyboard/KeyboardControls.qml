@@ -102,7 +102,7 @@ Column {
     Section {
         width: parent.width
         title: "Input Sources"
-        description: "Add a layout and choose its variant. The list sets the switch order."
+        description: "The list sets the order when you switch layouts."
         KeyboardRow {
             id: layoutSource
             setting: "layouts"
@@ -191,7 +191,6 @@ Column {
     Section {
         width: parent.width
         title: "Key Repeat"
-        description: "Set how a held key repeats."
         Repeater {
             model: [{ key: "repeatRate", label: "Repeat rate", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Repeat delay", maximum: 2000, unit: "ms" }]
             KeyboardRow {
@@ -226,7 +225,6 @@ Column {
     Section {
         width: parent.width
         title: "Modifier Options"
-        description: "Change modifier keys and the startup number pad."
         KeyboardRow {
             id: optionsSource
             setting: "options"

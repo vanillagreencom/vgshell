@@ -605,7 +605,7 @@ Item {
     function launchApp(appId) {
         const entry = DesktopEntries.byId(appId);
         if (entry === null) {
-            notice = "The application is no longer installed. Choose another application.";
+            notice = "This app is no longer installed. Open another app.";
             rebuildDisplay();
             return;
         }
@@ -679,7 +679,7 @@ Item {
     function requestRemove() {
         if (!cursorActive || selectedIndex < 0 || selectedIndex >= displayModel.count) return;
         if (displayModel.get(selectedIndex).kind !== "app") return;
-        notice = "Use Remove to choose the packages to remove.";
+        notice = "Open Remove packages to review which packages to remove.";
         rebuildDisplay();
     }
 

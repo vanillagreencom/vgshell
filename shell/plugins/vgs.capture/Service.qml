@@ -122,7 +122,7 @@ Item {
         // change of the languages probes again.
         shell.status.set("languages", report.missing === undefined
             ? { tone: "danger", text: report.invalid ? "The language list is not valid" : "Installed languages could not be read", available: false,
-                hint: report.invalid ? "Choose the [languages](page:vgs.capture/Settings/ocrLanguages) again" : "VGS checks again when you change the [languages](page:vgs.capture/Settings/ocrLanguages)" }
+                hint: report.invalid ? "Set [Text languages](page:vgs.capture/Settings/ocrLanguages) again" : "VGS checks again when you change the [languages](page:vgs.capture/Settings/ocrLanguages)" }
             : report.missing.length > 0
             ? { tone: "warning", text: ("Missing: " + report.missing.join(", ")).slice(0, 200), action: true }
             : { tone: "ok", text: "Ready" });
@@ -463,7 +463,7 @@ Item {
         const recording = isRecord(job.actionName);
         const text = job.actionName === "text";
         let title = text ? "Text copied" : "Screenshot copied";
-        let message = text ? "Text from the selected area is on the clipboard" : "The screenshot is on the clipboard";
+        let message = text ? "" : "The screenshot is on the clipboard";
         let image = "";
         if (event.event === "saved") {
             title = recording ? "Recording saved" : "Screenshot saved";

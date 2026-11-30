@@ -178,7 +178,7 @@ Item {
                     visible: root.mode === "Text"
                     role: "hint"
                     wrapMode: Text.Wrap
-                    text: "Select an area. Its text goes to the clipboard."
+                    text: "Drag over an area to copy its text to the clipboard."
                 }
                 Button {
                     id: primaryAction
@@ -333,7 +333,7 @@ Item {
                         role: "hint"
                         wrapMode: Text.Wrap
                         onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-                        text: "More options are in [Settings](page:vgs.capture/Settings)."
+                        text: "[Capture settings](page:vgs.capture/Settings)"
                     }
                 }
             }

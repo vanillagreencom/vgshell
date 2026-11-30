@@ -4,12 +4,12 @@ set -euo pipefail
 source "$VGS_TUI_LIB"
 
 config_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
-vgs_tui_header "Configure Voice" "Change voxtype options in its setup screen."
+vgs_tui_header "Configure Voice" "Opens the dictation tool's settings."
 # The core opens this script only once voxtype is found; a run from
 # elsewhere without it stops here, before anything changes.
 if ! command -v voxtype >/dev/null; then
   printf 'vgs-voice: refused: voxtype=missing\n' >&2
-  vgs_tui_error "Voice needs voxtype. Select Review all missing or outdated tools on the Tools step of the Voice page."
+  vgs_tui_error "Dictation is missing a required tool. Under Tools on Voice Setup, press Review all missing or outdated tools."
   exit 1
 fi
 if [[ -L $config_file ]]; then

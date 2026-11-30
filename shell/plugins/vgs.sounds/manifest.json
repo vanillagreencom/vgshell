@@ -4,7 +4,7 @@
   "name": "Sounds",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Choose the sound of each event, or turn it off.",
+  "description": "Change or mute the sound of each event.",
   "license": "MIT",
   "icon": "music",
   "kinds": ["pane"],

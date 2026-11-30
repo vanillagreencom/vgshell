@@ -123,7 +123,7 @@ FocusScope {
                 visible: root.profiles.length === 0
                 width: computers.width
                 role: "hint"
-                text: "Add the computers you use to connect to them in one click."
+                text: "Use the launcher to connect to a computer you add here."
                 wrapMode: Text.Wrap
             }
 

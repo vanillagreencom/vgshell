@@ -109,7 +109,7 @@ ORCH_STAGES = "external-review local-review"
 QA_UI_DESIGN_DOC = "docs/architecture/design-system.md"
 
 # View sources whose changes need the lane's sandbox screenshot check.
-QA_UI_PATHS = "shell/*.qml shell/**/*.qml"
+QA_UI_PATHS = "shell/*.qml shell/**/*.qml shell/plugins/*/manifest.json"
 
 # The kendex command-safety hook refuses a systemd-run command whose MemoryMax
 # or MemoryHigh value is a number followed by K or M; a value in G, a bare

@@ -21,7 +21,7 @@
       "label": "Pinned icons",
       "description": "The other icons wait behind the arrow",
       "items": {
-        "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "Choose an app" }
+        "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
       },
       "defaults": { "item": "" }
     },
@@ -29,7 +29,7 @@
       "type": "list",
       "label": "Hidden icons",
       "items": {
-        "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "Choose an app" }
+        "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
       },
       "defaults": { "item": "" }
     }

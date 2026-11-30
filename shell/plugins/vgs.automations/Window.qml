@@ -516,7 +516,7 @@ FocusScope {
         onLoaded: root.testTranscript = text()
         onLoadFailed: error => {
             console.warn("automations: transcript=" + path + " error=" + error);
-            root.testTranscript = "The run output could not be read. Choose another run.";
+            root.testTranscript = "Could not read this run's output. Open another run.";
         }
     }
 

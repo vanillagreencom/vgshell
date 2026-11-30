@@ -2867,7 +2867,6 @@ expect_poll "the notifications service is as the row found it" "$capture_notes_f
 capture_settings_dir="$sandbox/capture-settings"
 mkdir -p "$capture_settings_dir"
 capture_settings_enabled="$(plugin_enabled vgs.capture)" || return 1
-capture_settings_link='More options are in [Settings](page:vgs.capture/Settings).'
 capture_settings_pixels() {
   local socket
   socket="$(shot_socket "$rt_dir" "$nested_socket")" || return 1
@@ -2887,15 +2886,20 @@ capture_settings_raise_control() {
    echo "$failures")
 }
 capture_settings_click() {
-  local paragraph words point x y failed_before="$failures"
-  paragraph="$(ipc smoke windowGeometry window vgs.capture LinkText "$capture_settings_link")" || return 1
-  words="$(ipc smoke readMatchingDescendant window vgs.capture LinkText text "$capture_settings_link" linkBox)" || return 1
+  local link paragraph words point x y failed_before="$failures"
+  link="$(ipc smoke itemValues window vgs.capture LinkText visible,text,reference.page,reference.tab | py_reply 'import json,sys
+links = [row["text"] for row in json.load(sys.stdin)
+         if row.get("visible") and row.get("reference.page") == "vgs.capture" and row.get("reference.tab") == "Settings"]
+assert len(links) == 1, "expected one visible Capture Settings link"
+print(links[0])')" || return 1
+  paragraph="$(ipc smoke windowGeometry window vgs.capture LinkText "$link")" || return 1
+  words="$(ipc smoke readMatchingDescendant window vgs.capture LinkText text "$link" linkBox)" || return 1
   point="$(python3 -c 'import json,sys; p=json.loads(sys.argv[1]); w=json.loads(sys.argv[2]); assert w["width"] > 0 and w["height"] > 0; print(json.dumps([p[0]+w["x"],p[1]+w["y"],w["width"],w["height"]]))' "$paragraph" "$words")" || return 1
   point="$(at_centre window:Capture "$point")" || return 1
   read -r x y <<<"$point"
   hover "$((x - 6))" "$y" || return 1
   hover "$x" "$y" || return 1
-  expect_poll "the pointer reaches Capture's actual Settings link" true ipc smoke readMatchingDescendant window vgs.capture LinkText text "$capture_settings_link" hoveredLink
+  expect_poll "the pointer reaches Capture's actual Settings link" true ipc smoke readMatchingDescendant window vgs.capture LinkText text "$link" hoveredLink
   [[ $failures -eq $failed_before ]] || return 1
   click "$x" "$y"
 }

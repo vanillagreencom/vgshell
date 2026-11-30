@@ -34,7 +34,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Controls"
-            description: "Set the corners of buttons and inputs."
         }
 
         Column {
@@ -66,7 +65,6 @@ FocusScope {
         SectionHeader {
             width: parent.width
             text: "Preview"
-            description: "These controls use the corner radius above."
         }
 
         Row {

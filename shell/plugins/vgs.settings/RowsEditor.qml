@@ -80,7 +80,7 @@ Column {
             model: root.choices
             textRole: "label"
             currentIndex: root.chosenIndex
-            placeholderText: "Choose a provider"
+            placeholderText: "No provider"
             onActivated: index => {
                 root.chosen = root.choices[index].value;
                 if (!root.named) nameField.text = root.choices[index].label;
@@ -161,7 +161,7 @@ Column {
         Button {
             variant: "primary"
             text: root.form.target !== "" ? "Save and use" : "Save"
-            disabledReason: root.saving ? "The key is being saved" : root.canSave ? "" : root.chosenItem === null ? "Choose a provider first"
+            disabledReason: root.saving ? "The key is being saved" : root.canSave ? "" : root.chosenItem === null ? "A provider is required"
                 : root.name === "" ? "Enter a name first" : "Paste the key first"
             onClicked: root.submit()
         }

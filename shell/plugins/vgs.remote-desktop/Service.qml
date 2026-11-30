@@ -195,9 +195,9 @@ Item {
             return shell.requirements.offer(["gliff", "systemd-cat"]);
         const built = Remote.argv(profile);
         if (built.field === "host")
-            return refuse("profile=" + name + " field=host", "The Computer of this entry is not a computer name. Change it in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
+            return refuse("profile=" + name + " field=host", "Enter a valid name in the Computer field in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
         if (built.field === "output")
-            return refuse("profile=" + name + " field=output", "One screen needs a Screen name for " + profile.host + ". Choose one in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
+            return refuse("profile=" + name + " field=output", "One screen needs a Screen name for " + profile.host + ". Set it in [Remote desktop settings](page:vgs.remote-desktop/Settings/profiles).");
         console.info("remote-desktop: connect profile=" + profile.name + " journal=" + Remote.JOURNAL_IDENTIFIER);
         const check = serverCheck.createObject(root, { profile: Object.assign({}, profile), viewer: built.argv });
         check.start();

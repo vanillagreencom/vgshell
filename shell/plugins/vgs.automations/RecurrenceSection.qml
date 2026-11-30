@@ -13,7 +13,6 @@ Section {
 
     width: parent ? parent.width : implicitWidth
     title: "Repeats"
-    description: "Choose a schedule or select Custom to set your own."
     headerInset: 0
 
     readonly property var presets: View.presetOptions(draft.start, Engine)
@@ -182,7 +181,7 @@ Section {
             inline: true
             width: parent.width
             visible: root.stepped
-            info: "Choose from 0 to " + Engine.REST_MAX + " seconds (" + Engine.secondsText(Engine.REST_MAX) + ").\nAfter a run ends, scheduled runs wait until this rest ends. This prevents another run just after a slow run.\nWith 0, every scheduled time can run.\nRun now skips the rest."
+            info: "From 0 to " + Engine.REST_MAX + " seconds (" + Engine.secondsText(Engine.REST_MAX) + ").\nScheduled runs skip any time that falls within this wait after a run ends.\nSet it to 0 to remove the wait. Run now starts without waiting for this interval."
             error: root.validation.errors.rest || ""
             Column {
                 width: parent.width
