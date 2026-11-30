@@ -1622,17 +1622,27 @@ function launcherRowFits(item) {
 }
 
 // A deep-frozen copy of plain JSON, so the writer cannot reach a published
-// value. The QML engine lets a frozen array be written in place, so
-// PluginStatus hands each reader a copy of its own.
+// value. The Qt 6.12 engine lets a frozen array take an index write, `push`
+// or `sort` in place, so PluginStatus hands each reader a copy of its own.
 function frozenJson(value) {
-    var copy = JSON.parse(JSON.stringify(value));
+    return frozenParse(JSON.stringify(value));
+}
+
+// TEXT, the JSON of a plain value, parsed and frozen to the leaves.
+function frozenParse(text) {
     var freeze = function (node) {
         if (node === null || typeof node !== "object") return node;
         var keys = Object.keys(node);
         for (var i = 0; i < keys.length; i++) freeze(node[keys[i]]);
         return Object.freeze(node);
     };
-    return freeze(copy);
+    return freeze(JSON.parse(text));
+}
+
+// The UTF-8 bytes `"<key>":<json>` adds to its object's JSON, its comma
+// aside.
+function statusEntryBytes(key, json) {
+    return SettingValues.utf8Bytes(JSON.stringify(key)) + 1 + SettingValues.utf8Bytes(json);
 }
 
 // The one keyed line a refused status write answers:
@@ -1662,33 +1672,52 @@ function statusReplyOk(reply) {
 }
 
 // One status write by a plugin whose validated manifest is `manifest` and
-// whose published values are `values`: { ok: true, values, bytes } with
-// the new deep-frozen values and their size, or { ok: false, error } with
-// the one keyed line `refused: status=<key> reason=<reason>`, the reason
-// `undeclared` (the manifest's `status` has no such key), `type` (the value
-// does not fit the entry's type) or `size` (the values would pass
-// STATUS_MAX_BYTES). A refused write leaves `values` as they were.
-function statusWrite(manifest, values, key, value) {
+// whose published values are `values`, `{}` or the values an earlier
+// accepted write answered, whose values are deep-frozen; `bytes` is their
+// size when the caller holds it, as PluginStatus does. The answer is
+// { ok: true, changed, values, bytes } with the new values and their size,
+// `changed` false and `values` the same object for a write that changes
+// nothing, or { ok: false, error } with the one keyed line
+// `refused: status=<key> reason=<reason>`, the reason `undeclared` (the
+// manifest's `status` has no such key), `type` (the value does not fit the
+// entry's type) or `size` (the values would pass STATUS_MAX_BYTES). A
+// refused write leaves `values` as they were. A write costs its own key's
+// value: the new values keep the other keys' frozen values, and the size
+// changes by the key's entry, so a plugin with a large status can publish
+// a small value within a frame.
+function statusWrite(manifest, values, key, value, bytes) {
     var refused = function (reason) { return { ok: false, error: statusRefusal(key, reason) }; };
     if (typeof key !== "string" || !hasOwn(manifest.status, key))
         return refused("undeclared");
-    if (value === null && manifest.status[key].type !== "data") {
-        var cleared = {};
-        var kept = Object.keys(values);
-        for (var c = 0; c < kept.length; c++)
-            if (kept[c] !== key) cleared[kept[c]] = values[kept[c]];
-        return { ok: true, values: frozenJson(cleared), bytes: SettingValues.utf8Bytes(JSON.stringify(cleared)) };
-    }
-    if (!statusValueFits(manifest.status[key].type, value, manifest.status[key].folderProperty) || !statusDeclarationFits(manifest, manifest.status[key], value))
+    var cleared = value === null && manifest.status[key].type !== "data";
+    if (!cleared && (!statusValueFits(manifest.status[key].type, value, manifest.status[key].folderProperty) || !statusDeclarationFits(manifest, manifest.status[key], value)))
         return refused("type");
-    var next = {};
+    // null for a key the values lack, and for a value that clears its key.
+    var held = hasOwn(values, key) ? JSON.stringify(values[key]) : null;
+    var json = cleared ? null : JSON.stringify(value);
+    var size = bytes === undefined ? SettingValues.utf8Bytes(JSON.stringify(values)) : bytes;
+    if (held === json)
+        return { ok: true, changed: false, values: values, bytes: size };
     var keys = Object.keys(values);
-    for (var i = 0; i < keys.length; i++) next[keys[i]] = values[keys[i]];
-    next[key] = value;
-    var bytes = SettingValues.utf8Bytes(JSON.stringify(next));
-    if (bytes > STATUS_MAX_BYTES)
-        return refused("size");
-    return { ok: true, values: frozenJson(next), bytes: bytes };
+    var count = keys.length;
+    if (held !== null) {
+        size -= statusEntryBytes(key, held) + (count > 1 ? 1 : 0);
+        count -= 1;
+    }
+    if (!cleared) {
+        size += statusEntryBytes(key, json) + (count > 0 ? 1 : 0);
+        if (size > STATUS_MAX_BYTES)
+            return refused("size");
+    }
+    // A replaced key keeps its place; a new key goes last.
+    var copy = cleared ? null : frozenParse(json);
+    var next = {};
+    for (var i = 0; i < keys.length; i++) {
+        if (keys[i] !== key) next[keys[i]] = values[keys[i]];
+        else if (!cleared) next[key] = copy;
+    }
+    if (held === null) next[key] = copy;
+    return { ok: true, changed: true, values: Object.freeze(next), bytes: size };
 }
 
 // Whether VALUE, which statusValueFits admitted for ENTRY's type, also fits

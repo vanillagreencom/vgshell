@@ -237,13 +237,13 @@ Singleton {
         // map's assignment.
         const held = recordOf(ctx.id);
         const current = held !== null && held.revision === revision ? held : null;
-        const result = Logic.statusWrite(ctx.manifest, current === null ? {} : current.values, key, value);
+        const result = current === null ? Logic.statusWrite(ctx.manifest, empty, key, value)
+            : Logic.statusWrite(ctx.manifest, current.values, key, value, current.bytes);
         if (!result.ok) return result.error;
         // TUI record reads and requirement scans can repeat a service's
-        // accepted values. Keep their serial and bindings unchanged.
-        const hadKey = current !== null && Logic.hasOwn(current.values, key);
-        const hasKey = Logic.hasOwn(result.values, key);
-        if (current !== null && hadKey === hasKey && (!hasKey || JSON.stringify(current.values[key]) === JSON.stringify(result.values[key]))) return "ok";
+        // accepted values, and a daemon's state messages repeat most keys.
+        // Keep their serial and bindings unchanged.
+        if (current !== null && !result.changed) return "ok";
         store(ctx.id, revision, result);
         return "ok";
     }
@@ -291,14 +291,34 @@ Singleton {
         for (const holder of gone) holder.destroy();
     }
 
-    // The values plugin `id` published, or an empty frozen object: a
-    // deep-frozen copy made for this read, since the engine lets a frozen
-    // array be written in place, so a reader that changes
-    // an array changes only its own copy. A binding that calls this
-    // re-evaluates as recordOf's does.
+    // The values plugin `id` published, or an empty frozen object: a frozen
+    // object made for this read whose every key reads a deep-frozen copy of
+    // its value, made at that key's first read of this object and kept for
+    // the next. The Qt 6.12 engine lets a frozen array take an index write,
+    // `push` or `sort` in place, so a reader that changes an array changes
+    // only its own copy, and a read costs only the keys it reads. A binding
+    // that calls this re-evaluates as recordOf's does; one that reads a key
+    // of a held result later reads the record this call saw.
     function valuesOf(id) {
         const record = recordOf(id);
-        return record === null ? empty : Logic.frozenJson(record.values);
+        if (record === null) return empty;
+        const copyOnRead = key => {
+            let copy = null;
+            let made = false;
+            return {
+                enumerable: true,
+                get: () => {
+                    if (!made) {
+                        copy = Logic.frozenJson(record.values[key]);
+                        made = true;
+                    }
+                    return copy;
+                }
+            };
+        };
+        const view = {};
+        for (const key of Object.keys(record.values)) Object.defineProperty(view, key, copyOnRead(key));
+        return Object.freeze(view);
     }
 
     // The serial of plugin `id`'s last write, 0 while it has none.
