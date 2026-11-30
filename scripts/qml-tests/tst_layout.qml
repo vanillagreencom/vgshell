@@ -414,7 +414,7 @@ Item {
             ];
         }
         function test_a_wrapping_list_item_breaks_its_secondary_line_at_spaces_onto_two_lines(data) {
-            compare(UnitTheme.override({ radius: { sm: data.radius } }), "ok");
+            compare(UnitTheme.override({ radius: { control: data.radius } }), "ok");
             const plain = Qt.createQmlObject("import qs.Ui\nContentRow { text: \"Clock\"; width: 300; secondary: \"Show the time\" }", root);
             const oneLine = plain.contentItem.children[1].children.find(child => child instanceof Label && child.role === "itemHint").height;
             plain.destroy();

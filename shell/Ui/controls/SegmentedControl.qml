@@ -94,7 +94,7 @@ T.Control {
                 height: row.height
                 focusPolicy: Qt.NoFocus
                 implicitWidth: implicitContentWidth + leftPadding + rightPadding
-                leftPadding: Theme.controlPadding(Theme.segmented.paddingX, Math.max(0, Theme.segmented.radius - Theme.segmented.padding), row.height, implicitContentHeight)
+                leftPadding: Theme.controlPadding(Theme.segmented.paddingX, Theme.segmented.segmentRadius, row.height, implicitContentHeight)
                 rightPadding: leftPadding
                 hoverEnabled: true
                 PointerCursor {}
@@ -111,7 +111,7 @@ T.Control {
                 }
 
                 background: Rectangle {
-                    radius: Math.max(0, Theme.segmented.radius - Theme.segmented.padding)
+                    radius: Theme.segmented.segmentRadius
                     color: segment.current ? Theme.segmented.selected : segment.down ? Theme.segmented.pressed : segment.hovered ? Theme.segmented.hover : "transparent"
                     Behavior on color { ColorAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
                     // Inset by the corner so the stroke stays inside the rounded fill.

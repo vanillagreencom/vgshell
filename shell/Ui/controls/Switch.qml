@@ -89,9 +89,9 @@ T.Switch {
             height: parent.height - 2 * inset
             y: inset
             x: inset + root.visualPosition * (parent.width - width - 2 * inset)
-            radius: Theme.toggle.radius
             opacity: lockState.fade
             color: root.checked ? Theme.toggle.knobOn : Theme.toggle.knobOff
+            radius: Theme.toggle.knobRadius
             Behavior on x { enabled: !root.down; NumberAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
         }
 

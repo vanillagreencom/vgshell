@@ -99,7 +99,7 @@ Item {
         x: root.width - root.ownWidth
         width: root.ownWidth
         height: root.height
-        radius: Theme.surface.radius
+        radius: Theme.card.radius
         color: Theme.color.surfaceRaised
     }
 

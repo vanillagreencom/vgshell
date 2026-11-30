@@ -61,8 +61,20 @@ var FUNCTIONS = {
     contrast: { args: ["color"], result: "color" },
     readable: { args: ["color", "color", "color"], result: "color" },
     discernible: { args: ["color", "color", "color"], result: "color" },
-    mul: { args: ["same", "number"], result: "same" }
+    mul: { args: ["same", "number"], result: "same" },
+    // The corner of a part SIDE long on its shorter side, for C, the
+    // corner of a CORNER_REFERENCE px control: corner(c, side) =
+    // min(side / 2, c * (side / CORNER_REFERENCE) ^ CORNER_EXPONENT). A
+    // small part reaches a pill before a large one, and a large one rounds
+    // more in pixels but less for its size.
+    corner: { args: ["length", "length"], result: "length" },
+    // The corner of a part inside another whose corner is OUTER, INSET from
+    // its edge: at most OUTER less INSET, so the two curves run side by
+    // side, and OWN where that is smaller.
+    nested: { args: ["length", "length", "length"], result: "length" }
 };
+var CORNER_REFERENCE = 32;
+var CORNER_EXPONENT = 0.25;
 
 function isPlainObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -914,6 +926,13 @@ function resolve(tokens, overrides) {
             return args[0].a === 1 && contrastRatio(args[0], args[1]) >= floor ? args[0] : args[2];
         case "mul":
             return args[0] * args[1];
+        case "corner":
+            // A negative side has no fractional power.
+            if (args[0] < 0 || args[1] < 0)
+                return fail("range", token, "function=corner corner=" + args[0] + " side=" + args[1]);
+            return Math.min(args[1] / 2, args[0] * Math.pow(args[1] / CORNER_REFERENCE, CORNER_EXPONENT));
+        case "nested":
+            return Math.min(args[2], Math.max(0, args[0] - args[1]));
         }
         return fail("unknown-function", token, "function=" + tree.name);
     }
@@ -1471,10 +1490,9 @@ function paths(tokens) {
 // --- Appearance values over the theme (D104)
 
 // The share of a user's base value each token takes: windows the base,
-// flyouts three quarters, grouped window tabs half, controls the base. A
-// ratio applies to a user's value only; a theme's own tokens stand as the
-// theme states them.
-var APPEARANCE_RATIOS = { window: 1, flyout: 0.75, groupTab: 0.5, control: 1 };
+// grouped window tabs half, controls the base. A ratio applies to a user's
+// value only; a theme's own tokens stand as the theme states them.
+var APPEARANCE_RATIOS = { window: 1, groupTab: 0.5, control: 1 };
 
 // The motion styles a user may choose, each named after the Hyprland
 // preset it sets, with the shell's two easings beside it. `smooth` is the
@@ -1503,14 +1521,17 @@ var FAMILY_REFUSED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\={}]/;
 // value the member shows while the user sets none; `targets` are the tokens
 // a user's number sets, each with its ratio. `terminalFont` sets no token:
 // the kitty and ghostty theme targets write it (bin/lib/theme-render.js).
+// `windowRadius` sets Hyprland's window corners, the shell's own windows
+// among them; `controlRadius` sets `radius.control`, the corner of a 32 px
+// control, from which every other rounded role takes its corner through
+// `corner` (Tokens.js), panels, popovers and cards included.
 var APPEARANCE = {
     windowRadius: {
         type: "length", min: 0, max: 32, hyprland: "radius", theme: "hyprland.window.radius",
-        targets: [["hyprland.window.radius", "window"], ["surface.radius", "flyout"], ["popover.radius", "flyout"], ["menu.radius", "flyout"],
-            ["dialog.radius", "flyout"], ["osd.radius", "flyout"], ["card.radius", "flyout"], ["hyprland.window.groupRadius", "groupTab"]]
+        targets: [["hyprland.window.radius", "window"], ["hyprland.window.groupRadius", "groupTab"]]
     },
     borderWidth: { type: "length", min: 0, max: 20, hyprland: "borders", theme: "hyprland.border.size", targets: [["hyprland.border.size", "window"]] },
-    controlRadius: { type: "length", min: 0, max: 16, theme: "button.radius", targets: [["button.radius", "control"], ["button.roundRadius", "control"], ["textField.radius", "control"], ["segmented.radius", "control"]] },
+    controlRadius: { type: "length", min: 0, max: 16, theme: "radius.control", targets: [["radius.control", "control"]] },
     motion: { type: "flag" },
     motionStyle: { type: "choice", options: Object.keys(MOTION_STYLES) },
     motionSpeed: { type: "number", min: 0.5, max: 2 },
@@ -1584,18 +1605,28 @@ function appearanceRefusal(key, value) {
     return "refused: " + key + "=" + JSON.stringify(value) + " want=" + want;
 }
 
+// THEME's overrides with STATED over them, the user's winning, resolved.
+function stateOver(tokens, theme, stated) {
+    var overrides = {};
+    Object.keys(theme.overrides).forEach(function (path) { overrides[path] = theme.overrides[path]; });
+    Object.keys(stated).forEach(function (path) { overrides[path] = stated[path]; });
+    return resolve(tokens, overrides);
+}
+
 // THEME, an accept or defaults answer, under USER, shell.json `appearance`:
 // { ok: true, values, appearance, refusals } or the resolver's refusal.
 // Each member APPEARANCE refuses is left out and listed in `refusals` as
 // { key, line }, so it shows as Set by theme. The user's values join the
-// theme's overrides, the user's winning, and resolve once, so every token
-// that references a changed token follows it; with no user token the
+// theme's overrides, the user's winning, and resolve together, so every
+// token that references a changed token follows it; with no user token the
 // theme's own values answer unchanged. While the user's `glass` is on,
-// each corner of GLASS_CORNERS that would be 0, by the user's corner radius
-// or else by the theme, takes the theme's GLASS_RADIUS, and one above 0
-// stands. A user's 0 is rounded too: nothing tells it from a square
-// theme's. `appearance` is { values, the accepted members; theme, what each
-// member shows while the user sets none; sources, `theme`, `user`,
+// each corner of GLASS_CORNERS that resolves to 0 under the user's values
+// takes the theme's GLASS_RADIUS, and one above 0 stands: the corners
+// derive from `radius.control`, so they are read from that resolution and
+// resolved once more with the glass corner stated. A user's 0 is rounded
+// too: nothing tells it from a square theme's. `appearance` is { values,
+// the accepted members; theme, what each member shows while the user sets
+// none; sources, `theme`, `user`,
 // `hyprland` or `surface` per member; hyprland, whether the layer writes
 // each group a member decides }.
 function withAppearance(tokens, theme, user) {
@@ -1628,11 +1659,6 @@ function withAppearance(tokens, theme, user) {
         if (member.targets !== undefined && sources[key] === "user")
             member.targets.forEach(function (target) { stated[target[0]] = member.type === "family" ? values[key] : values[key] * APPEARANCE_RATIOS[target[1]]; });
     });
-    if (glassOn(values, false))
-        GLASS_CORNERS.forEach(function (path) {
-            if ((hasOwn(stated, path) ? stated[path] : valueAt(theme.values, path)) === 0)
-                stated[path] = valueAt(theme.values, GLASS_RADIUS);
-        });
     // Window glass is Hyprland's windows taking glass as a surface does,
     // their own choice being `windowGlass`.
     hyprland.glass = glassOn(values, values.windowGlass === true);
@@ -1655,12 +1681,14 @@ function withAppearance(tokens, theme, user) {
         stated["motion.easing.standard"] = MOTION_STYLES[values.motionStyle].standard;
         stated["motion.easing.emphasized"] = MOTION_STYLES[values.motionStyle].emphasized;
     }
-    var resolved = { ok: true, values: theme.values };
-    if (Object.keys(stated).length > 0) {
-        var overrides = {};
-        Object.keys(theme.overrides).forEach(function (path) { overrides[path] = theme.overrides[path]; });
-        Object.keys(stated).forEach(function (path) { overrides[path] = stated[path]; });
-        resolved = resolve(tokens, overrides);
+    var resolved = Object.keys(stated).length > 0 ? stateOver(tokens, theme, stated) : { ok: true, values: theme.values };
+    if (!resolved.ok)
+        return resolved;
+    if (glassOn(values, false)) {
+        var square = GLASS_CORNERS.filter(function (path) { return valueAt(resolved.values, path) === 0; });
+        square.forEach(function (path) { stated[path] = valueAt(theme.values, GLASS_RADIUS); });
+        if (square.length > 0)
+            resolved = stateOver(tokens, theme, stated);
         if (!resolved.ok)
             return resolved;
     }

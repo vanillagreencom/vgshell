@@ -33,6 +33,10 @@ function neutral(amount) { return color("mix({palette.background}, {palette.fore
 
 function faded(amount) { return color("mix({palette.foreground}, {palette.background}, " + amount + ")"); }
 
+// The corner of a rounded role whose shorter side is SIDE, an expression:
+// `radius.control` scaled to that side by ThemeLogic's `corner`.
+function rounded(side) { return length("corner({radius.control}, " + side + ")"); }
+
 // One typography role. `face` is `sans`, `mono` or `caps`, the family of
 // `font.family` the role draws in. `letterSpacing` is in em; Label multiplies it by the
 // size, because QML takes letter spacing in pixels.
@@ -223,11 +227,24 @@ var TOKENS = {
         xxxl: step(8)
     },
 
+    // Every rounded role takes its corner from `control`, the corner of a
+    // 32 px control, through `corner` at its own side (rounded()), so one
+    // value rounds every part and a small part reaches a pill first. A part
+    // whose size varies takes a nominal `side`: a card, a list or menu, and
+    // a panel or dialog. A round mark, such as a radio, a face or a dot, is
+    // `full` at every value.
     radius: {
         sm: length(0),
         md: length(0),
+        // no reader since VGS-2341; kept so an existing theme package that sets it still passes the theme judge (D107)
         lg: length(0),
         full: length(4096),
+        control: length("{radius.md}"),
+        side: {
+            card: length(96),
+            list: length(240),
+            window: length(540)
+        },
         // The corner VGlass rounds a square menu, dialog, popover or OSD to
         // (ThemeLogic.withAppearance), and a glass surface that has no
         // role token of its own.
@@ -457,7 +474,7 @@ var TOKENS = {
     },
 
     surface: {
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.window}"),
         border: length("{border.thin}"),
         padding: length("{inset.panel}"),
         level: {
@@ -485,7 +502,7 @@ var TOKENS = {
     // panel: its lines `gap` apart, `padding` inside an outline
     // `borderWidth` wide in `border`, on `background`, its corner `radius`.
     card: {
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.card}"),
         padding: length("{space.lg}"),
         gap: length("{row.lineGap}"),
         borderWidth: length("{border.thin}"),
@@ -508,7 +525,7 @@ var TOKENS = {
     // translucent preference; the judge still reads each actual fill.
     // No theme-wide colour changes.
     callout: {
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.card}"),
         padding: length("{space.lg}"),
         gap: length("{row.lineGap}"),
         iconGap: length("{space.md}"),
@@ -530,15 +547,15 @@ var TOKENS = {
     focusRing: {
         width: length("{border.thick}"),
         offset: length(2),
-        radius: length("{radius.sm}"),
+        radius: rounded("{size.control.md}"),
         color: color("{color.focus}")
     },
 
     button: {
-        radius: length("{radius.md}"),
-        // A round icon button's corner, such as Send inside a message box:
-        // a circle until the user sets a control radius, which sets this too.
-        roundRadius: length("{radius.full}"),
+        radius: rounded("{size.control.md}"),
+        // A round icon button's corner, such as Send inside a message box: a
+        // circle at the full control corner, as a field beside it is a pill.
+        roundRadius: rounded("{size.control.md}"),
         border: length("{border.thin}"),
         // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
         paddingX: length("{control.paddingX}"),
@@ -596,7 +613,9 @@ var TOKENS = {
 
     segmented: {
         height: length("{size.control.md}"),
-        radius: length("{radius.sm}"),
+        radius: rounded("{segmented.height}"),
+        // A segment runs inside the track's curve, `padding` from it.
+        segmentRadius: length("nested({segmented.radius}, {segmented.padding}, {segmented.radius})"),
         padding: length("{space.xxs}"),
         paddingX: length("{control.paddingX}"),
         gap: length("{space.xxs}"),
@@ -627,7 +646,7 @@ var TOKENS = {
         paddingY: length("{space.lg}"),
         gap: length("{stack.inline}"),
         contentGap: length("{stack.row}"),
-        radius: length("{radius.md}"),
+        radius: rounded("{tileGroup.height}"),
         icon: length("{icon.size.lg}"),
         captionRole: textRole("tileCaption"),
         background: color("{color.surface}"),
@@ -647,25 +666,34 @@ var TOKENS = {
             md: { width: length(36), height: length(20) }
         },
         inset: length("{space.xxs}"),
-        radius: length("{radius.full}"),
+        radius: rounded("{toggle.size.md.height}"),
+        // The knob runs inside the track's curve, `inset` from it.
+        knobRadius: length("nested({toggle.radius}, {toggle.inset}, {toggle.radius})"),
         on: color("{color.accent}"),
         onHover: color("{color.accentHover}"),
         onPressed: color("{color.accentPressed}"),
         offHover: color("mix({toggle.off}, {palette.foreground}, 0.15)"),
         offPressed: color("mix({toggle.off}, {palette.background}, 0.15)"),
         // The off track: the raised surface's colour moved 46% toward the
-        // colour the background contrasts with, then 8% toward black. It
-        // holds 3:1 on every resting surface, and in a dark theme it stays
-        // dark enough that the knob that contrasts with it best is white.
-        off: color("mix(mix(mix({palette.background}, {palette.foreground}, 0.075), contrast({palette.background}), 0.46), #000000, 0.08)"),
+        // colour the background contrasts with, then 8% toward black, then
+        // 30% toward the accent, so it takes the theme's hue. It holds 3:1
+        // on every resting surface. The knob on it is white wherever white
+        // holds 3:1 there, as it does on every catalog theme's track, since
+        // a black knob on a hued track reads as a hole; else the colour
+        // that contrasts with the track best.
+        off: color("mix(mix(mix(mix({palette.background}, {palette.foreground}, 0.075), contrast({palette.background}), 0.46), #000000, 0.08), {color.accent}, 0.3)"),
         knobOn: color("contrast({toggle.on})"),
-        knobOff: color("contrast({toggle.off})"),
+        knobOff: color("discernible(#ffffff, {toggle.off}, contrast({toggle.off}))"),
+        // A disabled switch, on or off: the unfilled part of a slider under
+        // a knob in the disabled text, with no hue.
+        disabledTrack: color("{slider.trackColor}"),
+        disabledKnob: color("{color.textDisabled}"),
         gap: length("{control.gap}")
     },
 
     checkbox: {
         size: length("{icon.size.md}"),
-        radius: length("{radius.sm}"),
+        radius: rounded("{checkbox.size}"),
         border: length("{border.thin}"),
         background: color("{color.surfaceSunken}"),
         borderColor: color("{color.borderControl}"),
@@ -695,7 +723,8 @@ var TOKENS = {
     slider: {
         track: length(4),
         handle: length(14),
-        radius: length("{radius.full}"),
+        radius: rounded("{slider.track}"),
+        handleRadius: rounded("{slider.handle}"),
         trackColor: color("{color.borderStrong}"),
         fill: color("{color.accent}"),
         handleColor: color("{color.text}"),
@@ -704,7 +733,7 @@ var TOKENS = {
 
     textField: {
         height: length("{size.control.md}"),
-        radius: length("{radius.sm}"),
+        radius: rounded("{textField.height}"),
         border: length("{border.thin}"),
         // Matches the left inset to the item role capitals' top and
         // bottom inset inside a medium field.
@@ -751,7 +780,7 @@ var TOKENS = {
     // may be any hue and an accent fill can read as a warning.
     progress: {
         height: length("{space.xs}"),
-        radius: length("{radius.full}"),
+        radius: rounded("{progress.height}"),
         track: color("{color.border}"),
         fill: color("{color.accent}"),
         neutral: color("{color.textMuted}"),
@@ -792,7 +821,7 @@ var TOKENS = {
     },
 
     badge: {
-        radius: length("{radius.sm}"),
+        radius: rounded("{badge.size.sm.height}"),
         size: {
             sm: { height: length(20), paddingX: length("{space.sm}") },
             md: { height: length("{size.control.sm}"), paddingX: length("{space.md}") }
@@ -846,7 +875,7 @@ var TOKENS = {
     // margin than larger value keys; the value margin must remain reachable
     // on a field's selection mark.
     kbd: {
-        radius: length("{radius.sm}"),
+        radius: rounded("{kbd.height}"),
         border: length(0),
         height: length("{badge.size.sm.height}"),
         paddingX: length("{space.sm}"),
@@ -873,7 +902,7 @@ var TOKENS = {
     // button at its right edge, and `confirm` the milliseconds the button
     // shows a check mark after a copy.
     codeLine: {
-        radius: length("{radius.sm}"),
+        radius: rounded("{size.control.md}"),
         border: length("{border.thin}"),
         padding: length("{space.md}"),
         gap: length("{control.gap}"),
@@ -937,7 +966,7 @@ var TOKENS = {
         paddingY: length("{space.md}"),
         gap: length("{control.gap}"),
         iconGap: length("{space.lg}"),
-        radius: length("{radius.sm}"),
+        radius: rounded("{row.height}"),
         selected: color("{color.accentSubtle}"),
         selectedPressed: color("alpha({palette.accent}, 0.24)"),
         selectedForeground: color("contrastMix(contrast(mix(mix(alpha({color.surfaceRaised}, 1), #ffffff, 0.05), alpha({listItem.selected}, 1), 0.14)), {badge.tone.accent.foreground}, mix(mix(alpha({color.surfaceRaised}, 1), #ffffff, 0.05), alpha({listItem.selected}, 1), 0.14), 4.75)")
@@ -973,7 +1002,7 @@ var TOKENS = {
     },
 
     popover: {
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.list}"),
         padding: length("{inset.popover}"),
         gap: length("{space.xs}"),
         maxHeightShare: share(0.8),
@@ -983,7 +1012,7 @@ var TOKENS = {
 
     tooltip: {
         delay: number(500, 0, 5000),
-        radius: length("{radius.sm}"),
+        radius: rounded("{radius.side.list}"),
         padding: length("{space.md}"),
         gap: length("{space.xs}"),
         // A tooltip wraps its text past `maxWidth`, and never grows past its
@@ -1016,28 +1045,35 @@ var TOKENS = {
         minWidth: length(80),
         maxHeight: length("mul({menu.item.height}, 9)"),
         typeahead: number(1000, 0, 5000),
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.list}"),
         gap: length("{space.xs}"),
         // A menu never grows wider than `maxWidth`, nor wider than its
         // output less `size.window.gutter` a side; a longer entry wraps.
         maxWidth: length("{size.panel.md}"),
         background: color("{color.surfaceRaised}"),
         border: color("{color.borderStrong}"),
-        // An entry's fill reaches the menu's border on every side, so its
-        // corner follows the menu's: a fill as round as the menu's inner
-        // corner fits in it. An entry is a list row: at the row height the
-        // space above its text's capitals matches its side padding. `icon`
-        // draws the entry's icon, check mark and chevron, a glyph as tall as
-        // the text's capitals, so it follows the menuItem size.
+        // The list stands `inset` inside the menu's edge on all four sides
+        // (MenuList), so no entry's fill meets the border, and a `divider`
+        // runs from border to border with `inset` above and below it.
+        inset: length("{space.sm}"),
+        divider: color("{divider.color}"),
+        // An entry is a list row: at the row height the space above its
+        // text's capitals matches its side padding. Its fill's corner runs
+        // inside the menu's, `inset` from it. `icon` draws the check mark, a
+        // glyph as tall as the text's capitals, so it follows the menuItem
+        // size; `leadIcon` an entry's own leading icon; `chevron` the mark
+        // that ends an entry opening a submenu, in faint ink.
         item: {
             height: length("{row.height}"),
             paddingX: length("{row.paddingX}"),
             gap: length("{control.gap}"),
             icon: length("mul({text.menuItem.size}, 0.8)"),
-            radius: length("{menu.radius}"),
+            leadIcon: length("{icon.size.md}"),
+            radius: length("nested({menu.radius}, {menu.inset}, corner({radius.control}, {menu.item.height}))"),
             foreground: color("{color.text}"),
             shortcut: color("{color.textFaint}"),
-            check: color("{color.accent}")
+            check: color("{color.accent}"),
+            chevron: color("{color.textFaint}")
         }
     },
 
@@ -1060,7 +1096,7 @@ var TOKENS = {
         labelMaxWidth: length(192),
         margin: step(16),
         duration: number(1200, 0, 60000),
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.list}"),
         background: color("{color.surfaceRaised}"),
         border: color("{color.borderStrong}")
     },
@@ -1109,7 +1145,7 @@ var TOKENS = {
         gap: length("{stack.group}"),
         actionGap: length("{stack.inline}"),
         maxHeightShare: share(0.8),
-        radius: length("{radius.md}"),
+        radius: rounded("{radius.side.window}"),
         background: color("{color.surfaceRaised}"),
         border: color("{color.borderControl}"),
         titleRole: textRole("h3"),
@@ -1205,7 +1241,7 @@ var TOKENS = {
         barInset: length("{space.xxs}"),
         gutter: length("mul({space.xs}, 2)"),
         minThumb: length("{size.control.sm}"),
-        barRadius: length("{radius.full}"),
+        barRadius: rounded("{scrollArea.barWidth}"),
         bar: color("{color.borderStrong}"),
         barHover: color("{color.textFaint}"),
         idleOpacity: share(0),
@@ -1273,7 +1309,7 @@ var TOKENS = {
             icon: length("{icon.size.md}"),
             gap: length("{space.xs}"),
             iconGap: length("{control.gap}"),
-            radius: length("{radius.sm}"),
+            radius: rounded("{bar.item.height}"),
             pressed: color("{color.border}"),
             // The separator between paired readings: the bar text at a
             // quarter strength, never a state colour.

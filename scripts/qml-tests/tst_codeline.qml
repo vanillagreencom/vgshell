@@ -111,7 +111,7 @@ Item {
         }
 
         function test_a_round_end_clears_the_current_ink_and_control_box() {
-            compare(UnitTheme.override({ radius: { sm: 4096 }, codeLine: { padding: 2 } }), "ok");
+            compare(UnitTheme.override({ radius: { control: 4096 }, codeLine: { padding: 2 } }), "ok");
             tryVerify(() => {
                 const title = label(short), copy = button(short);
                 const corner = Math.min(short.radius, short.width / 2, short.height / 2);

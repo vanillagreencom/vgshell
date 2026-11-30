@@ -263,7 +263,9 @@ Item {
         switch (name) {
         case "dialog": return Theme.dialog.radius;
         case "popover": return Theme.popover.radius;
-        case "window":
+        // Hyprland draws a window's corner (Settings > Windows), which its
+        // content clears.
+        case "window": return Theme.hyprland.window.radius;
         case "panel": return Theme.surface.radius;
         case "overlay": return 0;
         }

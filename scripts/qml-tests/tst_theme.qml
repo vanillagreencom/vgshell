@@ -135,17 +135,17 @@ Item {
 
         function test_appearance_values_resolve_before_the_revision() {
             const revision = Theme.revision;
-            const text = JSON.stringify({ windowRadius: 12 });
+            const text = JSON.stringify({ controlRadius: 8 });
             Theme.appearanceInput = text;
             compare(Theme.revision, revision + 1);
-            compare(Theme.popover.radius, 9, "a flyout takes three quarters of the corner radius");
-            compare(root.radiusAtRevision, 9, "the groups hold the values before the revision rises");
-            compare(Theme.appearanceState.sources.windowRadius, "user");
+            compare(Theme.popover.radius, 13, "a 240 px list takes the corner rule's 8 * 7.5^0.25 = 13.2");
+            compare(root.radiusAtRevision, 13, "the groups hold the values before the revision rises");
+            compare(Theme.appearanceState.sources.controlRadius, "user");
             verify(Object.isFrozen(Theme.appearanceState));
-            Theme.appearanceInput = JSON.stringify({ windowRadius: 12 });
+            Theme.appearanceInput = JSON.stringify({ controlRadius: 8 });
             compare(Theme.revision, revision + 1, "an equal text resolves nothing again");
             compare(UnitTheme.override({ palette: { accent: "#123456" } }), "ok");
-            compare(Theme.popover.radius, 9, "a theme change keeps the user's values");
+            compare(Theme.popover.radius, 13, "a theme change keeps the user's values");
             Theme.appearanceInput = "";
             compare(Theme.popover.radius, 0, "no text draws the theme alone");
             compare(Theme.appearanceState.sources.windowRadius, "theme");
@@ -182,7 +182,7 @@ Item {
         // expected-log: appearance: refused: windowRadius=99 -- the refused member the test plants is logged
         function test_a_refused_value_is_logged_and_set_by_theme() {
             Theme.appearanceInput = JSON.stringify({ windowRadius: 99, controlRadius: 4 });
-            compare(Theme.popover.radius, 0);
+            compare(Theme.hyprland.window.radius, 0);
             compare(Theme.button.radius, 4, "the other member still applies");
             compare(Theme.appearanceState.sources.windowRadius, "theme");
         }
