@@ -2618,7 +2618,7 @@ world(async () => {
         try {
             send({ type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail"].includes(only), microphone: "", speaker: "", brain, model: "fixture-model", effort: "",
                 fallbacks: only === "failover" ? [{ name: "backup", brain, model: "fixture-model" }] : [], taskTerminal: "auto",
-                safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "", mainHost, weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
+                safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
                 keys: { talk: "SUPER+J", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null,
                     console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } });
             if (only === "wrong-key") {

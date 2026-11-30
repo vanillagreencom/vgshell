@@ -11,7 +11,7 @@ const { freshSuite } = require("./fixtures/jarvis/prepare.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.jarvis/JarvisProtocol.js");
 const Protocol = load(file);
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: false, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden, incognito", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden, incognito", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -139,22 +139,25 @@ delete inputReady.causes;
 delete inputReady.cautions;
 const fallback = { v: 1, type: "model-fallback", gen: 0, revision: hello.revision, saved: "claude-opus-5.5", used: "claude-fable-5-1" };
 for (const used of ["", fallback.used]) assert.equal(JSON.stringify(Protocol.accept(changed(fallback, { used }), "daemon")), JSON.stringify({ ...fallback, used }));
-// The daemon's reading of the main Jarvis, each shape the Now line draws.
-const mainReach = { v: 1, type: "main-reach", gen: 0, revision: hello.revision, reach: { kind: "satellite", host: "cachy", reachable: null, cause: "" } };
-for (const reach of [{ kind: "main" }, mainReach.reach, { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable" },
-    { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid" },
-    ...["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"].map(cause => ({ kind: "unavailable", host: "cachy", cause }))])
+// The daemon's reading of the role and the main Jarvis, each shape the Now
+// line and the Jarvis main row draw.
+const mainReach = { v: 1, type: "main-reach", gen: 0, revision: hello.revision, home: "/fixture/Jarvis", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null } };
+for (const reach of [{ kind: "main" }, mainReach.reach, { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: "2026-11-26T09:41:00Z" },
+    { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid", checkedAt: null },
+    ...["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"].map(cause => ({ kind: "unavailable", host: "", cause }))])
     assert.equal(JSON.stringify(Protocol.accept(changed(mainReach, { reach }), "daemon").reach), JSON.stringify(reach));
-// The choice's hand-off names the setting chosen; the daemon reads both settings itself.
-for (const chosen of ["mainHost", "home"])
-    assert.equal(Protocol.accept(JSON.stringify({ ...intent, intent: "main-host", chosen }), "shell").chosen, chosen);
 const cases = [
     ["main-reach-direction", JSON.stringify(mainReach), "shell", "direction-main-reach"],
+    ["main-reach-home-missing", changed(mainReach, { home: undefined }), "daemon", "shape-main-reach"],
+    ["main-reach-home", changed(mainReach, { home: "~/Jarvis\n" }), "daemon", "main-reach-home"],
     ["main-reach-kind", changed(mainReach, { reach: { kind: "other" } }), "daemon", "main-reach"],
     ["main-reach-host", changed(mainReach, { reach: { ...mainReach.reach, host: "a\nb" } }), "daemon", "main-reach"],
     ["main-reach-unavailable-host", changed(mainReach, { reach: { kind: "unavailable", cause: "package" } }), "daemon", "main-reach"],
     ["main-reach-cause", changed(mainReach, { reach: { kind: "unavailable", host: "cachy", cause: "other" } }), "daemon", "main-reach"],
-    ["main-host-setting", changed(hello, { settings: { ...hello.settings, mainHost: 1 } }), "shell", "main-host-setting"],
+    ["main-reach-retired-cause", changed(mainReach, { reach: { kind: "unavailable", host: "cachy", cause: "setting-unhanded" } }), "daemon", "main-reach"],
+    ["main-reach-checked-at", changed(mainReach, { reach: { ...mainReach.reach, checkedAt: "yesterday" } }), "daemon", "main-reach"],
+    ["main-reach-checked-at-missing", changed(mainReach, { reach: { kind: "satellite", host: "cachy", reachable: null, cause: "" } }), "daemon", "main-reach"],
+    ["main-host-retired-setting", changed(hello, { settings: { ...hello.settings, mainHost: "" } }), "shell", "shape-settings"],
     ["model-fallback-direction", JSON.stringify(fallback), "shell", "direction-model-fallback"],
     ...[{ saved: "" }, { used: null }, { saved: 1 }].map(fields =>
         ["model-fallback-shape", changed(fallback, fields), "daemon", "model-fallback"]),
@@ -355,8 +358,7 @@ const cases = [
     ["intent-shape", changed(intent, { extra: true }), "shell", "shape-intent"],
     ["voice-mute-shape", changed(intent, { intent: "voice-mute", muted: true }), "shell", "shape-intent"],
     ["intent-name", changed(intent, { intent: "approve" }), "shell", "intent"],
-    ["main-host-unnamed", changed(intent, { intent: "main-host" }), "shell", "shape-main-host-intent"],
-    ["main-host-other", changed(intent, { intent: "main-host", chosen: "voice" }), "shell", "main-host-intent"],
+    ["main-host-retired-intent", changed(intent, { intent: "main-host", chosen: "mainHost" }), "shell", "shape-intent"],
     ["preview-without-voice", changed(intent, { intent: "preview" }), "shell", "shape-preview"],
     ["preview-empty-voice", changed(intent, { intent: "preview", voice: "" }), "shell", "preview-voice"],
     ["say-shape", changed(say, { extra: true }), "shell", "shape-say"],
@@ -630,6 +632,7 @@ for (const shown of [instructions, { ...instructions, instructions: { kind: "non
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(shown), "daemon")), JSON.stringify(shown));
 // Setup's opening asks for the home's drift with no field of its own.
 assert.equal(Protocol.accept(changed(intent, { intent: "home-drift" }), "shell").intent, "home-drift");
+assert.equal(Protocol.accept(changed(intent, { intent: "main-host-read" }), "shell").intent, "main-host-read");
 // The whole AGENTS.md as the wire carries it: blank lines dropped, a long
 // line cut at a space into pieces of 200, tabs as spaces, 24 pieces at most.
 {
@@ -889,10 +892,10 @@ try {
         ["key-type", 'fail("key-" + shortcut);', ';', "key-type"],
         ["intent-direction", 'if (direction !== "shell") fail("direction-intent");',
             'if (false) fail("direction-intent");', "intent-direction"],
-        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
+        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
             'if (false) fail("intent");', "intent-name"],
-        ["main-host-chosen", 'if (["mainHost", "home"].indexOf(message.chosen) === -1) fail("main-host-intent");',
-            'if (false) fail("main-host-intent");', "main-host-other"],
+        ["main-reach-checked-at", '&& (value.checkedAt === null || typeof value.checkedAt === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/.test(value.checkedAt));',
+            ';', "main-reach-checked-at"],
         ["preview-voice-required", '} else if (message.intent === "preview") {',
             '} else if (message.intent === "preview" && message.voice !== undefined) {', "preview-without-voice"],
         ["preview-voice-text", 'if (!printable(message.voice, 1, 128)) fail("preview-voice");', "", "preview-empty-voice"],

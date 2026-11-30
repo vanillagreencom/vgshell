@@ -29,7 +29,7 @@ function statusWith(values = {}) {
     return status;
 }
 function service(source = serviceSource, values = {}, policy = publication) {
-    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "start", "ended", "broken", "publishEchoCancel"];
+    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "start", "ended", "broken", "publishEchoCancel", "publishMainReach"];
     const methods = names.map(name => {
         const match = source.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(match, "shipped Service method " + name); return match[0];
@@ -38,7 +38,7 @@ function service(source = serviceSource, values = {}, policy = publication) {
     // The Qt Timer surface the copied methods call: start, stop and restart.
     const timer = { start() {}, stop() {}, restart() {} };
     const root = { shell: { status, settings: { home: "" }, manifest: { ...manifest, __revision: "a".repeat(64) } },
-        selectedHome: "", lifetime: { kind: "ready" }, cause: "", locked: false,
+        selectedHome: "", lifetime: { kind: "ready" }, cause: "", locked: false, roleReading: null,
         voiceProvider: "local", echoCancel: null,
         child: { running: true }, childSerial: 1, retries: 0, outputTail: "", errorTail: "",
         helloDeadline: timer, stopDeadline: timer, startWait: timer, retry: { ...timer },
@@ -51,6 +51,10 @@ function service(source = serviceSource, values = {}, policy = publication) {
         root, Protocol, StatusPublication: policy, Conversation, Gate,
         console: { warn: message => warnings.push(message) }
     }));
+    // A QML binding reads its inputs again on each access.
+    const silent = source.match(/^    readonly property bool daemonSilent: (.*)$/m);
+    assert.ok(silent, "shipped Service binding daemonSilent");
+    Object.defineProperty(root, "daemonSilent", { get: vm.runInNewContext("(function() { with(root) { return " + silent[1] + "; } })", { root }) });
     function callback(name) {
         const match = source.match(new RegExp("^    " + name + ": \\{\\n([\\s\\S]*?)^    \\}", "m"));
         assert.ok(match, "shipped Service callback " + name);

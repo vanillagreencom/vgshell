@@ -1634,6 +1634,11 @@ if [[ $satellite == true ]]; then
   log_dir="$(selftest_log_dir "$satellite_home" "$home")" || stopped satellite-settings-unread
   [[ $log_dir == "$sandbox"/* ]] || refuse "argument=--home reason=log-dir-outside-sandbox value=$log_dir"
   satellite_memory="$(selftest_memory_sum "$satellite_home")" || stopped satellite-memory-unread
+  # The clone's Jarvis package alone holds the role (main-host --set, its
+  # session.py main_host); VGS keeps no copy, as the clone step sets it.
+  env -i PATH="$PATH" HOME="$home" XDG_STATE_HOME="$home/.local/state" \
+    "$satellite_home/.agents/skills/jarvis/scripts/jarvis-session" main-host --home "$satellite_home" --set "$main_host" >/dev/null ||
+    stopped satellite-main-unset
   # The package's ssh call, Forwarder.host in its forward.py, by name off
   # PATH; a real ssh cannot resolve the .invalid name if this is bypassed.
   cat >"$shim/ssh.next" <<SH
@@ -1648,9 +1653,9 @@ fi
 # The settings Jarvis starts with, written while it is still disabled.
 # Speech plays to a null sink and never into the feed, and the microphone is
 # the feed's source by name, whatever WirePlumber's defaults are.
-settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" "$main_host" <<'PY'
+settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" <<'PY'
 import json, sys
-path, brain, microphone, home, voice, voice_account, cloned, model, satellite, main_host = sys.argv[1:]
+path, brain, microphone, home, voice, voice_account, cloned, model, satellite = sys.argv[1:]
 config = json.load(open(path))
 row = {"holdToTalk": False, "brain": brain, "voiceProvider": voice, "microphone": microphone, "speaker": "vgs-smoke-speakers"}
 if model:
@@ -1662,7 +1667,7 @@ if voice_account:
 if home:
     row["home"] = home
 if satellite:
-    row["home"], row["mainHost"] = satellite, main_host
+    row["home"] = satellite
 config["plugins"] = [r for r in config["plugins"] if r["id"] != "vgs.jarvis"] + [dict(row, id="vgs.jarvis")]
 json.dump(config, open(path, "w"))
 print(json.dumps(row))

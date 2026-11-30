@@ -1,6 +1,6 @@
 # How does Jarvis start when I sign in?
 
-With Start Jarvis at boot on, VGS asks the Jarvis package in your Jarvis home to start Jarvis, the long-running session, when you sign in after a boot. Session at boot chooses whether Jarvis resumes its last session or starts a new one. Jarvis Voice works with this setting off; only work that needs Jarvis waits for it.
+On Jarvis main, with Start Jarvis at boot on, VGS asks the Jarvis package in your Jarvis home to start Jarvis, the long-running session, when you sign in after a boot. Session at boot chooses whether Jarvis resumes its last session or starts a new one. Jarvis Voice works with this setting off; only work that needs Jarvis waits for it. A Jarvis satellite starts no Jarvis session by itself.
 
 ```mermaid
 flowchart LR
@@ -12,9 +12,11 @@ flowchart LR
 
 ## What starts Jarvis
 
-Start Jarvis at boot is off until you turn it on, on Settings under Home. While it is on, VGS asks the Jarvis package to start Jarvis once each time the computer boots, when VGS first starts after you sign in. The package runs Jarvis in a tmux session in your Jarvis home, with the app and account Account names on Settings. An API key cannot run Jarvis. With Account empty, a resume uses the app and account Jarvis last ran with.
+Start Jarvis at boot is off until you turn it on, on Settings under Home. While it is on, VGS asks the Jarvis package to start Jarvis once each time the computer boots, when VGS first starts after you sign in. The package runs Jarvis in a tmux session in your Jarvis home, with the app and account Jarvis last ran with. Provider and key on Settings is Jarvis Voice's: it chooses who answers you in Jarvis Voice, and a change of it, Model or Effort never stops or starts Jarvis.
 
-Start on the Jarvis session row of Setup starts Jarvis at any time, with the same choice. Turning Jarvis off with Enabled stops Jarvis, and turning it on again starts Jarvis again.
+Start on the Jarvis session row of Setup starts Jarvis at any time, with the same choice. In a home where Jarvis has never run, Start first asks which signed-in app Jarvis runs in, once; an API key cannot run Jarvis. Stop on the same row asks first, then stops Jarvis until the next Start or boot. Turning Jarvis off with Enabled leaves Jarvis running.
+
+On a Jarvis satellite, VGS starts no Jarvis session, whether at boot or when you turn Jarvis on again, and tries no start again. Settings hides Start Jarvis at boot and Session at boot there and keeps their values. Setup shows the Jarvis main row in place of the Jarvis session row. [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains a satellite.
 
 ## Resume or new
 
@@ -33,7 +35,7 @@ A folder that Setup has not set up cannot run Jarvis or Jarvis Voice. Set up in 
 
 ## Your choices
 
-A change to Home folder while Jarvis runs is checked first. When the new choice passes, VGS stops that session and starts Jarvis with the new choice; when it fails, the running session stays and the row names the cause.
+A change to Home folder while Jarvis runs is checked first. When the new choice passes, VGS stops that session and starts Jarvis in the new home; when it fails, the running session stays and the row names the cause.
 
 ## Related pages
 

@@ -157,7 +157,7 @@ function world(backend, tree, base) {
         // clone's state folder is its own init's.
         main() {
             const folder = path.join(base, "main-" + ++serial);
-            ok(run("setup", folder, ""), "the main home is set up");
+            ok(run("setup", folder), "the main home is set up");
             fs.rmSync(path.join(folder, "state"), { recursive: true });
             return folder;
         }
@@ -177,14 +177,14 @@ const CASES = {
     // the plan the TUI showed, and a home Jarvis then judges ready.
     setup(w) {
         const made = w.fresh();
-        const setup = w.run("setup", made, "");
+        const setup = w.run("setup", made);
         w.ok(setup, "a new folder is set up");
         assert.deepEqual(setup.steps, [["git", "-C", made, "init"], w.ADD, ["jarvis-session", "init", "--home", made]],
             "Setup runs its steps in D126's order");
         assert.deepEqual(planned(w, made, "new"), setup.steps, "the TUI shows the steps Setup runs");
         assert.doesNotThrow(() => w.Home.judge(made), "the home reads back ready");
         assert.equal(w.run("ready", made).code, 0, "and the TUI's probe agrees");
-        const again = w.run("setup", made, "");
+        const again = w.run("setup", made);
         w.ok(again, "a home kendex installed the package in can be set up again");
         assert.deepEqual(again.steps, [w.ADD, ["jarvis-session", "init", "--home", made]], "without a second git init");
     },
@@ -193,26 +193,17 @@ const CASES = {
         const occupied = w.fresh();
         fs.mkdirSync(occupied);
         fs.writeFileSync(path.join(occupied, "notes.txt"), "mine\n");
-        const occupiedRun = w.run("setup", occupied, "");
+        const occupiedRun = w.run("setup", occupied);
         w.refused(occupiedRun, "occupied", "a folder of other files is refused");
         assert.deepEqual(occupiedRun.steps, [], "and nothing runs in it");
         assert.deepEqual(fs.readdirSync(occupied), ["notes.txt"]);
         const project = w.fresh("project");
         fs.mkdirSync(path.join(project, ".git"), { recursive: true });
         const inside = path.join(project, "Jarvis");
-        const insideRun = w.run("setup", inside, "");
+        const insideRun = w.run("setup", inside);
         w.refused(insideRun, "inside-project", "a folder inside another work tree is refused");
         assert.deepEqual(insideRun.steps, []);
         assert.equal(fs.existsSync(inside), false, "and is not made");
-    },
-    // A computer that forwards to a main Jarvis takes the clone: a new home
-    // there would hold a second memory.
-    "setup-main-host"(w) {
-        const folder = w.fresh();
-        const result = w.run("setup", folder, "main-pc");
-        w.refused(result, "main-host-set", "Setup refuses while Main Jarvis host names another computer");
-        assert.deepEqual(result.steps, [], "and runs nothing");
-        assert.equal(fs.existsSync(folder), false, "and makes no folder");
     },
     // A home reached through a linked folder is its own work tree, as git
     // names it with the link resolved.
@@ -223,7 +214,7 @@ const CASES = {
         const link = w.fresh("link");
         fs.symlinkSync(disk, link);
         const folder = path.join(link, "Jarvis");
-        const result = w.run("setup", folder, "");
+        const result = w.run("setup", folder);
         w.ok(result, "a home that holds only Git's entry, reached through a link, is set up");
         assert.deepEqual(result.steps, [w.ADD, ["jarvis-session", "init", "--home", folder]], "with no second git init");
         assert.doesNotThrow(() => w.Home.judge(home));
@@ -233,17 +224,17 @@ const CASES = {
     "setup-step-fails"(w) {
         const addFails = w.fresh();
         w.fault(addFails, "fail-add");
-        const addRun = w.run("setup", addFails, "");
+        const addRun = w.run("setup", addFails);
         w.refused(addRun, "install-failed", "a failed kendex add fails Setup");
         assert.deepEqual(addRun.steps.map(step => step[0]), ["git", "kendex"], "and runs no init after it");
         const initRefuses = w.fresh();
         w.fault(initRefuses, "refuse-init");
-        const initRun = w.run("setup", initRefuses, "");
+        const initRun = w.run("setup", initRefuses);
         w.refused(initRun, "init-refused", "a refused init fails Setup");
         assert.match(initRun.stderr, /^jarvis-session: init=refused cause=other-entry entry="notes.txt"$/m, "with the package's own line");
         const lying = w.fresh();
         w.fault(lying, "init-lies");
-        w.refused(w.run("setup", lying, ""), "still-missing cause=home=not-set-up", "an init that exits 0 without the starting files fails Setup");
+        w.refused(w.run("setup", lying), "still-missing cause=home=not-set-up", "an init that exits 0 without the starting files fails Setup");
     },
     // The clone: the history alone, then the checkout, its guards armed,
     // init's state folder, the main-host setting and its read-back.

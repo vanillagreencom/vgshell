@@ -4,24 +4,28 @@
 // folder (Home.sessionCommand). The package owns the user's Jarvis session:
 // its record, its tmux session, resume and hand-over. This file starts no
 // program but that command, and reads no answer but its contract's.
-// ACCOUNT is the plugin's `brain` setting, HOME its `home` setting, MODE
-// "resume" or "new".
+// HOME is the plugin's `home` setting, MODE "resume" or "new". A start
+// passes the record's harness and no account while the home's session
+// record names both, so the package resumes on its own record. ACCOUNT, an
+// app account the Start screen asked for, selects only for a home with no
+// record; "" asks for none, and such a home reads blocked `no-account`
+// with `record: "none"`. The role is not judged here: the service makes
+// build with BOOT "on" and change only while SetupGate.role reads Jarvis
+// main.
 //   status HOME                      reads the session; starts nothing
-//   build ACCOUNT HOME MODE BOOT     the service's build: `start --origin
-//                                    app-on` after the app's Off, else
-//                                    while BOOT is "on" `start --origin
-//                                    boot`; MODE "resume" with ACCOUNT
-//                                    empty uses the record's harness and
-//                                    account;
+//   build HOME MODE BOOT             the service's build: while BOOT is
+//                                    "on", `start --origin boot`; else a
+//                                    status read
+//   start ACCOUNT HOME MODE [retry]  `start --origin manual`, or `app-on`
+//                                    for a session an earlier build's Off
+//                                    left off; `retry` marks
+//                                    SessionStart's one automatic retry
+//   change OLD HOME MODE             a changed home: while a session lives
+//                                    in OLD, checks the new home, stops the
+//                                    old session and starts the new one;
 //                                    else a status read
-//   start ACCOUNT HOME MODE [retry]  `start --origin manual`; an automatic
-//                                    retry may reuse the failed record's
-//                                    account for an empty resume selection
-//   change OLD ACCOUNT HOME MODE     a changed account or home: while a
-//                                    session lives in OLD, checks the new
-//                                    selection, stops the old session and
-//                                    starts the new one; else a status read
-//   stop HOME [app-off]              `stop`, with the app's Off recorded
+//   stop HOME                        a plain `stop`: the next boot or Start
+//                                    starts Jarvis again
 // Each verb prints one JSON line and exits 0:
 //   { kind: "answer", state, reason, detail, names: { home, account } }
 //     the package's answer, names those of the recorded session or null:
@@ -35,7 +39,9 @@
 //   { kind: "blocked", block }  "no-account", "not-app", "no-home",
 //     "package", "not-set-up", "home-link", "home-kind" or
 //     "home-unreadable" (SessionCommand.place): no call can be made; or
-//     "unread": the command's status ran outside its contract
+//     "unread": the command's status ran outside its contract. A start
+//     the home's record cannot name an app for adds `record: "none"`, the
+//     status's own reading, which the Start screen asks the app on
 //   { kind: "failed" }  the command ran outside its contract
 // A run outside the contract, an exit other than 0 or 1, a signal, the
 // time-out, a command that would not start, no line or more than one, or
@@ -103,14 +109,12 @@ function accepted(text) {
 
 async function main() {
     const [flag, tree, verb, ...args] = process.argv.slice(2);
-    const shapes = { status: 1, build: 4, start: [3, 4], change: 4, stop: [1, 2] };
+    const shapes = { status: 1, build: 3, start: [3, 4], change: 3, stop: 1 };
     if (flag !== "--tree" || !path.isAbsolute(tree || "") || !Object.hasOwn(shapes, verb)
             || ![].concat(shapes[verb]).includes(args.length)
-            || (verb === "build" && !["on", "off"].includes(args[3]))
-            || (verb === "start" && args.length === 4 && args[3] !== "retry")
-            || (["build", "start"].includes(verb) && !["resume", "new"].includes(args[2]))
-            || (verb === "change" && !["resume", "new"].includes(args[3]))
-            || (verb === "stop" && args.length === 2 && args[1] !== "app-off")) {
+            || (verb === "build" && (!["resume", "new"].includes(args[1]) || !["on", "off"].includes(args[2])))
+            || (verb === "start" && (!["resume", "new"].includes(args[2]) || args.length === 4 && args[3] !== "retry"))
+            || (verb === "change" && !["resume", "new"].includes(args[2]))) {
         process.stderr.write("jarvis: session-control=arguments\n");
         return 2;
     }
@@ -197,13 +201,19 @@ async function main() {
         const after = await run(at, ["status"]);
         return after === null ? failed : answer(after, true);
     }
-    const start = (at, who, mode, origin) => launch(at, ["start", "--harness", who.harness, "--account", who.directory, "--mode", mode, "--origin", origin]);
+    const start = (at, who, mode, origin) => launch(at, ["start", "--harness", who.harness]
+        .concat(who.directory === null ? [] : ["--account", who.directory], ["--mode", mode, "--origin", origin]));
+    // Who a start runs as: the record's harness, with no account so the
+    // package keeps the record's own, while ANSWER, a status, names both;
+    // else the app SETTING names, or its block.
+    const recorded = answer => answer.harness !== null && answer.harness !== "" && answer.account !== null && answer.account !== "";
+    const selection = (answer, setting) => recorded(answer) ? { harness: answer.harness, directory: null } : account(setting);
     const shown = value => value.kind === "blocked" ? value : answer(value);
 
     if (verb === "stop") {
         const at = place(args[0]);
         if (at.kind === "blocked") return at;
-        const stopped = await run(at, ["stop"].concat(args.length === 2 ? ["--origin", "app-off"] : []));
+        const stopped = await run(at, ["stop"]);
         return stopped === null ? failed : answer(stopped);
     }
     if (verb === "status") {
@@ -211,7 +221,7 @@ async function main() {
         return at.kind === "blocked" ? at : shown(await read(at));
     }
     if (verb === "change") {
-        const [old, setting, home, mode] = args;
+        const [old, home, mode] = args;
         const from = place(old);
         const before = from.kind === "blocked" ? from : await run(from, ["status"]);
         // A command that does not answer says nothing of its session: the
@@ -220,35 +230,34 @@ async function main() {
         const at = place(home);
         const live = before.kind !== "blocked" && LIVE.includes(before.state);
         if (!live) return at.kind === "blocked" ? at : shown(await read(at));
-        // The new selection is checked whole before the old session ends.
-        const who = account(setting);
-        const probe = at.kind === "blocked" ? at : who.kind === "blocked" ? who : await read(at);
-        if (probe.kind === "blocked") return { ...await answer(before), unapplied: probe.block };
-        // The selection the session already runs on, as after a refused
+        // The home the session already runs in, as after a refused
         // selection is taken back, replaces nothing.
-        if (at.folder === from.folder && before.harness === who.harness && before.account === who.directory) return answer(before);
+        if (at.kind !== "blocked" && at.folder === from.folder) return answer(before);
+        // The new home is checked whole before the old session ends.
+        const probe = at.kind === "blocked" ? at : await read(at);
+        if (probe.kind === "blocked") return { ...await answer(before), unapplied: probe.block };
+        const who = selection(probe, "");
+        if (who.kind === "blocked") return { ...await answer(before), unapplied: who.block };
         if (await run(from, ["stop"]) === null) return failed;
         return start(at, who, mode, "manual");
     }
-    const [setting, home, mode, boot] = args;
+    const [setting, home, mode, boot] = verb === "build" ? [""].concat(args) : args;
     const at = place(home);
     if (at.kind === "blocked") return at;
     const now = await read(at);
     if (now.kind === "blocked") return now;
-    // The plugin is built, so an Off the app recorded is over: its user
-    // turned Jarvis on again.
-    const origin = verb === "start" ? "manual" : now.state === "off" ? "app-on" : boot === "on" ? "boot" : null;
+    // An Off an earlier build recorded holds every start but `app-on`
+    // (jarvis-session start): the user's Start lifts it.
+    const origin = verb === "start" ? (now.state === "off" ? "app-on" : "manual") : boot === "on" ? "boot" : null;
     if (origin === null) return answer(now);
-    // An explicit selection wins over history; the package's start judges
-    // whether that selection can resume. With no selection, boot resume
-    // uses the record's app and account (jarvis-session start --help).
-    const recordedRetry = verb === "start" && args[3] === "retry" && now.state === "failed";
-    const who = (origin === "boot" || recordedRetry) && mode === "resume" && setting === ""
-            && now.harness !== null && now.harness !== "" && now.account !== null && now.account !== ""
-        ? { harness: now.harness, directory: now.account } : account(setting);
+    // The record's own harness and account win; the package's start judges
+    // whether the record can resume (jarvis-session start --help).
+    const who = selection(now, setting);
     if (who.kind !== "blocked") return start(at, who, mode, origin);
     // A session that lives, one started by hand among them, stays shown.
-    return LIVE.includes(now.state) ? { ...await answer(now), unapplied: who.block } : who;
+    if (LIVE.includes(now.state)) return { ...await answer(now), unapplied: who.block };
+    // selection blocks only where the status names no app and account.
+    return { ...who, record: "none" };
 }
 
 main().then(value => {

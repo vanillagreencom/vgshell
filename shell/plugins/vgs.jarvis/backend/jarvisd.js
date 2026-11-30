@@ -83,8 +83,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     let satelliteClosed = Promise.resolve();
     let answerWrites = Promise.resolve();
     const answerNotices = new Map();
-    // The Main Jarvis host setting and the ready home the last reading was
-    // for: a hello that changes either reads the main again.
+    // The Home folder setting and the ready home the last role reading was
+    // for: a hello that changes either reads the role and the main again.
     let satelliteKey = null;
     let memoryReconcileHome = null;
     let memoryReconcileQueued = false;
@@ -156,7 +156,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     function judgeSetup() {
         homeFolder = judgeHome(context.settings.home);
         if (ownerAsks !== null) ownerAsks.setHome(homeFolder.state.kind === "ready" ? homeFolder.state.path : null);
-        const key = context.settings.mainHost + "\n" + (homeFolder.state.kind === "ready" ? homeFolder.state.path : "") + "\n" + (homeBlock() ?? "");
+        const key = context.settings.home + "\n" + (homeFolder.state.kind === "ready" ? homeFolder.state.path : "");
         if (satellite !== null && key !== satelliteKey) {
             satelliteKey = key;
             satellite.refresh();
@@ -168,13 +168,6 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         publishStartText();
         configured(engine.configure(context.settings));
         scheduleMemoryReconcile();
-    }
-
-    // The block a chosen home Setup has yet to set up gives the satellite
-    // reading, as SessionCommand.place names it: a folder that is not there
-    // or lacks the package or a starting file (Home.judge).
-    function homeBlock() {
-        return homeFolder.state.kind === "refused" && ["home=missing", "home=not-set-up"].includes(homeFolder.state.cause) ? "not-set-up" : null;
     }
 
     function rememberHome() {
@@ -608,13 +601,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     else ownerAsks.refresh();
                     continue;
                 }
-                // The user's choice of Main Jarvis host or of the Home
-                // folder, named by the setting chosen: the ready home takes
-                // the setting as the last hello carried it, which the
-                // service sent first.
-                if (message.type === "intent" && message.intent === "main-host") {
+                // The Jarvis main screen's end: the package's role may have
+                // changed in the same home, so it is read again.
+                if (message.type === "intent" && message.intent === "main-host-read") {
                     intentIdentity(message);
-                    void satellite.choose(message.chosen);
+                    satellite.refresh();
                     continue;
                 }
                 // The Setup tab's opening, or a finished update, asks for the
@@ -843,7 +834,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         if (record.commands.length > 0)
                             write({ v: 1, type: "input-ready", gen: runner.state.gen, revision: context.revision, commands: record.commands });
                     });
-                    browser = Browser.install({ router, environment: process.env, main: () => context.settings.mainHost === "",
+                    // The package's role reading (Satellite.js) is the one
+                    // answer to whether this computer is Jarvis main; a role
+                    // not yet read is not main.
+                    const jarvisMain = () => satellite !== null && satellite.main();
+                    browser = Browser.install({ router, environment: process.env, main: jarvisMain,
                         answer: item => voice.answer(item), log: line => diagnostic(line + "\n"),
                         shared: { "vgs-diagnose": require("./Core.js").diagnoseSkill() },
                         home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null });
@@ -851,22 +846,25 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         receipts: { read: () => readRecord("forward-receipts", "forward-receipts.json", 65536, value => value, []),
                             write: rows => storeRecord("forward-receipts", "forward-receipts.json", rows) },
                         runtime: context.directories.runtime, fatal,
-                        home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null, homeBlock,
-                        mainHost: () => context.settings.mainHost, log: line => diagnostic(line + "\n"),
+                        // Role reads can use the session command before Setup
+                        // finishes. Forwarding and answer waits use a ready home.
+                        home: () => context.settings.home === "" ? null : context.settings.home,
+                        ready: () => homeFolder.state.kind === "ready",
+                        log: line => diagnostic(line + "\n"),
                         waiting: (gen, waiting) => {
                             if (!ending) runner.dispatch({ type: "forward-wait", gen, waiting });
                         },
                         answer: (item, gen, key, current, settle) => voice.answer(item,
                             { gen, current, spoken: () => settle(true), open: () => publishAnswer(key, item.content, settle) }),
-                        publish: reach => {
-                            if (!ending) write({ v: 1, type: "main-reach", gen: runner.state.gen, revision: context.revision, reach });
+                        publish: (reach, home) => {
+                            if (!ending) write({ v: 1, type: "main-reach", gen: runner.state.gen, revision: context.revision, home, reach });
                         } });
                     router.register("satellite", satellite.executor);
                     router.register("satellite-stop", satellite.stopExecutor);
                     files = Files.install({ router, denied, clock });
                     memory = Memory.install({ router, directory: path.join(context.directories.state, "memory"),
                         home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null,
-                        main: () => context.settings.mainHost === "",
+                        main: jarvisMain,
                         memoryNotes: () => context.settings.memoryNotes,
                         log: line => diagnostic(line + "\n"),
                         notify: entries => writeMemoryInbox(entries) });

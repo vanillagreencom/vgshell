@@ -2,15 +2,17 @@
 # The Home folder step's two setup choices, opened from the plugin's
 # published snapshot once gum, node, git, python3 and kendex are found:
 #
-#   setup-home.sh new    makes the folder the Home folder setting names a new
-#                        Jarvis home: kendex installs the Jarvis package in a
-#                        folder of its own, then the package writes its
-#                        starting files (D126). It refuses while Main Jarvis
-#                        host names another computer, whose home the clone
-#                        copies instead.
+#   setup-home.sh new    asks whether Jarvis already runs on another
+#                        computer. If not, it makes the folder the Home
+#                        folder setting names a new Jarvis home: kendex
+#                        installs the Jarvis package in a folder of its own,
+#                        then the package writes its starting files (D126).
+#                        If so, it takes the clone below.
 #   setup-home.sh clone  makes that folder a private clone of the main
-#                        computer's home, whose place the user types, for
-#                        this computer to forward to the Main Jarvis host
+#                        computer's home. The user types the main computer
+#                        and its home's path, which the Jarvis package keeps
+#                        as this computer's main (main-host --set); VGS
+#                        keeps no copy of it
 #
 # backend/fleet-setup.js prints the steps (its plan verb), which the screen
 # shows before the user confirms, then runs each in this terminal: git and
@@ -61,10 +63,6 @@ run() { # VERB [ARG...]
   return "$status"
 }
 
-main="$(setting mainHost)" ||
-  vgs_tui_refuse "$log" 1 "jarvis: fleet-setup=settings-unreadable" \
-    "VGS could not read the Jarvis settings." "Close this window and try again." || exit
-
 # The steps fleet-setup.js runs, one command a line, shown as they run.
 show_plan() { # ARG...
   local text steps=()
@@ -75,21 +73,26 @@ show_plan() { # ARG...
   vgs_tui_commands "${steps[@]}"
 }
 
+new_home="Set up a new Jarvis home on this computer"
+copy_home="Copy the Jarvis home from the computer where Jarvis runs"
 if [[ $mode == new ]]; then
   vgs_tui_header "Set up your Jarvis home" "kendex installs the Jarvis package in a folder of its own." \
     "The package then adds your instructions, memory index and state folder."
-  [[ -z $main ]] ||
-    vgs_tui_refuse "$log" 1 "jarvis: fleet-setup=main-host-set" \
-      "This computer forwards to your main Jarvis, so its home is a copy of the main computer's home." \
-      "Choose Use your Jarvis home from another computer in the Home folder step, or choose This computer in Settings > Jarvis > Main Jarvis host to set up a new home here." || exit
   if vgs_tui_logged "$log" node "$backend" --tree "$tree" ready "$home"; then
     vgs_tui_step "This Jarvis home is already set up"
     exit 0
   fi
+  # Jarvis runs on one computer; every other computer uses a copy of that
+  # computer's home, so the route is chosen before anything is written.
+  route="$(vgs_tui_choose --header "Does Jarvis already run on another computer?" "$new_home" "$copy_home")" || exit 130
+  [[ $route == "$copy_home" ]] && mode=clone
+fi
+
+if [[ $mode == new ]]; then
   vgs_tui_text "Jarvis sets up $shown. It must be a new or empty folder outside any project."
   show_plan new || exit
   vgs_tui_confirm "Set up $shown as your Jarvis home?" || exit 130
-  run setup "$home" "$main" || {
+  run setup "$home" || {
     vgs_tui_failed "$log" "VGS did not set up this folder. The reason is above." \
       "Choose a new folder in Settings > Jarvis > Home folder, or fix the reason, then try again."
     exit 1
@@ -102,11 +105,10 @@ fi
 vgs_tui_header "Use your Jarvis home from another computer" \
   "Jarvis copies your main computer's home here. Your main Jarvis alone writes memory notes; this copy gets them when it pulls the main home." \
   "This computer then hands your requests to your main Jarvis."
-[[ -n $main ]] ||
-  vgs_tui_refuse "$log" 1 "jarvis: fleet-setup=main-host-unset" \
-    "Choose your main computer in Settings > Jarvis > Main Jarvis host, then try again." || exit
-source_place="$(vgs_tui_input --header "Where the home is on your main computer, as git clone takes it" \
-  --placeholder "for example $main:Jarvis")" || exit 130
+main="$(vgs_tui_input --header "The computer where Jarvis runs, and the path of its Jarvis home there" \
+  --placeholder "for example jarvis:$folder")" || exit 130
+[[ -n $main ]] || exit 130
+source_place="$(vgs_tui_input --header "Where to copy the home from, as git clone takes it" --value "$main")" || exit 130
 [[ -n $source_place ]] || exit 130
 vgs_tui_text "Jarvis copies the home at $source_place into $shown, which must be a new or empty folder."
 show_plan clone "$source_place" "$main" || exit

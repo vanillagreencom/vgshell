@@ -35,7 +35,7 @@ Item {
     function textSessionReason() {
         const refusal = Session.sayRefusal(sessionState);
         if (refusal !== "down") return Composer.refusalText(refusal);
-        const setup = Gate.readiness(setupAnswer, homePathRead, homeRepair.result, shell.settings.mainHost !== "");
+        const setup = Gate.readiness(setupAnswer, homePathRead, homeRepair.result, Gate.role(mainReach) === "satellite");
         const blocked = ["setupHome", "setupVoice", "setupModel"].map(key => setup[key])
             .find(row => row.tone === "warning" || row.tone === "danger");
         return blocked === undefined ? Composer.refusalText(refusal)
@@ -132,6 +132,12 @@ Item {
     // the Agent fleet row offers the home's setup route only then
     // (SetupGate.fleetRoute), so a change publishes that row again.
     property bool homeReady: false
+    // A role reading can outlive a Home folder selection. Keep its source
+    // home with it so session actions can require a matching reading.
+    property var roleReading: null
+    readonly property var mainReach: shell !== null && roleReading !== null && roleReading.home === shell.settings.home
+        ? roleReading.reach : null
+    onMainReachChanged: publishShellSetup()
     onHomeReadyChanged: fleetRuntime.republish()
     // The daemon's last start-text message's size, null before one: its row
     // follows the status after it too.
@@ -164,6 +170,9 @@ Item {
         const operation = ownerAskOperation();
         if (operation !== null && operation.home !== selectedHome) setOwnerAskOperation(null);
         resolveHomePath();
+        // A daemon that reports no role leaves the new home's role to its
+        // owner's one-shot read (readRoleAlone).
+        if (daemonSilent) readRoleAlone();
     }
     // The request handlers, built on the first request; see requestHandlers().
     property var requests: null
@@ -277,10 +286,67 @@ Item {
         return run === undefined || run === null ? null : run.endedAt;
     }))
     onHomeSetupEndsChanged: hello()
+    // The screens that can change the package's role in the same home, which
+    // no hello's home key changes: the Jarvis main screen, Repair and the
+    // package Update (repair-home), and the Home folder step's Set up and
+    // clone. Each end reads the role again (readRole).
+    readonly property string roleSteps: shell === null ? "" : JSON.stringify(["main-host", "repair-home", "setup-home", "clone-home"].map(name => {
+        const run = shell.tui.state[name];
+        return run === undefined || run === null ? null : run.endedAt;
+    }))
+    onRoleStepsChanged: readRole()
+    // The role, read again: by the daemon while it runs; while it does not
+    // run, and so reports no role, through the same owner's one-shot read
+    // (backend/Satellite.js readOnce), so the Jarvis session's boot and
+    // Start still follow the package's setting. A daemon that is starting
+    // reads it as it starts.
+    function readRole() {
+        if (shell === null) return;
+        if (lifetime.kind === "ready" && cause === "" && child.running) sendIntent("main-host-read");
+        else if (lifetime.kind === "problem" || lifetime.kind === "stopped") readRoleAlone();
+    }
+    function readRoleAlone() {
+        if (shell === null || destroying) return;
+        if (roleReader.running) { roleReader.again = true; return; }
+        roleReader.output = "";
+        roleReader.home = shell.settings.home;
+        roleReader.command = ["node", String(Qt.resolvedUrl("backend/Satellite.js")).replace(/^file:\/\//, ""),
+            "--tree", Quickshell.shellDir + "/..", "read", roleReader.home];
+        roleReader.running = true;
+    }
+    function roleReadAlone() {
+        if (roleReader.again) {
+            roleReader.again = false;
+            readRoleAlone();
+            return;
+        }
+        if (lifetime.kind !== "problem" && lifetime.kind !== "stopped") return;
+        let reach = null;
+        try { reach = JSON.parse(roleReader.output); } catch (error) { reach = null; }
+        if (!Protocol.mainReach(reach)) {
+            console.warn("jarvis: role-read=unaccepted");
+            return;
+        }
+        publishMainReach(roleReader.home, reach);
+    }
+    function publishMainReach(home, reach) {
+        if (shell === null || home !== shell.settings.home) return true;
+        const reply = StatusPublication.write(shell.status, "mainReach", reach);
+        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+        if (reply !== "ok") return false;
+        roleReading = reach === null ? null : { home: home, reach: reach };
+        return true;
+    }
+    // A daemon that will report no role: its owner reads it once alone, and
+    // again for each Home folder chosen meanwhile.
+    readonly property bool daemonSilent: lifetime.kind === "problem" || lifetime.kind === "stopped"
+    onDaemonSilentChanged: if (daemonSilent && mainReach === null) readRoleAlone()
 
     onShellChanged: {
         refreshTextOffer();
         if (shell === null) return;
+        if (roleReading !== null && roleReading.home !== shell.settings.home)
+            publishMainReach(shell.settings.home, null);
         publishMicrophoneMute();
         publishGrants();
         // shell's dependent bindings can still hold the previous settings here.
@@ -340,14 +406,6 @@ Item {
             // change of either does.
             for (const key of ["localTier", "voiceProvider"]) {
                 const choices = shell.status.handleChoice(key, (value, previous) => voiceChosen(key, value, previous));
-                if (choices !== "ok") console.warn("jarvis: choice=" + key + " " + choices);
-            }
-            // A choice of Main Jarvis host, or of the Home folder, hands the
-            // setting to that home's Jarvis package; a config-file edit or a
-            // reload hands nothing (handleChoice). Only a choice of Main
-            // Jarvis host hands an empty one (Satellite.choose).
-            for (const key of ["mainHost", "home"]) {
-                const choices = shell.status.handleChoice(key, () => mainHostChosen(key));
                 if (choices !== "ok") console.warn("jarvis: choice=" + key + " " + choices);
             }
             // The Edit action's screen opens the file this answers.
@@ -461,13 +519,14 @@ Item {
         const merged = answer.kind === "answered" && setupCause !== "" && answer.causes.indexOf(setupCause) === -1
             ? { kind: "answered", causes: [setupCause].concat(answer.causes) }
             : answer;
-        const values = Gate.readiness(merged, homePathRead, homeRepair.result, shell.settings.mainHost !== "");
+        const role = Gate.role(mainReach);
+        const values = Gate.readiness(merged, homePathRead, homeRepair.result, role === "satellite");
         homeReady = values.setupHome.tone === "ok";
         const drift = Gate.driftKind(driftShown, homeMessage.current);
         values.setupHome = Gate.homeDrift(values.setupHome, drift);
         values.setupHome = Gate.homeRepairResult(values.setupHome, homeRepair.result, drift);
         values.homePath = homePathRead.kind === "ready" ? homePathRead.path : "";
-        values.setup = Gate.sessionSummary(values.setup, Gate.sessionStart(shell.settings.startAtBoot, sessionStart.result));
+        values.setup = Gate.sessionSummary(values.setup, Gate.sessionStart(shell.settings.startAtBoot, sessionStart.result, role));
         values.setupVoice = Gate.dictationSetup(values.setupVoice, dictationState);
         const voice = Providers.cloudVoice(provider);
         const talk = Gate.talkHint(shell.settings.holdToTalk, spelledTalk);
@@ -555,8 +614,7 @@ Item {
         const asks = StatusPublication.write(shell.status, "ownerAsks", { kind: "reading" });
         if (!shell.status.isOk(asks)) throw new Error("jarvis: " + asks);
         // The new daemon reads the main again; until then no line shows.
-        const reach = StatusPublication.write(shell.status, "mainReach", null);
-        if (!shell.status.isOk(reach)) throw new Error("jarvis: " + reach);
+        if (!publishMainReach(shell.settings.home, null)) return;
         if (!publishInput({ tone: "warning", text: "Input tools unavailable", action: true })) return;
         if (!publishSetup({ kind: "checking" })) return;
         if (!shellStatus({ kind: "checking" })) return;
@@ -907,26 +965,6 @@ Item {
             Protocol.accept(wire, "shell");
             child.write(wire + "\n");
         } catch (error) { broken(error.message); }
-    }
-
-    // The user's choice of Main Jarvis host or of the Home folder, KEY,
-    // which the daemon hands, as the settings read, to the ready home's
-    // Jarvis package. One choice made while the daemon is not ready waits
-    // for it; a pending choice of Main Jarvis host outranks a later Home
-    // choice, since only it hands an empty field (Satellite.choose). The new
-    // settings' hello goes first: the core hands the plugin the written
-    // settings, and onShellChanged sends them, before it calls the choice
-    // handler (Capabilities.managerChoose) or configure.set answers.
-    property string mainHostPending: ""
-    function mainHostChosen(key) {
-        if (mainHostPending !== "mainHost") mainHostPending = key;
-        deliverMainHost();
-    }
-    function deliverMainHost() {
-        if (mainHostPending === "" || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
-        const chosen = mainHostPending;
-        mainHostPending = "";
-        send({ type: "intent", intent: "main-host", chosen: chosen });
     }
 
     // The local voice's release for a setup-local run, which its window asks
@@ -1523,7 +1561,7 @@ Item {
             console.warn("jarvis: home-setting " + reply);
             notice({ title: "Jarvis home not changed", message: "The Home folder setting could not be saved.",
                 tone: "danger", icon: "folder" });
-        } else mainHostChosen("home");
+        }
         return reply;
     }
 
@@ -1692,9 +1730,7 @@ Item {
                     continue;
                 }
                 if (message.type === "main-reach") {
-                    const reach = StatusPublication.write(shell.status, "mainReach", message.reach);
-                    if (!shell.status.isOk(reach)) throw new Error("jarvis: " + reach);
-                    if (reach !== "ok") return;
+                    if (!publishMainReach(message.home, message.reach)) return;
                     continue;
                 }
                 if (message.type === "forward-answer") {
@@ -1749,7 +1785,6 @@ Item {
                 sendTuiState();
                 queueIndicator();
                 refreshShell();
-                deliverMainHost();
                 deliverDrift();
                 refreshEchoCancel();
             }
@@ -1797,11 +1832,6 @@ Item {
         publishSetup({ kind: "problem", cause, action: Gate.RETRYING_START });
         retry.start();
     }
-
-    // The user turned Jarvis off: the one teardown that also stops the
-    // user's Jarvis session. The destruction below follows it, as it
-    // follows a reload, which stops no session.
-    function turnedOff() { sessionStart.turnedOff(); }
 
     Component.onDestruction: {
         // Plugins.destroyBuilt drains the context before destroying this
@@ -1975,7 +2005,7 @@ Item {
     Jarvis.FleetRuntime {
         id: fleetRuntime
         shell: root.shell
-        shape: value => Gate.fleetRoute(value, root.homeReady, root.shell.settings.mainHost !== "")
+        shape: value => Gate.fleetRoute(value, root.homeReady, Gate.role(root.mainReach) === "satellite")
     }
     Jarvis.HomeRepair {
         id: homeRepair
@@ -1985,6 +2015,15 @@ Item {
         // A finished Repair or Update judges the home again and reads its
         // drift again.
         onRecheck: { root.hello(); root.askDrift(); }
+    }
+    Process {
+        id: roleReader
+        property string home: ""
+        property string output: ""
+        property bool again: false
+        stdout: StdioCollector { onStreamFinished: roleReader.output = text }
+        stderr: StdioCollector {}
+        onRunningChanged: if (!running) root.roleReadAlone()
     }
     Process {
         id: homePathProbe
@@ -2011,6 +2050,6 @@ Item {
         onTriggered: { homePathProbe.timedOut = true; homePathProbe.running = false; }
     }
     // The Setup summary names a session that cannot start.
-    Jarvis.SessionStart { id: sessionStart; shell: root.shell; onResultChanged: root.publishShellSetup() }
+    Jarvis.SessionStart { id: sessionStart; shell: root.shell; roleReading: root.roleReading; onResultChanged: root.publishShellSetup() }
     Jarvis.Accounts { id: accountReader; shell: root.shell; onRefreshed: root.hello() }
 }

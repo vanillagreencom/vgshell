@@ -504,33 +504,32 @@ function statusLine(value, max) {
     return typeof value === "string" && value.length >= 1 && value.length <= max && !STATUS_UNPRINTABLE.test(value);
 }
 
-// The Main Jarvis host setting: "" for this computer, else the main's host
-// with an optional ":/path" to its home, which the Jarvis package judges;
-// the wire holds it to one line of at most 512 characters.
-function mainHostSetting(value) {
+// The main's host as the Jarvis package names it, "" where no host is
+// read; the wire holds it to one line of at most 512 characters.
+function reachHost(value) {
     return typeof value === "string" && /^[^\x00-\x1f\x7f]{0,512}$/.test(value);
 }
 
-// What stops a forward before the main is read (Satellite.js): a block of
-// the home's session command (SessionCommand.place), a package older than
-// the satellite contract, which lacks its verbs, or one that did not answer
-// as expected or names a different main than the setting.
-var MAIN_REACH_UNAVAILABLE = ["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread", "setting-unhanded"];
+// What keeps the role unread (Satellite.js): a block of the home's session
+// command (SessionCommand.place), a package older than the satellite
+// contract, which lacks its verbs, or one that did not answer as expected.
+var MAIN_REACH_UNAVAILABLE = ["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"];
 
-// The `main-reach` message's reading of the main Jarvis (Satellite.js),
-// with the host Main Jarvis host names, or the package's held main while
-// that setting is empty:
-// this computer is the main; a satellite whose package names that main,
-// whether the package last reached it (null before its first call) and the
-// cause Chat's forwarding line names; or the forward route unavailable and why.
+// The `main-reach` message's reading of this computer's role and the main
+// Jarvis (Satellite.js), from the Jarvis package's own setting: this
+// computer is the main; a satellite whose package names the main's host,
+// whether the package last reached it (null before its first check), when
+// it last checked, as the package's ISO 8601 UTC time or null, and the
+// cause Chat's forwarding line names; or the role unread and why.
 function mainReach(value) {
     if (!object(value)) return false;
     if (value.kind === "main") return Object.keys(value).length === 1;
-    if (!mainHostSetting(value.host)) return false;
+    if (!reachHost(value.host)) return false;
     if (value.kind === "unavailable")
         return Object.keys(value).sort().join(",") === "cause,host,kind" && MAIN_REACH_UNAVAILABLE.indexOf(value.cause) !== -1;
-    return value.kind === "satellite" && Object.keys(value).sort().join(",") === "cause,host,kind,reachable"
-        && [true, false, null].indexOf(value.reachable) !== -1 && ["", "main-unreachable", "setting-invalid"].indexOf(value.cause) !== -1;
+    return value.kind === "satellite" && Object.keys(value).sort().join(",") === "cause,checkedAt,host,kind,reachable"
+        && [true, false, null].indexOf(value.reachable) !== -1 && ["", "main-unreachable", "setting-invalid"].indexOf(value.cause) !== -1
+        && (value.checkedAt === null || typeof value.checkedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value.checkedAt));
 }
 
 // The `instructions` message's text for TEXT, the whole home AGENTS.md: each
@@ -571,7 +570,7 @@ function accept(line, direction) {
     case "hello":
         if (direction !== "shell") fail("direction-hello");
         keys(message, ["v", "type", "gen", "settings", "directories", "revision", "locked", "keys"], "hello");
-        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "mainHost", "weeklyOpenaiCap", "alwaysAllow"], "settings");
+        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "weeklyOpenaiCap", "alwaysAllow"], "settings");
         if (!Array.isArray(message.settings.alwaysAllow) || message.settings.alwaysAllow.length > ALLOW_MAX
                 || JSON.stringify(grantList(message.settings.alwaysAllow)) !== JSON.stringify(message.settings.alwaysAllow)) fail("always-allow");
         if (typeof message.settings.weeklyOpenaiCap !== "number" || !Number.isFinite(message.settings.weeklyOpenaiCap)
@@ -605,8 +604,6 @@ function accept(line, direction) {
         // Home.js judges the folder the text names; the wire bounds the text.
         if (typeof message.settings.home !== "string"
                 || !/^[^\x00-\x1f\x7f]{0,4096}$/.test(message.settings.home)) fail("home-setting");
-        // The Jarvis package judges the host it names (Satellite.js).
-        if (!mainHostSetting(message.settings.mainHost)) fail("main-host-setting");
         for (var setting of ["microphone", "speaker"])
             if (typeof message.settings[setting] !== "string"
                     || !/^[^\x00-\x1f\x7f]{0,200}$/.test(message.settings[setting])) fail("device-setting");
@@ -678,14 +675,9 @@ function accept(line, direction) {
             // button; the engine plays it only if its voice offers it.
             keys(message, fields.concat(["voice"]), "preview");
             if (!printable(message.voice, 1, 128)) fail("preview-voice");
-        } else if (message.intent === "main-host") {
-            // The setting the user chose, which decides whether an empty
-            // Main Jarvis host is handed on (Satellite.choose).
-            keys(message, fields.concat(["chosen"]), "main-host-intent");
-            if (["mainHost", "home"].indexOf(message.chosen) === -1) fail("main-host-intent");
         } else {
             keys(message, fields, "intent");
-            if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");
+            if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");
         }
         break;
     case "shown":
@@ -743,7 +735,8 @@ function accept(line, direction) {
         break;
     case "main-reach":
         if (direction !== "daemon") fail("direction-main-reach");
-        keys(message, ["v", "type", "gen", "revision", "reach"], "main-reach");
+        keys(message, ["v", "type", "gen", "revision", "home", "reach"], "main-reach");
+        if (!printable(message.home, 0, 4096)) fail("main-reach-home");
         if (!mainReach(message.reach)) fail("main-reach");
         break;
     case "task-list":

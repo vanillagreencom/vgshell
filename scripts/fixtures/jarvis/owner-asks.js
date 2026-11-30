@@ -2,7 +2,7 @@
 // Test-only package command, copied to HOME/.agents/skills/jarvis/scripts/jarvis-session.
 // --seed HOME [COUNT], --state HOME, --mode HOME MODE and --verify HOME ID
 // are fixture controls. Product callers use only the actual owner-asks CLI
-// and the main's `status --main`.
+// and the main's `main-host --get` and `status --main`.
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
 const args = process.argv.slice(2);
@@ -35,9 +35,14 @@ if (["--mode", "--verify"].includes(args[0])) {
     write(home, state); process.exit(0);
 }
 const home = args.includes("--home") ? args[args.indexOf("--home") + 1] : null;
-// The package of a main answers `status --main` with its role alone, as
+// The package of a main answers `main-host --get` with an empty
+// JARVIS_MAIN_HOST and `status --main` with its role alone, as
 // satellite-package.py stands in for it; any other answer reads as a
-// package that did not answer (Satellite.js reading).
+// package that did not answer (Satellite.js read).
+if (args[0] === "main-host" && args.includes("--get")) {
+    output({ JARVIS_MAIN_HOST: "" });
+    process.exit(0);
+}
 if (args[0] === "status" && args.includes("--main")) {
     output({ v: 1, role: "main" });
     process.exit(0);

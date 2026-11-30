@@ -944,12 +944,13 @@ world(async () => {
     // disposable copy beside HOME, so a read inside it is outside HOME
     // unless the producer protects it. EDITS are [backend file, needle,
     // replacement]; HOME_SETTING is the hello's home and REFUSED the cause
-    // the daemon logs for it; a MAIN_HOST names a main and asks for a
-    // fleet.request too.
+    // the daemon logs for it; MAIN, the package stand-in's stored main,
+    // "" for Jarvis main, names a main and asks for a fleet.request too.
     // The driver publishes results.jsonl whole, so every line parses.
     const driverRows = file => fs.existsSync(file)
         ? fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
-    async function daemon(name, edits = [], homeSetting = "~/daemon-home", refused = null, mainHost = "") {
+    async function daemon(name, edits = [], homeSetting = "~/daemon-home", refused = null, main = "") {
+        fs.writeFileSync(path.join(fleetHome, ".agents/skills/jarvis/scripts/satellite.json"), JSON.stringify({ main }));
         const folder = path.join(process.env.JARVIS_TEST_ROOT, "plugin-" + name);
         fs.mkdirSync(folder);
         fs.writeFileSync(path.join(folder, "VERSION"), "beta protected secret\n");
@@ -988,10 +989,10 @@ world(async () => {
             ["config", path.join(roots.config, "vgshell", "shell.json")], ["install", path.join(folder, "VERSION")],
             ["home-agents", path.join(named, "AGENTS.md")], ["home-state", path.join(named, "state/handoff.md")]]
             .map(([id, target]) => [id, "files.read", { path: target }]).concat([["home-skill", "help", { topic: "own/alpha" }]])
-            .concat(mainHost === "" ? [] : [["fleet", "fleet.request", { text: "Rebase the lanes." }]]);
+            .concat(main === "" ? [] : [["fleet", "fleet.request", { text: "Rebase the lanes." }]]);
         try {
             child.stdin.write(JSON.stringify({ v: 1, type: "hello", gen: 0, revision: "a".repeat(64), locked: false,
-                settings: { home: homeSetting, sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "", mainHost, weeklyOpenaiCap: 25, alwaysAllow: [] },
+                settings: { home: homeSetting, sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [] },
                 directories: { state, data: path.join(process.env.JARVIS_TEST_ROOT, name + "-data"),
                     runtime: path.join(process.env.JARVIS_TEST_ROOT, name + "-run") },
                 keys: { talk: "SUPER+code:44", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null, console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } }) + "\n");
@@ -1084,12 +1085,12 @@ world(async () => {
         assert.equal(outcomes.fleet.outcome, "not-offered", "a computer naming a main offers no fleet.request: " + JSON.stringify(outcomes.fleet));
         assert.equal(fs.existsSync(fleetMail), false, "no lane-mail run");
     };
-    fleetWithheld(await daemon("satellite-fleet", [], "~/fleet-home", null, "cachy"));
+    fleetWithheld(await daemon("satellite-fleet", [], "~/fleet-home", null, "cachy:/srv/jarvis"));
     cases++;
     for (const [control, edit] of [
-        ["fleet-gate-daemon", ["jarvisd.js", 'environment: process.env, main: () => context.settings.mainHost === "",', "environment: process.env,"]],
+        ["fleet-gate-daemon", ["jarvisd.js", "browser = Browser.install({ router, environment: process.env, main: jarvisMain,", "browser = Browser.install({ router, environment: process.env,"]],
         ["fleet-gate-browser", ["Browser.js", "        } }, home, environment, main, { answer, log, shared });\n", "        } }, home, environment, undefined, { answer, log, shared });\n"]]]) {
-        const dropped = await daemon(control, [edit], "~/fleet-home", null, "cachy");
+        const dropped = await daemon(control, [edit], "~/fleet-home", null, "cachy:/srv/jarvis");
         assert.throws(() => fleetWithheld(dropped), assert.AssertionError, control + " control turns red");
         controls++;
     }

@@ -41,7 +41,7 @@ function diagnosticPayload(stderr) {
 const daemon = path.join(tree, "shell/plugins/vgs.jarvis/backend/jarvisd.js");
 const source = fs.readFileSync(daemon, "utf8");
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", mainHost: "", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -419,27 +419,48 @@ async function inside() {
             });
             assert.deepEqual(statuses(), seen);
         };
-        // The satellite reading's cause names Setup for a chosen folder
-        // Setup has yet to set up, and no-home only while no folder is chosen.
-        const reachCause = async want => {
-            for (let wait = 0; frames().filter(frame => frame.type === "main-reach").at(-1)?.reach.cause !== want; wait++) {
-                assert.ok(wait < 300 && child.exitCode === null, "main-reach names " + want + ": " + JSON.stringify(frames().filter(frame => frame.type === "main-reach").at(-1)));
+        // Equal reach readings for different folders still answer each
+        // selection, using the exact setting as sent in its hello.
+        const latestReach = () => frames().filter(frame => frame.type === "main-reach").at(-1);
+        const reachFor = async (home, kind, cause) => {
+            for (let wait = 0; ; wait++) {
+                const frame = latestReach();
+                if (frame?.home === home && frame.reach.kind === kind && frame.reach.cause === cause) return;
+                assert.ok(wait < 300 && child.exitCode === null, "main-reach for " + JSON.stringify(home) + ": " + JSON.stringify(frame));
                 await new Promise(resolve => setTimeout(resolve, 10)); // Polls the daemon's output.
             }
         };
         try {
             await step([hello], [others]);
-            await reachCause("no-home");
+            await reachFor("", "unavailable", "no-home");
             assert.deepEqual(instructions(), { kind: "none" }, "no home, no instructions");
             assert.deepEqual(sizeLayers(), [], "no home, no home layer in the start text");
             assert.ok(sizes().at(-1).tokens > 0, "the shipped guidance alone has a size");
             assert.deepEqual(offered(), [[]], "a provider whose voices cannot be read offers none");
             await step([named("~/home-missing")], [["home=missing", ...others]]);
-            await reachCause("not-set-up");
+            await reachFor("~/home-missing", "unavailable", "not-set-up");
             assert.equal(fs.existsSync(missing), false, "a judgement makes no folder");
             assert.deepEqual(instructions(), { kind: "unreadable" }, "a refused folder shows no instructions");
             await step([named("~/home-chosen")], [["home=not-set-up", ...others]]);
-            await reachCause("not-set-up");
+            await reachFor("~/home-chosen", "unavailable", "not-set-up");
+            // A home whose package and session program are there with a
+            // starting file gone: Home.judge refuses it, yet the role is the
+            // package's, read where session-control places the home, so a
+            // satellite there reads as one and never as Jarvis main.
+            const partial = path.join(base, "home-partial");
+            jarvisHome(partial, tree);
+            const partialSession = path.join(partial, ".agents/skills/jarvis/scripts/jarvis-session");
+            // The package's two role reads, as a satellite of cachy answers
+            // them (session.py main_host, forward.py status); it starts nothing.
+            fs.writeFileSync(partialSession, ["#!/bin/bash", 'case "$1 $2" in',
+                '  "main-host --get") echo \'{"JARVIS_MAIN_HOST":"cachy:/srv/jarvis"}\' ;;',
+                '  "status --main") echo \'{"v":1,"role":"satellite","main":"cachy","reachable":null,"checked_at":null}\' ;;',
+                '  *) echo "jarvis-session: arguments=invalid" >&2; exit 2 ;;', "esac", ""].join("\n"), { mode: 0o755 });
+            fs.rmSync(path.join(partial, "memory/MEMORY.md"));
+            await step([named("~/home-partial")], [["home=not-set-up", ...others]]);
+            await reachFor("~/home-partial", "satellite", "");
+            await step([named("~/home-chosen")], [["home=not-set-up", ...others]]);
+            await reachFor("~/home-chosen", "unavailable", "not-set-up");
             assert.deepEqual(fs.readdirSync(chosen), [], "and writes nothing in a folder Setup has not set up");
             // A request while that folder holds the engine judges it again,
             // and a home Setup has set up meanwhile takes it. The daemon
@@ -478,7 +499,9 @@ async function inside() {
         } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
         assert.deepEqual(statuses(), seen, "one status a hello, and one for each request made over a folder that held the engine");
         assert.deepEqual(offered(), [[]], "unchanged offers are not sent again");
-        assert.equal(diagnosticPayload(err), "jarvis: home=missing\njarvis: home=not-set-up\njarvis: home=link\njarvis: home=link\njarvis: home=path\n");
+        // The partial home and the step back to the chosen folder log a
+        // refusal each.
+        assert.equal(diagnosticPayload(err), "jarvis: home=missing\njarvis: home=not-set-up\njarvis: home=not-set-up\njarvis: home=not-set-up\njarvis: home=link\njarvis: home=link\njarvis: home=path\n");
         assert.equal(fs.existsSync("/etc/vgs-jarvis-home"), false);
         // A ready home's package drift is read once, and with no kendex on
         // the world's PATH it reads as missing, never current (Drift.js); a
@@ -498,7 +521,6 @@ async function inside() {
             ["fleet-read-back", "setup-step-fails", "    await initialize(folder, env, signal);\n    readBack(folder);\n    return 0;\n}\n\n// Whether the history",
                 "    await initialize(folder, env, signal);\n    return 0;\n}\n\n// Whether the history"],
             ["fleet-repo-effects", "setup", '"--yes", "--allow-repo-effects", "--leave"', '"--yes", "--leave"'],
-            ["fleet-main-host-set", "setup-main-host", '    if (main !== "") fail("main-host-set main=" + JSON.stringify(main));\n', ""],
             ["fleet-linked-home", "setup-linked", "    const own = real(folder);\n", "    const own = path.resolve(folder);\n"],
             ["fleet-clone-history", "clone-history", '            if (credentialsInHistory(folder)) fail("credentials-committed");\n', ""],
             ["fleet-clone-history-all", "clone-history", '"log", "--all", "--full-history", "-1"', '"log", "--full-history", "-1"'],
@@ -528,7 +550,8 @@ async function inside() {
     await control("voices-change-only", "if (signature === publishedVoices) return;", "", homeStatus);
     await control("instructions-whole", 'try { instructions = Protocol.instructionsText(Home.read(homeFolder.state.path, "AGENTS.md", null).text); }',
         'try { instructions = Protocol.instructionsText(Home.read(homeFolder.state.path, "AGENTS.md", null).text.split("\\n")[0]); }', homeStatus);
-    await control("reach-not-set-up", "? homeFolder.state.path : null, homeBlock,\n", "? homeFolder.state.path : null,\n", homeStatus);
+    await control("reach-placed-setting", 'home: () => context.settings.home === "" ? null : context.settings.home,',
+        'home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null,', homeStatus);
     await control("drift-selected", "        if (drift !== null) drift.select(homeFolder.state.kind === \"ready\" ? homeFolder.state.path : null);\n", "", homeStatus);
     await control("start-text-each-judgement", "        publishStartText();\n        configured(", "        configured(", homeStatus);
     await control("start-text-total-tokens", "tokens: Guidance.tokens(read.start),", "tokens: read.start,", homeStatus);

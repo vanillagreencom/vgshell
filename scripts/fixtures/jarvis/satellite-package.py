@@ -5,8 +5,10 @@ for tests and sandbox scenes. A test copies it to
 
 The verbs are the installed package's `status --home HOME --main`,
 `forward --home HOME --record PATH` and `forward-wait --home HOME --key KEY`
-(scripts/lib/session.py, forward.py), and its setter `main-host --home HOME --set VALUE` (session.py main_host),
-which judges VALUE by the package's role rule first and refuses one that is
+(scripts/lib/session.py, forward.py), and the reader `main-host --home HOME --get`
+(session.py main_host), which prints the stored main as {"JARVIS_MAIN_HOST":VALUE}
+and refuses as settings-unreadable when it cannot read. The setter
+`main-host --home HOME --set VALUE` judges VALUE by the package's role rule first and refuses one that is
 neither empty nor DEST:/abs/home with `jarvis-session: main-host=refused
 cause=setting-invalid` and exit 2, storing nothing, then prints
 {"JARVIS_MAIN_HOST":VALUE}.
@@ -27,6 +29,8 @@ satellite.json beside itself, all keys optional:
              forward-wait as an unknown verb;
   "main":    the stored setting, "" for the main, which main-host writes;
   "reachable": the last probe's answer, true, false or null;
+  "checked_at": the time status --main reports for that probe, an ISO 8601
+             UTC time or null;
   "forward": {"exit": 0} delivered, {"exit": 75, "cause": KEY} queued,
              {"exit": 2, "cause": KEY} refused. Optional "key" supplies a receipt;
              "hold_receipt": true writes the accepted request and holds stdout
@@ -93,6 +97,11 @@ if state.get("package") == "old":
     refuse("jarvis-session: arguments=invalid")
 if verb == "main-host" and state.get("setter") == "absent":
     refuse("jarvis-session: arguments=invalid")
+if verb == "main-host" and "--get" in argv:
+    if state.get("setter") == "unreadable":
+        refuse("jarvis-session: main-host=refused cause=settings-unreadable")
+    print(json.dumps({"JARVIS_MAIN_HOST": state.get("main", "")}))
+    sys.exit(0)
 if verb == "main-host" and option("--set") is not None:
     value = option("--set")
     if judged(value) == "invalid":
@@ -115,7 +124,7 @@ if verb == "status" and "--main" in argv:
     match = None if match == "invalid" else match
     reachable = state.get("reachable")
     print(json.dumps({"v": 1, "role": "satellite", "main": match[1] if match else None,
-                      "reachable": reachable, "checked_at": None,
+                      "reachable": reachable, "checked_at": state.get("checked_at"),
                       "cause": "setting-invalid" if not match else "main-unreachable" if reachable is False else None,
                       "last_answer": None, "requests": state.get("requests", []), "answers": state.get("answers", [])}))
     sys.exit(0)

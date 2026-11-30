@@ -644,9 +644,9 @@ FocusScope {
         return (route === undefined || route === null ? "This voice" : route.text) + " takes speech only. " + talk;
     }
 
-    // Chat's line for REACH, the daemon's reading of the main Jarvis
-    // (Satellite.js), or "" before the first. A host comes from Main
-    // Jarvis host, or from the package while that field is empty. An
+    // Chat's line for REACH, the daemon's reading of this computer's role
+    // and the main Jarvis (Satellite.js), or "" before the first. The host
+    // and the role are the Jarvis package's own setting. An
     // unavailable route links where it is fixed, as the session row's blocks do
     // (SetupGate.SESSION_BLOCKS): a missing session program to its Repair,
     // a block of the home to the Home folder. A package that is older or
@@ -661,10 +661,6 @@ FocusScope {
             return blocked + "the Jarvis package in your home folder is older than the version that forwards requests. A newer Jarvis package is necessary.";
         if (reach.cause === "package-unread")
             return blocked + "the Jarvis package in your home folder did not answer as expected.";
-        if (reach.cause === "setting-unhanded")
-            return blocked + (shell.settings.mainHost === ""
-                ? "set [Main Jarvis host](page:vgs.jarvis/Settings/mainHost) to " + reach.host + "."
-                : "choose This computer in [Main Jarvis host](page:vgs.jarvis/Settings/mainHost), then choose " + reach.host + ".");
         if (reach.cause === "package")
             return blocked + "the Jarvis package in your home folder has no session program. [Repair it in Setup](page:vgs.jarvis/Setup/sessionStart).";
         if (reach.cause === "not-set-up")
@@ -672,11 +668,12 @@ FocusScope {
         if (reach.kind === "unavailable")
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
-            return "Jarvis cannot reach your main Jarvis: [Main Jarvis host](page:vgs.jarvis/Settings/mainHost) is not a computer name.";
+            return "Jarvis cannot reach your main Jarvis: the Jarvis package in your home folder holds a [main computer name](page:vgs.jarvis/Setup/jarvisMain) it cannot read.";
         const destination = "Requests that need your main Jarvis go to " + reach.host + ". ";
-        if (reach.reachable === true) return destination + "It is reachable.";
-        if (reach.reachable === false) return destination + "It did not answer. Requests wait here.";
-        return destination + "None sent yet.";
+        const checked = reach.checkedAt === null ? "" : " Checked " + Gate.sessionClock(reach.checkedAt) + ".";
+        if (reach.reachable === true) return destination + "It is reachable." + checked;
+        if (reach.reachable === false) return destination + "It did not answer. Requests wait here." + checked;
+        return destination + "Not checked yet.";
     }
 
     function waitingWarning(reach) {

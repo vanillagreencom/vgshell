@@ -18,7 +18,7 @@ flowchart TD
 
 ## The conversation
 
-Talk opens a conversation. You speak, or type in the Console. Jarvis Voice asks the AI model of the Account you chose on Settings. That model holds only this conversation, separate from Jarvis's long-running session. Voice and typing work whether that session runs or not. [What can Jarvis Voice's AI model read and do?](HIW-ai-model.md) explains the model and the action check.
+Talk opens a conversation. You speak, or type in the Console. Jarvis Voice asks the AI model of the Provider and key you chose on Settings. That model holds only this conversation, separate from Jarvis's long-running session. Voice and typing work whether that session runs or not. [What can Jarvis Voice's AI model read and do?](HIW-ai-model.md) explains the model and the action check.
 
 ## Who does the work
 
@@ -42,7 +42,7 @@ On Jarvis main, Jarvis Voice watches for Jarvis's answer to a request it handed 
 
 ## Your choices
 
-On Settings, Account chooses the AI model's app or key, and Home folder chooses the Jarvis home. Start Jarvis at boot and Session at boot choose how Jarvis starts: [How does Jarvis start when I sign in?](HIW-startup.md) explains them. Main Jarvis host chooses whether this computer is Jarvis main or a Jarvis satellite.
+On Settings, Provider and key chooses Jarvis Voice's app or key; Jarvis keeps its own. Home folder chooses the Jarvis home. Start Jarvis at boot and Session at boot choose how Jarvis starts: [How does Jarvis start when I sign in?](HIW-startup.md) explains them. The Jarvis package in your Jarvis home records whether this computer is Jarvis main or a Jarvis satellite: [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains how.
 
 ## Related pages
 

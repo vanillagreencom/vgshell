@@ -62,18 +62,24 @@ function inside() {
     }
     const startWords = (mode, origin, at = folder) =>
         ["start", "--harness", "claude", "--account", account, "--mode", mode, "--origin", origin, "--home", at];
+    // A start on the record: its harness and no account, so the package
+    // keeps the record's own (jarvis-session start).
+    const recordWords = (mode, origin, at = folder, harness = "claude") =>
+        ["start", "--harness", harness, "--mode", mode, "--origin", origin, "--home", at];
     const status = at => ["status", "--home", at];
+    const record = at => ({ home: at, harness: "claude", account });
 
-    // The build with the boot setting on: one `start --origin boot` a
-    // build, in the home, with the user's session and none of the shell's
-    // own marks. A second build, a shell restart, asks the package again
+    // The build with the boot setting on, on Jarvis main: one `start
+    // --origin boot` a build, on the record, in the home, with the user's
+    // session and none of the shell's own marks, after the package's role
+    // reads main. A second build, a shell restart, asks the package again
     // and makes no other call: the package's receipt decides, not VGS.
     function boot(directory) {
-        answers(folder, { status: said("stopped", "never-started"), start: said("running", "existing", { home: folder, harness: "claude", account }) });
+        answers(folder, { status: said("stopped", "ended", record(folder)), start: said("running", "existing", record(folder)) });
         for (const round of [1, 2]) {
-            const result = helper(directory, ["build", claude, "~/Jarvis", "resume", "on"]);
+            const result = helper(directory, ["build", "~/Jarvis", "resume", "on"]);
             assert.equal(result.kind, "answer", "round " + round);
-            assert.deepEqual(calls(folder).map(call => call.argv), Array(round).fill([status(folder), startWords("resume", "boot"), status(folder)]).flat(),
+            assert.deepEqual(calls(folder).map(call => call.argv), Array(round).fill([status(folder), recordWords("resume", "boot"), status(folder)]).flat(),
                 "round " + round + ": one boot start a build and no other call");
         }
         for (const call of calls(folder))
@@ -83,86 +89,123 @@ function inside() {
     // With the setting off a build reads the session and starts nothing,
     // and shows a session started by hand as it is.
     function bootOff(directory) {
-        answers(folder, { status: said("running", "existing", { home: folder, harness: "claude", account }) });
-        const result = helper(directory, ["build", claude, "~/Jarvis", "resume", "off"]);
+        answers(folder, { status: said("running", "existing", record(folder)) });
+        const result = helper(directory, ["build", "~/Jarvis", "resume", "off"]);
         assert.deepEqual([result.kind, result.state, result.names], ["answer", "running", { home: "~/Jarvis", account: "Claude Code, beijuan@vanillagreen.com" }]);
         assert.deepEqual(calls(folder).map(call => call.argv), [status(folder)], "a build with the setting off only reads");
         cases++;
     }
-    // After the app's Off, a build is the user's Enable, whatever the boot setting.
-    function enable(directory) {
-        for (const setting of ["on", "off"]) {
-            answers(folder, { status: said("off", "app-off"), start: said("starting", "launching") });
-            helper(directory, ["build", claude, "~/Jarvis", "new", setting]);
-            assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), startWords("new", "app-on"), status(folder)], "boot " + setting);
-        }
+    // An Off an earlier build recorded: a build makes no start of its own
+    // beyond the boot one, and the row's Start lifts the Off with `app-on`,
+    // the one origin the package's start takes past it.
+    function offStart(directory) {
+        answers(folder, { status: said("off", "app-off", record(folder)), start: said("starting", "launching") });
+        helper(directory, ["start", "", "~/Jarvis", "new"]);
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), recordWords("new", "app-on"), status(folder)], "Start from the Off row");
+        answers(folder, { status: said("off", "app-off", record(folder)), start: said("off", "app-off") });
+        helper(directory, ["build", "~/Jarvis", "new", "off"]);
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder)], "turning Jarvis on again starts nothing");
         cases++;
     }
+    // Start: on the record while one names the app, else with the app the
+    // Start screen asked for in a home with no record.
     function manual(directory) {
-        answers(folder, { status: said("stopped", "ended"), start: said("running", "new-requested") });
+        answers(folder, { status: said("stopped", "ended", record(folder)), start: said("running", "new-requested") });
+        helper(directory, ["start", "", folder, "new"]);
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), recordWords("new", "manual"), status(folder)], "on the record");
+        answers(folder, { status: said("stopped", "never-started"), start: said("running", "new-no-record") });
         helper(directory, ["start", claude, folder, "new"]);
-        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), startWords("new", "manual"), status(folder)]);
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), startWords("new", "manual"), status(folder)], "with the app the screen asked for");
         cases++;
     }
-    // The user's Off records the app's Off; a plain stop does not.
-    function off(directory) {
+    // A Start while the record names its app passes no account, whatever
+    // account the call names: Account is Jarvis Voice's, and the session's
+    // app and account stay the package's.
+    function startRecord(directory) {
+        const prior = path.join(home, ".codex-prior");
+        answers(folder, { status: said("stopped", "ended", { home: folder, harness: "codex", account: prior }), start: said("starting", "launching") });
+        helper(directory, ["start", claude, "~/Jarvis", "resume"]);
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), recordWords("resume", "manual", folder, "codex"), status(folder)],
+            "Start passes the record's harness and no account");
+        cases++;
+    }
+    // Stop is a plain stop, which records no Off: the next boot or Start
+    // starts Jarvis again.
+    function stop(directory) {
         answers(folder, { stop: said("stopping", "stop-requested") });
-        assert.equal(helper(directory, ["stop", "~/Jarvis", "app-off"]).state, "stopping");
-        helper(directory, ["stop", "~/Jarvis"]);
-        assert.deepEqual(calls(folder).map(call => call.argv), [["stop", "--origin", "app-off", "--home", folder], ["stop", "--home", folder]]);
+        assert.equal(helper(directory, ["stop", "~/Jarvis"]).state, "stopping");
+        assert.deepEqual(calls(folder).map(call => call.argv), [["stop", "--home", folder]]);
         cases++;
     }
-    // A changed home while a session lives: the new selection is checked,
-    // then the old home's session stops and the new one starts.
+    // A changed home while a session lives: the new home is checked and
+    // its role read, then the old home's session stops and the new one
+    // starts on the new home's record.
     function change(directory) {
-        answers(folder, { status: said("running", "resumed", { home: folder, harness: "claude", account }), stop: said("stopping", "stop-requested") });
-        answers(other, { status: said("stopped", "never-started"), start: said("starting", "launching") });
-        assert.equal(helper(directory, ["change", "~/Jarvis", claude, "~/Other", "resume"]).state, "stopped");
+        answers(folder, { status: said("running", "resumed", record(folder)), stop: said("stopping", "stop-requested") });
+        answers(other, { status: said("stopped", "ended", record(other)), start: said("starting", "launching") });
+        assert.equal(helper(directory, ["change", "~/Jarvis", "~/Other", "resume"]).state, "stopped");
         assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), ["stop", "--home", folder]]);
-        assert.deepEqual(calls(other).map(call => call.argv), [status(other), startWords("resume", "manual", other), status(other)]);
+        assert.deepEqual(calls(other).map(call => call.argv), [status(other), recordWords("resume", "manual", other), status(other)]);
         cases++;
     }
-    // A new selection that fails its check keeps the old session, says so
-    // and stops nothing.
+    // A new home that fails its check keeps the old session, says so and
+    // stops nothing.
     function changeRefused(directory) {
-        for (const [setting, target, block] of [[local, "~/Jarvis", "not-app"], [claude, "~/Bare", "not-set-up"], [claude, "~/Absent", "not-set-up"]]) {
-            answers(folder, { status: said("running", "resumed", { home: folder, harness: "claude", account }), stop: said("stopping", "stop-requested") });
-            const result = helper(directory, ["change", "~/Jarvis", setting, target, "resume"]);
-            assert.deepEqual([result.kind, result.state, result.unapplied], ["answer", "running", block], block);
+        for (const [target, block, recorded] of [["~/Bare", "not-set-up", false], ["~/Absent", "not-set-up", false], ["~/Other", "no-account", false]]) {
+            answers(folder, { status: said("running", "resumed", record(folder)), stop: said("stopping", "stop-requested") });
+            answers(other, { status: said("stopped", "never-started"), start: said("starting", "launching") });
+            const result = helper(directory, ["change", "~/Jarvis", target, "resume"]);
+            assert.deepEqual([result.kind, result.state, result.unapplied], ["answer", "running", block], block + " " + target);
             assert.equal(calls(folder).some(call => call.argv[0] === "stop" || call.argv[0] === "start"), false, block + ": the old session stays");
+            assert.equal(calls(other).some(call => call.argv[0] === "start"), false, block + ": the new home starts nothing");
             cases++;
         }
         // An old home whose command does not answer may hold a live
         // session: the change fails and touches neither home.
         answers(folder, { status: { exit: 3, object: { state: "running", reason: "resumed" } }, stop: said("stopping", "stop-requested") });
         answers(other, { status: said("stopped", "never-started"), start: said("starting", "launching") });
-        assert.deepEqual(helper(directory, ["change", "~/Jarvis", claude, "~/Other", "resume"]), { kind: "failed" });
+        assert.deepEqual(helper(directory, ["change", "~/Jarvis", "~/Other", "resume"]), { kind: "failed" });
         assert.deepEqual([calls(folder).map(call => call.argv), calls(other)], [[status(folder)], []], "an unread old home is left as it is");
         cases++;
-        // The selection the session already runs on replaces nothing.
-        answers(folder, { status: said("running", "resumed", { home: folder, harness: "claude", account }), stop: said("stopping", "stop-requested"),
+        // The home the session already runs in replaces nothing.
+        answers(folder, { status: said("running", "resumed", record(folder)), stop: said("stopping", "stop-requested"),
             start: said("running", "existing") });
-        assert.equal(helper(directory, ["change", "~/Jarvis", claude, "~/Jarvis", "resume"]).state, "running");
-        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder), status(folder)], "the same selection stops and starts nothing");
+        assert.equal(helper(directory, ["change", "~/Jarvis", "~/Jarvis", "resume"]).state, "running");
+        assert.deepEqual(calls(folder).map(call => call.argv), [status(folder)], "the same home stops and starts nothing");
         cases++;
-        // With no live session a change only reads the new selection.
+        // With no live session a change only reads the new home, even one
+        // whose record could start.
         answers(folder, { status: said("stopped", "stopped"), stop: said("stopped", "stopped") });
-        answers(other, { status: said("stopped", "never-started"), start: said("starting", "launching") });
-        helper(directory, ["change", "~/Jarvis", claude, "~/Other", "resume"]);
+        answers(other, { status: said("stopped", "ended", record(other)), start: said("starting", "launching") });
+        helper(directory, ["change", "~/Jarvis", "~/Other", "resume"]);
         assert.deepEqual([calls(folder).map(call => call.argv), calls(other).map(call => call.argv)], [[status(folder)], [status(other)]]);
         cases++;
+    }
+    // The verbs' argument shapes: build and change carry no account, and
+    // stop records no Off. A shape outside them exits 2 with the keyed line
+    // and runs nothing.
+    function shapes(directory) {
+        answers(folder, { status: said("stopped", "ended", record(folder)), stop: said("stopping", "stop-requested") });
+        for (const args of [["build", claude, "~/Jarvis", "resume", "on"], ["build", "~/Jarvis", "later", "on"], ["build", "~/Jarvis", "resume", "maybe"],
+            ["change", "~/Jarvis", claude, "~/Other", "resume"], ["stop", "~/Jarvis", "app-off"], ["start", claude, "~/Jarvis", "resume", "again"]]) {
+            const run = cp.spawnSync(process.execPath, [path.join(directory, "backend/session-control.js"), "--tree", tree, ...args], { encoding: "utf8", timeout: 30000 });
+            assert.deepEqual([run.status, run.stderr], [2, "jarvis: session-control=arguments\n"], args.join(" "));
+            cases++;
+        }
+        assert.deepEqual(calls(folder), [], "a refused shape runs nothing");
     }
     // What no call can use, and the block that names it.
     function blocks(directory) {
         answers(folder, { status: said("stopped", "never-started"), start: said("starting", "launching") });
         const rows = [
-            ["no-home", ["build", claude, "", "resume", "on"]], ["not-set-up", ["status", "~/Absent"]], ["no-home", ["status", "/outside"]],
-            ["not-set-up", ["status", "~/Bare"]], ["not-set-up", ["build", claude, "~/Bare", "resume", "on"]],
-            ["no-account", ["build", "", "~/Jarvis", "resume", "on"]], ["no-account", ["start", "cli:" + "0".repeat(32), "~/Jarvis", "resume"]],
-            ["not-app", ["start", local, "~/Jarvis", "resume"]]
+            ["no-home", ["build", "", "resume", "on"]], ["not-set-up", ["status", "~/Absent"]], ["no-home", ["status", "/outside"]],
+            ["not-set-up", ["status", "~/Bare"]], ["not-set-up", ["build", "~/Bare", "resume", "on"]],
+            ["no-account", ["build", "~/Jarvis", "resume", "on"]], ["no-account", ["start", "", "~/Jarvis", "resume"]],
+            ["no-account", ["start", "cli:" + "0".repeat(32), "~/Jarvis", "resume"]], ["not-app", ["start", local, "~/Jarvis", "resume"]]
         ];
         for (const [block, args] of rows) {
-            assert.deepEqual(helper(directory, args), { kind: "blocked", block }, block + " " + args[0]);
+            const selected = block === "no-account" || block === "not-app";
+            assert.deepEqual(helper(directory, args), selected ? { kind: "blocked", block, record: "none" } : { kind: "blocked", block }, block + " " + args[0]);
             assert.equal(calls(folder).some(call => call.argv[0] === "start"), false, block + " starts nothing");
             cases++;
         }
@@ -310,28 +353,25 @@ function inside() {
         assert.equal(helper(directory, ["status", "~/Jarvis"]).kind, "answer", "the longest model and a UTC time are inside");
         cases++;
     }
-    // The package's status names the recorded selection.
-    // Empty Account resumes that selection at boot; an explicit
-    // Account wins, even when it is invalid. The package owns resume/new.
+    // The record decides the session's app and account: boot passes its
+    // harness and no account, whatever the mode; a home with no record, or
+    // a record with no account, waits for the Start screen's question.
     function bootResume(directory) {
         const prior = path.join(home, ".codex-prior");
         const history = { home: folder, harness: "codex", account: prior };
-        const recordedStart = ["start", "--harness", "codex", "--account", prior, "--mode", "resume", "--origin", "boot", "--home", folder];
-        for (const [name, setting, mode, bootSetting, more, words, block] of [
-            ["empty Account uses history", "", "resume", "on", history, recordedStart],
-            ["selected Account replaces history", claude, "resume", "on", history, startWords("resume", "boot")],
-            ["unresolved Account stays blocked", "cli:" + "0".repeat(32), "resume", "on", history, null, "no-account"],
-            ["non-app Account stays blocked", local, "resume", "on", history, null, "not-app"],
-            ["empty Account without history", "", "resume", "on", {}, null, "no-account"],
-            ["empty Account with no recorded account", "", "resume", "on", { ...history, account: null }, null, "no-account"],
-            ["new mode requires selection", "", "new", "on", history, null, "no-account"],
-            ["selected new mode", claude, "new", "on", history, startWords("new", "boot")],
-            ["boot off only reads", "", "resume", "off", history, null]
+        for (const [name, mode, bootSetting, more, words, block] of [
+            ["the record resumes on its own account", "resume", "on", history, recordWords("resume", "boot", folder, "codex")],
+            ["a new session keeps the record's app", "new", "on", history, recordWords("new", "boot", folder, "codex")],
+            ["no record waits for Start", "resume", "on", {}, null, "no-account"],
+            ["a record with no account waits for Start", "resume", "on", { ...history, account: null }, null, "no-account"],
+            ["boot off only reads", "resume", "off", history, null]
         ]) {
             answers(folder, { status: said("stopped", "ended", more), start: said("starting", "launching") });
-            const result = helper(directory, ["build", setting, "~/Jarvis", mode, bootSetting]);
-            assert.deepEqual(calls(folder).map(call => call.argv), words === null ? [status(folder)] : [status(folder), words, status(folder)], name + ": argv");
-            assert.deepEqual(block === undefined ? result.kind : result, block === undefined ? "answer" : { kind: "blocked", block }, name + ": result");
+            const result = helper(directory, ["build", "~/Jarvis", mode, bootSetting]);
+            assert.deepEqual(calls(folder).map(call => call.argv), words !== null ? [status(folder), words, status(folder)] : [status(folder)], name + ": argv");
+            // A start the record names no app for says so, from the status
+            // it read, so the Start screen asks for the app.
+            assert.deepEqual(block === undefined ? result.kind : result, block === undefined ? "answer" : { kind: "blocked", block, record: "none" }, name + ": result");
         }
         cases++;
     }
@@ -339,26 +379,25 @@ function inside() {
     function automaticRetry(directory) {
         const prior = path.join(home, ".codex-prior");
         const history = { home: folder, harness: "codex", account: prior };
-        const recordedStart = ["start", "--harness", "codex", "--account", prior, "--mode", "resume", "--origin", "manual", "--home", folder];
+        const recordedStart = recordWords("resume", "manual", folder, "codex");
         for (const [name, setting, mode, state, reason, retry, words, block] of [
-            ["launch retry resumes recorded selection", "", "resume", "failed", "launch-failed", true, recordedStart],
-            ["handover retry resumes recorded selection", "", "resume", "failed", "handover-failed", true, recordedStart],
-            ["manual empty Account stays blocked", "", "resume", "failed", "launch-failed", false, null, "no-account"],
-            ["retry keeps explicit selection", claude, "resume", "failed", "launch-failed", true, startWords("resume", "manual")],
-            ["retry keeps invalid selection", "cli:" + "0".repeat(32), "resume", "failed", "launch-failed", true, null, "no-account"],
-            ["retry new mode needs selection", "", "new", "failed", "launch-failed", true, null, "no-account"],
-            ["retry does not adopt a blocked record", "", "resume", "blocked", "trust-required", true, null, "no-account"]
+            ["launch retry resumes the record", "", "resume", "failed", "launch-failed", true, recordedStart],
+            ["handover retry resumes the record", "", "resume", "failed", "handover-failed", true, recordedStart],
+            ["a Start resumes the record", "", "resume", "failed", "launch-failed", false, recordedStart],
+            ["the record wins over a named account", claude, "resume", "failed", "launch-failed", true, recordedStart],
+            ["a new session keeps the record's app", "", "new", "failed", "launch-failed", true, recordWords("new", "manual", folder, "codex")],
+            ["no record with no app chosen stays blocked", "", "resume", "stopped", "never-started", false, null, "no-account"]
         ]) {
-            answers(folder, { status: said(state, reason, history), start: said("starting", "launching") });
+            answers(folder, { status: said(state, reason, state === "stopped" ? {} : history), start: said("starting", "launching") });
             const result = helper(directory, ["start", setting, "~/Jarvis", mode].concat(retry ? ["retry"] : []));
             assert.deepEqual(calls(folder).map(call => call.argv), words === null ? [status(folder)] : [status(folder), words, status(folder)], name + ": argv");
-            assert.deepEqual(block === undefined ? result.kind : result, block === undefined ? "answer" : { kind: "blocked", block }, name + ": result");
+            assert.deepEqual(block === undefined ? result.kind : result, block === undefined ? "answer" : { kind: "blocked", block, record: "none" }, name + ": result");
         }
         for (const [name, args, attempted] of [
-            ["manual launch", ["start", claude, "~/Jarvis", "resume"], true],
-            ["boot launch", ["build", claude, "~/Jarvis", "resume", "on"], true],
-            ["boot off status", ["build", claude, "~/Jarvis", "resume", "off"], false],
-            ["selection without live session", ["change", "~/Jarvis", claude, "~/Jarvis", "resume"], false],
+            ["manual launch", ["start", "", "~/Jarvis", "resume"], true],
+            ["boot launch", ["build", "~/Jarvis", "resume", "on"], true],
+            ["boot off status", ["build", "~/Jarvis", "resume", "off"], false],
+            ["selection without live session", ["change", "~/Jarvis", "~/Jarvis", "resume"], false],
             ["status", ["status", "~/Jarvis"], false]
         ]) {
             answers(folder, { status: said("failed", "launch-failed", history), start: said("failed", "launch-failed") });
@@ -368,7 +407,7 @@ function inside() {
         cases++;
     }
 
-    const checks = { boot, bootOff, enable, manual, off, change, changeRefused, blocks, causes, names, outside, fields, fieldsOutside, bootResume, automaticRetry };
+    const checks = { boot, bootOff, offStart, manual, startRecord, stop, change, changeRefused, shapes, blocks, causes, names, outside, fields, fieldsOutside, bootResume, automaticRetry };
     const only = process.argv[3];
     if (only !== undefined) {
         assert.ok(Object.hasOwn(checks, only), "no check " + only);
@@ -422,18 +461,21 @@ function inside() {
     control("duplicate-start", C, 'if (started.state === "blocked" || started.state === "failed") return answer(started, true);',
         'if (started.state === "blocked" || started.state === "failed") return answer(started, true);\n        await run(at, words);', boot);
     control("boot-setting", C, 'boot === "on" ? "boot" : null', '"boot"', bootOff);
-    control("app-on", C, 'now.state === "off" ? "app-on" : ', "", enable);
-    control("origin-manual", C, 'verb === "start" ? "manual" : ', "", manual);
-    control("mode", C, '"--mode", mode, "--origin", origin]);', '"--mode", "resume", "--origin", origin]);', manual);
+    control("app-on", C, 'now.state === "off" ? "app-on" : "manual"', '"manual"', offStart);
+    control("origin-manual", C, '"app-on" : "manual")', '"app-on" : "boot")', manual);
+    control("mode", C, '["--mode", mode, "--origin", origin]', '["--mode", "resume", "--origin", origin]', manual);
     control("environment", S, "const { TMUX, TMUX_PANE, VGSHELL_RUNNER_PID, ...kept } = from;", "const kept = from;", boot);
-    control("app-off", C, 'args.length === 2 ? ["--origin", "app-off"] : []', "[]", off);
+    control("plain-stop", C, 'await run(at, ["stop"]);', 'await run(at, ["stop", "--origin", "app-off"]);', stop);
     control("check-before-stop", C, 'if (probe.kind === "blocked") return { ...await answer(before), unapplied: probe.block };', "", changeRefused);
     control("stop-old-home", C, 'if (await run(from, ["stop"]) === null) return failed;', "", change);
     control("live-only", C, "if (!live) return", "if (false) return", changeRefused);
     control("bound-ends-run", C, "                child.stdout.destroy();\n                outside(\"timeout\");", "", stalled, quick);
     control("old-home-unread", C, 'const before = from.kind === "blocked" ? from : await run(from, ["status"]);',
         'const before = from.kind === "blocked" ? from : await read(from);', changeRefused);
-    control("same-selection", C, "if (at.folder === from.folder && before.harness === who.harness && before.account === who.directory) return answer(before);", "", changeRefused);
+    control("same-home", C, 'if (at.kind !== "blocked" && at.folder === from.folder) return answer(before);', "", changeRefused);
+    control("record-none", C, '    return { ...who, record: "none" };', "    return who;", bootResume);
+    control("argument-shapes", C, "const shapes = { status: 1, build: 3, start: [3, 4], change: 3, stop: 1 };",
+        "const shapes = { status: 1, build: [3, 4], start: [3, 4, 5], change: [3, 4], stop: [1, 2] };", shapes);
     control("detail-length", C, " || value.detail.length > DETAIL_MAX", "", outside);
     control("printable", C, "value[field] !== null && UNPRINTABLE.test(value[field])", "false", outside);
     control("contract-pair", C, "|| !STATES[value.state].includes(value.reason)", "", outside);
@@ -450,8 +492,8 @@ function inside() {
     control("fields-pass-on", C, '...Object.fromEntries(["model", "since"]', '...Object.fromEntries([]', fields);
     control("model-checked", C, "if (model !== null && !named(model)) return null;", "", fieldsOutside);
     control("since-checked", C, "ISO.test(since)", "true", fieldsOutside);
-    control("boot-record-account", C, 'origin === "boot" || recordedRetry', 'false || recordedRetry', bootResume);
-    control("retry-record-account", C, 'origin === "boot" || recordedRetry', 'origin === "boot" || false', automaticRetry);
+    control("record-account", C, "recorded(answer) ? { harness: answer.harness, directory: null } : account(setting)", "account(setting)", startRecord);
+    control("record-no-account", C, "{ harness: answer.harness, directory: null }", "{ harness: answer.harness, directory: answer.account }", bootResume);
     control("launch-attempt", C, '...(startAttempt ? { startAttempt: true } : {})', '...(false ? { startAttempt: true } : {})', automaticRetry);
     control("not-app", C, 'resolved.source.kind === "cli" ? { harness: resolved.provider, directory: resolved.source.directory } : blocked("not-app")',
         "{ harness: resolved.provider, directory: String(resolved.source.directory) }", blocks);

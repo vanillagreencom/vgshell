@@ -1,6 +1,6 @@
 # How does a Jarvis satellite reach Jarvis main?
 
-Jarvis main is the computer that runs Jarvis, the long-running session. A Jarvis satellite is a computer that runs only Jarvis Voice. On a satellite, Jarvis Voice does local work itself and forwards work that needs Jarvis to Jarvis main, each time after you confirm it. Main Jarvis host on Settings says which computer is Jarvis main.
+Jarvis main is the computer that runs Jarvis, the long-running session. A Jarvis satellite is any other computer with Jarvis Voice. A satellite starts no Jarvis session by itself. On a satellite, Jarvis Voice does local work itself and forwards work that needs Jarvis to Jarvis main, each time after you confirm it. The Jarvis package in each computer's Jarvis home records which computer is Jarvis main.
 
 ```mermaid
 flowchart LR
@@ -13,9 +13,11 @@ flowchart LR
 
 ## Choosing Jarvis main
 
-Main Jarvis host is under Home on Settings. On Jarvis main, choose This computer. On every other computer, enter Jarvis main's name as your network knows it, such as `cachy`. When the Jarvis home on Jarvis main has a different path, add a colon and that path after the name.
+The computer where you set up a new Jarvis home is Jarvis main. On every other computer, use Set up on the Home folder step on Setup and answer that Jarvis already runs on another computer. Then enter Jarvis main's name as your network knows it, a colon, and the path of its Jarvis home, such as `cachy:/home/you/Jarvis`. Change on the Jarvis main row of Setup changes this later: it shows the current choice and asks before it makes this computer Jarvis main.
 
-VGS hands this setting to the Jarvis package in your Jarvis home, so a satellite needs a Jarvis home that the Jarvis package set up. On a satellite, that home is a private copy of the home on Jarvis main. Set Main Jarvis host first, then use Use your Jarvis home from another computer on the Home folder step on Setup. Both computers then read one memory, which only Jarvis main writes, and your keys and passwords stay on Jarvis main. The Console shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
+Set up copies the home on Jarvis main into this computer's Home folder, as a private copy. The Jarvis package in that copy then keeps Jarvis main's name. VGS keeps no copy of it. Both computers read one memory, which only Jarvis main writes, and your keys and passwords stay on Jarvis main.
+
+The Jarvis main row on Setup reads This computer on Jarvis main. On a satellite it shows Jarvis main's name, whether it answered and when the Jarvis package last checked. The satellite hides Start Jarvis at boot and Session at boot, and keeps their values for when the computer becomes Jarvis main again. The Console also shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
 
 ## The forward
 
@@ -29,7 +31,7 @@ A satellite never writes its own memory. When you ask Jarvis Voice on a satellit
 
 ## Delivery and the answer
 
-When the package delivers the request, Jarvis Voice says it reached Jarvis main. When the package cannot deliver it yet, the request waits in this computer's outbox, and the Jarvis package keeps sending it while its session runs. Jarvis Voice says the request is queued and not delivered yet, with the cause of the last attempt when the package gives one.
+When the package delivers the request, Jarvis Voice says it reached Jarvis main. When the package cannot deliver it yet, the request waits in this computer's outbox, and the Jarvis package keeps sending it. Jarvis Voice says the request is queued and not delivered yet, with the cause of the last attempt when the package gives one.
 
 Jarvis on Jarvis main acts on the request under its own rules. The request and Jarvis main's answer appear in your Slack channel. [How do requests and decisions reach Jarvis?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-messages.md#a-second-machine) explains a second machine from the Jarvis package's side.
 

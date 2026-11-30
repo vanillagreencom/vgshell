@@ -887,21 +887,16 @@ function verifyHomeSwitch(serviceSource) {
     ]) {
         let saved = previous;
         const writes = [], notices = [], warnings = [];
-        const handed = [];
         const shell = {
             configure: { set(key, value) { writes.push([key, value]); if (reply === "ok") saved = value; return reply; } },
             notify: { send(options) { notices.push(JSON.parse(JSON.stringify(options))); return "ok"; } }
         };
         const result = vm.runInNewContext(notice[0] + "\n" + switchHome[0] + "\nswitchHome(" + JSON.stringify(item) + ");",
-            { shell, homeMessage: { homes: [{ id, value: selected }] }, console: { warn: text => warnings.push(text) },
-                mainHostChosen: key => { handed.push(key); } });
+            { shell, homeMessage: { homes: [{ id, value: selected }] }, console: { warn: text => warnings.push(text) } });
         const listed = item === id, refused = listed && reply !== "ok";
         assert.equal(result, listed ? reply : "refused: home=" + item + " reason=unlisted", name + ": the write result is retained");
         assert.deepEqual(writes, listed ? [["home", selected]] : [], name + ": only a listed home writes");
         assert.equal(saved, listed && !refused ? selected : previous, name + ": refused writes keep the home");
-        // A saved switch hands Main Jarvis host to the new home as a Home
-        // choice on the page does, which hands no empty field (Satellite.choose).
-        assert.deepEqual(handed, listed && !refused ? ["home"] : [], name + ": only a saved switch hands the setting on, as a Home choice");
         assert.equal(notices.length, refused ? 1 : 0, name + ": only a refused write sends a notice");
         assert.deepEqual(warnings, refused ? ["jarvis: home-setting " + reply] : [], name + ": the refusal stays in the log");
         if (refused) {
@@ -958,7 +953,7 @@ function verifyModelConsumers(gate, serviceSource, accountsSource) {
             output: JSON.stringify({ accounts: apps, brains: [], voiceAccounts: [], keys: [], apps, search: { partial: "" } }), refreshed: () => {} };
         vm.runInNewContext(publishAccounts[0],
             { root, Gate: gate, Words: words, PageReference: pageReference, Providers: { cloudVoice, probeFailure: () => "jarvis-accounts: probe=failed" }, console: { warn: () => {} } });
-        vm.runInNewContext("(" + publishSetup[0] + ")", { ...SERVICE_IMPORTS, Gate: gate, shell, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, dictationState: null, voiceProvider: shell.settings.voiceProvider, accountReader: root, localRuntime: { setupCause: "", republish: () => true }, localTier: TIER_IDLE, voiceStep: null, sessionState: null, sessionStart: { result: null }, shellSetupCauses: [], setupAnswer: { kind: "checking" } })(row.answer);
+        vm.runInNewContext("(" + publishSetup[0] + ")", { ...SERVICE_IMPORTS, Gate: gate, shell, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, dictationState: null, voiceProvider: shell.settings.voiceProvider, accountReader: root, localRuntime: { setupCause: "", republish: () => true }, localTier: TIER_IDLE, voiceStep: null, sessionState: null, sessionStart: { result: null }, mainReach: null, shellSetupCauses: [], setupAnswer: { kind: "checking" } })(row.answer);
         try {
             assert.deepEqual([values.setupModel.tone, values.setupModel.action], row.want, row.name);
             const entry = judge.statusRows(manifest, values).find(item => item.key === "setupModel");
@@ -1378,7 +1373,7 @@ const SESSION_CONTRACT = {
 // the row action it offers, "none" for a block whose hint links the page
 // that fixes it, and the blocks that wait only on a choice or that the home
 // cannot offer, which read in the info tone.
-const SESSION_BLOCK_ACTIONS = { "no-account": "none", "not-app": "none", "no-home": "none", package: "repair:repair-home",
+const SESSION_BLOCK_ACTIONS = { "no-account": "start:start-session", "not-app": "start:start-session", "no-home": "none", package: "repair:repair-home",
     "not-set-up": "none", unread: "retry:start-session", "home-link": "none", "home-kind": "none", "home-unreadable": "none" };
 const SESSION_INFO_BLOCKS = ["no-account", "not-app", "no-home", "not-set-up"];
 const SESSION_TONES = { running: "ok", starting: "info", "handing-over": "info", stopping: "info", stopped: "info", off: "info", failed: "danger" };
@@ -1396,38 +1391,39 @@ function verifySession(gate) {
         const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { sessionStart: value }, "sessionStart"));
         return request.ok ? value.action + ":" + request.name : "none";
     };
-    assert.deepEqual(plain(gate.sessionStart(true, null)), { hidden: true }, "no row before the first answer");
+    assert.deepEqual(plain(gate.sessionStart(true, null, "main")), { hidden: true }, "no row before the first answer");
     for (const [state, reasons] of Object.entries(SESSION_CONTRACT))
         for (const reason of reasons)
             for (const wanted of [true, false]) {
                 const label = state + " " + reason + " boot " + wanted;
-                const value = plain(gate.sessionStart(wanted, { kind: "answer", state, reason, detail: "The package's line.", names }));
+                const value = plain(gate.sessionStart(wanted, { kind: "answer", state, reason, detail: "The package's line.", names }, "main"));
                 const action = offered(value);
                 assert.equal(typeof value.text === "string" && value.text !== "" && typeof value.hint === "string" && value.hint !== "", true, label + ": the row has its words");
                 if (state === "blocked") assert.equal(value.tone, reason === "app-off" ? "info" : "warning", label + ": the tone");
                 else assert.equal(value.tone, SESSION_TONES[state], label + ": the tone");
-                assert.equal(action, state === "stopped" ? "start:start-session" : state === "failed" || reason === "trust-required" ? "retry:start-session"
-                    : "none", label + ": the action the row offers");
+                assert.equal(action, state === "stopped" || reason === "app-off" ? "start:start-session"
+                    : state === "failed" || reason === "trust-required" ? "retry:start-session"
+                    : state === "running" ? "stop:stop-session" : "none", label + ": the action the row offers");
                 if (state !== "stopped")
-                    assert.deepEqual(value, plain(gate.sessionStart(!wanted, { kind: "answer", state, reason, detail: "The package's line.", names })),
+                    assert.deepEqual(value, plain(gate.sessionStart(!wanted, { kind: "answer", state, reason, detail: "The package's line.", names }, "main")),
                         label + ": the boot setting changes no row of a session that is not stopped");
                 if (["failed"].includes(state) || reason === "sign-in-required" || reason === "trust-required")
                     assert.equal(value.hint, "The package's line.", label + ": the package's own line is shown");
                 if (["resumed", "existing", "new-requested"].includes(reason))
                     assert.equal(value.hint.includes(names.home) && value.hint.includes(names.account), true, label + ": the recorded home and account are named");
             }
-    assert.equal(offered(plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "existing", detail: "", names: null }))), "none",
+    assert.equal(offered(plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "existing", detail: "", names: null }, "main"))), "stop:stop-session",
         "a running session with no recorded names is a row the judge accepts");
     // The status judge's hint limit: a detail at the limit is drawn, and
     // names too long for one hint leave the row its text alone.
-    const limit = plain(gate.sessionStart(true, { kind: "answer", state: "failed", reason: "launch-failed", detail: "x".repeat(200), names }));
+    const limit = plain(gate.sessionStart(true, { kind: "answer", state: "failed", reason: "launch-failed", detail: "x".repeat(200), names }, "main"));
     assert.deepEqual([limit.hint.length, offered(limit)], [200, "retry:start-session"], "a detail at the hint limit is a row the judge accepts");
     const long = plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "",
-        names: { home: "~/" + "h".repeat(120), account: "Claude Code, ~/" + "a".repeat(120) } }));
-    assert.deepEqual([long.text, long.hint, offered(long)], [plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names })).text, undefined, "none"],
+        names: { home: "~/" + "h".repeat(120), account: "Claude Code, ~/" + "a".repeat(120) } }, "main"));
+    assert.deepEqual([long.text, long.hint, offered(long)], [plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names }, "main")).text, undefined, "stop:stop-session"],
         "names too long for a hint leave a row the judge accepts");
     assert.deepEqual(Object.keys(SESSION_CONTRACT).filter(state => gate.sessionLive(state)), ["running", "starting", "handing-over"], "the states of a session that lives");
-    const stopped = wanted => plain(gate.sessionStart(wanted, { kind: "answer", state: "stopped", reason: "ended", detail: "", names: null }));
+    const stopped = wanted => plain(gate.sessionStart(wanted, { kind: "answer", state: "stopped", reason: "ended", detail: "", names: null }, "main"));
     assert.notEqual(stopped(true).text, stopped(false).text, "a stopped session reads by the boot setting");
     // Every block of the contract has its row and no other does; a choice
     // the user has not made yet, or a home that offers no session, reads as
@@ -1435,7 +1431,7 @@ function verifySession(gate) {
     // action, or links the page that fixes it: none is a dead end.
     assert.deepEqual(Object.keys(gate.SESSION_BLOCKS).sort(), Object.keys(SESSION_BLOCK_ACTIONS).sort(), "a row for each block of the contract");
     for (const [block, action] of Object.entries(SESSION_BLOCK_ACTIONS)) for (const wanted of [true, false]) {
-        const value = plain(gate.sessionStart(wanted, { kind: "blocked", block }));
+        const value = plain(gate.sessionStart(wanted, { kind: "blocked", block }, "main"));
         assert.deepEqual([value.tone, offered(value)], [!wanted && SESSION_INFO_BLOCKS.includes(block) ? "info" : "warning", action], block + ": the tone and the action");
         if (wanted && SESSION_INFO_BLOCKS.includes(block)) assert.notEqual(value.text, gate.SESSION_BLOCKS[block].text, block + ": boot enabled names the block");
         assert.equal(typeof value.text === "string" && value.text !== "" && typeof value.hint === "string" && value.hint !== "", true, block + ": the row has its words");
@@ -1445,36 +1441,283 @@ function verifySession(gate) {
     // does, whose badge already says no folder is chosen. A folder that is
     // no Jarvis home yet links the Home folder step, whose Set up makes it
     // one.
-    const homeless = plain(gate.sessionStart(true, { kind: "blocked", block: "no-home" })).hint;
+    const homeless = plain(gate.sessionStart(true, { kind: "blocked", block: "no-home" }, "main")).hint;
     assert.deepEqual([oneSentence(homeless), homeless.includes("[Home folder](page:vgs.jarvis/Settings/home)"), /home folder/.test(homeless)], [true, true, false],
         "no-home: the hint is one sentence that links the Home folder field");
-    const notSetUp = pageReference.parse(plain(gate.sessionStart(false, { kind: "blocked", block: "not-set-up" })).hint);
+    const notSetUp = pageReference.parse(plain(gate.sessionStart(false, { kind: "blocked", block: "not-set-up" }, "main")).hint);
     assert.deepEqual([notSetUp.page, notSetUp.tab], ["vgs.jarvis", "Setup/setupHome"], "not-set-up: the hint links the Home folder step");
-    assert.throws(() => gate.sessionStart(true, { kind: "blocked", block: "unknown" }), { message: "jarvis-setup: session=unknown" });
+    assert.throws(() => gate.sessionStart(true, { kind: "blocked", block: "unknown" }, "main"), { message: "jarvis-setup: session=unknown" });
     for (const result of [{ kind: "failed" }, { kind: "answer", state: "running", reason: "launching", detail: "", names: null }, { kind: "other" }]) {
-        const value = plain(gate.sessionStart(true, result));
+        const value = plain(gate.sessionStart(true, result, "main"));
         assert.deepEqual([value.tone, offered(value)], ["danger", "retry:start-session"], "an answer outside the contract is a failure with Retry");
     }
-    const kept = plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names, unapplied: "not-app" }));
-    assert.deepEqual([kept.text === plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names })).text,
-        Array.isArray(kept.lines) && kept.lines.length === 1 && offered(kept)], [true, "none"], "a selection that failed its check shows beside the session that stays");
+    const kept = plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names, unapplied: "not-app" }, "main"));
+    assert.deepEqual([kept.text === plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "resumed", detail: "", names }, "main")).text,
+        Array.isArray(kept.lines) && kept.lines.length === 1 && offered(kept)], [true, "stop:stop-session"], "a selection that failed its check shows beside the session that stays");
     // A running session's model and start time draw as the row's lines,
     // only while it lives and as the package gives them.
     const since = "2026-10-17T11:02:00" + offset(new Date(2026, 9, 17, 11, 2));
     const running = { kind: "answer", state: "running", reason: "existing", detail: "", names, model: "claude-fable-5-1", since };
-    const shownRunning = plain(gate.sessionStart(true, running));
-    assert.deepEqual([shownRunning.lines, offered(shownRunning)], [["Model: claude-fable-5-1", "Running since 11:02"], "none"], "the model and since lines");
-    assert.equal(offered(plain(gate.sessionStart(true, { ...running, model: "m".repeat(100) }))), "none", "the longest model is a row the judge accepts");
-    assert.equal(plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "existing", detail: "", names })).lines, undefined,
+    const shownRunning = plain(gate.sessionStart(true, running, "main"));
+    assert.deepEqual([shownRunning.lines, offered(shownRunning)], [["Model: claude-fable-5-1", "Running since 11:02"], "stop:stop-session"], "the model and since lines");
+    assert.equal(offered(plain(gate.sessionStart(true, { ...running, model: "m".repeat(100) }, "main"))), "stop:stop-session", "the longest model is a row the judge accepts");
+    assert.equal(plain(gate.sessionStart(true, { kind: "answer", state: "running", reason: "existing", detail: "", names }, "main")).lines, undefined,
         "no field, no line");
-    assert.equal(plain(gate.sessionStart(true, { ...running, state: "stopped", reason: "ended" })).lines, undefined, "a session that does not live shows neither");
+    assert.equal(plain(gate.sessionStart(true, { ...running, state: "stopped", reason: "ended" }, "main")).lines, undefined, "a session that does not live shows neither");
     assert.equal(manifest.settings.startAtBoot, false, "the setting is off at first");
     for (const [wanted, values] of [[false, []], [true, ["", "new"]]]) {
-        const offers = plain(gate.sessionModes(wanted));
+        const offers = plain(gate.sessionModes(wanted, "main"));
         assert.equal(judge.statusWrite(manifest, {}, "sessionModes", offers).ok, true, "the manifest judge accepts the session offers");
         const drawn = plain(judge.settingChoices(manifest, { sessionModes: offers }, manifest.settings).bootSession);
         assert.deepEqual(drawn.map(choice => choice.value), values, "the session field while the setting is " + wanted);
     }
+}
+
+// A satellite, a computer whose Jarvis package names a main, starts no
+// session by itself: its Setup shows the Jarvis main row in place of the
+// session row, with no Start and no summary fault, and Settings withholds
+// Start Jarvis at boot and Session at boot while their stored values stay.
+// The role is the package's reading alone (SetupGate.role).
+function verifySatellite(gate, sessionSource) {
+    const at = "2026-11-26T09:41:00Z";
+    const clock = gate.sessionClock(at);
+    const satellite = fields => ({ kind: "satellite", host: "jarvis", reachable: true, cause: "", checkedAt: at, ...fields });
+    for (const [label, reach, role] of [
+        ["no reading yet", null, "unknown"],
+        ["an unread package", { kind: "unavailable", host: "", cause: "package-unread" }, "unknown"],
+        // A home that cannot hold a role is Jarvis main, as the Jarvis main
+        // row reads it; only an unanswered package leaves a satellite
+        // possible but unconfirmed.
+        ...["no-home", "not-set-up", "package", "home-link", "home-kind", "home-unreadable", "package-old"]
+            .map(cause => ["a home that cannot hold a role: " + cause, { kind: "unavailable", host: "", cause }, "main"]),
+        ["Jarvis main", { kind: "main" }, "main"],
+        ["a satellite", satellite({}), "satellite"],
+        ["a satellite whose main's name is unparsed", satellite({ reachable: null, cause: "setting-invalid", checkedAt: null }), "satellite"]])
+        assert.equal(gate.role(reach), role, label + ": the role");
+    assert.throws(() => gate.role({ kind: "other" }), { message: "jarvis-setup: main-reach=other unexpected" });
+    // The Jarvis main row, the role step on both roles: Jarvis main reads
+    // This computer; a satellite reads the main's name, whether it answered
+    // and when the package checked, beside the state. Change, the role's
+    // screen, shows wherever the package holds a role or a home can.
+    const unavailable = cause => ({ kind: "unavailable", host: "", cause });
+    for (const [label, reach, want, change] of [
+        ["no reading yet", null, { tone: "info", text: "Checking", action: false }, "none"],
+        ["Jarvis main", { kind: "main" }, { tone: "ok", text: "This computer", action: true }, "main-host"],
+        ["no home yet", unavailable("no-home"), { tone: "ok", text: "This computer", action: true,
+            hint: "Until a Jarvis home is set up here, this computer counts as Jarvis main" }, "main-host"],
+        ["a folder Setup has yet to set up", unavailable("not-set-up"), { tone: "ok", text: "This computer", action: true,
+            hint: "Until a Jarvis home is set up here, this computer counts as Jarvis main" }, "main-host"],
+        ["an unread package", unavailable("package-unread"), { tone: "warning", text: "Cannot read", action: true,
+            hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." }, "main-host"],
+        ["an older package", unavailable("package-old"), { tone: "ok", text: "This computer",
+            hint: "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Home folder step." }, "none"],
+        ["a home missing its session program", unavailable("package"), { tone: "ok", text: "This computer",
+            hint: "The Jarvis package in your home folder has no session program. Repair it on the Home folder step." }, "none"],
+        ["reachable", satellite({}), { tone: "ok", text: "jarvis: reachable · checked " + clock, action: true }, "main-host"],
+        ["not reachable", satellite({ reachable: false, cause: "main-unreachable" }), { tone: "ok", text: "jarvis: not reachable · checked " + clock,
+            action: true, hint: "Requests wait on this computer until jarvis answers" }, "main-host"],
+        ["never checked", satellite({ reachable: null, checkedAt: null }), { tone: "ok", text: "jarvis: not checked yet", action: true }, "main-host"],
+        ["unparsed name", satellite({ reachable: null, cause: "setting-invalid", checkedAt: null }), { tone: "warning", text: "Cannot read the main computer's name",
+            action: true, hint: "The Jarvis package in your home folder holds a name it cannot read" }, "main-host"]]) {
+        const value = plain(gate.jarvisMain(reach));
+        assert.deepEqual(value, want, label + ": the Jarvis main row");
+        assert.equal(judge.statusWrite(manifest, {}, "jarvisMain", value).ok, true, label + ": the judge accepts the row");
+        const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { jarvisMain: value }, "jarvisMain"));
+        assert.equal(request.ok ? request.name : "none", change, label + ": the row's action");
+    }
+    for (const cause of ["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"])
+        assert.equal(judge.statusWrite(manifest, {}, "jarvisMain", plain(gate.jarvisMain(unavailable(cause)))).ok, true, cause + ": every unread role is a row");
+    // On a satellite the role is step 1: the Jarvis main row is the first
+    // Setup step in the manifest's order, so it leads every step that
+    // ranks with it (Steps.setupSections orders by reading, then by the
+    // manifest). Here every other step is done.
+    const doneStep = { tone: "ok", text: "Done", action: false };
+    const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
+        sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
+    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "input", "setupFleet"]) satelliteValues[key] = { hidden: true };
+    const ordered = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, plain(satelliteValues))))
+        .filter(item => item.step && !(item.entry.value && item.entry.value.hidden === true));
+    assert.equal(ordered[0].key, "jarvisMain", "on a satellite, the Jarvis main row is the first row Setup shows: " + ordered.map(item => item.key).join(","));
+    const stepKeys = Object.keys(manifest.status).filter(key => manifest.status[key].setup !== undefined);
+    assert.equal(stepKeys[0], "jarvisMain", "the role is the manifest's first Setup step");
+    // Every session answer, a failed start and a block to fix among them,
+    // leaves the session row hidden and the summary clear on a satellite.
+    const results = [{ kind: "failed" }, { kind: "blocked", block: "unread" }, { kind: "blocked", block: "no-account" },
+        { kind: "answer", state: "failed", reason: "launch-failed", detail: "", names: null },
+        { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }];
+    for (const result of results)
+        for (const wanted of [true, false]) {
+            const label = JSON.stringify(result) + " boot=" + wanted;
+            assert.deepEqual(plain(gate.sessionStart(wanted, result, "satellite")), { hidden: true }, label + ": no session row on a satellite");
+            const ready = { tone: "ok", text: "Ready" };
+            assert.deepEqual(plain(gate.sessionSummary(ready, gate.sessionStart(wanted, result, "satellite"))), ready, label + ": no session fault in the summary");
+            assert.notDeepEqual(plain(gate.sessionStart(wanted, result, "main")), { hidden: true }, label + ": the session row stays on Jarvis main");
+            // Until the role is read, no Start is offered anywhere.
+            assert.deepEqual(plain(gate.sessionStart(wanted, result, "unknown")), { hidden: true }, label + ": no session row while the role is unknown");
+        }
+    assert.deepEqual(plain(gate.sessionModes(true, "satellite")), [], "Session at boot offers nothing on a satellite");
+    assert.deepEqual(plain(gate.sessionModes(true, "unknown")), [], "Session at boot offers nothing while the role is unknown");
+    assert.deepEqual(plain(gate.sessionModes(true, "main")).map(mode => mode.value), ["resume", "new"], "Session at boot offers both on Jarvis main");
+    // SessionStart's publication, as the page reads it: Start Jarvis at
+    // boot is withheld through its presence entry, and the stored value
+    // stays.
+    const publish = sessionSource.match(/^    function publish\(\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(publish, "SessionStart publishes its rows");
+    for (const [label, reach, withheld, hidden] of [
+        ["Jarvis main", { kind: "main" }, false, []],
+        ["a role not read yet", null, true, ["sessionStart"]],
+        ["an unread package", { kind: "unavailable", host: "", cause: "package-unread" }, true, ["sessionStart"]],
+        // The session row keeps its guidance and Repair where no role can
+        // be held, and the boot rows stay.
+        ["a home not set up", { kind: "unavailable", host: "", cause: "not-set-up" }, false, []],
+        ["a home missing its session program", { kind: "unavailable", host: "", cause: "package" }, false, []],
+        ["a satellite", satellite({}), true, ["sessionStart"]]]) {
+        const values = {};
+        const settings = { startAtBoot: true, bootSession: "new" };
+        const shell = { manifest, settings, status: { isOk: judge.statusReplyOk, set: (key, value) => {
+            const write = judge.statusWrite(manifest, values, key, value);
+            assert.equal(write.ok, true, label + ": accepted " + key);
+            values[key] = plain(value);
+            return "ok";
+        } } };
+        const result = { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null };
+        assert.equal(vm.runInNewContext("(" + publish[0] + ")", { shell, result, Gate: gate, PageReference: pageReference, reachFor: () => reach,
+            warn: () => assert.fail(label + ": a refused write") })(), true, label + ": every row is accepted");
+        assert.equal(judge.withheldFields(manifest, values, settings).includes("startAtBoot"), withheld, label + ": Start Jarvis at boot withheld");
+        assert.equal(plain(judge.settingChoices(manifest, values, settings).bootSession).length === 0, withheld, label + ": Session at boot offers nothing");
+        assert.deepEqual(settings, { startAtBoot: true, bootSession: "new" }, label + ": the stored values stay");
+        for (const key of ["sessionStart", "jarvisMain"])
+            assert.equal(values[key].hidden === true, hidden.includes(key), label + ": " + key + (hidden.includes(key) ? " is hidden" : " shows"));
+    }
+}
+
+// SessionStart takes the role from SetupGate.role alone: its build, the
+// one automatic call, waits until the role is read and runs only on
+// Jarvis main, once; a satellite or an unknown role builds nothing.
+// Start asks for the app exactly while the package's status read names no
+// record, a start's no-account block among them.
+function verifySessionRole(gate, source) {
+    const read = name => {
+        const method = source.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(method, name + ": the production handler is read");
+        return method[0];
+    };
+    const calls = [];
+    const root = { buildPending: true, changePending: false, following: null, startFailure: null, roleReading: null,
+        Gate: gate, shell: { settings: { home: "~/Jarvis", bootSession: "", startAtBoot: true } }, publish: () => {},
+        sessionHome: "~/Jarvis", judged: JSON.stringify({ home: "~/Jarvis" }), call: (...args) => calls.push(plain(args)) };
+    const context = vm.createContext(root);
+    for (const name of ["reachFor", "selectedRole", "settleRole"])
+        root[name] = vm.runInContext("(" + read(name) + ")", context);
+    const run = root.settleRole;
+    run();
+    assert.deepEqual(calls, [], "no build while the role is unknown");
+    root.roleReading = { home: "~/Jarvis", reach: { kind: "main" } };
+    run();
+    run();
+    assert.deepEqual(calls, [["build", "~/Jarvis", ["~/Jarvis", "resume", "on"]]], "one build once the role reads Jarvis main");
+    calls.length = 0;
+    Object.assign(root, { buildPending: true, roleReading: { home: "~/Jarvis", reach: { kind: "satellite" } } });
+    run();
+    assert.deepEqual([calls, root.buildPending], [[], false], "a satellite builds nothing");
+
+    const handler = source.match(/^    onShellChanged: \{\n([\s\S]*?)^    \}/m);
+    assert.ok(handler, "the Home selection's production handler is read");
+    const changed = vm.runInContext("(function () {" + handler[1] + "})", context);
+    for (const [kind, want] of [
+        ["satellite", ["status", "~/Other", ["~/Other"]]],
+        ["main", ["change", "~/Other", ["~/Jarvis", "~/Other", "new"]]]]) {
+        Object.assign(root, { buildPending: false, changePending: false, judged: JSON.stringify({ home: "~/Jarvis" }),
+            roleReading: { home: "~/Jarvis", reach: { kind: "main" } } });
+        root.shell = { settings: { home: "~/Other", bootSession: "new", startAtBoot: true } };
+        changed();
+        assert.deepEqual(calls, [], kind + ": selecting a Home waits for that Home's role");
+        root.roleReading = { home: "~/Earlier", reach: { kind: "main" } };
+        run();
+        assert.deepEqual(calls, [], kind + ": a late role from another Home changes no session");
+        root.roleReading = { home: "~/Other", reach: { kind } };
+        run();
+        run();
+        assert.deepEqual(calls.splice(0), [want], kind + ": the selected role permits one appropriate call");
+    }
+
+    const handlers = {};
+    root.root = root;
+    root.judged = "";
+    root.roleReading = { home: "~/Other", reach: { kind: "satellite" } };
+    root.shell.ipc = { handle: (key, fn) => { handlers[key] = fn; } };
+    changed();
+    calls.length = 0;
+    assert.equal(handlers["stop-session"](), "refused: role=satellite", "an open Stop prompt cannot stop on a satellite");
+    root.roleReading = null;
+    assert.equal(handlers["stop-session"](), "refused: role=unknown", "an open Stop prompt cannot stop while the role is unread");
+    assert.deepEqual(calls, [], "an unavailable Stop launches no helper");
+    root.roleReading = { home: "~/Other", reach: { kind: "main" } };
+    root.sessionHome = "~/Jarvis";
+    assert.equal(handlers["stop-session"](), "ok", "Stop remains available after a refused main-to-main change");
+    assert.deepEqual(calls, [["stop", "~/Jarvis", ["~/Jarvis"]]], "Stop targets the applied home after a refused change");
+    const record = source.match(/^    function recordState\(\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(record, "SessionStart reads the record");
+    const names = { home: "~/Jarvis", account: "Claude Code" };
+    for (const [label, result, want] of [
+        ["before an answer", null, "unknown"],
+        ["a recorded session", { kind: "answer", state: "stopped", reason: "ended", detail: "", names }, "recorded"],
+        ["a session with no record", { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "none"],
+        ["a boot start's no-record block", { kind: "blocked", block: "no-account", record: "none" }, "none"],
+        ["a home block", { kind: "blocked", block: "not-set-up" }, "unknown"],
+        ["a failure", { kind: "failed" }, "unknown"]])
+        assert.equal(vm.runInNewContext("(" + record[0] + ")", { result })(), want, label + ": the record Start reads");
+}
+
+// The role is read again after every step that can change it in the same
+// home, by the daemon while it runs, and while it does not run, and so
+// reports no role, once through the same owner alone; a starting daemon
+// reads it as it starts.
+function verifyRoleReadAgain(source) {
+    const read = source.match(/^    function readRole\(\) \{\n[\s\S]*?^    \}/m);
+    const steps = source.match(/^    readonly property string roleSteps: [\s\S]*?\n    \}\)\)$/m);
+    assert.ok(read && steps, "the service reads the role again after its steps");
+    for (const name of ["main-host", "repair-home", "setup-home", "clone-home"])
+        assert.ok(steps[0].includes('"' + name + '"'), name + ": its end reads the role again");
+    for (const [label, lifetime, want] of [["a ready daemon", "ready", ["intent main-host-read"]], ["a daemon in its problem state", "problem", ["alone"]],
+        ["a stopped daemon", "stopped", ["alone"]], ["a starting daemon", "starting", []]]) {
+        const done = [];
+        const root = { shell: {}, lifetime: { kind: lifetime }, cause: "", child: { running: true },
+            sendIntent: name => done.push("intent " + name), readRoleAlone: () => done.push("alone") };
+        vm.runInNewContext("(function() { with(root) { return (" + read[0] + ").call(root); } })()", { root });
+        assert.deepEqual(done, want, label + ": the role is read again");
+    }
+    const publish = source.match(/^    function publishMainReach\(home, reach\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(publish, "the role publication is read");
+    const values = {};
+    const context = { ...SERVICE_IMPORTS, roleReading: null, shell: { settings: { home: "~/Other" }, status: {
+        values, isOk: judge.statusReplyOk, set: (key, value) => { values[key] = plain(value); return "ok"; }
+    } } };
+    const publishReach = vm.runInNewContext("(" + publish[0] + ")", context);
+    publishReach("~/Jarvis", { kind: "main" });
+    assert.deepEqual([context.roleReading, values], [null, {}], "the previous Home's answer reaches neither session actions nor the Console");
+    const reach = { kind: "satellite", host: "main", reachable: null, checkedAt: null, cause: "" };
+    publishReach("~/Other", reach);
+    assert.deepEqual(plain(context.roleReading), { home: "~/Other", reach }, "the service lends the selected Home's role to session actions");
+    assert.deepEqual(values.mainReach, reach, "the Console reads the selected Home's reach");
+}
+
+// The QML engine refuses a document whose root object declares a property,
+// a handler or a function twice ("Duplicate property name", "Property
+// value set multiple times"), and the plugin then loads nothing. The
+// tests here run functions cut from the files, which never compile the
+// document, so each root object's members are read once here: every
+// line at the root's member indent that declares one.
+function verifyMembersOnce(label, source) {
+    const members = [];
+    for (const line of source.split("\n")) {
+        const declared = /^    (?:readonly |required |default )*property \S+ (\w+)/.exec(line) || /^    (on[A-Z]\w*):/.exec(line)
+            || /^    function (\w+)\(/.exec(line);
+        if (declared !== null) members.push(declared[1]);
+    }
+    assert.ok(members.length >= 20, label + ": the root object's members are read: " + members.length);
+    const twice = members.filter((name, index) => members.indexOf(name) !== index);
+    assert.deepEqual(twice, [], label + ": each root member is declared once");
 }
 
 // Run the shipped service's function NAME over ROOT, with GATE.
@@ -1618,7 +1861,7 @@ function verifyOneSessionJudgement(gate, only) {
         const setup = plain(readiness(gate, { kind: "answered", causes })).setup;
         for (const result of results)
             for (const wanted of [true, false]) {
-                const session = plain(gate.sessionStart(wanted, result));
+                const session = plain(gate.sessionStart(wanted, result, "main"));
                 const summary = plain(gate.sessionSummary(setup, session));
                 const name = JSON.stringify(result) + " beside " + (causes.join(",") || "no cause");
                 assert.equal(judge.statusWrite(manifest, {}, "setup", summary).ok, true, name + ": the judge accepts the summary");
@@ -1677,7 +1920,7 @@ function verifyHintStops(gate) {
             names: { home: "~/Jarvis", account: "Claude / personal" } })))];
     for (const result of results)
         for (const wanted of [true, false]) {
-            const session = gate.sessionStart(wanted, result);
+            const session = gate.sessionStart(wanted, result, "main");
             take("sessionStart " + JSON.stringify(result), session);
             for (const answer of [{ kind: "answered", causes: [] }, { kind: "answered", causes: ["setup=probe-timeout"] }])
                 take("sessionSummary " + JSON.stringify(result), gate.sessionSummary(readiness(gate, answer).setup, session));
@@ -1853,13 +2096,13 @@ function verifyHomeDrift(gate, serviceSource) {
     const receive = serviceSource.match(/^                if \(message\.type === "home-drift"\) \{\n[\s\S]*?^                \}$/m);
     const publishSetup = serviceSource.match(/^    function publishSetup\(answer\) \{\n[\s\S]*?^    \}/m);
     assert.ok(receive && publishSetup, "the service reads and publishes the drift reading");
-    for (const [label, folder, mainHost, want] of [["the selected home", "~/Fixture", "", "update"], ["a late result for an old home", "~/Old", "", undefined]]) {
+    for (const [label, folder, want] of [["the selected home", "~/Fixture", "update"], ["a late result for an old home", "~/Old", undefined]]) {
         const values = {};
         const context = { ...SERVICE_IMPORTS, Gate: gate, localTier: TIER_IDLE, homeRepair: { result: { kind: "unavailable" } }, homePathRead: DRIFT_HOME, dictationState: null,
             homeMessage: { homes: [], current: "~/Fixture" },
             voiceProvider: "local", accountReader: { modelAccess: { kind: "checking" } }, sessionState: null, setupAnswer: { kind: "answered", causes: [] },
-            voiceStep: null, sessionStart: { result: null }, localRuntime: { setupCause: "", republish: () => true },
-            shell: { manifest, shortcut: { keys: null }, settings: { voiceProvider: "local", holdToTalk: true, voiceAccount: "", startAtBoot: false, mainHost },
+            voiceStep: null, sessionStart: { result: null }, localRuntime: { setupCause: "", republish: () => true }, mainReach: null,
+            shell: { manifest, shortcut: { keys: null }, settings: { voiceProvider: "local", holdToTalk: true, voiceAccount: "", startAtBoot: false },
                 requirements: { missing: [] }, status: { values, isOk: judge.statusReplyOk, set: (key, value) => {
                     assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, label + ": accepted " + key);
                     values[key] = value;
@@ -1917,9 +2160,10 @@ function verifyHomeDrift(gate, serviceSource) {
     }
 }
 
-// A folder that is no Jarvis home yet: Set up makes it one, or, while
-// Main Jarvis host names another computer, the step offers a copy of that
-// computer's home, and the hint links the setting that changes the route.
+// A folder that is no Jarvis home yet: Set up makes it one, its screen
+// asking first whether Jarvis runs on another computer, or, while the
+// package names a main computer, the step offers a copy of that computer's
+// home. Neither links a Settings field: VGS keeps no copy of the role.
 function verifyHomeSetup(gate) {
     for (const cause of ["home=missing", "home=not-set-up"])
         for (const [main, action, tui] of [[false, "setup", "setup-home"], [true, "clone", "clone-home"]]) {
@@ -1930,7 +2174,7 @@ function verifyHomeSetup(gate) {
                 label + ": the step's action");
             assert.deepEqual(Array.from(manifest.tui[tui].args), [action === "setup" ? "new" : "clone"], label + ": the screen's mode");
             const links = [value.hint, value.info].filter(text => text !== undefined).map(text => pageReference.parse(text)).filter(link => link.page !== "");
-            assert.deepEqual(links.map(link => link.tab), ["Settings/mainHost"], label + ": the other route's setting is linked");
+            assert.deepEqual(links.map(link => link.tab), [], label + ": no Settings field holds the role");
         }
 }
 
@@ -2083,7 +2327,7 @@ function verifyHomeActions(gate, source) {
             } } };
         vm.runInNewContext("(" + publishSetup[0] + ")", { ...SERVICE_IMPORTS, Gate: gate, shell, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "empty" }, dictationState: null,
             voiceProvider: shell.settings.voiceProvider, accountReader: { modelAccess: { kind: "checking" } }, localRuntime: { setupCause: "", republish: () => true }, localTier: TIER_IDLE,
-            voiceStep: null, sessionState: null, sessionStart: { result: null }, setupAnswer: { kind: "checking" } })(
+            voiceStep: null, sessionState: null, sessionStart: { result: null }, mainReach: null, setupAnswer: { kind: "checking" } })(
             { kind: "answered", causes: ["speech=local-not-ready"] });
         const requirements = judge.requirementRows(judge.requirementOwner(manifest, { nvidia: { state: "present" } }), missing, {});
         const row = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, values), requirements, jarvisOn))
@@ -2361,6 +2605,11 @@ function verify(gate) {
     verifyCheckFailures(gate);
     verifyOneLocalVoiceTask(gate, gate.localVoiceStep);
     verifyPathForm(gate);
+    verifySatellite(gate, fs.readFileSync(path.join(path.dirname(file), "SessionStart.qml"), "utf8"));
+    verifySessionRole(gate, fs.readFileSync(path.join(path.dirname(file), "SessionStart.qml"), "utf8"));
+    verifyRoleReadAgain(fs.readFileSync(serviceFile, "utf8"));
+    for (const name of ["Service.qml", "SessionStart.qml"])
+        verifyMembersOnce(name, fs.readFileSync(path.join(path.dirname(file), name), "utf8"));
     for (const [label, cause, kind] of START_CAUSES) {
         const words = gate.startCause(cause);
         assert.equal(words.kind, kind, label + ": classified");
@@ -2473,7 +2722,7 @@ function verifyCallControls(serviceSource) {
 // dependent binding must have updated. Run its real Setup gate and startup
 // continuation with that prior observation; retired writes must still stop it.
 function verifySetupStart(serviceSource) {
-    const methods = ["start", "publishSetup"].map(name => {
+    const methods = ["start", "publishSetup", "publishMainReach"].map(name => {
         const found = serviceSource.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(found, name + ": the startup owner exists");
         return "root." + name + " = (" + found[0] + ");";
@@ -2488,7 +2737,7 @@ function verifySetupStart(serviceSource) {
                     childSerial: 0, lifetime: { kind: "new" }, child: { running: false, stdinEnabled: false },
                     voiceProvider: observed, sessionState: null, setupAnswer: { kind: "checking" }, voiceStep: null,
                     localTier: TIER_IDLE, homeRepair: { result: { kind: "unavailable" } },
-                    homePathRead: { kind: "empty" }, dictationState: null, sessionStart: { result: null },
+                    homePathRead: { kind: "empty" }, dictationState: null, sessionStart: { result: null }, mainReach: null, roleReading: null,
                     accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } },
                     localRuntime: { setupCause: "", reading: null, republish: () => true },
                     publishEchoCancel: () => true, publishHomes: () => true, publishInput: () => true,
@@ -2519,7 +2768,7 @@ function verifyShortcutRegistration(serviceSource) {
     const shortcuts = {}, ipc = {}, intents = [], sent = [], confirmed = [], offers = [];
     const hold = { gen: 7, id: "request", digest: "digest" };
     const root = {
-        lifetime: { kind: "new" }, cause: "", child: { running: true },
+        lifetime: { kind: "new" }, cause: "", child: { running: true }, roleReading: null,
         releaseTextOffer: null, destroying: false, textOfferReason: "Fixture is starting", shell: {
             settings: { home: "/fixture" },
             shortcut: { register: (name, label, press, release) => { shortcuts[name] = { press, release }; } },
@@ -2763,7 +3012,11 @@ const CONTROLS = [
     ["the model line is dropped", 'if (running.model !== null) lines.push("Model: " + running.model);', "", "the model and since lines"],
     ["a stopped session shows its model", 'var live = result !== null && result.kind === "answer" && sessionLive(result.state);', 'var live = result !== null && result.kind === "answer";', "a session that does not live shows neither"],
     ["a starting session is not live", 'var SESSION_LIVE = ["running", "starting", "handing-over"];', 'var SESSION_LIVE = ["running", "handing-over"];', "the states of a session that lives"],
-    ["the session field draws while the setting is off", "return wanted ? SESSION_MODES : [];", "return SESSION_MODES;", "the session field while the setting is false"],
+    ["the session field draws while the setting is off", "return wanted && role === \"main\" ? SESSION_MODES : [];", "return role === \"main\" ? SESSION_MODES : [];", "the session field while the setting is false"],
+    ["a satellite shows the session row", "if (result === null || role !== \"main\") return { hidden: true };", "if (result === null) return { hidden: true };", "on a satellite, the Jarvis main row is the first row Setup shows"],
+    ["a home that holds no role reads unknown", 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "main";', 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "unknown";',
+        "a home that cannot hold a role: no-home: the role"],
+    ["a satellite offers the boot session", "return wanted && role === \"main\" ? SESSION_MODES : [];", "return wanted ? SESSION_MODES : [];", "Session at boot offers nothing on a satellite"],
     ["the no-home hint names its Settings path", "No session can start until [Home folder](page:vgs.jarvis/Settings/home)", "No session can start until [Settings > Jarvis > Home folder](page:vgs.jarvis/Settings)", "no-home: the hint is one sentence that links the Home folder field"],
     ["the no-home hint repeats the Instructions badge", "No session can start until [Home folder]", "No session can start without a home folder: choose one in [Home folder]", "no-home: the hint is one sentence that links the Home folder field"],
     ["the no-home hint has more than one sentence", "No session can start until [Home folder]", "No session can start. Choose a folder in [Home folder]", "no-home: the hint is one sentence that links the Home folder field"],
@@ -2934,6 +3187,13 @@ try {
     }
     const accountsSource = fs.readFileSync(accountsFile, "utf8");
     const startSource = fs.readFileSync(path.join(path.dirname(file), "SessionStart.qml"), "utf8");
+    {
+        const needle = "roleReading !== null && roleReading.home === home";
+        assert.equal(startSource.split(needle).length, 2, "the role's Home check matches once");
+        const stale = startSource.replace(needle, "roleReading !== null");
+        assert.throws(() => verifySessionRole(load(file), stale),
+            error => error instanceof assert.AssertionError && error.message.includes("selecting a Home waits for that Home's role"));
+    }
     for (const [label, needle, replacement, failure] of [
         ["session-boot-block-log", '            warn(current.verb + "=" + ', '            false && warn(current.verb + "=" + ', "no-account: boot true log"],
         ["session-start-diagnosis", 'if (current.verb === "status" && wanted && startFailure !== null', 'if (false && current.verb === "status" && wanted && startFailure !== null', "no-account / stopped status"],
@@ -2963,7 +3223,7 @@ try {
     }
     for (const [label, needle, replacement = "", matches = 1] of [["voice-step-republish-dropped", "            if (!localRuntime.republish()) return false;\n", "            if (false && !localRuntime.republish()) return false;\n"],
         ["voice-step-unstored", "            voiceStep = values.setupVoice;\n"],
-        ["session-summary-unjudged", "        values.setup = Gate.sessionSummary(values.setup, Gate.sessionStart(shell.settings.startAtBoot, sessionStart.result));\n"],
+        ["session-summary-unjudged", "        values.setup = Gate.sessionSummary(values.setup, Gate.sessionStart(shell.settings.startAtBoot, sessionStart.result, role));\n"],
         ["session-answer-unpublished", "; onResultChanged: root.publishShellSetup()"],
         ["tier-reading-unpublished", "; onReadingChanged: root.publishShellSetup()"],
         ["talk-name-unpublished", "onSpelledTalkChanged: Qt.callLater(root.publishShellSetup)", "onSpelledTalkChanged: Qt.callLater(() => {})"],
@@ -3417,7 +3677,7 @@ function verifyCheckFailures(gate) {
             if (kind !== "timeout") continue;
             assert.equal(value.tone, "info", key + " timeout: the check remains informational");
             assert.deepEqual([row.setup, settings.stepReading(row) === "todo"], ["optional", false], key + " timeout: an Optional step that never waits on the user");
-            const completed = { ...plain(readiness(gate, { kind: "answered", causes: [] })), [key]: value };
+            const completed = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })), [key]: value };
             assert.equal(settings.setupNeeds(judge.statusRows(manifest, completed), [], true).open, false,
                 key + " timeout: a completed required setup keeps its warning clear");
             const unchecked = { ...plain(readiness(gate, { kind: "checking" })), [key]: value };
@@ -3455,7 +3715,7 @@ function verifyDictation(gate, serviceSource) {
             return "ok";
         } } };
         vm.runInNewContext("(" + publishSetup[0] + ")", { ...SERVICE_IMPORTS, Gate: gate, shell, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, dictationState: state === null ? null : Object.assign({ setup: null }, state), voiceProvider: shell.settings.voiceProvider, accountReader: { modelAccess: { kind: "checking" } },
-            localRuntime: { setupCause: "", republish: () => true }, localTier: TIER_IDLE, voiceStep: null, sessionState: null, sessionStart: { result: null }, setupAnswer: { kind: "checking" } })({ kind: "answered", causes: cause === "" ? [] : [cause] });
+            localRuntime: { setupCause: "", republish: () => true }, localTier: TIER_IDLE, voiceStep: null, sessionState: null, sessionStart: { result: null }, mainReach: null, setupAnswer: { kind: "checking" } })({ kind: "answered", causes: cause === "" ? [] : [cause] });
         const voice_ = plain(values.setupVoice);
         if (expect === "withheld")
             assert.deepEqual([voice_.tone, voice_.action, "hint" in voice_], ["warning", "dictation", false], label + ": the Voice step");
@@ -3608,7 +3868,7 @@ function verifyPathForm(gate) {
     // Optional tools step.
     for (const [name, sessionHint, tab] of [
         ...["warning", "danger"].map(tone => ["summary " + tone, gate.sessionSummary({ tone: "ok", text: "Ready" }, { tone }).hint, "Setup/sessionStart"]),
-        ["blocked tmux-missing", gate.sessionStart(true, { kind: "answer", state: "blocked", reason: "tmux-missing", detail: "", names: null }).hint, "Setup"]]) {
+        ["blocked tmux-missing", gate.sessionStart(true, { kind: "answer", state: "blocked", reason: "tmux-missing", detail: "", names: null }, "main").hint, "Setup"]]) {
         const reference = pageReference.parse(sessionHint);
         assert.deepEqual([reference.page, reference.tab], ["vgs.jarvis", tab], name + ": the session hint links its row");
     }
@@ -3617,14 +3877,19 @@ function verifyPathForm(gate) {
     const source = fs.readFileSync(path.join(path.dirname(file), "SessionStart.qml"), "utf8");
     verifySessionAnswers(gate, source);
     const publish = source.match(/^    function publish\(\) \{\n[\s\S]*?^    \}/m);
-    assert.ok(publish);
+    const reachFor = source.match(/^    function reachFor\(home\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(publish && reachFor);
     for (const block of ["no-home", "no-account", "not-app"]) {
         const values = {};
         const result = { kind: "answer", state: "running", reason: "resumed", detail: "", names: null, unapplied: block };
-        const shell = { manifest, settings: { startAtBoot: true }, status: { isOk: judge.statusReplyOk, set: (key, value) => { values[key] = plain(value); return "ok"; } } };
-        vm.runInNewContext("(" + publish[0] + ")", { shell, result, Gate: gate, PageReference: pageReference })();
+        const shell = { manifest, settings: { startAtBoot: true, home: "~/Jarvis" }, status: { isOk: judge.statusReplyOk, set: (key, value) => { values[key] = plain(value); return "ok"; } } };
+        const context = vm.createContext({ shell, result, Gate: gate, PageReference: pageReference, roleReading: { home: "~/Jarvis", reach: { kind: "main" } } });
+        vm.runInContext(reachFor[0], context);
+        vm.runInContext("(" + publish[0] + ")", context)();
         assert.deepEqual(values.sessionStart.lines, [pageReference.plain(gate.SESSION_BLOCKS[block].hint)], block + ": unapplied badges draw the reference's words");
-        assert.equal(pageReference.parse(gate.sessionStart(true, { kind: "blocked", block }).hint).page, "vgs.jarvis", block + ": the blocked hint keeps its link");
+        // A home with no record needs no field: Start asks for the app.
+        assert.equal(pageReference.parse(gate.sessionStart(true, { kind: "blocked", block }, "main").hint).page, block === "no-home" ? "vgs.jarvis" : "",
+            block + ": the blocked hint links only a field that fixes it");
     }
 }
 
@@ -3645,9 +3910,9 @@ function verifySessionAnswers(gate, source) {
     const create = wanted => {
         const logs = [], calls = [];
         const context = { output: "", errors: "", exitCode: 0, current: null, wanted,
-            shell: { settings: { home: "~/Jarvis", brain: "", startAtBoot: wanted } }, unapplied: "", result: null, startFailure: null, following: null,
+            shell: { settings: { home: "~/Jarvis", brain: "", startAtBoot: wanted } }, unapplied: "", result: null, startFailure: null, following: null, role: "main",
             repairEndedAt: "2026-11-08T00:00:00Z", judged: "selection", sessionHome: "~/Jarvis",
-            Gate: gate, console: { warn: text => logs.push(text) }, publish: () => {}, takeNext: () => {}, call: (...args) => calls.push(args) };
+            Gate: gate, canStart: () => true, console: { warn: text => logs.push(text) }, publish: () => {}, takeNext: () => {}, call: (...args) => calls.push(args) };
         context.warn = sessionWarning(source, logs);
         const handle = vm.runInNewContext("(" + answered[0] + ")", context);
         return { context, logs, calls, drive(verb, value) {
@@ -3719,33 +3984,92 @@ function verifySessionRetry(gate, source) {
     };
     const create = () => {
         const published = [], logs = [];
+        const deferred = [];
         let now = 0;
         const helper = { running: false, command: [] };
-        const context = { helper, program: "/fixture/session-control.js", Quickshell: { shellDir: "/fixture/shell" },
+        const context = { helper, roleReading: { home: "~/Jarvis", reach: { kind: "main" } },
+            program: "/fixture/session-control.js", Quickshell: { shellDir: "/fixture/shell" },
+            Qt: { callLater: fn => deferred.push(fn) },
             shell: { settings: { home: "~/Jarvis", startAtBoot: true } }, wanted: true,
             sessionHome: "~/Jarvis", unapplied: "", result: null, startFailure: null, waiting: [], following: null, launchWaitMs: 55000, Date: { now: () => now },
             output: "", errors: "", exitCode: 0, Gate: gate, console: { warn: line => logs.push(line) },
-            publish: () => published.push(plain(gate.sessionStart(true, context.result))), takeNext: () => {} };
+            publish: () => published.push(plain(gate.sessionStart(true, context.result, "main"))), takeNext: () => {} };
         context.warn = sessionWarning(source, logs);
-        context.call = vm.runInNewContext("(" + read("call") + ")", context);
-        context.followStart = vm.runInNewContext("(" + read("followStart") + ")", context);
+        for (const name of ["reachFor", "selectedRole", "canStart", "call", "followStart"])
+            context[name] = vm.runInNewContext("(" + read(name) + ")", context);
+        context.root = context;
         const answered = vm.runInNewContext("(" + read("answered") + ")", context);
-        return { context, helper, published, logs, advance(ms) { now += ms; }, answer(value) {
-            helper.running = false;
-            context.output = JSON.stringify(value);
-            answered();
-        } };
+        return { context, helper, published, logs, advance(ms) { now += ms; },
+            drainQueue() {
+                context.takeNext = vm.runInNewContext("(" + read("takeNext") + ")", context);
+                context.takeNext();
+                while (deferred.length > 0) deferred.shift()();
+            },
+            answer(value) {
+                helper.running = false;
+                context.output = JSON.stringify(value);
+                answered();
+            } };
     };
+    // Off Jarvis main no failed start is tried again by itself.
+    for (const role of ["satellite", "unknown"]) {
+        const run = create();
+        run.context.call("start", "~/Jarvis", ["account", "~/Jarvis", "resume"]);
+        run.context.roleReading = role === "unknown" ? null : { home: "~/Jarvis", reach: { kind: role } };
+        run.answer({ kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null, startAttempt: true });
+        assert.equal(run.helper.running, false, role + ": a failed start is not tried again");
+    }
     const running = { kind: "answer", state: "running", reason: "existing", detail: "", names: null };
+    const stopped = { ...running, state: "stopped", reason: "ended" };
+    for (const [label, selected, reading] of [
+        ["home switched", "~/Other", { home: "~/Other", reach: { kind: "main" } }],
+        ["role changed", "~/Jarvis", { home: "~/Jarvis", reach: { kind: "satellite" } }]]) {
+        const run = create();
+        run.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+        run.context.call("build", "~/Jarvis", ["~/Jarvis", "resume", "on"]);
+        assert.equal(run.context.waiting.length, 1, label + ": the build waits for status");
+        run.context.shell.settings.home = selected;
+        run.context.roleReading = reading;
+        run.answer(stopped);
+        run.drainQueue();
+        assert.equal(run.helper.running, false, label + ": an inapplicable queued build launches nothing");
+    }
+    {
+        const run = create();
+        run.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+        run.context.call("build", "~/Jarvis", ["~/Jarvis", "resume", "on"]);
+        run.context.shell.settings.home = "~/Other";
+        run.context.roleReading = { home: "~/Other", reach: { kind: "satellite" } };
+        run.context.call("status", "~/Other", ["~/Other"]);
+        run.answer(stopped);
+        run.drainQueue();
+        assert.deepEqual(plain(run.helper.command.slice(4)), ["status", "~/Other"], "the old build does not swallow the selected Home's status");
+    }
+    {
+        const run = create();
+        run.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+        run.context.call("stop", "~/Jarvis", ["~/Jarvis"]);
+        assert.equal(run.context.waiting.length, 1, "Stop waits for the status read");
+        run.context.roleReading = { home: "~/Jarvis", reach: { kind: "satellite" } };
+        run.answer(running);
+        run.drainQueue();
+        assert.equal(run.helper.running, false, "a queued Stop launches nothing after the role becomes satellite");
+        run.context.shell.settings.home = "~/Other";
+        run.context.roleReading = { home: "~/Other", reach: { kind: "main" } };
+        run.context.call("stop", "~/Jarvis", ["~/Jarvis"]);
+        assert.deepEqual(plain(run.helper.command.slice(4)), ["stop", "~/Jarvis"], "Stop can still reach the applied home from a selected main");
+    }
     for (const reason of ["launch-failed", "handover-failed"]) for (const verb of ["build", "start", "change"]) {
-        const args = verb === "change" ? ["~/Old", "account", "~/Jarvis", "resume"]
-            : ["account", "~/Jarvis", "resume"].concat(verb === "build" ? ["on"] : []);
+        // Start carries the account its screen asked for; build and change
+        // carry none, so their retry starts on the record.
+        const args = verb === "change" ? ["~/Old", "~/Jarvis", "resume"] : verb === "build" ? ["~/Jarvis", "resume", "on"] : ["account", "~/Jarvis", "resume"];
+        const kept = verb === "start" ? "account" : "";
         for (const second of [running, { kind: "answer", state: "failed", reason, detail: "fixture", names: null, startAttempt: true }]) {
             const run = create(), failure = { kind: "answer", state: "failed", reason, detail: "fixture", names: null, startAttempt: true };
             run.context.call(verb, "~/Jarvis", args);
             run.answer(failure);
             assert.equal(run.helper.running, true, reason + " / " + verb + ": automatic start");
-            assert.deepEqual(plain(run.helper.command.slice(4)), ["start", "account", "~/Jarvis", "resume", "retry"], "the second attempt keeps the selection");
+            assert.deepEqual(plain(run.helper.command.slice(4)), ["start", kept, "~/Jarvis", "resume", "retry"], "the second attempt keeps the selection");
             assert.ok(run.published.every(row => row.action !== "retry"), "the first failure offers no Retry");
             assert.equal(run.logs[0], "jarvis-session: " + verb + "=failed reason=" + reason);
             run.answer(second);
@@ -3777,7 +4101,7 @@ function verifySessionRetry(gate, source) {
     assert.equal(status.helper.running, false, "reading a failed session starts nothing");
     for (const verb of ["build", "change"]) {
         const run = create();
-        const args = verb === "build" ? ["account", "~/Jarvis", "resume", "off"] : ["~/Old", "account", "~/Jarvis", "resume"];
+        const args = verb === "build" ? ["~/Jarvis", "resume", "off"] : ["~/Old", "~/Jarvis", "resume"];
         run.context.call(verb, "~/Jarvis", args);
         run.answer({ kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null });
         assert.equal(run.helper.running, false, verb + ": a read of an earlier failure starts nothing");
@@ -3786,13 +4110,13 @@ function verifySessionRetry(gate, source) {
         const pending = { kind: "answer", state, reason: state === "starting" ? "launching" : "succession", detail: "", names: null };
         const failure = { kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null };
         const run = create();
-        run.context.call("build", "~/Jarvis", ["account", "~/Jarvis", "resume", "on"]);
+        run.context.call("build", "~/Jarvis", ["~/Jarvis", "resume", "on"]);
         run.answer({ ...pending, startAttempt: true });
         assert.notEqual(run.context.following, null, state + ": the issued start remains owned");
         run.context.followStart();
         assert.deepEqual(plain(run.helper.command.slice(4)), ["status", "~/Jarvis"], state + ": the owner follows through status");
         run.answer(failure);
-        assert.deepEqual(plain(run.helper.command.slice(4)), ["start", "account", "~/Jarvis", "resume", "retry"], state + ": delayed failure retries once");
+        assert.deepEqual(plain(run.helper.command.slice(4)), ["start", "", "~/Jarvis", "resume", "retry"], state + ": delayed failure retries once");
         run.answer({ ...pending, startAttempt: true });
         run.context.followStart();
         run.answer(failure);
@@ -3814,6 +4138,14 @@ function verifySessionRetry(gate, source) {
         readOnly.answer(pending);
         assert.equal(readOnly.context.following, null, "a plain pending status starts no follow");
 
+        const roleLost = create();
+        roleLost.context.call("start", "~/Jarvis", ["account", "~/Jarvis", "resume"]);
+        roleLost.answer({ ...pending, startAttempt: true });
+        roleLost.context.roleReading = { home: "~/Jarvis", reach: { kind: "satellite" } };
+        roleLost.context.followStart();
+        assert.equal(roleLost.context.following, null, "a role change ends a pending follow");
+        assert.equal(roleLost.helper.running, false, "a satellite does not poll a pending main launch");
+
         const bound = create();
         bound.context.call("start", "~/Jarvis", ["account", "~/Jarvis", "resume"]);
         bound.answer({ ...pending, startAttempt: true });
@@ -3827,7 +4159,9 @@ function verifySessionRetry(gate, source) {
         superseded.context.call("start", "~/Jarvis", ["account", "~/Jarvis", "resume"]);
         superseded.answer({ ...pending, startAttempt: true });
         superseded.context.followStart();
-        superseded.context.call("change", "~/Other", ["~/Jarvis", "other", "~/Other", "resume"]);
+        superseded.context.shell.settings.home = "~/Other";
+        superseded.context.roleReading = { home: "~/Other", reach: { kind: "main" } };
+        superseded.context.call("change", "~/Other", ["~/Jarvis", "~/Other", "resume"]);
         superseded.answer(failure);
         assert.equal(superseded.helper.running, false, "a late failure of a superseded start launches nothing");
         assert.equal(superseded.context.following, null, "a new selection ends the old follow");
@@ -3869,7 +4203,7 @@ function verifyVoiceStepRepublish(gate, serviceSource) {
     const calls = [];
     const writes = [];
     const context = { ...SERVICE_IMPORTS, Gate: gate, localTier: TIER_IDLE, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, dictationState: null, voiceProvider: "local", accountReader: { modelAccess: { kind: "checking" } }, sessionState: null, setupAnswer: { kind: "checking" },
-        voiceStep: readiness(gate, { kind: "checking" }).setupVoice, sessionStart: { result: null },
+        voiceStep: readiness(gate, { kind: "checking" }).setupVoice, sessionStart: { result: null }, mainReach: { kind: "main" },
         shell: { manifest, shortcut: { keys: null }, settings: { voiceProvider: "local", holdToTalk: true, voiceAccount: "", startAtBoot: false }, requirements: { missing: [] }, status: { values, isOk: judge.statusReplyOk, set: (key, value) => { writes.push(key); values[key] = value; return "ok"; } } } };
     context.localRuntime = { setupCause: "", republish: () => { calls.push(plain(context.voiceStep)); return true; } };
     const publish = vm.runInNewContext("(" + publishSetup[0] + ")", context);
@@ -3890,7 +4224,7 @@ function verifyVoiceStepRepublish(gate, serviceSource) {
     context.sessionStart.result = { kind: "answer", state: "blocked", reason: "tmux-missing", detail: "", names: null };
     publish({ kind: "answered", causes: [] });
     assert.deepEqual(plain(values.setup), plain(gate.sessionSummary(readiness(gate, { kind: "answered", causes: [] }).setup,
-        gate.sessionStart(false, context.sessionStart.result))), "the published summary names a session that cannot start");
+        gate.sessionStart(false, context.sessionStart.result, "main"))), "the published summary names a session that cannot start");
     assert.notDeepEqual(plain(values.setup), plain(readiness(gate, { kind: "answered", causes: [] }).setup), "the session changes the published summary");
     assert.match(serviceSource, /^ {4}Jarvis\.SessionStart \{[^\n]*onResultChanged: root\.publishShellSetup\(\)/m, "each session answer publishes the summary again");
     // The Voice step reads the download size and a failed setup from the

@@ -233,10 +233,10 @@ function continuationChecks(logic, check, sourceChanges = {}) {
 
             world = make({});
             root = loadReader({ ...SERVICE_IMPORTS, shell: world.shell, childSerial: 0, lifetime: { kind: "retry" },
-                Gate: GATE, voiceProvider: world.shell.settings.voiceProvider, echoCancel: null,
+                Gate: GATE, voiceProvider: world.shell.settings.voiceProvider, echoCancel: null, roleReading: null,
                 child: { running: false }, Conversation: load(path.join(JARVIS, "Conversation.js")),
                 publishHomes: () => true, publishInput: () => true, publishSetup: () => true, shellStatus: () => true, publish: () => true },
-            sources.Service, ["start", "publishEchoCancel"]);
+            sources.Service, ["start", "publishEchoCancel", "publishMainReach"]);
             const timer = sources.Service.match(/Timer \{ id: retry; onTriggered: ([^}]+) \}/);
             if (!timer) throw new Error("production retry timer not found");
             vm.runInNewContext(timer[1], { root });
@@ -277,7 +277,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 ["level", { level: { capture: 0, playback: 0 } }, ["request"]],
                 ["transcript", { role: "user", text: "Fixture", stage: "final", rev: 1, source: "conversation", origin: null }, ["request"]],
                 ["state", { seq: 1, state: protocol.Session.initial(), phase: "down", brain: "Fixture" }, ["request"]],
-                ["status", { daemon: "ready", causes: [], cautions: [] }, ["tui-state", "refresh-shell", "main-host", "drift", "request"]]
+                ["status", { daemon: "ready", causes: [], cautions: [] }, ["tui-state", "refresh-shell", "drift", "request"]]
             ]) {
                 world = make({});
                 world.shell.shortcut = { keys: null };
@@ -287,12 +287,12 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     outputTail: "", cause: "", childSerial: 1,
                     lifetime: { kind: "starting" }, sessionState: protocol.Session.initial(),
                     setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, startTextOver: {},
-                    localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null },
+                    localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null }, mainReach: null,
                     voiceProvider: world.shell.settings.voiceProvider, accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } }, audioHealth: { kind: "reading" },
                     echoCancel: null, echoRefreshPending: false,
                     fleetRuntime: { refresh: () => events.push("fleet") }, serve: () => events.push("request"),
                     sendTuiState: () => events.push("tui-state"), refreshShell: () => events.push("refresh-shell"),
-                    deliverMainHost: () => events.push("main-host"), deliverDrift: () => events.push("drift"),
+                    deliverDrift: () => events.push("drift"),
                     homeMessage: { homes: [], current: "" },
                     helloDeadline: { stop: () => {} }, indicatorPresented: false, barIndicator: "gone",
                     indicatorObservations: [], destroying: false, sendIndicator: () => {},

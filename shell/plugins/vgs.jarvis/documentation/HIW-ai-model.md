@@ -58,7 +58,7 @@ Jarvis Voice reports an action as done only when it reads the effect back. When 
 
 ## Your choices
 
-Account and Backup models choose the AI model. Home folder chooses the Jarvis home, and Edit beside Instructions on Setup opens your instructions. Screen to cloud and Private windows choose what a screen read may send. Changing the Account, the Model or the Home folder ends the conversation.
+Provider and key and Backup models choose the AI model. They are Jarvis Voice's alone: a change never stops or starts Jarvis, the long-running session. Home folder chooses the Jarvis home, and Edit beside Instructions on Setup opens your instructions. Screen to cloud and Private windows choose what a screen read may send. Changing Provider and key, the Model or the Home folder ends the conversation.
 
 ## Related pages
 

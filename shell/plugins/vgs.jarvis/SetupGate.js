@@ -169,16 +169,16 @@ var HOME_TODO = {
 var HOME_STEP_TODO = "Check that you can open and change the folder, or choose another [Home folder](page:vgs.jarvis/Settings/home)";
 var HOME_FILES = { agents: "/AGENTS.md", skills: "/skills/", memory: "/memory/MEMORY.md", persona: "/.agents/skills/jarvis/persona.md", folder: "/", state: "/state/" };
 // A folder that is not a Jarvis home yet, by its cause: Set up makes it one
-// (backend/fleet-setup.js setup). While Main Jarvis host names another
-// computer, MAIN, the home is a copy of that computer's home instead, so
-// the step offers the clone, and its hint names the way to a new home.
+// (backend/fleet-setup.js setup), whose screen asks first whether this
+// computer is the main one. While this computer's Jarvis package names a
+// main computer, MAIN (role), the home is a copy of that computer's home
+// instead, so the step offers the clone.
 var HOME_SETUP = {
     "home=missing": "This folder does not exist yet: Set up makes it a new Jarvis home",
     "home=not-set-up": "This folder is not a complete Jarvis home: Set up adds the Jarvis package and your starting files"
 };
-var HOME_SETUP_INFO = "Set up adds the Jarvis package and starting files to your Home folder.\nTo copy your main Jarvis home from another computer, enter that computer in [Main Jarvis host](page:vgs.jarvis/Settings/mainHost).";
-var HOME_CLONE = "Your main Jarvis runs on another computer, so this computer uses a copy of its home."
-    + " To set up a new home here, choose This computer in [Main Jarvis host](page:vgs.jarvis/Settings/mainHost).";
+var HOME_SETUP_INFO = "Set up adds the Jarvis package and starting files to your Home folder.\nIf Jarvis already runs on another computer, Set up copies that computer's home here instead.";
+var HOME_CLONE = "Jarvis runs on another computer, so this computer uses a copy of its home.";
 // The one route that makes the Home folder a Jarvis home, the action every
 // step that offers it names: the clone while MAIN, else Set up.
 function homeSetupRoute(main) {
@@ -648,8 +648,8 @@ function modelDone(value, choices, brain) {
 // while the daemon has not answered, { kind: "stopped" } once it stopped
 // for good, { kind: "problem", cause } after a failed start, or
 // { kind: "answered", causes } from its status, as { setup, setupHome,
-// setupVoice, setupModel }. MAIN is true while Main Jarvis host names
-// another computer (homeSetupStep). No value holds a keyed cause: the
+// setupVoice, setupModel }. MAIN is true while role reads "satellite"
+// (homeSetupStep). No value holds a keyed cause: the
 // service log keeps it.
 function readiness(answer, home, repair, main) {
     switch (answer.kind) {
@@ -910,8 +910,8 @@ var SESSION_BOOT = "When VGS starts after you sign in, a tmux session starts Jar
 // reads again on Retry. A way to the program Jarvis cannot follow is the
 // Home folder's to fix.
 var SESSION_BLOCKS = {
-    "no-account": { text: "Optional", hint: "No session can start without an app: [choose an app in Provider and key under AI model](page:vgs.jarvis/Settings/brain)" },
-    "not-app": { text: "Optional", hint: "No session can start with an API key or a local model: [choose an app in Provider and key under AI model](page:vgs.jarvis/Settings/brain)" },
+    "no-account": { text: "Optional", hint: "Start asks which signed-in app Jarvis runs in, once, the first time", action: "start" },
+    "not-app": { text: "Optional", hint: "No session can start with an API key or a local model: Start asks for a signed-in app", action: "start" },
     "no-home": { text: "Optional", hint: "No session can start until [Home folder](page:vgs.jarvis/Settings/home) sets a folder" },
     "package": { text: "Cannot start", hint: "This home folder's Jarvis package has no session program. Repair restores it with kendex.", action: "repair" },
     "not-set-up": { text: "Optional", hint: "Set up this home folder first in [Home folder](page:vgs.jarvis/Setup/setupHome)" },
@@ -938,25 +938,26 @@ function sessionLive(state) {
 // account, `wanted` the row of the boot setting, and `action` names the
 // manifest action the row offers.
 var SESSION_ROWS = {
-    "off app-off": { tone: "info", text: "Off", hint: "Jarvis is off" },
-    "blocked app-off": { tone: "info", text: "Off", hint: "Jarvis is off" },
+    // A record an earlier build's Off left: Start turns Jarvis on again.
+    "off app-off": { tone: "info", text: "Off", hint: "Jarvis is off", action: "start" },
+    "blocked app-off": { tone: "info", text: "Off", hint: "Jarvis is off", action: "start" },
     "stopped never-started": { wanted: true },
     "stopped stopped": { wanted: true },
     "stopped ended": { wanted: true },
     "starting launching": { tone: "info", text: "Starting", hint: "Jarvis is starting in your selected home folder" },
     "starting resuming": { tone: "info", text: "Resuming", hint: "Jarvis is resuming its work from before the restart" },
-    "running new-no-record": { tone: "ok", text: "Running", hint: "Jarvis started a new session because none was saved" },
-    "running new-history-gone": { tone: "ok", text: "Running", hint: "A new session continued your saved work because the saved conversation is unavailable" },
-    "running new-selection-changed": { tone: "ok", text: "Running", hint: "A new session continued your saved work on the selected account" },
-    "running resumed": { tone: "ok", text: "Running", names: true },
-    "running new-requested": { tone: "ok", text: "Running", names: true },
-    "running existing": { tone: "ok", text: "Running", names: true },
+    "running new-no-record": { tone: "ok", text: "Running", hint: "Jarvis started a new session because none was saved", action: "stop" },
+    "running new-history-gone": { tone: "ok", text: "Running", hint: "A new session continued your saved work because the saved conversation is unavailable", action: "stop" },
+    "running new-selection-changed": { tone: "ok", text: "Running", hint: "A new session continued your saved work on the selected account", action: "stop" },
+    "running resumed": { tone: "ok", text: "Running", names: true, action: "stop" },
+    "running new-requested": { tone: "ok", text: "Running", names: true, action: "stop" },
+    "running existing": { tone: "ok", text: "Running", names: true, action: "stop" },
     "handing-over succession": { tone: "info", text: "Handing over", hint: "Jarvis is moving its saved work to a new session" },
     "stopping stop-requested": { tone: "info", text: "Stopping", hint: "Jarvis is saving its state and stopping" },
     "blocked name-conflict": { tone: "warning", text: "Cannot start", hint: "Close the other session in the Jarvis terminal or choose its home folder" },
     "blocked record-unreadable": { tone: "warning", text: "Cannot start", hint: "Jarvis cannot read its saved session record" },
     "blocked sign-in-required": { tone: "warning", text: "Cannot start", detail: true },
-    "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Changing the home or account restarts Jarvis after the new selection is checked" },
+    "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Jarvis found no account its app can start with" },
     "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "No session can start without tmux: [review all missing or outdated tools under Optional tools on the Setup tab](page:vgs.jarvis/Setup)" },
     "blocked app-missing": { tone: "warning", text: "Cannot start", hint: "No session can start, because the app of the selected account is not installed" },
     "blocked trust-required": { tone: "warning", text: "Cannot start", detail: true, action: "retry" },
@@ -985,9 +986,12 @@ function sessionRunning(result) {
 // The row for RESULT, backend/session-control.js's answer, null before the
 // first one and { kind: "failed" } where the helper gave none. WANTED is
 // the Start Jarvis at boot setting, which words only a session that does
-// not run: a live session reads as it is, whatever the setting.
-function sessionStart(wanted, result) {
-    if (result === null) return { hidden: true };
+// not run: a live session reads as it is, whatever the setting. ROLE
+// (role) shows the row only on Jarvis main: a satellite starts no session
+// by itself and shows the Jarvis main row (jarvisMain) in its place, and
+// while the role is unknown no Start is offered.
+function sessionStart(wanted, result, role) {
+    if (result === null || role !== "main") return { hidden: true };
     if (result.kind === "blocked") {
         if (!Object.prototype.hasOwnProperty.call(SESSION_BLOCKS, result.block)) throw new Error("jarvis-setup: session=" + result.block);
         var block = SESSION_BLOCKS[result.block];
@@ -1035,10 +1039,81 @@ function sessionSummary(setup, session) {
     return Object.assign({}, setup, { hint: setup.hint === undefined ? fault : joinedHint([setup.hint, fault]) });
 }
 
-// The session choices the page offers: none while the setting is off, so
-// the page draws no session field.
-function sessionModes(wanted) {
-    return wanted ? SESSION_MODES : [];
+// The session choices the page offers: none while the setting is off or
+// the computer is not Jarvis main (role), so the page draws no session
+// field.
+function sessionModes(wanted, role) {
+    return wanted && role === "main" ? SESSION_MODES : [];
+}
+
+// This computer's role from REACH, the daemon's last `main-reach` reading
+// (Satellite.js, JarvisProtocol.mainReach), null before one: "main",
+// "satellite" while the Jarvis package names a main computer, or
+// "unknown" while a satellite is possible but unconfirmed: before the
+// first reading and while the package does not answer. A home that cannot
+// hold a role is Jarvis main (ROLE_HELD_NOWHERE): no home, or a folder whose
+// session program SessionCommand.place does not find or cannot reach, as
+// session-control places it, so session-control can start nothing there
+// either; or a package older than the satellite contract, which refuses
+// status --main as well as main-host (Satellite.js read). The package's setting is the one
+// owner of the role, and this the one judge of its reading: every row and
+// gate of the service, the Jarvis main row among them, and every automatic
+// session call SessionStart makes, takes it here.
+var ROLE_HELD_NOWHERE = ["no-home", "not-set-up", "package", "home-link", "home-kind", "home-unreadable", "package-old"];
+function role(reach) {
+    if (reach === null || reach === undefined) return "unknown";
+    if (reach.kind === "main" || reach.kind === "satellite") return reach.kind;
+    if (reach.kind === "unavailable") {
+        if (reach.cause === "package-unread") return "unknown";
+        if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "main";
+    }
+    throw new Error("jarvis-setup: main-reach=" + reach.kind + (reach.cause === undefined ? "" : " cause=" + reach.cause) + " unexpected");
+}
+
+// The Jarvis main row (the manifest's jarvisMain), the role step, for
+// REACH. Jarvis main reads "This computer"; a satellite reads the main's
+// name, whether the package last reached it and when it checked
+// (sessionClock), beside the state. The role is set on both, so the step
+// is done whatever the reach; the package's watch loop checks and sends
+// again by itself. Change opens the main-host screen. A home that cannot
+// hold a role reads as Jarvis main, as role judges it, with the Home
+// folder step's way on; a package that did not answer says so, with
+// Change to read it again. Before the first reading the row reads
+// Checking.
+var JARVIS_MAIN_HELD_NOWHERE = {
+    "no-home": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
+    "not-set-up": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
+    "package-old": "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Home folder step.",
+    "package": "The Jarvis package in your home folder has no session program. Repair it on the Home folder step.",
+    "home-link": HOME_TODO["home=link"].hint,
+    "home-kind": HOME_STEP_TODO,
+    "home-unreadable": HOME_STEP_TODO
+};
+function jarvisMain(reach) {
+    var judged = role(reach);
+    if (reach === null || reach === undefined) return CHECKING;
+    // A package that did not answer may answer the next read, which
+    // Change's screen makes.
+    if (judged === "unknown")
+        return { tone: "warning", text: "Cannot read", action: true,
+            hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." };
+    if (judged === "main") {
+        if (reach.kind === "main") return { tone: "ok", text: "This computer", action: true };
+        // A folder with no home yet takes Change, whose screen names the
+        // Home folder step's Set up; a home that cannot answer waits on
+        // the Home folder step.
+        var unset = reach.cause === "no-home" || reach.cause === "not-set-up";
+        return unset ? { tone: "ok", text: "This computer", action: true, hint: JARVIS_MAIN_HELD_NOWHERE[reach.cause] }
+            : { tone: "ok", text: "This computer", hint: JARVIS_MAIN_HELD_NOWHERE[reach.cause] };
+    }
+    if (reach.cause === "setting-invalid")
+        return { tone: "warning", text: "Cannot read the main computer's name", action: true,
+            hint: "The Jarvis package in your home folder holds a name it cannot read" };
+    var checked = reach.checkedAt === null ? "" : " · checked " + sessionClock(reach.checkedAt);
+    if (reach.reachable === true) return { tone: "ok", text: reach.host + ": reachable" + checked, action: true };
+    if (reach.reachable === false) return { tone: "ok", text: reach.host + ": not reachable" + checked, action: true,
+        hint: "Requests wait on this computer until " + reach.host + " answers" };
+    return { tone: "ok", text: reach.host + ": not checked yet", action: true };
 }
 
 // The Local voice reading VALUE under a voice that hears the user

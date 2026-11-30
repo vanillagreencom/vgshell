@@ -3,19 +3,23 @@
 // the user sees, under the shared lock and the descendant-safe PID lease,
 // and the read-only probes beside them. kendex is the one writer of the
 // Jarvis package (D126):
-//   setup   makes the Home folder a new Jarvis home, on a computer whose
-//           Main Jarvis host is empty: the dedicated folder, git init,
+//   setup   makes the Home folder a new Jarvis home for Jarvis main: the
+//           dedicated folder, git init,
 //           `kendex add vanillagreencom/kendex --bundle jarvis`, then the
 //           package's `jarvis-session init`
 //   clone   makes the Home folder a private clone of the main home for a
 //           second computer: git clone without a checkout, a refusal of a
 //           history that holds the private env file, the checkout,
 //           `kendex guard install`, init's state folder, then
-//           `jarvis-session main-host --set`, read back with --get
+//           `jarvis-session main-host --set` with the main the user typed
+//           in the clone's screen, read back with --get. The package's
+//           setting is the one place the role lives; VGS keeps no copy.
 //   repair  refreshes the home's packages through kendex: Repair and the
 //           package update alike
 //   plan    prints the steps setup or a clone runs, one command a line,
 //           for the TUI to show before the user confirms
+//   session prints the home's session command, which the Jarvis main
+//           screen runs by argv to read and write the package's role
 // Each step but init and the main-host read-back keeps the terminal's input
 // and output: git and kendex write there, and git uses the user's SSH
 // agent or asks there for an SSH passphrase. The plan the user confirmed
@@ -247,14 +251,13 @@ function readBack(folder) {
 /**
  * Make FOLDER a new Jarvis home (D126): the dedicated folder outside every
  * project, its own Git repository, the Jarvis bundle through kendex, then
- * the package's init. A computer whose Main Jarvis host, MAIN, names
- * another computer takes the clone instead, so its memory stays the main
- * home's. An existing folder qualifies only while it is empty, holds Git's
- * entry alone, or is a home kendex installed the Jarvis package in, which
- * the same steps complete; any other folder is never converted.
+ * the package's init. A second computer takes the clone instead, so its
+ * memory stays the main home's; its screen asks which before either runs.
+ * An existing folder qualifies only while it is empty, holds Git's entry
+ * alone, or is a home kendex installed the Jarvis package in, which the
+ * same steps complete; any other folder is never converted.
  */
-async function setupHome(folder, main, signal) {
-    if (main !== "") fail("main-host-set main=" + JSON.stringify(main));
+async function setupHome(folder, signal) {
     const env = environment(process.env);
     const found = contents(folder);
     if (found !== null && found.length > 0 && !(found.length === 1 && found[0] === ".git") && !installedIn(folder))
@@ -403,7 +406,7 @@ async function cancellable(run) {
 // The worker's verb, under the lock in the terminal.
 async function worker(verb, folder, rest) {
     return cancellable(async signal => {
-        if (verb === "setup-worker") return await setupHome(folder, rest[0], signal);
+        if (verb === "setup-worker") return await setupHome(folder, signal);
         if (verb === "clone-worker") return await cloneHome(folder, rest[0], rest[1], signal);
         Home.repairResult(folder, { kind: "running" });
         return await repairPackage(folder, signal);
@@ -411,10 +414,10 @@ async function worker(verb, folder, rest) {
 }
 
 // The numbers of arguments after the setting each verb may take: plan
-// takes new, or clone with its source and main; setup and its worker take
-// the Main Jarvis host setting.
-const VERBS = { status: [0], folder: [0], tool: [0], ready: [0], plan: [1, 3], setup: [1], clone: [2], "repair-status": [0], repair: [0],
-    "setup-worker": [1], "clone-worker": [2], "repair-worker": [0] };
+// takes new, or clone with its source and main; clone and its worker take
+// the source and the main the user typed.
+const VERBS = { status: [0], folder: [0], tool: [0], session: [0], ready: [0], plan: [1, 3], setup: [0], clone: [2], "repair-status": [0], repair: [0],
+    "setup-worker": [0], "clone-worker": [2], "repair-worker": [0] };
 
 async function main() {
     const [flag, tree, verb, setting, ...rest] = process.argv.slice(2);
@@ -454,6 +457,11 @@ async function main() {
     if (verb === "ready") {
         if (folder === null) fail("home-unchosen");
         readBack(folder);
+        return 0;
+    }
+    if (verb === "session") {
+        if (folder === null) fail("home-unchosen");
+        process.stdout.write(sessionCommand(folder) + "\n");
         return 0;
     }
     const tool = folder === null ? null : Home.mailTool(folder);

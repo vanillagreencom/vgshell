@@ -30,7 +30,6 @@ world(async () => {
                 fs.renameSync(next, path.join(scripts, "satellite.json"));
             },
             snapshot: () => JSON.parse(fs.readFileSync(path.join(scripts, "satellite.json"), "utf8")),
-            stored: () => JSON.parse(fs.readFileSync(path.join(scripts, "satellite.json"), "utf8")).main,
             remove: () => fs.rmSync(path.join(scripts, "jarvis-session")),
             calls: () => fs.existsSync(path.join(scripts, "calls.log"))
                 ? fs.readFileSync(path.join(scripts, "calls.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)) : [] };
@@ -43,35 +42,40 @@ world(async () => {
         }
     }
 
-    // What `status --main` answers, as the Now line reads it, for the
-    // setting "cachy" unless a row names another; every result passes the wire.
+    // What `status --main` answers for VALUE, the package's own setting
+    // (`main-host --get`), "cachy:/srv/jarvis" unless a row names another;
+    // every result passes the wire.
     function readings(Satellite) {
-        const satellite = { v: 1, role: "satellite", main: "cachy", reachable: true, cause: null };
-        for (const [label, answer, reach, value = "cachy"] of [
-            ["reached", satellite, { kind: "satellite", host: "cachy", reachable: true, cause: "" }],
-            ["unanswered", { ...satellite, reachable: false, cause: "main-unreachable" }, { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable" }],
-            ["not yet contacted", { ...satellite, reachable: null }, { kind: "satellite", host: "cachy", reachable: null, cause: "" }],
-            ["unparsed setting", { ...satellite, main: null, reachable: null, cause: "setting-invalid" }, { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid" }],
-            ["package names this computer", { v: 1, role: "main" }, { kind: "unavailable", host: "cachy", cause: "setting-unhanded" }],
-            ["another main", { ...satellite, main: "other" }, { kind: "unavailable", host: "cachy", cause: "setting-unhanded" }],
+        const at = "2026-11-26T09:41:00Z";
+        const satellite = { v: 1, role: "satellite", main: "cachy", reachable: true, cause: null, checked_at: at };
+        const reached = { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: at };
+        for (const [label, answer, reach, value = "cachy:/srv/jarvis"] of [
+            ["reached", satellite, reached],
+            ["unanswered", { ...satellite, reachable: false, cause: "main-unreachable" }, { ...reached, reachable: false, cause: "main-unreachable" }],
+            ["not yet checked", { ...satellite, reachable: null, checked_at: null }, { ...reached, reachable: null, checkedAt: null }],
+            ["unparsed setting", { ...satellite, main: null, reachable: null, cause: "setting-invalid", checked_at: null },
+                { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid", checkedAt: null }, "cachy"],
+            ["this computer", { v: 1, role: "main" }, { kind: "main" }, ""],
+            // The two reads disagree only when the setting changed between
+            // them: neither answer is the role.
+            ["status names this computer", { v: 1, role: "main" }, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
+            ["status names a main while the setting is empty", satellite, { kind: "unavailable", host: "", cause: "package-unread" }, ""],
+            ["another main", { ...satellite, main: "other" }, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
+            ["an unread check time", { ...satellite, checked_at: "yesterday" }, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
             ["session answer", { v: 1, state: "stopped", reason: "never-started" }, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
             ["no answer", null, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
             // watch.py role admits this DEST; forward.py status publishes it
             // unchanged. A package reply must not fault the daemon's wire.
-            ["unadmittable retained main", { ...satellite, main: "cachy\u0007" }, { kind: "unavailable", host: "", cause: "package-unread" }, ""]
+            ["unadmittable main", { ...satellite, main: "cachy\u0007" }, { kind: "unavailable", host: "", cause: "package-unread" }, "cachy\u0007:/srv/jarvis"]
         ]) {
             assert.deepEqual(Satellite.reading(answer, value, Protocol.mainReach), reach, label);
             assert.equal(Protocol.mainReach(reach), true, label + ": the wire takes it");
         }
-        assert.deepEqual(Satellite.reading(satellite, "cachy:/srv/jarvis", Protocol.mainReach), { kind: "satellite", host: "cachy", reachable: true, cause: "" },
-            "a setting with the main's own path names the same host");
-        for (const [value, setting] of [["", ""], ["cachy", "cachy:/home/me/jarvis"], ["me@cachy:/srv/jarvis", "me@cachy:/srv/jarvis"]])
-            assert.equal(Satellite.settingOf(value, "/home/me/jarvis"), setting, value);
     }
 
     async function live(Satellite) {
         const h = home();
-        let value = "", folder = h.folder, block = null;
+        let folder = h.folder;
         const published = [], logs = [], timers = [];
         const state = path.join(process.env.JARVIS_TEST_ROOT, "satellite-state");
         // The daemon's environment: what the package reads beside its argv,
@@ -79,53 +83,35 @@ world(async () => {
         const environment = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8", XDG_STATE_HOME: state,
             SSH_AUTH_SOCK: "/run/user/1000/agent.sock", OPENAI_API_KEY: "sk-fixture", TMUX: "/scratch/tmux,1,0",
             VGSHELL_RUNNER_PID: "1", DISPLAY: ":9" };
-        const s = Satellite.create({ home: () => folder, homeBlock: () => block, mainHost: () => value, environment, acceptReach: Protocol.mainReach,
+        const s = Satellite.create({ home: () => folder, environment, acceptReach: Protocol.mainReach,
             runtime: path.join(process.env.JARVIS_TEST_ROOT, "forward-runtime"),
             publish: reach => published.push(reach), log: line => logs.push(line),
             clock: { set: (fn, ms) => { timers.push(ms); return {}; }, clear() {} } });
+        const reads = [["main-host", "--get", "--home", h.folder], ["status", "--main", "--home", h.folder]];
         try {
             s.sync({ gen: 7, conversation: { kind: "active", purpose: "conversation" }, stops: 0 });
             s.refresh();
-            await until(() => published.length === 1, "an empty setting reads as this computer");
+            await until(() => published.length === 1, "an empty package setting reads as this computer");
             assert.deepEqual(published[0], { kind: "main" });
-            assert.deepEqual(h.calls().map(call => call.argv), [["status", "--main", "--home", h.folder]],
-                "the package reports this computer as main");
+            assert.deepEqual(h.calls().map(call => call.argv), reads, "the package's own setting, then its status");
             assert.deepEqual(timers, [], "and keeps no timer");
+            assert.equal(s.main(), true, "this computer is Jarvis main");
+            assert.equal(s.executor.available(), false, "Jarvis main forwards nothing");
 
-            // A main set by hand in the package's private env file (its
-            // README's route), which VGS never reads: a Home choice with
-            // the field empty hands nothing, and only a choice of the field
-            // clears it.
-            h.state({ main: "cachy:/srv/jarvis" });
-            await s.choose("home");
-            await until(() => published.at(-1).cause === "setting-unhanded", "a Home choice reads the package's retained main");
-            assert.deepEqual(h.calls().map(call => call.argv), [
-                ["status", "--main", "--home", h.folder], ["status", "--main", "--home", h.folder]],
-                "a Home choice with the field empty calls no setter");
-            assert.equal(h.stored(), "cachy:/srv/jarvis", "the package keeps the main set by hand");
-            const homeRead = h.calls().length;
-            await s.choose("mainHost");
-            await until(() => published.at(-1).kind === "main", "a successful clear reads the package as main");
-            assert.deepEqual(h.calls().slice(homeRead).map(call => call.argv), [
-                ["main-host", "--set=", "--home", h.folder], ["status", "--main", "--home", h.folder]],
-                "choosing This computer clears the package's main");
-            assert.equal(h.stored(), "", "the package is the main");
-            const handed = h.calls().length;
-
-            value = "cachy";
-            await s.choose("mainHost");
-            await until(() => published.at(-1).kind === "satellite", "a choice reads the main again");
-            assert.deepEqual(h.calls().slice(handed).map(call => call.argv), [
-                ["main-host", "--set=cachy:" + h.folder, "--home", h.folder],
-                ["status", "--main", "--home", h.folder]], "the choice goes to the package's setting, then the read");
-            assert.deepEqual(published.at(-1), { kind: "satellite", host: "cachy", reachable: null, cause: "" });
+            // The package alone holds the role: a main set in its private
+            // env file, by its own setter or by hand, is the role VGS reads.
+            h.state({ main: "cachy:" + h.folder });
+            s.refresh();
+            await until(() => published.at(-1).kind === "satellite", "the package's main is read");
+            assert.deepEqual(published.at(-1), { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null });
+            assert.equal(s.main(), false, "a satellite is not Jarvis main");
             assert.equal(s.executor.available(), true, "a satellite offers the forward");
             assert.deepEqual(timers, [Satellite.READ_EVERY_MS], "a named main is read again on the drain's interval");
 
-            h.state({ main: "cachy:" + h.folder, reachable: false });
+            h.state({ main: "cachy:" + h.folder, reachable: false, checked_at: "2026-11-26T09:41:00Z" });
             s.refresh();
             await until(() => published.at(-1).reachable === false, "an unanswered main reads again");
-            assert.deepEqual(published.at(-1), { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable" });
+            assert.deepEqual(published.at(-1), { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: "2026-11-26T09:41:00Z" });
 
             const forward = (text, args = {}) => new Promise(resolve =>
                 s.executor.start({ id: "fleet.forward", args: { text, ...args } }, resolve, () => ({ kind: "allow" }), undefined,
@@ -184,60 +170,43 @@ world(async () => {
             h.state({ main: "cachy:" + h.folder, forward: { exit: 2, cause: "request-conflict" } });
             assert.deepEqual(await forward("Refused."), { outcome: "failed", content: "fleet-forward:request-conflict" });
 
-            // The package's setter judges the value by its role rule and
-            // stores nothing it refuses (session.py main_host); the reading
-            // names the refusal, not the setting the package kept.
-            value = "not a host";
+            // A value the package's role rule parses as no host still makes
+            // a satellite (.agents/skills/jarvis/references/agent-reach.md § Main and satellites), which
+            // forwards nothing.
             const premise = cp.spawnSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import watch; print(watch.role({'JARVIS_MAIN_HOST': sys.argv[2]}).kind)",
-                packageLib, Satellite.settingOf(value, h.folder)], { encoding: "utf8", env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+                packageLib, "not a host"], { encoding: "utf8", env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
             assert.equal(premise.stdout.trim(), "invalid", "the package's role rule refuses the value: " + premise.stderr);
-            await s.choose("mainHost");
-            await until(() => published.at(-1).cause === "setting-invalid", "the package judges the setting");
-            assert.deepEqual(published.at(-1), { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid" });
-            assert.ok(logs.includes("jarvis: satellite=main-host cause=setting-invalid"), logs.join("\n"));
+            h.state({ main: "not a host" });
+            s.refresh();
+            await until(() => published.at(-1).cause === "setting-invalid", "the package's unparsed setting is read");
+            assert.deepEqual(published.at(-1), { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid", checkedAt: null });
             assert.equal(s.executor.available(), false, "an unparsed setting offers no forward");
 
-            // A setter that cannot store the setting is a package that did
-            // not answer as expected, which VGS cannot repair.
-            h.state({ main: "cachy:" + h.folder, setter: "unwritable" });
-            value = "jarvis";
-            await s.choose("mainHost");
-            await until(() => published.at(-1).host === "jarvis", "a refused store reads again");
-            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "jarvis", cause: "package-unread" });
-            assert.ok(logs.includes("jarvis: satellite=main-host cause=private-file-unwritable"), logs.join("\n"));
-
-            value = "";
-            await s.choose("mainHost");
-            await until(() => published.at(-1).host === "", "a refused clear reads again");
+            // A setting the package cannot read is a package that did not
+            // answer as expected, which VGS cannot repair.
+            h.state({ main: "cachy:" + h.folder, setter: "unreadable" });
+            s.refresh();
+            await until(() => published.at(-1).cause === "package-unread", "an unreadable setting reads again");
             assert.deepEqual(published.at(-1), { kind: "unavailable", host: "", cause: "package-unread" });
-            assert.equal(h.stored(), "cachy:" + h.folder, "the refused clear kept the package's previous main");
-
-            // The installed package before its setter: the choice is logged
-            // as refused, and the reading names the package as older.
-            h.state({ setter: "absent" });
-            value = "cachy";
-            await s.choose("mainHost");
-            await until(() => published.at(-1).host === "cachy", "a package without the setter reads again");
-            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "cachy", cause: "package-old" });
-            assert.ok(logs.includes("jarvis: satellite=main-host cause=setter-absent"), logs.join("\n"));
-            assert.equal(s.executor.available(), false);
+            assert.ok(logs.includes("jarvis: satellite=main-host cause=exit-2"), logs.join("\n"));
+            assert.equal(s.executor.available(), false, "an unread package offers no forward");
 
             // A package before the satellite contract refuses its verbs.
             h.state({ package: "old" });
-            value = "jarvis";
-            await s.choose("mainHost");
-            await until(() => published.at(-1).host === "jarvis", "an older package reads again");
-            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "jarvis", cause: "package-old" });
+            s.refresh();
+            await until(() => published.at(-1).cause === "package-old", "an older package reads again");
+            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "", cause: "package-old" });
             assert.deepEqual(await forward("Old."), { outcome: "failed", content: "fleet-forward:package-old" });
+            assert.deepEqual(h.calls().filter(call => call.argv[0] === "main-host" && call.argv[1] !== "--get"), [],
+                "VGS never writes the package's setting");
 
             // The home's session command as SessionCommand.place finds it:
-            // a home kendex never installed the package in has none, so a
-            // Home choice naming a main hands it nowhere.
+            // a home kendex never installed the package in has none, so it
+            // holds no role.
             h.remove();
             const calls = h.calls().length;
-            await s.choose("home");
+            s.refresh();
             await until(() => published.at(-1).cause === "not-set-up", "a home without the package names its block");
-            assert.ok(logs.includes("jarvis: satellite=main-host cause=not-set-up"), "the skipped hand-off is logged by its block");
             assert.deepEqual(await forward("Nowhere."), { outcome: "failed", content: "fleet-forward:not-set-up" });
             assert.equal(h.calls().length, calls, "nothing runs in a home without the command");
 
@@ -245,76 +214,17 @@ world(async () => {
             s.refresh();
             await until(() => published.at(-1).cause === "no-home", "no home reads unavailable");
             // A chosen folder Setup has yet to set up names Setup's block,
-            // never no-home, and runs nothing (D126).
-            block = "not-set-up";
+            // never no-home, and runs nothing (D126), as session-control
+            // places it.
+            folder = fs.mkdtempSync(path.join(process.env.HOME, "satellite-unset-"));
             s.refresh();
             await until(() => published.at(-1).cause === "not-set-up", "a chosen home Setup has yet to set up names its block");
-            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "jarvis", cause: "not-set-up" });
+            assert.deepEqual(published.at(-1), { kind: "unavailable", host: "", cause: "not-set-up" });
             assert.equal(h.calls().length, calls, "nothing runs for a home that is not set up");
-            block = null;
+            folder = null;
             s.refresh();
             await until(() => published.at(-1).cause === "no-home", "no folder chosen reads no-home again");
         } finally { await s.close(); }
-    }
-
-    // A new daemon owns no refusal memory. Its first reading asks the
-    // package's setter once for a named host, including after a restart.
-    async function startup(Satellite, only) {
-        for (const [label, initial, state, reach, update] of [
-            ["named host", "cachy", {}, { kind: "satellite", host: "cachy", reachable: null, cause: "" }],
-            ["refused host", "not a host", { main: "other:/srv/jarvis" }, { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid" }],
-            ["absent setter", "cachy", { setter: "absent" }, { kind: "unavailable", host: "cachy", cause: "package-old" }],
-            ["old package", "cachy", { package: "old" }, { kind: "unavailable", host: "cachy", cause: "package-old" }],
-            ["unwritable setting", "cachy", { setter: "unwritable" }, { kind: "unavailable", host: "cachy", cause: "package-unread" }],
-            ["empty field reports retained main", "", { main: "other:/srv/jarvis" }, { kind: "unavailable", host: "other", cause: "setting-unhanded" }],
-            ["queued startup becomes empty", "cachy", { main: "other:/srv/jarvis" }, { kind: "unavailable", host: "other", cause: "setting-unhanded" }, ""]
-        ]) {
-            if (only !== undefined && label !== only) continue;
-            const h = home();
-            h.state(state);
-            for (const life of ["first start", "restart"]) {
-                let value = initial;
-                const published = [], pending = [];
-                const before = h.calls().length;
-                const s = Satellite.create({ home: () => h.folder, mainHost: () => value, acceptReach: Protocol.mainReach,
-                    environment: { PATH: process.env.PATH, HOME: process.env.HOME },
-                    publish: result => published.push(result), log() {},
-                    clock: { set: fn => { pending.push(fn); return fn; }, clear() {} } });
-                try {
-                    s.refresh();
-                    // Service sends changed hello snapshots; jarvisd.read
-                    // handles a framed batch before the choice queue runs.
-                    if (update !== undefined) {
-                        value = update;
-                        s.refresh();
-                    }
-                    await until(() => published.length > 0, label + ": " + life);
-                    assert.deepEqual(published.at(-1), reach, label + ": " + life);
-                    assert.equal(Protocol.mainReach(published.at(-1)), true, label + ": the wire takes it");
-                    const setters = () => h.calls().slice(before).filter(call => call.argv[0] === "main-host");
-                    assert.equal(setters().length, value === "" ? 0 : 1, label + ": one startup hand-off");
-                    // Draining the fake clock proves an absent setter is not
-                    // retried by the periodic reader, without a real wait.
-                    if (pending.length) {
-                        pending.shift()();
-                        await until(() => pending.length > 0, label + ": the periodic read schedules its successor");
-                    }
-                    await s.close();
-                    assert.equal(setters().length, value === "" ? 0 : 1, label + ": no setter loop");
-                    if (value === "") assert.equal(h.stored(), state.main, label + ": no empty replay");
-                } finally { await s.close(); }
-            }
-        }
-    }
-
-    async function replayLoop(Satellite) {
-        try { await startup(Satellite, "absent setter"); }
-        catch (error) {
-            if (!(error instanceof assert.AssertionError) || error.actual !== 2 || error.expected !== 1
-                || !error.message.startsWith("absent setter: no setter loop"))
-                throw new Error("replay-loop control missed the periodic setter-count assertion");
-            throw error;
-        }
     }
 
     async function forwardedAnswers(Satellite) {
@@ -328,7 +238,7 @@ world(async () => {
         const ledger = path.join(h.folder, "receipts.json");
         const read = () => fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, "utf8")) : [];
         function snapshot(forward) { h.state({ main: selected, reachable: true, waits, answers: replies, forward, waiter }); }
-        const start = () => Satellite.create({ home: () => h.folder, mainHost: () => selected, acceptReach: Protocol.mainReach,
+        const start = () => Satellite.create({ home: () => h.folder, acceptReach: Protocol.mainReach,
             runtime: path.join(process.env.JARVIS_TEST_ROOT, "answer-runtime"),
             environment: { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: "/scratch/unused-agent.sock" },
             publish(value) { reach = value; }, log: line => logs.push(line), waiting: (gen, active) => visible.push([gen, active]),
@@ -419,13 +329,13 @@ world(async () => {
             selected = "other:" + h.folder;
             snapshot();
             s.sync(live);
-            await s.choose("mainHost");
+            s.refresh();
             await until(() => timer !== null, "a different route reaches its own package");
             assert.equal(callsFor("6").length, 1, "another route cannot read the old receipt");
             selected = main;
             snapshot();
             s.sync(live);
-            await s.choose("mainHost");
+            s.refresh();
             await until(() => notices.length === 6, "restart recovers an unconsumed answer from its original route");
             assert.deepEqual(notices.at(-1), ["Answer 6", ["agent"], null, key("6"), false]);
             await until(() => callsFor("7").length === 2, "restart waits for the original still pending key");
@@ -453,9 +363,11 @@ world(async () => {
             selected = "old:" + h.folder;
             waiter = "absent";
             snapshot();
-            await s.choose("mainHost");
+            s.refresh();
             await until(() => reach.host === "old", "the package without the wait verb is reported");
-            assert.deepEqual(reach, { kind: "unavailable", host: "old", cause: "package-old" });
+            assert.deepEqual(reach, { kind: "satellite", host: "old", reachable: true, cause: "", checkedAt: null });
+            assert.equal(s.main(), false, "the missing wait verb cannot make a satellite the main");
+            assert.equal(s.stopExecutor.available(), true, "a satellite can still revoke a sending grant");
             assert.equal(s.executor.available(), false);
             const sent = h.calls().filter(call => call.argv[0] === "forward").length;
             assert.deepEqual(await send("9"), { outcome: "failed", content: "fleet-forward:package-old" });
@@ -483,10 +395,10 @@ world(async () => {
         const reservation = { key: null, ref, route: route(main) };
         const unaccepted = { ...reservation, ref: "unaccepted" };
         const reply = { key, request: ref, answer: "late-reply", text: "Recovered answer." };
-        let ledger = [], timer = null, at = 0, childResult;
+        let ledger = [], timer = null, at = 0, childResult, folder = h.folder;
         const notices = [];
         const child = require(path.join(backend, "Child.js"));
-        const start = () => Satellite.create({ home: () => h.folder, mainHost: () => main, acceptReach: Protocol.mainReach,
+        const start = () => Satellite.create({ home: () => folder, acceptReach: Protocol.mainReach,
             environment: { PATH: process.env.PATH, HOME: process.env.HOME },
             receipts: { read: () => ledger, write: rows => { ledger = rows; } },
             answer(item, gen, id, current, settle) {
@@ -536,10 +448,22 @@ world(async () => {
             assert.deepEqual(ledger, [reservation, unaccepted], "the old process grace keeps provisional references");
             assert.ok(timer.ms < Satellite.READ_EVERY_MS, "recovery wakes at the grace deadline");
 
+            at += timer.ms;
             if (through === "answer") {
-                at += timer.ms;
+                const otherHome = home();
+                otherHome.state(accepted);
+                h.state({ ...accepted, main: "fixture:/another-main-home" });
+                // The same answer in another local home or under the same
+                // host at another remote path cannot claim this receipt.
+                for (const [label, selection] of [["another local home", otherHome.folder], ["another remote home", h.folder]]) {
+                    folder = selection;
+                    replacement.refresh();
+                    await until(() => timer !== null, label + ": the package's role is read");
+                    assert.deepEqual(ledger, [reservation, unaccepted], label + ": the original route keeps both receipts");
+                    assert.deepEqual(notices, [], label + ": the answer is not delivered");
+                }
                 h.state({ ...accepted, requests: null, answers: [] });
-                timer.fn();
+                replacement.refresh();
                 await until(() => timer?.ms === Satellite.READ_EVERY_MS, "a partial package reading has ended");
                 assert.deepEqual(ledger, [reservation, unaccepted], "a partial status cannot retire references");
                 h.state({ ...accepted, requests: [{ key: "forward-" + "e".repeat(64), request: ref, state: "read" }] });
@@ -547,7 +471,7 @@ world(async () => {
                 await until(() => timer !== null, "a complete ambiguous package reading has ended");
                 assert.deepEqual(ledger, [reservation], "an ambiguous reference does not bind an arbitrary key");
                 assert.deepEqual(notices, []);
-            } else at += timer.ms;
+            }
             h.state(accepted);
             replacement.refresh();
             if (through === "request") {
@@ -572,7 +496,7 @@ world(async () => {
         const waits = Object.fromEntries([...initial, newest].map(row => [row.key, null]));
         const seen = [];
         let ledger = initial, main = third, timer = null;
-        const s = Satellite.create({ home: () => h.folder, mainHost: () => main, acceptReach: Protocol.mainReach,
+        const s = Satellite.create({ home: () => h.folder, acceptReach: Protocol.mainReach,
             environment: { PATH: process.env.PATH, HOME: process.env.HOME },
             receipts: { read: () => ledger, write: rows => { ledger = rows; } },
             answer(item, _gen, key, _current, settle) { seen.push([item.content, key]); settle(true); },
@@ -594,43 +518,12 @@ world(async () => {
             main = first;
             h.state({ ...state, main, answers: [{ key: original.key, request: original.ref, answer, text: "Original answer." }],
                 waits: { ...waits, [original.key]: { exit: 0, state: "answered", answer } } });
-            await s.choose("mainHost");
+            s.refresh();
             await until(() => seen.length === 1, "returning to the original route still delivers its answer");
             assert.deepEqual(seen, [["Original answer.", original.key]]);
             assert.deepEqual(ledger, [...initial.slice(1), newest], "only completing the original answer releases its slot");
             assert.ok(timer === null || timer.ms === Satellite.READ_EVERY_MS);
         } finally { await s.close(); }
-    }
-
-    async function handoff(Satellite) {
-        for (const [label, state] of [["package names this computer", {}], ["package names another main", { main: "other:/srv/jarvis" }]]) {
-            const h = home(), other = home();
-            h.state(state);
-            let value = "", folder = h.folder;
-            const published = [];
-            const s = Satellite.create({ home: () => folder, mainHost: () => value, acceptReach: Protocol.mainReach,
-                environment: { PATH: process.env.PATH, HOME: process.env.HOME },
-                publish: result => published.push(result), log() {}, clock: { set() { return {}; }, clear() {} } });
-            try {
-                s.refresh();
-                await until(() => published.length > 0, label + ": empty startup");
-                value = "cachy:/srv/jarvis";
-                s.refresh();
-                await until(() => published.at(-1).host === "cachy" && published.at(-1).cause === "setting-unhanded",
-                    label + ": config edit has not handed over the field");
-                assert.deepEqual(published.at(-1), { kind: "unavailable", host: "cachy", cause: "setting-unhanded" }, label);
-                await s.choose("mainHost");
-                await until(() => published.at(-1).kind === "satellite", label + ": choosing the field hands it over");
-                h.state({ main: value, setter: "unwritable" });
-                await s.choose("mainHost");
-                await until(() => published.at(-1).cause === "package-unread", label + ": refusal belongs to this home");
-                other.state({ main: value });
-                folder = other.folder;
-                s.refresh();
-                await until(() => published.at(-1).kind === "satellite", label + ": another home reads its own state");
-                assert.equal(published.at(-1).cause, "", label + ": the same absolute main in another home inherits no refusal");
-            } finally { await s.close(); }
-        }
     }
 
     // One live conversation on the real reducer with its lease runtime. The
@@ -639,18 +532,30 @@ world(async () => {
     const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     function leaseWorld(Satellite, Session = load(path.join(tree, "shell/plugins/vgs.jarvis/Session.js"))) {
         const w = { runtime: fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "forward-lease-")), folder: home().folder,
-            main: "cachy:/srv/jarvis", records: [], logs: [], fatalErrors: [], unread: false, onUnread() {} };
+            main: "cachy:/srv/jarvis", records: [], logs: [], fatalErrors: [], unread: false, onUnread() {}, published: [], statusReads: 0 };
         let state = Session.initial(), at = 0;
-        w.s = Satellite.create({ home: () => w.folder, mainHost: () => w.main, runtime: w.runtime,
+        w.s = Satellite.create({ home: () => w.folder, runtime: w.runtime,
             environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
-            publish: reach => { if (w.unread && reach.kind === "unavailable") w.onUnread(); },
+            publish: reach => { w.published.push(reach); if (w.unread && reach.kind === "unavailable") w.onUnread(); },
             log: line => w.logs.push(line), fatal: error => w.fatalErrors.push(error.message),
             clock: { set() { return {}; }, clear() {} }, place: value => ({ folder: value, command: "/fixture/session" }),
             run: async (_command, argv) => {
                 if (argv.includes("--record")) w.records.push(JSON.parse(fs.readFileSync(argv[argv.indexOf("--record") + 1], "utf8")));
+                if (argv.includes("main-host")) return { kind: "exited", code: 0, stdout: JSON.stringify({ JARVIS_MAIN_HOST: w.main }), stderr: "" };
+                w.statusReads++;
                 if (w.unread && argv.includes("status")) return { kind: "exited", code: 1, stdout: "", stderr: "" };
-                return { kind: "exited", code: 0, stdout: JSON.stringify({ v: 1, role: "satellite", main: "cachy", reachable: true, cause: null }), stderr: "" };
+                return { kind: "exited", code: 0, stdout: JSON.stringify({ v: 1, role: "satellite", main: w.main.split(":")[0], reachable: true,
+                    cause: null, checked_at: null }), stderr: "" };
             } });
+        // The package's role, read as the daemon reads it at a hello: the
+        // status read has answered and its reading is taken, published or,
+        // unchanged, not.
+        w.read = async () => {
+            const before = w.statusReads;
+            w.s.refresh();
+            await until(() => w.statusReads > before, "the role reads");
+            await new Promise(resolve => setImmediate(resolve));
+        };
         w.event = fields => {
             state = Session.reduce(state, { ...fields, at: at++ }).state;
             assert.equal(Session.validate(state), true, "the live state passes the shared wire judge");
@@ -665,14 +570,17 @@ world(async () => {
             assert.equal((await w.send({ consent })).outcome, "completed");
             return w.records.at(-1).session.lease;
         };
-        w.event({ type: "snapshot", locked: false, engine: "chained", configured: true, settings: { holdToTalk: true } });
-        w.event({ type: "say", text: "Fixture conversation." });
+        w.ready = w.read().then(() => {
+            w.event({ type: "snapshot", locked: false, engine: "chained", configured: true, settings: { holdToTalk: true } });
+            w.event({ type: "say", text: "Fixture conversation." });
+        });
         return w;
     }
 
     // A session grant publishes one private lease for its record, or sends nothing.
     async function leasePublication(Satellite) {
         const w = leaseWorld(Satellite);
+        await w.ready;
         try {
             const selected = w.s.session();
             assert.match(selected.id.slice("vgs-voice:".length), UUID, "the live session has an opaque identity");
@@ -705,6 +613,7 @@ world(async () => {
             }, "lease-directory"]
         ]) {
             const w = leaseWorld(Satellite);
+            await w.ready;
             try {
                 assert.deepEqual(await publish(w), { outcome: "failed", content: "fleet-forward:lease-unavailable" },
                     name + ": a lease that cannot be privately published sends nothing");
@@ -720,6 +629,7 @@ world(async () => {
     // the binding object it holds; a live session keeps its identity.
     async function grantEnds(Satellite) {
         let w = leaseWorld(Satellite);
+        await w.ready;
         try {
             const selected = w.s.session(), lease = await w.grant();
             w.event({ type: "voice-mute" });
@@ -739,10 +649,11 @@ world(async () => {
             ["close", w => w.event({ type: "close" }), "none"],
             ["lease-ended", w => w.event({ type: "lease-ended" }), "none"],
             ["shutdown", w => w.s.close(), "none"],
-            ["main", w => { w.main = "other:/srv/jarvis"; }, "rebound"],
-            ["home", w => { w.folder = home().folder; }, "rebound"]
+            ["main", async w => { w.main = "other:/srv/jarvis"; await w.read(); }, "rebound"],
+            ["home", async w => { w.folder = home().folder; await w.read(); }, "rebound"]
         ]) {
             w = leaseWorld(Satellite);
+            await w.ready;
             try {
                 const selected = w.s.session(), lease = await w.grant();
                 await end(w);
@@ -753,6 +664,7 @@ world(async () => {
             } finally { await w.s.close(); }
         }
         w = leaseWorld(Satellite);
+        await w.ready;
         try {
             const lease = await w.grant();
             fsFault("unlinkSync", (unlink, file) => {
@@ -778,6 +690,7 @@ world(async () => {
             }]
         ]) {
             const w = leaseWorld(Satellite, Session);
+            await w.ready;
             try {
                 const selected = w.s.session(), lease = await w.grant();
                 await stop(w);
@@ -789,6 +702,7 @@ world(async () => {
             } finally { await w.s.close(); }
         }
         const w = leaseWorld(Satellite, Session);
+        await w.ready;
         try {
             const lease = await w.grant();
             w.event({ type: "stop" });
@@ -806,14 +720,156 @@ world(async () => {
         } finally { await w.s.close(); }
     }
 
+    // A read that does not answer, on Jarvis main as on a satellite, is
+    // read again on the drain's interval until it answers, and a later one
+    // keeps the role the package confirmed: Jarvis main keeps its memory
+    // writes and fleet.request (jarvisd's main()).
+    async function roleRetry(Satellite) {
+        const h = home();
+        const published = [], pending = [];
+        h.state({ setter: "unreadable" });
+        const s = Satellite.create({ home: () => h.folder, environment: { PATH: process.env.PATH, HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+            publish: reach => published.push(reach), log() {}, clock: { set: fn => { pending.push(fn); return fn; }, clear() {} } });
+        try {
+            s.refresh();
+            await until(() => published.length === 1, "a first read that does not answer is published");
+            assert.deepEqual(published[0], { kind: "unavailable", host: "", cause: "package-unread" });
+            assert.equal(s.main(), false, "no role is confirmed yet");
+            assert.equal(pending.length, 1, "a first read that does not answer is read again on the drain's interval");
+            h.state({});
+            pending.shift()();
+            await until(() => published.length === 2, "the read again answers");
+            assert.deepEqual(published[1], { kind: "main" });
+            assert.deepEqual([s.main(), pending.length], [true, 0], "a confirmed main needs no timer");
+            h.state({ setter: "unreadable" });
+            s.refresh();
+            await until(() => published.length === 3, "a later read that does not answer is published");
+            assert.equal(s.main(), true, "a later read that does not answer keeps the confirmed main");
+            assert.equal(pending.length, 1, "and is read again on the drain's interval");
+        } finally { await s.close(); }
+    }
+
+    // A package before main-host still holds a satellite's role, which its
+    // status --main names: only a package that refuses that verb too reads
+    // package-old, which SetupGate.role reads as Jarvis main.
+    async function oldPackage(Satellite) {
+        for (const [label, state, want] of [
+            ["a satellite before main-host", { setter: "absent", main: "cachy:/srv/jarvis", reachable: true, checked_at: "2026-11-26T09:41:00Z" },
+                { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: "2026-11-26T09:41:00Z" }],
+            ["Jarvis main before main-host", { setter: "absent" }, { kind: "main" }],
+            ["a package before the satellite contract", { package: "old" }, { kind: "unavailable", host: "", cause: "package-old" }]]) {
+            const h = home();
+            h.state(state);
+            const published = [];
+            const s = Satellite.create({ home: () => h.folder, environment: { PATH: process.env.PATH, HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+                publish: reach => published.push(reach), log() {}, clock: { set: () => null, clear() {} } });
+            try {
+                s.refresh();
+                await until(() => published.length === 1, label + ": read");
+                assert.deepEqual(published[0], want, label);
+                assert.equal(s.main(), want.kind === "main", label + ": Jarvis main only where the status says so");
+            } finally { await s.close(); }
+        }
+    }
+
+    // The daemon hands the Home folder setting as the user wrote it, a
+    // `~/` path among them: the role a read confirms for the placed folder
+    // is this setting's, so Jarvis main keeps memory writes and
+    // fleet.request, and a satellite forwards.
+    async function tildeSetting(Satellite) {
+        for (const [label, state, isMain] of [["Jarvis main", {}, true], ["a satellite", { main: "cachy:/srv/jarvis", reachable: true }, false]]) {
+            const h = home();
+            h.state(state);
+            const setting = "~/" + path.relative(process.env.HOME, h.folder);
+            const published = [];
+            const s = Satellite.create({ home: () => setting, environment: { PATH: process.env.PATH, HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+                publish: reach => published.push(reach), log() {}, clock: { set: () => null, clear() {} } });
+            try {
+                s.refresh();
+                await until(() => published.length === 1, label + ": read");
+                assert.equal(s.main(), isMain, label + ": main() for a ~/ setting");
+                assert.equal(s.executor.available(), !isMain, label + ": the forward for a ~/ setting");
+            } finally { await s.close(); }
+        }
+    }
+
+    // The shell drops its reading on selection change. Returning to a home
+    // needs a new reply even if the other home's package never answered.
+    async function homePublication(Satellite) {
+        const main = path.join(process.env.HOME, "fixture-main");
+        const remote = path.join(process.env.HOME, "fixture-satellite");
+        const started = Promise.withResolvers(), held = Promise.withResolvers();
+        const published = [];
+        let setting = main;
+        const reply = answer => ({ kind: "exited", code: 0, stdout: JSON.stringify(answer), stderr: "" });
+        const s = Satellite.create({ home: () => setting, environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+            publish: (reach, home) => published.push([home, reach]), log() {},
+            place: folder => ({ folder, command: "/fixture/session" }),
+            run: async (_file, argv, { cwd }) => {
+                if (argv.includes("main-host")) return reply({ JARVIS_MAIN_HOST: cwd === main ? "" : "cachy:/srv/jarvis" });
+                if (cwd === main) return reply({ v: 1, role: "main" });
+                started.resolve();
+                return held.promise;
+            } });
+        const flush = () => new Promise(resolve => setImmediate(resolve));
+        const mainReply = [main, { kind: "main" }];
+        try {
+            s.refresh();
+            await flush();
+            assert.deepEqual(published, [mainReply]);
+            setting = remote;
+            s.refresh();
+            await started.promise;
+            assert.deepEqual(published, [mainReply], "an unfinished read cannot report a role for the selection");
+            setting = main;
+            s.refresh();
+            await flush();
+            assert.deepEqual(published, [mainReply, mainReply], "after a cancelled selection the shell gets a new reply");
+            held.resolve(reply({ v: 1, role: "satellite", main: "cachy", reachable: true }));
+            await flush();
+            assert.deepEqual(published, [mainReply, mainReply], "the old home's late result stays unpublished");
+            s.refresh();
+            await flush();
+            assert.deepEqual(published, [mainReply, mainReply], "an unchanged selection keeps one reading");
+        } finally {
+            held.resolve(reply({ v: 1, role: "main" }));
+            await s.close();
+        }
+    }
+
+    // While the daemon does not run, the service reads the role once
+    // through this owner's own read, by its command line: one JSON line.
+    function readAlone() {
+        const h = home();
+        const once = setting => {
+            const run = cp.spawnSync(process.execPath, [satelliteFile, "--tree", tree, "read", setting],
+                { encoding: "utf8", timeout: 20000, env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8" } });
+            assert.equal(run.status, 0, "the one-shot read answers: " + run.stderr);
+            assert.match(run.stdout, /^\{[^\n]*\}\n$/, "the one-shot read prints its reading as one JSON line");
+            return JSON.parse(run.stdout);
+        };
+        h.state({});
+        assert.deepEqual(once(h.folder), { kind: "main" }, "a package that names no main reads as Jarvis main");
+        h.state({ main: "cachy:" + h.folder, reachable: true, checked_at: "2026-11-26T09:41:00Z" });
+        assert.deepEqual(once(h.folder), { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: "2026-11-26T09:41:00Z" },
+            "a package that names a main reads as its satellite");
+        assert.deepEqual(once(""), { kind: "unavailable", host: "", cause: "no-home" }, "no home holds no role");
+    }
+
+    readAlone();
+    console.log("case=read-alone passed");
+    await oldPackage(require(satelliteFile));
+    console.log("case=old-package passed");
+    await tildeSetting(require(satelliteFile));
+    console.log("case=tilde-setting passed");
+    await homePublication(require(satelliteFile));
+    console.log("case=home-publication passed");
     readings(require(satelliteFile));
     console.log("case=readings passed");
     await live(require(satelliteFile));
     console.log("case=live passed");
-    await startup(require(satelliteFile));
-    console.log("case=startup passed");
-    await handoff(require(satelliteFile));
-    console.log("case=handoff passed");
+    await roleRetry(require(satelliteFile));
+    console.log("case=role-retry passed");
     await forwardedAnswers(require(satelliteFile));
     console.log("case=forwarded-answers passed");
     for (const through of ["request", "answer"]) await receiptRecovery(require(satelliteFile), through);
@@ -850,26 +906,23 @@ world(async () => {
         ["session-lease-partial", satelliteFile, "} catch (error) { retireLease(); throw error; }", "} catch (error) { throw error; }", leasePublication],
         ["session-lease-private", satelliteFile, "!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077) !== 0", "false", leasePublication],
         ["session-lease-retire-error", satelliteFile, 'fatal(new Error("jarvis: satellite=lease-retire cause=" + (error.code || "ownership")));', 'log("fixture retirement ignored");', grantEnds],
-        ["session-stop-unread", satelliteFile, 'available: () => !closed && voiceSession !== null && mainHost() !== "",', 'available: forwarding,', Satellite => stopRegrant(Satellite)],
+        ["session-stop-unread", satelliteFile, "available: () => !closed && voiceSession !== null && satellite(),", "available: forwarding,", Satellite => stopRegrant(Satellite)],
         ["forward-authorize", satelliteFile, '        if (authority.kind !== "allow") return failed(authority.reason);\n', "", Satellite => stopRegrant(Satellite)],
         ["lease-refusal-code", satelliteFile, "const leaseRefusal = cause => Object.assign(new Error(cause), { code: cause });", "const leaseRefusal = cause => new Error(cause);", leasePublication],
         ["secret", satelliteFile, 'if (Redact.secret(call.args.text)) return failed("secret");', "", live],
         ["remember-line", satelliteFile, 'const remember = call.args.purpose === "remember";', "const remember = false;", live],
-        ["setter-refusal", satelliteFile, "                rejected = { folder: location.folder, setting: chosen, cause };\n", "", live],
-        ["startup-handoff", satelliteFile, '            if (mainHost() !== "") { choose("startup"); return; }', "", Satellite => startup(Satellite)],
-        ["startup-origin", satelliteFile, 'choose("startup")', 'choose("mainHost")', Satellite => startup(Satellite, "queued startup becomes empty")],
-        ["replay-loop", satelliteFile, "timer = null; refresh();", 'timer = null; choose("mainHost");', replayLoop],
-        ["refusal-home", satelliteFile, " && rejected.folder === location.folder", "", handoff],
-        ["home-not-set-up", satelliteFile, 'block: homeBlock() ?? "no-home"', 'block: "no-home"', live],
-        ["home-choice-hands-empty", satelliteFile, '                if (field !== "mainHost" && mainHost() === "") return;\n', "", live],
+        ["role-from-package", satelliteFile, "stored.answer?.JARVIS_MAIN_HOST;", '"";', live],
+        ["role-selection-return", satelliteFile, "            publishedHome = null;\n", "", homePublication],
+        ["role-kept-unread", satelliteFile, 'function satellite() { return confirmed() && role.value !== ""; }',
+            'function satellite() { return last !== null && last.kind === "satellite"; }', Satellite => stopRegrant(Satellite)],
+        ["role-retry", satelliteFile, ' || reach.kind === "unavailable" && reach.cause === "package-unread"', "", roleRetry],
+        ["main-kept", satelliteFile, 'function main() { return confirmed() && role.value === ""; }', 'function main() { return last !== null && last.kind === "main"; }', roleRetry],
+        ["old-package-status", satelliteFile, '        const old = stored.reach !== undefined && stored.reach.cause === "package-old";', '        const old = false;', oldPackage],
         ["ssh-agent", satelliteFile, "SessionCommand.callEnvironment(environment, SSH_ENVIRONMENT)", "SessionCommand.callEnvironment(environment)", live],
         ["environment-pick", sessionFile, "for (const name of [...CALL_ENVIRONMENT, ...extra]) if (kept[name] !== undefined) picked[name] = kept[name];",
             "Object.assign(picked, kept);", live],
-        ["host-mismatch", satelliteFile, ' || answer.role === "satellite" && answer.main !== host', "", readings],
-        ["package-host-admission", satelliteFile, " && acceptReach(held)", "", readings],
-        ["empty-startup", satelliteFile, "        const value = mainHost();\n        const location = locate();\n",
-            '        const value = mainHost();\n        if (value === "") return { kind: "main" };\n        const location = locate();\n',
-            Satellite => startup(Satellite, "empty field reports retained main")]
+        ["host-mismatch", satelliteFile, ' && answer.main === host && [true, false, null]', " && [true, false, null]", readings],
+        ["package-host-admission", satelliteFile, "    return reach !== null && acceptReach(reach) ? reach : unread;", "    return reach !== null ? reach : unread;", readings]
     ]) {
         await mutant(file, name, needle, replacement, check, "Satellite.js");
         controls++; console.log("control=" + name + " detected");

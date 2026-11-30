@@ -1,7 +1,9 @@
 # The Jarvis session row against the real core and shipped helper, with
 # the inert package command scripts/fixtures/jarvis/session-package.py.
-# Boot and manual starts retain their mode/origin. Refused home choices
-# leave the live session's home held for Off. Model/since remain on Setup.
+# Boot and manual starts keep their mode and origin and start on the
+# session record, with no account. An Account change reaches no session,
+# Stop is a plain stop, and turning Jarvis off stops nothing. Refused home
+# choices leave the live session's home held. Model/since remain on Setup.
 # Controls retain duplicate-start detection, refused-home ownership and
 # model/since publication at these existing boundaries. The Setup tab
 # draws the Home folder and Jarvis session labels where the screenshot
@@ -45,7 +47,8 @@ session_account_made=false
 # The account's id as the Jarvis page saves it.
 session_brain="$(python3 -c 'import hashlib,json,sys; print("cli:" + hashlib.sha256(json.dumps(["claude", sys.argv[1]], separators=(",", ":")).encode()).hexdigest()[:32])' "$session_account")"
 
-# The stand-in's answers by verb, as "STATE REASON" words; its calls start over.
+# The stand-in's answers by verb, as "STATE REASON" words, each naming the
+# session record's app and account; its calls start over.
 session_answers() { # STATUS START STOP
   python3 - "$session_package/scripts" "$session_home" "$session_account" "$@" <<'PY'
 import json, os, sys
@@ -69,9 +72,20 @@ except ValueError:
     print("partial")
 PY
 }
+# A start on the record: its app and no account, so the package keeps the
+# record's own.
 session_start_words() { # MODE ORIGIN...
-  python3 -c 'import json,sys; print(json.dumps([["start", "--harness", "claude", "--account", sys.argv[1], "--mode", sys.argv[3], "--origin", origin, "--home", sys.argv[2]] for origin in sys.argv[4:]]))' \
-    "$session_account" "$session_home" "$@"
+  python3 -c 'import json,sys; print(json.dumps([["start", "--harness", "claude", "--mode", sys.argv[2], "--origin", origin, "--home", sys.argv[1]] for origin in sys.argv[3:]]))' \
+    "$session_home" "$@"
+}
+session_count() { # VERB
+  session_calls "$1" | py_reply 'import json,sys; text=sys.stdin.read(); print(len(json.loads(text)) if text.startswith("[") else text.strip())'
+}
+# Whether the package took more status reads than COUNT.
+session_read_since() { # COUNT
+  local now
+  now="$(session_count status)"
+  [[ $now =~ ^[0-9]+$ ]] && (( now > $1 )) && echo true || echo false
 }
 session_row() {
   ipc smoke jarvisProcess | py_reply '
@@ -312,13 +326,30 @@ session_answers "running existing" "running existing" "stopping stop-requested"
 session_shell_start "$jarvis_fixture_tree" restart
 expect_poll "the restarted shell reads the running session" Running session_text
 expect "a shell restart asks for no stop" '[]' session_calls stop
+# Account is Jarvis Voice's: a change of it reaches no session. The page's
+# opening reads the session after any call the change queued, so its
+# status read is the barrier for both negative readings.
+session_reads="$(session_count status)"
+session_set '{"brain": null}'
+expect "the configuration reloads with Account cleared" ok ipc shell reloadConfig
+expect "the Jarvis page opens after the Account change" ok ipc shell summon window vgs.settings '{"plugin": "vgs.jarvis", "tab": "Setup"}'
+expect_poll "the page's opening reads the session" true session_read_since "$session_reads"
+expect "an Account change asks for no stop" '[]' session_calls stop
+expect "an Account change asks for no start" '[]' session_calls start
+settings_page_close vgs.jarvis
+# Stop on the session row: a plain stop in the session's home, which
+# records no Off.
+expect "the Stop step is taken" ok ipc vgs.jarvis invoke stop-session ''
+expect_poll "the Stop step asks the package for a plain stop" \
+  "$(python3 -c 'import json,sys; print(json.dumps([["stop", "--home", sys.argv[1]]]))' "$session_home")" session_calls stop
+session_answers "running existing" "running existing" "stopping stop-requested"
 session_refuse "a refused selection"
 expect_poll "a refused home selection leaves the live session's home held" '["~/SmokeJarvis", "no-home"]' session_held
 expect "the row still reads the session that runs" Running session_text
 expect "a refused selection asks for no stop" '[]' session_calls stop
 expect "disabling Jarvis is accepted" ok ipc shell setPluginEnabled vgs.jarvis false
-expect_poll "disabling Jarvis asks for one stop, with the app's Off, in the home the session lives in" \
-  "$(python3 -c 'import json,sys; print(json.dumps([["stop", "--origin", "app-off", "--home", sys.argv[1]]]))' "$session_home")" session_calls stop
+expect_poll "the Jarvis service is gone" absent ipc smoke jarvisProcess
+expect "turning Jarvis off leaves the session running: no stop" '[]' session_calls stop
 
 session_set '{"startAtBoot": null, "bootSession": null, "brain": null, "home": null}'
 expect "the configuration reloads with the manifest's settings" ok ipc shell reloadConfig

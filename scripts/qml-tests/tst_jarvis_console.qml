@@ -1313,7 +1313,8 @@ Item {
             compare(collect(jarvisConsole, n => n.highlighted === true && n.visible, []).length, 0, "no row holds a selection");
         }
 
-        // The main Jarvis's reading draws on Chat alone: a muted line while
+        // The main Jarvis's reading, from the Jarvis package's own setting,
+        // draws on Chat alone: a muted line while
         // it forwards or has not tried, and a warning notice in its place
         // while the route cannot forward or the main did not answer,
         // linking where an unavailable route is fixed and nowhere for a
@@ -1321,16 +1322,15 @@ Item {
         // notice's link is the Tab stop after the header's Settings, and
         // Return on it opens its page.
         function test_main_reach_line_data() {
-            const unavailable = cause => ({ kind: "unavailable", host: "cachy", cause: cause });
+            const unavailable = cause => ({ kind: "unavailable", host: "", cause: cause });
+            const checkedAt = "2026-11-26T09:41:00Z";
             return [
                 { tag: "unread", reach: undefined, shown: false, warning: false, link: "" },
                 { tag: "main", reach: { kind: "main" }, shown: true, warning: false, link: "" },
-                { tag: "reachable", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "" }, shown: true, warning: false, link: "" },
-                { tag: "uncontacted", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "" }, shown: true, warning: false, link: "" },
-                { tag: "unanswered", reach: { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable" }, shown: true, warning: true, link: "" },
-                { tag: "setting", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid" }, shown: true, warning: true, link: "page:vgs.jarvis/Settings/mainHost" },
-                { tag: "unhanded-empty", reach: unavailable("setting-unhanded"), mainHost: "", shown: true, warning: true, link: "page:vgs.jarvis/Settings/mainHost", differsFromSet: true },
-                { tag: "unhanded-set", reach: unavailable("setting-unhanded"), mainHost: "cachy", shown: true, warning: true, link: "page:vgs.jarvis/Settings/mainHost" },
+                { tag: "reachable", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: checkedAt }, shown: true, warning: false, link: "", checked: true },
+                { tag: "uncontacted", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null }, shown: true, warning: false, link: "" },
+                { tag: "unanswered", reach: { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: checkedAt }, shown: true, warning: true, link: "", checked: true },
+                { tag: "setting", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid", checkedAt: null }, shown: true, warning: true, link: "page:vgs.jarvis/Setup/jarvisMain" },
                 { tag: "old", reach: unavailable("package-old"), shown: true, warning: true, link: "" },
                 { tag: "unanswering", reach: unavailable("package-unread"), shown: true, warning: true, link: "" },
                 { tag: "package", reach: unavailable("package"), shown: true, warning: true, link: "page:vgs.jarvis/Setup/sessionStart" },
@@ -1343,7 +1343,6 @@ Item {
             const values = root.values({});
             if (data.reach !== undefined) values.mainReach = data.reach;
             const shell = root.shellWith(values);
-            shell.settings.mainHost = data.mainHost === undefined ? "cachy" : data.mainHost;
             const opened = [];
             shell.surfaces.openPage = (page, tab) => opened.push(page + "/" + tab);
             jarvisConsole.shell = shell;
@@ -1368,19 +1367,19 @@ Item {
                 compare(opened.length, 1, "Return on the notice's link opens its page");
                 compare("page:" + opened[0], data.link, "the page and tab the link names");
             }
-            if (data.differsFromSet) {
-                const emptyText = line().text;
-                const setShell = root.shellWith(values);
-                setShell.settings.mainHost = data.reach.host;
-                jarvisConsole.shell = setShell;
-                verify(line().text !== emptyText, "an empty field and a set field need different steps for the same main");
+            // The package's check time stands beside a reading it checked.
+            if (data.checked) {
+                const local = new Date(data.reach.checkedAt).toTimeString().slice(0, 5);
+                verify(line().text.includes(local), "the line shows the package's check time in local time");
+            } else {
+                verify(!/\b\d{2}:\d{2}\b/.test(line().text), "a line without a check time shows no clock time");
             }
             jarvisConsole.tab = 2;
             compare(line().visible, false, "the line is Chat's alone");
         }
         function test_forward_wait_preserves_package_or_main_failure_data() {
             return [
-                { tag: "unreachable", reach: { kind: "satellite", host: "fixture-main", reachable: false, cause: "main-unreachable" }, cause: "fixture-main is unreachable" },
+                { tag: "unreachable", reach: { kind: "satellite", host: "fixture-main", reachable: false, cause: "main-unreachable", checkedAt: "2026-11-26T09:41:00Z" }, cause: "fixture-main is unreachable" },
                 { tag: "package", reach: { kind: "unavailable", host: "fixture-main", cause: "package-unread" }, cause: "local Jarvis package" },
                 { tag: "fix", reach: { kind: "unavailable", host: "", cause: "no-home" }, cause: "page:vgs.jarvis/Settings/home" }
             ];
