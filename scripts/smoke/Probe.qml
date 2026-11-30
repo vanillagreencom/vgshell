@@ -1073,10 +1073,16 @@ Scope {
     // draws, `swap` the first frameSwapped with `restSwap`, `presented` the
     // first presentation feedback, `end` when `rest` reaches its target,
     // `hidden` when a close stops showing, and `swaps`, [ms, rest] for each
-    // frameSwapped up to the first one after `end`. afterAnimating runs on
-    // the GUI thread before the sync; frameSwapped is emitted on the render
-    // thread once a frame is queued, so its time here is the GUI thread's
-    // delivery, which a busy GUI thread delays:
+    // frameSwapped up to the first one after `end`, `rest` the value that
+    // frame drew (null where no polish was paired with it). Each
+    // afterAnimating queues the `rest` it polished; each afterSynchronizing
+    // takes the oldest, the value its frame syncs, as Bubble.qml's
+    // approvalPolished and approvalSynchronized pair them; and each
+    // frameSwapped records the last synced value. Read at delivery, `rest`
+    // can already be an animation step past the frame. afterAnimating runs
+    // on the GUI thread before the sync; frameSwapped is emitted on the
+    // render thread once a frame is queued, so its time here is the GUI
+    // thread's delivery, which a busy GUI thread delays:
     // doc.qt.io/qt-6/qquickwindow.html#afterAnimating
     // doc.qt.io/qt-6/qquickwindow.html#frameSwapped.
     // Presentation feedback is asked only while the host's frame is pending
@@ -1088,9 +1094,13 @@ Scope {
     readonly property QtObject orbMotionHost: orbMotionItem === null ? null : orbMotionItem.QsWindow.window
     property double orbMotionMapAt: 0
     property double orbMotionWindowAt: 0
+    property var orbMotionPolished: []
+    property var orbMotionDrawn: null
     function orbMotionSince() { return Date.now() - root.orbMotionCurrent.at; }
     onOrbMotionWindowChanged: {
         root.orbMotionWindowAt = Date.now();
+        root.orbMotionPolished = [];
+        root.orbMotionDrawn = null;
         const record = root.orbMotionCurrent;
         if (record !== null && record.window === null && orbMotionWindow !== null) record.window = root.orbMotionSince();
     }
@@ -1124,20 +1134,25 @@ Scope {
     Connections {
         target: root.orbMotionWindow
         function onAfterAnimating() {
+            root.orbMotionPolished.push(root.orbMotionItem.rest);
             const record = root.orbMotionCurrent;
             if (record === null || record.polish !== null || record.window === null) return;
             record.polish = root.orbMotionSince();
             record.restPolish = root.orbMotionItem.rest;
         }
+        function onAfterSynchronizing() {
+            root.orbMotionDrawn = root.orbMotionPolished.length === 0 ? null : root.orbMotionPolished.shift();
+        }
         function onFrameSwapped() {
             const record = root.orbMotionCurrent;
             if (record === null || record.done) return;
-            const at = root.orbMotionSince(), rest = root.orbMotionItem.rest;
+            const at = root.orbMotionSince(), drawn = root.orbMotionDrawn;
+            const rest = drawn === null ? null : Math.round(drawn * 1000) / 1000;
             if (record.swap === null) {
                 record.swap = at;
                 record.restSwap = rest;
             }
-            record.swaps.push([at, Math.round(rest * 1000) / 1000]);
+            record.swaps.push([at, rest]);
             record.done = record.end !== null;
         }
     }

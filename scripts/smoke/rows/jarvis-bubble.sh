@@ -21,25 +21,29 @@
 # the move, at GUI-thread delivery with no poll, with glass off and on and
 # the Gallery drawing and not. Each record goes to the row log and to
 # jarvis-orb-motion.jsonl in the row's logs, and every open and close must
-# be read whole. Each open with the Gallery hidden must move `rest` on its
-# window's first or second swap, and keep every gap between its swaps
-# through the move at or under 29 ms, judged by the world CPU pressure over
-# that open's talk-down to its read. The window's first-frame time prints
-# beside them, unjudged: it is the per-open window build, VGS-2676's.
+# be read whole. Each open with the Gallery hidden must draw `rest` above
+# 0 on its window's first or second frame, the value each frame drew
+# (Probe.qml pairs each polish with its sync), and keep every gap between
+# its swaps through the move at or under 29 ms, judged by the world CPU
+# pressure over that open's talk-down to its read. The window's
+# first-frame time prints beside them, unjudged: it is the per-open window
+# build, VGS-2676's.
 # docs/architecture/validation.md § Latency budgets gives the reasoning. Home
 # (cachy, Ryzen 9 9950X, nested 60 Hz output) read gaps up to 40 ms against
 # a close's 25 ms (run 20261130T091635Z-8574, 2026-11-30, world pressure
-# under the limit), and its render-loop diagnostic at 18a930c60 read `rest`
-# first moving on the third swap or later in 9 of 10 opens, and the first
-# frame at 42-90 ms after `wanted`, 5 of 10 opens by 50 ms. With the
-# Gallery shown a close's warm window also misses frames, so those opens are
-# read and printed, not judged.
+# under the limit), and its render-loop diagnostic at 18a930c60 read the
+# move starting a timer step after the first frame in 9 of 10 opens, and
+# the first frame at 42-90 ms after `wanted`, 5 of 10 opens by 50 ms. With
+# the Gallery shown a close's warm window also misses frames, so those
+# opens are read and printed, not judged.
 # The leak check runs twelve opens and closes, every other one a call
 # whose console read a hyprctl stand-in fails, so it is never placed and
 # must map no layer. They must leave the compositor's vgs:layer count at
-# its base, no Jarvis layer shown, and the shell's VmRSS within 8 MiB of
-# its reading after the first two. A copy that keeps its layer after the
-# call ends must fail both layer readings.
+# its base and no Jarvis layer shown. A copy that keeps its layer after
+# the call ends must fail both layer readings. The shell's VmRSS prints
+# after each cycle and is not judged: on Home it fell 106 MB over the
+# cycles as the shell released the motion reading's memory, so no
+# two-point bound there can tell a per-open leak.
 # Jarvis's words are read as the bubble hands them to Words, published at
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
@@ -1169,7 +1173,9 @@ print("unread="+",".join(bad) if bad else "whole")
 ' "$1" "$2" "$jarvis_bubble_motion_opens" "$smoke_log_dir/jarvis-orb-motion.jsonl"
 }
 # Each open's readings, one line `N MOVED STALL FIRST` per open in order:
-# MOVED the number of its first swap whose `rest` has left 0, STALL the
+# MOVED 1 or 2, the first of its first two swaps whose drawn `rest` is
+# above 0, `late` when both drew 0, or `unread` when a drawn value it
+# needs was not recorded; STALL the
 # largest ms between two of its swaps from the first through the one after
 # the move's end, FIRST the ms from `wanted` to its first swap, each
 # `unread` when its swaps do not show it. The trace is TRACE when given,
@@ -1180,17 +1186,24 @@ import json,sys
 opens=[r for r in json.load(sys.stdin) if r["phase"]=="open"]
 for n,r in enumerate(opens,1):
     times=[t for t,_ in r["swaps"]]
-    moved=next((i for i,(t,rest) in enumerate(r["swaps"],1) if rest>0),None)
+    drawn=[rest for _,rest in r["swaps"][:2]]+[None,None]
+    moved="unread"
+    if drawn[0] is not None and drawn[0]>0: moved=1
+    elif drawn[0]==0 and drawn[1] is not None: moved=2 if drawn[1]>0 else "late"
     gaps=[b-a for a,b in zip(times,times[1:])]
-    print(n,"unread" if moved is None else moved,max(gaps) if gaps else "unread",times[0] if times else "unread")'
+    print(n,moved,max(gaps) if gaps else "unread",times[0] if times else "unread")'
 }
-# `first-frames` when an open's `rest` moved on its window's first or
-# second swap, else `late moved=MOVED`.
+# `first-frames` when an open drew `rest` above 0 on its window's first
+# or second frame, else `late` or `unread`.
 jarvis_bubble_motion_moved() { # MOVED
-  if [[ $1 == 1 || $1 == 2 ]]; then echo first-frames; else echo "late moved=$1"; fi
+  case "$1" in
+    1|2) echo first-frames ;;
+    late) echo late ;;
+    *) echo "unread moved=$1" ;;
+  esac
 }
 # The first-frames check's control: an open shaped like the render-loop
-# diagnostic's pre-fix opens, `rest` 0 on its first two swaps.
+# diagnostic's pre-fix opens, whose first two frames drew `rest` 0.
 jarvis_bubble_motion_moved_control() {
   local readings n moved stall first
   readings="$(jarvis_bubble_motion_open_readings '[{"phase":"open","swaps":[[46,0],[47,0],[70,0.162],[72,0.162],[88,0.314]]}]')" || return 1
@@ -1209,7 +1222,7 @@ jarvis_bubble_motion_limits() { # GLASS IDLE
     pressure="${jarvis_bubble_motion_pressure[n - 1]-unmeasured}"
     printf '        jarvis_orb_open glass=%s idle=%s n=%s moved_swap=%s stall_ms=%s first_frame_ms=%s cpu_some_pct=%s\n' "$1" "$2" "$n" "$moved" "$stall" "$first" "$pressure"
     [[ $2 == gallery-hidden ]] || continue
-    expect "open $n with glass $1 moves on its window's first or second frame" first-frames jarvis_bubble_motion_moved "$moved"
+    expect "open $n with glass $1 draws its move on its window's first or second frame" first-frames jarvis_bubble_motion_moved "$moved"
     latency_pressure_check jarvis-bubble "jarvis_orb_open_stall_glass_${1}_$n" "$stall" "$pressure" "$jarvis_bubble_motion_stall_ms"
   done <<<"$readings"
   ((count == jarvis_bubble_motion_opens)) || fail "the open readings with glass $1 and $2 count $count opens, not $jarvis_bubble_motion_opens"
@@ -1275,23 +1288,20 @@ for jarvis_bubble_motion_glass_value in off on; do
   done
 done
 expect "the motion recorder stops" ok ipc smoke orbMotionWatch ''
-expect "control: an open whose rest stays 0 past its second swap fails the first-frames check" "late moved=3" jarvis_bubble_motion_moved_control
+expect "control: an open whose first two frames drew rest 0 fails the first-frames check" late jarvis_bubble_motion_moved_control
 cp -p -- "$jarvis_bubble_motion_config" "$home/.config/vgshell/shell.json.next"
 mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
 expect "the shell reloads its glass after the motion reading" ok ipc shell reloadConfig
 expect_poll "the shell's Hyprland layer returns after the motion reading" "$jarvis_bubble_motion_layer_was" jarvis_bubble_motion_layer
 # The leak check (VGS-2660): twelve opens and closes, every other one a
 # call the console read never places, which must map no layer, must
-# leave the compositor's vgs:layer count where it began, no Jarvis layer
-# shown, and the shell's resident size within jarvis_bubble_leak_kib of
-# its reading after the first two. A stand-in for the shell's hyprctl
-# fails only the window-state read (Dispatch.js WINDOW_STATE_REQUEST, the
-# batch of j/clients), which leaves the call unplaced; the row removes it
-# after the cycles. Home's run 20261130T121728Z-9338 (2026-11-30) read
-# VmRSS falling from 671 to 564 MB over the twelve cycles, its largest
-# rise between two readings 3.3 MiB; the bound allows twice that.
+# leave the compositor's vgs:layer count where it began and no Jarvis
+# layer shown. A stand-in for the shell's hyprctl fails only the
+# window-state read (Dispatch.js WINDOW_STATE_REQUEST, the batch of
+# j/clients), which leaves the call unplaced; the row removes it after the
+# cycles. Each cycle prints the shell's VmRSS, unjudged (the header says
+# why).
 jarvis_bubble_leak_cycles=12
-jarvis_bubble_leak_kib=8192
 # shellcheck disable=SC2016 # the stand-in's own arguments, expanded when it runs
 printf '#!/usr/bin/env bash\n[[ $# == 2 && $1 == --batch && $2 == *j/clients* ]] && exit 1\nexec %q "$@"\n' "$hyprctl_bin" >"$shim/hyprctl.unplaced"
 chmod 755 "$shim/hyprctl.unplaced"
@@ -1338,14 +1348,6 @@ jarvis_bubble_leak_check() { # BASE
   expect_poll "opens and closes leave no extra layer surface" clean jarvis_bubble_leak_layers "$1"
   expect "opens and closes leave no Jarvis layer shown" hidden jarvis_bubble_motion_hidden
 }
-# `within` when the resident size grew by at most the bound, `unread`
-# when either reading is missing, else the growth.
-jarvis_bubble_leak_rss() { # WARM_KIB END_KIB BOUND_KIB
-  if [[ ! $1 =~ ^[1-9][0-9]*$ || ! $2 =~ ^[1-9][0-9]*$ ]]; then echo "unread warm=$1 end=$2"
-  elif (($2 - $1 <= $3)); then echo within
-  else echo "grew_kib=$(($2 - $1))"
-  fi
-}
 jarvis_bubble_leak_count() { # COUNT
   if [[ $1 =~ ^[0-9]+$ ]]; then echo ok; else echo "count=$1"; fi
 }
@@ -1356,17 +1358,12 @@ jarvis_bubble_leak_control() { # BASE
 }
 jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
 expect "the leak check reads its base layer count" ok jarvis_bubble_leak_count "$jarvis_bubble_leak_base"
-jarvis_bubble_leak_warm=0
 for ((jarvis_bubble_leak_n = 1; jarvis_bubble_leak_n <= jarvis_bubble_leak_cycles; jarvis_bubble_leak_n++)); do
   if ((jarvis_bubble_leak_n % 2)); then jarvis_bubble_leak_cycle placed wait; else jarvis_bubble_leak_cycle unplaced wait; fi
   shell_memory_note
-  ((jarvis_bubble_leak_n != 2)) || jarvis_bubble_leak_warm="$rss_kib"
 done
 rm -f -- "${shim:?}/hyprctl.unplaced"
 jarvis_bubble_leak_check "$jarvis_bubble_leak_base"
-printf '        jarvis_bubble_leak rss_warm_kib=%s rss_end_kib=%s bound_kib=%s\n' "$jarvis_bubble_leak_warm" "$rss_kib" "$jarvis_bubble_leak_kib"
-expect "the shell's resident size stays within the leak bound over the opens and closes" within \
-  jarvis_bubble_leak_rss "$jarvis_bubble_leak_warm" "$rss_kib" "$jarvis_bubble_leak_kib"
 jarvis_bubble_begin
 # One long request: the scripted brain states a step at once, a second step
 # behind its gate and the answer behind the reply gate. Each line's playback
