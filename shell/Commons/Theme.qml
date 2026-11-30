@@ -41,8 +41,18 @@ Singleton {
     // sources, hyprland } (ThemeLogic.withAppearance). The groups below
     // already hold the resolved values.
     readonly property var appearanceState: source.appearance
-    // The user's card shape, a string, so a look that reads it is built
-    // again only when the shape changes, not on every Appearance change.
+    // The inputs a plugin-owned look takes (ThemeLogic.acceptAppearance):
+    // the theme's mode, accent, motion scale, interface font and raised
+    // surface, and the user's card shape. Each is a string or a number, so
+    // a look that reads them is built again only when one of them changes:
+    // `source.values` is a new object on every Appearance change, and a
+    // declared property of a value type notifies only when its value
+    // changes (tst_theme.qml test_a_look_is_kept_across_an_unrelated_appearance_change).
+    readonly property string lookMode: source.values.scheme.mode
+    readonly property string lookAccent: source.values.palette.accent
+    readonly property real lookScale: source.values.motion.scale
+    readonly property string lookFamily: source.values.font.family.sans
+    readonly property string lookRaised: source.values.color.surfaceRaised
     readonly property string cardShape: appearanceState.values.cardShape === "square" ? "square" : "rounded"
     // VGlass, the one shared glass look (Glass.js), resolved as a plugin's
     // own look is: it follows the theme's five look inputs alone.
@@ -516,10 +526,11 @@ Singleton {
     // as the judge resolved it and is never substituted.
     function appearance(table, light) {
         // Only a table that takes the card shape reads it, so the other
-        // looks, VGlass's among them, are not built again on every
-        // Appearance change.
+        // looks, VGlass's among them, are not built again when it changes.
         const shaped = ThemeLogic.nodeAt(table, ThemeLogic.SHAPE_INPUT) !== undefined;
-        const accepted = ThemeLogic.acceptAppearance(table, light, source.values, shaped ? { cardShape: root.cardShape } : undefined);
+        const inputs = { scheme: { mode: root.lookMode }, palette: { accent: root.lookAccent }, motion: { scale: root.lookScale },
+            font: { family: { sans: root.lookFamily } }, color: { surfaceRaised: root.lookRaised } };
+        const accepted = ThemeLogic.acceptAppearance(table, light, inputs, shaped ? { cardShape: root.cardShape } : undefined);
         if (!accepted.ok) {
             console.error("appearance: refused: " + ThemeLogic.refusalLine(accepted).replace(/^theme: refused: /, ""));
             return null;

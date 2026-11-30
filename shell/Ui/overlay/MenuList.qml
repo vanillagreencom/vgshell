@@ -16,8 +16,11 @@ import qs.Ui
 // the width between. So the first entry's fill stands `inset` from the
 // window's left, top and right, and the last entry's from its left, bottom
 // and right, and a MenuDivider reaches from border to border. The plate
-// is a ListCursor in the view's content, its corner `Theme.menuItemCorner`,
-// which runs inside the menu's corner `inset` from it (`menu.item.radius`).
+// is a ListCursor in `rows`, the item that holds the entries: the view's
+// content unless the caller names an item inset as its entries are, so a
+// pointer in the side inset leaves the entries. Its corner is
+// `Theme.menuItemCorner`, which runs inside the menu's corner `inset` from
+// it (`menu.item.radius`).
 // Under a rounded corner the interior is cut to its curve (ListMask), so an
 // entry scrolled part way past an edge, its plate and the scroll bar stay
 // inside it. `chrome` is the height and width the frame adds round the
@@ -30,6 +33,7 @@ Item {
     readonly property real rowInset: inset - Theme.border.thin
     readonly property real chrome: 2 * inset
     readonly property alias plate: plate
+    property Item rows: view.contentItem
     // Whether the interior draws through its corner mask.
     readonly property bool cuts: listMask.cuts
 
@@ -66,7 +70,7 @@ Item {
 
     ListCursor {
         id: plate
-        parent: root.view.contentItem
+        parent: root.rows
         radius: Theme.menuItemCorner
     }
 

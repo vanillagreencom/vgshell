@@ -225,8 +225,7 @@ Item {
     // window's list; this item draws nothing, so neither do they.
     Column {
         id: column
-        x: root.frame === null ? 0 : root.frame.rowInset
-        width: root.frame === null ? 0 : root.scrollArea.contentWidth - 2 * root.frame.rowInset
+        width: root.surface === null ? 0 : root.surface.rows.width
     }
 
     // The window the first open built.
@@ -256,6 +255,7 @@ Item {
             id: window
 
             readonly property alias scroll: scroll
+            readonly property alias rows: rows
             readonly property alias frame: frame
             readonly property ListCursor plate: frame.plate
             readonly property alias scope: scope
@@ -298,13 +298,24 @@ Item {
                 MenuList {
                     id: frame
                     view: scroll
+                    rows: rows
 
                     // The bar draws over the strip each entry keeps clear
                     // at its end.
                     ScrollArea {
                         id: scroll
                         barOverContent: true
-                        Component.onCompleted: column.parent = scroll.contentItem
+                        // The entries' area, inset as they are, so a pointer
+                        // in the side inset leaves the entries and the plate
+                        // goes back to the keyboard's choice.
+                        Item {
+                            id: rows
+                            x: frame.rowInset
+                            width: scroll.contentWidth - 2 * frame.rowInset
+                            height: column.implicitHeight
+                        }
+
+                        Component.onCompleted: column.parent = rows
                     }
                 }
 

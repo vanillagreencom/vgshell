@@ -1483,6 +1483,25 @@ function verifyAppearance(judge) {
         assert.deepEqual(["menu.radius", "dialog.radius", "popover.radius", "osd.radius", "menu.item.radius"].map(token => at(values, token)), corners, label);
         assert.deepEqual([at(values, "surface.radius"), at(values, "tooltip.radius")], [panel, tooltip], label + ": the panel and the tooltip");
     }
+    // One resolution of the whole table per Appearance answer, at startup
+    // and on each save: with glass on the corners it rounds resolve alone
+    // first, square ones included. Each row holds glass on and another
+    // user value, so the table resolves for that value too.
+    const resolveTable = judge.resolve;
+    const tableResolutions = [];
+    judge.resolve = (tokens, overrides, paths) => {
+        if (paths === undefined) tableResolutions.push(Object.keys(overrides).length);
+        return resolveTable(tokens, overrides, paths);
+    };
+    try {
+        for (const user of [{ glass: "on", motion: false }, { glass: "on", controlRadius: 0 }, { glass: "on", controlRadius: 8 }, { glass: "on", motionStyle: "snappy" }]) {
+            tableResolutions.length = 0;
+            assert.equal(over(shipped, user).ok, true, JSON.stringify(user));
+            assert.equal(tableResolutions.length, 1, "one table resolution under " + JSON.stringify(user));
+        }
+    } finally {
+        judge.resolve = resolveTable;
+    }
     // Window glow: the windows' own choice, written only while window glass
     // is. Each row: [glass, windowGlass, windowGlow, the layer writes glow].
     for (const [glass, windowGlass, windowGlow, want] of [[undefined, undefined, undefined, false], [undefined, true, undefined, false], [undefined, true, true, true], [undefined, undefined, true, false],
@@ -2434,11 +2453,11 @@ const CONTROLS = [
     ["glass on overrides a surface's choice", "return values.glass === \"on\" || (", "return ("],
     ["the shell's surfaces take the blur only while every surface draws glass", "hyprland.surfaceBlur = glassOn(values, false);", "hyprland.surfaceBlur = hyprland.glass;"],
     ["glass takes a surface's choice only when true", "values.glass !== \"off\" && optIn === true", "values.glass !== \"off\" && !!optIn"],
-    ["glass rounds a square corner", "if (glassOn(values, false)) {\n        var square", "if (false) {\n        var square"],
-    ["glass rounds only while the user's glass is on", "if (glassOn(values, false)) {\n        var square", "if (glassOn(values, values.windowGlass === true)) {\n        var square"],
-    ["glass keeps a corner above 0", "return valueAt(resolved.values, path) === 0;", "return true;"],
-    ["glass reads the corner the user's values give", "return valueAt(resolved.values, path) === 0;", "return valueAt(theme.values, path) === 0;"],
-    ["glass resolves the corner it states", "if (square.length > 0)\n            resolved = stateOver(tokens, theme, stated);", ""],
+    ["glass rounds a square corner", "if (glassOn(values, false)) {\n        var corners", "if (false) {\n        var corners"],
+    ["glass rounds only while the user's glass is on", "if (glassOn(values, false)) {\n        var corners", "if (glassOn(values, values.windowGlass === true)) {\n        var corners"],
+    ["glass keeps a corner above 0", "return valueAt(corners.values, path) === 0;", "return true;"],
+    ["glass reads the corner the user's values give", "return valueAt(corners.values, path) === 0;", "return valueAt(theme.values, path) === 0;"],
+    ["glass decides under the user's values", "stateOver(tokens, theme, stated, GLASS_CORNERS)", "stateOver(tokens, theme, {}, GLASS_CORNERS)"],
     ["glass rounds to the theme's glass corner", "stated[path] = valueAt(theme.values, GLASS_RADIUS);", "stated[path] = 16;"],
     ["glass rounds an OSD", "\"popover.radius\", \"osd.radius\"];", "\"popover.radius\"];"],
     ["glass leaves a panel square", "var GLASS_CORNERS = [\"menu.radius\",", "var GLASS_CORNERS = [\"surface.radius\", \"menu.radius\","],

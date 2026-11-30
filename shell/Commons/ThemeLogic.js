@@ -806,8 +806,10 @@ function readValue(leaf, raw) {
 // { ok: true, values } with `values` a tree in the table's shape, or one
 // refusal. Each token is resolved once; a reference to a token on the
 // current path is a cycle. Index the table's leaves once so resolving
-// each token and reference needs no repeated table walk.
-function resolve(tokens, overrides) {
+// each token and reference needs no repeated table walk. With PATHS, a list
+// of token paths, only those and what they reference resolve, and `values`
+// holds those alone.
+function resolve(tokens, overrides, paths) {
     var resolved = {};
     var visiting = [];
     var failure = null;
@@ -984,13 +986,14 @@ function resolve(tokens, overrides) {
     var scale = valueOf(MOTION_SCALE);
     if (failure !== null)
         return failure;
-    for (var i = 0; i < all.length; i++) {
-        var value = valueOf(all[i].path);
+    var wanted = paths === undefined ? all : paths.map(function (path) { return { path: path, leaf: leafAt[path] }; });
+    for (var i = 0; i < wanted.length; i++) {
+        var value = valueOf(wanted[i].path);
         if (failure !== null)
             return failure;
-        if (all[i].leaf.type === "duration")
+        if (wanted[i].leaf.type === "duration")
             value = Math.round(value * scale);
-        var parts = all[i].path.split(".");
+        var parts = wanted[i].path.split(".");
         var group = values;
         for (var p = 0; p < parts.length - 1; p++) {
             if (!hasOwn(group, parts[p]))
@@ -1628,12 +1631,13 @@ function appearanceRefusal(key, value) {
     return "refused: " + key + "=" + JSON.stringify(value) + " want=" + want;
 }
 
-// THEME's overrides with STATED over them, the user's winning, resolved.
-function stateOver(tokens, theme, stated) {
+// THEME's overrides with STATED over them, the user's winning, resolved:
+// the whole table, or PATHS alone.
+function stateOver(tokens, theme, stated, paths) {
     var overrides = {};
     Object.keys(theme.overrides).forEach(function (path) { overrides[path] = theme.overrides[path]; });
     Object.keys(stated).forEach(function (path) { overrides[path] = stated[path]; });
-    return resolve(tokens, overrides);
+    return resolve(tokens, overrides, paths);
 }
 
 // THEME, an accept or defaults answer, under USER, shell.json `appearance`:
@@ -1645,8 +1649,9 @@ function stateOver(tokens, theme, stated) {
 // theme's own values answer unchanged. While the user's `glass` is on,
 // each corner of GLASS_CORNERS that resolves to 0 under the user's values
 // takes the theme's GLASS_RADIUS, and one above 0 stands: the corners
-// derive from `radius.control`, so they are read from that resolution and
-// resolved once more with the glass corner stated. A user's 0 is rounded
+// derive from `radius.control`, so they alone resolve first under the
+// user's values, and the table resolves once with the glass corner
+// stated. A user's 0 is rounded
 // too: nothing tells it from a square theme's. `appearance` is { values,
 // the accepted members; theme, what each member shows while the user sets
 // none; sources, `theme`, `user`,
@@ -1704,17 +1709,16 @@ function withAppearance(tokens, theme, user) {
         stated["motion.easing.standard"] = MOTION_STYLES[values.motionStyle].standard;
         stated["motion.easing.emphasized"] = MOTION_STYLES[values.motionStyle].emphasized;
     }
+    if (glassOn(values, false)) {
+        var corners = stateOver(tokens, theme, stated, GLASS_CORNERS);
+        if (!corners.ok)
+            return corners;
+        var square = GLASS_CORNERS.filter(function (path) { return valueAt(corners.values, path) === 0; });
+        square.forEach(function (path) { stated[path] = valueAt(theme.values, GLASS_RADIUS); });
+    }
     var resolved = Object.keys(stated).length > 0 ? stateOver(tokens, theme, stated) : { ok: true, values: theme.values };
     if (!resolved.ok)
         return resolved;
-    if (glassOn(values, false)) {
-        var square = GLASS_CORNERS.filter(function (path) { return valueAt(resolved.values, path) === 0; });
-        square.forEach(function (path) { stated[path] = valueAt(theme.values, GLASS_RADIUS); });
-        if (square.length > 0)
-            resolved = stateOver(tokens, theme, stated);
-        if (!resolved.ok)
-            return resolved;
-    }
     return { ok: true, values: resolved.values, appearance: { values: values, theme: shown, sources: sources, hyprland: hyprland }, refusals: refusals };
 }
 

@@ -36,12 +36,14 @@ Item {
     property int colorChanges: 0
     property int spaceChanges: 0
     property int motionChanges: 0
+    property int glassChanges: 0
     Connections {
         target: Theme
         function onRevisionChanged() { root.revisionsSeen += 1; root.accentAtRevision = Theme.color.accent; root.radiusAtRevision = Theme.popover.radius; }
         function onColorChanged() { root.colorChanges += 1; }
         function onSpaceChanged() { root.spaceChanges += 1; }
         function onMotionChanged() { root.motionChanges += 1; }
+        function onGlassChanged() { root.glassChanges += 1; }
     }
 
     TestCase {
@@ -131,6 +133,20 @@ Item {
             compare(UnitTheme.override({ palette: { acent: "#000000" } }), "theme: refused: token=palette.acent reason=unknown-token");
             compare(Theme.color.accent, "#ff123456");
             compare(Theme.revision, revision);
+        }
+
+        // VGlass's look is built from the look inputs alone: an Appearance
+        // change that moves none of them keeps the built look, and a new
+        // accent builds it again.
+        function test_a_look_is_kept_across_an_unrelated_appearance_change() {
+            const look = Theme.glass;
+            const before = root.glassChanges;
+            Theme.appearanceInput = JSON.stringify({ controlRadius: 8 });
+            Theme.appearanceInput = JSON.stringify({ controlRadius: 8, cardShape: "square" });
+            compare(root.glassChanges, before, "an unrelated Appearance change keeps VGlass's look");
+            verify(Theme.glass === look);
+            compare(UnitTheme.override({ palette: { accent: "#123456" } }), "ok");
+            verify(root.glassChanges > before, "a new accent builds the look again");
         }
 
         function test_appearance_values_resolve_before_the_revision() {
