@@ -48,10 +48,13 @@ Item {
     readonly property string phase: state === null ? "down" : Session.phaseOf(state)
     readonly property real orbSize: state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
     readonly property bool hidden: state !== null && state.visibility.kind === "hidden"
-    // The service wants the overlay on this screen. The menu holds it: qs.Ui's
-    // Menu closes when the item it opened from hides.
-    readonly property bool wanted: service !== null && screen !== null
-        && service.bubbleWanted && service.callPlaced && (menuOpened || screen.name === service.focusedOutput)
+    // The service wants an overlay on this screen, before or after its call
+    // is placed. The menu holds it: qs.Ui's Menu closes when the item it
+    // opened from hides.
+    readonly property bool mapWanted: service !== null && screen !== null
+        && service.bubbleWanted && (menuOpened || screen.name === service.focusedOutput)
+    // The placed call's overlay, which draws and moves.
+    readonly property bool wanted: mapWanted && service.callPlaced
     // The open and the close: 1 at rest, 0 the look's `orb.rise` under it.
     // It follows `wanted` over the look's `orb.move`. While it falls after a
     // close the overlay still draws whole as it sinks, but presents nothing
@@ -60,11 +63,27 @@ Item {
     // its disc, which then reads as two halves over a half-light window.
     property real rest: wanted ? 1 : 0
     Behavior on rest { NumberAnimation { duration: root.look.orb.move; easing.type: root.look.orb.moveEasing } }
-    // Whether the layer maps the overlay (LayerHost reads `shown`): while
-    // it is wanted and while it closes. Read rest directly so a wanted
-    // change cannot clear placement before the closing binding updates.
-    readonly property bool shown: wanted || rest > 0
-    readonly property bool closing: shown && !wanted
+    // Whether the layer maps the overlay (LayerHost reads `shown`): from
+    // the moment the service wants it here, before the console read places
+    // the call, and while it closes. Each map builds a new window:
+    // Quickshell's WlrLayershell::deleteOnInvisible is unconditionally true
+    // (v0.3.1 and VGS engine 2b4501a, src/wayland/wlr_layershell), so
+    // ProxyWindowBase::setVisibleDirect creates a QQuickWindow on every
+    // show. Qt 6.12.1's threaded loop then starts that window's render
+    // thread and graphics context, and holds the GUI thread until its first
+    // frame is submitted (qsgthreadedrenderloop.cpp, QSGRenderThread::sync
+    // in an expose); `rest` steps on the GUI thread's animation timer while
+    // more than one window is exposed (startOrStopAnimationTimer). Mapped
+    // at the call's placement, that build fell inside the move. Mapped
+    // first, it runs beside the console read's hyprctl process and the move
+    // starts on a built window. Nothing draws before the call is placed
+    // (`visible`). The layer stays unmapped between calls: a mapped overlay
+    // layer blocks Hyprland's fullscreen direct scanout (0.57.2
+    // src/output/Monitor.cpp, isSolitaryBlocked SC_OVERLAYS).
+    // Read rest directly so a wanted change cannot clear placement before
+    // the closing binding updates.
+    readonly property bool shown: mapWanted || rest > 0
+    readonly property bool closing: !wanted && rest > 0
     onShownChanged: {
         if (shown) return;
         lastPlacement = null;
@@ -413,7 +432,7 @@ Item {
         ringColor: look.icon.ring
     }
 
-    visible: shown && (closing ? lastPlacement !== null : hold === null || placed)
+    visible: shown && (closing ? lastPlacement !== null : wanted && (hold === null || placed))
     Component.onCompleted: if (service !== null) service.attachBubble(root)
 
     // Text implicit sizes measure the un-fitted bottom column without

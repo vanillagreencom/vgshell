@@ -2,10 +2,11 @@
 # Its engine copy selects the scripted chained plan, so each thinking turn
 # runs through the real chained engine and its words are the engine's own
 # captions. No real audio, provider, authentication or network runs.
-# Presentation and state poll once per IPC round trip; no latency budget is
-# claimed. The motion readings count the layer window's swapped frames
-# after the look settles: each moving state swaps one within 0.2 s, read
-# again until it does (the motion model), and at motion scale 0, which
+# Presentation and state poll once per IPC round trip; the open's start,
+# below, is the row's one latency budget. The motion readings count the
+# layer window's swapped frames after the look settles: each moving
+# state swaps one within 0.2 s, read again until it does (the motion
+# model), and at motion scale 0, which
 # stills every state, the fault's look swaps none over 3 s, counted once
 # a requested Qt frame is acknowledged and the layer is quiet, and none
 # within the moving states' 0.2 s, so a reader that counts nothing fails
@@ -14,12 +15,23 @@
 # redraw planted after it fails the still reading.
 # The waiting orb swaps at most its look's frame rate over 2 s, and
 # speaking, which draws every frame, swaps more in the same reader.
-# The open and close motion is a reading with no ceiling: Probe.qml's
-# recorder times each open and close from the overlay's `wanted` change,
-# its window, first frame and every swap through the move, at GUI-thread
-# delivery, with glass off and on and the Gallery drawing and not. Each
-# record goes to the row log and to jarvis-orb-motion.jsonl in the row's
-# logs; the row checks only that every open and close was read whole.
+# The open and close motion: Probe.qml's recorder times each open and
+# close from the overlay's `wanted` change, its layer's map request and
+# window, its first listening phase, first frame and every swap through
+# the move, at GUI-thread delivery with no poll, with glass off and on and
+# the Gallery drawing and not. Each record goes to the row log and to
+# jarvis-orb-motion.jsonl in the row's logs, and every open and close must
+# be read whole. Each open with the Gallery hidden has two ceilings, each
+# judged by the world CPU pressure over that open's talk-down to its read:
+# its first frame whose `rest` has moved within 50 ms of `wanted`, and no
+# gap between its swaps through the move over 29 ms.
+# docs/architecture/validation.md § Latency budgets gives the reasoning. Home
+# (cachy, Ryzen 9 9950X, nested 60 Hz output) read, before the open mapped
+# its layer ahead of the call's placement, a first moved frame at 59-85 ms
+# and gaps up to 40 ms against a close's 30-39 ms and 25 ms (run
+# 20261130T091635Z-8574, 2026-11-30, world pressure under the limit). With
+# the Gallery shown a close's warm window also misses frames, so those
+# opens are read and printed, not judged.
 # Jarvis's words are read as the bubble hands them to Words, published at
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
@@ -1105,10 +1117,16 @@ if last is None: print("none")
 elif last["phase"]=="open": print("open" if last["done"] else "opening")
 else: print("close" if last["hidden"] is not None else "closing")'
 }
+jarvis_bubble_motion_advance_ms=50
+jarvis_bubble_motion_stall_ms=29
+jarvis_bubble_motion_pressure=()
 jarvis_bubble_motion_cycle() {
+  local start_ms start_us
+  start_ms="$(now_ms)" start_us="$(cpu_some_us)"
   jarvis_key_talk_down
   expect_poll "the overlay opens for the motion reading" listening jarvis_key_state phase
   expect_poll "the recorder reads the open past its move" open jarvis_bubble_motion_last
+  jarvis_bubble_motion_pressure+=("$(cpu_some_pct "$start_us" "$(cpu_some_us)" $(( $(now_ms) - start_ms )))")
   jarvis_key_talk_up
   expect "Close ends the call for the motion reading" ok ipc vgs.jarvis invoke close ''
   expect_poll "the call ends for the motion reading" ended jarvis_key_state conversation
@@ -1129,7 +1147,7 @@ for r in rows:
     times=[t for t,_ in r["swaps"]]
     gaps=[b-a for a,b in zip(times,times[1:])]
     fields=["glass="+glass,"idle="+idle,"phase="+r["phase"]]
-    fields+=["%s=%s"%(k,json.dumps(r[k])) for k in ("window","polish","restPolish","swap","restSwap","presented","end","hidden")]
+    fields+=["%s=%s"%(k,json.dumps(r[k])) for k in ("map","window","listening","polish","restPolish","swap","restSwap","presented","end","hidden")]
     fields+=["swaps=%d"%len(times),"max_gap=%s"%(max(gaps) if gaps else None),"gaps="+",".join(map(str,gaps))]
     print("        jarvis_orb_motion "+" ".join(fields),file=sys.stderr)
 phases=[r["phase"] for r in rows]
@@ -1140,6 +1158,37 @@ bad=[str(i) for i,r in enumerate(rows) if r["glass"]!=(glass=="on") or r["swap"]
      or (r["phase"]=="open" and r["polish"] is None) or (r["phase"]=="close" and r["hidden"] is None)]
 print("unread="+",".join(bad) if bad else "whole")
 ' "$1" "$2" "$jarvis_bubble_motion_opens" "$smoke_log_dir/jarvis-orb-motion.jsonl"
+}
+# Each open's two readings, one line `N ADVANCE STALL` per open in order,
+# from the trace on stdin: ADVANCE the ms from `wanted` to its first swap
+# whose `rest` has left 0, STALL the largest ms between two of its swaps
+# from the first through the one after the move's end, each `unread` when
+# its swaps do not show it.
+jarvis_bubble_motion_open_readings='
+import json,sys
+opens=[r for r in json.load(sys.stdin) if r["phase"]=="open"]
+for n,r in enumerate(opens,1):
+    times=[t for t,_ in r["swaps"]]
+    advance=next((t for t,rest in r["swaps"] if rest>0),None)
+    gaps=[b-a for a,b in zip(times,times[1:])]
+    print(n,"unread" if advance is None else advance,max(gaps) if gaps else "unread")
+'
+# Judge one condition's opens against the two ceilings, each by its own
+# open's world pressure, or print them unjudged with the Gallery shown.
+jarvis_bubble_motion_limits() { # GLASS IDLE
+  local readings n advance stall pressure count=0
+  readings="$(ipc smoke orbMotionTrace | py_reply "$jarvis_bubble_motion_open_readings")" ||
+    { fail "the open readings with glass $1 and $2 are unreadable: $readings"; return 0; }
+  while read -r n advance stall; do
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { fail "the open readings with glass $1 and $2 read $n $advance $stall"; return 0; }
+    count=$((count + 1))
+    pressure="${jarvis_bubble_motion_pressure[n - 1]-unmeasured}"
+    printf '        jarvis_orb_open glass=%s idle=%s n=%s advance_ms=%s stall_ms=%s cpu_some_pct=%s\n' "$1" "$2" "$n" "$advance" "$stall" "$pressure"
+    [[ $2 == gallery-hidden ]] || continue
+    latency_pressure_check jarvis-bubble "jarvis_orb_open_advance_glass_${1}_$n" "$advance" "$pressure" "$jarvis_bubble_motion_advance_ms"
+    latency_pressure_check jarvis-bubble "jarvis_orb_open_stall_glass_${1}_$n" "$stall" "$pressure" "$jarvis_bubble_motion_stall_ms"
+  done <<<"$readings"
+  ((count == jarvis_bubble_motion_opens)) || fail "the open readings with glass $1 and $2 count $count opens, not $jarvis_bubble_motion_opens"
 }
 jarvis_bubble_motion_glass() { # on|off
   python3 - "$home/.config/vgshell/shell.json" "$1" <<'PY'
@@ -1189,10 +1238,12 @@ for jarvis_bubble_motion_glass_value in off on; do
       printf '        jarvis_orb_motion_gallery_swaps_per_s=%s\n' "$(jarvis_bubble_motion_rate window vgs.gallery)"
     fi
     expect "the motion recorder watches the Jarvis layer" ok ipc smoke orbMotionWatch vgs.jarvis
+    jarvis_bubble_motion_pressure=()
     for ((jarvis_bubble_motion_n = 0; jarvis_bubble_motion_n < jarvis_bubble_motion_opens; jarvis_bubble_motion_n++)); do
       jarvis_bubble_motion_cycle
     done
     expect "the motion reading reads every open and close with glass $jarvis_bubble_motion_glass_value and the Gallery $jarvis_bubble_motion_idle" whole jarvis_bubble_motion_read "$jarvis_bubble_motion_glass_value" "gallery-$jarvis_bubble_motion_idle"
+    jarvis_bubble_motion_limits "$jarvis_bubble_motion_glass_value" "gallery-$jarvis_bubble_motion_idle"
     if [[ $jarvis_bubble_motion_idle == shown ]]; then
       expect "the Gallery hides after the motion reading" ok ipc shell hide window vgs.gallery
       expect_poll "the Gallery unmaps after the motion reading" 0 window_count "VGS Components"

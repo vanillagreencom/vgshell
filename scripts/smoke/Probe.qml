@@ -1063,9 +1063,12 @@ Scope {
 
     // The Jarvis overlay's opens and closes, for jarvis-bubble's motion
     // reading: one record per change of the content's `wanted`, its times
-    // in ms after that change. `window` when a Qt window holds the content,
-    // 0 if one already did (Quickshell builds a new one on each show,
-    // Bubble.qml's frame hooks), `polish` the first
+    // in ms after that change, negative before it. `map` when the content
+    // last asked its layer to map (`shown`) and `window` when a Qt window
+    // last came to hold it, each read at the change while it holds, null
+    // while it does not (Quickshell builds a new window on each show,
+    // Bubble.qml's `shown`), `listening` the first `orbPhase` of listening,
+    // `polish` the first
     // afterAnimating after that with `restPolish`, the `rest` that frame
     // draws, `swap` the first frameSwapped with `restSwap`, `presented` the
     // first presentation feedback, `end` when `rest` reaches its target,
@@ -1083,8 +1086,11 @@ Scope {
     property var orbMotionCurrent: null
     readonly property QtObject orbMotionWindow: orbMotionItem === null ? null : orbMotionItem.Window.window
     readonly property QtObject orbMotionHost: orbMotionItem === null ? null : orbMotionItem.QsWindow.window
+    property double orbMotionMapAt: 0
+    property double orbMotionWindowAt: 0
     function orbMotionSince() { return Date.now() - root.orbMotionCurrent.at; }
     onOrbMotionWindowChanged: {
+        root.orbMotionWindowAt = Date.now();
         const record = root.orbMotionCurrent;
         if (record !== null && record.window === null && orbMotionWindow !== null) record.window = root.orbMotionSince();
     }
@@ -1092,8 +1098,11 @@ Scope {
         target: root.orbMotionItem
         function onWantedChanged() {
             const item = root.orbMotionItem;
-            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: Date.now(), glass: Theme.glassOn(false),
-                window: root.orbMotionWindow === null ? null : 0, polish: null, restPolish: null, swap: null, restSwap: null,
+            const at = Date.now();
+            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassOn(false),
+                map: item.shown ? root.orbMotionMapAt - at : null,
+                window: root.orbMotionWindow === null ? null : root.orbMotionWindowAt - at,
+                listening: item.orbPhase === "listening" ? 0 : null, polish: null, restPolish: null, swap: null, restSwap: null,
                 presented: null, end: null, hidden: null, done: false, swaps: [] };
             root.orbMotionRecords.push(root.orbMotionCurrent);
         }
@@ -1102,7 +1111,12 @@ Scope {
             if (record === null || record.end !== null) return;
             if (root.orbMotionItem.rest === (record.phase === "open" ? 1 : 0)) record.end = root.orbMotionSince();
         }
+        function onOrbPhaseChanged() {
+            const record = root.orbMotionCurrent;
+            if (record !== null && record.listening === null && root.orbMotionItem.orbPhase === "listening") record.listening = root.orbMotionSince();
+        }
         function onShownChanged() {
+            if (root.orbMotionItem.shown) root.orbMotionMapAt = Date.now();
             const record = root.orbMotionCurrent;
             if (record !== null && record.phase === "close" && !root.orbMotionItem.shown) record.hidden = root.orbMotionSince();
         }
