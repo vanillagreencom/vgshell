@@ -5,11 +5,13 @@
 #
 # Through the acme.appearance fixture the row writes a corner radius of 12
 # and reads it in the file, in the capability, in the window radius token,
-# in a flyout's token at 12 * 0.75 = 9, in a menu entry that follows its
-# menu, in the nested Hyprland's rounding and in its group tab rounding at
-# half the radius times the layer's highest monitor scale; it reads that the
-# capability refuses Use my Hyprland value for the control radius and writes
-# nothing, that a motion style reaches the Hyprland preset, and that an
+# in a flyout's token left at the theme's 0, in the nested Hyprland's
+# rounding and in its group tab rounding at half the radius times the
+# layer's highest monitor scale; it reads that the capability refuses Use my
+# Hyprland value for the control radius and a card shape outside Rounded and
+# Square and writes nothing, that a Square card shape is written beside the
+# corner radius with Rounded read while none is stored, that a motion style
+# reaches the Hyprland preset, and that an
 # unset puts the theme's values back. An interface font of the bundled
 # JetBrains Mono reaches the reading text, and one of the bundled Inter
 # Variable the capitals of the bar and of labels while code keeps the
@@ -224,6 +226,13 @@ expect_poll "Hyprland's window rounding is the user's 12" 12 hypr_int decoration
 expect_poll "Hyprland's group tabs take half the radius times the highest scale" ok app_groupbar
 expect "Use my Hyprland value is refused for the control radius" refused app_refused '{"key":"controlRadius","value":"hyprland"}'
 expect "a refused value leaves the user file as it was" '{"windowRadius": 12}' app_saved
+expect "the card shape reads Rounded with nothing stored" rounded app_source cardShape
+expect "a card shape outside Rounded and Square is refused" refused app_refused '{"key":"cardShape","value":"round"}'
+expect "a Square card shape is written" ok app_set '{"key":"cardShape","value":"square"}'
+expect "the user file holds the card shape beside the corner radius" '{"cardShape": "square", "windowRadius": 12}' app_saved
+expect "the card shape reads as the user's" user app_source cardShape
+expect "the card shape is unset" ok app_unset cardShape
+expect "the user file drops the card shape" '{"windowRadius": 12}' app_saved
 expect "the Snappy style is written" ok app_set '{"key":"motionStyle","value":"snappy"}'
 expect_poll "the Snappy style reaches the Hyprland preset token" '"snappy"' ipc smoke themeValue hyprland.motion.preset
 expect "the style is unset" ok app_unset motionStyle

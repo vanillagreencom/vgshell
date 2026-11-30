@@ -2,10 +2,13 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// UI pane: the corner radius of buttons, text fields and segmented
-// controls over the theme, Set by theme until the user moves it, with a
-// preview of the three. Bar items and checkboxes keep the theme's. The
-// slider runs between the bounds the `appearance` capability lends.
+// UI pane: the corner of every rounded control, card and panel over the
+// theme, Set by theme until the user moves it, and the shape of the
+// launcher and notification cards, with a preview of controls of several
+// sizes, since one value rounds a small part to a pill before a large one.
+// The slider runs between the bounds the `appearance` capability lends and
+// shows no number: the value is a corner at a 32 px reference no part may
+// draw, so the row says only whether the theme's corners are square.
 FocusScope {
     id: root
 
@@ -13,6 +16,12 @@ FocusScope {
     property string problem: ""
     readonly property var appearance: shell === null ? null : shell.appearance
     readonly property Item initialFocus: radius.slider
+    // The card shapes, in the order the select lists them.
+    readonly property var shapes: [
+        { label: "Rounded", value: "rounded" },
+        { label: "Square", value: "square" }
+    ]
+    readonly property string shape: appearance === null || appearance.values.cardShape === undefined ? "rounded" : appearance.values.cardShape
 
     function open(payloadJson) {}
     function close() {}

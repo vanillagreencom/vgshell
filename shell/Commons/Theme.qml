@@ -41,6 +41,9 @@ Singleton {
     // sources, hyprland } (ThemeLogic.withAppearance). The groups below
     // already hold the resolved values.
     readonly property var appearanceState: source.appearance
+    // The user's card shape, a string, so a look that reads it is built
+    // again only when the shape changes, not on every Appearance change.
+    readonly property string cardShape: appearanceState.values.cardShape === "square" ? "square" : "rounded"
     // VGlass, the one shared glass look (Glass.js), resolved as a plugin's
     // own look is: it follows the theme's five look inputs alone.
     // GlassSurface of qs.Ui draws it.
@@ -504,14 +507,19 @@ Singleton {
     // `appearance`: its table resolved against the active theme's
     // `scheme.mode`, `palette.accent`, `motion.scale`, `font.family.sans`,
     // the user's interface font, and `color.surfaceRaised`, and nothing
-    // else of it, converted as the shell's groups are. A binding on it
+    // else of it, and the user's card shape (ThemeLogic.SHAPE_INPUT),
+    // converted as the shell's groups are. A binding on it
     // follows the theme and answers the same values for any theme with
-    // those five.
+    // those five and the same card shape.
     // A refusal is logged and answers null, so the caller fails loudly
     // instead of drawing a look the judge did not accept. A family is drawn
     // as the judge resolved it and is never substituted.
     function appearance(table, light) {
-        const accepted = ThemeLogic.acceptAppearance(table, light, source.values);
+        // Only a table that takes the card shape reads it, so the other
+        // looks, VGlass's among them, are not built again on every
+        // Appearance change.
+        const shaped = ThemeLogic.nodeAt(table, ThemeLogic.SHAPE_INPUT) !== undefined;
+        const accepted = ThemeLogic.acceptAppearance(table, light, source.values, shaped ? { cardShape: root.cardShape } : undefined);
         if (!accepted.ok) {
             console.error("appearance: refused: " + ThemeLogic.refusalLine(accepted).replace(/^theme: refused: /, ""));
             return null;

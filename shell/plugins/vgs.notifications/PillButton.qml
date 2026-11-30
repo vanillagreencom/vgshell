@@ -50,7 +50,7 @@ T.Button {
     }
 
     background: Rectangle {
-        radius: pill.look.radius.full
+        radius: pill.look.radius.card
         scale: pill.down ? pill.look.pill.pressScale : 1
         color: pill.down ? pill.look.pill.pressed : (pill.hovered || pill.focusPreview ? pill.look.pill.hover : (pill.emphasized ? pill.look.pill.emphasized : pill.look.pill.rest))
         border.width: pill.look.pill.borderWidth

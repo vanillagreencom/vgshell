@@ -8,7 +8,7 @@ Rectangle {
 
     required property var look
 
-    radius: look.radius.md
+    radius: look.radius.plate
     color: look.highlight.plate
     border.width: look.highlight.borderWidth
     border.color: look.highlight.border

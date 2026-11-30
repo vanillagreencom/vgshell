@@ -4,6 +4,7 @@
 // judges the table named by the manifest's appearance declaration.
 // Only palette.accent, motion.scale and font.family.sans reach this table
 // from the theme; scheme.mode selects LIGHT without replacing its layout.
+// The user's card shape reaches it as `shape.round` (ThemeLogic.SHAPE_INPUT).
 
 function color(value) { return { type: "color", value: value }; }
 function length(value) { return { type: "length", value: value }; }
@@ -101,9 +102,18 @@ var TOKENS = {
         spotAngle: offset(-18)
     },
 
+    // 1 while the user's card shape is Rounded, 0 under Square.
+    shape: {
+        round: share(1)
+    },
+
     radius: {
         // Larger than any side, so a corner rounds to a pill or a circle.
         full: length(4096),
+        // The corner of every part drawn from the card's shape: the card,
+        // the list header, the action buttons and the scroll bar. A face,
+        // a mark and the toast dot keep `full`.
+        card: length("mul({radius.full}, {shape.round})"),
         clearance: length(4)
     },
 
@@ -170,7 +180,7 @@ var TOKENS = {
     // `icon` wide, centred in it, so a symbol matches an application icon;
     // people fill it as faces.
     media: {
-        size: length(40), icon: length(40), radius: length(8),
+        size: length(40), icon: length(40), radius: length("mul(8, {shape.round})"),
         avatar: { size: length(36), icon: length(28), fill: color("{face.chip}") },
         outcome: {
             size: length(20), icon: length(12), ringWidth: length(2),

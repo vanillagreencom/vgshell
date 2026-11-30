@@ -585,6 +585,12 @@ const RAISED_LOOK = Object.assign({}, LOOK, {
     color: { surfaceRaised: { type: "color", value: "#000000" } },
     card: Object.assign({}, LOOK.card, { fill: { type: "color", value: "alpha({color.surfaceRaised}, 0.5)" } })
 });
+// A look whose card follows the user's card shape: its corner is the
+// shape input times its own round corner.
+const SHAPE_LOOK = Object.assign({}, LOOK, {
+    shape: { round: { type: "number", value: 1, min: 0, max: 1 } },
+    card: Object.assign({}, LOOK.card, { corner: { type: "length", value: "mul({card.radius}, {shape.round})" } })
+});
 // The must-fail controls of the interface font check: a look that keeps a
 // fixed family of its own, beside or in place of the input.
 const FIXED_FAMILY_LOOKS = [
@@ -602,7 +608,8 @@ const LIGHT_THEME = shellTheme({ scheme: { mode: "light" }, palette: { accent: "
 // stay.
 const UNRELATED_THEME = shellTheme({ palette: { accent: "#7aa2f7", foreground: "#ff00ff", background: "#00ff00" }, font: { size: 22, family: { mono: "Courier" } }, space: { unit: 7 }, radius: { md: 9 } });
 
-// Accepted appearance rows: [label, table, light, theme, want].
+// Accepted appearance rows: [label, table, light, theme, want, the user's
+// Appearance values].
 const APPEARANCE_ACCEPTED = [
     ["dark mode keeps the table's own values and takes the accent", LOOK, LOOK_LIGHT, DARK_THEME, [["card.fill", "#151515c7"], ["card.text", "#e8e8e8ff"], ["palette.accent", "#7aa2f7ff"], ["card.edge", "#7aa2f780"], ["card.radius", 18], ["motion.open", 200]]],
     ["light mode applies the light overrides and the light accent", LOOK, LOOK_LIGHT, LIGHT_THEME, [["card.fill", "#efefefcc"], ["card.text", "#2a2a2aff"], ["card.edge", "#a8330a80"], ["card.radius", 18]]],
@@ -611,7 +618,15 @@ const APPEARANCE_ACCEPTED = [
     ["the scale doubles the plugin's durations", LOOK, LOOK_LIGHT, shellTheme({ motion: { scale: 2 } }), [["motion.open", 400]]],
     ["the theme's interface family reaches the plugin's text", FONT_LOOK, {}, shellTheme({ font: { family: { sans: "Serif" } } }), [["font.family.sans", "Serif"], ["card.title", "Serif"]]],
     // alpha(#224466, 0.5): round(127.5) = 128 = 0x80.
-    ["the theme's raised surface reaches a look that holds it", RAISED_LOOK, {}, shellTheme({ color: { surfaceRaised: "#224466" } }), [["color.surfaceRaised", "#224466ff"], ["card.fill", "#22446680"]]]
+    ["the theme's raised surface reaches a look that holds it", RAISED_LOOK, {}, shellTheme({ color: { surfaceRaised: "#224466" } }), [["color.surfaceRaised", "#224466ff"], ["card.fill", "#22446680"]]],
+    // The card shape: Rounded while nothing is stored, as under Rounded;
+    // Square squares the corners that follow it; a look without the input
+    // takes nothing from it.
+    ["a look that holds the shape draws Rounded with nothing stored", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], undefined],
+    ["a look that holds the shape draws Rounded with no shape stored", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], { glass: "on" }],
+    ["a look that holds the shape under Rounded", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], { cardShape: "rounded" }],
+    ["a look that holds the shape under Square", SHAPE_LOOK, LOOK_LIGHT, LIGHT_THEME, [["shape.round", 0], ["card.corner", 0], ["card.radius", 18]], { cardShape: "square" }],
+    ["a look without the shape under Square", LOOK, {}, DARK_THEME, [["card.radius", 18]], { cardShape: "square" }]
 ];
 
 // Refused appearance rows: [label, table, light, theme, reason, token].
@@ -626,6 +641,9 @@ const APPEARANCE_REFUSED = [
     ["light overrides setting the scale", LOOK, { motion: { scale: 0 } }, DARK_THEME, "appearance-input", "motion.scale"],
     ["light overrides setting the interface family", FONT_LOOK, { font: { family: { sans: "Serif" } } }, DARK_THEME, "appearance-input", "font.family.sans"],
     ["light overrides setting the raised surface", RAISED_LOOK, { color: { surfaceRaised: "#ffffff" } }, DARK_THEME, "appearance-input", "color.surfaceRaised"],
+    ["light overrides setting the card shape", SHAPE_LOOK, { shape: { round: 0 } }, DARK_THEME, "appearance-input", "shape.round"],
+    ["a card shape that is no number", Object.assign({}, LOOK, { shape: { round: { type: "length", value: 1 } } }), {}, DARK_THEME, "appearance-shape", "shape.round"],
+    ["a card shape that is a group", Object.assign({}, LOOK, { shape: { round: { on: { type: "number", value: 1, min: 0, max: 1 } } } }), {}, DARK_THEME, "appearance-shape", "shape.round"],
     ["an interface family that is no family", Object.assign({}, LOOK, { font: { family: { sans: { type: "color", value: "#ffffff" } } } }), {}, DARK_THEME, "appearance-font", "font.family.sans"],
     ["an interface family that is a group", Object.assign({}, LOOK, { font: { family: { sans: { text: { type: "family", value: "Serif" } } } } }), {}, DARK_THEME, "appearance-font", "font.family.sans"],
     ["a theme without a mode", LOOK, LOOK_LIGHT, {}, "appearance-theme", "scheme.mode"],
@@ -1221,8 +1239,8 @@ function verify(judge) {
     for (const text of ["", "/", "a.png", "./a.png", "~/a.png", "//a", "/a//b", "/a/", "/a/./b", "/a/../b", "/..", "/a\u0000b", null, ["/a"]])
         assert.equal(judge.isAbsolutePath(text), false, JSON.stringify(text));
 
-    for (const [label, table, light, theme, want] of APPEARANCE_ACCEPTED) {
-        const result = judge.acceptAppearance(table, light, theme);
+    for (const [label, table, light, theme, want, values] of APPEARANCE_ACCEPTED) {
+        const result = judge.acceptAppearance(table, light, theme, values);
         assert.equal(result.ok, true, `${label}: ${result.ok ? "" : judge.refusalLine(result)}`);
         for (const [token, value] of want)
             assert.deepEqual(at(result.values, token), value, `${label} ${token}`);
@@ -1412,7 +1430,7 @@ function verifyAppearance(judge) {
     // Where each value comes from, what the theme shows, and which layer
     // groups the user leaves to Hyprland.
     const plainResult = over(shipped, {}).appearance;
-    assert.deepEqual(plain(plainResult.sources), { windowRadius: "theme", borderWidth: "theme", controlRadius: "theme", motion: "theme", motionStyle: "theme", motionSpeed: "theme", windowAnimations: "hyprland", interfaceFont: "theme", terminalFont: "theme", glass: "surface", windowGlass: "hyprland", windowGlow: "hyprland", layerGlass: "theme" }, "every value from the theme, animations, window glass and glow from Hyprland, glass from each surface");
+    assert.deepEqual(plain(plainResult.sources), { windowRadius: "theme", borderWidth: "theme", controlRadius: "theme", motion: "theme", motionStyle: "theme", motionSpeed: "theme", windowAnimations: "hyprland", interfaceFont: "theme", terminalFont: "theme", cardShape: "rounded", glass: "surface", windowGlass: "hyprland", windowGlow: "hyprland", layerGlass: "theme" }, "every value from the theme, animations, window glass and glow from Hyprland, glass from each surface, the cards Rounded");
     assert.deepEqual(plain(plainResult.hyprland), { radius: true, borders: true, motion: false, glass: false, glow: false, surfaceBlur: false }, "the layer writes borders and radius and leaves animations, window glass and glow");
     assert.deepEqual(plain(plainResult.theme), { motion: true, motionStyle: "smooth", motionSpeed: 1, windowRadius: 0, borderWidth: 2, controlRadius: 0, interfaceFont: "Inter Variable" }, "the theme's own values");
     assert.equal(over(accepted({ motion: { scale: 2 } }), {}).appearance.theme.motionSpeed, 0.5, "a theme's speed is 1 / its scale");
@@ -1489,10 +1507,10 @@ function verifyAppearance(judge) {
     assert.ok(refused.refusals.every(row => row.line.startsWith("refused: ")), "each refusal is a keyed line");
     assert.deepEqual(plain(refused.values), plain(shipped.values), "refused members draw the theme");
     assert.deepEqual(plain(refused.appearance.values), {}, "refused members hold no value");
-    for (const [key, value] of [["windowRadius", 32], ["windowRadius", 0], ["windowRadius", "hyprland"], ["borderWidth", 20], ["borderWidth", "hyprland"], ["controlRadius", 16], ["motion", true], ["motion", false], ["motionStyle", "smooth"], ["motionSpeed", 0.5], ["motionSpeed", 2], ["windowAnimations", true], ["glass", "on"], ["glass", "off"], ["windowGlass", true], ["windowGlow", true],
+    for (const [key, value] of [["windowRadius", 32], ["windowRadius", 0], ["windowRadius", "hyprland"], ["borderWidth", 20], ["borderWidth", "hyprland"], ["controlRadius", 16], ["motion", true], ["motion", false], ["motionStyle", "smooth"], ["motionSpeed", 0.5], ["motionSpeed", 2], ["windowAnimations", true], ["glass", "on"], ["glass", "off"], ["windowGlass", true], ["windowGlow", true], ["cardShape", "rounded"], ["cardShape", "square"],
         ["interfaceFont", "Inter Variable"], ["terminalFont", "JetBrainsMono Nerd Font"], ["terminalFont", "Noto Sans Mono CJK JP"], ["terminalFont", "M+ 1mn"], ["interfaceFont", "x".repeat(100)]])
         assert.equal(judge.appearanceRefusal(key, value), "", key + "=" + JSON.stringify(value) + " is accepted");
-    for (const [key, value] of [["windowRadius", 33], ["windowRadius", "12"], ["windowRadius", 12.5], ["borderWidth", 0.5], ["controlRadius", 4.25], ["borderWidth", 21], ["controlRadius", 17], ["controlRadius", "hyprland"], ["motionSpeed", 0.25], ["motionSpeed", "hyprland"], ["motion", "hyprland"], ["windowAnimations", false], ["motionStyle", "none"], ["corner", 1], ["windowRadius", undefined], ["glass", true], ["glass", "auto"], ["glass", "hyprland"], ["windowGlass", false], ["windowGlass", "on"], ["windowGlow", false], ["windowGlow", "on"],
+    for (const [key, value] of [["windowRadius", 33], ["windowRadius", "12"], ["windowRadius", 12.5], ["borderWidth", 0.5], ["controlRadius", 4.25], ["borderWidth", 21], ["controlRadius", 17], ["controlRadius", "hyprland"], ["motionSpeed", 0.25], ["motionSpeed", "hyprland"], ["motion", "hyprland"], ["windowAnimations", false], ["motionStyle", "none"], ["corner", 1], ["windowRadius", undefined], ["glass", true], ["glass", "auto"], ["glass", "hyprland"], ["windowGlass", false], ["windowGlass", "on"], ["windowGlow", false], ["windowGlow", "on"], ["cardShape", "round"], ["cardShape", 0], ["cardShape", true],
         // A family: text, with nothing that ends or changes the terminal's
         // configuration line and nothing the resolver reads as a reference.
         ["terminalFont", ""], ["terminalFont", 12], ["terminalFont", ["Fira Code"]], ["terminalFont", " Fira Code"], ["terminalFont", "Fira Code "], ["terminalFont", "x".repeat(101)],

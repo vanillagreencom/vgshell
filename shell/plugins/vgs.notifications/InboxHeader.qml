@@ -27,7 +27,7 @@ Item {
     signal modeRequested(string mode)
     // The title starts on the cards' column, and never under the header's
     // own rounded end: the controls inset is the square-corner floor.
-    readonly property real titleInset: Math.max(textColumn, Math.ceil(Inset.clearing(look.header.controlsInset, look.radius.full, width, height, look.radius.clearance, titles.y)))
+    readonly property real titleInset: Math.max(textColumn, Math.ceil(Inset.clearing(look.header.controlsInset, look.radius.card, width, height, look.radius.clearance, titles.y)))
 
     implicitWidth: look.header.width
     implicitHeight: look.header.height
@@ -40,7 +40,7 @@ Item {
         anchors.fill: parent
         optIn: header.glassChoice
         fill: header.look.card.fill
-        radius: header.look.radius.full
+        radius: header.look.radius.card
         elevation: "tight"
         shadowCached: false
     }

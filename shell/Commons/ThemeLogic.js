@@ -1107,6 +1107,12 @@ var APPEARANCE_INPUTS = ["palette.accent", MOTION_SCALE, INTERFACE_FAMILY, RAISE
 // The token whose value picks the plugin's light overrides.
 var SCHEME_MODE = "scheme.mode";
 
+// The one input a look takes from the user's Appearance values rather than
+// the theme: 1 while the cards draw Rounded, the default, and 0 under
+// Square (APPEARANCE.cardShape). A look multiplies the corners that follow
+// the card's shape by it. No theme token states it.
+var SHAPE_INPUT = "shape.round";
+
 // Judge and resolve a plugin's own token table. `table` is in Tokens.js
 // leaf format; `light` is an overrides tree in document shape, applied when
 // the theme's `scheme.mode` is `light` and judged in both modes, so a defect
@@ -1116,9 +1122,13 @@ var SCHEME_MODE = "scheme.mode";
 // `font.family.sans` the table holds is a `family`, and `light` sets no
 // input, so no other theme value reaches the plugin and the plugin cannot
 // shadow what the theme gives it. An input reaches only a table that holds
-// its path. Answers { ok: true, values } or
-// one refusal whose reason starts `appearance-` or is the resolver's own.
-function acceptAppearance(table, light, theme) {
+// its path. A table that holds SHAPE_INPUT, a `number`, takes it from
+// VALUES, the accepted Appearance values (withAppearance's `values`), which
+// `light` may not set either; a caller that judges a look apart from any
+// user, as the checks do, passes none and gets the unset shape, Rounded.
+// Answers { ok: true, values } or one refusal whose reason starts
+// `appearance-` or is the resolver's own.
+function acceptAppearance(table, light, theme, values) {
     var defect = tableError(table);
     if (defect !== "")
         return refusal("appearance-table", "", defect);
@@ -1129,6 +1139,9 @@ function acceptAppearance(table, light, theme) {
     var family = nodeAt(table, INTERFACE_FAMILY);
     if (family !== undefined && family.type !== "family")
         return refusal("appearance-font", INTERFACE_FAMILY, "want=family");
+    var shape = nodeAt(table, SHAPE_INPUT);
+    if (shape !== undefined && (!isLeaf(shape) || shape.type !== "number"))
+        return refusal("appearance-shape", SHAPE_INPUT, "want=number");
     if (!isPlainObject(light))
         return refusal("appearance-light", "", "got=" + JSON.stringify(light));
     var stated = overridesOf(table, light);
@@ -1137,6 +1150,8 @@ function acceptAppearance(table, light, theme) {
     for (var i = 0; i < APPEARANCE_INPUTS.length; i++)
         if (hasOwn(stated.overrides, APPEARANCE_INPUTS[i]))
             return refusal("appearance-input", APPEARANCE_INPUTS[i], "light sets an input");
+    if (hasOwn(stated.overrides, SHAPE_INPUT))
+        return refusal("appearance-input", SHAPE_INPUT, "light sets an input");
     var mode = valueAt(theme, SCHEME_MODE);
     if (typeof mode !== "string")
         return refusal("appearance-theme", SCHEME_MODE, "got=" + JSON.stringify(mode));
@@ -1147,6 +1162,8 @@ function acceptAppearance(table, light, theme) {
             return refusal("appearance-theme", APPEARANCE_INPUTS[j], "got=undefined");
         overrides[APPEARANCE_INPUTS[j]] = value;
     }
+    if (shape !== undefined)
+        overrides[SHAPE_INPUT] = isPlainObject(values) && values.cardShape === "square" ? 0 : 1;
     return resolve(table, overrides);
 }
 
@@ -1543,6 +1560,9 @@ var APPEARANCE = {
     windowAnimations: { type: "flag", only: true, hyprland: "motion", unset: "hyprland" },
     interfaceFont: { type: "family", theme: "font.family.sans", targets: [["font.family.sans"], ["font.family.caps"]] },
     terminalFont: { type: "family" },
+    // The notification and launcher cards' shape, Rounded unless the user
+    // chooses Square; it reaches their looks as SHAPE_INPUT.
+    cardShape: { type: "choice", options: ["rounded", "square"], unset: "rounded" },
     // VGlass on every surface or on none; unset, each surface's own choice
     // decides (glassOn).
     glass: { type: "choice", options: ["on", "off"], unset: "surface" },

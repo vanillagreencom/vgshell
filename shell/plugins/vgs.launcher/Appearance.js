@@ -10,7 +10,8 @@
 // 11, body 12, heading 16). The active theme reaches this table through
 // three inputs alone, `palette.accent`, `motion.scale` and
 // `font.family.sans`, plus its `scheme.mode`, which applies LIGHT; no
-// other theme value can.
+// other theme value can. The user's card shape reaches it as `shape.round`
+// (ThemeLogic.SHAPE_INPUT).
 
 function color(value) { return { type: "color", value: value }; }
 function length(value) { return { type: "length", value: value }; }
@@ -98,11 +99,21 @@ var TOKENS = {
         flyout: { size: length(12), detail: length(12) }
     },
 
+    // 1 while the user's card shape is Rounded, 0 under Square; every
+    // corner drawn from the card's shape is multiplied by it.
+    shape: {
+        round: share(1)
+    },
+
     radius: {
         sm: length(8),
         md: length(12),
         // Larger than any side, so a corner rounds to a pill or a circle.
-        full: length(4096)
+        full: length(4096),
+        // A scroll bar's ends and a row's plate, which follow the card's
+        // shape; a caret and a glyph's dots keep `full`.
+        shaped: length("mul({radius.full}, {shape.round})"),
+        plate: length("mul({radius.md}, {shape.round})")
     },
 
     card: {
@@ -119,8 +130,10 @@ var TOKENS = {
         nearInk: color("mix(mix(#ffffff, {card.base}, {card.opacity}), {text.foreground}, {highlight.strength})"),
         width: length(640),
         // Half the header plus the padding, 17 + 18: the bare search field
-        // is a pill.
-        radius: length(35),
+        // is a pill. `radius` is the corner the card draws, the user's shape
+        // applied.
+        round: length(35),
+        radius: length("mul({card.round}, {shape.round})"),
         padding: length(18),
         gap: length(36),
         // The card's top line and its tallest height, as shares of the
@@ -195,7 +208,7 @@ var TOKENS = {
 
     tile: {
         size: length(30),
-        radius: length(9),
+        radius: length("mul(9, {shape.round})"),
         glyph: length(15),
         stroke: number(1.5, 0, 8),
         top: ink(0.07),

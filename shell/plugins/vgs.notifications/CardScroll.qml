@@ -39,7 +39,7 @@ Item {
     // header: the cards start this far down the view.
     property real topGutter: 0
     default property alias content: cards.data
-    readonly property real textColumn: Math.ceil(Inset.clearing(look.card.pad, look.radius.full, look.card.width, look.card.maxHeight, look.radius.clearance, look.card.pad))
+    readonly property real textColumn: Math.ceil(Inset.clearing(look.card.pad, look.radius.card, look.card.width, look.card.maxHeight, look.radius.clearance, look.card.pad))
     readonly property alias flickable: view
     readonly property alias cards: cards
     readonly property real fadeExtent: Math.min(look.stack.fadeHeight, view.height / 2)
@@ -178,7 +178,7 @@ Item {
         wide: root.look.scrollbar.wide
         minLength: root.look.scrollbar.minHeight
         color: root.look.text.foreground
-        radius: root.look.radius.full
+        radius: root.look.radius.card
         idleOpacity: root.look.scrollbar.idle
         movingOpacity: root.look.scrollbar.moving
         activeOpacity: root.look.scrollbar.active
