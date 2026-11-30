@@ -53,32 +53,55 @@ Item {
     readonly property bool wanted: service !== null && screen !== null
         && service.bubbleWanted && service.callPlaced && (menuOpened || screen.name === service.focusedOutput)
     // The open and the close: 1 at rest, 0 the look's `orb.rise` under it.
-    // It follows `wanted` over the look's `orb.move`. While it falls after a
-    // close the overlay still draws whole as it sinks, but presents nothing
-    // and takes no pointer; it hides at 0. The open and the close draw the
-    // orb whole on every frame: a fading orb lets the window show through
-    // its disc, which then reads as two halves over a half-light window.
-    property real rest: wanted ? 1 : 0
-    Behavior on rest { NumberAnimation { duration: root.look.orb.move; easing.type: root.look.orb.moveEasing } }
-    // Keeps the animation driver running while the call is wanted on this
-    // screen and its console read has not yet placed it, so the open's move
-    // ticks as soon as the new window's first frame returns. A started
-    // animation reaches a stopped driver only through two queued calls
-    // (Qt 6.12.1 QQmlAnimationTimer::registerAnimation queues
-    // startAnimations, QUnifiedTimer::startAnimationTimer queues
-    // startTimers), and each open's new window holds the GUI thread through
-    // its first frame (QSGRenderThread::sync in an expose). With the driver
-    // stopped, `rest` started only after that frame: Home's render-loop log
-    // of the jarvis-bubble opens (VGS-2660 diagnostic, 2026-11-30) reads
-    // "- done with handleExposure()" then "- animationStarted()" in 9 of
-    // 10 Gallery-hidden opens, and the tenth, its driver already running,
-    // moved on its first frame. The animation has no handler; it only
-    // runs, on the focused screen, until the placed call's `rest` has left
-    // 0, or for the call while its console read fails.
+    // It follows `restTarget` over the look's `orb.move` and `moveEasing`,
+    // from where it stood when the target changed, by the time since that
+    // change. While it falls after a close the overlay still draws whole
+    // as it sinks, but presents nothing and takes no pointer; it hides at
+    // 0. The open and the close draw the orb whole on every frame: a fading
+    // orb lets the window show through its disc, which then reads as two
+    // halves over a half-light window.
+    property real rest: 0
+    readonly property real restTarget: wanted ? 1 : 0
+    property real restFrom: 0
+    property double restSince: 0
+    onRestTargetChanged: {
+        restFrom = rest;
+        restSince = Date.now();
+        moveRest();
+    }
+    // A move of no duration, at motion scale zero, lands in the change's
+    // own turn. Easing.valueForProgress clamps its progress to 0..1 (Qt
+    // 6.12.1 qqmlvaluetype.cpp, QEasingCurve::valueForProgress).
+    function moveRest() {
+        const run = Date.now() - restSince;
+        rest = run >= look.orb.move ? restTarget
+            : restFrom + (restTarget - restFrom) * Easing.valueForProgress(look.orb.moveEasing, run / look.orb.move);
+    }
+    // Moves `rest`, and runs from the call being wanted on this screen,
+    // before its console read places it, so the open's first step needs no
+    // animation started at `wanted`. A started animation joins the driver
+    // only through a queued call (Qt 6.12.1 QQmlAnimationTimer::
+    // registerAnimation queues startAnimations), and the open's new window
+    // can take its expose first, which holds the GUI thread through its
+    // first frame and then advances the driver once
+    // (QSGThreadedRenderLoop::handleExposure, polishAndSync after the
+    // sync). An animation started at `wanted` then misses that advance and
+    // moves only on the driver's next tick, after the second frame: in the
+    // jarvis-bubble orb-motion recordings at 8e52aa83e, every Gallery-hidden
+    // open whose first state message landed after the first frame drew 0
+    // on its first two frames. This one is already running, so that advance
+    // moves `rest`. It also keeps the driver running while the call waits
+    // for placement: a stopped driver starts only through a second queued
+    // call (QUnifiedTimer::startAnimationTimer queues startTimers), and
+    // Home's render-loop log of the opens (2026-11-30) reads
+    // "- done with handleExposure()" then "- animationStarted()" in 9 of 10.
+    // `running` holds through the console read's answer: there `rest` is
+    // still 0, whichever of `callPlaced` and `restTarget` updates first.
     FrameAnimation {
-        running: root.service !== null && root.screen !== null && root.service.bubbleWanted
+        running: root.rest !== root.restTarget || root.service !== null && root.screen !== null && root.service.bubbleWanted
             && (root.menuOpened || root.screen.name === root.service.focusedOutput)
             && (!root.service.callPlaced || root.rest === 0)
+        onTriggered: if (root.rest !== root.restTarget) root.moveRest()
     }
     // Whether the layer maps the overlay (LayerHost reads `shown`): while
     // it is wanted and while it closes. Read rest directly so a wanted
