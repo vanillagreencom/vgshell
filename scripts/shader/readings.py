@@ -30,8 +30,9 @@ by foreign GPU use or clocks after a retake, or lacks load evidence.
 A within-ceiling reading keeps its verdict, and costly GPU controls
 must exceed the ceiling at any load.
 Report mode reads one directory of a scene that has no ceiling record:
-its off and on readings and each scene's load, judged against nothing; a
-scene with no quiet attempt exits 77.
+its off and on readings, the on scene's whole GPU frame time, the time a
+frame budget is judged by, and each scene's load, judged against nothing;
+a scene with no quiet attempt exits 77.
 Software devices exit 77; absent samples fail.
 """
 import argparse
@@ -167,6 +168,7 @@ def measure(root, identity=None, *, calibrating=False, modes=None):
     return {
         "backend": scenes[1]["on"]["backend"], "device": scenes[1]["on"]["device"],
         "readings": {str(scale): reading(rows["on"], rows["off"]) for scale, rows in scenes.items()},
+        "gpu_frame_ms": {str(scale): percentile(rows["on"]["gpu_frame_ms"]) for scale, rows in scenes.items()},
         "costly_control": {str(scale): reading(rows["costly"], rows["off"])
                            for scale, rows in scenes.items()} if "costly" in modes else {},
         "gpu_null_readings_ms": {str(scale): reading(rows["null"], rows["off"], resolved=False)["gpu_cost_ms"]
@@ -356,7 +358,7 @@ def report(root):
     readings, judged against nothing."""
     loads = scene_loads(root, "/".join(root.parts[-3:]), REPORT_MODES)
     run = measure(root, modes=REPORT_MODES)
-    return dict(record(run, None), readings=run["readings"], scene_loads=loads)
+    return dict(record(run, None), readings=run["readings"], gpu_frame_ms=run["gpu_frame_ms"], scene_loads=loads)
 
 
 def main():
