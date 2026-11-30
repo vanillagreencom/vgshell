@@ -6,7 +6,8 @@
 # change selection of table rows and nested smoke rows, row record reuse
 # across a stopped run and a restack, the nested smoke runner's --rows
 # expansion, --skip-unprepared, scratch paths, the row weight bound, the
-# stop's deadline and the reap of a killed run's scratch.
+# stop's deadline, the shared hold during shutdown and the reap of a
+# killed run's scratch.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -937,6 +938,80 @@ PY
   "${base_env[@]}" git -C "$dir" commit -q -m jobs-rows
 }
 
+# Every row keeps the quiet-host hold, vgs-smoke-hold in the common git
+# directory, shared while it runs, as a smoke row does, so another unit's
+# timed window and the row exclude each other. A flock of the fixture's
+# hold stands in for that window. The two contenders check for contention
+# on their own lock descriptors. This works in the control's PID namespace
+# where /proc/locks did not expose the queued flocks.
+d="$tmp/row-hold"
+jobs_fixture "$d" test-row-hold.sh '"tools|held row|scripts/test-row-hold.sh|"' <<'SH'
+#!/bin/sh
+echo row-start >>.git/order
+[ -e .git/await-window ] || exit 0
+i=0
+until [ -e .git/window-probed ]; do
+  if [ "$i" -ge 50 ]; then echo no-probe >>.git/order; exit 1; fi
+  sleep 0.1
+  i=$((i + 1))
+done
+echo row-end >>.git/order
+SH
+: >"$d/.git/vgs-smoke-hold"
+: >"$d/.git/vgs-smoke-turn"
+real_flock="$(command -v flock)"
+mkdir -- "$d/flock-probe"
+cat >"$d/flock-probe/flock" <<'SH'
+#!/bin/sh
+# Before the real shared take, tell the test whether this descriptor is
+# blocked by the fixture's held window.
+if [ "${5:-}" = -s ]; then
+  probe=0
+  "$REAL_FLOCK" -n -E 75 -s "$6" || probe=$?
+  [ "$probe" -ne 0 ] || "$REAL_FLOCK" -u "$6"
+  [ "$probe" -ne 75 ] || : >"$ROW_PROBE"
+fi
+exec "$REAL_FLOCK" "$@"
+SH
+chmod +x "$d/flock-probe/flock"
+# A held window: the row starts only after the window ends.
+mkfifo "$d/.git/held" "$d/.git/release"
+(exec 9<"$d/.git/vgs-smoke-hold"; flock -x 9; echo held >"$d/.git/held"; read -r _ <"$d/.git/release"; echo window-end >>"$d/.git/order") &
+window=$!
+read -r _ <"$d/.git/held"
+(cd -- "$d" && exec "${base_env[@]}" PATH="$d/flock-probe:$(dirname -- "$node_bin"):$PATH" \
+  REAL_FLOCK="$real_flock" ROW_PROBE="$d/.git/row-blocked" VGS_VALIDATE_JOBS=2 bash scripts/validate tools --full) >"$d.out" 2>&1 &
+pid=$!
+for _ in $(seq 1 50); do [[ -e $d/.git/row-blocked ]] && break; sleep 0.1; done
+echo go >"$d/.git/release"
+wait "$window"
+status=0; wait "$pid" || status=$?
+first="$(tr '\n' ' ' <"$d/.git/order")"
+# A running row: its shared lock blocks the window until the row ends.
+: >"$d/.git/await-window"
+: >"$d/.git/order"
+(cd -- "$d" && exec "${base_env[@]}" VGS_VALIDATE_JOBS=2 bash scripts/validate tools --full) >>"$d.out" 2>&1 &
+pid=$!
+for _ in $(seq 1 50); do [[ -s $d/.git/order ]] && break; sleep 0.1; done
+(
+  exec 9<"$d/.git/vgs-smoke-hold"
+  probe=0
+  flock -n -E 75 -x 9 || probe=$?
+  printf '%s\n' "$probe" >"$d/.git/window-probe-status"
+  : >"$d/.git/window-probed"
+  flock -x 9
+  echo window >>"$d/.git/order"
+)
+second_status=0; wait "$pid" || second_status=$?
+second="$(tr '\n' ' ' <"$d/.git/order")"
+row_probe=unblocked; [[ ! -e $d/.git/row-blocked ]] || row_probe=blocked
+window_probe="$(cat -- "$d/.git/window-probe-status")"
+if [[ $status == 0 && $second_status == 0 && $row_probe == blocked && $window_probe == 75 && $first == 'window-end row-start ' && $second == 'row-start row-end window ' ]]; then
+  ok "a row waits behind a held window, and a held window waits for a running row"
+else
+  fail "row hold: exit=$status/$second_status row=$row_probe window-probe=$window_probe first=[$first] second=[$second]"; sed 's/^/        /' "$d.out"
+fi
+
 # The table selector adds the first run and copy inputs and walks sources
 # and imports in process. The last row maps the fixtures so a missing
 # dependency cannot pass via the unmapped-path full selection.
@@ -1046,7 +1121,8 @@ fi
 # validate's. secs runs from the TERM to validate's end, cleared is the
 # milliseconds from the TERM until the run's TMPDIR holds no validate root,
 # read every 0.1 s until validate ends, and freed counts the locks free
-# within 1 s of that end.
+# within 1 s of that end. Scratch removal follows the group TERM. A timed
+# exclusive take must still be blocked then and must succeed after shutdown.
 d="$tmp/jobs-deadline"
 jobs_fixture "$d" test-hold.sh '"tools|hold a|scripts/test-hold.sh a|"' '"tools|hold b|scripts/test-hold.sh b|"' <<'SH'
 #!/bin/sh
@@ -1079,6 +1155,11 @@ while [[ -z $cleared ]]; do
     sleep 0.1
   fi
 done
+hold_during=not-run
+if [[ -n $cleared ]]; then
+  hold_during=0
+  flock -x -E 75 -w 1 "$d/.git/vgs-smoke-hold" true || hold_during=$?
+fi
 status=0
 wait "$pid" || status=$?
 secs=$((SECONDS - started))
@@ -1086,10 +1167,14 @@ freed=0
 for lock in "$d/.git/lock-a" "$d/.git/lock-b"; do
   if flock -w 1 "$lock" true; then freed=$((freed + 1)); fi
 done
-if [[ $status == 143 && $freed == 2 && $secs -ge 8 && -n $cleared && $cleared -le 10000 ]]; then
-  ok "rows that ignore TERM end by KILL once the stop's deadline passes, and the scratch root goes within 10 s of the TERM"
+hold_after=0
+flock -x -E 75 -w 1 "$d/.git/vgs-smoke-hold" true || hold_after=$?
+if [[ $status == 143 && $freed == 2 && $secs -ge 8 && -n $cleared && $cleared -le 10000 &&
+      -e $d/.git/ready-a && -e $d/.git/ready-b && $hold_during == 75 && $hold_after == 0 ]]; then
+  ok "rows keep the shared hold through TERM until deadline KILL, and scratch goes within 10 s of TERM"
 else
-  fail "rows that ignore TERM: exit=$status freed=$freed secs=$secs cleared-ms=[$cleared]"; sed 's/^/        /' "$d.out"
+  fail "rows that ignore TERM: exit=$status freed=$freed secs=$secs cleared-ms=[$cleared] hold-during=$hold_during hold-after=$hold_after"
+  sed 's/^/        /' "$d.out"
 fi
 
 # A run SIGKILLed once its root and changed-paths file exist leaves both;

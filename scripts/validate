@@ -72,6 +72,11 @@
 #   and end, and prints `validate: last-pass=recorded` or
 #   `validate: last-pass=unrecorded reason=<reason>`: last_pass_record.
 #   Every executed row prints `validate: secs=<seconds> exit=<status> row=<label>`.
+#   Every executed row but the nested smoke first prints `validate: row-hold
+#   row=<label>` with `lock=shared wait_ms=<ms>` on acquisition or
+#   `lock=shared hold=none wait_ms=<ms> cause=[...]` at the shared wait bound.
+#   Either can include `turn=none turn_cause=[...]` at the turn wait bound.
+#   `refused cause=[...]` fails the row: row_hold_take.
 #   The selected rows of one run go side by side while at most
 #   VGS_VALIDATE_JOBS run and their weights in flight fit the core count,
 #   nproc. With more than one job they start heaviest first, table order
@@ -288,6 +293,75 @@ if command -v node >/dev/null; then
     { echo 'validate: node=unresolved' >&2; exit 1; }
 fi
 
+# The quiet-host hold (smoke_hold in scripts/smoke/harness.sh,
+# docs/architecture/validation.md § Latency budgets). A row's processes
+# load the host as a smoke row's do, so every row but the nested smoke's
+# worlds keeps vgs-smoke-hold shared while it runs, and another unit's
+# timed window, which takes it exclusively, starts only once no row of any
+# unit runs. The row takes the turn lock first and keeps it until its shared
+# lock is granted, so it waits only for the window already running and a
+# window that queued first, never for a stream of later windows. Each wait
+# ends at the smoke driver's no-progress bound. A turn timeout still
+# tries the shared lock. A shared timeout runs the row with `hold=none`.
+row_hold_dir="" row_hold_secs="${VGS_SMOKE_IDLE_SECS:-600}" row_hold_pid=""
+# row_lock MODE NAME: flock MODE on row_hold_dir's vgs-smoke-NAME in a
+# holder process of its own, a bash that execs a sleep keeping only the
+# lock's descriptor, so no process a row starts inherits the lock (D053)
+# and killing the holder frees it. Sets row_lock_pid on success; returns 1
+# with row_lock_cause, which starts `wait-bound` for a wait that reached
+# row_hold_secs.
+row_lock() { # MODE NAME
+  local said="" fd
+  row_lock_pid="" row_lock_cause=""
+  exec {fd}< <(exec "$BASH" -c 'flock -E 75 -w "$2" "$1" 3 || { echo "flock-status=$?"; exit; }
+    # Row-group TERM can leave the payload in teardown until group KILL.
+    if [[ $1 == -s ]]; then trap "" TERM; fi
+    echo held; exec sleep infinity >&-' row-lock "$1" "$row_hold_secs" 3<"$row_hold_dir/vgs-smoke-$2" </dev/null 2>/dev/null)
+  local pid=$!
+  IFS= read -r said <&"$fd" || said=""
+  exec {fd}<&-
+  if [[ $said == held ]]; then row_lock_pid=$pid; return 0; fi
+  if [[ $said == flock-status=75 ]]; then
+    row_lock_cause="wait-bound secs=$row_hold_secs lock=$2 mode=$1"
+  else
+    row_lock_cause="holder-said=[$said] lock=$2 mode=$1"
+  fi
+  return 1
+}
+# row_hold_take LABEL: the row's shared hold, behind the turn lock, in
+# row_hold_pid. A failure other than the bound fails the row: the hold is
+# what keeps this row's load out of another unit's timed window.
+row_hold_take() { # LABEL
+  local turn="" turn_cause="" started=$EPOCHREALTIME wait_ms
+  if row_lock -x turn; then
+    turn=$row_lock_pid
+  elif [[ $row_lock_cause == wait-bound* ]]; then
+    turn_cause=$row_lock_cause
+  else
+    printf 'validate: row-hold row=%s refused cause=[%s]\n' "$1" "$row_lock_cause"; return 1
+  fi
+  if row_lock -s hold; then
+    row_hold_pid=$row_lock_pid
+  elif [[ $row_lock_cause != wait-bound* ]]; then
+    row_hold_drop "$turn"
+    printf 'validate: row-hold row=%s refused cause=[%s]\n' "$1" "$row_lock_cause"; return 1
+  fi
+  row_hold_drop "$turn"
+  wait_ms=$(( (${EPOCHREALTIME/./} - ${started/./}) / 1000 ))
+  if [[ -n $row_hold_pid ]]; then
+    printf 'validate: row-hold row=%s lock=shared wait_ms=%s%s\n' "$1" "$wait_ms" "${turn_cause:+ turn=none turn_cause=[$turn_cause]}"
+  else
+    printf 'validate: row-hold row=%s lock=shared hold=none wait_ms=%s cause=[%s]%s\n' "$1" "$wait_ms" "$row_lock_cause" "${turn_cause:+ turn=none turn_cause=[$turn_cause]}"
+  fi
+}
+# The shared holder ignores TERM, so normal release KILLs and reaps the
+# holder directly before the row can report completion.
+row_hold_drop() { # [PID]
+  [[ -n ${1:-} ]] || return 0
+  kill -KILL "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
+
 # The world owns each row's home, XDG directories, scratch and cleanup.
 # docs/architecture/validation.md § Test isolation.
 # Package and nix use their own containers and keep the caller's image
@@ -307,7 +381,10 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
   echo "== $label"
   started=$SECONDS
   status=0
-  (
+  # The nested smoke's rows take the hold in their worlds; its windows
+  # would wait on a shared lock held here.
+  if [[ $owner != entry ]]; then row_hold_take "$label" || status=1; fi
+  ((status != 0)) || (
     if [[ $owner == container || $owner == control ]]; then
       mkdir -- "$row_home" || exit 1
       trap 'chmod -R u+rwX -- "$row_home" 2>/dev/null; rm -rf -- "${row_home:?}"' EXIT
@@ -316,7 +393,12 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
       "$@"
     elif [[ $owner == entry ]]; then
       # A parallel packaging row cannot stop a nested entry from starting.
-      "$repo/scripts/smoke/gpu-fence.sh" --fresh -- node "$repo/scripts/check-packaging.js" --installed-engine || exit "$?"
+      # It runs before the worlds, so it takes the hold as a row does.
+      row_hold_take "$label" || exit 1
+      local packaging_status=0
+      "$repo/scripts/smoke/gpu-fence.sh" --fresh -- node "$repo/scripts/check-packaging.js" --installed-engine || packaging_status=$?
+      row_hold_drop "$row_hold_pid"
+      ((packaging_status == 0)) || exit "$packaging_status"
       # Graphical runners own their output declarations before world entry.
       "$@"
     else
@@ -329,6 +411,7 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
       "$repo/scripts/smoke/gpu-fence.sh" "${declarations[@]}" -- "$BASH" "$self" --row "${VGS_VALIDATE_BASE:-}" "$path_count" "${paths[@]}" -- "$@"
     fi
   ) || status=$?
+  row_hold_drop "$row_hold_pid"
   elapsed=$((SECONDS - started))
   printf 'validate: secs=%s exit=%s row=%s\n' "$elapsed" "$status" "$label"
   return "$status"
@@ -3133,6 +3216,17 @@ done
 # validate's own stdout and stderr as it runs; any other row writes both to
 # its log, which prints whole once every row before it has printed. The
 # statuses fill failed and skipped in table order.
+# The hold's lock files, created as scripts/qml-smoke.sh's driver creates
+# them, in the common git directory every worktree's units share.
+if ! row_hold_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || [[ ! -d $row_hold_dir ]]; then
+  printf 'validate: row-hold refused cause=git-common-dir-unread repo=%s\n' "$repo" >&2; exit 1
+fi
+for lock in "$row_hold_dir/vgs-smoke-hold" "$row_hold_dir/vgs-smoke-turn"; do
+  # noclobber: of two runs that create a file at once, one creates it.
+  if [[ ! -f $lock ]] && ! (set -C; : >"$lock") 2>/dev/null && [[ ! -f $lock ]]; then
+    printf 'validate: row-hold refused cause=create-failed path=%s\n' "$lock" >&2; exit 1
+  fi
+done
 run_dir="$(scratch_dir)" || { echo 'validate: run-dir=scratch-failed' >&2; exit 1; }
 declare -A row_of_pid=() held=()
 weight_in_flight=0
