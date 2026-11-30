@@ -54,8 +54,8 @@ Item {
         && service.bubbleWanted && service.callPlaced && (menuOpened || screen.name === service.focusedOutput)
     // The open and the close: 1 at rest, 0 the look's `orb.rise` under it.
     // It follows `restTarget` over the look's `orb.move` and `moveEasing`,
-    // from where it stood when the target changed, by the time since that
-    // change. While it falls after a close the overlay still draws whole
+    // from where it stood when the target changed, by the frames drawn since
+    // that change. While it falls after a close the overlay still draws whole
     // as it sinks, but presents nothing and takes no pointer; it hides at
     // 0. The open and the close draw the orb whole on every frame: a fading
     // orb lets the window show through its disc, which then reads as two
@@ -63,20 +63,31 @@ Item {
     property real rest: 0
     readonly property real restTarget: wanted ? 1 : 0
     property real restFrom: 0
-    property double restSince: 0
+    // The move's ms so far, one frame's time per drawn frame.
+    property real restRun: 0
     onRestTargetChanged: {
         restFrom = rest;
-        restSince = Date.now();
+        restRun = 0;
         moveRest();
     }
     // A move of no duration, at motion scale zero, lands in the change's
     // own turn. Easing.valueForProgress clamps its progress to 0..1 (Qt
     // 6.12.1 qqmlvaluetype.cpp, QEasingCurve::valueForProgress).
     function moveRest() {
-        const run = Date.now() - restSince;
-        rest = run >= look.orb.move ? restTarget
-            : restFrom + (restTarget - restFrom) * Easing.valueForProgress(look.orb.moveEasing, run / look.orb.move);
+        rest = restRun >= look.orb.move ? restTarget
+            : restFrom + (restTarget - restFrom) * Easing.valueForProgress(look.orb.moveEasing, restRun / look.orb.move);
     }
+    // The most one frame moves the move, in ms: one vsync interval. After a
+    // slow frame Qt's animation driver advances one vsync and lets the
+    // animation fall behind wall time, because catching up draws a second
+    // jump (Qt 6.12.1 qsgcontext.cpp, QSGDefaultAnimationDriver::advance),
+    // so a new window's slow first frame or a GUI stall moves `rest` one
+    // step, not the time it lost. FrameAnimation's frameTime is wall time
+    // since its last tick (qquickframeanimation.cpp, maybeTick). The
+    // interval is a 60 Hz frame, the driver's own fallback: QML reads no
+    // screen refresh rate (https://doc.qt.io/qt-6/qml-qtquick-screen.html),
+    // so on a faster screen a slow frame steps one 60 Hz frame.
+    readonly property real restStep: 1000 / 60
     // Moves `rest`, and runs from the call being wanted on this screen,
     // before its console read places it, so the open's first step needs no
     // animation started at `wanted`. A started animation joins the driver
@@ -97,11 +108,17 @@ Item {
     // "- done with handleExposure()" then "- animationStarted()" in 9 of 10.
     // `running` holds through the console read's answer: there `rest` is
     // still 0, whichever of `callPlaced` and `restTarget` updates first.
+    // At motion scale zero the move lands without it, so the wait does not
+    // run it: motion scale zero stops every clock.
     FrameAnimation {
-        running: root.rest !== root.restTarget || root.service !== null && root.screen !== null && root.service.bubbleWanted
-            && (root.menuOpened || root.screen.name === root.service.focusedOutput)
+        running: root.rest !== root.restTarget || root.look.orb.move > 0 && root.service !== null && root.screen !== null
+            && root.service.bubbleWanted && (root.menuOpened || root.screen.name === root.service.focusedOutput)
             && (!root.service.callPlaced || root.rest === 0)
-        onTriggered: if (root.rest !== root.restTarget) root.moveRest()
+        onTriggered: {
+            if (root.rest === root.restTarget) return;
+            root.restRun += Math.min(frameTime * 1000, root.restStep);
+            root.moveRest();
+        }
     }
     // Whether the layer maps the overlay (LayerHost reads `shown`): while
     // it is wanted and while it closes. Read rest directly so a wanted
