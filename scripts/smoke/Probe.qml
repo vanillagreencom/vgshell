@@ -1061,6 +1061,80 @@ Scope {
         }
     }
 
+    // The Jarvis overlay's opens and closes, for jarvis-bubble's motion
+    // reading: one record per change of the content's `wanted`, its times
+    // in ms after that change. `window` when a Qt window holds the content,
+    // 0 if one already did (Quickshell builds a new one on each show,
+    // Bubble.qml's frame hooks), `polish` the first
+    // afterAnimating after that with `restPolish`, the `rest` that frame
+    // draws, `swap` the first frameSwapped with `restSwap`, `presented` the
+    // first presentation feedback, `end` when `rest` reaches its target,
+    // `hidden` when a close stops showing, and `swaps`, [ms, rest] for each
+    // frameSwapped up to the first one after `end`. afterAnimating runs on
+    // the GUI thread before the sync; frameSwapped is emitted on the render
+    // thread once a frame is queued, so its time here is the GUI thread's
+    // delivery, which a busy GUI thread delays:
+    // doc.qt.io/qt-6/qquickwindow.html#afterAnimating
+    // doc.qt.io/qt-6/qquickwindow.html#frameSwapped.
+    // Presentation feedback is asked only while the host's frame is pending
+    // (LayerHost.qml framePending), so a close records none.
+    property Item orbMotionItem: null
+    property var orbMotionRecords: []
+    property var orbMotionCurrent: null
+    readonly property QtObject orbMotionWindow: orbMotionItem === null ? null : orbMotionItem.Window.window
+    readonly property QtObject orbMotionHost: orbMotionItem === null ? null : orbMotionItem.QsWindow.window
+    function orbMotionSince() { return Date.now() - root.orbMotionCurrent.at; }
+    onOrbMotionWindowChanged: {
+        const record = root.orbMotionCurrent;
+        if (record !== null && record.window === null && orbMotionWindow !== null) record.window = root.orbMotionSince();
+    }
+    Connections {
+        target: root.orbMotionItem
+        function onWantedChanged() {
+            const item = root.orbMotionItem;
+            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: Date.now(), glass: Theme.glassOn(false),
+                window: root.orbMotionWindow === null ? null : 0, polish: null, restPolish: null, swap: null, restSwap: null,
+                presented: null, end: null, hidden: null, done: false, swaps: [] };
+            root.orbMotionRecords.push(root.orbMotionCurrent);
+        }
+        function onRestChanged() {
+            const record = root.orbMotionCurrent;
+            if (record === null || record.end !== null) return;
+            if (root.orbMotionItem.rest === (record.phase === "open" ? 1 : 0)) record.end = root.orbMotionSince();
+        }
+        function onShownChanged() {
+            const record = root.orbMotionCurrent;
+            if (record !== null && record.phase === "close" && !root.orbMotionItem.shown) record.hidden = root.orbMotionSince();
+        }
+    }
+    Connections {
+        target: root.orbMotionWindow
+        function onAfterAnimating() {
+            const record = root.orbMotionCurrent;
+            if (record === null || record.polish !== null || record.window === null) return;
+            record.polish = root.orbMotionSince();
+            record.restPolish = root.orbMotionItem.rest;
+        }
+        function onFrameSwapped() {
+            const record = root.orbMotionCurrent;
+            if (record === null || record.done) return;
+            const at = root.orbMotionSince(), rest = root.orbMotionItem.rest;
+            if (record.swap === null) {
+                record.swap = at;
+                record.restSwap = rest;
+            }
+            record.swaps.push([at, Math.round(rest * 1000) / 1000]);
+            record.done = record.end !== null;
+        }
+    }
+    Connections {
+        target: root.orbMotionHost
+        function onFeedbackPresented(serial) {
+            const record = root.orbMotionCurrent;
+            if (record !== null && record.presented === null) record.presented = root.orbMotionSince();
+        }
+    }
+
     function shortcutRegistry() {
         // The capability's key-capture alias identifies its one live registry.
         const registry = childReader.findChild(Capabilities, "vgs-shortcut-registry");
@@ -2948,6 +3022,24 @@ Scope {
         }
         function layerFrames(): string {
             return root.layerFrameSurface === null ? "absent" : String(root.layerFrames);
+        }
+        // Start the motion recorder over plugin ID's layer content with no
+        // records, or stop it for "". The reading names no screen, so a
+        // plugin with a copy on more than one screen answers `screens=N`.
+        function orbMotionWatch(id: string): string {
+            root.orbMotionItem = null;
+            root.orbMotionCurrent = null;
+            root.orbMotionRecords = [];
+            if (id === "") return "ok";
+            const entry = Layers.entries.find(e => e.pluginId === id);
+            if (entry === undefined) return "absent";
+            const screens = Object.keys(entry.screens);
+            if (screens.length !== 1) return "screens=" + screens.length;
+            root.orbMotionItem = entry.screens[screens[0]];
+            return "ok";
+        }
+        function orbMotionTrace(): string {
+            return root.orbMotionItem === null ? "absent" : root.json(root.orbMotionRecords);
         }
         function layerFrameRequest(): string {
             const id = root.layerFrameAdmission.id + 1;
