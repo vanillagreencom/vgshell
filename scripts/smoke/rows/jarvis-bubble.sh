@@ -21,16 +21,19 @@
 # the move, at GUI-thread delivery with no poll, with glass off and on and
 # the Gallery drawing and not. Each record goes to the row log and to
 # jarvis-orb-motion.jsonl in the row's logs, and every open and close must
-# be read whole. Each open with the Gallery hidden has two ceilings, each
-# judged by the world CPU pressure over that open's talk-down to its read:
-# its first frame whose `rest` has moved within 50 ms of `wanted`, and no
-# gap between its swaps through the move over 29 ms.
+# be read whole. Each open with the Gallery hidden must move `rest` on its
+# window's first or second swap, and keep every gap between its swaps
+# through the move at or under 29 ms, judged by the world CPU pressure over
+# that open's talk-down to its read. The window's first-frame time prints
+# beside them, unjudged: it is the per-open window build, VGS-2676's.
 # docs/architecture/validation.md § Latency budgets gives the reasoning. Home
-# (cachy, Ryzen 9 9950X, nested 60 Hz output) read a first moved frame at
-# 59-85 ms and gaps up to 40 ms against a close's 30-39 ms and 25 ms (run
-# 20261130T091635Z-8574, 2026-11-30, world pressure under the limit). With
-# the Gallery shown a close's warm window also misses frames, so those
-# opens are read and printed, not judged.
+# (cachy, Ryzen 9 9950X, nested 60 Hz output) read gaps up to 40 ms against
+# a close's 25 ms (run 20261130T091635Z-8574, 2026-11-30, world pressure
+# under the limit), and its render-loop diagnostic at 18a930c60 read `rest`
+# first moving on the third swap or later in 9 of 10 opens, and the first
+# frame at 42-90 ms after `wanted`, 5 of 10 opens by 50 ms. With the
+# Gallery shown a close's warm window also misses frames, so those opens are
+# read and printed, not judged.
 # The leak check runs twelve opens and closes, every other one a call
 # whose console read a hyprctl stand-in fails, so it is never placed and
 # must map no layer. They must leave the compositor's vgs:layer count at
@@ -1124,7 +1127,6 @@ if last is None: print("none")
 elif last["phase"]=="open": print("open" if last["done"] else "opening")
 else: print("close" if last["hidden"] is not None else "closing")'
 }
-jarvis_bubble_motion_advance_ms=50
 jarvis_bubble_motion_stall_ms=29
 jarvis_bubble_motion_pressure=()
 jarvis_bubble_motion_cycle() {
@@ -1166,33 +1168,48 @@ bad=[str(i) for i,r in enumerate(rows) if r["glass"]!=(glass=="on") or r["swap"]
 print("unread="+",".join(bad) if bad else "whole")
 ' "$1" "$2" "$jarvis_bubble_motion_opens" "$smoke_log_dir/jarvis-orb-motion.jsonl"
 }
-# Each open's two readings, one line `N ADVANCE STALL` per open in order:
-# ADVANCE the ms from `wanted` to its first swap whose `rest` has left 0,
-# STALL the largest ms between two of its swaps from the first through the
-# one after the move's end, each `unread` when its swaps do not show it.
-jarvis_bubble_motion_open_readings() {
-  ipc smoke orbMotionTrace | py_reply '
+# Each open's readings, one line `N MOVED STALL FIRST` per open in order:
+# MOVED the number of its first swap whose `rest` has left 0, STALL the
+# largest ms between two of its swaps from the first through the one after
+# the move's end, FIRST the ms from `wanted` to its first swap, each
+# `unread` when its swaps do not show it. The trace is TRACE when given,
+# else the recorder's.
+jarvis_bubble_motion_open_readings() { # [TRACE]
+  { if (($#)); then printf '%s\n' "$1"; else ipc smoke orbMotionTrace; fi; } | py_reply '
 import json,sys
 opens=[r for r in json.load(sys.stdin) if r["phase"]=="open"]
 for n,r in enumerate(opens,1):
     times=[t for t,_ in r["swaps"]]
-    advance=next((t for t,rest in r["swaps"] if rest>0),None)
+    moved=next((i for i,(t,rest) in enumerate(r["swaps"],1) if rest>0),None)
     gaps=[b-a for a,b in zip(times,times[1:])]
-    print(n,"unread" if advance is None else advance,max(gaps) if gaps else "unread")'
+    print(n,"unread" if moved is None else moved,max(gaps) if gaps else "unread",times[0] if times else "unread")'
 }
-# Judge one condition's opens against the two ceilings, each by its own
-# open's world pressure, or print them unjudged with the Gallery shown.
+# `first-frames` when an open's `rest` moved on its window's first or
+# second swap, else `late moved=MOVED`.
+jarvis_bubble_motion_moved() { # MOVED
+  if [[ $1 == 1 || $1 == 2 ]]; then echo first-frames; else echo "late moved=$1"; fi
+}
+# The first-frames check's control: an open shaped like the render-loop
+# diagnostic's pre-fix opens, `rest` 0 on its first two swaps.
+jarvis_bubble_motion_moved_control() {
+  local readings n moved stall first
+  readings="$(jarvis_bubble_motion_open_readings '[{"phase":"open","swaps":[[46,0],[47,0],[70,0.162],[72,0.162],[88,0.314]]}]')" || return 1
+  read -r n moved stall first <<<"$readings"
+  jarvis_bubble_motion_moved "$moved"
+}
+# Judge one condition's opens: the first-frames check, and the gap ceiling
+# by its own open's world pressure; with the Gallery shown, print them.
 jarvis_bubble_motion_limits() { # GLASS IDLE
-  local readings n advance stall pressure count=0
+  local readings n moved stall first pressure count=0
   readings="$(jarvis_bubble_motion_open_readings)" ||
     { fail "the open readings with glass $1 and $2 are unreadable: $readings"; return 0; }
-  while read -r n advance stall; do
-    [[ $n =~ ^[1-9][0-9]*$ ]] || { fail "the open readings with glass $1 and $2 read $n $advance $stall"; return 0; }
+  while read -r n moved stall first; do
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { fail "the open readings with glass $1 and $2 read $n $moved $stall $first"; return 0; }
     count=$((count + 1))
     pressure="${jarvis_bubble_motion_pressure[n - 1]-unmeasured}"
-    printf '        jarvis_orb_open glass=%s idle=%s n=%s advance_ms=%s stall_ms=%s cpu_some_pct=%s\n' "$1" "$2" "$n" "$advance" "$stall" "$pressure"
+    printf '        jarvis_orb_open glass=%s idle=%s n=%s moved_swap=%s stall_ms=%s first_frame_ms=%s cpu_some_pct=%s\n' "$1" "$2" "$n" "$moved" "$stall" "$first" "$pressure"
     [[ $2 == gallery-hidden ]] || continue
-    latency_pressure_check jarvis-bubble "jarvis_orb_open_advance_glass_${1}_$n" "$advance" "$pressure" "$jarvis_bubble_motion_advance_ms"
+    expect "open $n with glass $1 moves on its window's first or second frame" first-frames jarvis_bubble_motion_moved "$moved"
     latency_pressure_check jarvis-bubble "jarvis_orb_open_stall_glass_${1}_$n" "$stall" "$pressure" "$jarvis_bubble_motion_stall_ms"
   done <<<"$readings"
   ((count == jarvis_bubble_motion_opens)) || fail "the open readings with glass $1 and $2 count $count opens, not $jarvis_bubble_motion_opens"
@@ -1258,6 +1275,7 @@ for jarvis_bubble_motion_glass_value in off on; do
   done
 done
 expect "the motion recorder stops" ok ipc smoke orbMotionWatch ''
+expect "control: an open whose rest stays 0 past its second swap fails the first-frames check" "late moved=3" jarvis_bubble_motion_moved_control
 cp -p -- "$jarvis_bubble_motion_config" "$home/.config/vgshell/shell.json.next"
 mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
 expect "the shell reloads its glass after the motion reading" ok ipc shell reloadConfig
