@@ -17,7 +17,7 @@ Follow [runtime.md § Process](docs/architecture/runtime.md#process) for live-se
 ```sh
 scripts/validate                             # the checks the changes since the last pass reach
 scripts/validate --list                      # the same selection, printed and not run
-scripts/validate --changed <commit>          # a fix round: the checks the changes since that commit reach
+scripts/validate --changed <round-base>      # the passing commit the fix round started from, even after a failed run
 scripts/validate unit --full                 # one whole area; unit needs Qt and no Wayland session
 scripts/validate package                     # the Arch recipes in a rootless podman container
 scripts/smoke/gpu-fence.sh -- scripts/test-x.sh # one test in its own world
