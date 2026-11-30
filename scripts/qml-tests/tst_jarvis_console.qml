@@ -1331,6 +1331,7 @@ Item {
                 { tag: "uncontacted", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null }, shown: true, warning: false, link: "" },
                 { tag: "unanswered", reach: { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: checkedAt }, shown: true, warning: true, link: "", checked: true },
                 { tag: "setting", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid", checkedAt: null }, shown: true, warning: true, link: "page:vgs.jarvis/Setup/jarvisMain" },
+                { tag: "forward-confirm", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "forward-confirm-invalid", checkedAt: checkedAt }, shown: true, warning: true, link: "" },
                 { tag: "old", reach: unavailable("package-old"), shown: true, warning: true, link: "" },
                 { tag: "unanswering", reach: unavailable("package-unread"), shown: true, warning: true, link: "" },
                 { tag: "package", reach: unavailable("package"), shown: true, warning: true, link: "page:vgs.jarvis/Setup/sessionStart" },

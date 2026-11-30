@@ -19,7 +19,7 @@ Jarvis is a voice assistant for your desktop. Talk or type to the AI model you c
 - Use a private browser that asks before it submits.
 - Read conversations, coding tasks and refused actions in the Console.
 - Share your instructions, skills and memory notes with every answering AI model.
-- Start or resume Jarvis, your long-running session, and hand it work that needs it after you confirm. On a Jarvis satellite, forward that work to Jarvis main.
+- Start or resume Jarvis, your long-running session, and hand it work that needs it. On a Jarvis satellite, forward that work to Jarvis main.
 - Keep provider keys in your desktop keyring.
 - Mute Jarvis's voice and read its replies on screen.
 
@@ -54,7 +54,7 @@ Screen to cloud chooses Ask, Allow or Never for sending screen images or text ou
 
 Home folder is your Jarvis home, which holds your instructions, skills and notes. Choose a new folder there, then use Set up on the Home folder step on Setup: kendex installs the Jarvis package in the folder. On a second computer, Set up asks whether Jarvis already runs on another computer and then copies that computer's home, so both computers share one home. When the Home folder step offers Update, kendex installs the newer packages. On Setup, use Edit beside Instructions to change your instructions, your home's whole AGENTS.md. Start or resume Jarvis from the Jarvis session row on Setup; voice and chat work without Jarvis. Start Jarvis at boot and Session at boot choose whether and how it starts when you sign in.
 
-The mail tool that carries agent fleet requests comes with the Jarvis package that Set up installs. Jarvis installs nothing when it starts or opens a home folder. The computer where you set up a new home is Jarvis main, the computer that runs Jarvis; each computer that copies its home is a Jarvis satellite and starts no Jarvis session by itself. Requests forwarded to Jarvis main need your confirmation; its answers come in your Slack channel.
+The mail tool that carries agent fleet requests comes with the Jarvis package that Set up installs. Jarvis installs nothing when it starts or opens a home folder. The computer where you set up a new home is Jarvis main, the computer that runs Jarvis; each computer that copies its home is a Jarvis satellite and starts no Jarvis session by itself. The Jarvis package decides whether a forward to Jarvis main asks you first. By default it does not. Jarvis main's answers come in your Slack channel.
 
 Use Optional tools on Setup for missing tools. With GitHub Copilot, turn Copilot Memory off in [GitHub Copilot settings](https://github.com/settings/copilot/features); Details links to that account setting too. Local voice uses the system default microphone, which you can change under Sound in System Settings. Set feedback tones under Sounds in that window.
 

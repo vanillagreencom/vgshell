@@ -72,12 +72,12 @@ const TABLE = {
     "fleet.request": { sentence: "Put this request in the mailbox of your Jarvis session:\n{text}", effect: "exec", executor: "guidance", command: null, once: true, schema: { text: text } },
     // On a satellite, a machine whose Main Jarvis host names the main, the
     // package's forward route hands the request to the main Jarvis
-    // (Satellite.js). sessionGrant: the router binds the call to the live
-    // session, and a session scope requests a named sending grant that only
-    // Session's confirmation can establish (D134).
+    // (Satellite.js). forward: the router reads the package's consent mode
+    // before admission. In on mode, a session scope requests a named sending
+    // grant that only Session's confirmation can establish (D134).
     // purpose: a remember, whose note main's memory writer alone writes;
     // the forwarded record omits it.
-    "fleet.forward": { sentence: "Forward this request to Jarvis main?\n{text}", effect: "external", executor: "satellite", command: null, once: true, confirmation: true, sessionGrant: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
+    "fleet.forward": { sentence: "Forward this request to Jarvis main?\n{text}", effect: "external", executor: "satellite", command: null, once: true, forward: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
     // cleanup: the start goes through Audit.cleanup with this kind, so an
     // unwritable audit store cannot block revoking a sending grant.
     "fleet.forward.stop": { sentence: "Stop forwarding from this conversation", effect: "reversible", executor: "satellite-stop", command: null, cleanup: "stop", schema: {}, heard: [[["stop forwarding", "stop forwarding this session"], {}]] },

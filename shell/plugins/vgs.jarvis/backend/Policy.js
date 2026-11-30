@@ -212,6 +212,7 @@ function textChord(bound, symbols) {
  * names it in `grant`, and in `line` what it covers (standing); a call whose
  * key is saved is allowed with it: a physical step, a tainted turn's request
  * and an external one alike. A key that is no settings row id is not named.
+ * forwardMode is the package's current consent mode for the admitted route.
  *
  * Allow is not an execution permit: J19 must also enforce held-action
  * serialization, approval and J21's pre-action audit. Rejudge fresh targets
@@ -305,6 +306,23 @@ function decide(call, context) {
         target = { kind: input.target.kind, id: input.target.id };
         if (input.target.kind !== "terminal") scope = input.target.kind + ":" + input.target.id;
     }
+    if (refined.call.id === "fleet.forward") {
+        const clean = context.taint.kind === "clean";
+        switch (context.forwardMode) {
+        case "on":
+            // D134 sending grants cover only clean turns. Tainted turns
+            // still need approval of the exact request in on mode.
+            return clean && context.forwardGranted === true ? { kind: "allow", effect }
+                : { kind: "confirm", effect, physical: false };
+        case "off":
+            // Off removes the package's consent question, so a tainted
+            // request has no per-request approval path.
+            return clean ? { kind: "allow", effect } : { kind: "refuse", reason: "turn-taint" };
+        default:
+            // A legacy, invalid or unread package status carries no authority.
+            return { kind: "refuse", reason: "executor-unavailable" };
+        }
+    }
     const rule = PROFILES[context.profile][effect];
     const { key, line } = standing(refined, effect, target, rule === "application" && scope !== null);
     const grant = line !== null && grantKey(key) ? key : undefined;
@@ -316,9 +334,6 @@ function decide(call, context) {
         return { kind: "allow", effect };
     if (context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))
         return asked(false);
-    // REVISIT(D134): only the router's exact live-session sending grant
-    // can cover another forward; taint above still asks for this request.
-    if (refined.call.id === "fleet.forward" && context.forwardGranted === true) return { kind: "allow", effect };
     if (rule === "confirm") return asked(false);
     if (rule === "application") {
         if (!Array.isArray(context.grants) || !context.grants.every(grant => typeof grant === "string"))
@@ -356,8 +371,8 @@ function inputApprovalTarget(target) {
  * coding task's also names its agent and account as the call gives them.
  * TaskRunner resolves an omitted one at launch and releases the goal to it
  * through the release gate, whose key names the provider and account, so a
- * changed default asks there. fleet.forward takes none: its consent record
- * must cite one accepted confirmation (D134).
+ * changed default asks there. decide() rules on fleet.forward before any
+ * key, so it takes none (D147).
  */
 function standing(refined, effect, target, scoped) {
     const id = refined.call.id;

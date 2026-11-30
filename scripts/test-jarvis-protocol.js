@@ -144,6 +144,7 @@ for (const used of ["", fallback.used]) assert.equal(JSON.stringify(Protocol.acc
 const mainReach = { v: 1, type: "main-reach", gen: 0, revision: hello.revision, home: "/fixture/Jarvis", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null } };
 for (const reach of [{ kind: "main" }, mainReach.reach, { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: "2026-11-26T09:41:00Z" },
     { kind: "satellite", host: "not a host", reachable: null, cause: "setting-invalid", checkedAt: null },
+    ...["package-old", "forward-confirm-invalid"].map(cause => ({ kind: "satellite", host: "cachy", reachable: true, cause, checkedAt: null })),
     ...["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"].map(cause => ({ kind: "unavailable", host: "", cause }))])
     assert.equal(JSON.stringify(Protocol.accept(changed(mainReach, { reach }), "daemon").reach), JSON.stringify(reach));
 const cases = [

@@ -520,7 +520,9 @@ var MAIN_REACH_UNAVAILABLE = ["no-home", "package", "not-set-up", "home-link", "
 // computer is the main; a satellite whose package names the main's host,
 // whether the package last reached it (null before its first check), when
 // it last checked, as the package's ISO 8601 UTC time or null, and the
-// cause Chat's forwarding line names; or the role unread and why.
+// cause Chat's forwarding line names, which for "package-old" and
+// "forward-confirm-invalid" is the package's forward confirmation mode
+// (Satellite.js confirmCause); or the role unread and why.
 function mainReach(value) {
     if (!object(value)) return false;
     if (value.kind === "main") return Object.keys(value).length === 1;
@@ -528,7 +530,8 @@ function mainReach(value) {
     if (value.kind === "unavailable")
         return Object.keys(value).sort().join(",") === "cause,host,kind" && MAIN_REACH_UNAVAILABLE.indexOf(value.cause) !== -1;
     return value.kind === "satellite" && Object.keys(value).sort().join(",") === "cause,checkedAt,host,kind,reachable"
-        && [true, false, null].indexOf(value.reachable) !== -1 && ["", "main-unreachable", "setting-invalid"].indexOf(value.cause) !== -1
+        && [true, false, null].indexOf(value.reachable) !== -1
+        && ["", "main-unreachable", "setting-invalid", "package-old", "forward-confirm-invalid"].indexOf(value.cause) !== -1
         && (value.checkedAt === null || typeof value.checkedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value.checkedAt));
 }
 

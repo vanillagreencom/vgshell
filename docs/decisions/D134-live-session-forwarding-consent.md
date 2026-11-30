@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-12
 
-**Status**: Active
+**Status**: Active (whether a forward outside a grant asks → [D147](D147-package-setting-decides-forward-consent.md))
 
 **Research**: [VGS-2329](https://linear.app/vanillagreen/issue/VGS-2329/jarvis-voice-speaks-jarviss-answer-to-a-request-it-handed-over-or), Jarvis delegated owner decision 1794525723, covering KEN-4953 decision 1794525438, lifecycle clarification 1794531396 and settled package contract 1794532313
 

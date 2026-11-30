@@ -650,7 +650,8 @@ FocusScope {
     // unavailable route links where it is fixed, as the session row's blocks do
     // (SetupGate.SESSION_BLOCKS): a missing session program to its Repair,
     // a block of the home to the Home folder. A package that is older or
-    // did not answer has no fix in VGS, so its line links nothing.
+    // did not answer, or a forward confirmation setting the package
+    // rejects, has no fix in VGS, so its line links nothing.
     function reachText(reach) {
         if (reach === undefined || reach === null) return "";
         if (reach.kind === "main") return "This computer runs your main Jarvis.";
@@ -669,6 +670,8 @@ FocusScope {
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
             return "Jarvis cannot reach your main Jarvis: the Jarvis package in your home folder holds a [main computer name](page:vgs.jarvis/Setup/jarvisMain) it cannot read.";
+        if (reach.cause === "forward-confirm-invalid")
+            return blocked + "the Jarvis package in your home folder has a forward confirmation setting that is not on or off.";
         const destination = "Requests that need your main Jarvis go to " + reach.host + ". ";
         const checked = reach.checkedAt === null ? "" : " Checked " + Gate.sessionClock(reach.checkedAt) + ".";
         if (reach.reachable === true) return destination + "It is reachable." + checked;

@@ -83,7 +83,8 @@ world(async () => {
         const environment = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8", XDG_STATE_HOME: state,
             SSH_AUTH_SOCK: "/run/user/1000/agent.sock", OPENAI_API_KEY: "sk-fixture", TMUX: "/scratch/tmux,1,0",
             VGSHELL_RUNNER_PID: "1", DISPLAY: ":9" };
-        const s = Satellite.create({ home: () => folder, environment, acceptReach: Protocol.mainReach,
+        let isReady = true;
+        const s = Satellite.create({ home: () => folder, ready: () => isReady, environment, acceptReach: Protocol.mainReach,
             runtime: path.join(process.env.JARVIS_TEST_ROOT, "forward-runtime"),
             publish: reach => published.push(reach), log: line => logs.push(line),
             clock: { set: (fn, ms) => { timers.push(ms); return {}; }, clear() {} } });
@@ -107,6 +108,46 @@ world(async () => {
             assert.equal(s.main(), false, "a satellite is not Jarvis main");
             assert.equal(s.executor.available(), true, "a satellite offers the forward");
             assert.deepEqual(timers, [Satellite.READ_EVERY_MS], "a named main is read again on the drain's interval");
+
+            // The package's resolved forward_confirm admits the route to
+            // the role's exact destination. A mode that admits none
+            // withdraws the offer, and the reading names why. Stop retires
+            // only an on-mode grant, so off mode does not offer it.
+            const offRoute = s.executor.forwardRoute();
+            assert.deepEqual(offRoute, { home: h.folder, main: "cachy:" + h.folder, mode: "off" }, "the package default admits the route");
+            for (const [confirm, want, cause] of [["on", "on", ""], [null, null, "package-old"], ["invalid", null, "forward-confirm-invalid"], ["off", "off", ""]]) {
+                h.state({ main: "cachy:" + h.folder, forward_confirm: confirm });
+                const read = await s.executor.readForwardRoute();
+                const label = "forward_confirm " + confirm + ": ";
+                assert.equal(read?.mode ?? null, want, label + "the admitted mode");
+                assert.deepEqual(s.executor.forwardRoute(), read, label + "the current route is the one read");
+                assert.equal(s.executor.available(), want !== null, label + "the forward is offered only under an admitted mode");
+                assert.equal(s.stopExecutor.available(), want !== "off", label + "Stop is offered unless the mode is off");
+                assert.deepEqual([published.at(-1).kind, published.at(-1).cause], ["satellite", cause], label + "the role stands and the reading names the cause");
+            }
+            // A home Setup has not finished offers no forward, so its
+            // reading names no consent cause.
+            isReady = false;
+            h.state({ main: "cachy:" + h.folder, forward_confirm: null });
+            await s.executor.readForwardRoute();
+            assert.deepEqual([published.at(-1).kind, published.at(-1).cause], ["satellite", ""], "a home Setup has not finished names no consent cause");
+            assert.equal(s.executor.available(), false, "a home Setup has not finished offers no forward");
+            // The shell's own read while the daemon is stopped judges the
+            // home as the daemon does: this fixture home is not set up.
+            const once = await Satellite.readOnce({ setting: h.folder, environment, acceptReach: Protocol.mainReach, log: line => logs.push(line) });
+            assert.deepEqual([once.kind, once.cause], ["satellite", ""], "the standalone read names no consent cause for a home Setup has not finished");
+            isReady = true;
+            h.state({ main: "cachy:" + h.folder });
+            await s.executor.readForwardRoute();
+            // A refresh issued while a route read is open replaces that
+            // read, which then answers with the newer read's route.
+            const replaced = s.executor.readForwardRoute();
+            s.refresh();
+            assert.deepEqual(await replaced, offRoute, "a replaced route read answers with the read that replaced it");
+            h.state({ main: "other:" + h.folder });
+            assert.equal((await s.executor.readForwardRoute()).main, "other:" + h.folder, "another main is another route");
+            h.state({ main: "cachy:" + h.folder });
+            await s.executor.readForwardRoute();
 
             h.state({ main: "cachy:" + h.folder, reachable: false, checked_at: "2026-11-26T09:41:00Z" });
             s.refresh();
@@ -136,6 +177,16 @@ world(async () => {
             const judged = cp.spawnSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import forward; [forward.checked_record(sys.argv[2], confirm) for confirm in (False, True)]",
                 packageLib, checked], { encoding: "utf8", env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
             assert.equal(judged.status, 0, "the current package accepts individual consent with the confirm setting off and on: " + judged.stderr);
+            // Off mode hands the request with no confirmation, which the
+            // package's judge accepts only while its setting is off.
+            assert.equal((await new Promise(resolve => s.executor.start({ id: "fleet.forward", args: { text: "Off-mode request." } },
+                resolve, () => ({ kind: "allow" }), undefined, { request: { ref: confirmed.ref, at: confirmed.at } }))).outcome, "completed");
+            assert.deepEqual(forwards().at(-1).record, { v: 1, request: { ref: confirmed.ref, at: confirmed.at, text: "Off-mode request." } },
+                "an off-mode record carries its request alone");
+            fs.writeFileSync(checked, JSON.stringify(forwards().at(-1).record));
+            const offJudged = cp.spawnSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import forward; forward.checked_record(sys.argv[2], False)",
+                packageLib, checked], { encoding: "utf8", env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+            assert.equal(offJudged.status, 0, "the current package accepts an off-mode record: " + offJudged.stderr);
             // The main reads a first voice-request: line as the caller and a
             // forwarded-request: line as the forward's own: text that writes
             // either, anywhere and in any case, never reaches the package.
@@ -237,7 +288,8 @@ world(async () => {
         const waits = {}, replies = [{ key: key("f"), request: "other", answer: "other", text: "x".repeat(24000) }];
         const ledger = path.join(h.folder, "receipts.json");
         const read = () => fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, "utf8")) : [];
-        function snapshot(forward) { h.state({ main: selected, reachable: true, waits, answers: replies, forward, waiter }); }
+        // On mode, as most records this world sends cite a confirmation.
+        function snapshot(forward) { h.state({ main: selected, reachable: true, waits, answers: replies, forward, waiter, forward_confirm: "on" }); }
         const start = () => Satellite.create({ home: () => h.folder, acceptReach: Protocol.mainReach,
             runtime: path.join(process.env.JARVIS_TEST_ROOT, "answer-runtime"),
             environment: { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: "/scratch/unused-agent.sock" },
@@ -256,17 +308,19 @@ world(async () => {
         let s = start();
         const callsFor = digit => h.calls().filter(call => call.argv[0] === "forward-wait" && call.argv.includes(key(digit)));
 
-        function send(digit) {
+        // An off-mode forward (the package default) arrives with its
+        // request alone: no confirmation and no session binding.
+        function send(digit, off) {
             const at = "2026-11-19T01:00:00.000Z";
             return new Promise(resolve => s.executor.start({ args: { text: "Fixture request." } }, resolve,
-                () => ({ kind: "allow" }), undefined, { request: { ref: digit, at },
+                () => ({ kind: "allow" }), undefined, off ? { request: { ref: digit, at } } : { request: { ref: digit, at },
                     confirmation: { ref: digit, at, method: "physical" }, session: s.session() }));
         }
 
-        async function issue(digit, exit = 0) {
+        async function issue(digit, exit = 0, off = false) {
             waits[key(digit)] = null;
             snapshot({ key: key(digit), exit });
-            const result = await send(digit);
+            const result = await send(digit, off);
             assert.equal(result.outcome, "completed");
             await until(() => callsFor(digit).length === 1, "the package starts a wait for " + digit);
             assert.equal(callsFor(digit)[0].env.SSH_AUTH_SOCK, undefined, "the local wait takes no SSH agent");
@@ -288,7 +342,7 @@ world(async () => {
             s.sync(live);
             s.refresh();
             await until(() => timer !== null, "initial reach read");
-            await issue("1");
+            await issue("1", 0, true);
             await issue("2", 75);
             assert.deepEqual(visible, [[7, true]], "two pending requests share a waiting line");
             await ready("2", true);
@@ -532,7 +586,7 @@ world(async () => {
     const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     function leaseWorld(Satellite, Session = load(path.join(tree, "shell/plugins/vgs.jarvis/Session.js"))) {
         const w = { runtime: fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "forward-lease-")), folder: home().folder,
-            main: "cachy:/srv/jarvis", records: [], logs: [], fatalErrors: [], unread: false, onUnread() {}, published: [], statusReads: 0 };
+            main: "cachy:/srv/jarvis", confirm: "on", records: [], logs: [], fatalErrors: [], unread: false, onUnread() {}, published: [], statusReads: 0 };
         let state = Session.initial(), at = 0;
         w.s = Satellite.create({ home: () => w.folder, runtime: w.runtime,
             environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
@@ -545,7 +599,7 @@ world(async () => {
                 w.statusReads++;
                 if (w.unread && argv.includes("status")) return { kind: "exited", code: 1, stdout: "", stderr: "" };
                 return { kind: "exited", code: 0, stdout: JSON.stringify({ v: 1, role: "satellite", main: w.main.split(":")[0], reachable: true,
-                    cause: null, checked_at: null }), stderr: "" };
+                    cause: null, checked_at: null, forward_confirm: w.confirm }), stderr: "" };
             } });
         // The package's role, read as the daemon reads it at a hello: the
         // status read has answered and its reading is taken, published or,
@@ -650,7 +704,10 @@ world(async () => {
             ["lease-ended", w => w.event({ type: "lease-ended" }), "none"],
             ["shutdown", w => w.s.close(), "none"],
             ["main", async w => { w.main = "other:/srv/jarvis"; await w.read(); }, "rebound"],
-            ["home", async w => { w.folder = home().folder; await w.read(); }, "rebound"]
+            ["home", async w => { w.folder = home().folder; await w.read(); }, "rebound"],
+            // Stop is not offered outside on mode, so leaving it retires the
+            // grant, and a return to on needs a new confirmation.
+            ["confirm-off", async w => { w.confirm = "off"; await w.read(); }, "rebound"]
         ]) {
             w = leaseWorld(Satellite);
             await w.ready;
@@ -906,7 +963,7 @@ world(async () => {
         ["session-lease-partial", satelliteFile, "} catch (error) { retireLease(); throw error; }", "} catch (error) { throw error; }", leasePublication],
         ["session-lease-private", satelliteFile, "!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077) !== 0", "false", leasePublication],
         ["session-lease-retire-error", satelliteFile, 'fatal(new Error("jarvis: satellite=lease-retire cause=" + (error.code || "ownership")));', 'log("fixture retirement ignored");', grantEnds],
-        ["session-stop-unread", satelliteFile, "available: () => !closed && voiceSession !== null && satellite(),", "available: forwarding,", Satellite => stopRegrant(Satellite)],
+        ["session-stop-unread", satelliteFile, 'available: () => !closed && voiceSession !== null && satellite() && admitted?.mode !== "off",', "available: forwarding,", Satellite => stopRegrant(Satellite)],
         ["forward-authorize", satelliteFile, '        if (authority.kind !== "allow") return failed(authority.reason);\n', "", Satellite => stopRegrant(Satellite)],
         ["lease-refusal-code", satelliteFile, "const leaseRefusal = cause => Object.assign(new Error(cause), { code: cause });", "const leaseRefusal = cause => new Error(cause);", leasePublication],
         ["secret", satelliteFile, 'if (Redact.secret(call.args.text)) return failed("secret");', "", live],

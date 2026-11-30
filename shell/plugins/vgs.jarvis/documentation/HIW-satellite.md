@@ -1,12 +1,12 @@
 # How does a Jarvis satellite reach Jarvis main?
 
-Jarvis main is the computer that runs Jarvis, the long-running session. A Jarvis satellite is any other computer with Jarvis Voice. A satellite starts no Jarvis session by itself. On a satellite, Jarvis Voice does local work itself and forwards work that needs Jarvis to Jarvis main, each time after you confirm it. The Jarvis package in each computer's Jarvis home records which computer is Jarvis main.
+Jarvis main is the computer that runs Jarvis, the long-running session. A Jarvis satellite is any other computer with Jarvis Voice. A satellite starts no Jarvis session by itself. On a satellite, Jarvis Voice does local work itself and forwards work that needs Jarvis to Jarvis main. The Jarvis package in each computer's Jarvis home records which computer is Jarvis main and whether a forward asks you first.
 
 ```mermaid
 flowchart LR
     You[You] -->|ask on the satellite| Voice[Jarvis Voice]
     Voice -->|does local work| Satellite[This computer]
-    Voice -->|forwards after you confirm| Package[Jarvis package on this computer]
+    Voice -->|forwards| Package[Jarvis package on this computer]
     Package -->|delivers or keeps trying| Main[Jarvis on Jarvis main]
     Main -->|answers| Slack[Your Slack channel]
 ```
@@ -23,11 +23,16 @@ The Jarvis main row on Setup reads This computer on Jarvis main. On a satellite 
 
 On a satellite, Jarvis Voice still does local work itself: windows, applications, files, the screen, the private browser and coding tasks, which run on the satellite in its task terminal. [What can Jarvis Voice's AI model read and do?](HIW-ai-model.md) explains that work.
 
-Work that needs Jarvis goes to Jarvis main. A request to your agent fleet or about one of your accounts is one example. Jarvis Voice shows the request's text and asks you to confirm the forward, every time, by voice or on screen. It then hands the text to the Jarvis package and says "Let me check my main brain for that." In speech, Jarvis Voice calls Jarvis's long-running session "my main brain". The forward carries your request's words only. It does not say who spoke, and your confirmation approves the forward alone, not any action on Jarvis main.
+Work that needs Jarvis goes to Jarvis main. A request to your agent fleet or about one of your accounts is one example. The forward confirmation setting of the Jarvis package decides whether Jarvis Voice asks you first:
+
+- Off, the default: Jarvis Voice forwards the request with no question. It refuses a request from a turn that read a file, the screen, a web page or an agent's output, because no one approved that exact request. Stop forwarding is not offered, because there is nothing to stop.
+- On: Jarvis Voice shows the request's text and asks you to confirm the forward, by voice or on screen. If you allow forwarding for the live conversation, later requests in it go without a question until you say "stop forwarding", press Stop, end the conversation or turn the setting off. A request from a turn that read outside content still asks each time.
+
+Jarvis Voice then hands the text to the Jarvis package and says "Let me check my main brain for that." In speech, Jarvis Voice calls Jarvis's long-running session "my main brain". The forward carries your request's words only. It does not say who spoke. A confirmation approves the forward alone, not any action on Jarvis main.
 
 ## Memory notes on a satellite
 
-A satellite never writes its own memory. When you ask Jarvis Voice on a satellite to remember something, it forwards your words to Jarvis main as a request, after you confirm it like any forward. It then says it sent the request to Jarvis main, or that it is holding the request and will send it. It never says the note is saved. Jarvis on Jarvis main writes the note in the main home. The satellite reads the note after its copy of the home next pulls the main home's changes. Neither VGS nor the Jarvis package runs that pull, so schedule one yourself, such as an hourly `git pull` of the satellite's home.
+A satellite never writes its own memory. When you ask Jarvis Voice on a satellite to remember something, it forwards your words to Jarvis main as a request, like any forward. It then says it sent the request to Jarvis main, or that it is holding the request and will send it. It never says the note is saved. Jarvis on Jarvis main writes the note in the main home. The satellite reads the note after its copy of the home next pulls the main home's changes. Neither VGS nor the Jarvis package runs that pull, so schedule one yourself, such as an hourly `git pull` of the satellite's home.
 
 ## Delivery and the answer
 

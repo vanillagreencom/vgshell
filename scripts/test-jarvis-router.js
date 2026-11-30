@@ -137,6 +137,18 @@ world(async () => {
             allow: value => { allowed = value; }, saved,
             builds: () => builds };
     }
+    const ON_ROUTE = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on" });
+    const OFF_ROUTE = Object.freeze({ ...ON_ROUTE, mode: "off" });
+    function registerForward(router, start, forwardRoute = () => ON_ROUTE, readForwardRoute = forwardRoute) {
+        router.register("satellite", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true,
+            start, forwardRoute, readForwardRoute: async () => readForwardRoute() });
+    }
+    async function confirmForward(w) {
+        w.confirm();
+        // These in-memory reads settle on the microtask queue. Wait through
+        // that queue, then assert the action's result or refusal.
+        await new Promise(resolve => setImmediate(resolve));
+    }
     // A Jarvis home holding a stand-in for the kendex mail tool at its
     // place. Its mode file picks what a run does; each run leaves its argv,
     // folder, environment and the text file it was given under calls/; its
@@ -1264,82 +1276,209 @@ esac
         // A forward to the main Jarvis is held for the owner at the most
         // trusting level, its executor receives the start's own audit row
         // and how the owner confirmed it, and a turn forwards one.
-        ["fleet-forward", (implementation, _folder, session = Session) => {
+        ["fleet-forward", async (implementation, _folder, session = Session) => {
             for (const binding of [Object.freeze({ id: "vgs-voice:fixture", name: "Jarvis Voice fixture", home: "/fixture/home", main: "main:/fixture/home" }), null]) {
                 const w = make(implementation, session, { profile: "trusted", forwarding: () => binding });
                 const confirmations = [];
-                w.router.register("satellite", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true,
-                    start: (call, done, authorize, origin, confirmation) => {
-                        confirmations.push(confirmation);
-                        done({ outcome: "completed", content: "Completed: forwarded." });
-                    } });
+                registerForward(w.router, (call, done, authorize, origin, confirmation) => {
+                    confirmations.push(confirmation);
+                    done({ outcome: "completed", content: "Completed: forwarded." });
+                });
                 assert.ok(w.router.offer().some(row => row.id === "fleet.forward"));
-                assert.equal(w.call("fleet.forward", { text: "Rebase the lanes." }).kind, "held", "a forward waits for the owner at every level");
-                w.show(); w.time(700); w.confirm();
+                assert.equal((await w.call("fleet.forward", { text: "Rebase the lanes." })).kind, "held", "on mode waits for the owner");
+                w.show(); w.time(700); await confirmForward(w);
                 const row = w.rows().filter(entry => entry.tool === "fleet.forward" && entry.outcome === "pending").at(-1);
                 assert.equal(row.confirmed, "physical");
+                assert.equal(row.effect, "external");
                 const request = { ref: "vgs-audit:" + row.time + "#" + row.gen + ":" + row.op, at: row.time };
                 assert.deepEqual(confirmations, [{ request, session: binding,
                     confirmation: { ...request, method: "physical" } }], "the forward cites its own start row and how the owner confirmed it");
                 assert.deepEqual(w.call("fleet.forward", { text: "And another." }), { kind: "refuse", reason: "turn-limit" }, "a second forward in one turn");
                 w.newTurn();
                 if (binding === null) {
-                    let refused;
-                    assert.doesNotThrow(() => { refused = w.call("fleet.forward", { text: "Session without a live session.", scope: "session" }); });
+                    const refused = await w.call("fleet.forward", { text: "Session without a live session.", scope: "session" })
+                        .catch(error => ({ kind: "threw", message: error.message }));
                     assert.deepEqual(refused, { kind: "refuse", reason: "forward-session-unavailable" }, "a session grant needs a live session");
                 }
-                assert.equal(w.call("fleet.forward", { text: "Next turn." }).kind, "held", "individual consent covers only its own forward");
+                assert.equal((await w.call("fleet.forward", { text: "Next turn." })).kind, "held", "individual consent covers only its own forward");
             }
         }],
-        ["fleet-session-consent", implementation => {
+        ["fleet-forward-off", async implementation => {
+            const w = make(implementation, Session, { profile: "cautious" });
+            let current = OFF_ROUTE;
+            const sent = [];
+            registerForward(w.router, (_call, done, authorize, _origin, evidence) => {
+                assert.equal(authorize().kind, "allow");
+                sent.push(evidence);
+                done({ outcome: "completed", content: "Completed: forwarded." });
+            }, () => current);
+            assert.equal((await w.call("fleet.forward", { text: "Remember the fixture.", scope: "session", purpose: "remember" })).kind, "proposed");
+            assert.equal(w.runner.state.approval.kind, "none", "off mode keeps no card");
+            const row = w.rows().find(entry => entry.tool === "fleet.forward" && entry.outcome === "pending");
+            assert.deepEqual([row.decision, row.confirmed, row.effect], ["allow", "none", "external"]);
+            assert.deepEqual(sent, [{ request: { ref: "vgs-audit:" + row.time + "#" + row.gen + ":" + row.op, at: row.time } }],
+                "an unconfirmed forward carries only its own audit reference");
+            w.newTurn();
+            w.router.observe(w.runner.state.turn, ["web"]);
+            assert.deepEqual(await w.call("fleet.forward", { text: "Outside content." }), { kind: "refuse", reason: "turn-taint" });
+            assert.equal(w.runner.state.approval.kind, "none");
+            assert.equal(sent.length, 1);
+            current = ON_ROUTE;
+            w.newTurn();
+            assert.equal((await w.call("fleet.forward", { text: "Next request." })).kind, "held", "off-mode session scope grants nothing");
+        }],
+        ["fleet-forward-route", async implementation => {
+            const w = make(implementation);
+            let current = ON_ROUTE;
+            let finishRead;
+            let reading = new Promise(resolve => { finishRead = resolve; });
+            let starts = 0;
+            registerForward(w.router, (_call, done, authorize) => {
+                starts++;
+                current = ON_ROUTE;
+                const answer = authorize();
+                done({ outcome: answer.kind === "allow" ? "completed" : "failed", content: JSON.stringify(answer) });
+            }, () => current, () => reading);
+
+            const superseded = w.call("fleet.forward", { text: "Waiting for package status." });
+            assert.equal(w.call("windows.list").reason, "busy", "status admission holds the router slot");
+            current = OFF_ROUTE;
+            finishRead(ON_ROUTE);
+            assert.deepEqual(await superseded, { kind: "refuse", reason: "policy-changed" }, "a superseded reading cannot show a card");
+
+            current = null;
+            reading = null;
+            assert.deepEqual(await w.call("fleet.forward", { text: "Unavailable status." }), { kind: "refuse", reason: "executor-unavailable" });
+
+            current = reading = ON_ROUTE;
+            assert.equal((await w.call("fleet.forward", { text: "Held under on." })).kind, "held");
+            w.show(); w.time(700);
+            // A different route can have exactly the same mode.
+            current = Object.freeze({ ...ON_ROUTE, main: "main:/another/home" });
+            await confirmForward(w);
+            assert.equal(starts, 0, "a held request for a superseded route cannot start");
+            assert.equal(w.refusal().reason, "policy-changed");
+
+            w.newTurn();
+            current = reading = OFF_ROUTE;
+            assert.equal((await w.call("fleet.forward", { text: "Changed before delivery." })).kind, "proposed");
+            assert.equal(starts, 1, "the executor reached final authorization");
+            assert.equal(w.refusal().reason, "policy-changed", "the off-mode request cannot use a new on-mode route");
+
+            // Reads after admission name the same route in new objects, as
+            // a read that did not answer between them leaves it.
+            w.newTurn();
+            current = reading = ON_ROUTE;
+            assert.equal((await w.call("fleet.forward", { text: "Same route at approval." })).kind, "held");
+            w.show(); w.time(1400);
+            current = reading = Object.freeze({ ...ON_ROUTE });
+            await confirmForward(w);
+            assert.equal(starts, 2, "a read naming the same home, main and mode keeps the approval");
+            assert.equal(w.results.at(-1).outcome, "completed");
+        }],
+        ["fleet-forward-held-refresh", async implementation => {
+            const w = make(implementation);
+            let starts = 0;
+            let current = ON_ROUTE;
+            let packageRoute = ON_ROUTE;
+            registerForward(w.router, (_call, done) => {
+                starts++;
+                done({ outcome: "completed", content: "Fixture forwarded." });
+            }, () => current, () => { current = packageRoute; return current; });
+            w.router.observe(w.runner.state.turn, ["web"]);
+            assert.equal((await w.call("fleet.forward", { text: "Outside content." })).kind, "held");
+            w.show(); w.time(700);
+            packageRoute = OFF_ROUTE;
+            await confirmForward(w);
+            assert.equal(starts, 0, "a previously valid on-mode card cannot send tainted content in off mode");
+            assert.equal(w.refusal().reason, "policy-changed");
+            assert.equal(w.rows().some(row => row.tool === "fleet.forward" && row.confirmed === "physical"), false,
+                "the action rejudge refuses before its audited start");
+        }],
+        ["fleet-forward-replaced", async implementation => {
+            const w = make(implementation);
+            const old = w.runner.state.turn;
+            let finishRead;
+            const reading = new Promise(resolve => { finishRead = resolve; });
+            let forwards = 0;
+            let finishStop;
+            registerForward(w.router, () => { forwards++; }, () => ON_ROUTE, () => reading);
+            w.router.register("satellite-stop", { commands: [], timeoutMs: 1000, cancellable: false,
+                start(_call, done) { finishStop = done; } });
+            const retired = w.call("fleet.forward", { text: "Waiting for package status." });
+
+            w.newTurn();
+            const replacement = w.runner.state.turn;
+            assert.equal(replacement.gen, old.gen);
+            assert.notEqual(replacement.op, old.op);
+            const stop = Tools.match("stop forwarding");
+            const stopped = w.router.route({ kind: "tool-call", id: "local-stop", tool: stop.id, arguments: stop.args,
+                proposer: "matcher" }, { gen: replacement.gen, op: replacement.op });
+            assert.equal(stopped.kind, "proposed", "the replacement can start local revocation while status is unread");
+            assert.equal(typeof finishStop, "function");
+
+            finishRead(ON_ROUTE);
+            assert.deepEqual(await retired, { kind: "refuse", reason: "stale-turn" }, "a retired admission cannot revive after its status arrives");
+            const delivered = w.results.find(value => value.op === old.op && value.results[0].id === "model-fleet.forward");
+            assert.equal(JSON.parse(delivered?.results[0].item.content ?? "{}").reason, "stale-turn", "the retired call's brain learns it did not run");
+            assert.ok(w.rows().some(row => row.tool === "fleet.forward" && row.op === old.op && row.refusal === "stale-turn"),
+                "the retired call is audited");
+            assert.equal(w.runner.state.approval.kind, "none");
+            assert.equal(forwards, 0);
+            finishStop({ outcome: "completed", content: "Fixture forwarding stopped." });
+            assert.equal(w.results.at(-1).outcome, "completed", "the replacement keeps its executor reservation");
+            assert.equal(w.results.at(-1).results[0].id, "local-stop");
+        }],
+        ["fleet-session-consent", async implementation => {
             let binding = Object.freeze({ id: "vgs-voice:session", name: "Jarvis Voice session", home: "/fixture/home", main: "main:/fixture/home" });
             const w = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
             const sent = [];
-            w.router.register("satellite", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true,
-                start(call, done, authorize, origin, consent) { sent.push(consent); done({ outcome: "completed", content: "Completed: forwarded." }); } });
-            assert.equal(w.call("fleet.forward", { text: "First request.", scope: "session" }).kind, "held");
+            registerForward(w.router, (call, done, authorize, origin, consent) => {
+                sent.push(consent); done({ outcome: "completed", content: "Completed: forwarded." });
+            });
+            assert.equal((await w.call("fleet.forward", { text: "First request.", scope: "session" })).kind, "held");
             // Session publishes this immutable approval to the person's
             // physical/voice confirmation route. Its scope names both ends.
             assert.ok(w.runner.state.approval.text.includes(binding.id));
             assert.ok(w.runner.state.approval.text.includes(binding.main));
-            w.show(); w.time(700); w.confirm();
+            w.show(); w.time(700); await confirmForward(w);
             const original = sent[0].confirmation;
             assert.equal(original.scope, "session");
             w.newTurn();
-            assert.equal(w.call("fleet.forward", { text: "Second request." }).kind, "proposed", "confirmed session covers its next clean forward");
+            assert.equal((await w.call("fleet.forward", { text: "Second request." })).kind, "proposed", "confirmed session covers its next clean forward");
             assert.deepEqual(sent[1].confirmation, original, "the later forward keeps original grant evidence");
             assert.notEqual(sent[1].request.ref, sent[0].request.ref, "each request has its own audit identity");
             w.newTurn();
             w.router.observe(w.runner.state.turn, ["web"]);
-            assert.equal(w.call("fleet.forward", { text: "Outside content.", scope: "session" }).kind, "held", "session consent does not bypass taint");
-            w.show(); w.time(1400); w.confirm();
+            assert.equal((await w.call("fleet.forward", { text: "Outside content.", scope: "session" })).kind, "held", "session consent does not bypass taint");
+            w.show(); w.time(1400); await confirmForward(w);
             assert.equal(Object.hasOwn(sent[2].confirmation, "scope"), false, "taint confirms this request alone");
             w.newTurn();
-            assert.equal(w.call("fleet.forward", { text: "Original session grant." }).kind, "proposed");
+            assert.equal((await w.call("fleet.forward", { text: "Original session grant." })).kind, "proposed");
             assert.deepEqual(sent[3].confirmation, original, "an individual taint confirmation does not replace the live grant or cancel its queued requests");
             w.newTurn();
             binding = Object.freeze({ ...binding, main: "other:/fixture/home" });
-            assert.equal(w.call("fleet.forward", { text: "Changed main." }).kind, "held", "another main keeps individual confirmation");
+            assert.equal((await w.call("fleet.forward", { text: "Changed main." })).kind, "held", "another main keeps individual confirmation");
             w.dispatch({ type: "cancel" }); w.newTurn();
-            assert.equal(w.call("fleet.forward", { text: "Grant again.", scope: "session" }).kind, "held", "the same session can explicitly grant again");
-            w.show(); w.time(2100); w.confirm();
+            assert.equal((await w.call("fleet.forward", { text: "Grant again.", scope: "session" })).kind, "held", "the same session can explicitly grant again");
+            w.show(); w.time(2100); await confirmForward(w);
             const renewed = sent[4].confirmation;
             assert.notEqual(renewed.ref, original.ref, "the renewed grant has its own accepted confirmation");
             w.newTurn();
-            assert.equal(w.call("fleet.forward", { text: "After reconfirmation." }).kind, "proposed");
+            assert.equal((await w.call("fleet.forward", { text: "After reconfirmation." })).kind, "proposed");
             assert.deepEqual(sent[5].confirmation, renewed);
             w.newTurn();
             // Satellite retires a grant by handing out a new binding object.
             binding = Object.freeze({ ...binding });
-            assert.equal(w.call("fleet.forward", { text: "Held for this main.", scope: "session" }).kind, "held");
+            assert.equal((await w.call("fleet.forward", { text: "Held for this main.", scope: "session" })).kind, "held");
             w.show(); w.time(2800);
             binding = Object.freeze({ ...binding, home: "/another/home" });
-            w.confirm();
+            await confirmForward(w);
             assert.equal(sent.length, 6, "a changed binding cannot inherit a held confirmation");
             assert.equal(w.refusal().reason, "forward-session-changed");
             const restarted = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
-            restarted.router.register("satellite", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true, start() {} });
-            assert.equal(restarted.call("fleet.forward", { text: "New router." }).kind, "held", "restart inherits no session grant");
+            registerForward(restarted.router, () => {});
+            assert.equal((await restarted.call("fleet.forward", { text: "New router." })).kind, "held", "restart inherits no session grant");
             const stopping = make(implementation, Session, { profile: "cautious" });
             let stops = 0;
             stopping.router.register("satellite-stop", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true,
@@ -1366,7 +1505,7 @@ esac
             ["readiness-offer", 'available(row) !== null', 'registry.has(row.executor)', "readiness-offer"],
             ["readiness-route", 'value.executor = available(refined);', 'value.executor = registry.get(refined.executor);', "readiness-route"],
             ["readiness-start", 'if (available(value.refined) !== value.executor)', 'if (false)', "readiness-start"],
-            ["rejudge", "const fresh = judge(value);", "const fresh = value.decision;", "rejudge"],
+            ["rejudge", "const fresh = judge(value, e.confirmed !== undefined);", "const fresh = value.decision;", "rejudge"],
             ["lazy-denied", "get denied() { return facts.denied; }, taint", "denied: facts.denied, taint", "lazy-denied"],
             ["audit-before", "audit.before(action, launch)", "({ before: (event, start) => ({ kind: 'started', value: start() }) }).before(action, launch)", "audit-before"],
             ["safety-level-audit", 'record(value, "refuse", "cancelled", reason)',
@@ -1407,6 +1546,11 @@ esac
             ["home-whole", 'labels.includes("home") || bytes.length <= RESULT_BYTES', "bytes.length <= RESULT_BYTES", "home-help"],
             ["fleet-offer", '(id !== "fleet.request" || fleet === undefined || fleet() === true)', "true", "fleet-request"],
             ["forward-own-row", '"#" + value.turn.gen + ":" + value.turn.op', '"#" + value.turn.gen + ":0"', "fleet-forward"],
+            ["forward-route-current", "if (value.forwardRoute && !sameRoute(value.forwardRoute, value.executor.forwardRoute?.()))", "if (false)", "fleet-forward-route"],
+            ["forward-route-final", "const answer = authorize(value, e, decide(value, input));", "const answer = authorize(value, e, fresh);", "fleet-forward-route"],
+            ["forward-held-refresh", "if (confirmed && value.forwardRoute)", "if (false)", "fleet-forward-held-refresh"],
+            ["forward-replaced-admission", "if (pending !== null && pending.id === undefined && Tools.TABLE[pending.call.id].forward === true",
+                "if (false && pending !== null && pending.id === undefined && Tools.TABLE[pending.call.id].forward === true", "fleet-forward-replaced"],
             ["forward-session-binding", 'if (value.binding !== undefined && value.binding !== forwarding())', "if (false)", "fleet-session-consent"],
             ["forward-session-evidence", '{ scope: "session", ...forwardGrant.confirmation }', '{ scope: "session", ...own }', "fleet-session-consent"],
             ["forward-session-sentence", "if (grant !== undefined) text = ", "if (false) text = ", "fleet-session-consent"],
@@ -1472,7 +1616,7 @@ esac
             ["forward-confirmed", "Tools.js", 'effect: "external", executor: "satellite"', 'effect: "exec", executor: "satellite"', "ToolRouter.js", "fleet-forward"],
             ["forward-once", "Tools.js", 'executor: "satellite", command: null, once: true,', 'executor: "satellite", command: null,', "ToolRouter.js", "fleet-forward"],
             ["forward-session-grant", "Policy.js", 'context.forwardGranted === true', 'false', "ToolRouter.js", "fleet-session-consent"],
-            ["forward-session-taint", "Policy.js", 'context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect)', 'context.taint.kind === "tainted" && ["persistent", "exec", "input"].includes(effect)', "ToolRouter.js", "fleet-session-consent"],
+            ["forward-session-taint", "Policy.js", 'return clean && context.forwardGranted === true', 'return context.forwardGranted === true', "ToolRouter.js", "fleet-session-consent"],
             ["request-satellite-offer", "ComputerHelp.js", "            if (!main()) return false;\n", "", "ComputerHelp.js", "fleet-request"],
             ["request-satellite-start", "ComputerHelp.js", '        if (!main()) return failed("satellite");\n', "", "ComputerHelp.js", "fleet-request"]
         ]) {

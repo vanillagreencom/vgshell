@@ -163,7 +163,10 @@ function rig(kit, server, options = {}) {
             executions.push(call);
             done(options.fleet);
         } });
+    // An on-mode route: each forward waits on its own card.
+    const forwardRoute = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on" });
     if (options.forward) router.register("satellite", { commands: [], timeoutMs: 30000, cancellable: false, available: () => true,
+        forwardRoute: () => forwardRoute, readForwardRoute: async () => forwardRoute,
         start(call, done) {
             executions.push(call);
             done(options.forward);

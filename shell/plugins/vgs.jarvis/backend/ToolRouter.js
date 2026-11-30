@@ -15,6 +15,13 @@ function canonical(value) {
     return JSON.stringify(value);
 }
 
+// A forward route is its destination and consent mode (Satellite.js): two
+// reads naming the same three are the same route.
+function sameRoute(a, b) {
+    return a !== null && a !== undefined && b !== null && b !== undefined
+        && a.home === b.home && a.main === b.main && a.mode === b.mode;
+}
+
 // grant is the live-session binding a session grant request names.
 function sentence(call, scope, grant) {
     const template = Tools.TABLE[call.id].sentence;
@@ -90,6 +97,11 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     let closed = false;
 
     function sync(s) {
+        // A forward still reading status has proposed no action. Let a
+        // replacement turn run local revocation while the old read settles.
+        if (pending !== null && pending.id === undefined && Tools.TABLE[pending.call.id].forward === true
+                && (s.gen !== pending.turn.gen || s.turn.kind !== "thinking" || s.turn.op !== pending.turn.op))
+            pending = null;
         if (generation !== s.gen || s.conversation.kind === "ended") {
             grants = new Set();
             forwardGrant = null;
@@ -179,16 +191,26 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     }
 
     function decide(value, input) {
+        // A read for a different destination or consent mode cannot carry
+        // this proposal through either the start or pre-delivery rejudge.
+        if (value.forwardRoute && !sameRoute(value.forwardRoute, value.executor.forwardRoute?.()))
+            return { kind: "refuse", reason: "policy-changed" };
         const facts = context();
         const decision = Policy.decide(value.call, { profile: facts.profile, locked: facts.locked,
             // A getter, so the snapshot is built only when Policy reads it.
             get denied() { return facts.denied; }, taint, grants: [...grants], allowed: facts.allowed, input,
-            forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
+            forwardMode: value.forwardRoute?.mode, forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
         if (value.refined.input === null || decision.kind === "refuse") return decision;
         return { ...decision, inputTarget: Policy.inputApprovalTarget(input.target) };
     }
 
-    function judge(value) {
+    function judge(value, confirmed = false) {
+        // A held card may outlive an edit to the package. Its consent can
+        // only be used after a new read proves the same mode and destination.
+        if (confirmed && value.forwardRoute) {
+            return readForwardRoute(value.executor).then(current => sameRoute(current, value.forwardRoute)
+                ? decide(value) : { kind: "refuse", reason: "policy-changed" });
+        }
         const input = value.executor.observe === undefined ? undefined : value.executor.observe(value.call);
         return input instanceof Promise ? input.then(facts => decide(value, facts), () => ({ kind: "refuse", reason: "input-observation" })) : decide(value, input);
     }
@@ -206,8 +228,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * The guidance executor's optional topics() lists the help topics it can
      * read now, each one the help row's own rule admits, and its optional
      * fleet() must return literal true at offer for the fleet.request row.
-     * A row marked confirmation receives a fifth argument with its own
-     * request row, accepted confirmation evidence and trusted session binding.
+     * The satellite executor reads the package's route through readForwardRoute()
+     * and returns its current token through forwardRoute(). A forward receives
+     * its own request row in the fifth argument and any accepted consent.
      */
     function register(id, executor) {
         if (closed || registry.has(id) || !Object.values(Tools.TABLE).some(row => row.executor === id)
@@ -216,6 +239,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 || !executor.commands.every(command => typeof command === "string")
                 || (executor.cancellable && typeof executor.cancel !== "function")
                 || (executor.observe !== undefined && typeof executor.observe !== "function")
+                || (executor.readForwardRoute !== undefined && (id !== "satellite" || typeof executor.readForwardRoute !== "function"))
+                || (executor.forwardRoute !== undefined && (id !== "satellite" || typeof executor.forwardRoute !== "function"))
                 || (executor.topics !== undefined && (id !== "guidance" || typeof executor.topics !== "function"))
                 || (executor.available !== undefined && typeof executor.available !== "function"))
             throw new Error("jarvis: router=executor");
@@ -282,13 +307,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });
         value.executor = available(refined);
         if (value.executor === null) return refuse(value, { reason: "executor-unavailable" });
-        // A row bound to the live session snapshots that binding once; every
-        // later judge compares this snapshot, and authorize its currency.
-        if (row.sessionGrant === true) {
-            value.binding = forwarding();
-            const scoped = value.call.args.scope === "session";
-            if (scoped && value.binding === null) return refuse(value, { reason: "forward-session-unavailable" });
-            value.grantRequested = scoped && (forwardGrant === null || forwardGrant.binding !== value.binding);
+        if (row.forward === true) {
+            pending = value;
+            return admitForward(value);
         }
         const decision = judge(value);
         if (row.outbound !== undefined) {
@@ -313,15 +334,39 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         return propose(value, decision);
     }
 
-    // Both asynchronous admissions resume through the same live-turn judge.
+    async function readForwardRoute(executor) {
+        try { return await executor.readForwardRoute?.() ?? null; }
+        catch { return null; }
+    }
+
+    async function admitForward(value) {
+        value.forwardRoute = await readForwardRoute(value.executor);
+        return resumed(value);
+    }
+
+    // Asynchronous admissions resume through the same live-turn judge.
     function resumed(value, decision) {
-        if (closed || pending !== value) return { kind: "refuse", reason: "router-closed" };
+        if (closed) return { kind: "refuse", reason: "router-closed" };
+        // Only sync retires a pending admission while the router is open:
+        // a replacement turn took the slot.
+        if (pending !== value) return refuse(value, { reason: "stale-turn" });
         pending = null;
         const turn = value.turn;
         dispatch({ type: "deadline", gen: turn.gen, op: turn.op });
         const current = state();
         if (current.gen !== turn.gen || current.turn.kind !== "thinking" || current.turn.op !== turn.op)
             return refuse(value, { reason: "stale-turn" });
+        if (value.forwardRoute !== undefined) {
+            // D134's revocable session binding is separate from the chosen
+            // route. Off mode has no session authority to request or use.
+            if (value.forwardRoute?.mode === "on") {
+                value.binding = forwarding();
+                const scoped = value.call.args.scope === "session";
+                if (scoped && value.binding === null) return refuse(value, { reason: "forward-session-unavailable" });
+                value.grantRequested = scoped && (forwardGrant === null || forwardGrant.binding !== value.binding);
+            }
+            decision = decide(value);
+        }
         return propose(value, decision);
     }
 
@@ -367,7 +412,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             done("failed");
             return;
         }
-        const fresh = judge(value);
+        const fresh = judge(value, e.confirmed !== undefined);
         if (fresh instanceof Promise) {
             fresh.then(answer => {
                 if (closed || pending !== value) return;
@@ -437,19 +482,23 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                     ? Object.freeze({ labels: Policy.labels([...conversationLabels]),
                         tainted: Policy.TAINT_SOURCES.some(label => conversationLabels.has(label)) })
                     : undefined;
-                let confirmation;
-                if (Tools.TABLE[value.call.id].confirmation === true) {
+                let forward;
+                if (Tools.TABLE[value.call.id].forward === true) {
                     const request = Object.freeze({ ref: "vgs-audit:" + recorded.time + "#" + value.turn.gen + ":" + value.turn.op,
                         at: recorded.time });
-                    const own = Object.freeze({ ...request, method: value.confirmed });
-                    // REVISIT(D134): a grant cites the original accepted
-                    // confirmation, while each request keeps its own row.
-                    if (accepted && value.grantRequested)
-                        forwardGrant = { binding: value.binding, confirmation: own };
-                    const granted = !accepted || value.grantRequested;
-                    const consent = granted && forwardGrant !== null && forwardGrant.binding === value.binding
-                        ? { scope: "session", ...forwardGrant.confirmation } : own;
-                    confirmation = Object.freeze({ request, confirmation: Object.freeze(consent), session: value.binding });
+                    if (value.forwardRoute.mode === "off") forward = Object.freeze({ request });
+                    else {
+                        const own = accepted ? Object.freeze({ ...request, method: value.confirmed }) : undefined;
+                        // D134 grants cite the original accepted confirmation.
+                        // Every request still keeps its own row.
+                        if (accepted && value.grantRequested)
+                            forwardGrant = { binding: value.binding, confirmation: own };
+                        const granted = !accepted || value.grantRequested;
+                        const consent = granted && forwardGrant !== null && forwardGrant.binding === value.binding
+                            ? { scope: "session", ...forwardGrant.confirmation } : own;
+                        if (consent === undefined) throw new Error("jarvis: router=forward-consent");
+                        forward = Object.freeze({ request, confirmation: Object.freeze(consent), session: value.binding });
+                    }
                 }
                 value.executor.start(value.call, answer => {
                     if (closed) return;
@@ -477,7 +526,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                     const answer = authorize(value, e, decide(value, input));
                     if (answer.kind === "refuse") value.refusal = answer;
                     return answer;
-                }, origin, confirmation);
+                }, origin, forward);
             } catch (error) {
                 value.answer = { outcome: "failed", content: "executor-failed" };
                 done("failed");

@@ -1,9 +1,10 @@
 // The one owner of the Jarvis package's satellite contract: the
-// fleet.forward executor and the reading of this computer's role and the
-// main's reachability. The package's main-host setting alone holds the
-// role (KEN-4874); VGS keeps no copy of it. Every call is the home's
-// session command by argv (SessionCommand.place); the package owns the SSH
-// connection, the outbox, retries and the answer.
+// fleet.forward executor and the reading of this computer's role, the
+// main's reachability and the package's forward consent mode. The
+// package's main-host setting alone holds the role (KEN-4874); VGS keeps no
+// copy of it. Every call is the home's session command by argv
+// (SessionCommand.place); the package owns the SSH connection, the outbox,
+// retries and the answer.
 "use strict";
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -83,6 +84,18 @@ function refusal(verb, stderr) {
 /** Whether TEXT holds a line, trimmed and case-folded, that opens as CLAIM does. */
 function claims(text) {
     return text.split(LINES).some(line => CLAIM.test(line.trim().toLowerCase()));
+}
+
+/**
+ * The satellite reading's cause for MODE, the package's resolved
+ * forward_confirm (forward.py status: "on", "off" or "invalid"), which an
+ * older package omits
+ * (.agents/skills/jarvis/references/agent-reach.md § Status): "" for a
+ * mode that admits the route, else why none does.
+ */
+function confirmCause(mode) {
+    if (mode === "on" || mode === "off") return "";
+    return mode === undefined ? "package-old" : "forward-confirm-invalid";
 }
 
 /**
@@ -172,6 +185,16 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     let controller = null;
     let timer = null;
     const reads = new Set();
+    // The newest refresh's work. A read it replaced resolves to its route.
+    let latestRead = null;
+    // The forward route the last completed read admitted: the role's exact
+    // destination {home, main} with the package's consent mode, or null. The
+    // router compares the three values at start and at a held card's
+    // approval.
+    let admitted = null;
+    // The consent mode the last completed read gave, kept across reads that
+    // do not answer: a D134 grant lives only while it is "on".
+    let grantMode = null;
     let closed = false;
     let voiceSession = null;
     let binding = null;
@@ -551,9 +574,21 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         // in for the value it cannot read.
         if (old) value = statusValue(status.answer);
         if (value === null) return { kind: "unavailable", host: "", cause: "package-unread" };
-        const reach = reading(status.answer, value, acceptReach);
+        let reach = reading(status.answer, value, acceptReach);
         if (reach.kind === "unavailable") return reach;
         role = { folder: location.folder, value };
+        const unconfirmed = reach.kind === "satellite" && reach.cause !== "setting-invalid" ? confirmCause(status.answer.forward_confirm) : null;
+        const mode = unconfirmed === "" ? status.answer.forward_confirm : null;
+        admitted = mode === null ? null : Object.freeze({ home: role.folder, main: role.value, mode });
+        // Only on mode creates a grant, and Stop is not offered outside it,
+        // so leaving on retires the grant: a later on needs a new
+        // confirmation (docs/architecture/jarvis.md § Consent).
+        if (grantMode === "on" && mode !== "on") stopForwarding();
+        grantMode = mode;
+        // Chat names why a satellite whose main is named cannot forward. A
+        // home Setup has not finished offers no forward, so its reading
+        // names no consent cause.
+        if (unconfirmed !== null && unconfirmed !== "" && ready()) reach = { ...reach, cause: unconfirmed };
         const route = syncRoute();
         if (!closed && answer !== null && route !== null && reach.cause !== "setting-invalid") {
             const cause = await waitCapability(location, route, signal);
@@ -608,6 +643,9 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     // Each changed hello, forward and Jarvis main screen's end reads again.
     // A satellite or an unread package also gets the ordinary drain interval,
     // with an earlier read when receipt recovery clears its grace period.
+    // The work resolves to the forward route this read, or the newer read
+    // that replaced it, admitted, or to undefined for a read that did not
+    // complete for the selected home.
     function refresh() {
         if (closed) return;
         const setting = currentHome();
@@ -627,14 +665,22 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
             log("jarvis: satellite=status cause=" + (error.code || "unexpected"));
             return { kind: "unavailable", host: "", cause: "package-unread" };
         }).then(reach => {
-            if (closed || own !== controller) return;
+            if (closed) return;
+            // Only a newer refresh replaces an open controller. Its read
+            // answers for the selected home in place of this one.
+            if (own !== controller) return latestRead;
             controller = null;
             if (reach === null || setting !== currentHome()) return;
+            // Sending waits for a reading that names the main.
+            if (reach.kind !== "satellite") admitted = null;
             show(reach, setting);
             if (satellite() || reach.kind === "unavailable" && reach.cause === "package-unread")
                 timer = clock.set(() => { timer = null; refresh(); }, nextReadDelay(readAt));
+            return forwardRoute();
         }).finally(() => reads.delete(work));
         reads.add(work);
+        latestRead = work;
+        return work;
     }
 
     // The role the package last confirmed for the selected home.
@@ -676,8 +722,9 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         } else log("jarvis: satellite=answer cause=receipt-unread");
     }
 
-    // The router supplies the request's own row, the accepted consent and
-    // the exact trusted live-session binding, never model metadata.
+    // The router supplies the request's own row and, in on mode, the
+    // accepted consent and the exact trusted live-session binding, never
+    // model metadata.
     async function forward(call, confirmed, authorize) {
         if (closed) return failed("closed");
         if (Redact.secret(call.args.text)) return failed("secret");
@@ -689,9 +736,12 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         // this answer and the spawn, and a refused binding publishes no lease.
         const authority = authorize();
         if (authority.kind !== "allow") return failed(authority.reason);
-        const issuing = answer === null || voiceSession === null || confirmed.session == null ? null : {
-            request, binding: confirmed.session, gen: voiceSession.gen, ref: confirmed.request.ref,
-            route: routeOf(confirmed.session.home, confirmed.session.main), key: null, recoverAfter: Infinity
+        // Off mode hands over no session binding (no consent to cite), yet
+        // its answer still belongs to this live conversation.
+        const bound = confirmed.session ?? currentSession();
+        const issuing = answer === null || voiceSession === null || bound === null ? null : {
+            request, binding: bound, gen: voiceSession.gen, ref: confirmed.request.ref,
+            route: routeOf(bound.home, bound.main), key: null, recoverAfter: Infinity
         };
         if (issuing !== null) {
             if (issuing.route !== selectedRoute()) return failed("package-unread");
@@ -701,8 +751,11 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                 return failed("answer-receipts-full");
             if (pending.has(receiptId(issuing))) return failed("request-conflict");
         }
-        const record = { v: 1, request: { ...confirmed.request, text: call.args.text }, confirmation: confirmed.confirmation };
-        if (confirmed.confirmation.scope === "session") {
+        // Off mode carries no confirmation (the package's forward.py
+        // checked_record asks for one only while forward_confirm is on).
+        const record = { v: 1, request: { ...confirmed.request, text: call.args.text } };
+        if (confirmed.confirmation !== undefined) record.confirmation = confirmed.confirmation;
+        if (confirmed.confirmation?.scope === "session") {
             try {
                 record.session = { id: confirmed.session.id, name: confirmed.session.name, main: confirmed.session.main,
                     lease: liveLease(confirmed.session, confirmed.confirmation) };
@@ -755,22 +808,33 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         return { outcome: "unknown", content: "Unknown: the Jarvis package ended with exit " + result.code + ", so the request may be in this computer's outbox or not." };
     }
 
-    // Offering a forward requires a usable main and the package's keyed read.
+    // Offering a forward requires a usable main, an admitted consent mode
+    // and the package's keyed read.
     const forwarding = () => !closed && ready() && satellite() && last !== null && last.kind === "satellite"
-        && last.cause !== "setting-invalid" && (answer === null || waitRoute !== null && waitRoute === selectedRoute());
+        && last.cause !== "setting-invalid" && admitted !== null
+        && (answer === null || waitRoute !== null && waitRoute === selectedRoute());
+    const forwardRoute = () => !closed && ready() && satellite() ? admitted : null;
 
     return {
-        executor: { commands: [], timeoutMs: FORWARD_MS + 1000, cancellable: false,
+        // A held card's approval reads the role and status again (two
+        // local reads) before the forward starts. That read probes
+        // forward-wait only for a changed folder or main, which also changes
+        // the admitted route, so the rejudge refuses and no forward runs.
+        executor: { commands: [], timeoutMs: FORWARD_MS + 2 * LOCAL_MS + 1000, cancellable: false,
             // Read at offer, route and start.
             available: forwarding,
+            async readForwardRoute() { return await refresh() ?? null; },
+            forwardRoute,
             start(call, done, authorize, origin, confirmed) {
                 const work = forward(call, confirmed, authorize);
                 forwards.add(work);
                 void work.then(result => { done(result); refresh(); },
                     error => done(failed(error.code || "unexpected"))).finally(() => forwards.delete(work));
             } },
+        // Stop retires only a D134 grant, which off mode never creates, so
+        // off mode does not offer it. An unread mode keeps it available.
         stopExecutor: { commands: [], timeoutMs: LOCAL_MS, cancellable: false,
-            available: () => !closed && voiceSession !== null && satellite(),
+            available: () => !closed && voiceSession !== null && satellite() && admitted?.mode !== "off",
             start(_call, done) {
                 stopForwarding();
                 done({ outcome: "completed", content: "Completed: forwarding from this conversation stopped." });
@@ -799,9 +863,18 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
  * caller's; acceptReach is the wire's main-reach judge.
  */
 async function readOnce({ setting, environment, acceptReach, log }) {
+    // The daemon's readiness judgment (jarvisd.js judgeHome), so a home
+    // Setup has not finished reads the same here as from the daemon.
+    let ready = false;
+    try {
+        const folder = Home.resolve(setting, environment.HOME);
+        if (folder !== null) { Home.judge(folder); ready = true; }
+    } catch (error) {
+        if (!/^jarvis: home=/.test(error.message)) throw error;
+    }
     let reader = null;
     const reach = await new Promise(resolve => {
-        reader = create({ home: () => setting === "" ? null : setting, environment, runtime: null, acceptReach, log,
+        reader = create({ home: () => setting === "" ? null : setting, ready: () => ready, environment, runtime: null, acceptReach, log,
             clock: { set: () => null, clear() {} }, publish: resolve });
         reader.refresh();
     });

@@ -2494,7 +2494,8 @@ world(async () => {
             const recording = '"env": dict(os.environ)';
             assert.equal(packageFake.split(recording).length, 2, "record only the fake forward, without its environment");
             fs.writeFileSync(command, packageFake.replace(recording, '"env": {}'), { mode: 0o700 });
-            const status = { main: mainHost, reachable: true };
+            // On mode: these scenarios answer each forward's card.
+            const status = { main: mainHost, reachable: true, forward_confirm: "on" };
             if (forwarding) {
                 status.forward = { exit: 0, key: forwardKey };
                 status.waits = { [forwardKey]: null };

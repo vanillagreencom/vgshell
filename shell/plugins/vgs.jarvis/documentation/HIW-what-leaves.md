@@ -8,7 +8,7 @@ flowchart LR
     Voice -->|your words| Model[AI model]
     Model -->|reply text| Voice
     Voice -->|speaks| You
-    Model -->|forward, after you confirm| Main[Jarvis main]
+    Model -->|forward| Main[Jarvis main]
 ```
 
 ## The AI model
@@ -31,7 +31,7 @@ When OpenAI already receives the conversation through your selected AI account o
 
 Your provider keys stay in your desktop keyring. Jarvis Voice sends a key only to the address it was stored for.
 
-On a Jarvis satellite, a forward sends your request's words to Jarvis main through the Jarvis package, after you confirm it. Jarvis Voice refuses a request that looks like it holds a secret. [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains the forward.
+On a Jarvis satellite, a forward sends your request's words to Jarvis main through the Jarvis package. Jarvis Voice refuses a request that looks like it holds a secret. [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains the forward and when it asks you first.
 
 ## Your choices
 

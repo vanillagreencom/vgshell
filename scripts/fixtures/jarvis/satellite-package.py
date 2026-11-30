@@ -31,6 +31,9 @@ satellite.json beside itself, all keys optional:
   "reachable": the last probe's answer, true, false or null;
   "checked_at": the time status --main reports for that probe, an ISO 8601
              UTC time or null;
+  "forward_confirm": the resolved JARVIS_FORWARD_CONFIRM status --main
+             reports on a satellite (forward.py status), "off" by default,
+             or null to omit it as a package before the setting does;
   "forward": {"exit": 0} delivered, {"exit": 75, "cause": KEY} queued,
              {"exit": 2, "cause": KEY} refused. Optional "key" supplies a receipt;
              "hold_receipt": true writes the accepted request and holds stdout
@@ -123,10 +126,14 @@ if verb == "status" and "--main" in argv:
     match = judged(main)
     match = None if match == "invalid" else match
     reachable = state.get("reachable")
-    print(json.dumps({"v": 1, "role": "satellite", "main": match[1] if match else None,
-                      "reachable": reachable, "checked_at": state.get("checked_at"),
-                      "cause": "setting-invalid" if not match else "main-unreachable" if reachable is False else None,
-                      "last_answer": None, "requests": state.get("requests", []), "answers": state.get("answers", [])}))
+    status = {"v": 1, "role": "satellite", "main": match[1] if match else None,
+              "reachable": reachable, "checked_at": state.get("checked_at"),
+              "cause": "setting-invalid" if not match else "main-unreachable" if reachable is False else None,
+              "last_answer": None, "requests": state.get("requests", []), "answers": state.get("answers", [])}
+    confirm = state.get("forward_confirm", "off")
+    if confirm is not None:
+        status["forward_confirm"] = confirm
+    print(json.dumps(status))
     sys.exit(0)
 if verb == "forward" and "record" in call:
     answer = state.get("forward", {"exit": 0})

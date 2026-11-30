@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-22
 
-**Status**: Active
+**Status**: Active (why `fleet.forward` takes no key → [D147](D147-package-setting-decides-forward-consent.md))
 
 **Research**: [VGS-2728](https://linear.app/vanillagreen/issue/VGS-2728), owner Slack 1795391848.147359 ("Yes, I want an always allow option on any safety blocks/prompts.")
 

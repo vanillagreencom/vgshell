@@ -92,7 +92,7 @@ world(() => {
     // decides a call with ALLOWED, the saved keys, and expects its decision.
     // A key covers its own kind of request alone, and every kind takes one:
     // a networked run, a destructive step and a tainted turn's request too.
-    // A forward to Jarvis main takes none: its record cites one confirmation.
+    // A forward to Jarvis main takes none (D134, D139).
     const otherFolder = path.join(home, "elsewhere");
     fs.mkdirSync(otherFolder, { recursive: true });
     const networked = call("shell.line", { line: "echo literal", cwd: project, network: true });
@@ -154,7 +154,7 @@ world(() => {
         ["a split across fields is not one list", harnessFiles([shortNew], [second]), [writeBoth], { ...literal, profile: "cautious" },
             asks("persistent", false, "harness.files:persistent:write=" + shortNew + ":move=" + second,
                 "Move and write any text to files: " + second + "; " + shortNew)],
-        ["a forward takes no key", forward, [netKey, "fleet.forward:external"], {}, { kind: "confirm", effect: "external", physical: false }]
+        ["a forward takes no key", forward, [netKey, "fleet.forward:external"], { forwardMode: "on" }, { kind: "confirm", effect: "external", physical: false }]
     ];
     assert.deepEqual(Policy.decide(harnessFiles([existing]), context).grant, writeExisting, "always allow: an overwrite's key names its role");
     // A line's cut shortens path text alone: every role and wildcard word
@@ -167,6 +167,34 @@ world(() => {
         "always allow: a cut move line still names both roles");
     for (const [name, action, allowed, extra, want] of grantRows)
         assert.deepEqual(Policy.decide(action, { ...context, ...extra, allowed }), want, "always allow: " + name);
+
+    const forwardAllow = { kind: "allow", effect: "external" };
+    const forwardConfirm = { kind: "confirm", effect: "external", physical: false };
+    const forwardRefuse = { kind: "refuse", reason: "executor-unavailable" };
+    const taintedForward = { kind: "refuse", reason: "turn-taint" };
+    function forwardPolicy(logic) {
+        for (const [profile] of profiles) {
+            for (const [forwardMode, taint, forwardGranted, wanted] of [
+                ["on", "clean", false, forwardConfirm],
+                ["on", "clean", true, forwardAllow],
+                ["on", "tainted", true, forwardConfirm],
+                ["off", "clean", false, forwardAllow],
+                ["off", "tainted", false, taintedForward],
+                ["off", "tainted", true, taintedForward],
+                [undefined, "clean", true, forwardRefuse],
+                ["invalid", "clean", false, forwardRefuse],
+                [true, "clean", false, forwardRefuse],
+                [null, "clean", false, forwardRefuse],
+                ["OFF", "clean", false, forwardRefuse]
+            ]) {
+                assert.deepEqual(logic.decide(forward, { ...context, profile, taint: { kind: taint }, forwardMode, forwardGranted }),
+                    wanted, JSON.stringify([profile, forwardMode, taint, forwardGranted]));
+            }
+        }
+        assert.deepEqual(logic.decide(forward, { ...context, forwardMode: "off", locked: true }),
+            { kind: "refuse", reason: "session-locked" });
+    }
+    forwardPolicy(Policy);
     // Two requests share a key only when every part is equal: each part
     // names its field, and a value holding a joining character keeps it
     // escaped. Each pair would join to one key otherwise; a saved key allows
@@ -517,6 +545,8 @@ world(() => {
     control("taint-upgrade", 'if (context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',
         'if (false && context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',
         logic => assert.deepEqual(bare(logic.decide(effects.persistent, { ...context, taint: { kind: "tainted" } })), bare(expected("persistent", "confirm"))));
+    control("forward-off-taint", 'return clean ? { kind: "allow", effect } : { kind: "refuse", reason: "turn-taint" };',
+        'return { kind: "allow", effect };', forwardPolicy);
     control("memory-taint-quarantine", 'if (context.taint.kind === "tainted" && refined.executor === "memory-write")\n        return { kind: "allow", effect };',
         '',
         logic => assert.deepEqual(logic.decide(memoryWrite, { ...context, taint: { kind: "tainted" } }),
