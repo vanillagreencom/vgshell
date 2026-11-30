@@ -26,18 +26,17 @@
 # its first frame whose `rest` has moved within 50 ms of `wanted`, and no
 # gap between its swaps through the move over 29 ms.
 # docs/architecture/validation.md § Latency budgets gives the reasoning. Home
-# (cachy, Ryzen 9 9950X, nested 60 Hz output) read, before the open mapped
-# its layer ahead of the call's placement, a first moved frame at 59-85 ms
-# and gaps up to 40 ms against a close's 30-39 ms and 25 ms (run
+# (cachy, Ryzen 9 9950X, nested 60 Hz output) read a first moved frame at
+# 59-85 ms and gaps up to 40 ms against a close's 30-39 ms and 25 ms (run
 # 20261130T091635Z-8574, 2026-11-30, world pressure under the limit). With
 # the Gallery shown a close's warm window also misses frames, so those
 # opens are read and printed, not judged.
 # The leak check runs twelve opens and closes, every other one a call
-# whose console read a hyprctl stand-in fails, so it maps and is never
-# placed. It must leave the compositor's vgs:layer count at its base, no
-# Jarvis layer shown and the shell's VmRSS within a provisional bound
-# that no reading calibrates yet. A copy that holds its mapped layer must
-# fail both layer readings.
+# whose console read a hyprctl stand-in fails, so it is never placed and
+# must map no layer. They must leave the compositor's vgs:layer count at
+# its base, no Jarvis layer shown, and the shell's VmRSS within 8 MiB of
+# its reading after the first two. A copy that keeps its layer after the
+# call ends must fail both layer readings.
 # Jarvis's words are read as the bubble hands them to Words, published at
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
@@ -86,8 +85,10 @@ jarvis_bubble_abandon() {
   expect "the bubble row disables Jarvis during abandonment" ok ipc shell setPluginEnabled vgs.jarvis false
   expect "abandonment drops the Jarvis service" absent ipc smoke jarvisProcess
   ipc shell hide window vgs.jarvis >/dev/null
-  # The motion reading's idle source.
+  # The motion reading's idle source, and the leak check's stand-in.
   ipc shell hide window vgs.gallery >/dev/null
+  shim_hyprctl real
+  rm -f -- "${shim:?}/hyprctl.unplaced"
   if [[ -f $jarvis_bubble_snapshots/focus ]]; then
     cp -- "$jarvis_bubble_snapshots/focus" "$home/.config/hypr/hyprland.lua"
     if [[ $jarvis_bubble_focus_output == true ]]; then
@@ -1165,25 +1166,25 @@ bad=[str(i) for i,r in enumerate(rows) if r["glass"]!=(glass=="on") or r["swap"]
 print("unread="+",".join(bad) if bad else "whole")
 ' "$1" "$2" "$jarvis_bubble_motion_opens" "$smoke_log_dir/jarvis-orb-motion.jsonl"
 }
-# Each open's two readings, one line `N ADVANCE STALL` per open in order,
-# from the trace on stdin: ADVANCE the ms from `wanted` to its first swap
-# whose `rest` has left 0, STALL the largest ms between two of its swaps
-# from the first through the one after the move's end, each `unread` when
-# its swaps do not show it.
-jarvis_bubble_motion_open_readings='
+# Each open's two readings, one line `N ADVANCE STALL` per open in order:
+# ADVANCE the ms from `wanted` to its first swap whose `rest` has left 0,
+# STALL the largest ms between two of its swaps from the first through the
+# one after the move's end, each `unread` when its swaps do not show it.
+jarvis_bubble_motion_open_readings() {
+  ipc smoke orbMotionTrace | py_reply '
 import json,sys
 opens=[r for r in json.load(sys.stdin) if r["phase"]=="open"]
 for n,r in enumerate(opens,1):
     times=[t for t,_ in r["swaps"]]
     advance=next((t for t,rest in r["swaps"] if rest>0),None)
     gaps=[b-a for a,b in zip(times,times[1:])]
-    print(n,"unread" if advance is None else advance,max(gaps) if gaps else "unread")
-'
+    print(n,"unread" if advance is None else advance,max(gaps) if gaps else "unread")'
+}
 # Judge one condition's opens against the two ceilings, each by its own
 # open's world pressure, or print them unjudged with the Gallery shown.
 jarvis_bubble_motion_limits() { # GLASS IDLE
   local readings n advance stall pressure count=0
-  readings="$(ipc smoke orbMotionTrace | py_reply "$jarvis_bubble_motion_open_readings")" ||
+  readings="$(jarvis_bubble_motion_open_readings)" ||
     { fail "the open readings with glass $1 and $2 are unreadable: $readings"; return 0; }
   while read -r n advance stall; do
     [[ $n =~ ^[1-9][0-9]*$ ]] || { fail "the open readings with glass $1 and $2 read $n $advance $stall"; return 0; }
@@ -1262,16 +1263,17 @@ mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.js
 expect "the shell reloads its glass after the motion reading" ok ipc shell reloadConfig
 expect_poll "the shell's Hyprland layer returns after the motion reading" "$jarvis_bubble_motion_layer_was" jarvis_bubble_motion_layer
 # The leak check (VGS-2660): twelve opens and closes, every other one a
-# call the console read never places, so the overlay maps its layer and
-# draws nothing, must leave the compositor's vgs:layer count where it
-# began, no Jarvis layer shown, and the shell's resident size within
-# jarvis_bubble_leak_kib of its reading after the first two. A stand-in
-# for the shell's hyprctl fails only the window-state read (Dispatch.js
-# WINDOW_STATE_REQUEST, the batch of j/clients), which leaves the call
-# unplaced. The resident bound is provisional: no reading calibrates it
-# yet, so each cycle prints the shell's VmRSS for the Home run to set it.
+# call the console read never places, which must map no layer, must
+# leave the compositor's vgs:layer count where it began, no Jarvis layer
+# shown, and the shell's resident size within jarvis_bubble_leak_kib of
+# its reading after the first two. A stand-in for the shell's hyprctl
+# fails only the window-state read (Dispatch.js WINDOW_STATE_REQUEST, the
+# batch of j/clients), which leaves the call unplaced; the row removes it
+# after the cycles. Home's run 20261130T121728Z-9338 (2026-11-30) read
+# VmRSS falling from 671 to 564 MB over the twelve cycles, its largest
+# rise between two readings 3.3 MiB; the bound allows twice that.
 jarvis_bubble_leak_cycles=12
-jarvis_bubble_leak_kib=32768
+jarvis_bubble_leak_kib=8192
 # shellcheck disable=SC2016 # the stand-in's own arguments, expanded when it runs
 printf '#!/usr/bin/env bash\n[[ $# == 2 && $1 == --batch && $2 == *j/clients* ]] && exit 1\nexec %q "$@"\n' "$hyprctl_bin" >"$shim/hyprctl.unplaced"
 chmod 755 "$shim/hyprctl.unplaced"
@@ -1293,18 +1295,22 @@ jarvis_bubble_leak_layers() { # BASE
   if ((count == $1)); then echo clean; else echo "layers=$((count - $1))"; fi
 }
 # One open and close, placed or unplaced; `wait` waits for the layer to
-# unmap after the close, which the planted hold below never does.
+# unmap after the close, which the planted hold below never does. A
+# placed call stays open past its talk key, so Close ends it. An unplaced
+# call never opens capture, so releasing the key ends it as an empty call,
+# and a Close sent while it ends is refused.
 jarvis_bubble_leak_cycle() { # placed|unplaced wait|nowait
   if [[ $1 == placed ]]; then shim_hyprctl real; else shim_hyprctl unplaced; fi
   jarvis_key_talk_down
   if [[ $1 == placed ]]; then
     expect_poll "the leak check's placed call presents its overlay" presented jarvis_bubble_leak_state
-  else
-    expect_poll "a call the console read never places maps its layer and presents nothing" mapped jarvis_bubble_leak_state
-  fi
-  jarvis_key_talk_up
-  if [[ $(jarvis_key_state conversation) != ended ]]; then
+    jarvis_key_talk_up
     expect "Close ends the leak check's call" ok ipc vgs.jarvis invoke close ''
+  else
+    expect_poll "the leak check's unplaced call fails its console read" \
+      '"refused: windows=read-failed windows=failed status=1"' ipc smoke readInstance service vgs.jarvis consoleFailure
+    expect "a call the console read never places maps no layer" unmapped jarvis_bubble_leak_state
+    jarvis_key_talk_up
   fi
   expect_poll "the leak check's call ends" ended jarvis_key_state conversation
   shim_hyprctl real
@@ -1338,6 +1344,7 @@ for ((jarvis_bubble_leak_n = 1; jarvis_bubble_leak_n <= jarvis_bubble_leak_cycle
   shell_memory_note
   ((jarvis_bubble_leak_n != 2)) || jarvis_bubble_leak_warm="$rss_kib"
 done
+rm -f -- "${shim:?}/hyprctl.unplaced"
 jarvis_bubble_leak_check "$jarvis_bubble_leak_base"
 printf '        jarvis_bubble_leak rss_warm_kib=%s rss_end_kib=%s bound_kib=%s\n' "$jarvis_bubble_leak_warm" "$rss_kib" "$jarvis_bubble_leak_kib"
 expect "the shell's resident size stays within the leak bound over the opens and closes" within \
@@ -1800,24 +1807,24 @@ expect "control: ignoring presentation fails lost-host capture teardown" 2 jarvi
 jarvis_key_talk_up
 jarvis_key_stop
 jarvis_disable
-# The leak check's control: a disposable copy whose overlay, once mapped,
-# keeps its layer after the call ends. The same check must turn red on
-# both its readings.
+# The leak check's control: a disposable copy whose overlay, once it has
+# moved, keeps its layer after the call ends. The same check must turn
+# red on both its readings.
 jarvis_bubble_select
 python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); needle="    readonly property bool shown: mapWanted || rest > 0\n"
+s=p.read_text(); needle="    readonly property bool shown: wanted || rest > 0\n"
 assert s.count(needle)==1
-changed=s.replace(needle, "    property bool held: false\n    onMapWantedChanged: if (mapWanted) held = true\n    readonly property bool shown: mapWanted || rest > 0 || held\n")
+changed=s.replace(needle, "    property bool held: false\n    onRestChanged: if (rest > 0) held = true\n    readonly property bool shown: wanted || rest > 0 || held\n")
 assert changed!=s
 p.write_text(changed)
 PY
 jarvis_rescan
 jarvis_enable
 jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
-jarvis_bubble_leak_cycle unplaced nowait
+jarvis_bubble_leak_cycle placed nowait
 expect "control: a planted hold fails both leak readings" 2 jarvis_bubble_leak_control "$jarvis_bubble_leak_base"
 jarvis_key_talk_up
 jarvis_disable
