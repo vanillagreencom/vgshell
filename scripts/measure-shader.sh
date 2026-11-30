@@ -12,7 +12,10 @@
 # or glass-lens. --shader launcher or --shader notification-stack measures
 # the whole glass, flat form and edge light, of the launcher's card or of
 # a stack of notification cards, in its off and on scenes alone, and
-# prints the readings with no ceiling, costly control or calibration.
+# prints the readings and the on scene's whole GPU frame time with no
+# ceiling, costly control or calibration. --shader jarvis-orb-motion-STYLE
+# measures the same way Jarvis's orb in that style as the overlay moves it:
+# opening, speaking at playback level 1 and closing, over and over.
 # Calibration measures N passes, 1 by default, in one sandbox and derives
 # each shader's ceilings as twice its highest reading over every pass and
 # scale, floored at each stream's instrument resolution and the measured
@@ -37,7 +40,9 @@
 # clock record is unread, its P-state or memory clock changes within the
 # window, or either differs from its off scene's. The core (SM) boost
 # clock moves within one P-state: each scene's load record keeps its
-# min/median/max as evidence, not as a gate.
+# min/median/max as evidence, not as a gate. On amdgpu, which has no
+# P-state, the clock record is unread or changed if its DPM performance
+# level is, and both clocks are evidence.
 # Calibration also retakes for CPU load and refuses a ceiling after a
 # second loaded attempt.
 # Check mode reports an over-ceiling GPU cost as not measured if its on or
@@ -87,17 +92,19 @@ orb_styles=("${orb_styles[@]:1}")
 scenes=(voiceorb plasma "${orb_styles[@]/#/jarvis-orb-}" jarvis-orb-reduced radial-backdrop glass-lens)
 # orb_scene SHADER: sets orb_style and orb_reduced, which
 # scripts/shader/measure-scene.sh hands the scene: the style a
-# jarvis-orb-STYLE scene names, the default style in the reduced look for
-# jarvis-orb-reduced, and no style for any other scene.
+# jarvis-orb-STYLE or jarvis-orb-motion-STYLE scene names, the default
+# style in the reduced look for jarvis-orb-reduced, and no style for any
+# other scene.
 orb_scene() {
   orb_style="" orb_reduced=0
   case "$1" in
     jarvis-orb-reduced) orb_style="$orb_default" orb_reduced=1 ;;
+    jarvis-orb-motion-*) orb_style="${1#jarvis-orb-motion-}" ;;
     jarvis-orb-*) orb_style="${1#jarvis-orb-}" ;;
   esac
 }
 # Scenes measured for their readings alone, which only --shader names.
-reported=(launcher notification-stack)
+reported=(launcher notification-stack "${orb_styles[@]/#/jarvis-orb-motion-}")
 shaders=("${scenes[@]}")
 argv=("$@")
 while (($#)); do
@@ -294,10 +301,35 @@ shader_window() {
 # differs where either is not its off scene's. The owner's delegate's
 # 2026-11-23 ruling refuses a P-state drop but lets the SM boost clock
 # range within one P-state, so no SM figure is judged.
+# amdgpu has no P-state. In its `auto` performance level the driver moves
+# the shader and memory clocks with load
+# (https://docs.kernel.org/gpu/amdgpu/thermal.html,
+# power_dpm_force_performance_level), as the boost moves the SM clock
+# within one P-state. So an amdgpu window is steady while it holds one
+# DPM performance level, its off scene's, and neither clock is judged.
 shader_clock_state() {
-  local stem="$1" off="$2" record mem states
+  local stem="$1" off="$2" record mem states level
   local pattern='^clock_sm=[1-9][0-9]*/[1-9][0-9]*([.]5)?/[1-9][0-9]* clock_mem=([1-9][0-9]*)/([1-9][0-9]*) pstates=(P[0-9]+(,P[0-9]+)*) clock_samples=[1-9][0-9]*$'
-  if ! IFS= read -r record 2>/dev/null <"$stem.gpu-clock" || [[ ! $record =~ $pattern ]]; then
+  local amdgpu='^clock_sm=[1-9][0-9]*/[1-9][0-9]*([.]5)?/[1-9][0-9]* clock_mem=[1-9][0-9]*/[1-9][0-9]* dpm=([a-z_]+(,[a-z_]+)*) clock_samples=[1-9][0-9]*$'
+  if ! IFS= read -r record 2>/dev/null <"$stem.gpu-clock"; then
+    echo unmeasured; return
+  fi
+  if [[ $record =~ $amdgpu ]]; then
+    level="${BASH_REMATCH[2]}"
+    if [[ $level == *,* ]]; then
+      echo changed; return
+    fi
+    if [[ $stem != "$off" ]]; then
+      if ! IFS= read -r record 2>/dev/null <"$off.gpu-clock" || [[ ! $record =~ $amdgpu ]]; then
+        echo unmeasured; return
+      fi
+      if [[ ${BASH_REMATCH[2]} != "$level" ]]; then
+        echo differs; return
+      fi
+    fi
+    echo steady; return
+  fi
+  if [[ ! $record =~ $pattern ]]; then
     echo unmeasured; return
   fi
   mem="${BASH_REMATCH[2]}" states="${BASH_REMATCH[4]}"
