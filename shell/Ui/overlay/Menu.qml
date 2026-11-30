@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import qs.Commons
 import qs.Core
@@ -25,13 +24,12 @@ import qs.Ui
 // scrolls nothing, and opening shows the top, and a key opening's
 // highlighted entry in view. It follows its anchor when that
 // moves and closes when it hides. The declaring item is an invisible,
-// sizeless member of its parent. The entries fill the list inside the
-// menu's border, so an entry's highlight meets the border at the top and
-// both sides (Theme.menuListInset); each entry insets its own text, and
-// keeps `scrollArea.gutter` clear at its end for the bar while the entries
-// overflow. Under a rounded corner the list is cut to the window's rounded
-// interior (ListMask), so an entry scrolled part way past an edge stays
-// inside the curve. The menu's window and its content are built on its
+// sizeless member of its parent. The list draws through MenuList, as a
+// Select's does: the entries stand `menu.inset` inside the window's edge on
+// all four sides and the window's rounded interior cuts them; each entry
+// insets its own text, and keeps `scrollArea.gutter` clear at its end for
+// the bar while the entries overflow. A MenuDivider among the entries
+// parts two groups. The menu's window and its content are built on its
 // first open and kept after (`surface`); until then the entries wait,
 // undrawn, in the declaring item, so `items()` answers from the start.
 Item {
@@ -58,9 +56,8 @@ Item {
     readonly property Item scrollArea: surface === null ? null : surface.scroll
     readonly property ListCursor plate: surface === null ? null : surface.plate
     readonly property AnchorTracker tracker: surface === null ? null : surface.tracker
-    // The list's top and bottom inset inside the window; its side inset is
-    // the border.
-    readonly property real listInset: surface === null ? 0 : Theme.menuListInset(surface.width)
+    // The list's frame in the window, and null until the first open.
+    readonly property MenuList frame: surface === null ? null : surface.frame
 
     visible: false
 
@@ -228,7 +225,8 @@ Item {
     // window's list; this item draws nothing, so neither do they.
     Column {
         id: column
-        width: root.scrollArea === null ? 0 : root.scrollArea.contentWidth
+        x: root.frame === null ? 0 : root.frame.rowInset
+        width: root.frame === null ? 0 : root.scrollArea.contentWidth - 2 * root.frame.rowInset
     }
 
     // The window the first open built.
@@ -258,7 +256,8 @@ Item {
             id: window
 
             readonly property alias scroll: scroll
-            readonly property alias plate: plate
+            readonly property alias frame: frame
+            readonly property ListCursor plate: frame.plate
             readonly property alias scope: scope
             readonly property AnchorTracker tracker: AnchorTracker { popup: window; anchor: root.anchorItem }
 
@@ -273,8 +272,8 @@ Item {
             // As wide as the widest entry, rounded up to the whole pixel the
             // window takes, never wider than `menu.maxWidth` or the output
             // allows; a longer entry wraps.
-            implicitWidth: Math.min(OverlayState.widthFor(root.anchorItem, Theme.menu.maxWidth), Math.max(Theme.menu.minWidth, Math.ceil(root.widest) + 2 * Theme.border.thin))
-            implicitHeight: Math.max(1, Math.min(column.implicitHeight, root.maxHeight) + 2 * root.listInset)
+            implicitWidth: Math.min(OverlayState.widthFor(root.anchorItem, Theme.menu.maxWidth), Math.max(Theme.menu.minWidth, Math.ceil(root.widest) + frame.chrome))
+            implicitHeight: Math.max(1, Math.min(column.implicitHeight, root.maxHeight) + frame.chrome)
             onVisibleChanged: root.share(visible)
             // The open that builds the window shows it before Quickshell
             // makes its backing window, on the next turn of the event loop,
@@ -296,45 +295,22 @@ Item {
                     else event.accepted = nav.handle(event);
                 }
 
-                GlassSurface {
-                    anchors.fill: parent
-                    standard: Theme.menu
-                    elevation: "tight"
+                MenuList {
+                    id: frame
+                    view: scroll
+
+                    // The bar draws over the strip each entry keeps clear
+                    // at its end.
+                    ScrollArea {
+                        id: scroll
+                        barOverContent: true
+                        Component.onCompleted: column.parent = scroll.contentItem
+                    }
                 }
 
-                // The entries span the list inside the border; the bar draws
-                // over the strip each entry keeps clear at its end. Under a
-                // rounded corner the list is cut to the curve of the interior.
-                ScrollArea {
-                    id: scroll
-                    x: Theme.border.thin
-                    y: root.listInset
-                    width: parent.width - 2 * Theme.border.thin
-                    height: parent.height - 2 * root.listInset
-                    barOverContent: true
-                    layer.enabled: listMask.cuts
-                    layer.smooth: true
-                    layer.effect: MultiEffect {
-                        maskEnabled: true
-                        maskSource: listMask
-                        maskThresholdMin: 0.5
-                        maskSpreadAtMin: 1
-                    }
-
-                    ListCursor {
-                        id: plate
-                        radius: Theme.menuItemCorner
-                        onPointerLeft: if (!root.keyChose) root.currentIndex = -1
-                    }
-
-                    Component.onCompleted: column.parent = scroll.contentItem
-                }
-
-                ListMask {
-                    id: listMask
-                    anchors.fill: scroll
-                    frameWidth: window.width
-                    frameHeight: window.height
+                Connections {
+                    target: frame.plate
+                    function onPointerLeft() { if (!root.keyChose) root.currentIndex = -1; }
                 }
             }
         }

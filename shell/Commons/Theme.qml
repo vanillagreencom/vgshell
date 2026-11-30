@@ -150,13 +150,6 @@ Singleton {
         return Inset.controlPadding(pad, radius, height, contentHeight, inset.cornerStep);
     }
 
-    // The top and bottom inset of the list of a menu or a select `width`
-    // wide, inside the menu's border: the border alone while an entry's
-    // corner is as round as the menu's, more under a menu corner rounder
-    // than an entry's (Inset.listInset). The side inset is the border.
-    function menuListInset(width) {
-        return Inset.listInset(Math.min(menu.radius, width / 2), border.thin, menuItemCorner);
-    }
     // The corner a menu or select entry's highlight draws: `menu.item.radius`
     // up to a one-line entry's half height, on a wrapped entry too, so every
     // entry clears it with a one-line entry's side padding.

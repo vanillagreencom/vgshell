@@ -5,13 +5,11 @@ import qs.Commons
 // rounded rectangle the list's own layer reads through a MultiEffect, as
 // AngledCard's content reads its shape. Its corner is the window's drawn
 // `menu.radius`, clamped to half the window's smaller side, less the
-// border: the curve of the list's interior. A list that fills the interior
-// is cut to it, and one the corner keeps lower (Theme.menuListInset) to a
-// shape inside it, so a row, its highlight, a chosen row's fill and the
-// scroll bar stay inside the curve at every scroll position, a row half
-// scrolled past an edge included. It fills the list it masks; while the
-// corner is square, `cuts` is false, the list draws no layer and its own
-// rectangular clip is the whole cut.
+// border: the curve of the list's interior (MenuList), which it fills, so
+// a row, its highlight, a chosen row's fill and the scroll bar stay inside
+// the curve at every scroll position, a row half scrolled past an edge
+// included. While the corner is square, `cuts` is false, the interior
+// draws no layer and the list's own rectangular clip is the whole cut.
 Rectangle {
     id: root
 

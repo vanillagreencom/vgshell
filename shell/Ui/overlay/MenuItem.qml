@@ -26,12 +26,14 @@ import qs.Ui
 // shortcut draw in `listItem.selectedForeground`, as a list row's do
 // (ListItem.lit): while the plate sits on it, or, without a cursor, while
 // it is `highlighted`. The plate spans the entry, which spans the menu's
-// list; the text inset is the entry's own side padding. `barRoom` is the
+// list inside its inset (MenuList); the text inset is the entry's own side
+// padding. The leading icon draws at `menu.item.leadIcon`, an icon's own
+// size, and the check mark at `menu.item.icon`, the capitals' height. `barRoom` is the
 // strip at the entry's end the menu's scroll bar draws over while the
 // entries overflow: the text, the shortcut and the check mark keep clear
 // of it, and the plate still spans it.
 // An entry that `opensSubmenu` draws a chevron at its end in place of the
-// check mark. Its trigger, and that of any entry that `keepsOpen`, such as
+// check mark, in `menu.item.chevron`. Its trigger, and that of any entry that `keepsOpen`, such as
 // one that goes back a level, leaves the menu open, so the menu's owner
 // can change the entries it shows.
 // keyboard-path: Menu owns keys and triggers its highlighted item
@@ -116,7 +118,7 @@ T.MenuItem {
             id: icon
             visible: root.iconName !== ""
             name: root.iconName
-            size: Theme.menu.item.icon
+            size: Theme.menu.item.leadIcon
             color: root.lit ? Theme.listItem.selectedForeground : Theme.menu.item.foreground
             y: root.inkTop(icon) - parent.y
         }
@@ -198,7 +200,7 @@ T.MenuItem {
         name: "chevron-right"
         visible: root.opensSubmenu
         size: Theme.menu.item.icon
-        color: Theme.menu.item.shortcut
+        color: Theme.menu.item.chevron
         x: root.indicator.x + root.indicator.painted[2] - painted[2]
         y: root.inkTop(chevron)
         opacity: lockState.fade
