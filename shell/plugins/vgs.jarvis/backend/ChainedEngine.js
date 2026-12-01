@@ -476,7 +476,7 @@ function selectBrain(settings, accounts, models) {
  * daemon's shell request port, ShellRequests' send, which a dictation row's
  * utterances record through.
  */
-function create({ session, state, audit, router, accounts, policy, fault, captionLimit, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
+function create({ session, state, audit, router, accounts, policy, fault, captionLimit, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, replies = () => null, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
     if (!Number.isSafeInteger(captionLimit) || captionLimit < 1) fail("caption-limit");
     const brainText = tracer(trace);
     let plan = unconfigured("engine=starting");
@@ -1384,19 +1384,21 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         done("brain-failed", { reason, restart });
     }
 
-    // The brain's guidance with the home text as it reads now. No hello
+    // The brain's guidance with the home text as it reads now, and the
+    // home's reply choices as the daemon last read them (Replies.js), null
+    // before a reading. No hello
     // follows an edit inside the folder, so an entry the layout makes can be
     // gone from a home judged ready, the Jarvis package after kendex's render
     // is removed among them: that miss judges the home once and reads it again.
     function guidanceNow(c) {
         const folder = homePath();
         if (folder === null) return c.plan.brain.guidance;
-        try { return c.plan.brain.guidance.withHome(folder); }
+        try { return c.plan.brain.guidance.withHome(folder, replies()); }
         catch (error) { if (error.message !== "jarvis: home=absent") throw error; }
         rejudge();
         const judged = home();
         if (judged.kind !== "ready") throw new Error("jarvis: " + (judged.kind === "refused" ? judged.cause : "home=absent"));
-        return c.plan.brain.guidance.withHome(judged.path);
+        return c.plan.brain.guidance.withHome(judged.path, replies());
     }
 
     function openBrain(c, owner, done) {

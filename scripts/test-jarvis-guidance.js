@@ -315,6 +315,29 @@ world("jg", root => {
             assert.deepEqual(value.overBudget, [], row.class + ": a home within its budgets names none");
             assert.equal(value.afterToolResult, plain.afterToolResult, "the home text is not repeated after a tool result");
             assert.equal(plain.withHome(full).instructions, value.instructions, "a composed guidance reads the home again");
+            // The home's reply choices, as the daemon read them through the
+            // package (Replies.js), reach every brain as one last layer that
+            // names both values and routes to communication's Reader modes,
+            // which the persona's required guidance holds and help reads:
+            // VGS sends no copy of that rule. No choices, or no home, adds
+            // none, and the Setup page's size names no such layer.
+            for (const [technical, style] of [["off", "concise"], ["on", "fun"], ["off", "friendly"], ["on", "concise"]]) {
+                const what = row.class + " " + technical + "/" + style;
+                const replied = logic.compose(row.engine, row.class, row.language, full, { technical, style });
+                assert.deepEqual(replied.layers, [...value.layers, "home/replies"], what + ": the reply choices are the last layer");
+                assert.equal(replied.instructions.startsWith(value.instructions + "\n\n"), true, what + ": the home's layers lead, unchanged");
+                const layer = replied.instructions.slice(value.instructions.length + 2);
+                assert.deepEqual(["Technical " + technical, "Style " + style, "base/communication/messages"].map(words => layer.includes(words)), [true, true, true],
+                    what + ": the layer names both choices and the rule's help topic");
+                assert.equal(layer.includes("CEO"), false, what + ": the layer holds no copy of the Reader modes");
+                assert.deepEqual(replied.size.home, value.size.home, what + ": the home sizes name no reply layer");
+                assert.equal(replied.size.start, Buffer.byteLength(replied.instructions), what + ": the start text counts the layer");
+                assert.equal(plain.withHome(full, { technical, style }).instructions, replied.instructions, what + ": a composed guidance takes the choices again");
+                assert.equal(logic.compose(row.engine, row.class, row.language, null, { technical, style }).instructions, plain.instructions,
+                    what + ": no home, no choices");
+            }
+            assert.equal(logic.compose(row.engine, row.class, row.language, full, null).instructions, value.instructions, "no reading yet adds no layer");
+            assert.throws(() => logic.compose(row.engine, row.class, row.language, full, { technical: 1, style: "fun" }), { message: "jarvis: guidance=replies" });
             const empty = logic.compose(row.engine, row.class, row.language, bare);
             // Every home holds the package, whose SKILL.md is a skill of its own.
             const bareAdded = stateLast(empty.instructions, bare, row.class + " empty home");
@@ -396,7 +419,10 @@ world("jg", root => {
         ["skills-budget", 'if (Buffer.byteLength(index) > SKILLS_BUDGET) over.push("guidance=skills-over-budget");', ""],
         ["skills-complete", 'if (!listed.complete) throw new Error("jarvis: guidance=home-skills-too-large");', ""],
         ["skill-line", '(skill.line === "" ? "" : ": " + skill.line)', '""'],
-        ["read-again", "withHome: folder => compose(engine, brainClass, language, folder)", "withHome: () => compose(engine, brainClass, language)"],
+        ["read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices)", "withHome: () => compose(engine, brainClass, language)"],
+        ["replies-read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices)", "withHome: folder => compose(engine, brainClass, language, folder)"],
+        ["replies-layer", "    if (home !== null && replies !== null) {", "    if (false) {"],
+        ["replies-without-home", "    if (home !== null && replies !== null) {", "    if (replies !== null) {"],
         ["state-root", "path.join(home, Home.guard(home).open)", "home"],
         ["state-layer", 'out.push(["home/state", ', 'if (false) out.push(["home/state", '],
         ["size-layer", "        homeSize.push(", '        if (name !== "home/skills") homeSize.push('],

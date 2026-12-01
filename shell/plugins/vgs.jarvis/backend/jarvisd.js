@@ -18,13 +18,28 @@ const { StringDecoder } = require("node:string_decoder");
 const Tasks = require("./Tasks.js");
 const cp = require("node:child_process");
 
-function diagnostic(line) {
+// The daemon's stderr has two writers. exitWith writes a line the daemon
+// ends on and sets the exit status it ends with; the service records that
+// line as the end cause (Service.qml stderr). diagnostic writes every line
+// the daemon goes on past: a `jarvis: info ` line as it is, and any other
+// keyed `jarvis: KEY=...` line as `jarvis: warn KEY=...`, which the service
+// logs and never records. scripts/test-jarvis-daemon.js holds that no other
+// code writes the daemon's stderr.
+function stderrLine(line) {
     process.stderr.write(line.replace(/\n$/, "") + " time=" + new Date().toISOString() + "\n");
 }
 
-function refuse(code, reason) {
-    diagnostic(reason + "\n");
+function diagnostic(line) {
+    stderrLine(line.startsWith("jarvis: info ") ? line : "jarvis: warn " + line.replace(/^jarvis: /, ""));
+}
+
+function exitWith(code, line) {
+    stderrLine(line);
     process.exitCode = code;
+}
+
+function refuse(code, reason) {
+    exitWith(code, reason);
     process.stdin.destroy();
 }
 
@@ -56,6 +71,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     const Satellite = require("./Satellite.js");
     const Guidance = require("./Guidance.js");
     const Drift = require("./Drift.js");
+    const Replies = require("./Replies.js");
     const Child = require("./Child.js");
     const { load } = require(path.join(process.argv[3], "bin/lib/qml-library.js"));
     const { commandFile, onPath } = require(path.join(process.argv[3], "bin/lib/judge-files.js"));
@@ -104,6 +120,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     let homeFolder = { path: null, state: { kind: "none" } };
     let homes = [];
     let drift = null;
+    let replies = null;
 
     // Each judgement names the folder again and writes nothing in it
     // (D126): a folder Setup has not set up, like any refused folder, holds
@@ -165,6 +182,17 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         publishHomes();
         publishInstructions();
         if (drift !== null) drift.select(homeFolder.state.kind === "ready" ? homeFolder.state.path : null);
+        // Each judgement reads the reply choices again, so a change in the
+        // home's settings reaches a later conversation
+        // (.agents/skills/jarvis/references/communication.md § Presentation).
+        // The read runs in the background, and a conversation that starts
+        // meanwhile composes its guidance from the last reading
+        // (ChainedEngine.js guidanceNow), so the first conversation after an
+        // edit can still use the previous reading.
+        if (replies !== null) {
+            replies.select(homeFolder.state.kind === "ready" ? homeFolder.state.path : null);
+            replies.request();
+        }
         publishStartText();
         configured(engine.configure(context.settings));
         scheduleMemoryReconcile();
@@ -190,6 +218,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
 
     function teardown(reason) {
         if (drift !== null) drift.close();
+        if (replies !== null) replies.close();
         if (ownerAsks !== null) ownerAsksClosed = ownerAsks.close();
         if (satellite !== null) satelliteClosed = satellite.close();
         if (voice !== null) voice.close();
@@ -204,11 +233,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         if (files !== null) files.close();
         if (browser !== null) {
             try { browser.close(); }
-            catch (error) { diagnostic(error.message + "\n"); process.exitCode = 74; }
+            catch (error) { exitWith(74, error.message); }
         }
         if (memory !== null) {
             try { memory.close(); }
-            catch (error) { diagnostic(error.message + "\n"); process.exitCode = 74; }
+            catch (error) { exitWith(74, error.message); }
         }
         if (requests !== null) requests.close();
         // Audio emits its capture audit synchronously while this writer is open.
@@ -439,6 +468,14 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         if (ending || context === null) return;
         write({ v: 1, type: "home-drift", gen: runner.state.gen, revision: context.revision,
             home: folder === null ? "" : Home.relativeHome(folder, process.env.HOME), drift: reading });
+    }
+
+    // The reply choices of the home they were read in, bound by the
+    // service to its own Home folder setting as the drift reading is.
+    function publishReplies(folder, reading) {
+        if (ending || context === null) return;
+        write({ v: 1, type: "replies", gen: runner.state.gen, revision: context.revision,
+            home: folder === null ? "" : Home.relativeHome(folder, process.env.HOME), replies: reading });
     }
 
     // The wall time of the last finished drift reading, which spaces the
@@ -768,12 +805,14 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                                 // An unreadable time reads the home again now and
                                 // replaces the record; it skips no reading.
                                 if (!/^jarvis: home-drift=/.test(error.message)) throw error;
-                                diagnostic(error.message + "\n");
+                                diagnostic(error.message);
                                 return null;
                             }
                         },
                         store: at => storeRecord("home-drift", "home-drift.json", { checkedAt: at }),
-                        publish: publishDrift, log: line => diagnostic(line + "\n") });
+                        publish: publishDrift, log: diagnostic });
+                    replies = Replies.create({ run: Child.run, environment: process.env, accept: Protocol.replies,
+                        publish: publishReplies, log: diagnostic });
                     const auditFailures = rows => {
                         if (!ending) write({ v: 1, type: "audit-failures", gen: runner.state.gen,
                             revision: context.revision, rows });
@@ -939,7 +978,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                             spoken: (gen, text) => voice.spoken(gen, text),
                             withheld: (gen, text, ask) => voice.withheld(gen, text, ask) },
                         trace: { marker: process.env.VGS_TEST_RUN, file: process.env.VGS_JARVIS_TRACE },
-                        directories: context.directories, home: () => homeFolder.state, rejudge: judgeSetup });
+                        directories: context.directories, home: () => homeFolder.state, rejudge: judgeSetup,
+                        replies: () => replies.current() });
                     const actionApproval = runner.ports.approval;
                     runner.ports.approval = {
                         show: e => { if (e.purpose === "action") actionApproval.show(e); },

@@ -186,8 +186,9 @@ function open(state, data, clock = CLOCK, changed = () => {}, extra = []) {
         pending.clear();
         child.stdin.destroy();
         child.kill("SIGKILL");
+        // A line the daemon goes on past (jarvisd.js diagnostic).
         if (abnormal && stderr.trim() !== "")
-            process.stderr.write("jarvis: speech-sidecar=" + JSON.stringify(stderr.trim()) + "\n");
+            process.stderr.write("jarvis: warn speech-sidecar=" + JSON.stringify(stderr.trim()) + "\n");
         changed();
     }
     function write(header, payload) {

@@ -1,7 +1,7 @@
 # Shared Jarvis smoke helpers and warning state for downstream rows.
 # loads: scripts/smoke/rows/plugins.sh -- state another row leaves
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
-# loads: bin/lib/account-folders.js .agents/skills/jarvis/* -- a load past a process the row runs, or a copy
+# loads: bin/lib/account-folders.js .agents/skills/jarvis/* .agents/skills/mailbox/scripts/lib/* -- a load past a process the row runs, or a copy
 # loads: scripts/fixtures/jarvis/* -- a fixture a harness function the row calls starts or reads
 set -euo pipefail
 
@@ -16,6 +16,9 @@ jarvis_fixture_copy() { # NAME SOURCE COMMANDS
   ln -s -- "$repo/scripts/smoke" "$sandbox/tree-$1/scripts/smoke" || return 1
   mkdir -p -- "$sandbox/tree-$1/.agents/skills" || return 1
   cp -R -- "$repo/.agents/skills/jarvis" "$sandbox/tree-$1/.agents/skills/jarvis" || return 1
+  # The mailbox library a ready home holds beside the package (scripts/fixtures/jarvis/home.js).
+  mkdir -p -- "$sandbox/tree-$1/.agents/skills/mailbox/scripts" || return 1
+  cp -R -- "$repo/.agents/skills/mailbox/scripts/lib" "$sandbox/tree-$1/.agents/skills/mailbox/scripts/lib" || return 1
   rm -rf -- "$sandbox/tree-$1.commands" || return 1
   mkdir -p -- "$sandbox/tree-$1.commands" || return 1
   [[ -z $3 ]] || cp -R -- "$3/." "$sandbox/tree-$1.commands/" || return 1

@@ -167,6 +167,23 @@ var HOME_TODO = {
         info: "Jarvis lists up to 256 entries in a skill folder so a large folder does not stop it responding.\nRemove unused skills, then try again." }
 };
 var HOME_STEP_TODO = "Check that you can open and change the folder, or choose another [Home folder](page:vgs.jarvis/Settings/home)";
+// What a satellite's row says in place of a change: its home is a copy of
+// Jarvis main's, which only Jarvis main changes, since a satellite commits
+// nothing (.agents/skills/jarvis/references/agent-reach.md § Satellite).
+// So the row offers no Update, Repair or file to edit. HOST is Jarvis
+// main's name (copyOf).
+function copyText(host) {
+    return "This home is a copy of the home on " + host + ". Change it there.";
+}
+// A satellite's broken copy: a refreshing Repair would write the copy, so
+// the way back is a new copy from Jarvis main through the Home folder
+// step's clone route, in a new folder.
+function copyRepairText(host) {
+    return "This home is a copy of the home on " + host + " and changes only from there. To restore it, choose a new [Home folder](page:vgs.jarvis/Settings/home) and copy the home again.";
+}
+// The fact a satellite's file step keeps, by its cause, with copyText in
+// place of the edit its action offers on Jarvis main.
+var COPY_FACTS = { "home=text": "Your instructions are not plain text.", "guidance=home-skills-too-large": "A skill set exceeds 256 entries." };
 var HOME_FILES = { agents: "/AGENTS.md", skills: "/skills/", memory: "/memory/MEMORY.md", persona: "/.agents/skills/jarvis/persona.md", folder: "/", state: "/state/" };
 // A folder that is not a Jarvis home yet, by its cause: Set up makes it one
 // (backend/fleet-setup.js setup), whose screen asks first whether this
@@ -188,11 +205,21 @@ function homeSetupStep(cause, main) {
     return homeSetupRoute(main) === "clone" ? { tone: "warning", text: TO_DO, action: "clone", hint: HOME_CLONE }
         : { tone: "warning", text: TO_DO, action: "setup", hint: HOME_SETUP[cause], info: HOME_SETUP_INFO };
 }
-function homeStep(cause, home, repair, main) {
-    if (cause === "home=package") return homePackageStep(repair, main);
+// The Home folder step for CAUSE. COPY is Jarvis main's name on a
+// satellite, else null or absent (copyOf).
+function homeStep(cause, home, repair, copy) {
+    if (copy === undefined) copy = null;
+    var main = copy !== null;
+    if (cause === "home=package") return homePackageStep(repair, main, copy);
     if (Object.prototype.hasOwnProperty.call(HOME_TODO, cause) && HOME_TODO[cause].setup === true) return homeSetupStep(cause, main);
     var value = Object.assign({ tone: "warning", text: TO_DO },
         Object.prototype.hasOwnProperty.call(HOME_TODO, cause) ? HOME_TODO[cause] : { hint: HOME_STEP_TODO });
+    if (value.action !== undefined && copy !== null) {
+        if (!Object.prototype.hasOwnProperty.call(COPY_FACTS, cause)) throw new Error("jarvis-setup: home-copy=" + cause + " unexpected");
+        var fact = { tone: "warning", text: value.text, hint: COPY_FACTS[cause] + " " + copyText(copy) };
+        if (value.info !== undefined) fact.info = value.info;
+        return fact;
+    }
     if (value.action !== undefined) {
         if (home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home.kind === "reading"
             ? "Jarvis is finding the file in your [Home folder](page:vgs.jarvis/Settings/home)"
@@ -217,7 +244,7 @@ var PACKAGE_SETUP = {
     setup: "kendex did not install the Jarvis package in this folder. Set up installs it. Or choose another [Home folder](page:vgs.jarvis/Settings/home).",
     clone: "kendex did not install the Jarvis package in this folder. Use a copy of your main computer's home, or choose another [Home folder](page:vgs.jarvis/Settings/home)."
 };
-function homePackageStep(home, main) {
+function homePackageStep(home, main, copy) {
     if (home === undefined || home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home !== undefined && home.kind === "reading"
         ? "Jarvis is checking how to repair your Home folder"
         : "Jarvis could not check the repair route. Choose another [Home folder in Settings](page:vgs.jarvis/Settings/home)." };
@@ -225,20 +252,20 @@ function homePackageStep(home, main) {
         var route = homeSetupRoute(main === true);
         return { tone: "warning", text: TO_DO, action: route, hint: PACKAGE_SETUP[route] };
     }
+    if (copy !== null) return { tone: "warning", text: TO_DO, hint: copyRepairText(copy) };
     return { tone: "warning", text: TO_DO, action: "repair", hint: "Repair restores missing Home files with kendex. Or choose another [Home folder](page:vgs.jarvis/Settings/home)." };
 }
-// The normal Home check owns Done or To do. A failed Repair or Update adds
-// its cause to VALUE, the step with its drift reading KIND (driftKind,
-// homeDrift), without replacing that check or removing the route to
-// another folder. Only a Done step whose reading is `current` is past that
-// run: any other reading, an Update offer, a non-answer or none yet, leaves
-// the cause named. A step that offers Repair or Update sends the user to
-// that window; a Done step offers neither, so it names the route that comes
-// back, Update once a reading is behind (homeDrift). A folder kendex never
-// set up offers its setup route, not Repair, so a Repair that failed there
-// adds nothing.
-function homeRepairResult(value, home, kind) {
-    if (value.tone === "ok" && kind === "current" || home.kind !== "ready" || home.repair === undefined || home.repair.kind !== "home"
+// The normal checks own each row's reading. A failed Repair or Update adds
+// its cause to VALUE, the Home folder step that is not done, whose Repair
+// failed, or the Jarvis package row (packageStep), whose Update failed,
+// without replacing that reading or removing the route to another folder.
+// Only a row that reads ok, the package row once its reading is
+// `current`, is past that run; a hidden row stays hidden. Each row that
+// takes the cause sends the user to the repair window. A folder kendex
+// never set up offers its setup route, not Repair, so a Repair that failed
+// there adds nothing.
+function homeRepairResult(value, home) {
+    if (value.hidden === true || value.tone === "ok" || home.kind !== "ready" || home.repair === undefined || home.repair.kind !== "home"
         || home.repair.lastRepair === null || home.repair.lastRepair.kind !== "failed") return value;
     var failed = home.repair.lastRepair;
     var reason = failed.cause === "refresh-failed" ? "kendex refresh failed."
@@ -246,31 +273,38 @@ function homeRepairResult(value, home, kind) {
         : failed.cause === "timeout" ? "Repair timed out."
         : failed.cause === "cancelled" ? "Repair was cancelled."
         : "The repair did not finish.";
-    var next = value.tone === "ok" ? " If kendex finds a package update, this step shows Update." : " Check the repair window.";
-    return Object.assign({}, value, { hint: joinedHint((value.hint === undefined ? [] : [value.hint]).concat([reason + next])) });
+    return Object.assign({}, value, { hint: joinedHint((value.hint === undefined ? [] : [value.hint]).concat([reason + " Check the repair window."])) });
 }
 var HOME_READY = { tone: "ok", text: "Done" };
 
-// The package drift reading of a ready Home folder (backend/Drift.js), by
-// its kind, as the line the Done step adds. Only `behind` has an action:
-// Update runs kendex's refresh in the Repair window. kendex judges every
-// package of the home, and the one it finds behind need not be Jarvis.
-// A reading that is no answer, such as `unknown` or `pending`, stays
-// visible as such, never current, beside Done: the home itself is set up,
-// and the required step offers no action for it, so it does not read To do.
-// A missing kendex links the required tools, whose own step reads To do.
+// The Jarvis package row (the manifest's setupPackage), an optional step,
+// from KIND, the drift reading of the ready home (backend/Drift.js,
+// driftKind). kendex judges every package of the home, and the one it
+// finds behind need not be Jarvis. Only `behind` has an action: Update runs
+// kendex's refresh in the Repair window. A reading that is no answer, such
+// as `unknown`, reads Could not check and names kendex's own fix for a
+// source copy behind the home's record, `kendex source refresh`, which
+// changes no file in the folder (KEN-5547). The row is optional: an update
+// or a failed check never makes Jarvis Voice wait, so it raises no Setup
+// needed, and a caution draws its warning chip on this row alone
+// (Steps.stepView). A missing kendex links the required tools, whose own
+// step reads To do.
 var TOOLS_HINT = "Review missing or outdated tools in [Setup](page:vgs.jarvis/Setup)";
-var DRIFT_LINES = {
-    "kendex-missing": "kendex is not installed",
-    checking: "Checking for package updates",
-    current: "Packages up to date",
-    behind: "A package in this home folder has an update",
-    drift: "kendex found a change in this home folder's packages that it does not update by itself. Keep or undo the change in the Home folder.",
-    pending: "kendex is still comparing this home folder's packages",
-    unknown: "kendex could not check every package in this home folder",
-    malformed: "VGS could not read kendex's package check",
-    failed: "VGS could not read kendex's package check",
-    timeout: "kendex's package check took too long"
+var SOURCE_REFRESH = "kendex source refresh gets the package source again without changing a file in this folder";
+var COULD_NOT_CHECK = "Could not check";
+var PACKAGE_READINGS = {
+    none: { tone: "info", text: "Checking" },
+    checking: { tone: "info", text: "Checking" },
+    pending: { tone: "info", text: "Checking", lines: ["kendex is still comparing this home folder's packages"] },
+    current: { tone: "ok", text: "Up to date" },
+    behind: { tone: "warning", text: "Update available", hint: "A package in this home folder has an update", action: true },
+    drift: { tone: "warning", text: "Changed in this folder",
+        hint: "kendex found a change in this home folder's packages that it does not update by itself. Keep or undo the change in the Home folder." },
+    unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["kendex could not compare every package in this home folder"] },
+    malformed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
+    failed: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["VGS could not read kendex's package check"] },
+    timeout: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH, lines: ["kendex's package check took too long"] },
+    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT, lines: ["kendex is not installed"] }
 };
 // The drift kind of MESSAGE, the daemon's last `home-drift` message or
 // null, for CURRENT, the `current` of its last `homes` message: the ready
@@ -280,32 +314,36 @@ var DRIFT_LINES = {
 function driftKind(message, current) {
     return message !== null && current !== "" && message.home === current ? message.drift.kind : "none";
 }
-// The Home folder step VALUE with the drift reading KIND (driftKind): a
-// step that is not Done keeps its own reading.
-function homeDrift(value, kind) {
-    if (kind === "none" || value.tone !== "ok") return value;
-    if (!Object.prototype.hasOwnProperty.call(DRIFT_LINES, kind)) throw new Error("jarvis-setup: home-drift=" + kind + " unexpected");
-    var lines = (value.lines === undefined ? [] : value.lines).concat([DRIFT_LINES[kind]]);
-    if (kind === "kendex-missing") return Object.assign({}, value, { lines: lines, hint: TOOLS_HINT });
-    if (kind !== "behind") return Object.assign({}, value, { lines: lines });
-    var update = { tone: "warning", text: TO_DO, lines: lines, action: "update" };
-    if (value.hint !== undefined) update.hint = value.hint;
-    if (value.info !== undefined) update.info = value.info;
-    return update;
+// The row for KIND beside HOME_READY, true while the Home folder step
+// reads Done: hidden until then, since that step owns a home that is not
+// set up. COPY is Jarvis main's name on a satellite, else null (copyOf):
+// there the row offers no Update and says where the copy changes, keeping
+// kendex's fix, which writes nothing, as a line.
+function packageStep(kind, homeReady, copy) {
+    if (!homeReady) return { hidden: true };
+    if (!Object.prototype.hasOwnProperty.call(PACKAGE_READINGS, kind)) throw new Error("jarvis-setup: home-drift=" + kind + " unexpected");
+    var value = Object.assign({ action: false }, PACKAGE_READINGS[kind]);
+    if (value.lines !== undefined) value.lines = value.lines.slice();
+    if (copy === null) return value;
+    value.action = false;
+    if (value.hint === SOURCE_REFRESH) value.lines = (value.lines || []).concat([SOURCE_REFRESH]);
+    value.hint = copyText(copy);
+    return value;
 }
 // The home texts over their size budget (JarvisProtocol SETUP_CAUTIONS),
-// by the name the Home folder step gives each. Jarvis loads each whole and
-// answers, so the summary stays Ready and the step Done, with an info that
-// names the texts. The caution goes on the step, not the summary, whose hint
-// a session fault and a shell caution already share.
+// by the name the Conversation start text row (startTextStep) gives each
+// and the start-text layer it counts. Jarvis loads each whole and answers,
+// so the summary stays Ready and the Home folder step Done; the optional
+// start text row names the texts, not the summary, whose hint a session
+// fault and a shell caution already share.
 // backend/Guidance.js owns the byte budgets; the suite checks these copies.
 var OVER_BUDGET = {
-    "guidance=persona-over-budget": { name: "persona.md", bytes: 3072, action: "persona" },
-    "guidance=agents-over-budget": { name: "AGENTS.md", bytes: 8192, action: "agents" },
-    "guidance=voice-rules-over-budget": { name: "voice rules file", bytes: 4096, action: "skills" },
-    "guidance=skills-over-budget": { name: "skill list", bytes: 8192, action: "skills" },
-    "guidance=memory-over-budget": { name: "memory/MEMORY.md", bytes: 4096, action: "memory" },
-    "guidance=start-over-budget": { name: "start text", bytes: 32768, action: "folder" }
+    "guidance=persona-over-budget": { name: "persona.md", bytes: 3072, action: "persona", layer: "home/persona" },
+    "guidance=agents-over-budget": { name: "AGENTS.md", bytes: 8192, action: "agents", layer: "home/AGENTS.md" },
+    "guidance=voice-rules-over-budget": { name: "voice rules file", bytes: 4096, action: "skills", layer: "home/voice-rules" },
+    "guidance=skills-over-budget": { name: "skill list", bytes: 8192, action: "skills", layer: "home/skills" },
+    "guidance=memory-over-budget": { name: "memory/MEMORY.md", bytes: 4096, action: "memory", layer: "home/MEMORY.md" },
+    "guidance=start-over-budget": { name: "start text", bytes: 32768, action: "folder", layer: "start" }
 };
 function numberText(value) {
     return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -339,6 +377,39 @@ function startTextInfo(layers, causes, home) {
         return homeReference(file.name, home, HOME_FILES[file.action]);
     }).join("\n") + ".";
 }
+// The Conversation start text row (the manifest's startText), an optional
+// Setup step, from SIZE, the daemon's last start-text message's size or
+// null before one, and CAUSES, its last answer's: Within its target, or
+// Longer than its target while a text exceeds its budget (OVER_BUDGET),
+// with the owner's sentence (Jarvis settings design, decision 5) and an
+// action that opens the text, or the folder when several are over. Each
+// line is a layer's estimate. The row shows only beside a ready home, and
+// not while its text cannot be read, which the Home folder step words.
+// COPY is Jarvis main's name on a satellite, else null (copyOf): there the
+// row opens nothing and says where the copy changes.
+var START_LONGER = "The text Jarvis Voice reads at the start of every conversation is longer than its target. Jarvis Voice still reads all of it. Longer text makes each answer slower and costs more.";
+function startTextStep(size, causes, home, copy) {
+    if (size === null || size.kind !== "read" || !home || home.kind !== "ready") return { hidden: true };
+    var over = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause); });
+    var overLayers = over.map(function (cause) { return OVER_BUDGET[cause].layer; });
+    var count = function (tokens, layer) {
+        return "about " + numberText(tokens) + " tokens" + (overLayers.indexOf(layer) === -1 ? "" : ", over its budget");
+    };
+    var value = { tone: over.length === 0 ? "ok" : "warning", text: over.length === 0 ? "Within its target" : "Longer than its target",
+        lines: ["All: " + count(size.tokens, "start")].concat(size.layers.map(function (layer) {
+            return START_FILES[layer.layer].name + ": " + count(layer.tokens, layer.layer);
+        })),
+        info: startTextInfo(size.layers, causes, home) };
+    if (copy !== null) {
+        value.hint = copyText(copy);
+        return value;
+    }
+    if (over.length === 0) return value;
+    value.hint = START_LONGER;
+    value.action = over.length === 1 ? OVER_BUDGET[over[0]].action : "folder";
+    value.file = home.path + HOME_FILES[value.action];
+    return value;
+}
 // The Instructions row from SHOWN, the daemon's instructions message, and
 // CAUSES, its last answer's, an optional Setup step: the home's whole
 // AGENTS.md as the row's lines, its non-blank lines up to the daemon's
@@ -346,9 +417,16 @@ function startTextInfo(layers, causes, home) {
 // when the file holds more. Without a home the row links the Home folder
 // field, and a home Jarvis cannot read defers to the Home folder step,
 // which says what to change. An AGENTS.md over its budget adds a line and
-// keeps the row's reading: Jarvis still reads it whole.
-var INSTRUCTIONS_MORE = "More lines follow in AGENTS.md";
-function instructionsRow(shown, causes, home) {
+// keeps the row's reading: Jarvis still reads it whole. COPY is Jarvis
+// main's name on a satellite, else null or absent (copyOf): there Edit is
+// withheld, since only Jarvis main changes the home.
+var INSTRUCTIONS_MORE = "More lines follow in the file";
+function instructionsRow(shown, causes, home, copy) {
+    var value = instructionsReading(shown, causes, home);
+    if (copy === undefined || copy === null || value.action !== true) return value;
+    return Object.assign({}, value, { action: false, hint: copyText(copy) });
+}
+function instructionsReading(shown, causes, home) {
     var file = homeReference("AGENTS.md", home, "/AGENTS.md");
     var value = shown.kind === "text" ? { tone: "ok", text: "Set", hint: "From " + file + " in your Home folder", action: true,
             lines: shown.more ? shown.lines.concat([INSTRUCTIONS_MORE]) : shown.lines.slice() }
@@ -374,28 +452,25 @@ var VOICE_RULES = {
     "guidance=voice-rules-missing": "Jarvis did not load your voice rules: the file the skill names does not exist",
     "guidance=voice-rules-link": "Jarvis did not load your voice rules: the file is a link"
 };
-// Whether CAUSE is a caution of the Home folder step alone (homeDone).
+// Whether CAUSE is a caution that holds no step: a text over its budget,
+// the Conversation start text row's (startTextStep), or a voice rules file
+// Jarvis did not load, the Done Home folder step's line (homeDone).
 function homeCaution(cause) {
     return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause) || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);
 }
 // The Home folder step over CAUSES, the home cautions of an answer whose
-// home step is done: Done, with each budget in its info and an open action
-// on the chosen file, or the folder when several exceed a budget; a voice
-// rules file Jarvis did not load adds its line, and opens the skills folder
-// where no budget names a file.
-function homeDone(causes, home) {
-    var over = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause); });
+// home step is done: Done, linking the folder. A text over its budget is
+// the Conversation start text row's (startTextStep), never this step's. A
+// voice rules file Jarvis did not load adds its line and opens the skills
+// folder, except on a satellite, COPY non-null, where nothing opens for
+// editing.
+function homeDone(causes, home, copy) {
     var rules = causes.filter(function (cause) { return Object.prototype.hasOwnProperty.call(VOICE_RULES, cause); });
     var ready = home && home.kind === "ready";
-    var value = over.length === 0 ? (ready ? Object.assign({}, HOME_READY, { hint: homeReference("Home folder", home, "/") }) : HOME_READY)
-        : { tone: "ok", text: "Done", hint: "Text exceeds its size budget; Jarvis still loads it whole", info: budgetInfo(over, home) };
-    if (ready && over.length > 0) {
-        value.action = over.length === 1 ? OVER_BUDGET[over[0]].action : "folder";
-        value.file = home.path + HOME_FILES[value.action];
-    }
+    var value = ready ? Object.assign({}, HOME_READY, { hint: homeReference("Home folder", home, "/") }) : HOME_READY;
     if (rules.length === 0) return value;
     value = Object.assign({}, value, { lines: rules.map(function (cause) { return VOICE_RULES[cause]; }) });
-    if (ready && value.action === undefined) {
+    if (ready && copy === null) {
         value.action = "skills";
         value.file = home.path + HOME_FILES.skills;
     }
@@ -648,10 +723,11 @@ function modelDone(value, choices, brain) {
 // while the daemon has not answered, { kind: "stopped" } once it stopped
 // for good, { kind: "problem", cause } after a failed start, or
 // { kind: "answered", causes } from its status, as { setup, setupHome,
-// setupVoice, setupModel }. MAIN is true while role reads "satellite"
-// (homeSetupStep). No value holds a keyed cause: the
-// service log keeps it.
-function readiness(answer, home, repair, main) {
+// setupVoice, setupModel }. COPY is Jarvis main's name while role reads
+// "satellite", else null or absent (copyOf). No value holds a keyed cause:
+// the service log keeps it.
+function readiness(answer, home, repair, copy) {
+    if (copy === undefined) copy = null;
     switch (answer.kind) {
     case "checking":
         return { setup: CHECKING_SUMMARY, setupHome: HOME_UNCHECKED, setupVoice: CHECKING, setupModel: noAction(CHECKING) };
@@ -666,13 +742,13 @@ function readiness(answer, home, repair, main) {
         // The summary says only its state and hint: each step words its own
         // causes, and a caution's hint is its words.
         // A home text over its budget, or a voice rules file Jarvis did not
-        // load, is a caution of the Home folder step alone (homeDone).
+        // load, holds no step (homeCaution).
         var causes = answer.causes.filter(function (cause) { return !homeCaution(cause); });
         var blocking = causes.filter(function (cause) { return !Object.prototype.hasOwnProperty.call(CAUTION, cause); });
         var out = { setup: causes.length === 0 ? { tone: "ok", text: "Ready" }
                 : blocking.length === 0 ? { tone: "ok", text: "Ready", hint: joinedHint(causes.map(function (cause) { return CAUTION[cause]; })) }
                     : { tone: "warning", text: "Not ready" },
-            setupHome: homeDone(answer.causes, home), setupVoice: DONE, setupModel: noAction(DONE) };
+            setupHome: homeDone(answer.causes, home, copy), setupVoice: DONE, setupModel: noAction(DONE) };
         var open = [];
         blocking.forEach(function (cause) {
             var step = cause.slice(0, cause.indexOf("="));
@@ -680,7 +756,7 @@ function readiness(answer, home, repair, main) {
             var name = STEP_NAMES[REQUIRED[step]];
             if (open.indexOf(name) === -1) open.push(name);
             if (REQUIRED[step] === "setupHome") {
-                out.setupHome = homeStep(cause, home, repair, main === true);
+                out.setupHome = homeStep(cause, home, repair, copy);
                 return;
             }
             // ElevenLabs's voices are being read: the voice is chosen once
@@ -752,32 +828,52 @@ function voiceChoice(keys, voice, named) {
 // The Cloned voice setup row (the manifest's clonedVoiceSetup) for VALUE,
 // `setup-local clone status`'s answer, or the reader's own failure value
 // with `action: true`. PROVIDER is the voice the daemon runs
-// (voiceProvider). The cloned voice speaks only through the local voice,
-// beside its graphics card tier (VGS-1384), never through a cloud voice,
-// ElevenLabs included: while either is missing, Set up
-// is withheld with the reason. Remove recording stays offered whatever the
-// voice. `recording` and `tierReady` are setup-local's, for this row only;
-// a failed read has neither, and its setup judges the tier itself. The row
-// words its state: a failed read's keyed line stays off it. It is an
-// optional step of the Setup tab, as Browser and Input are: any state but
-// ready reads info, so it never makes Jarvis read Setup needed nor takes the
-// page's primary action from a required step (Steps.js stepOpen).
+// (voiceProvider), SELECTED the Local voice model the user chose with Auto
+// resolved (LocalTier.wantedTier, "" before its first reading) and READY
+// the model setup-local left ready (LocalTier.readyTier, null for none).
+// The cloned voice speaks only through the local voice on the Large model,
+// which needs an NVIDIA graphics card (VGS-1384), never through a cloud
+// voice, ElevenLabs included: while either is missing, Set up is withheld
+// with the reason. The row reads the choice, not the clone probe's own
+// `tierReady` alone: a chosen Large that is not ready yet (by either
+// reader) says so and offers Set up local voice, the step that readies it,
+// beside the row; only another chosen model reads Needs the Large model
+// (owner, VGS-2735). Remove recording stays offered whatever the voice.
+// `recording` and `tierReady` are setup-local's, for this row only; a
+// failed read has neither. The row words its state: a failed read's keyed
+// line stays off it. It is an optional step of the Setup tab, as Browser
+// and Input are: any state but ready reads info, so it never makes Jarvis
+// read Setup needed nor takes the page's primary action from a required
+// step (Steps.js stepOpen).
 var CLONE_WITHHELD = {
     provider: { text: "Needs the Local voice", hint: "The cloned voice speaks only through Local in [Provider](page:vgs.jarvis/Settings/voiceProvider)" },
-    tier: { text: "Needs the Large model", hint: "The cloned voice needs the Large model in [Local voice model](page:vgs.jarvis/Settings/localTier), and the Large model runs only on an NVIDIA graphics card" }
+    tier: { text: "Needs the Large model", hint: "The cloned voice needs the Large model in [Local voice model](page:vgs.jarvis/Settings/localTier), and the Large model runs only on an NVIDIA graphics card" },
+    notReady: { text: "Large model not ready", hint: "The Large model is chosen in [Local voice model](page:vgs.jarvis/Settings/localTier) but is not set up yet. Set up local voice gets it ready.", aside: true },
+    // Before the Local voice model's first reading no model is named.
+    unread: { text: "Checking the local voice model" }
 };
 // The hint of a ready row: what the recording gives now. The declared hint
 // says how to set the step up, which a done step no longer asks.
 var CLONE_READY_HINT = "Jarvis speaks in this voice while Cloned voice is on";
-function clonedVoiceStep(value, provider) {
+function cloneReason(value, provider, selected, ready) {
+    if (provider !== "local") return CLONE_WITHHELD.provider;
+    if (selected === "") return value.tierReady === false ? CLONE_WITHHELD.unread : null;
+    if (selected !== "large") return CLONE_WITHHELD.tier;
+    return value.tierReady === false || ready !== "large" ? CLONE_WITHHELD.notReady : null;
+}
+function clonedVoiceStep(value, provider, selected, ready) {
     var action = value.action === true ? "setup" : value.action;
-    var reason = provider !== "local" ? CLONE_WITHHELD.provider : value.tierReady === false ? CLONE_WITHHELD.tier : null;
+    var reason = cloneReason(value, provider, selected, ready);
+    // A recording stays ready under another voice, and the row keeps its
+    // reading; a model reason words the row whatever the recording.
+    var reading = reason === null || reason === CLONE_WITHHELD.provider && action === "remove";
+    var row = reading ? { tone: value.tone === "ok" ? "ok" : "info", text: value.text } : { tone: "info", text: reason.text };
     // A row of named actions offers none by leaving `action` out.
-    if (reason !== null && action !== "remove") return { tone: "info", text: reason.text, hint: reason.hint };
-    var row = { tone: value.tone === "ok" ? "ok" : "info", text: value.text };
-    if (typeof action === "string") row.action = action;
-    if (reason !== null) row.hint = reason.hint;
-    else if (value.hint !== undefined) row.hint = value.hint;
+    if ((reason === null || action === "remove") && typeof action === "string") row.action = action;
+    if (reason !== null) {
+        if (reason.hint !== undefined) row.hint = reason.hint;
+        if (reason.aside === true) row.aside = true;
+    } else if (value.hint !== undefined) row.hint = value.hint;
     else if (row.tone === "ok") row.hint = CLONE_READY_HINT;
     return row;
 }
@@ -1070,6 +1166,15 @@ function role(reach) {
     throw new Error("jarvis-setup: main-reach=" + reach.kind + (reach.cause === undefined ? "" : " cause=" + reach.cause) + " unexpected");
 }
 
+// The name of the computer whose home this one copies, for REACH (role):
+// Jarvis main's host on a satellite, else null, on Jarvis main and while
+// the role is unread. A satellite whose setting names no host reads
+// "Jarvis main".
+function copyOf(reach) {
+    if (role(reach) !== "satellite") return null;
+    return reach.host === "" ? "Jarvis main" : reach.host;
+}
+
 // The Jarvis main row (the manifest's jarvisMain), the role step, for
 // REACH. Jarvis main reads "This computer"; a satellite reads the main's
 // name, whether the package last reached it and when it checked
@@ -1083,7 +1188,7 @@ function role(reach) {
 var JARVIS_MAIN_HELD_NOWHERE = {
     "no-home": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
     "not-set-up": "Until a Jarvis home is set up here, this computer counts as Jarvis main",
-    "package-old": "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Home folder step.",
+    "package-old": "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Jarvis package step.",
     "package": "The Jarvis package in your home folder has no session program. Repair it on the Home folder step.",
     "home-link": HOME_TODO["home=link"].hint,
     "home-kind": HOME_STEP_TODO,
@@ -1179,6 +1284,27 @@ function checkFailure(kind, entry) {
     if (setup === undefined) return { tone: "warning", text: failure.text, hint: failure.reason };
     return { tone: "warning", text: failure.text,
         hint: sentence(failure.reason) + " Press " + setup.label + " to set it up and check it again.", action: true };
+}
+
+// The Replies rows on Details (the manifest's technical and style) from
+// READING, the daemon's last replies message for the selected home
+// (JarvisProtocol.replies), null before one, and COPY, Jarvis main's name
+// on a satellite, else null (copyOf). Each row reads the home's choice as
+// the Jarvis package reports it; VGS writes neither (the package has no
+// writer for them yet), and a satellite's are the values Jarvis main
+// lands, so its rows say where they are set.
+var TECHNICAL_WORDS = { off: "Off", on: "On" };
+var STYLE_WORDS = { concise: "Concise", friendly: "Friendly", fun: "Fun" };
+var REPLIES_UNREAD = { tone: "warning", text: "Cannot be read", hint: "The Jarvis package in your Home folder did not report this choice" };
+function replyRows(reading, copy) {
+    if (reading === null || reading.kind === "none") return { technical: { hidden: true }, style: { hidden: true } };
+    if (reading.kind === "reading") return { technical: CHECKING_SUMMARY, style: CHECKING_SUMMARY };
+    if (reading.kind === "unread") return { technical: REPLIES_UNREAD, style: REPLIES_UNREAD };
+    if (reading.kind !== "read" || !Object.prototype.hasOwnProperty.call(TECHNICAL_WORDS, reading.technical)
+            || !Object.prototype.hasOwnProperty.call(STYLE_WORDS, reading.style))
+        throw new Error("jarvis-setup: replies=" + JSON.stringify(reading) + " unexpected");
+    var row = function (text) { return copy === null ? { tone: "info", text: text } : { tone: "info", text: text, hint: "Set on Jarvis main" }; };
+    return { technical: row(TECHNICAL_WORDS[reading.technical]), style: row(STYLE_WORDS[reading.style]) };
 }
 
 // The Local voice setting (`localTier`) and its downloads. WANTED is the

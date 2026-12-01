@@ -267,6 +267,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 ["instructions", { instructions: { kind: "none" } }, ["request"]],
                 ["home-drift", { home: "~/Fixture", drift: { kind: "current" } }, ["request"]],
                 ["start-text", { size: { kind: "unreadable" } }, ["request"]],
+                ["replies", { home: "", replies: { kind: "none" } }, ["request"]],
                 ["audio-fault", { reason: "discovery-exit" }, ["request"]],
                 ["shell-status", { availability: { kind: "available" } }, ["request"]],
                 ["memory", { cause: "memory=sqlite" }, ["request"]],
@@ -286,7 +287,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     Conversation: load(path.join(JARVIS, "Conversation.js")), conversationLog: [], conversationStarted: 0,
                     outputTail: "", cause: "", childSerial: 1,
                     lifetime: { kind: "starting" }, sessionState: protocol.Session.initial(),
-                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, startTextOver: {},
+                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, repliesShown: null,
                     localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null }, mainReach: null,
                     voiceProvider: world.shell.settings.voiceProvider, accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } }, audioHealth: { kind: "reading" },
                     echoCancel: null, echoRefreshPending: false,
@@ -297,7 +298,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     helloDeadline: { stop: () => {} }, indicatorPresented: false, barIndicator: "gone",
                     indicatorObservations: [], destroying: false, sendIndicator: () => {},
                     lockObservation: () => false, broken: value => broken.push(value), console: { warn: () => {} }, Qt: { callLater: fn => queue.push(fn) } },
-                sources.Service, ["receive", "deviceOffers", "homeOffers", "publishHomes", "publishInput", "publishInstructions", "publishStartText",
+                sources.Service, ["receive", "deviceOffers", "homeOffers", "publishHomes", "publishInput", "publishInstructions", "publishStartText", "publishReplies",
                     "shellStatus", "publishSetup", "publishShellSetup", "publishDaemon", "publish", "publishEchoCancel", "refreshEchoCancel", "conversationChanged",
                     "restartChanged", "queueIndicator", "flushIndicators"]);
                 const base = { v: 1, gen: 0, revision: world.shell.manifest.__revision };

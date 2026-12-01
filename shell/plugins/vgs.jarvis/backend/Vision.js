@@ -269,9 +269,10 @@ function create({ commands, environment, read, readMs, directory, state, route, 
         running.set(call, abort);
         const files = [];
         // Like the router's own start, an internal error becomes a failed
-        // outcome without its text; the daemon's stderr names its cause.
+        // outcome without its text; the daemon's stderr names its cause as
+        // a line it goes on past (jarvisd.js diagnostic).
         perform(call, authorize, abort.signal, files).catch(error => {
-            process.stderr.write("jarvis: vision=internal cause=" + (error?.code ?? error?.message ?? "unknown") + "\n");
+            process.stderr.write("jarvis: warn vision=internal cause=" + (error?.code ?? error?.message ?? "unknown") + "\n");
             return answer("failed", "executor-failed");
         }).then(value => {
             running.delete(call);

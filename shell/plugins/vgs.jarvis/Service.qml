@@ -35,7 +35,7 @@ Item {
     function textSessionReason() {
         const refusal = Session.sayRefusal(sessionState);
         if (refusal !== "down") return Composer.refusalText(refusal);
-        const setup = Gate.readiness(setupAnswer, homePathRead, homeRepair.result, Gate.role(mainReach) === "satellite");
+        const setup = Gate.readiness(setupAnswer, homePathRead, homeRepair.result, Gate.copyOf(mainReach));
         const blocked = ["setupHome", "setupVoice", "setupModel"].map(key => setup[key])
             .find(row => row.tone === "warning" || row.tone === "danger");
         return blocked === undefined ? Composer.refusalText(refusal)
@@ -121,27 +121,34 @@ Item {
     // The daemon's last instructions message, null before one: its row
     // follows the status after it too (SetupGate.instructionsRow).
     property var instructionsShown: null
-    // The daemon's last home-drift message, null before one. The Home
-    // folder step shows it only while it ran for the folder the setting
+    // The daemon's last home-drift message, null before one. The Jarvis
+    // package row shows it only while it ran for the folder the setting
     // names now (SetupGate.driftKind).
     property var driftShown: null
     // A drift reading the Setup page's opening or a finished Update asked
     // for, sent once the daemon is ready (deliverDrift).
     property bool driftWanted: false
-    // Whether the Home folder step reads Done, before its drift reading:
-    // the Agent fleet row offers the home's setup route only then
-    // (SetupGate.fleetRoute), so a change publishes that row again.
+    // Whether the Home folder step reads Done: the Agent fleet row offers
+    // the home's setup route only then (SetupGate.fleetRoute), so a change
+    // publishes that row again.
     property bool homeReady: false
     // A role reading can outlive a Home folder selection. Keep its source
     // home with it so session actions can require a matching reading.
     property var roleReading: null
     readonly property var mainReach: shell !== null && roleReading !== null && roleReading.home === shell.settings.home
         ? roleReading.reach : null
-    onMainReachChanged: publishShellSetup()
+    // The role changes what each satellite row offers (SetupGate.copyOf).
+    onMainReachChanged: {
+        if (!publishShellSetup() || shell === null) return;
+        if (publishInstructions() && publishStartText()) publishReplies();
+    }
     onHomeReadyChanged: fleetRuntime.republish()
     // The daemon's last start-text message's size, null before one: its row
     // follows the status after it too.
     property var startTextShown: null
+    // The daemon's last replies message, null before one: its rows show it
+    // only while it ran for the home the daemon judges now.
+    property var repliesShown: null
     // The Voice step's last published value, which shapes the Local voice
     // row (SetupGate.localVoiceStep).
     property var voiceStep: Gate.readiness({ kind: "checking" }).setupVoice
@@ -520,11 +527,13 @@ Item {
             ? { kind: "answered", causes: [setupCause].concat(answer.causes) }
             : answer;
         const role = Gate.role(mainReach);
-        const values = Gate.readiness(merged, homePathRead, homeRepair.result, role === "satellite");
+        const copy = Gate.copyOf(mainReach);
+        const values = Gate.readiness(merged, homePathRead, homeRepair.result, copy);
         homeReady = values.setupHome.tone === "ok";
-        const drift = Gate.driftKind(driftShown, homeMessage.current);
-        values.setupHome = Gate.homeDrift(values.setupHome, drift);
-        values.setupHome = Gate.homeRepairResult(values.setupHome, homeRepair.result, drift);
+        values.setupHome = Gate.homeRepairResult(values.setupHome, homeRepair.result);
+        values.setupPackage = Gate.packageStep(Gate.driftKind(driftShown, homeMessage.current), homeReady && homeMessage.current !== "", copy);
+        // A satellite offers no Update, so its row shows no failed run.
+        if (copy === null) values.setupPackage = Gate.homeRepairResult(values.setupPackage, homeRepair.result);
         values.homePath = homePathRead.kind === "ready" ? homePathRead.path : "";
         values.setup = Gate.sessionSummary(values.setup, Gate.sessionStart(shell.settings.startAtBoot, sessionStart.result, role));
         values.setupVoice = Gate.dictationSetup(values.setupVoice, dictationState);
@@ -574,6 +583,7 @@ Item {
         instructionsShown = null;
         driftShown = null;
         startTextShown = null;
+        repliesShown = null;
         voiceOffers = 0;
         audioHealth = { kind: "reading" };
         echoCancel = null;
@@ -597,7 +607,7 @@ Item {
         taskResponse = null;
         const idle = StatusPublication.write(shell.status, "tasks", 0);
         if (!shell.status.isOk(idle)) throw new Error("jarvis: " + idle);
-        for (const key of ["instructions", "startText"]) {
+        for (const key of ["instructions", "startText", "technical", "style"]) {
             const unread = StatusPublication.write(shell.status, key, { hidden: true });
             if (!shell.status.isOk(unread)) throw new Error("jarvis: " + unread);
         }
@@ -1114,37 +1124,32 @@ Item {
     function publishInstructions() {
         if (instructionsShown === null) return true;
         const reply = StatusPublication.write(shell.status, "instructions",
-            Gate.instructionsRow(instructionsShown, setupAnswer.kind === "answered" ? setupAnswer.causes : [], homePathRead));
+            Gate.instructionsRow(instructionsShown, setupAnswer.kind === "answered" ? setupAnswer.causes : [], homePathRead, Gate.copyOf(mainReach)));
         if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
         return reply === "ok";
     }
 
-    // The Start text size row from the last start-text message, each home
-    // layer a line, and the last status's cautions, which name each text
-    // over its budget.
-    readonly property var startTextNames: ({ "home/persona": "Persona", "home/AGENTS.md": "Instructions", "home/voice-rules": "Voice rules",
-        "home/skills": "Skills", "home/MEMORY.md": "Memory index", "home/state": "Working folder" })
-    readonly property var startTextOver: ({ "guidance=persona-over-budget": "home/persona", "guidance=agents-over-budget": "home/AGENTS.md",
-        "guidance=voice-rules-over-budget": "home/voice-rules", "guidance=skills-over-budget": "home/skills",
-        "guidance=memory-over-budget": "home/MEMORY.md", "guidance=start-over-budget": "start" })
+    // The Conversation start text row from the last start-text message and
+    // the last status's cautions, which name each text over its budget.
     function publishStartText() {
         if (startTextShown === null) return true;
-        const causes = setupAnswer.kind === "answered" ? setupAnswer.causes : [];
-        const over = causes.filter(cause => startTextOver.hasOwnProperty(cause)).map(cause => startTextOver[cause]);
-        // The copy is English, so its numbers group as English does.
-        const count = (tokens, name) => tokens.toLocaleString(Qt.locale("en_US"), "f", 0) + " tokens"
-            + (over.indexOf(name) === -1 ? "" : ", over its budget");
-        const size = startTextShown;
-        const value = size.kind === "unreadable" ? { tone: "warning", text: "Cannot be read",
-                hint: "Check your " + Gate.homeReference("Home folder", homePathRead, "/") }
-            : size.layers.length === 0 ? { tone: "info", text: "About " + count(size.tokens, "start"),
-                hint: "Only Jarvis's own guidance until [Home folder](page:vgs.jarvis/Settings/home) sets a folder" }
-            : { tone: "info", text: "About " + count(size.tokens, "start"),
-                lines: size.layers.map(layer => startTextNames[layer.layer] + ": about " + count(layer.tokens, layer.layer)),
-                info: Gate.startTextInfo(size.layers, causes, homePathRead) };
-        const reply = StatusPublication.write(shell.status, "startText", value);
+        const reply = StatusPublication.write(shell.status, "startText", Gate.startTextStep(startTextShown,
+            setupAnswer.kind === "answered" ? setupAnswer.causes : [], homePathRead, Gate.copyOf(mainReach)));
         if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
         return reply === "ok";
+    }
+
+    // The Replies rows from the last replies message, while it ran for the
+    // home the daemon judges now (homeMessage.current).
+    function publishReplies() {
+        const reading = repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null;
+        const rows = Gate.replyRows(reading, Gate.copyOf(mainReach));
+        for (const key of ["technical", "style"]) {
+            const reply = StatusPublication.write(shell.status, key, rows[key]);
+            if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+            if (reply !== "ok") return false;
+        }
+        return true;
     }
 
     function ownerAskOperation() {
@@ -1550,7 +1555,8 @@ Item {
             if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
             if (reply !== "ok") return false;
         }
-        return true;
+        // The Replies rows follow the home the daemon judges.
+        return publishReplies();
     }
 
     function switchHome(item) {
@@ -1645,6 +1651,11 @@ Item {
                 if (message.type === "start-text") {
                     startTextShown = message.size;
                     if (!publishStartText()) return;
+                    continue;
+                }
+                if (message.type === "replies") {
+                    repliesShown = message;
+                    if (!publishReplies()) return;
                     continue;
                 }
                 if (message.type === "request") {
@@ -1909,7 +1920,10 @@ Item {
                         if (line.startsWith("jarvis: info ")) console.log("jarvis: stderr=" + line);
                         else {
                             // Gate classifies the payload; jarvisd's timestamp stays in the log.
-                            root.lastDiagnostic = line.replace(/ time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, "");
+                            // A `jarvis: warn ` line is one the daemon goes on past
+                            // (jarvisd.js diagnostic), never the cause it ends with.
+                            if (!line.startsWith("jarvis: warn "))
+                                root.lastDiagnostic = line.replace(/ time=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, "");
                             console.warn("jarvis: stderr=" + line);
                         }
                     }
@@ -1999,6 +2013,8 @@ Item {
         id: cloneRuntime
         shell: root.shell
         provider: root.voiceProvider
+        selectedTier: localTier.wantedTier
+        readyTier: localTier.readyTier
         onRefreshed: root.hello()
     }
     Jarvis.BrowserRuntime { shell: root.shell }

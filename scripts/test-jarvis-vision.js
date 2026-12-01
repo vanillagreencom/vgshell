@@ -615,7 +615,7 @@ async function main() {
                     assert.equal(w.audited().records.at(-1).reason, "executor-failed");
                 });
             } finally { process.stderr.write = write; }
-            assert.deepEqual(written, ["jarvis: vision=internal cause=ENOENT\n"], "the daemon log names the cause");
+            assert.deepEqual(written, ["jarvis: warn vision=internal cause=ENOENT\n"], "the daemon log names the cause");
             assert.deepEqual(left(), []);
             screen.set(scene(flat, clients));
             await within(folder, {}, async w => {
@@ -720,7 +720,7 @@ async function main() {
         ["Vision.js", "ocr-late", "if (way === \"text\" && !commands.has(\"tesseract\")) return refuse(\"ocr-unavailable\");", "", "commands"],
         ["Vision.js", "ocr-cut-failed", "const cut = ocr.kind === \"stopped\" && ocr.reason === \"output-limit\";", "const cut = false;", "failures"],
         ["Vision.js", "text-bounded", "const facts = digest(out);", "const facts = image(out) === null ? null : digest(out);\n            if (facts === null) return refuse(\"image-bytes\");", "failures"],
-        ["Vision.js", "internal-silent", "process.stderr.write(\"jarvis: vision=internal cause=\" + (error?.code ?? error?.message ?? \"unknown\") + \"\\n\");", "void error;", "failures"],
+        ["Vision.js", "internal-silent", "process.stderr.write(\"jarvis: warn vision=internal cause=\" + (error?.code ?? error?.message ?? \"unknown\") + \"\\n\");", "void error;", "failures"],
         ["Vision.js", "ocr-skipped", "const way = route();", "const way = \"image\";", "commands"],
         ["Vision.js", "ocr-unpainted", "run(\"tesseract\", [out,", "run(\"tesseract\", [file,", "commands"],
         ["Vision.js", "outside-turn", "if (turn === null) return refuse(\"outside-turn\");", "if (turn === null) taken = { turn: null, count: 0 };", "turns"],

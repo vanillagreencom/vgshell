@@ -13,11 +13,17 @@ const ROUTE = "Read `.agents/skills/jarvis/persona.md` and follow it. Read it on
 // The package's session command, which a suite plants as a stand-in when
 // it needs one: no suite runs the real package's session.
 const SESSION = ".agents/skills/jarvis/scripts/jarvis-session";
+// The mailbox library kendex installs beside the package, which the
+// package's settings reader (scripts/lib/jarvis-env.sh) sources and refuses
+// without. The mailbox's own lane-mail stays out: it is the home's mail
+// tool (backend/Home.js mailTool), which a suite plants when it needs one.
+const MAILBOX_LIBRARY = ".agents/skills/mailbox/scripts/lib";
 
 /** Make FOLDER a ready Jarvis home from TREE's package; LOCK false leaves kendex's lock out. */
 function jarvisHome(folder, tree, { lock = true } = {}) {
     fs.mkdirSync(path.join(folder, ".agents/skills"), { recursive: true });
-    fs.cpSync(path.join(tree, ".agents/skills/jarvis"), path.join(folder, ".agents/skills/jarvis"), { recursive: true });
+    for (const part of [".agents/skills/jarvis", MAILBOX_LIBRARY])
+        fs.cpSync(path.join(tree, part), path.join(folder, part), { recursive: true });
     fs.rmSync(path.join(folder, SESSION), { force: true });
     if (lock) fs.writeFileSync(path.join(folder, ".kendex-lock.json"), JSON.stringify({ version: 11, entries: { "skill:jarvis:codex":
         { kind: "skill", name: "jarvis", harness: "codex", emitted: { kind: "skill", name: "jarvis", paths: [".agents/skills/jarvis"] } } } }) + "\n");
@@ -29,4 +35,4 @@ function jarvisHome(folder, tree, { lock = true } = {}) {
     return folder;
 }
 
-module.exports = { jarvisHome, ROUTE };
+module.exports = { jarvisHome, ROUTE, MAILBOX_LIBRARY };

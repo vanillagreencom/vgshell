@@ -197,6 +197,7 @@ function rig(kit, server, options = {}) {
         captionLimit: options.captionLimit ?? Protocol.TRANSCRIPT_CHARS, dispatch: e => runner.dispatch(e), clock: runnerClock,
         directories: options.directories, configured, tasks: tasks?.port ?? null, request: dictation.send, allow,
         ...(options.home === undefined ? {} : { home: options.home }),
+        ...(options.replies === undefined ? {} : { replies: options.replies }),
         ...(options.log === undefined ? {} : { log: options.log }),
         ...(options.trace === undefined ? {} : { trace: options.trace }),
         ...(options.rejudge === undefined ? {} : { rejudge: options.rejudge }) });
@@ -1771,6 +1772,9 @@ async function cases(kit, server, only = null, mutation = false) {
     fs.writeFileSync(path.join(homeFolder, ".agents/skills/jarvis/persona.md"), "# Persona\n");
     fs.writeFileSync(path.join(homeFolder, "skills/alpha/SKILL.md"), "---\njarvis-voice: true\n---\n# Alpha skill\n");
     fs.writeFileSync(path.join(homeFolder, "AGENTS.md"), "HOME-MARKER-ONE\n");
+    // The home's reply choices as the daemon last read them (Replies.js),
+    // null before a reading: a brain that starts after a change follows it.
+    let replyChoices = null;
     await run("home-text", async w => {
         // One whole exchange, then the conversation's end: the system text its first request carried.
         const exchange = async words => {
@@ -1786,10 +1790,13 @@ async function cases(kit, server, only = null, mutation = false) {
         };
         const first = await exchange("Hello.");
         assert.deepEqual(["HOME-MARKER-ONE", "- own/alpha: Alpha skill"].map(line => first.includes(line)), [true, true]);
+        assert.equal(first.includes("reply choices"), false, "no reading yet sends no reply choices");
         fs.writeFileSync(path.join(homeFolder, "AGENTS.md"), "HOME-MARKER-TWO\n");
+        replyChoices = { technical: "on", style: "fun" };
         const reopened = await exchange("Again.");
         assert.deepEqual([reopened.includes("HOME-MARKER-ONE"), reopened.includes("HOME-MARKER-TWO")], [false, true],
             "a new call reads the updated instructions");
+        assert.equal(reopened.includes("Technical on, Style fun."), true, "a new call follows the home's reply choices");
         w.runner.dispatch({ type: "new-conversation" });
         const next = await exchange("New conversation.");
         assert.deepEqual([next.includes("HOME-MARKER-ONE"), next.includes("HOME-MARKER-TWO")], [false, true], "the last edit is the one a brain gets");
@@ -1809,7 +1816,7 @@ async function cases(kit, server, only = null, mutation = false) {
         await settled(() => w.s().fault.kind !== "none", () => w.server.requests.length > fourth, "the overfull skill set fails the turn");
         assert.equal(w.s().fault.reason, "guidance=home-skills-too-large");
         assert.equal(w.server.requests.length, fourth, "no request leaves without the whole persona");
-    }, { home: () => ({ kind: "ready", path: homeFolder }) });
+    }, { home: () => ({ kind: "ready", path: homeFolder }), replies: () => replyChoices });
 
     // Partials draw; the final alone reaches the brain. Brain text reaches
     // speech only through Speakable, and a played reply adds no context.
@@ -4224,7 +4231,7 @@ async function groupSelection(root, server) {
         console.log("control=slow-speech scenario=" + scenario + " delay_ms=100 observed");
     }
     for (const [name, needle, replacement] of [
-        ["home-text-stale", "try { return c.plan.brain.guidance.withHome(folder); }", "try { return c.plan.brain.guidance; }"],
+        ["home-text-stale", "try { return c.plan.brain.guidance.withHome(folder, replies()); }", "try { return c.plan.brain.guidance; }"],
         ["home-text-cut", '            const reason = keyed(error);\n            faulted(c, done, reason, unrestarted(reason));\n            return false;\n', "            c.guidance = c.plan.brain.guidance;\n"]
     ]) {
         await assert.rejects(() => cases(Fixture.copy(root, [[needle, replacement]]), server, "home-text"), assert.AssertionError,
@@ -4370,6 +4377,7 @@ async function groupPlants(root, server) {
         ["voice-idle-across-playback", 'if (s.playback.kind !== "idle") idleAt = null;',
             'if (false) idleAt = null;', "voice-after-playback"],
         ["release-refusal-record", 'refusal: e.reason });', 'refusal: undefined });', "release-refusal"],
+        ["replies-dropped", "try { return c.plan.brain.guidance.withHome(folder, replies()); }", "try { return c.plan.brain.guidance.withHome(folder); }", "home-text"],
         ["router-offers", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools });", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools: [] });", "turn-loop"],
         ["heard-omitted", "if (c.heard !== null) items.push(heardItem(c.heard));", "", "barge-in"],
         ["heard-once", "                    c.heard = null;\n                    items.push(...c.results);",

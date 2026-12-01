@@ -86,6 +86,7 @@ const homes = { v: 1, type: "homes", gen: 0, revision: hello.revision,
 const voices = { v: 1, type: "voices", gen: 0, revision: hello.revision, voices: [{ label: "Heart, American English, female", value: "af_heart" }] };
 const instructions = { v: 1, type: "instructions", gen: 0, revision: hello.revision, instructions: { kind: "text", lines: ["Calm."], more: false } };
 const homeDrift = { v: 1, type: "home-drift", gen: 0, revision: hello.revision, home: "~/Jarvis", drift: { kind: "behind" } };
+const replies = { v: 1, type: "replies", gen: 0, revision: hello.revision, home: "~/Jarvis", replies: { kind: "read", technical: "off", style: "concise" } };
 // The start text's estimate: two home layers of the five, as an empty home
 // sends them.
 const startText = { v: 1, type: "start-text", gen: 0, revision: hello.revision,
@@ -301,6 +302,16 @@ const cases = [
     ["home-drift-kind", changed(homeDrift, { drift: { kind: "jarvis-behind" } }), "daemon", "home-drift-kind"],
     ["home-drift-package", changed(homeDrift, { drift: { kind: "behind", package: "jarvis" } }), "daemon", "shape-home-drift"],
     ["home-drift-home", changed(homeDrift, { home: "~/Jarvis\n" }), "daemon", "home-drift-home"],
+    // The home's reply choices as the package reads them, one value of
+    // each set or a reading with no value.
+    ["replies-direction", JSON.stringify(replies), "shell", "direction-replies"],
+    ["replies-home", changed(replies, { home: "/home/user/Jarvis" }), "daemon", "replies-home"],
+    ["replies-technical", changed(replies, { replies: { kind: "read", technical: "engineer", style: "concise" } }), "daemon", "replies"],
+    ["replies-style", changed(replies, { replies: { kind: "read", technical: "off", style: "Fun" } }), "daemon", "replies"],
+    ["replies-missing-style", changed(replies, { replies: { kind: "read", technical: "off" } }), "daemon", "replies"],
+    ["replies-unread-values", changed(replies, { replies: { kind: "unread", technical: "off", style: "concise" } }), "daemon", "replies"],
+    ["replies-kind", changed(replies, { replies: { kind: "failed" } }), "daemon", "replies"],
+    ["replies-field", changed(replies, { cause: "exit=1" }), "daemon", "shape-replies"],
     ["home-drift-intent-field", changed(intent, { intent: "home-drift", home: "~/Jarvis" }), "shell", "shape-intent"],
     ["start-text-direction", JSON.stringify(startText), "shell", "direction-start-text"],
     ["start-text-shape", changed(startText, { bytes: 5720 }), "daemon", "shape-start-text"],
@@ -625,6 +636,8 @@ for (const shown of [instructions, { ...instructions, instructions: { kind: "non
     { ...instructions, instructions: { kind: "unreadable" } }, voices, { ...voices, voices: [] },
     ...["none", "checking", "current", "behind", "drift", "pending", "unknown", "kendex-missing", "malformed", "timeout", "failed"].map(kind => ({ ...homeDrift, drift: { kind } })),
     { ...homeDrift, home: "", drift: { kind: "none" } },
+    replies, { ...replies, home: "", replies: { kind: "none" } }, { ...replies, replies: { kind: "reading" } }, { ...replies, replies: { kind: "unread" } },
+    ...["off", "on"].flatMap(technical => ["concise", "friendly", "fun"].map(style => ({ ...replies, replies: { kind: "read", technical, style } }))),
     // A home whose ~/ form is longer than a status line, as Home.resolve
     // admits and homes.current carries.
     { ...homeDrift, home: "~/" + "h".repeat(240) + "/Jarvis\u2028home" },
@@ -1044,7 +1057,11 @@ try {
         ["start-text-layer-order", "if (at <= last || ", "if (at < last || ", "start-text-layer-twice"],
         ["start-text-layer-name", "if (at <= last || ", "if (", "start-text-layer-name"],
         ["start-text-layer-tokens", " || layers[i].tokens < 0) return false;", ") return false;", "start-text-layer-tokens"],
-        ["start-text-layer-shape", '|| Object.keys(layers[i]).sort().join(",") !== "layer,tokens"', "", "start-text-layer-shape"]
+        ["start-text-layer-shape", '|| Object.keys(layers[i]).sort().join(",") !== "layer,tokens"', "", "start-text-layer-shape"],
+        ["replies-direction", 'if (direction !== "daemon") fail("direction-replies");', ";", "replies-direction"],
+        ["replies-technical", "REPLY_TECHNICAL.indexOf(value.technical) !== -1 && ", "", "replies-technical"],
+        ["replies-style", " && REPLY_STYLES.indexOf(value.style) !== -1", "", "replies-style"],
+        ["replies-unread-values", 'return Object.keys(value).length === 1 && ["none", "reading", "unread"]', 'return ["none", "reading", "unread"]', "replies-unread-values"]
     ];
     for (const cause of ["input-silent", "unheard"])
         control("retired-audit-" + cause, '["key-refused", "voice-stopped"].indexOf(row.cause)',
@@ -1053,7 +1070,7 @@ try {
     for (const [name, needle, replacement, example, matches] of guards)
         control(name, needle, replacement, logic => rejected(logic, cases.find(row => row[0] === example)), matches);
     control("audit-fault-area", "!/^[a-z-]+=[a-z0-9-]{1,60}$/.test(row.cause)", "!/^(?:brain|net)=[a-z0-9-]{1,60}$/.test(row.cause)", faultRows);
-    control("home-drift-long-home", '!homeIdentity(message.home)', '!statusLine(message.home, 200)', logic =>
+    control("home-drift-long-home", '!homeIdentity(message.home)) fail("home-drift-home")', '!statusLine(message.home, 200)) fail("home-drift-home")', logic =>
         assert.doesNotThrow(() => logic.accept(JSON.stringify({ ...homeDrift, home: "~/" + "h".repeat(240) }), "daemon"), "a long home's drift reading"));
     control("voice-provider-gemini", '["local", "realtime", "gemini", "elevenlabs"]', '["local", "realtime", "elevenlabs"]', voiceProviders);
     control("voice-provider-elevenlabs", '["local", "realtime", "gemini", "elevenlabs"]', '["local", "realtime", "gemini"]', voiceProviders);

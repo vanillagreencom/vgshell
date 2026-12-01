@@ -1,14 +1,17 @@
-# Sourced by scripts/sandbox-shots.sh, scripts/smoke/harness.sh and
-# scripts/test-sandbox-shots.sh: export a revision's product tree.
+# Sourced by scripts/sandbox-shots.sh, scripts/smoke/harness.sh,
+# scripts/test-qml-smoke.sh and scripts/test-sandbox-shots.sh: export a
+# revision's product tree.
 
 # tree_export CHECKOUT REV DIR: extract the product tree and its
 # installer files into DIR. Non-zero when git or tar fails.
 tree_export() {
   local checkout="$1" rev="$2" dir="$3" package=() at
   # The Jarvis base package a revision holds: none before VGS-1195, the
-  # jarvis skill until VGS-1542, then the package's home render. git
-  # archive refuses a path the revision lacks.
-  for at in .agents/skills/jarvis packaging/jarvis-home; do
+  # jarvis skill until VGS-1542, then the package's home render. The
+  # mailbox library the package's settings reader sources rides with it,
+  # where the revision holds one. git archive refuses a path the revision
+  # lacks.
+  for at in .agents/skills/jarvis packaging/jarvis-home .agents/skills/mailbox/scripts/lib; do
     ! git -C "$checkout" cat-file -e "$rev:$at" 2>/dev/null || package+=("$at")
   done
   git -C "$checkout" archive "$rev" shell bin config themes "${package[@]}" VERSION LICENSE README.md | tar -x -C "$dir"
@@ -26,8 +29,11 @@ for directory in ("shell", "bin", "config", "themes"):
 shutil.copytree(source / "packaging", target / "packaging")
 # The base package Jarvis copies into a home folder (backend/Core.js), the
 # revision's own: without it Jarvis refuses every home folder as
-# home=package. A tree exported from before VGS-1195 holds none.
-for package in map(pathlib.Path, (".agents/skills/jarvis", "packaging/jarvis-home")):
+# home=package. A tree exported from before VGS-1195 holds none. The
+# mailbox library a ready home copies beside the package
+# (scripts/fixtures/jarvis/home.js) comes from the same tree, so a tree
+# that holds none gets none.
+for package in map(pathlib.Path, (".agents/skills/jarvis", "packaging/jarvis-home", ".agents/skills/mailbox/scripts/lib")):
     shutil.rmtree(target / package, ignore_errors=True)
     if (tree / package).is_dir():
         shutil.copytree(tree / package, target / package)
