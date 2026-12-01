@@ -25,7 +25,9 @@ scripts/smoke/gpu-fence.sh -- scripts/test-x.sh # one test in its own world
 
 Exit 77 means a check could not run and is not a pass. The [nested sandbox](docs/architecture/validation.md#nested-sandbox) needs `XDG_RUNTIME_DIR`, a non-AMD render node and no `WAYLAND_DISPLAY`. Before adding or changing a check, read [scripts/AGENTS.md](scripts/AGENTS.md) and [validation.md](docs/architecture/validation.md).
 
-[`scripts/validate`](scripts/validate) owns check selection and result reuse. [validation.md § Selection](docs/architecture/validation.md#selection) states the boundary.
+[`scripts/validate`](scripts/validate) owns check selection and result reuse.
+
+Before each request for a nested run on Home, including a fix round, pass `scripts/validate offline --changed <base>` in your worktree. Use the `main` commit under your branch as `<base>`. See [validation.md § Selection](docs/architecture/validation.md#selection).
 
 For detached validation outside an agent harness, keep HUP, INT and QUIT at their defaults so the signal tests receive them:
 
