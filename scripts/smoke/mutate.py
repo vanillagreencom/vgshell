@@ -2016,6 +2016,10 @@ POWER_CONTROLS = {
         CallStatement(POWER_SERVICE, "Item", "onBatteryCriticalChanged", "releaseStayAwake",
                       object_id="root", nested=True, in_binding=True),
     ),
+    "acme.power-short": (
+        AssignmentStatement(POWER_SERVICE, "Item", "takeStayAwake", "options.endsAt",
+                            "until === 0 ? 0 : Date.now() + 10000", "root"),
+    ),
     "acme.power-writes": (
         PrependStatement(POWER_SERVICE, "Item", "stayAwakeRequest", 'shell.configure.set("displayOffSeconds", 0);',
                          "root", before_if="stayAwakeMinutes"),
@@ -2324,6 +2328,11 @@ JARVIS_ROW_CONTROLS = {
     "jarvis-bubble-lost-host": (
         Binding(JARVIS_BUBBLE, "Item", "presented", "wanted && overlayFits", "root"),
         Binding(JARVIS_BUBBLE, "Item", "capturePresented", "presented && !hidden && orbFits", "root"),
+    ),
+    "jarvis-bubble-held-layer": (
+        AddBinding(JARVIS_BUBBLE, "Item", "held", "false", "shown", "root", declaration="property bool"),
+        AddBinding(JARVIS_BUBBLE, "Item", "onRestChanged", "if (rest > 0) held = true", "held", "root"),
+        Binding(JARVIS_BUBBLE, "Item", "shown", "wanted || rest > 0 || held", "root"),
     ),
     "jarvis-console-duplex": Binding(JARVIS_CONSOLE, "FocusScope", "speechOnly", "false", "root"),
     "jarvis-console-no-summon": Initializer(JARVIS_SERVICE, "Item", "summonConsole", "reply", '"ok"'),

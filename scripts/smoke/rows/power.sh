@@ -152,7 +152,7 @@
 # remain unchanged. Scope cases observe every stage under the two options,
 # while the real display-off and sleep paths run under the default hold.
 # power_stay_awake_controls runs acme.power-short, a copy
-# whose hold lasts 10 s, through the core timer's end: status, cup and
+# whose finite hold lasts 10 s, through the core timer's end: status, cup and
 # lending record clear. Its controls, acme.power-noend,
 # acme.power-nocritical and acme.power-writes, are
 # power_stay_awake_controls' too.
@@ -566,33 +566,6 @@ rows = [r for r in json.load(open(sys.argv[1])).get("plugins", []) if r.get("id"
 print(json.dumps(rows[0].get(sys.argv[2])) if rows and sys.argv[2] in rows[0] else "null")
 PY_SET
 }
-power_install_fixture() { # ID DIR FILE OLD NEW [FILE OLD NEW]...
-  local id="$1" dir="$2"
-  shift 2
-  power_move_away "$dir"
-  cp -R -- "$repo/shell/plugins/vgs.power" "$dir"
-  python3 - "$id" "$dir" "$@" <<'PY_MUTANT'
-import json, os, sys
-plugin, root, edits = sys.argv[1], sys.argv[2], sys.argv[3:]
-if not edits or len(edits) % 3:
-    raise SystemExit(f"edit-words={len(edits)} want=FILE OLD NEW triples")
-manifest = os.path.join(root, "manifest.json")
-doc = json.load(open(manifest))
-doc["id"] = plugin
-doc["name"] = plugin
-json.dump(doc, open(manifest, "w"), indent=2)
-for file_name, old, new in zip(edits[0::3], edits[1::3], edits[2::3]):
-    path = os.path.join(root, file_name)
-    text = open(path).read()
-    if text.count(old) != 1:
-        raise SystemExit(f"replace-count={text.count(old)} file={file_name}")
-    changed = text.replace(old, new)
-    if changed == text:
-        raise SystemExit(f"unchanged file={file_name}")
-    open(path, "w").write(changed)
-PY_MUTANT
-}
-
 # The scanner only sees the copy after the shared writer finishes all edits.
 power_install_control() { # ID DIR
   local name="$1" dir="$2" tree="$sandbox/tree-$1"
@@ -1362,7 +1335,7 @@ SCOPES
 # disposer and one whose critical battery reading ends nothing each log
 # the step they skip and keep the pause; one that writes its display-off
 # time at a start changes the user file the byte-identical check reads.
-# acme.power-short, whose hold lasts 10 s for any duration, reads the core
+# acme.power-short, whose finite hold lasts 10 s, reads the core
 # timer's end through vgs.power's onEnd: status, cup and lending record.
 power_stay_awake_controls() {
   power_install_control acme.power-noend "$power_noend_dir"
@@ -1396,9 +1369,7 @@ power_stay_awake_controls() {
   expect_poll "disabling the nocritical fixture ends its hold" '[]' power_stay_holds
   power_move_away "$power_nocritical_dir"
 
-  power_install_fixture acme.power-short "$power_short_dir" Service.qml \
-    '        options.endsAt = until;' \
-    '        options.endsAt = until === 0 ? 0 : Date.now() + 10000;'
+  power_install_control acme.power-short "$power_short_dir"
   rescan "rescan after adding the short fixture answers ok"
   expect "enabling the short fixture is allowed" ok ipc shell setPluginEnabled acme.power-short true
   expect "placing the short fixture is allowed" ok ipc shell setPluginPlaced acme.power-short true

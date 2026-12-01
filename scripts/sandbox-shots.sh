@@ -762,6 +762,8 @@ done
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
 checkout="$repo"
+tree="$checkout"
+ships_plugin() { local id; for id; do [[ -f $tree/shell/plugins/$id/manifest.json ]] || return 1; done; }
 capture_source="${VGSHELL_SHOTS_SOURCE:-${rev:-$(git -C "$checkout" rev-parse HEAD)}}"
 if [[ $title_inventory == true && -z $rev && -z ${VGSHELL_SHOTS_SOURCE:-} ]]; then
   capture_source="tree:$(git -C "$checkout" write-tree)"
@@ -775,14 +777,20 @@ source "$checkout/scripts/smoke/shot.sh"
 source "$checkout/scripts/smoke/tree.sh"
 [[ -n $out ]] || out="$checkout/tmp/sandbox-shots/$(date -u +%Y%m%dT%H%M%SZ)${rev:+-$rev}$([[ $scale == 1 ]] || echo "-x$scale")"
 SHOT_DIR="$(shot_dir_under "$checkout" "$out")" || exit 2
-world_args=(--vpn-state --out "$SHOT_DIR" --out "$checkout/tmp/display-record" --out "$checkout/tmp/qml-smoke")
+world_check=(--vpn-state)
+# An unfiltered checkout capture includes VPN where both plugins ship.
+if [[ " ${scenes[*]} " == *" vpn "* ]] ||
+   { [[ ${#scenes[@]} -eq 0 && -z $rev ]] && ships_plugin vgs.system vgs.vpn; }; then
+  world_check+=(--vpn-resolver)
+fi
+world_args=("${world_check[@]}" --out "$SHOT_DIR" --out "$checkout/tmp/display-record" --out "$checkout/tmp/qml-smoke")
 if [[ -n $baseline_side ]]; then
   baseline_parent="$(shot_dir_under "$checkout" "$(dirname -- "$baseline_ledger")")" || exit 2
   baseline_ledger="$baseline_parent/$(basename -- "$baseline_ledger")"
   world_args+=(--out "$baseline_parent")
 fi
 [[ $keep != true ]] || world_args+=(--keep)
-"$checkout/scripts/smoke/gpu-fence.sh" --vpn-state --check || exec "$checkout/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" --out "$SHOT_DIR" "${argv[@]}"
+"$checkout/scripts/smoke/gpu-fence.sh" "${world_check[@]}" --check || exec "$checkout/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" --out "$SHOT_DIR" "${argv[@]}"
 if [[ -e $SHOT_DIR/shots.tsv ]]; then printf 'sandbox-shots: refused: out-dir-used=%s\n' "$SHOT_DIR" >&2; exit 2; fi
 
 source_tree=""
@@ -889,7 +897,6 @@ elif [[ -f $tree/shell/plugins/vgs.bar/Manager.qml ]]; then manager_scene=manage
 fi
 # scene_ships SCENE: whether the tree ships what SCENE draws. The dialog is
 # the core's notice, raised for the checkout's acme.needs fixture.
-ships_plugin() { local id; for id; do [[ -f $tree/shell/plugins/$id/manifest.json ]] || return 1; done; }
 scene_ships() {
   case $1 in
     notice-banners) ships_plugin vgs.settings vgs.system vgs.packages vgs.network vgs.vpn vgs.tailscale vgs.bluetooth vgs.updates vgs.windows ;;
@@ -1067,19 +1074,6 @@ fi
 source "$checkout/scripts/smoke/harness.sh"
 shots_baseline_start || exit 1
 source "$checkout/scripts/smoke/jarvis-console.sh"
-if [[ " ${scenes[*]} " == *" vpn "* ]] && tree_has shell/plugins/vgs.vpn/VpnLogic.js 'function dnsServerRoutes('; then
-  # Use the fixture in the sandbox copy before the VPN plugin loads.
-  python3 - "$repo" <<'PY' || exit 1
-import json, pathlib, sys
-repo = pathlib.Path(sys.argv[1])
-reader = repo / "shell/plugins/vgs.vpn/LeakCheck.qml"
-fixture = repo / "scripts/fixtures/vpn/resolv-tunnel.conf"
-source = reader.read_text()
-path = '"/etc/resolv.conf"'
-assert source.count(path) == 1 and fixture.is_file()
-reader.write_text(source.replace(path, json.dumps(str(fixture))))
-PY
-fi
 if [[ $launcher_fixture == true ]]; then
   # DesktopEntries otherwise reads /usr/share/applications. Plant before
   # its first load, with no host applications in the capture's data paths.

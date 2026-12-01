@@ -73,8 +73,10 @@
 # Each must hand its own path and arguments to the fence before it makes
 # anything, and go on by itself where the fence's check passes. An entry
 # point that sources the harness asks for the VPN state fixture in both
-# its check and its run, and so does the harness's own check. The tree
-# holds a stand-in for what an entry point reads before the fence. A copy of
+# its check and its run, and so does the harness's own check. The VPN
+# shot alone asks for a read-only resolver fixture, tested over a synthetic
+# host's resolver symlink. A fence missing that bind must refuse the command.
+# The tree holds a stand-in for what an entry point reads before the fence. A copy of
 # the harness, cut after its check, must stop where the check fails, having
 # started none of its tools but pkg-config, which its prerequisite check
 # asks first. The stand-ins for the harness's tools are the list the
@@ -2103,6 +2105,86 @@ PYVPN
   fi
 fi
 
+# The surrounding /etc and its resolver link are synthetic. Neither the
+# normal nor the fenced read visits any host resolver or network service.
+vpn_resolver_contract() {
+  local fixture="$TMP_ROOT/vpn-resolver"
+  mkdir -p -- "$fixture/etc"
+  printf 'outer resolver\n' >"$fixture/etc/outer-resolver"
+  ln -s -- outer-resolver "$fixture/etc/resolv.conf"
+  timeout -k 2 60 env -i "$real_bwrap" --ro-bind / / --dev /dev --tmpfs /run --tmpfs /var --dir /var/lib \
+    --ro-bind "$TMP_ROOT/host-empty/class" /sys/class --ro-bind "$fixture/etc" /etc --bind "$fixture" "$fixture" \
+    --unshare-net --unshare-pid --proc /proc --die-with-parent \
+    -- "$(type -P python3)" -I - "$fence" "$BASH" "$fixture" "$PATH" <<'PYRESOLVER'
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+fence, bash, directory, command_path = sys.argv[1:]
+repo = Path(fence).parents[2]
+fixture = repo / "scripts/fixtures/vpn/resolv-tunnel.conf"
+env = {"PATH": command_path, "TMPDIR": directory}
+
+def run(*args, file=fence):
+    return subprocess.run([bash, str(file), *args], env=env, capture_output=True, text=True, timeout=15)
+
+probe = '''import errno, os, pathlib, subprocess, sys
+bash, fence, fixture, mode = sys.argv[1:]
+actual = pathlib.Path("/etc/resolv.conf")
+neighbor = pathlib.Path("/etc/outer-resolver")
+environment = {name: os.environ[name] for name in ("PATH", "VGSHELL_WORLD_ROOT")}
+check = subprocess.run([bash, fence, "--vpn-state", "--vpn-resolver", "--check"], env=environment, capture_output=True)
+if mode == "unrequested":
+    assert check.returncode == 1 and actual.readlink() == pathlib.Path("outer-resolver"), check
+    assert actual.read_text() == "outer resolver\\n"
+else:
+    assert check.returncode == 0 and not actual.is_symlink(), check
+    assert actual.samefile(fixture) and actual.read_text() == pathlib.Path(fixture).read_text()
+    try:
+        actual.write_text("unwanted")
+    except OSError as error:
+        assert error.errno == errno.EROFS, error
+    else:
+        raise AssertionError("the resolver mount is writable")
+assert neighbor.read_text() == "outer resolver\\n"
+print("vpn-resolver: " + mode)
+'''
+for mode, declarations in (("unrequested", ()), ("owned-readonly", ("--vpn-resolver",))):
+    result = run("--vpn-state", *declarations, "--", "python3", "-c", probe, bash, fence, str(fixture), mode)
+    assert result.returncode == 0 and result.stdout == "vpn-resolver: " + mode + "\n", result
+    print(result.stdout, end="")
+assert Path("/etc/resolv.conf").readlink() == Path("outer-resolver")
+assert Path("/etc/resolv.conf").read_text() == "outer resolver\n"
+
+mutant_repo = Path(directory) / "mutant"
+mutant = mutant_repo / "scripts/smoke/gpu-fence.sh"
+mutant.parent.mkdir(parents=True)
+shutil.copyfile(Path(fence).with_name("reap.sh"), mutant.with_name("reap.sh"))
+fixture_copy = mutant_repo / fixture.relative_to(repo)
+fixture_copy.parent.mkdir(parents=True)
+shutil.copyfile(fixture, fixture_copy)
+source = Path(fence).read_text()
+needle = 'mounts+=(--ro-bind "$vpn_resolver_source" "$vpn_resolver_path")'
+assert source.count(needle) == 1
+mutant.write_text(source.replace(needle, ":"))
+result = run("--vpn-resolver", "--input", str(mutant_repo), "--", "echo", "command-started", file=mutant)
+assert result.returncode == 77 and not result.stdout, result
+assert "status=not-measured reason=vpn-resolver-mount path=/etc/resolv.conf" in result.stderr, result
+print("vpn-resolver: missing-bind=refused command=unstarted")
+
+for flag, reason in (("--net", "network=--net"), ("--throwaway-host", "throwaway=--vpn-resolver")):
+    result = run("--vpn-resolver", flag, "--", "echo", "command-started")
+    assert result.returncode == 2 and not result.stdout and reason in result.stderr, result
+result = run("--vpn-resolver", "--input", "/etc", "--", "echo", "command-started")
+assert result.returncode == 2 and not result.stdout and "reserved=/etc/resolv.conf" in result.stderr, result
+print("vpn-resolver: net, throwaway and overlapping input refused")
+PYRESOLVER
+}
+if [[ $namespace == true ]] && ! vpn_resolver_contract; then
+  fail "VPN resolver mounts only its read-only fixture in the declared world"
+fi
+
 # The wiring. A stand-in fence answers a call that ends in --check with
 # the status in fence-answer and records it in fence.log with the
 # declarations before --check; called to run a command it records the
@@ -2131,6 +2213,10 @@ entry_points=(qml-smoke.sh sandbox-shots.sh measure-shader.sh qml-unit.sh jarvis
 # check_line NAME: the check NAME asks. The four that source the harness
 # ask for the VPN state fixture the harness's own check requires.
 check_line() {
+  if [[ $1 == sandbox-shots.sh && ${2:-} == *vpn ]]; then
+    echo 'check [--vpn-state] [--vpn-resolver]'
+    return
+  fi
   case "$1" in
     qml-smoke.sh|sandbox-shots.sh|measure-shader.sh|jarvis-selftest.sh) echo 'check [--vpn-state]' ;;
     *) echo check ;;
@@ -2192,6 +2278,10 @@ entry() {
   local invocation=()
   entry_words "$name" || return 1
   [[ ${4:-} != default-log ]] || words=()
+  case ${4:-} in
+    vpn) words[-1]=vpn ;;
+    default-vpn) unset 'words[-1]' ;;
+  esac
   rm -rf -- "$tree" "$TMP_ROOT/entry-tmp"
   mkdir -p "$tree/scripts/smoke" "$tree/shell/plugins/vgs.jarvis/backend" "$TMP_ROOT/entry-tmp" "$TMP_ROOT/installed tree" "$TMP_ROOT/exported nix"
   cp -- "$file" "$tree/scripts/$name"
@@ -2221,6 +2311,10 @@ PY
   cp -- "$repo/scripts/smoke/rows.list" "$tree/scripts/smoke/rows.list"
   cp -- "$repo/scripts/check-voiceorb-shader.py" "$tree/scripts/check-voiceorb-shader.py"
   cp -- "$repo/shell/plugins/vgs.jarvis/manifest.json" "$tree/shell/plugins/vgs.jarvis/manifest.json"
+  if [[ $name == sandbox-shots.sh && ${4:-} == *vpn ]]; then
+    mkdir -p -- "$tree/shell/plugins/"{vgs.system,vgs.vpn}
+    touch -- "$tree/shell/plugins/"{vgs.system,vgs.vpn}/manifest.json
+  fi
   ln -s -- "$repo/config" "$tree/config"
   printf 'echo harness-reached\nexit 0\n' >"$tree/scripts/smoke/harness.sh"
   echo 'exports.use = () => {}; exports.accounts = () => ({ harness: () => ({ variable: "COPILOT_HOME" }) });' >"$tree/shell/plugins/vgs.jarvis/backend/Core.js"
@@ -2248,10 +2342,13 @@ PY
 # shared quiet-host files and starts its host trace before the fence.
 enters() {
   local want word trace tree="$TMP_ROOT/tree-$2" declarations=()
-  entry "$1" "$2" 1 || return 1
+  entry "$1" "$2" 1 "${3:-}" || return 1
   case "$2" in
     qml-smoke.sh) declarations=(--vpn-state --out "$tree/tmp/display-record" --input "$TMP_ROOT/installed tree" --nix-store "$TMP_ROOT/exported nix" --keep --out "$TMP_ROOT/smoke-logs") ;;
-    sandbox-shots.sh) declarations=(--vpn-state --out "$tree/tmp/o ut" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep) ;;
+    sandbox-shots.sh)
+      declarations=(--vpn-state)
+      [[ ${3:-} != *vpn ]] || declarations+=(--vpn-resolver)
+      declarations+=(--out "$tree/tmp/o ut" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep) ;;
     measure-shader.sh)
       trace="$(sed -n 's/^shader-cost: gpu-processes=//p' "$TMP_ROOT/out")"
       [[ $trace == "$tree/tmp/shader-cost/"gpu-processes-*.jsonl && -f $trace ]] || return 1
@@ -2260,7 +2357,7 @@ enters() {
     jarvis-selftest.sh) declarations=(--vpn-state --net --out "$tree/tmp/display-record" --out "$tree/tmp/selftest-records" --out "$tree/tmp/qml-smoke" --out "$TMP_ROOT" --sign-in COPILOT_HOME "$TMP_ROOT/entry-account" --secrets) ;;
     qml-unit.sh|test-smoke-sink.sh) ;;
   esac
-  want="$(check_line "$2")"$'\n'run
+  want="$(check_line "$2" "${3:-}")"$'\n'run
   for word in "${declarations[@]}" "$tree/scripts/$2"; do want+=" [$word]"; done
   if [[ $2 == sandbox-shots.sh ]]; then want+=" [--out] [$TMP_ROOT/tree-$2/tmp/o ut]"; fi
   for word in "${words[@]}"; do want+=" [$word]"; done
@@ -2298,6 +2395,14 @@ for name in "${entry_points[@]}"; do
   # loads: scripts/qml-smoke.sh scripts/sandbox-shots.sh scripts/measure-shader.sh scripts/qml-unit.sh scripts/jarvis-selftest.sh scripts/test-smoke-sink.sh -- each runner entry_points lists
   if ! mutate "$repo/scripts/$name" "$entry_test" "$force_entry" "$mutant"; then fail "control: $name that always enters"; continue; fi
   if goes_on "$mutant" "$name"; then fail "control: $name that always enters the fence stayed green"; else ok "control: $name that always enters the fence"; fi
+done
+for mode in vpn default-vpn; do
+  if enters "$repo/scripts/sandbox-shots.sh" sandbox-shots.sh "$mode"; then
+    ok "sandbox-shots $mode declares its resolver at check and entry"
+  else
+    fail "sandbox-shots $mode declares its resolver at check and entry"
+    show
+  fi
 done
 entry "$repo/scripts/measure-shader.sh" measure-shader.sh 0 missing-hold
 if [[ $status -eq 77 && "$(<"$TMP_ROOT/fence.log")" == "$(check_line measure-shader.sh)" && "$(<"$TMP_ROOT/err")" == *'missing=smoke-hold cause=lock-file-absent'* \

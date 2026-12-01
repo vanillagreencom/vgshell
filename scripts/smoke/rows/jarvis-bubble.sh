@@ -1831,16 +1831,7 @@ jarvis_disable
 # moved, keeps its layer after the call ends. The same check must turn
 # red on both its readings.
 jarvis_bubble_select
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); needle="    readonly property bool shown: wanted || rest > 0\n"
-assert s.count(needle)==1
-changed=s.replace(needle, "    property bool held: false\n    onRestChanged: if (rest > 0) held = true\n    readonly property bool shown: wanted || rest > 0 || held\n")
-assert changed!=s
-p.write_text(changed)
-PY
+jarvis_bubble_control held-layer
 jarvis_rescan
 jarvis_enable
 jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
