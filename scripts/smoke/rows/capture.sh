@@ -5,7 +5,8 @@
 # shell runs; capture_wait_cards dismisses its cards before an image
 # reading. Late in the row it is enabled for the notification readings, and
 # shell.json's restore at the end puts it back as found.
-# SUPER+SHIFT+S is typed on the bind hyprland-consent's wired layer holds.
+# SUPER+SHIFT+S and Print are typed on the binds hyprland-consent's wired
+# layer holds. Both start immediately with a saved delay.
 # Every selection runs over the core's freeze surface, which the service
 # holds for the worker, and is cropped once from its held texture (D122), so no grim runs before or after the selector. At the
 # owner's layout, a 6016x3384 output at scale 2 beside a 5120x2880 one at
@@ -1151,15 +1152,43 @@ for capture_round in first second; do
 done
 expect "right-click cancels write no file" "$capture_before" capture_counts
 expect "right-click cancels post no notice" quiet capture_no_card_for
+# A 60 s timer would still be counting down when the selector poll ends.
+# The same key must cancel that selector while the timer choice is kept.
+capture_setting delay 60
 for capture_round in first second; do
   capture_press || fail "capture: SUPER+SHIFT+S could not be typed"
-  expect "SUPER+SHIFT+S opens the selector for the $capture_round key cancel" True capture_selecting
+  expect "SUPER+SHIFT+S opens the $capture_round selector with a saved delay" True capture_selecting
+  expect "SUPER+SHIFT+S starts an area screenshot" '"screenshot-area"' capture_read action
   capture_press || fail "capture: SUPER+SHIFT+S could not be typed over the selector"
   expect_poll "the $capture_round key cancel leaves capture idle" idle capture_phase
   expect_poll "the $capture_round key cancel leaves no selector or freeze" 0 capture_left
 done
 expect "key cancels write no file" "$capture_before" capture_counts
 expect "key cancels post no notice" quiet capture_no_card_for
+# Print can finish between state reads. Observe its fresh file or its
+# countdown, whichever comes first, at the usual 200 ms state poll steps.
+capture_print_result() {
+  local phase count
+  smoke_poll_tries 200 1
+  for _ in $(seq 1 "$smoke_poll_n"); do
+    phase="$(capture_phase)" || return
+    if [[ $phase == delaying ]]; then echo delaying; return; fi
+    count="$(capture_counts)" || return
+    if ((count == capture_before + 1)); then echo saved; return; fi
+    sleep 0.2
+  done
+  echo "$phase"
+}
+type_keys -k Print || fail "capture: Print could not be typed"
+expect "Print saves a screenshot with a saved delay" saved capture_print_result
+if [[ $(capture_phase) == delaying ]]; then
+  type_keys -k Print || fail "capture: Print could not cancel the countdown"
+fi
+expect_poll "Print leaves capture idle" idle capture_phase
+expect "Print captures the focused output" True capture_png
+expect "the screenshot keys preserve the saved delay" 60 capture_setting_value delay
+capture_setting delay 0
+expect "the Print notice is dismissed before the next shot" 0 capture_wait_cards
 : >"$capture_state/calls.jsonl"
 capture_press || fail "capture: SUPER+SHIFT+S could not be typed"
 expect "SUPER+SHIFT+S opens a selector after the cancels" True capture_selecting

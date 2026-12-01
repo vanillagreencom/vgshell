@@ -82,7 +82,10 @@ Item {
         registered = true;
         for (const name of Object.keys(descriptions)) {
             shell.ipc.handle(name, () => root.invoke(name));
-            shell.shortcut.register(name, descriptions[name], () => root.invoke(name));
+            // The Capture window keeps its timer choice for the next shot.
+            // The direct screenshot keys start when pressed.
+            const skipDelay = name === "screenshot" || name === "screenshot-area";
+            shell.shortcut.register(name, descriptions[name], () => root.invoke(name, skipDelay));
         }
         shell.ipc.handle("setting", arg => root.setFromRequest(arg));
         // The options ask again each time they open, which also refreshes the
@@ -159,7 +162,7 @@ Item {
         return shell.configure.set(request.key, request.value);
     }
 
-    function invoke(name) {
+    function invoke(name, skipDelay) {
         // The options and the share picker are the one window. While an app
         // waits on the picker, the toggle leaves it alone: a hide or the
         // options' payload would cancel the app's request.
@@ -191,7 +194,7 @@ Item {
         }
         phase = "capturing";
         action = name;
-        return launch(name, output);
+        return launch(name, output, skipDelay);
     }
 
     function windowsRead(asked, job, state) {
@@ -252,11 +255,12 @@ Item {
         return monitors === null ? [] : monitors.filter(output => !output.disabled).map(output => ({ name: output.name, x: output.x, y: output.y, width: output.width, height: output.height, scale: output.scale, transform: output.transform }));
     }
 
-    function launch(name, output) {
+    function launch(name, output, skipDelay) {
         const s = shell.settings;
         const request = { action: name, output: output, folder: s.folder, recordFolder: s.recordFolder, audio: s.audio, smart: s.smart, delay: s.delay, cursor: s.cursor, processing: s.processing,
             quality: s.quality, frameRate: s.frameRate, codec: s.codec, constantFrameRate: s.constantFrameRate, recordCursor: s.recordCursor, audioSources: s.audioSources, webcam: s.webcam, webcamDevice: s.webcamDevice,
             postProcess: s.postProcess, ocrLanguages: s.ocrLanguages, editor: s.editor, viewer: s.viewer, player: s.player, stateDir: Paths.stateDir, outputs: outputRectangles(outputs) };
+        if (skipDelay) request.delay = 0;
         const job = workerComponent.createObject(root, { actionName: name, command: ["python3", helperPath, JSON.stringify(request)] });
         if (job === null) {
             phase = "idle";
