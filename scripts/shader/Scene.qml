@@ -30,7 +30,12 @@ import "plugins/vgs.notifications/Appearance.js" as NotificationLook
 // qs.Ui's RadialBackdrop as its one shipped caller draws it: the disc
 // behind Voice's plasma orb, with the plasma's own shader hidden in every
 // scene, since the disc's cost is far under the plasma's frame-to-frame
-// spread and a reading taken beside it is that spread. glass-lens is qs.Ui's GlassSurface in
+// spread and a reading taken beside it is that spread. jarvis-orb-motion-<style>
+// is the same orb as the overlay moves it, in a frame with room for the
+// move: it opens, rising the look's `orb.rise` over `orb.move` with
+// `orb.moveEasing` as Bubble.qml's `rest` does, speaks for one move's time
+// and closes the same way, over and over. The closed overlay hides, so the
+// next open starts at once. glass-lens is qs.Ui's GlassSurface in
 // the lens form as the largest plate Jarvis's overlay draws: the card of a
 // held request whose payload fills the room this output leaves under the
 // orb, in the overlay's look. The pass's cost grows with the plate's area,
@@ -69,8 +74,11 @@ ShellRoot {
     readonly property string orbStyle: Quickshell.env("VGS_ORB_STYLE")
     readonly property bool orbReduced: Quickshell.env("VGS_ORB_REDUCED") === "1"
     readonly property string pack: orbStyle === "" ? packs[shader] || "" : orbStyle + ".frag.qsb"
+    readonly property bool motion: shader.startsWith("jarvis-orb-motion-")
 
-    function plant(item) {
+    function plant(scene) {
+        // A moving orb's effects are its orb's, inside the frame that moves it.
+        const item = scene.moved || scene;
         // A GlassSurface builds its lens pass in a Loader.
         const effects = item.children.map(child => child instanceof Loader ? child.item : child).filter(child => child instanceof ShaderEffect);
         const drawn = effects.filter(child => String(child.fragmentShader).endsWith("/" + root.pack));
@@ -96,7 +104,7 @@ ShellRoot {
             id: visual
             anchors.fill: parent
             sourceComponent: root.shader === "plasma" || root.shader === "radial-backdrop" ? plasma
-                : root.orbStyle !== "" ? particle : root.shader === "glass-lens" ? plate
+                : root.orbStyle !== "" ? (root.motion ? moving : particle) : root.shader === "glass-lens" ? plate
                 : root.shader === "launcher" ? launcherCard : root.shader === "notification-stack" ? toastStack : orb
             onLoaded: root.plant(item)
         }
@@ -148,6 +156,35 @@ ShellRoot {
             playback: 1
             style: root.orbStyle
             reduced: root.orbReduced
+        }
+    }
+    Component {
+        id: moving
+        Item {
+            id: frame
+            readonly property var look: Theme.appearance(JarvisLook.TOKENS, JarvisLook.LIGHT)
+            readonly property Item moved: orb
+            // 1 at rest, 0 the look's rise under it, as Bubble.qml's `rest`.
+            property real rest: 0
+            implicitWidth: orb.implicitWidth
+            implicitHeight: orb.implicitHeight + look.orb.rise
+            Jarvis.ParticleOrb {
+                id: orb
+                y: (1 - frame.rest) * frame.look.orb.rise
+                active: !root.complete
+                look: frame.look
+                phase: "speaking"
+                playback: 1
+                style: root.orbStyle
+                reduced: root.orbReduced
+            }
+            SequentialAnimation on rest {
+                running: !root.complete
+                loops: Animation.Infinite
+                NumberAnimation { from: 0; to: 1; duration: frame.look.orb.move; easing.type: frame.look.orb.moveEasing }
+                PauseAnimation { duration: frame.look.orb.move }
+                NumberAnimation { from: 1; to: 0; duration: frame.look.orb.move; easing.type: frame.look.orb.moveEasing }
+            }
         }
     }
     Component {

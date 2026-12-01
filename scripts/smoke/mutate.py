@@ -1105,8 +1105,8 @@ MUTATIONS = {
         "(PluginStatus.valuesOf(id), m)", "root", argument_index=1,
     ),
     "status-repeated-write": IfCondition(
-        "shell/Core/PluginStatus.qml", "Singleton", "set", "hadKey",
-        "false && current !== null && hadKey === hasKey && (!hasKey || JSON.stringify(current.values[key]) === JSON.stringify(result.values[key]))",
+        "shell/Core/PluginStatus.qml", "Singleton", "set", "current",
+        "false && current !== null && !result.changed",
         "root",
     ),
     "notice-order-late": (

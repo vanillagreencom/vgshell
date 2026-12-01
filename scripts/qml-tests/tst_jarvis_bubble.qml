@@ -348,6 +348,31 @@ Item {
             }
         }
 
+        // A stalled frame moves the open and the close one frame's step,
+        // not the time the stall lost, as Qt's animation driver does.
+        function test_a_stalled_frame_moves_the_overlay_one_step() {
+            QsWindow.window = presentedHost;
+            listeningConversation();
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            verify(renderedFrame(bubble));
+            const step = Easing.valueForProgress(bubble.look.orb.moveEasing, 1000 / 60 / bubble.look.orb.move);
+            for (const opening of [false, true]) {
+                service.bubbleWanted = opening;
+                // Holds the GUI thread, as a new window's first frame does.
+                const until = Date.now() + 200;
+                while (Date.now() < until) {}
+                const from = bubble.rest;
+                let first = null;
+                const record = () => { if (first === null) first = bubble.rest; };
+                bubble.restChanged.connect(record);
+                tryVerify(() => first !== null, 1000, "the move steps after the stall");
+                bubble.restChanged.disconnect(record);
+                const moved = Math.abs(first - from);
+                verify(moved > 0 && moved <= step + 1e-6, (opening ? "the open" : "the close") + " steps " + moved + " of at most " + step);
+                tryCompare(bubble, "rest", opening ? 1 : 0, 2000, "the move ends");
+            }
+        }
+
         // A changed Orb style reaches the orb with the shell it comes in.
         function test_the_orb_style_setting_applies_at_once() {
             listeningConversation();

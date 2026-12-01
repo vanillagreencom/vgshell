@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent
@@ -278,6 +279,24 @@ class ShaderReadings(unittest.TestCase):
                         self.assertEqual(report["ceilings"], baseline["ceilings"])
                         self.assertEqual(report["scene_loads"]["2"]["costly"]["clock_sm"], "2580/2601.5/2632")
 
+    def test_report_reads_whole_on_frame(self):
+        # A report scene's frame budget is judged by the on scene's own GPU
+        # frame time, not by the on-minus-off cost.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            fixture(root)
+            for scale in (1, 2):
+                (root / f"scale-{scale}-on.log").write_text(log(7.5))
+            result = subprocess.run(
+                [sys.executable, str(READER), "--cpu-pressure-limit", "2.8", str(root), "--shader",
+                 "jarvis-orb-motion-glass-bead", "--report"],
+                env={"PATH": "/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"},
+                text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["gpu_frame_ms"], {"1": 7.5, "2": 7.5})
+            self.assertAlmostEqual(report["readings"]["2"]["gpu_cost_ms"], 7.4)
+
     def test_check_mode_calibration_identity(self):
         # Every scene is a real producer of device identity, including the
         # off and costly scenes. A mismatched baseline backend also skips.
@@ -471,11 +490,12 @@ class ShaderReadings(unittest.TestCase):
         suite = Path(__file__).read_text()
         with tempfile.TemporaryDirectory() as scratch:
             # A checkout the copied suite imports from: its scripts folder,
-            # with the shader judge, and the Jarvis manifest the judge reads
-            # the orb styles from.
+            # with the shader judge and the GPU reader, and the Jarvis
+            # manifest the judge reads the orb styles from.
             root = Path(scratch) / "scripts"
             (root / "shader").mkdir(parents=True)
             shutil.copyfile(ROOT / "check-voiceorb-shader.py", root / "check-voiceorb-shader.py")
+            shutil.copyfile(GPU_PROCESSES, root / "shader/gpu-processes.py")
             (Path(scratch) / "shell/plugins/vgs.jarvis").mkdir(parents=True)
             shutil.copyfile(JARVIS / "manifest.json", Path(scratch) / "shell/plugins/vgs.jarvis/manifest.json")
             for name, old, new, test in plants:
@@ -503,6 +523,46 @@ class ShaderReadings(unittest.TestCase):
 
 SCENE = ROOT / "shader/measure-scene.sh"
 GPU_PROCESSES = ROOT / "shader/gpu-processes.py"
+spec = importlib.util.spec_from_file_location("gpu_processes", GPU_PROCESSES)
+gpu = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gpu)
+# A `python -c` prefix that loads the gpu-processes.py at argv[1] as
+# `module`; its filename is hyphenated.
+MODULE_CALL = ("import importlib.util, sys\nfrom pathlib import Path\n"
+               "spec = importlib.util.spec_from_file_location('gpu_processes', sys.argv[1])\n"
+               "module = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\n")
+AMDGPU = "0000:c3:00.0"
+# An amdgpu device's sysfs files as amdgpu prints them: home's Radeon 610M
+# read on 2026-11-29, with the current level marked.
+AMDGPU_FILES = {"gpu_busy_percent": "37\n", "pp_dpm_sclk": "0: 600Mhz \n1: 1800Mhz *\n2: 2900Mhz \n",
+                "pp_dpm_mclk": "0: 1000Mhz \n1: 2800Mhz *\n", "power_dpm_force_performance_level": "auto\n"}
+
+
+def planted_sysfs(root, nvidia=0, amdgpu=None):
+    """A sysfs tree with NVIDIA devices and amdgpu devices, each amdgpu one
+    holding the given files, beside each driver's own entries."""
+    for driver in ("nvidia", "amdgpu"):
+        path = root / "bus/pci/drivers" / driver
+        (path / "module").mkdir(parents=True)
+        (path / "bind").touch()
+    for index in range(nvidia):
+        (root / f"bus/pci/drivers/nvidia/0000:0{index + 1}:00.0").mkdir()
+    for address, files in (amdgpu or {}).items():
+        device = root / "bus/pci/drivers/amdgpu" / address
+        device.mkdir()
+        for name, text in files.items():
+            (device / name).write_text(text)
+    return root
+
+
+def fdinfo(client, pdev=AMDGPU, driver="amdgpu", gfx="1000 ns", compute=None):
+    """One open DRM file's fdinfo, in the kernel's drm-usage-stats keys."""
+    text = f"pos:\t0\nflags:\t02100002\ndrm-driver:\t{driver}\ndrm-pdev:\t{pdev}\ndrm-client-id:\t{client}\n"
+    if gfx is not None:
+        text += f"drm-engine-gfx:\t{gfx}\n"
+    if compute is not None:
+        text += f"drm-engine-compute:\t{compute}\n"
+    return text + "drm-memory-vram:\t1024 KiB\n"
 
 
 class ShaderRunner(unittest.TestCase):
@@ -524,12 +584,12 @@ class ShaderRunner(unittest.TestCase):
         times = iter((1000, 2000, 3000))
         records = list(pmon.blocks(lines.splitlines(keepends=True), "/unit.service", cgroups.get, lambda: next(times)))
         self.assertEqual(records, [
-            {"epoch_ms": 1000, "foreign_sm_pct": 4, "own_sm_pct": 8,
+            {"epoch_ms": 1000, "foreign_pct": 4, "own_pct": 8,
              "processes": [[101, 8, True, "qs", "unit.service"], [102, 4, False, "peer", "worker.scope"],
                            [103, 0, True, "", "unit.service"]]},
-            {"epoch_ms": 2000, "foreign_sm_pct": 5, "own_sm_pct": 0,
+            {"epoch_ms": 2000, "foreign_pct": 5, "own_pct": 0,
              "processes": [[104, 5, False, "gone", ""]]},
-            {"epoch_ms": 3000, "foreign_sm_pct": 0, "own_sm_pct": 0, "processes": []},
+            {"epoch_ms": 3000, "foreign_pct": 0, "own_pct": 0, "processes": []},
         ])
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "pmon.jsonl"
@@ -576,8 +636,10 @@ while not Path(path).read_text().endswith("\\n"):
 sys.exit(42)
 """)
             fence.chmod(0o755)
+            sysfs = planted_sysfs(root / "sys", nvidia=1)
             result = subprocess.run(
-                [sys.executable, str(GPU_PROCESSES), "run", str(root / "output"),
+                [sys.executable, "-c", MODULE_CALL + "sys.exit(module.run(Path(sys.argv[2]), sys.argv[4:], Path(sys.argv[3])))",
+                 str(GPU_PROCESSES), str(root / "output"), str(sysfs),
                  str(fence), "--keep", "--", "fixture scene", "scene arg"],
                 env={"PATH": f"{scratch}:/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"},
                 text=True, capture_output=True, check=False, timeout=10)
@@ -586,7 +648,30 @@ sys.exit(42)
             traces = list((root / "output").glob("gpu-processes-*.jsonl"))
             self.assertEqual(len(traces), 1)
             record = json.loads(traces[0].read_text())
-            self.assertEqual(record["foreign_sm_pct"], 0)
+            self.assertEqual(record["foreign_pct"], 0)
+
+    def test_outer_trace_without_a_device(self):
+        # A host with no GPU the run can choose, as the nightly runner,
+        # still hands the fence an empty trace, which reads unmeasured.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            fence = root / "fence"
+            fence.write_text(f"""#!{sys.executable}
+import sys
+assert sys.argv[1:3] == ["--", "env"] and sys.argv[3].startswith("VGS_SHADER_GPU_PROCESSES=")
+sys.exit(42)
+""")
+            fence.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, "-c", MODULE_CALL + "sys.exit(module.run(Path(sys.argv[2]), sys.argv[4:], Path(sys.argv[3])))",
+                 str(GPU_PROCESSES), str(root / "output"), str(planted_sysfs(root / "sys")), str(fence), "--", "scene"],
+                env={"PATH": "/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"},
+                text=True, capture_output=True, check=False, timeout=10)
+            self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+            self.assertIn("shader-cost: gpu-processes=unavailable cause=device=unknown nvidia=0 amdgpu=0", result.stderr)
+            traces = list((root / "output").glob("gpu-processes-*.jsonl"))
+            self.assertEqual(len(traces), 1)
+            self.assertEqual(gpu.window(traces[0], 0, 2**62), ("unmeasured", []))
 
     def test_null_uses_identical_off_scene(self):
         source = SCENE.read_text()
@@ -596,7 +681,7 @@ sys.exit(42)
 source "$1"
 cpu_some_us() { echo 0; }
 now_ms() { echo 0; }
-shell_env=(); bundled_fonts=(); shader=voiceorb; repo="$HOME"
+shell_env=(); bundled_fonts=(); shader=voiceorb; repo="$HOME"; source_repo="$HOME"
 spawn_display() { printf '%s\n' "$@"; return 1; }
 measure_scene 1 "$2" "$HOME/scene"
 """
@@ -605,9 +690,11 @@ measure_scene 1 "$2" "$HOME/scene"
                 with self.subTest(mutant=mutant, mode=mode), tempfile.TemporaryDirectory() as scratch:
                     subject = Path(scratch) / "measure-scene.sh"
                     subject.write_text(text)
-                    nvidia = Path(scratch) / "nvidia-smi"
-                    nvidia.write_text("#!/bin/sh\nexit 127\n")
-                    nvidia.chmod(0o755)
+                    # A sampler that ends before it writes leaves every
+                    # device reading unmeasured.
+                    sampler = Path(scratch) / "scripts/shader/gpu-processes.py"
+                    sampler.parent.mkdir(parents=True)
+                    sampler.write_text("import sys\nsys.exit(1)\n")
                     result = subprocess.run(
                         [BASH, "-c", script, "_", str(subject), mode],
                         env={"PATH": f"{scratch}:/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"},
@@ -620,47 +707,156 @@ measure_scene 1 "$2" "$HOME/scene"
                     self.assertEqual(f"VGS_SHADER_MODE={expected}" in result.stdout.splitlines(),
                                      not (mutant and mode == "null"), result.stdout)
 
-    def test_gpu_window_mean_rounds_half_up_and_keeps_peak(self):
-        source = SCENE.read_text()
+    def device_run(self, module, sysfs, scratch, ready=None):
+        """Run the device sampler at MODULE for one scene on SYSFS, closing
+        its input once READY exists, or at once. Returns its stdout and
+        the scene's stem."""
+        stem = Path(scratch) / "scene"
+        process = subprocess.Popen(
+            [sys.executable, "-c", MODULE_CALL + "module.device(sys.argv[2], sys.stdin.buffer, Path(sys.argv[3]))",
+             str(module), str(stem), str(sysfs)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env={"PATH": f"{scratch}:/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"})
+        if ready is not None:
+            # The stand-in's acknowledgement that all samples were written.
+            deadline = time.monotonic() + 5
+            while not ready.exists():
+                self.assertLess(time.monotonic(), deadline, process.stderr)
+                time.sleep(0.01)
+        out, err = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, out + err)
+        return out, stem
+
+    def test_device_choice(self):
+        # Rows: NVIDIA devices, amdgpu devices, and the device measured or
+        # None for a refusal.
+        rows = (
+            ("home: NVIDIA beside its hidden amdgpu", 1, 1, ("nvidia", "0000:01:00.0")),
+            ("px13: one amdgpu", 0, 1, ("amdgpu", AMDGPU)),
+            ("two amdgpu", 0, 2, None),
+            ("no GPU", 0, 0, None),
+        )
+        for name, nvidia, amdgpu, want in rows:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as scratch:
+                devices = {AMDGPU: {}, "0000:c4:00.0": {}}
+                sysfs = planted_sysfs(Path(scratch), nvidia, dict(list(devices.items())[:amdgpu]))
+                if want is None:
+                    with self.assertRaisesRegex(OSError, f"device=unknown nvidia=0 amdgpu={amdgpu}"):
+                        gpu.measured_device(sysfs)
+                else:
+                    self.assertEqual(gpu.measured_device(sysfs), want)
+
+    def test_amdgpu_clients(self):
+        # Each client of the measured device counts once, for the first
+        # PID read; another device, another driver and an unreadable
+        # process count nothing.
+        with tempfile.TemporaryDirectory() as scratch:
+            proc = Path(scratch)
+            files = {
+                "10/fdinfo/3": fdinfo(1, gfx="1000 ns", compute="500 ns"),
+                "10/fdinfo/4": fdinfo(1, gfx="1000 ns", compute="500 ns"),
+                "10/fdinfo/0": "pos:\t0\nflags:\t02\n",
+                "11/fdinfo/7": fdinfo(1, gfx="1000 ns", compute="500 ns"),
+                "12/fdinfo/5": fdinfo(2, gfx="4000 ns"),
+                "12/fdinfo/6": fdinfo(3, pdev="0000:c4:00.0", gfx="9000 ns"),
+                "13/fdinfo/5": fdinfo(4, driver="i915", gfx="9000 ns"),
+                "14/fdinfo/5": fdinfo(5, gfx=None),
+                "self/fdinfo/5": fdinfo(6, gfx="9000 ns"),
+            }
+            for name, text in files.items():
+                (proc / name).parent.mkdir(parents=True, exist_ok=True)
+                (proc / name).write_text(text)
+            (proc / "15").mkdir()
+            self.assertEqual(gpu.clients(AMDGPU, proc), {1: (10, 1500), 2: (12, 4000), 5: (14, 0)})
+            (proc / "12/fdinfo/5").write_text(fdinfo(2, gfx="4000 us"))
+            with self.assertRaisesRegex(ValueError, "fdinfo=unreadable-engine pid=12 key=drm-engine-gfx"):
+                gpu.clients(AMDGPU, proc)
+
+    def test_amdgpu_engine_load(self):
+        # One second between reads: a client's share is its busy time's
+        # growth, a new client's all of its time, rounded half up and read
+        # at most 100; own processes are the run cgroup's.
+        groups = {10: "/run.service/world", 20: "/peer.service", 30: "/run.service", 40: "/peer.service/app.scope"}
+        names = {10: "qs", 20: "peer", 30: "", 40: "busy"}
+        before = {1: (10, 1_000_000), 2: (20, 7_000_000), 4: (40, 0)}
+        after = {1: (10, 501_000_000), 2: (20, 7_005_000), 3: (30, 250_000_000), 4: (40, 1_500_000_000), 5: (20, 4_995_000)}
+        rows = gpu.engine_rows(before, after, 1_000_000_000, "/run.service", groups.get, names.get)
+        self.assertEqual(rows, [[10, 50, True, "qs", "run.service"], [20, 1, False, "peer", "peer.service"],
+                                [30, 25, True, "", "run.service"], [40, 100, False, "busy", "app.scope"]])
+        self.assertEqual(gpu.load_record(1000, rows),
+                         {"epoch_ms": 1000, "foreign_pct": 101, "own_pct": 75, "processes": rows})
+
+    def test_amdgpu_sample(self):
+        # Rows: the device's files, and the sample row they give.
+        rows = (
+            ("every file", AMDGPU_FILES, "37, 1800, 2800, auto\n"),
+            ("no current shader level", dict(AMDGPU_FILES, pp_dpm_sclk="0: 600Mhz \n1: 1800Mhz \n"),
+             "37, unread, 2800, auto\n"),
+            ("no utilization", {k: v for k, v in AMDGPU_FILES.items() if k != "gpu_busy_percent"}, "unread\n"),
+        )
+        for name, files, want in rows:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as scratch:
+                sysfs = planted_sysfs(Path(scratch), amdgpu={AMDGPU: files})
+                self.assertEqual(gpu.amdgpu_sample(sysfs / "bus/pci/drivers/amdgpu" / AMDGPU), want)
+
+    def test_sample_summary(self):
+        # Rows: the device kind, its sample rows, and the mean, peak and
+        # clock record; an unread field is unmeasured, never zero.
+        rows = (
+            ("NVIDIA", "nvidia", b"4, 2580, 13801, P1\n2, 2601, 13801, P1\n5, 2602, 13801, P1\n7, 2632, 13801, P1\n",
+             (5, 7, STEADY_CLOCK)),
+            ("amdgpu", "amdgpu", b"30, 600, 2800, auto\n41, 2900, 1000, auto\n",
+             (36, 41, "clock_sm=600/1750/2900 clock_mem=1000/2800 dpm=auto clock_samples=2")),
+            ("amdgpu level change", "amdgpu", b"30, 600, 2800, auto\n41, 2900, 2800, high\n",
+             (36, 41, "clock_sm=600/1750/2900 clock_mem=2800/2800 dpm=auto,high clock_samples=2")),
+            ("amdgpu unread row", "amdgpu", b"30, 600, 2800, auto\nunread\n",
+             ("unmeasured", "unmeasured", "clock_sm=600/600/600 clock_mem=2800/2800 dpm=auto clock_samples=1")),
+            ("amdgpu unread clock", "amdgpu", b"30, unread, 2800, auto\n", (30, 30, "unmeasured")),
+            ("no samples", "amdgpu", b"", ("unmeasured", "unmeasured", "unmeasured")),
+        )
+        for name, kind, raw, want in rows:
+            with self.subTest(name=name):
+                self.assertEqual(gpu.summary(raw, kind), want)
+
+    def test_device_sampler(self):
+        # The sampler reads the measured device until its input closes:
+        # NVIDIA's query loop, whose mean a mutant rounds to even, and an
+        # amdgpu device's sysfs files.
+        source = GPU_PROCESSES.read_text()
         needle = "mean = (2 * sum(values) + count) // (2 * count)"
         self.assertEqual(source.count(needle), 1)
         mutant = source.replace(needle, "mean = round(sum(values) / count)")
         samples = ("4, 2580, 13801, P1", "2, 2601, 13801, P1", "5, 2602, 13801, P1", "7, 2632, 13801, P1")
-        script = r"""
-set -euo pipefail
-source "$1"
-cpu_some_us() { echo 0; }
-now_ms() { echo 0; }
-shell_env=(); bundled_fonts=(); shader=voiceorb; orb_style=""; orb_reduced=0; repo="$HOME"
-spawn_display() {
-  # Wait for the stand-in's acknowledgement that all samples were written.
-  while [[ ! -f $HOME/gpu-ready ]]; do sleep 0.01; done
-  echo 'shader-test: sampler-ready'
-  return 1
-}
-measure_scene 1 on "$HOME/scene"
-"""
         for text, rounded in ((source, 5), (mutant, 4)):
             with self.subTest(mean=rounded), tempfile.TemporaryDirectory() as scratch:
                 root = Path(scratch)
-                subject = root / "measure-scene.sh"
-                subject.write_text(text)
+                module = root / "gpu-processes.py"
+                module.write_text(text)
                 nvidia = root / "nvidia-smi"
                 nvidia.write_text(
                     '#!/bin/sh\n'
                     '[ "$*" = "--query-gpu=utilization.gpu,clocks.sm,clocks.mem,pstate --format=csv,noheader,nounits -lms 500" ] || exit 1\n'
-                    + 'printf "%s\\n" ' + " ".join(f"'{sample}'" for sample in samples) + '\n: >"$HOME/gpu-ready"\n')
+                    + 'printf "%s\\n" ' + " ".join(f"'{sample}'" for sample in samples)
+                    + '\n: >"$HOME/gpu-ready"\nexec sleep 30\n')
                 nvidia.chmod(0o755)
-                result = subprocess.run(
-                    [BASH, "-c", script, "_", str(subject)],
-                    env={"PATH": f"{scratch}:/usr/bin:/bin", "HOME": scratch, "LC_ALL": "C"},
-                    text=True, capture_output=True, check=False, timeout=10)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("shader-test: sampler-ready", result.stdout.splitlines(), result.stdout + result.stderr)
-                self.assertEqual((root / "scene.gpu-samples").read_text(), "\n".join(samples) + "\n")
-                self.assertEqual((root / "scene.gpu").read_text(), f"{rounded}\n")
-                self.assertEqual((root / "scene.gpu-peak").read_text(), "7\n")
-                self.assertEqual((root / "scene.gpu-clock").read_text(), STEADY_CLOCK + "\n")
+                out, stem = self.device_run(module, planted_sysfs(root / "sys", nvidia=1, amdgpu={AMDGPU: AMDGPU_FILES}),
+                                            scratch, root / "gpu-ready")
+                self.assertEqual(Path(f"{stem}.gpu-samples").read_text(), "\n".join(samples) + "\n")
+                self.assertEqual(out, f"{rounded}\n")
+                self.assertEqual(Path(f"{stem}.gpu-peak").read_text(), "7\n")
+                self.assertEqual(Path(f"{stem}.gpu-clock").read_text(), STEADY_CLOCK + "\n")
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            out, stem = self.device_run(GPU_PROCESSES, planted_sysfs(root / "sys", amdgpu={AMDGPU: AMDGPU_FILES}), scratch)
+            self.assertEqual(out, "37\n")
+            self.assertEqual(Path(f"{stem}.gpu-peak").read_text(), "37\n")
+            self.assertRegex(Path(f"{stem}.gpu-clock").read_text(),
+                             r"^clock_sm=1800/1800/1800 clock_mem=2800/2800 dpm=auto clock_samples=[1-9][0-9]*\n$")
+        with tempfile.TemporaryDirectory() as scratch:
+            out, stem = self.device_run(GPU_PROCESSES, planted_sysfs(Path(scratch) / "sys"), scratch)
+            self.assertEqual(out, "unmeasured\n")
+            self.assertEqual(Path(f"{stem}.gpu-peak").read_text(), "unmeasured\n")
+            self.assertEqual(Path(f"{stem}.gpu-clock").read_text(), "unmeasured\n")
 
     def held_scene(self, text, state):
         """Drive measure_held_scene from TEXT with its sandbox stubbed:
@@ -1234,18 +1430,25 @@ measure_held_scene() {
   if [[ $1/$2 == 1/on ]]; then
     printf '%s\n' "$on_clock" >"$3.gpu-clock"
   else
-    printf '%s\n' 'clock_sm=1410/2100/2790 clock_mem=14001/14001 pstates=P0 clock_samples=20' >"$3.gpu-clock"
+    printf '%s\n' "$off_clock" >"$3.gpu-clock"
   fi
 }
 '''
-        # Rows: the scale-1 on scene's clock record, its clock state, and
-        # the runner's exit.
+        # Rows: the scale-1 on scene's clock record, its clock state, the
+        # runner's exit, and every other scene's record. On amdgpu the DPM
+        # performance level judges a window and both clocks are evidence.
+        off = "clock_sm=1410/2100/2790 clock_mem=14001/14001 pstates=P0 clock_samples=20"
+        amd_off = "clock_sm=1410/2100/2790 clock_mem=2800/2800 dpm=auto clock_samples=20"
         rows = (
-            ("wide boost", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P0 clock_samples=20", "steady", 0),
-            ("P-state change", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P0,P2 clock_samples=20", "changed", 77),
-            ("memory change", "clock_sm=1400/1900/2800 clock_mem=13801/14001 pstates=P0 clock_samples=20", "changed", 77),
-            ("P-state not off's", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P2 clock_samples=20", "differs", 77),
-            ("memory not off's", "clock_sm=1400/1900/2800 clock_mem=13801/13801 pstates=P0 clock_samples=20", "differs", 77),
+            ("wide boost", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P0 clock_samples=20", "steady", 0, off),
+            ("P-state change", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P0,P2 clock_samples=20", "changed", 77, off),
+            ("memory change", "clock_sm=1400/1900/2800 clock_mem=13801/14001 pstates=P0 clock_samples=20", "changed", 77, off),
+            ("P-state not off's", "clock_sm=1400/1900/2800 clock_mem=14001/14001 pstates=P2 clock_samples=20", "differs", 77, off),
+            ("memory not off's", "clock_sm=1400/1900/2800 clock_mem=13801/13801 pstates=P0 clock_samples=20", "differs", 77, off),
+            ("amdgpu clocks move", "clock_sm=1400/1900/2800 clock_mem=1000/2800 dpm=auto clock_samples=20", "steady", 0, amd_off),
+            ("amdgpu level change", "clock_sm=1400/1900/2800 clock_mem=2800/2800 dpm=auto,high clock_samples=20", "changed", 77, amd_off),
+            ("amdgpu level not off's", "clock_sm=1400/1900/2800 clock_mem=2800/2800 dpm=high clock_samples=20", "differs", 77, amd_off),
+            ("amdgpu off not amdgpu", "clock_sm=1400/1900/2800 clock_mem=2800/2800 dpm=auto clock_samples=20", "unmeasured", 77, off),
         )
         text = RUNNER.read_text()
         gate = '  if [[ $states == *,* || $mem != "${BASH_REMATCH[3]}" ]]; then'
@@ -1264,10 +1467,10 @@ measure_held_scene() {
             fixture(fixture_root)
 
             def assert_row(name, source, row):
-                _, record, state, status = row
+                _, record, state, status, off_record = row
                 root = Path(scratch) / name
                 output = root / "ceilings.json"
-                setup = harness + f"on_clock='{record}'\n"
+                setup = harness + f"on_clock='{record}'\noff_clock='{off_record}'\n"
                 result = self.runner_copy(root, setup, source, ["--shader", "plasma", "--calibrate", str(output)],
                                           scene, READER.read_text())
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
@@ -1289,6 +1492,35 @@ measure_held_scene() {
                 self.assertNotEqual(source, text)
                 with self.subTest(plant=name), self.assertRaises(AssertionError):
                     assert_row(name.replace(" ", "-"), source, row)
+
+    def test_motion_scene_is_reported_in_its_style(self):
+        # A motion scene draws its style's orb in its off and on scenes
+        # alone, with no costly copy, and is read as a report.
+        harness = """
+home="$HOME"; sandbox="$HOME/sandbox"
+shell_env=(env -i PATH=/usr/bin:/bin HOME="$HOME")
+mkdir -p -- "$sandbox"
+failures=0; mode_hold=()
+first_name() { echo WAYLAND-1; }
+unscaled_mode_of() { echo 1920x1080; }
+hidpi_mode_of() { echo 3840x2160; }
+hold_mode() { mode_hold=("$2" "$3 scale=$4"); }
+release_mode() { mode_hold=(); }
+"""
+        scene = ('measure_held_scene() { scene_cpu_some_pct=7.3 scene_gpu_foreign_pct=1 scene_gpu_pct=2 scene_gpu_peak_pct=4; '
+                 'printf \'%s %s %s %s %s\\n\' "$shader" "$1" "$2" "$orb_style" "$orb_reduced" >>"$home/scenes"; write_quiet_clock "$3"; }\n')
+        readings = """import pathlib, sys
+pathlib.Path(__file__).with_name("judged").write_text(" ".join(sys.argv[1:]))
+"""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "motion"
+            result = self.runner_copy(root, harness, RUNNER.read_text(), ["--shader", "jarvis-orb-motion-bubble"],
+                                      scene, readings)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((root / "home/scenes").read_text().splitlines(), [
+                f"jarvis-orb-motion-bubble {scale} {mode} bubble 0" for scale in (1, 2) for mode in ("off", "on")])
+            self.assertFalse((root / "home/compiler-calls").exists())
+            self.assertIn("--report", (root / "scripts/shader/judged").read_text().split())
 
     def test_verdict_over_shaders(self):
         # Every shader is judged, and a failure outranks a shader that
@@ -1424,6 +1656,9 @@ first_name() { echo 'shader-test: stop-after-compile' >&2; return 1; }
                                       manifest=planted(["bubble"], "bubble"))
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertEqual(result.stdout, "shader-cost: refused argument=--shader value=jarvis-orb-glass-bead\n")
+            result = self.runner_copy(Path(scratch) / "motion-unlisted", harness, text,
+                                      ["--shader", "jarvis-orb-motion-glass-bead"], manifest=planted(["bubble"], "bubble"))
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             result = self.runner_copy(Path(scratch) / "empty", harness, text, manifest=planted([], "glass-bead"))
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertEqual(result.stdout, "shader-cost: failed orb-styles=invalid reason=no-options\n")

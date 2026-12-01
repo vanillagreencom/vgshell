@@ -53,13 +53,73 @@ Item {
     readonly property bool wanted: service !== null && screen !== null
         && service.bubbleWanted && service.callPlaced && (menuOpened || screen.name === service.focusedOutput)
     // The open and the close: 1 at rest, 0 the look's `orb.rise` under it.
-    // It follows `wanted` over the look's `orb.move`. While it falls after a
-    // close the overlay still draws whole as it sinks, but presents nothing
-    // and takes no pointer; it hides at 0. The open and the close draw the
-    // orb whole on every frame: a fading orb lets the window show through
-    // its disc, which then reads as two halves over a half-light window.
-    property real rest: wanted ? 1 : 0
-    Behavior on rest { NumberAnimation { duration: root.look.orb.move; easing.type: root.look.orb.moveEasing } }
+    // It follows `restTarget` over the look's `orb.move` and `moveEasing`,
+    // from where it stood when the target changed, by the frames drawn since
+    // that change. While it falls after a close the overlay still draws whole
+    // as it sinks, but presents nothing and takes no pointer; it hides at
+    // 0. The open and the close draw the orb whole on every frame: a fading
+    // orb lets the window show through its disc, which then reads as two
+    // halves over a half-light window.
+    property real rest: 0
+    readonly property real restTarget: wanted ? 1 : 0
+    property real restFrom: 0
+    // The move's ms so far, one frame's time per drawn frame.
+    property real restRun: 0
+    onRestTargetChanged: {
+        restFrom = rest;
+        restRun = 0;
+        moveRest();
+    }
+    // A move of no duration, at motion scale zero, lands in the change's
+    // own turn. Easing.valueForProgress clamps its progress to 0..1 (Qt
+    // 6.12.1 qqmlvaluetype.cpp, QEasingCurve::valueForProgress).
+    function moveRest() {
+        rest = restRun >= look.orb.move ? restTarget
+            : restFrom + (restTarget - restFrom) * Easing.valueForProgress(look.orb.moveEasing, restRun / look.orb.move);
+    }
+    // The most one frame moves the move, in ms: one vsync interval. After a
+    // slow frame Qt's animation driver advances one vsync and lets the
+    // animation fall behind wall time, because catching up draws a second
+    // jump (Qt 6.12.1 qsgcontext.cpp, QSGDefaultAnimationDriver::advance),
+    // so a new window's slow first frame or a GUI stall moves `rest` one
+    // step, not the time it lost. FrameAnimation's frameTime is wall time
+    // since its last tick (qquickframeanimation.cpp, maybeTick). The
+    // interval is a 60 Hz frame, the driver's own fallback: QML reads no
+    // screen refresh rate (https://doc.qt.io/qt-6/qml-qtquick-screen.html),
+    // so on a faster screen a slow frame steps one 60 Hz frame.
+    readonly property real restStep: 1000 / 60
+    // Moves `rest`, and runs from the call being wanted on this screen,
+    // before its console read places it, so the open's first step needs no
+    // animation started at `wanted`. A started animation joins the driver
+    // only through a queued call (Qt 6.12.1 QQmlAnimationTimer::
+    // registerAnimation queues startAnimations), and the open's new window
+    // can take its expose first, which holds the GUI thread through its
+    // first frame and then advances the driver once
+    // (QSGThreadedRenderLoop::handleExposure, polishAndSync after the
+    // sync). An animation started at `wanted` then misses that advance and
+    // moves only on the driver's next tick, after the second frame: in the
+    // jarvis-bubble orb-motion recordings at 8e52aa83e, every Gallery-hidden
+    // open whose first state message landed after the first frame drew 0
+    // on its first two frames. This one is already running, so that advance
+    // moves `rest`. It also keeps the driver running while the call waits
+    // for placement: a stopped driver starts only through a second queued
+    // call (QUnifiedTimer::startAnimationTimer queues startTimers), and
+    // Home's render-loop log of the opens (2026-11-30) reads
+    // "- done with handleExposure()" then "- animationStarted()" in 9 of 10.
+    // `running` holds through the console read's answer: there `rest` is
+    // still 0, whichever of `callPlaced` and `restTarget` updates first.
+    // At motion scale zero the move lands without it, so the wait does not
+    // run it: motion scale zero stops every clock.
+    FrameAnimation {
+        running: root.rest !== root.restTarget || root.look.orb.move > 0 && root.service !== null && root.screen !== null
+            && root.service.bubbleWanted && (root.menuOpened || root.screen.name === root.service.focusedOutput)
+            && (!root.service.callPlaced || root.rest === 0)
+        onTriggered: {
+            if (root.rest === root.restTarget) return;
+            root.restRun += Math.min(frameTime * 1000, root.restStep);
+            root.moveRest();
+        }
+    }
     // Whether the layer maps the overlay (LayerHost reads `shown`): while
     // it is wanted and while it closes. Read rest directly so a wanted
     // change cannot clear placement before the closing binding updates.

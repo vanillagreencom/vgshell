@@ -14,10 +14,12 @@
 # utilization (rounded half up) in STEM.gpu, and peak in STEM.gpu-peak,
 # from the raw 500 ms samples in STEM.gpu-samples. Sets scene_cpu_some_pct,
 # scene_gpu_pct, scene_gpu_peak_pct and scene_{start,end}_ms (UTC epoch).
-# STEM.gpu-clock and scene_gpu_clock hold the SM min/median/max, memory
-# min/max, P-state set and clock sample count, or unmeasured.
-# STEM.gpu-foreign and scene_gpu_foreign_pct hold the rounded mean of the
-# outer pmon records completed within the window, or unmeasured. The
+# STEM.gpu-clock and scene_gpu_clock hold the core clock's min/median/max,
+# memory min/max, the state set (NVIDIA's P-states or amdgpu's DPM level)
+# and clock sample count, or unmeasured: scripts/shader/gpu-processes.py
+# reads the device. STEM.gpu-foreign and scene_gpu_foreign_pct hold the
+# rounded mean of the outer trace's records completed within the window,
+# or unmeasured. The
 # foreign GPU peers are a JSON array in STEM.gpu-foreign-peers and
 # scene_gpu_foreign_peers.
 # Stops and reaps the sampler before tearing down the layer and ending its
@@ -27,82 +29,10 @@ measure_scene() {
   local gpu_pid gpu_stop foreign spawn_status=0
   start_us="$(cpu_some_us)"
   scene_start_ms="$(now_ms)"
-  # NVIDIA's query loop reports device-wide utilization, not layer cost:
-  # https://docs.nvidia.com/deploy/nvidia-smi/ (Selective Query Options).
-  # The coprocess's input closes even if the runner exits. Its sole child
-  # is bound by pidfd and joined before the caller reads the samples.
+  # The coprocess's input closes even if the runner exits; the sampler
+  # stops on that close and is joined before the caller reads its files.
   coproc shader_gpu {
-    exec python3 -c '
-import os
-from pathlib import Path
-import re
-import signal
-from statistics import median
-import subprocess
-import sys
-
-stem = sys.argv[1]
-raw = Path(f"{stem}.gpu-samples")
-mean = peak = clock = "unmeasured"
-try:
-    with raw.open("wb") as samples:
-        sampler = subprocess.Popen(
-            ["stdbuf", "-oL", "nvidia-smi", "--query-gpu=utilization.gpu,clocks.sm,clocks.mem,pstate",
-             "--format=csv,noheader,nounits", "-lms", "500"],
-            stdin=subprocess.DEVNULL, stdout=samples)
-    try:
-        fd = os.pidfd_open(sampler.pid)
-    except OSError:
-        # This process is the only waiter; the unreaped child still owns
-        # its pid even if pidfd acquisition fails.
-        sampler.kill()
-        sampler.wait()
-        raise
-    try:
-        try:
-            sys.stdin.buffer.read()
-        finally:
-            try:
-                signal.pidfd_send_signal(fd, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                status = sampler.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                try:
-                    signal.pidfd_send_signal(fd, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                sampler.wait()
-                status = None
-    finally:
-        os.close(fd)
-    if status in (0, -signal.SIGTERM):
-        rows = [line.split(b",", 1) for line in raw.read_bytes().splitlines()]
-        utilization = [row[0].strip() for row in rows]
-        if utilization and all(re.fullmatch(rb"[0-9]{1,3}", value) and int(value) <= 100
-                               for value in utilization):
-            values = list(map(int, utilization))
-            count = len(values)
-            # Add half before truncating, without floating-point ties.
-            mean = (2 * sum(values) + count) // (2 * count)
-            peak = max(values)
-        clocks = [match.groups() for row in rows if len(row) == 2 and
-                  (match := re.fullmatch(rb"\s*([1-9][0-9]*)\s*,\s*([1-9][0-9]*)\s*,\s*(P[0-9]+)\s*", row[1]))]
-        if clocks:
-            sm, memory, states = zip(*clocks)
-            sm, memory = list(map(int, sm)), list(map(int, memory))
-            pstates = b",".join(sorted(set(states))).decode("ascii")
-            clock = (f"clock_sm={min(sm)}/{median(sm):g}/{max(sm)} "
-                     f"clock_mem={min(memory)}/{max(memory)} pstates={pstates} clock_samples={len(clocks)}")
-except OSError as error:
-    print(error, file=sys.stderr)
-    # Keep the control pipe open until the caller closes its end.
-    sys.stdin.buffer.read()
-Path(f"{stem}.gpu-peak").write_text(f"{peak}\n")
-Path(f"{stem}.gpu-clock").write_text(f"{clock}\n")
-print(mean)
-' "$stem" >"$stem.gpu" 2>"$stem.gpu.log"
+    exec python3 "$source_repo/scripts/shader/gpu-processes.py" device "$stem" >"$stem.gpu" 2>"$stem.gpu.log"
   }
   gpu_pid=$! gpu_stop="${shader_gpu[1]:-}"
   spawn_display "$stem.launch.log" "${shell_env[@]}" "${bundled_fonts[@]}" VGS_SHADER_MODE="${scene/null/off}" VGS_SHADER_NAME="$shader" \

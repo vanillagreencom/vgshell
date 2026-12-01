@@ -2,10 +2,11 @@
 # Its engine copy selects the scripted chained plan, so each thinking turn
 # runs through the real chained engine and its words are the engine's own
 # captions. No real audio, provider, authentication or network runs.
-# Presentation and state poll once per IPC round trip; no latency budget is
-# claimed. The motion readings count the layer window's swapped frames
-# after the look settles: each moving state swaps one within 0.2 s, read
-# again until it does (the motion model), and at motion scale 0, which
+# Presentation and state poll once per IPC round trip; the open's start,
+# below, is the row's one latency budget. The motion readings count the
+# layer window's swapped frames after the look settles: each moving
+# state swaps one within 0.2 s, read again until it does (the motion
+# model), and at motion scale 0, which
 # stills every state, the fault's look swaps none over 3 s, counted once
 # a requested Qt frame is acknowledged and the layer is quiet, and none
 # within the moving states' 0.2 s, so a reader that counts nothing fails
@@ -14,6 +15,38 @@
 # redraw planted after it fails the still reading.
 # The waiting orb swaps at most its look's frame rate over 2 s, and
 # speaking, which draws every frame, swaps more in the same reader.
+# The open and close motion: Probe.qml's recorder times each open and
+# close from the overlay's `wanted` change, its layer's map request and
+# window, its first listening phase, first frame and every swap through
+# the move, at GUI-thread delivery with no poll, and, unjudged, where the
+# GUI thread's time went over the move: each frame it started, each
+# service state change and when its turn ended, each Jarvis status write
+# and the status's size, with glass off and on and
+# the Gallery drawing and not. Each record goes to the row log and to
+# jarvis-orb-motion.jsonl in the row's logs, and every open and close must
+# be read whole. Each open with the Gallery hidden must draw `rest` above
+# 0 on its window's first or second frame, the value each frame drew
+# (Probe.qml pairs each polish with its sync), and keep every gap between
+# its swaps through the move at or under 29 ms, judged by the world CPU
+# pressure over that open's talk-down to its read. The window's
+# first-frame time prints beside them, unjudged: it is the per-open window
+# build, VGS-2676's.
+# docs/architecture/validation.md § Latency budgets gives the reasoning. Home
+# (cachy, Ryzen 9 9950X, nested 60 Hz output) read gaps up to 40 ms against
+# a close's 25 ms (run 20261130T091635Z-8574, 2026-11-30, world pressure
+# under the limit), and its render-loop diagnostic at 18a930c60 read the
+# move starting a timer step after the first frame in 9 of 10 opens, and
+# the first frame at 42-90 ms after `wanted`, 5 of 10 opens by 50 ms. With
+# the Gallery shown a close's warm window also misses frames, so those
+# opens are read and printed, not judged.
+# The leak check runs twelve opens and closes, every other one a call
+# whose console read a hyprctl stand-in fails, so it is never placed and
+# must map no layer. They must leave the compositor's vgs:layer count at
+# its base and no Jarvis layer shown. A copy that keeps its layer after
+# the call ends must fail both layer readings. The shell's VmRSS prints
+# after each cycle and is not judged: on Home it fell 106 MB over the
+# cycles as the shell released the motion reading's memory, so no
+# two-point bound there can tell a per-open leak.
 # Jarvis's words are read as the bubble hands them to Words, published at
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
@@ -62,6 +95,10 @@ jarvis_bubble_abandon() {
   expect "the bubble row disables Jarvis during abandonment" ok ipc shell setPluginEnabled vgs.jarvis false
   expect "abandonment drops the Jarvis service" absent ipc smoke jarvisProcess
   ipc shell hide window vgs.jarvis >/dev/null
+  # The motion reading's idle source, and the leak check's stand-in.
+  ipc shell hide window vgs.gallery >/dev/null
+  shim_hyprctl real
+  rm -f -- "${shim:?}/hyprctl.unplaced"
   if [[ -f $jarvis_bubble_snapshots/focus ]]; then
     cp -- "$jarvis_bubble_snapshots/focus" "$home/.config/hypr/hyprland.lua"
     if [[ $jarvis_bubble_focus_output == true ]]; then
@@ -1079,6 +1116,259 @@ expect_poll "Close dismisses the device fault" none jarvis_key_state fault
 jarvis_key_gate device-back
 jarvis_key_talk_up
 rm -f -- "${jarvis_key_gates:?}/device-gone" "${jarvis_key_gates:?}/device-back"
+# The open and close motion reading (VGS-2660), five opens and closes per
+# condition: glass off and on, each with the Gallery hidden and shown at
+# its first scroll, where its off-screen examples keep drawing (VGS-2659).
+# The screensaver cover, VGS-2659's other drawing source, ends on the key
+# that opens Jarvis, so no reading pairs it with an open.
+jarvis_bubble_motion_opens=5
+jarvis_bubble_motion_hidden() {
+  ipc smoke layerWindows vgs.jarvis | py_reply 'import json,sys; print("shown" if any(r["shown"] for r in json.load(sys.stdin)) else "hidden")'
+}
+jarvis_bubble_motion_last() {
+  ipc smoke orbMotionTrace | py_reply '
+import json,sys
+rows=json.load(sys.stdin)
+last=rows[-1] if rows else None
+if last is None: print("none")
+elif last["phase"]=="open": print("open" if last["done"] else "opening")
+else: print("close" if last["hidden"] is not None else "closing")'
+}
+jarvis_bubble_motion_stall_ms=29
+jarvis_bubble_motion_pressure=()
+jarvis_bubble_motion_cycle() {
+  local start_ms start_us
+  start_ms="$(now_ms)" start_us="$(cpu_some_us)"
+  jarvis_key_talk_down
+  expect_poll "the overlay opens for the motion reading" listening jarvis_key_state phase
+  expect_poll "the recorder reads the open past its move" open jarvis_bubble_motion_last
+  jarvis_bubble_motion_pressure+=("$(cpu_some_pct "$start_us" "$(cpu_some_us)" $(( $(now_ms) - start_ms )))")
+  jarvis_key_talk_up
+  expect "Close ends the call for the motion reading" ok ipc vgs.jarvis invoke close ''
+  expect_poll "the call ends for the motion reading" ended jarvis_key_state conversation
+  expect_poll "the recorder reads the close to its hide" close jarvis_bubble_motion_last
+}
+# Print each record of one condition to the row log and append them to
+# the row's jsonl; `whole` when the records are the condition's opens and
+# closes in turn, each with the condition's glass, a first swap and the
+# move's end, an open with its first polish and a close with its hide.
+jarvis_bubble_motion_read() { # GLASS IDLE
+  ipc smoke orbMotionTrace | py_reply '
+import json,sys
+rows=json.load(sys.stdin)
+glass,idle,opens,out=sys.argv[1],sys.argv[2],int(sys.argv[3]),sys.argv[4]
+with open(out,"a") as f:
+    f.write(json.dumps({"glass":glass,"idle":idle,"records":rows})+"\n")
+for r in rows:
+    times=[t for t,_ in r["swaps"]]
+    gaps=[b-a for a,b in zip(times,times[1:])]
+    fields=["glass="+glass,"idle="+idle,"phase="+r["phase"]]
+    fields+=["%s=%s"%(k,json.dumps(r[k])) for k in ("map","window","listening","polish","restPolish","swap","restSwap","presented","end","hidden")]
+    fields+=["swaps=%d"%len(times),"max_gap=%s"%(max(gaps) if gaps else None),"gaps="+",".join(map(str,gaps))]
+    fields+=["bytes=%s"%json.dumps(r["bytes"]),"ticks="+",".join(map(str,r["ticks"])),
+             "states="+",".join("%s:%s:%s"%tuple(s) for s in r["states"]),"writes="+",".join(map(str,r["writes"]))]
+    print("        jarvis_orb_motion "+" ".join(fields),file=sys.stderr)
+phases=[r["phase"] for r in rows]
+if phases!=["open","close"]*opens:
+    print("phases="+",".join(phases) if phases else "phases=none")
+    sys.exit()
+bad=[str(i) for i,r in enumerate(rows) if r["glass"]!=(glass=="on") or r["swap"] is None or r["end"] is None
+     or (r["phase"]=="open" and r["polish"] is None) or (r["phase"]=="close" and r["hidden"] is None)]
+print("unread="+",".join(bad) if bad else "whole")
+' "$1" "$2" "$jarvis_bubble_motion_opens" "$smoke_log_dir/jarvis-orb-motion.jsonl"
+}
+# Each open's readings, one line `N MOVED STALL FIRST` per open in order:
+# MOVED 1 or 2, the first of its first two swaps whose drawn `rest` is
+# above 0, `late` when both drew 0, or `unread` when a drawn value it
+# needs was not recorded; STALL the
+# largest ms between two of its swaps from the first through the one after
+# the move's end, FIRST the ms from `wanted` to its first swap, each
+# `unread` when its swaps do not show it. The trace is TRACE when given,
+# else the recorder's.
+jarvis_bubble_motion_open_readings() { # [TRACE]
+  { if (($#)); then printf '%s\n' "$1"; else ipc smoke orbMotionTrace; fi; } | py_reply '
+import json,sys
+opens=[r for r in json.load(sys.stdin) if r["phase"]=="open"]
+for n,r in enumerate(opens,1):
+    times=[t for t,_ in r["swaps"]]
+    drawn=[rest for _,rest in r["swaps"][:2]]+[None,None]
+    moved="unread"
+    if drawn[0] is not None and drawn[0]>0: moved=1
+    elif drawn[0]==0 and drawn[1] is not None: moved=2 if drawn[1]>0 else "late"
+    gaps=[b-a for a,b in zip(times,times[1:])]
+    print(n,moved,max(gaps) if gaps else "unread",times[0] if times else "unread")'
+}
+# `first-frames` when an open drew `rest` above 0 on its window's first
+# or second frame, else `late` or `unread`.
+jarvis_bubble_motion_moved() { # MOVED
+  case "$1" in
+    1|2) echo first-frames ;;
+    late) echo late ;;
+    *) echo "unread moved=$1" ;;
+  esac
+}
+# The first-frames check's control: an open shaped like the render-loop
+# diagnostic's pre-fix opens, whose first two frames drew `rest` 0.
+jarvis_bubble_motion_moved_control() {
+  local readings n moved stall first
+  readings="$(jarvis_bubble_motion_open_readings '[{"phase":"open","swaps":[[46,0],[47,0],[70,0.162],[72,0.162],[88,0.314]]}]')" || return 1
+  read -r n moved stall first <<<"$readings"
+  jarvis_bubble_motion_moved "$moved"
+}
+# Judge one condition's opens: the first-frames check, and the gap ceiling
+# by its own open's world pressure; with the Gallery shown, print them.
+jarvis_bubble_motion_limits() { # GLASS IDLE
+  local readings n moved stall first pressure count=0
+  readings="$(jarvis_bubble_motion_open_readings)" ||
+    { fail "the open readings with glass $1 and $2 are unreadable: $readings"; return 0; }
+  while read -r n moved stall first; do
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { fail "the open readings with glass $1 and $2 read $n $moved $stall $first"; return 0; }
+    count=$((count + 1))
+    pressure="${jarvis_bubble_motion_pressure[n - 1]-unmeasured}"
+    printf '        jarvis_orb_open glass=%s idle=%s n=%s moved_swap=%s stall_ms=%s first_frame_ms=%s cpu_some_pct=%s\n' "$1" "$2" "$n" "$moved" "$stall" "$first" "$pressure"
+    [[ $2 == gallery-hidden ]] || continue
+    expect "open $n with glass $1 draws its move on its window's first or second frame" first-frames jarvis_bubble_motion_moved "$moved"
+    latency_pressure_check jarvis-bubble "jarvis_orb_open_stall_glass_${1}_$n" "$stall" "$pressure" "$jarvis_bubble_motion_stall_ms"
+  done <<<"$readings"
+  ((count == jarvis_bubble_motion_opens)) || fail "the open readings with glass $1 and $2 count $count opens, not $jarvis_bubble_motion_opens"
+}
+jarvis_bubble_motion_glass() { # on|off
+  python3 - "$home/.config/vgshell/shell.json" "$1" <<'PY'
+import json,os,sys
+path,value=sys.argv[1:]
+with open(path) as f: data=json.load(f)
+data.setdefault("appearance",{})["glass"]=value
+with open(path+".next","w") as f: json.dump(data,f,indent=2); f.write("\n")
+os.replace(path+".next",path)
+print("ok")
+PY
+}
+# Whether the shell's Hyprland layer blurs its own layers (HyprlandLayer.js
+# surfaceBlurLines), and whether Hyprland blurs popups, which the same
+# glass-on layer turns on.
+jarvis_bubble_motion_layer() { if grep -qE -- '^[[:space:]]*hl\.layer_rule\(\{ name = "vgs:glass", ' "$hypr_layer"; then echo on; else echo off; fi; }
+jarvis_bubble_motion_popups() { hypr -j getoption decoration:blur:popups | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(bool(v.get("bool", v.get("int")))))'; }
+# Swaps of a window over 1 s; each read asks the window for one frame.
+jarvis_bubble_motion_rate() { # HOST ID
+  local before after
+  before="$(ipc smoke windowFrames "$1" "$2")" || return 1
+  sleep 1
+  after="$(ipc smoke windowFrames "$1" "$2")" || return 1
+  [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]] || { printf 'before=%s after=%s\n' "$before" "$after"; return 1; }
+  echo $((after - before))
+}
+if [[ $(jarvis_key_state conversation) != ended ]]; then
+  expect "Close ends the call before the motion reading" ok ipc vgs.jarvis invoke close ''
+  expect_poll "the call is ended before the motion reading" ended jarvis_key_state conversation
+fi
+expect_poll "the overlay is hidden before the motion reading" hidden jarvis_bubble_motion_hidden
+if [[ $(hypr_wire_count) != 1 ]]; then hypr_consent_connect "the motion reading wires the Hyprland layer"; fi
+jarvis_bubble_motion_config="$jarvis_bubble_snapshots/motion-shell.json"
+cp -p -- "$home/.config/vgshell/shell.json" "$jarvis_bubble_motion_config"
+jarvis_bubble_motion_layer_was="$(jarvis_bubble_motion_layer)"
+for jarvis_bubble_motion_glass_value in off on; do
+  expect "the motion reading writes glass $jarvis_bubble_motion_glass_value" ok jarvis_bubble_motion_glass "$jarvis_bubble_motion_glass_value"
+  expect "the shell reloads glass $jarvis_bubble_motion_glass_value" ok ipc shell reloadConfig
+  expect_poll "the shell's Hyprland layer follows glass $jarvis_bubble_motion_glass_value" "$jarvis_bubble_motion_glass_value" jarvis_bubble_motion_layer
+  if [[ $jarvis_bubble_motion_glass_value == on ]]; then
+    expect_poll "Hyprland takes the glass-on layer" true jarvis_bubble_motion_popups
+  fi
+  for jarvis_bubble_motion_idle in hidden shown; do
+    if [[ $jarvis_bubble_motion_idle == shown ]]; then
+      expect "the Gallery summons for the motion reading" ok ipc shell summon window vgs.gallery '{}'
+      expect_poll "the Gallery maps one window for the motion reading" 1 window_count "VGS Components"
+      printf '        jarvis_orb_motion_gallery_swaps_per_s=%s\n' "$(jarvis_bubble_motion_rate window vgs.gallery)"
+    fi
+    expect "the motion recorder watches the Jarvis layer" ok ipc smoke orbMotionWatch vgs.jarvis
+    jarvis_bubble_motion_pressure=()
+    for ((jarvis_bubble_motion_n = 0; jarvis_bubble_motion_n < jarvis_bubble_motion_opens; jarvis_bubble_motion_n++)); do
+      jarvis_bubble_motion_cycle
+    done
+    expect "the motion reading reads every open and close with glass $jarvis_bubble_motion_glass_value and the Gallery $jarvis_bubble_motion_idle" whole jarvis_bubble_motion_read "$jarvis_bubble_motion_glass_value" "gallery-$jarvis_bubble_motion_idle"
+    jarvis_bubble_motion_limits "$jarvis_bubble_motion_glass_value" "gallery-$jarvis_bubble_motion_idle"
+    if [[ $jarvis_bubble_motion_idle == shown ]]; then
+      expect "the Gallery hides after the motion reading" ok ipc shell hide window vgs.gallery
+      expect_poll "the Gallery unmaps after the motion reading" 0 window_count "VGS Components"
+    fi
+  done
+done
+expect "the motion recorder stops" ok ipc smoke orbMotionWatch ''
+expect "control: an open whose first two frames drew rest 0 fails the first-frames check" late jarvis_bubble_motion_moved_control
+cp -p -- "$jarvis_bubble_motion_config" "$home/.config/vgshell/shell.json.next"
+mv -T -- "$home/.config/vgshell/shell.json.next" "$home/.config/vgshell/shell.json"
+expect "the shell reloads its glass after the motion reading" ok ipc shell reloadConfig
+expect_poll "the shell's Hyprland layer returns after the motion reading" "$jarvis_bubble_motion_layer_was" jarvis_bubble_motion_layer
+# The leak check (VGS-2660): twelve opens and closes, every other one a
+# call the console read never places, which must map no layer, must
+# leave the compositor's vgs:layer count where it began and no Jarvis
+# layer shown. A stand-in for the shell's hyprctl fails only the
+# window-state read (Dispatch.js WINDOW_STATE_REQUEST, the batch of
+# j/clients), which leaves the call unplaced; the row removes it after the
+# cycles. Each cycle prints the shell's VmRSS, unjudged (the header says
+# why).
+jarvis_bubble_leak_cycles=12
+# shellcheck disable=SC2016 # the stand-in's own arguments, expanded when it runs
+printf '#!/usr/bin/env bash\n[[ $# == 2 && $1 == --batch && $2 == *j/clients* ]] && exit 1\nexec %q "$@"\n' "$hyprctl_bin" >"$shim/hyprctl.unplaced"
+chmod 755 "$shim/hyprctl.unplaced"
+expected_errors+=('jarvis: console-box=refused: windows=read-failed windows=failed status=1')
+# The Jarvis layer: `presented`, `mapped` while shown and presenting
+# nothing, `unmapped`, or `rows=N` for more than one shown.
+jarvis_bubble_leak_state() {
+  ipc smoke layerWindows vgs.jarvis | py_reply '
+import json,sys
+rows=[r for r in json.load(sys.stdin) if r["shown"] or r["visible"]]
+print("unmapped" if not rows else "rows=%d"%len(rows) if len(rows)>1 else "presented" if rows[0]["presented"] else "mapped")'
+}
+# `clean` when the compositor maps BASE vgs:layer surfaces, else the
+# difference.
+jarvis_bubble_leak_layers() { # BASE
+  local count
+  count="$(layer_count vgs:layer)" || return 1
+  [[ $count =~ ^[0-9]+$ ]] || { echo "count=$count"; return 0; }
+  if ((count == $1)); then echo clean; else echo "layers=$((count - $1))"; fi
+}
+# One open and close, placed or unplaced; `wait` waits for the layer to
+# unmap after the close, which the planted hold below never does. A
+# placed call stays open past its talk key, so Close ends it. An unplaced
+# call never opens capture, so releasing the key ends it as an empty call,
+# and a Close sent while it ends is refused.
+jarvis_bubble_leak_cycle() { # placed|unplaced wait|nowait
+  if [[ $1 == placed ]]; then shim_hyprctl real; else shim_hyprctl unplaced; fi
+  jarvis_key_talk_down
+  if [[ $1 == placed ]]; then
+    expect_poll "the leak check's placed call presents its overlay" presented jarvis_bubble_leak_state
+    jarvis_key_talk_up
+    expect "Close ends the leak check's call" ok ipc vgs.jarvis invoke close ''
+  else
+    expect_poll "the leak check's unplaced call fails its console read" \
+      '"refused: windows=read-failed windows=failed status=1"' ipc smoke readInstance service vgs.jarvis consoleFailure
+    expect "a call the console read never places maps no layer" unmapped jarvis_bubble_leak_state
+    jarvis_key_talk_up
+  fi
+  expect_poll "the leak check's call ends" ended jarvis_key_state conversation
+  shim_hyprctl real
+  [[ $2 == nowait ]] || expect_poll "the leak check's layer unmaps after its close" hidden jarvis_bubble_motion_hidden
+}
+jarvis_bubble_leak_check() { # BASE
+  expect_poll "opens and closes leave no extra layer surface" clean jarvis_bubble_leak_layers "$1"
+  expect "opens and closes leave no Jarvis layer shown" hidden jarvis_bubble_motion_hidden
+}
+jarvis_bubble_leak_count() { # COUNT
+  if [[ $1 =~ ^[0-9]+$ ]]; then echo ok; else echo "count=$1"; fi
+}
+jarvis_bubble_leak_control() { # BASE
+  (failures=0 behaviour_failures=0
+   jarvis_bubble_leak_check "$1" >"$sandbox/jarvis-bubble-leak-control.log" 2>&1
+   echo "$failures")
+}
+jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
+expect "the leak check reads its base layer count" ok jarvis_bubble_leak_count "$jarvis_bubble_leak_base"
+for ((jarvis_bubble_leak_n = 1; jarvis_bubble_leak_n <= jarvis_bubble_leak_cycles; jarvis_bubble_leak_n++)); do
+  if ((jarvis_bubble_leak_n % 2)); then jarvis_bubble_leak_cycle placed wait; else jarvis_bubble_leak_cycle unplaced wait; fi
+  shell_memory_note
+done
+rm -f -- "${shim:?}/hyprctl.unplaced"
+jarvis_bubble_leak_check "$jarvis_bubble_leak_base"
 jarvis_bubble_begin
 # One long request: the scripted brain states a step at once, a second step
 # behind its gate and the answer behind the reply gate. Each line's playback
@@ -1536,6 +1826,27 @@ expect "control: the same host disappears after acquisition" ok ipc smoke layerW
 expect "control: ignoring presentation fails lost-host capture teardown" 2 jarvis_bubble_loss_control
 jarvis_key_talk_up
 jarvis_key_stop
+jarvis_disable
+# The leak check's control: a disposable copy whose overlay, once it has
+# moved, keeps its layer after the call ends. The same check must turn
+# red on both its readings.
+jarvis_bubble_select
+python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/Bubble.qml" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); assert not p.is_symlink()
+s=p.read_text(); needle="    readonly property bool shown: wanted || rest > 0\n"
+assert s.count(needle)==1
+changed=s.replace(needle, "    property bool held: false\n    onRestChanged: if (rest > 0) held = true\n    readonly property bool shown: wanted || rest > 0 || held\n")
+assert changed!=s
+p.write_text(changed)
+PY
+jarvis_rescan
+jarvis_enable
+jarvis_bubble_leak_base="$(layer_count vgs:layer)" || jarvis_bubble_leak_base=""
+jarvis_bubble_leak_cycle placed nowait
+expect "control: a planted hold fails both leak readings" 2 jarvis_bubble_leak_control "$jarvis_bubble_leak_base"
+jarvis_key_talk_up
 jarvis_disable
 rm -f -- "${home:?}/.local/state/vgshell/jarvis/voice-mute.json"
 rm -f -- "${home:?}/.local/state/vgshell/jarvis/hidden.json"
