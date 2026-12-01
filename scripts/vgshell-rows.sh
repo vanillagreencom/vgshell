@@ -510,20 +510,30 @@ rows_done() { # SUITE
 }
 
 # copy_with NAME FILE NEEDLE REPLACEMENT: sets copy to a copy of FILE with
-# NEEDLE, which must occur on one line, replaced once: a suite's must-fail
-# control. A needle on no line or on several, or a copy equal to FILE,
-# stops the suite.
+# NEEDLE, which must occur exactly once, replaced for a suite's must-fail
+# control. The needle can span lines. A missed, duplicate or unchanged
+# replacement stops the suite.
 copy_with() {
-  local count suite_name
+  local suite_name
   suite_name="$(basename -- "$0" .sh)"
   copy="$tmp/copies/$1"
   mkdir -p "$tmp/copies"
-  count="$(grep -cF -- "$3" "$2" || true)"
-  [[ $count == 1 ]] || { echo "$suite_name: control=$1 needle-count=$count" >&2; exit 1; }
-  NEEDLE="$3" REPLACEMENT="$4" python3 -c 'import os, sys
-text = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(text.replace(os.environ["NEEDLE"], os.environ["REPLACEMENT"], 1))' "$2" "$copy"
-  if cmp -s -- "$2" "$copy"; then echo "$suite_name: control=$1 unchanged" >&2; exit 1; fi
+  python3 - "$2" "$copy" "$3" "$4" "$suite_name" "$1" <<'PY' || exit 1
+from pathlib import Path
+import sys
+
+source, target, needle, replacement, suite, name = sys.argv[1:]
+text = Path(source).read_text()
+count = text.count(needle)
+if count != 1:
+    sys.exit(f"{suite}: control={name} needle-count={count}")
+if needle == replacement:
+    sys.exit(f"{suite}: control={name} unchanged")
+destination = Path(target)
+if destination.is_symlink():
+    sys.exit(f"{suite}: control={name} symlink={target}")
+destination.write_text(text.replace(needle, replacement, 1))
+PY
 }
 
 # vgshell_copy_loads BIN: BIN, a copy of bin/vgshell, loads bin/lib beside it

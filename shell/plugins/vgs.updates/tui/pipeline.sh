@@ -252,54 +252,23 @@ _updates_self_update() {
   _updates_source vgs VGS "$_updates_vgshell" self update
 }
 
-# pacman -Ql lists files belonging to the installed package. Run the
-# executable named by quickshell-check.hook, from that file list. In the
-# pinned Quickshell src/launch/command.cpp, --private-check-compat checks
-# QT_VERSION_STR against qVersion() from the installed Qt library. Only
-# its specific warning and exit 1 establish a mismatch.
+# The package compatibility judge is shared with the shell's restart path.
 _updates_engine_probe() {
-  local files file engine="" out status=0
-  local qt='[0123456789]+\.[0123456789]+\.[0123456789]+'
-  local warning="^COMPATIBILITY WARNING: Quickshell was built against Qt ($qt) but the system has updated to Qt ($qt) without rebuilding the package\."
-  warning+=' This is likely to cause crashes, so you must rebuild the quickshell package\.$'
+  local report status=0 key value
   engine_state=unread
-  engine_cause="VGS could not find the installed Quickshell engine."
-  files="$(LC_ALL=C pacman -Qql -- vgshell-quickshell 2>&1)" || status=$?
-  if [[ $status == 1 && $files == "error: package 'vgshell-quickshell' was not found" ]]; then
-    engine_state=absent
-    return 0
-  fi
+  engine_cause="VGS could not read the Quickshell compatibility check."
+  report="$(_updates_facts engine-qt 2>/dev/null)" || status=$?
   if [[ $status != 0 ]]; then
-    _updates_diagnostic "updates: engine-files=unread exit=$status"
+    _updates_diagnostic "updates: engine-qt=unread reason=judge exit=$status"
     return 0
   fi
-  while IFS= read -r file; do
-    [[ $file == /*/bin/quickshell ]] || continue
-    if [[ -n $engine ]]; then
-      _updates_diagnostic "updates: engine-files=ambiguous"
-      return 0
-    fi
-    engine="$file"
-  done <<<"$files"
-  if [[ -z $engine ]]; then
-    _updates_diagnostic "updates: engine-files=no-quickshell"
-    return 0
-  fi
-
-  out="$(LC_ALL=C timeout 15 "$engine" --private-check-compat 2>&1)" || status=$?
-  if [[ $status == 0 && -z $out ]]; then
-    engine_state=match
-    return 0
-  fi
-  out="${out#$'\033[31m'}"
-  out="${out%$'\n\033[0m'}"
-  if [[ $status == 1 && $out =~ $warning && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]]; then
-    engine_state=mismatch
-    engine_cause="Quickshell was built for Qt ${BASH_REMATCH[1]}. The installed Qt version is ${BASH_REMATCH[2]}."
-  else
-    engine_cause="VGS could not check which Qt version Quickshell was built for."
-    _updates_diagnostic "updates: engine-compat=unread exit=$status"
-  fi
+  while read -r key value; do
+    case "$key" in
+      state) engine_state="$value" ;;
+      cause) engine_cause="$value" ;;
+      diagnostic) _updates_diagnostic "$value" ;;
+    esac
+  done <<<"$report"
 }
 
 _updates_engine_fail() { # CAUSE
@@ -1385,7 +1354,9 @@ _updates_main() {
   run=("${kept[@]}")
   if [[ $engine_check == 1 && $engine_state == mismatch ]]; then
     plan+=("Quickshell engine: rebuild if Qt still differs after package updates")
-  elif [[ $engine_check == 1 && $engine_state != absent ]] && _updates_in pacman "${run[@]}"; then
+  elif [[ $engine_check == 1 && $engine_state == unread ]]; then
+    plan+=("Quickshell engine: could not check compatibility. Check again before finishing")
+  elif [[ $engine_check == 1 && $engine_state == match ]] && _updates_in pacman "${run[@]}"; then
     plan+=("Quickshell engine: check compatibility after package updates")
   fi
   if [[ $aur_current == 1 ]]; then plan+=("AUR: current"); fi

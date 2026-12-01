@@ -21,6 +21,7 @@
 #
 # Each control runs a row against a copy of the plugin whose
 # tui/pipeline.sh drops one rule, and that row must fail.
+# loads: bin/lib/engine.js -- facts invokes the Qt compatibility reader from the copied install tree
 set -euo pipefail
 
 # shellcheck source=scripts/vgshell-rows.sh
@@ -360,7 +361,7 @@ stub "$stubs" pacman 'case "$1" in
   *) [ -e "$FIX/orphans" ] || exit 1; cat "$FIX/orphans" ;;
 esac'
 stub "$stubs/engine/bin" quickshell '[ "$*" = --private-check-compat ] || exit 99
-[ ! -e "$FIX/engine-probe-fails" ] || { printf "error: Qt could not load\n" >&2; exit 1; }
+[ ! -e "$FIX/engine-probe-fails" ] || { printf "error: Qt could not load https://fixture-user:fixture-password@example.invalid/qt\n" >&2; exit 1; }
 built="$(cat "$FIX/built-qt")"; installed="$(cat "$FIX/installed-qt")"
 [ "$built" != "$installed" ] || exit 0
 printf "\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt %s but the system has updated to Qt %s without rebuilding the package. This is likely to cause crashes, so you must rebuild the quickshell package.\n\033[0m" "$built" "$installed"
@@ -694,10 +695,11 @@ row_engine_rebuild() {
         cause="Quickshell was built for Qt 6.12.0. The installed Qt version is 6.12.1." ;;
       probe-unread)
         touch "$fix/engine-probe-fails"
-        cause="VGS could not check which Qt version Quickshell was built for." ;;
+        check_json pacman 0 null
+        cause="The Quickshell compatibility check failed." ;;
       files-unread)
         touch "$fix/engine-files-unread"
-        cause="VGS could not find the installed Quickshell engine." ;;
+        cause="VGS could not read the installed Quickshell package from pacman." ;;
     esac
     PIPE_COLUMNS=160 pipeline update.sh
     case "$scenario" in
@@ -736,6 +738,14 @@ row_engine_rebuild() {
       pipeline update.sh -y
       assert "the pending repair succeeds on retry" test "$status" == 0
       assert "a verified engine allows a new outcome to replace the failure" outcome_is finished "" "" ""
+    fi
+    if [[ $scenario == probe-unread ]]; then
+      assert "an unread compatibility check is in the plan with no pending system packages" out_has "Quickshell engine: could not check compatibility"
+      assert "an unread compatibility check does not add an empty system transaction" no_call "vgshell pkg run upgrade --manager pacman"
+      assert "the check logs its loader error with credentials masked" diag_has "updates: engine-qt=unread reason=compat-query code=1 detail=error: Qt could not load https://…@example.invalid/qt"
+      assert "the original fixture password stays out of diagnostics" test "$(grep -cF fixture-password "$state/vgshell/updates/diagnostics.log" || true)" == 0
+    elif [[ $scenario == files-unread ]]; then
+      assert "the check logs the package database error" diag_has "updates: engine-qt=unread reason=package-query code=1 detail=error: could not open the package database"
     fi
   done
   reset_fix
@@ -2387,22 +2397,8 @@ row_declined; row_busy; row_review_start_refused; row_aur_command; row_aur_failu
 control() { # NAME NEEDLE REPLACEMENT ROW [FILE]
   local copy_dir="$tmp/plugin-$1" file="${5:-tui/pipeline.sh}" PIPE_CASE="$1/$4"
   cp -R -- "$plugin" "$copy_dir"
-  python3 - "$copy_dir/$file" "$1" "$2" "$3" <<'PY'
-import pathlib
-import sys
-
-file, name, needle, replacement = sys.argv[1:]
-target = pathlib.Path(file)
-if target.is_symlink():
-    sys.exit(f"test-updates-pipeline: control={name} symlink={file}")
-source = target.read_text()
-count = source.count(needle)
-if count != 1:
-    sys.exit(f"test-updates-pipeline: control={name} needle-count={count}")
-if needle == replacement:
-    sys.exit(f"test-updates-pipeline: control={name} unchanged")
-target.write_text(source.replace(needle, replacement, 1))
-PY
+  copy_with "$1" "$plugin/$file" "$2" "$3"
+  cp -- "$copy" "$copy_dir/$file"
   red=0
   PLUGIN="$copy_dir" QUIET=1 "$4"
   check "the $1 mutant fails $4" test "$red" -gt 0

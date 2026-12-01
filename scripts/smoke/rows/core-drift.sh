@@ -7,10 +7,12 @@
 # and raises Restart to update without a plugin rescan. A rescan after that
 # change holds the manifest map, so the open panel keeps its old snapshot
 # and the unbuilt copy is refused with `refused: restart=owed`, not built
-# against the changed core; the notice that refusal owes waits while a
-# floating TUI run is live and shows once it ends. Restart is pressed only after the row proves
-# the notice belongs to the sandbox shell. The relaunched shell then builds
-# both panels from the changed core. Cleanup removes the fixtures and type
+# against the changed core. The owed notice waits while a floating TUI is
+# live and after release if the engine query reports a Qt mismatch. A
+# second TUI release gets a compatible reading and shows the same notice.
+# Restart is pressed only after the row proves the notice belongs to the
+# sandbox shell. The relaunched shell builds both panels from the changed
+# core. Cleanup removes the fixtures and type
 # and starts the sandbox tree again. A pacman-conf stand-in in the shell's
 # own PATH directory names a package database under the sandbox for the
 # whole row, so no watcher reads the host's pacman lock. The last block,
@@ -26,6 +28,7 @@
 # bytes. A last start clears the debt it raises.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/vgshell-scan bin/vgshell bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
+# loads: bin/lib/engine.js -- engine query whose typed replies the row supplies at the process boundary
 # loads: shell/Commons/Theme.qml shell/Ui/foundation/Label.qml shell/Core/Registry.qml shell/Core/Plugins.qml shell/Core/Notices.qml shell/Hosts/NoticeHost.qml shell/Core/TuiRunner.qml shell/Hosts/PluginSlot.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
 set -euo pipefail
 source "$repo/scripts/smoke/fonts.sh"
@@ -211,6 +214,7 @@ if [[ -e $shim/pacman-conf || -L $shim/pacman-conf ]]; then
 fi
 mkdir -- "$drift_db"
 drift_pacman_active=false
+drift_engine_check_active=false
 drift_core_active=false
 drift_font_backup=()
 drift_restore_pacman() {
@@ -221,6 +225,11 @@ drift_restore_pacman() {
     rm -f -- "${shim:?}/pacman-conf" || return
   fi
   drift_pacman_active=false
+}
+drift_restore_engine_check() {
+  [[ $drift_engine_check_active == true ]] || return 0
+  rm -f -- "${shim:?}/node" || return
+  drift_engine_check_active=false
 }
 drift_restore_core() {
   [[ $drift_core_active == true ]] || return 0
@@ -239,6 +248,7 @@ drift_abandon() {
   drift_restore_core || status=1
   rm -rf -- "${drift:?}" "${drift_b:?}" "${drift_c:?}" "${drift_d:?}" || status=1
   drift_restore_pacman || status=1
+  drift_restore_engine_check || status=1
   rm -rf -- "${drift_db:?}" || status=1
   return "$status"
 }
@@ -247,6 +257,33 @@ printf '#!/bin/sh\nprintf "%%s\\n" %q\n' "$drift_db/" >"$drift_keep/stand-in"
 chmod 755 "$drift_keep/stand-in"
 drift_pacman_active=true
 mv -T -- "$drift_keep/stand-in" "$shim/pacman-conf"
+# Fake only the engine query. All other node calls still use the sandbox's
+# resolved binary, including the relaunched shell's engine version check.
+if [[ -e $shim/node || -L $shim/node ]]; then
+  fail "the engine query fixture path is already occupied: $shim/node"
+  return 1
+fi
+drift_engine_state="$drift_keep/engine-state"
+printf '%s\n' absent >"$drift_engine_state"
+{
+  printf '#!/usr/bin/env bash\nengine_state=%q\nnode_bin=%q\n' "$drift_engine_state" "$node_bin"
+  cat <<'BASH'
+if [[ ${1:-} == */bin/lib/engine.js && ${2:-} == check-arch-qt ]]; then
+  IFS= read -r state <"$engine_state" || exit 1
+  if [[ $# == 2 ]]; then
+    printf '{"state":"%s"}\n' "$state"
+    exit 0
+  elif [[ $# == 3 && $3 == --state ]]; then
+    printf '%s\n' "$state"
+    exit 0
+  fi
+fi
+exec "$node_bin" "$@"
+BASH
+} >"$drift_keep/node"
+chmod 755 "$drift_keep/node"
+mv -T -- "$drift_keep/node" "$shim/node"
+drift_engine_check_active=true
 install_plugin_copy acme.drift acme.drift Drift
 install_plugin_copy acme.drift acme.drift-b DriftB
 expected_errors+=('plugins: acme\.drift failed to load: ')
@@ -327,9 +364,9 @@ expect "the compiled panel hides again" ok ipc shell hide panel acme.drift
 # Acceptance: a never-compiled entry is refused before Qt.createComponent.
 # Must-fail control: the unchanged-core defect above proves the failed-load
 # counter can move when the engine is allowed to compile. A floating TUI
-# run held live meanwhile holds the owed notice back, so it never comes up
-# in the middle of a setup flow; it shows once the run ends. The reading
-# while the run is live and the one after it are each other's control.
+# run held live meanwhile holds the owed notice back. A mismatch keeps it
+# hidden after the run ends. The repair run must make the original debt
+# visible without another build refusal or core change.
 hold_runs
 expect "a core TUI opens while the restart notice is closed" ok ipc shell openTui core/doctor
 expect_poll "the core TUI's run is live" busy key_idle core/doctor
@@ -339,9 +376,35 @@ expect "the refused first build raises the restart notice again" "$((owed_logs +
 expect "the owed restart notice is held while a TUI run is live" true drift_owed
 expect "the held restart notice draws no dialog" absent ipc smoke noticeDrawn
 expect "the held restart notice maps no surface" 0 layer_count vgs:notice
+printf '%s\n' mismatch >"$drift_engine_state"
 release_runs
 expect_run_end "the core TUI's run ends" core/doctor
+expect_log "the check after TUI release reads a Qt mismatch" 1 'notices: restart-compatibility=mismatch$'
+expect "a Qt mismatch keeps the restart owed" true drift_owed
+expect "a Qt mismatch leaves the restart dialog absent" absent ipc smoke noticeDrawn
+expect "a Qt mismatch leaves no restart surface" 0 layer_count vgs:notice
+
+expect "the reset question can be asked while restart is held" ok ipc shell askReset
+expect_poll "the reset question draws while restart is held" '"Reset VGS?"' drift_drawn title
+expect_poll "the reset question has keyboard focus" true ipc smoke noticeFocused
+if [[ $(ipc smoke noticeFocused) == true && $(drift_drawn title) == '"Reset VGS?"' ]]; then
+  type_keys -k Escape || fail "sending Escape to the reset question failed"
+fi
+expect_poll "cancelling the reset question leaves no notice" absent ipc smoke noticeDrawn
+expect "cancelling the reset question keeps the restart owed" true drift_owed
+
+hold_runs
+expect "a second core TUI opens while restart is held" ok ipc shell openTui core/doctor
+expect_poll "the second core TUI's run is live" busy key_idle core/doctor
+printf '%s\n' match >"$drift_engine_state"
+expect "a repair during the live TUI still holds the restart dialog" absent ipc smoke noticeDrawn
+release_runs
+expect_run_end "the second core TUI's run ends" core/doctor
+expect_log "the check after repair reads a Qt match" 1 'notices: restart-compatibility=match$'
+expect "repair presents the same debt without raising it again" "$((owed_logs + 2))" log_lines 'notices: restart=owed'
 expect_poll "the restart notice is one surface again" 1 layer_count vgs:notice
+expect_poll "the same Restart to update notice returns" '"Restart to update"' drift_drawn title
+expect "the returned notice offers Restart and Not now" '["Restart", "Not now"]' drift_drawn actions
 expect_poll "the restart notice holds the keyboard" true ipc smoke noticeFocused
 expect_poll "Restart holds the keyboard first" '"Restart"' drift_drawn focused
 
@@ -502,6 +565,7 @@ drift_restore_fonts
 expect "disabling the replaced-font fixture is allowed" ok ipc shell setPluginEnabled acme.drift-d false
 rm -rf -- "${drift_d:?}"
 drift_restore_pacman
+drift_restore_engine_check
 rm -rf -- "${drift_db:?}" "${sandbox:?}/core-drift-fonts"
 smoke_row_abandon=()
 if stop_shell && start_shell "$repo" "$sandbox/core-drift-qs.log"; then

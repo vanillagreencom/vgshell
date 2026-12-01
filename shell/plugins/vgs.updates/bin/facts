@@ -45,6 +45,8 @@
 //                                   `upgrade|install|remove <name>` per line
 //       `reboot <name>` per package kept by UpdatesLogic.rebootPackages,
 //       with the distribution's reboot hook, current mounts and kernel
+//   facts <loader> engine-qt         the installed Arch engine's Qt state
+//       state, optional user-facing cause and sanitized diagnostic
 //   facts <loader> outcome <file>   the last run's outcome JSON; converts
 //       older saved outcomes in place before judging the current format
 //   facts <loader> outcome-write <file> <ended> <title> <text> <remedy> <0|1>
@@ -131,6 +133,27 @@ function writeOutcomeFile(file, outcome) {
 }
 
 switch (verb) {
+case "engine-qt": {
+    const read = require(path.join(path.dirname(loaderPath), "engine.js")).checkArchQt();
+    line("state", read.state);
+    if (read.state === "mismatch")
+        line("cause", "Quickshell was built for Qt " + read.builtQt + ". The installed Qt version is " + read.installedQt + ".");
+    if (read.state === "unread") {
+        const causes = {
+            "package-timeout": "The Quickshell package database check timed out.",
+            "package-query": "VGS could not read the installed Quickshell package from pacman.",
+            "executable-missing": "VGS could not find the installed Quickshell executable.",
+            "executable-ambiguous": "VGS found more than one installed Quickshell executable.",
+            "compat-timeout": "The Quickshell compatibility check timed out.",
+            "compat-query": "The Quickshell compatibility check failed."
+        };
+        line("cause", causes[read.reason]);
+        const status = read.code === undefined ? "" : " code=" + read.code;
+        const detail = read.detail === "" ? "" : " detail=" + read.detail;
+        line("diagnostic", "updates: engine-qt=unread reason=" + read.reason + status + detail);
+    }
+    break;
+}
 case "outcome":
 case "outcome-write": {
     if (!source || !path.isAbsolute(source)) refuse("outcome=want-absolute-path", 2);
