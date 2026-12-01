@@ -612,7 +612,7 @@ function tableLines(tree, depth) {
     return lines;
 }
 
-function borderLines(theme, themeName) {
+function borderLines(theme, themeName, themeShadows) {
     var tree = {};
     BORDERS.forEach(function (row) {
         var node = tree;
@@ -627,7 +627,8 @@ function borderLines(theme, themeName) {
     // CHyprGroupBarDecoration.cpp, draw(). On-fill text needs that fill.
     tree.group.groupbar.gradients = true;
     tree.general.border_size = theme.hyprland.border.size;
-    tree.decoration = { shadow: { color: hyprColour("hyprland.shadow.color", theme.hyprland.shadow.color) } };
+    if (themeShadows)
+        tree.decoration = { shadow: { color: hyprColour("hyprland.shadow.color", theme.hyprland.shadow.color) } };
     return ["-- Theme " + commentText(themeName) + ": window, group and group bar borders.", "hl.config({"]
         .concat(tableLines(tree, 1), ["})"]);
 }
@@ -704,7 +705,7 @@ var SURFACE_BLUR = { namespace: "^vgs:(panel|menu|overlay|layer|notice|dialog)$"
 // Settings window's (SURFACE_BLUR): `decoration.blur.popups` is global, so
 // it reaches every application's popups, not only the shell's. render
 // writes the layers' rules.
-function glassLines(theme) {
+function glassLines(theme, themeShadows) {
     var glass = theme.glass;
     var surfaces = theme.groups.surfaceBlur === true;
     var lines = [
@@ -720,18 +721,48 @@ function glassLines(theme) {
     ];
     if (surfaces)
         lines.push("            popups = true,", "            popups_ignorealpha = " + luaNumber(SURFACE_BLUR.ignoreAlpha) + ",");
-    lines = lines.concat([
-        "        },",
+    lines.push("        },");
+    if (themeShadows) lines = lines.concat([
         "        shadow = {",
         "            enabled = true,",
         "            range = " + luaNumber(glass.shadowRange) + ",",
         "            render_power = " + luaNumber(glass.shadowPower) + ",",
         "            color = \"" + hyprColour("glass.window.shadowColor", glass.shadowColor) + "\",",
-        "        },",
-        "    },",
-        "})"
+        "        },"
     ]);
-    return lines;
+    return lines.concat(["    },", "})"]);
+}
+
+function customShadowLines(values, theme) {
+    function colour(value, fallback) {
+        return value === "" ? fallback : "rgba(" + value.slice(1) + (value.length === 7 ? "ff" : "") + ")";
+    }
+    var themeColour = theme.groups.glass
+        ? hyprColour("glass.window.shadowColor", theme.glass.shadowColor)
+        : hyprColour("hyprland.shadow.color", theme.hyprland.shadow.color);
+    var active = colour(values.color, themeColour);
+    var shadow = {
+        enabled: values.enabled,
+        range: values.range,
+        render_power: values.render_power,
+        sharp: values.sharp,
+        // LuaConfigVec2 in Hyprland v0.57.0 accepts two numbers in a string.
+        offset: luaNumber(values.offsetX) + " " + luaNumber(values.offsetY),
+        scale: values.scale,
+        color: active,
+        color_inactive: colour(values.color_inactive, active)
+    };
+    return ["-- Custom window shadows.", "hl.config({"]
+        .concat(tableLines({ decoration: { shadow: shadow } }, 1), ["})"]);
+}
+
+// Hyprland v0.57.0 matches `float` against the current window state and
+// exposes only `no_shadow` per window. It still checks global enabled first.
+function shadowRuleLines(id, values) {
+    return ["tiled", "floating"].map(function (kind) {
+        return "hl.window_rule({ name = \"" + id + ":shadow-" + kind + "\", match = { float = " +
+            (kind === "floating") + " }, no_shadow = " + !values[kind] + " })";
+    });
 }
 
 // The layer rules of SURFACE_BLUR, written beside the application window's
@@ -1872,7 +1903,18 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     var layerGlass = layerGlassLines(theme);
     var applied = [];
     var groups = [];
-    var groupLines = { borders: function () { return borderLines(theme, themeName); }, radius: function () { return radiusLines(theme, highestScale); }, motion: function () { return motionLines(theme); }, glass: function () { return glassLines(theme); }, glow: function () { return glowLines(theme); } };
+    var options = { written: [], conflicts: [], refusals: [] };
+    var shadowOwners = sections.filter(function (section) { return section.shadows !== undefined; })
+        .sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+    var shadowOwner = shadowOwners[0];
+    var shadows = shadowOwner === undefined ? { kind: "theme" } : shadowOwner.shadows;
+    shadowOwners.slice(1).forEach(function (section) {
+        options.conflicts.push({ id: section.id, setting: "shadows", path: "decoration.shadow", heldBy: shadowOwner.id });
+    });
+    if (shadows.kind === "unfit")
+        options.refusals.push({ id: shadowOwner.id, setting: shadows.setting, path: "decoration.shadow", error: shadows.error });
+    var themeShadows = shadows.kind === "theme" || shadows.kind === "unfit";
+    var groupLines = { borders: function () { return borderLines(theme, themeName, themeShadows); }, radius: function () { return radiusLines(theme, highestScale); }, motion: function () { return motionLines(theme); }, glass: function () { return glassLines(theme, themeShadows); }, glow: function () { return glowLines(theme); } };
     var appearance = [];
     APPLIED_GROUPS.forEach(function (group) {
         if (theme.groups === null || typeof theme.groups !== "object" || typeof theme.groups[group] !== "boolean")
@@ -1887,6 +1929,11 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     if (switches.groups.noGaps.enabled) groups = groups.concat(noGapsLines());
     else groups.push(disabledGroupLine("noGaps", switches.groups.noGaps.setting));
     var lines = [""].concat(groups, [""], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [""], appWindowLines(theme.groups.glass, theme.windowTopShare));
+    if (shadows.kind === "custom") {
+        applied = applied.concat(customShadowLines(shadows.values, theme));
+        if (shadows.values.enabled)
+            lines = lines.concat([""], shadowRuleLines(shadowOwner.id, shadows.values));
+    }
     if (theme.groups.surfaceBlur === true) lines = lines.concat([""], surfaceBlurLines());
     lines = lines.concat([""], freezeLines());
     if (tapTrackerWanted(plan)) lines = lines.concat([""], tapTrackerLines());
@@ -1895,7 +1942,6 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     if (permitted.placed.length > 0) lines = lines.concat([""], permitted.placed);
     applied = applied.concat(permitted.applied);
     var written = Object.create(null);
-    var options = { written: [], conflicts: [], refusals: [] };
     var optionsHeld = Object.create(null);
     var monitors = { refusals: [] };
     var monitor = monitorOwner(sections, monitorOwnerId || "");

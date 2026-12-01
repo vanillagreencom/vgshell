@@ -671,7 +671,7 @@ const MANIFESTS = [
     ["hyprland with an unknown key", { hyprland: { binds: [toggle], windowRules: [] } }, "hyprland has unknown key \"windowRules\""],
     ["binds not a list", { hyprland: { binds: toggle } }, "hyprland.binds must be a list"],
     ["layerRules not a list", { hyprland: { layerRules: overlayRule } }, "hyprland.layerRules must be a list"],
-    ["no binds, rules, appearance, options, pads, monitors or permissions", { hyprland: { binds: [], layerRules: [] } }, "hyprland declares no binds, layer rules, appearance, options, pads, monitors or permissions"],
+    ["empty hyprland declaration", { hyprland: { binds: [], layerRules: [] } }, "hyprland declares no"],
     ["appearance unknown group", { capabilities: ["theme"], settings: { noGaps: true }, schema: { noGaps: { type: "boolean", label: "No gaps" } }, hyprland: { appearance: { gaps: "noGaps" } } }, "hyprland.appearance.gaps must be one of noGaps"],
     // The theme's groups follow the user's Appearance values, which no
     // manifest switch decides.
@@ -1013,6 +1013,53 @@ function verifyAutomaticHdr(logic, layer) {
     bad.schema.automaticHdr = { type: "number", label: "HDR", min: 0, max: 1, step: 1 };
     bad.settings.automaticHdr = 0;
     assert.equal(logic.validateManifest(bad, "/displays").ok, false, "HDR maps a boolean setting, not an independent native mode picker");
+}
+
+function verifyWindowShadows(layer) {
+    const logic = load(logicFile);
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.windows/manifest.json"), "utf8"));
+    const judged = logic.validateManifest(raw, "/windows");
+    assert.ok(judged.ok, judged.error);
+    const bad = JSON.parse(JSON.stringify(raw));
+    bad.hyprland.shadows.floating = bad.hyprland.shadows.range;
+    assert.equal(logic.validateManifest(bad, "/windows").ok, false, "floating shadows need a boolean setting");
+
+    const themed = { ...theme, groups: { ...theme.groups, glass: true } };
+    const render = (settings, look = themed) => layer.render(
+        [logic.hyprlandSection({ plugins: [{ id: raw.id, ...settings }] }, judged.manifest)], look, "vgs", 1);
+    const shadowBlocks = out => out.text.match(/^\s+shadow = \{[^}]*\},$/gm) || [];
+    const rules = out => lines(out).filter(line => line.includes("no_shadow ="));
+    assert.equal(shadowBlocks(render({})).length, 2, "theme default keeps border and glass shadows");
+    assert.deepEqual(rules(render({})), [], "theme default adds no window rules");
+
+    const settings = { shadowMode: "custom", shadowRange: 24, shadowPower: 4, shadowSharp: true,
+        shadowOffsetX: -3, shadowOffsetY: 7, shadowScale: 0.75 };
+    const tiled = `hl.window_rule({ name = "${raw.id}:shadow-tiled", match = { float = false }, no_shadow = `;
+    const floating = `hl.window_rule({ name = "${raw.id}:shadow-floating", match = { float = true }, no_shadow = `;
+    for (const [label, patch, expectedRules, active, inactive] of [
+        ["floating off", { shadowFloating: false }, [tiled + "false })", floating + "true })"], "00000073", "00000073"],
+        ["tiled off", { shadowTiled: false, shadowColor: "#352945" }, [tiled + "true })", floating + "false })"], "352945ff", "352945ff"],
+        ["separate colour and opacity", { shadowColor: "#35294570", shadowInactiveColor: "#12001a42" },
+            [tiled + "false })", floating + "false })"], "35294570", "12001a42"],
+        ["global shadows off", { shadowEnabled: false }, [], "00000073", "00000073"]
+    ]) {
+        const out = render({ ...settings, ...patch });
+        const blocks = shadowBlocks(out);
+        assert.equal(blocks.length, 1, `${label}: custom shadows replace the border and glass shadows`);
+        const fields = blocks[0].trim().split(/\n/).slice(1, -1).map(line => line.trim());
+        assert.deepEqual(fields, [`enabled = ${patch.shadowEnabled !== false},`, "range = 24,", "render_power = 4,",
+            "sharp = true,", 'offset = "-3 7",', "scale = 0.75,", `color = "rgba(${active})",`, `color_inactive = "rgba(${inactive})",`], label);
+        assert.deepEqual(rules(out), expectedRules, label);
+    }
+
+    assert.match(shadowBlocks(render(settings, theme))[0], /color = "rgba\(00008899\)"/, "without glass, custom shadows still follow the theme");
+    const restored = render({ ...settings, shadowMode: "hyprland" });
+    assert.deepEqual([shadowBlocks(restored), rules(restored)], [[], []], "leaving shadows to Hyprland removes both writes");
+    assert.match(restored.text, /active_opacity = 0\.9/, "leaving shadows to Hyprland does not turn off VGlass");
+    const invalid = render({ ...settings, shadowColor: '"; hl.config({})' });
+    same(invalid.optionRefusals.map(({ path, error }) => ({ path, error })),
+        [{ path: "decoration.shadow", error: "want=hex-colour" }], "invalid colours never reach Lua");
+    assert.deepEqual(rules(invalid), [], "invalid saved shadow settings do not install rules");
 }
 
 function verify(logic, configLogic, layer, shellText) {
@@ -2117,6 +2164,7 @@ function verifyPermissionRecorder(layer, ownRules) {
 
 const shellText = fs.readFileSync(shellFile, "utf8");
 verify(load(logicFile), load(configFile), load(layerFile), shellText);
+verifyWindowShadows(load(layerFile));
 verifyPermissions(load(layerFile));
 verifySameActionAliases(load(layerFile));
 verifyDifferentActionAliases(load(layerFile));
@@ -2171,7 +2219,7 @@ function verifyStatusAppearance(source, layer = load(layerFile)) {
         published.glass = glassOf(result.values);
         const appearance = vm.runInNewContext(bindings[0][1], { root: APPEARANCE_ROOT, Theme: published, terminalCell: TERMINAL_CELL, Capabilities: APPEARANCE_CAPABILITIES });
         same(appearance.tuiCell, { width: 10, height: 22 }, `${entry.name}: the floating TUIs' cell is whole pixels`);
-        const lines = layer.borderLines(appearance, entry.name).join("\n");
+        const lines = layer.borderLines(appearance, entry.name, true).join("\n");
         assert.match(lines, /^\s+gradients = true,$/m);
         assertLockedTwins(lines.split("\n"), entry.name);
         const fills = [...lines.matchAll(/^\s+active = "rgba\(([0-9a-f]{8})\)",$/gm)];
@@ -2447,7 +2495,7 @@ const CONTROLS = [
     [logicFile, "hyprland keys", "if (HYPRLAND_KEYS.indexOf(keys[u]) === -1)", "if (false)"],
     [logicFile, "binds list", "if (!Array.isArray(binds))", "if (false)"],
     [logicFile, "rules list", "if (!Array.isArray(rules))", "if (false)"],
-    [logicFile, "declares something", "if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined)", "if (false)"],
+    [logicFile, "declares something", "if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined)", "if (false)"],
     [logicFile, "binds need shortcut", "if (binds.length > 0 && capabilities.indexOf(\"shortcut\") === -1)", "if (false)"],
     [logicFile, "bind object", "if (!isPlainObject(bind))", "if (false)"],
     [logicFile, "bind keys", "if (HYPRLAND_BIND_KEYS.indexOf(bindKeys[k]) === -1)", "if (false)"],
@@ -2522,6 +2570,7 @@ const CONTROLS = [
     [layerFile, "bind keys spaced", "return key.split(\"+\").join(\" + \");", "return key;"],
     [layerFile, "border size written", "tree.general.border_size = theme.hyprland.border.size;", "tree.general.border_size = 2;"],
     [layerFile, "shadow colour written", "tree.decoration = { shadow: { color: hyprColour(\"hyprland.shadow.color\", theme.hyprland.shadow.color) } };", "tree.decoration = { shadow: { color: hyprColour(\"hyprland.shadow.color\", theme.colours.border) } };"],
+    [layerFile, "tiled and floating shadow switches are independent", "+ !values[kind]", "+ !values.tiled", verifyWindowShadows],
     [layerFile, "groupbar radius scaled", "var groupbar = boundedWhole(groupRadius * scale, 0, 20);", "var groupbar = groupRadius;"],
     [layerFile, "group tabs read their own radius", "var groupRadius = theme.hyprland.window.groupRadius;", "var groupRadius = radius;"],
     [layerFile, "the theme's groups gate the applied groups", "if (!theme.groups[group]) {", "if (false) {"],

@@ -9,10 +9,56 @@
   "icon": "app-window",
   "kinds": ["pane", "service"],
   "entryPoints": { "pane": "Pane.qml", "service": "Service.qml" },
-  "capabilities": ["appearance", "compositor", "hyprland", "notify", "shortcut", "tui"],
-  "capabilityKinds": { "appearance": ["pane"], "compositor": ["service"], "hyprland": ["pane"], "notify": ["service"], "shortcut": ["service"], "tui": ["pane"] },
+  "capabilities": ["appearance", "compositor", "configure", "hyprland", "notify", "shortcut", "tui"],
+  "capabilityKinds": { "appearance": ["pane"], "compositor": ["service"], "configure": ["pane"], "hyprland": ["pane"], "notify": ["service"], "shortcut": ["service"], "tui": ["pane"] },
   "pane": { "group": "Appearance", "order": 20 },
+  "settings": {
+    "shadowMode": "theme",
+    "shadowEnabled": true,
+    "shadowTiled": true,
+    "shadowFloating": true,
+    "shadowRange": 4,
+    "shadowPower": 3,
+    "shadowSharp": false,
+    "shadowOffsetX": 0,
+    "shadowOffsetY": 0,
+    "shadowScale": 1,
+    "shadowColor": "",
+    "shadowInactiveColor": ""
+  },
+  "schema": {
+    "shadowMode": {"type": "enum", "label": "Shadow source", "group": "Shadows", "options": [
+      {"value": "theme", "label": "Theme default"},
+      {"value": "hyprland", "label": "My Hyprland config"},
+      {"value": "custom", "label": "Custom"}
+    ]},
+    "shadowEnabled": {"type": "boolean", "label": "Enable shadows", "group": "Shadows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowTiled": {"type": "boolean", "label": "Tiled windows", "group": "Shadows", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowFloating": {"type": "boolean", "label": "Floating windows", "group": "Shadows", "description": "Both window types share the same shadow style", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowRange": {"type": "number", "label": "Range (px)", "group": "Shadows", "min": 0, "max": 100, "step": 1, "info": "A larger range lets the shadow extend farther from the window.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowPower": {"type": "number", "label": "Falloff", "group": "Shadows", "min": 1, "max": 4, "step": 1, "info": "A higher value makes the shadow fade more quickly at its edge.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowSharp": {"type": "boolean", "label": "Sharp edges", "group": "Shadows", "info": "A sharp edge replaces the gradual fade.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowOffsetX": {"type": "number", "label": "Horizontal offset (px)", "group": "Shadows", "min": -250, "max": 250, "step": 1, "info": "Negative values move the shadow left. Positive values move it right.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowOffsetY": {"type": "number", "label": "Vertical offset (px)", "group": "Shadows", "min": -250, "max": 250, "step": 1, "info": "Negative values move the shadow up. Positive values move it down.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowScale": {"type": "number", "label": "Scale", "group": "Shadows", "min": 0.05, "max": 2, "step": 0.05, "unit": "×", "info": "Values below 1 shrink the shadow. Hyprland draws values above 1 at the same size as 1.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowColor": {"type": "string", "label": "Active colour", "group": "Shadows", "presets": [{"value": "", "label": "Theme colour"}], "allowCustom": true, "info": "A hex colour can include opacity in its last two digits, for example #00000080.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}},
+    "shadowInactiveColor": {"type": "string", "label": "Inactive colour", "group": "Shadows", "presets": [{"value": "", "label": "Same as active"}], "allowCustom": true, "info": "A hex colour can include opacity in its last two digits, for example #00000080.", "shownWhen": {"setting": "shadowMode", "in": ["custom"]}}
+  },
   "hyprland": {
+    "shadows": {
+      "mode": "shadowMode",
+      "enabled": "shadowEnabled",
+      "tiled": "shadowTiled",
+      "floating": "shadowFloating",
+      "range": "shadowRange",
+      "render_power": "shadowPower",
+      "sharp": "shadowSharp",
+      "offsetX": "shadowOffsetX",
+      "offsetY": "shadowOffsetY",
+      "scale": "shadowScale",
+      "color": "shadowColor",
+      "color_inactive": "shadowInactiveColor"
+    },
     "binds": [
       { "shortcut": "group-lock", "key": "SUPER+CTRL+G", "info": "A window outside a group stays unchanged.\nA notification confirms whether the group is locked or unlocked." }
     ]

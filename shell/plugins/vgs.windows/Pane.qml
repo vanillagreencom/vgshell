@@ -138,6 +138,17 @@ FocusScope {
 
         SectionHeader {
             width: parent.width
+            text: "Shadows"
+        }
+
+        ShadowSettings {
+            width: parent.width
+            shell: root.shell
+            onSaved: reply => root.answer(reply)
+        }
+
+        SectionHeader {
+            width: parent.width
             text: "Glass"
         }
 
@@ -165,7 +176,7 @@ FocusScope {
             FormRow {
                 width: parent.width
                 label: "Windows"
-                info: "On adds blur, transparency and a shadow to windows.\nOff keeps the window appearance from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + ".\nThe VGlass choice controls this unless it is set to Each surface decides."
+                info: "On adds blur and transparency to windows. It also adds a shadow when Shadows uses the theme default.\nOff keeps blur and opacity from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + ".\nThe VGlass choice controls this unless it is set to Each surface decides."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 Switch {
                     size: "sm"
