@@ -1926,6 +1926,11 @@ NETWORK_CONTROLS = {
                     'steps.find(step => !["ready", "needed"].includes(step.state))'),
     ),
     "dns-managed": (Initializer("Service.qml", "Item", "dnsReading", "configurationManaged", "false"),),
+    "dns-pending": (
+        PrependStatement("Service.qml", "Item", "dnsReading",
+                         'if (dnsSteps["dns-cloudflare"] === undefined) return { kind: "unavailable", provider: "", '
+                         'ready: "", hint: "", disabledReason: "control" };', "root"),
+    ),
     "connectivity-poll": (
         Binding("Service.qml", "Item", "connectivityInterval", 'state === "portal" || leaseCount > 0 ? 10000 : 10000', "root"),
     ),

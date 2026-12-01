@@ -1213,7 +1213,7 @@ selftest_runtimes() { # HOME
 }
 
 selftest_gpu_fence() {
-  local world_args=(--net --out "$repo/tmp/display-record" --out "$repo/tmp/selftest-records" --out "$repo/tmp/qml-smoke")
+  local world_args=(--vpn-state --net --out "$repo/tmp/display-record" --out "$repo/tmp/selftest-records" --out "$repo/tmp/qml-smoke")
   local output runtimes
   output="$(realpath -m -- "$out")"
   if [[ -n $suite_name ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
@@ -1229,7 +1229,7 @@ selftest_gpu_fence() {
       world_args+=(--input "$runtimes")
     fi
   fi
-  "$repo/scripts/smoke/gpu-fence.sh" --check || exec "$repo/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" "${argv[@]}"
+  "$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check || exec "$repo/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" "${argv[@]}"
 }
 
 argv=("$@")

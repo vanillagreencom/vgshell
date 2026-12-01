@@ -611,17 +611,21 @@ print(json.dumps(sorted(held)))
 PY
 }
 # devices_system_tree: the tree the sandbox copy of bin/vgshell-system
-# resolves every path and command in, $sandbox/system-root, and the
+# resolves every path and command in, the world's system-root, and the
 # copy's `prefix=` line rewritten to it, so the core's system-step probe
-# reads the fakes and never the host's /sys and /dev. Its sys and dev link
-# the fakes' sysfs and device trees, usr/bin links the coreutils the steps
-# run and the udevadm, systemctl and gum stand-ins, and it holds the rules
-# and record directories and a boot id. Prints `prefixed` once the copy
-# names the tree, made on the first call and kept; else the first problem,
-# `missing=<tool>` or `prefix-line-count=<n>`, and returns 1. The harness
-# makes it before the first shell starts; a row that applies a step adds
-# its own sudo and stat to usr/bin.
-devices_system_root="$sandbox/system-root"
+# reads the fakes and never the host's /sys and /dev. The world binds the
+# tree's var/lib/vgshell at /var/lib/vgshell (gpu-fence.sh --vpn-state):
+# a shell writing that fixed path and the prefixed copy reading it share
+# one directory, with no symlink for vgshell-system's owned_dir to refuse.
+# Its sys and dev link the fakes' sysfs and device trees, usr/bin links
+# the coreutils the steps run and the udevadm, systemctl and gum
+# stand-ins, and it holds the rules and record directories and a boot id.
+# Prints `prefixed` once the copy names the tree, made on the first call
+# and kept; else the first problem, `missing=<tool>` or
+# `prefix-line-count=<n>`, and returns 1. The harness makes it before the
+# first shell starts; a row that applies a step adds its own sudo and stat
+# to usr/bin.
+devices_system_root="$VGSHELL_WORLD_ROOT/system-root"
 # A wake-capable USB root hub in the existing sysfs fake. Removing it leaves
 # the baseline device world with no USB wake policy to apply.
 devices_usb_wake() { # enabled|disabled|remove
@@ -630,6 +634,44 @@ devices_usb_wake() { # enabled|disabled|remove
   mkdir -p "$device/power"
   printf '09\n' >"$device/bDeviceClass"
   printf '%s\n' "$1" >"$device/power/wakeup"
+}
+# The fence binds this world's backing into the only fixed path writers
+# use. The two canonical directories must name the same writable inode.
+devices_system_root_owned() {
+  local world="${VGSHELL_WORLD_ROOT:-}" state="$devices_system_root/var/lib/vgshell" live=/var/lib/vgshell
+  [[ ${VGS_TEST_RUN:-} == 1 && -n $world && $devices_system_root == "$world/system-root" &&
+    ${sandbox%/*} == "$world/tmp" && $sandbox == "$world/tmp"/vgshell-smoke.* &&
+    -d $devices_system_root && -O $devices_system_root && -w $devices_system_root &&
+    -d $state && -O $state && -w $state && -w $live && $state -ef $live &&
+    $(realpath -e -- "$state") == "$state" && $(realpath -e -- "$live") == "$live" ]]
+}
+# devices_system_acquire: the world's system-root as the fence made it,
+# for this harness alone. One world can hold several harness startups in
+# turn (qml-smoke.sh --first-bar-runs, jarvis-selftest.sh --suite), and
+# none may read a record or tool an earlier one left. The bound state
+# directory and its parents stay, since the bind at /var/lib/vgshell names
+# that directory; its entries and every other entry go. The harness calls
+# it before devices_system_tree; the world removes the whole root later.
+# Prints nothing; else `system-root=unowned path=<path>` and returns 1.
+devices_system_acquire() {
+  local state="$devices_system_root/var/lib/vgshell" dir keep entry
+  if ! devices_system_root_owned; then
+    echo "system-root=unowned path=$devices_system_root"
+    return 1
+  fi
+  for dir in "$devices_system_root" "$devices_system_root/var" "$devices_system_root/var/lib" "$state"; do
+    case "$dir" in
+      "$devices_system_root") keep="$dir/var" ;;
+      "$devices_system_root/var") keep="$dir/lib" ;;
+      "$devices_system_root/var/lib") keep="$state" ;;
+      *) keep="" ;;
+    esac
+    for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+      [[ -e $entry || -L $entry ]] || continue
+      [[ $entry != "$keep" ]] || continue
+      rm -rf -- "${entry:?}" || { echo "system-root=unowned path=$entry"; return 1; }
+    done
+  done
 }
 devices_system_tree() {
   local tool found bin="$devices_system_root/usr/bin"
@@ -659,7 +701,7 @@ devices_require_system_tree() {
   local world="${VGSHELL_WORLD_ROOT:-}" helper="$repo/bin/vgshell-system" prefix reading
   if [[ -z $world || ${VGS_TEST_RUN:-} != 1 || ${sandbox%/*} != "$world/tmp" ||
     $sandbox != "$world/tmp"/vgshell-smoke.* || $repo != "$sandbox/repo" ||
-    $devices_system_root != "$sandbox/system-root" || ! -d $devices_system_root ||
+    $devices_system_root != "$world/system-root" || ! -d $devices_system_root ||
     ! -O $devices_system_root || ! -f $helper || ! -x $helper || ! -O $helper ]] ||
     [[ $(realpath -e -- "$devices_system_root") != "$devices_system_root" ||
        $(realpath -e -- "$helper") != "$helper" ]] ||
@@ -673,17 +715,30 @@ devices_require_system_tree() {
 # Keep only each row's named fixture entries. cp -a preserves links themselves
 # and their targets, bytes and modes. Missing entries take no snapshot slot.
 device_fixture_path() { # PATH
-  local path="$1" parent
-  [[ $path == "$sandbox/"* && ${path##*/} != . && ${path##*/} != .. && -n ${path##*/} ]] &&
-    parent="$(realpath -m -- "${path%/*}")" && [[ $parent == "${path%/*}" ]]
+  local path="$1" parent="${1%/*}" root
+  case "$path" in
+    "$sandbox/"*) root="$sandbox" ;;
+    "$devices_system_root/var"|"$devices_system_root/var/lib"|"$devices_system_root/var/lib/vgshell") return 1 ;;
+    "$devices_system_root/"*) devices_system_root_owned || return; root="$devices_system_root" ;;
+    *) return 1 ;;
+  esac
+  [[ ${path##*/} != . && ${path##*/} != .. && -n ${path##*/} &&
+    $(realpath -m -- "$parent") == "$parent" ]] || return 1
+  # realpath -m can leave a dangling or cyclic symlink unresolved. Check
+  # the parent chain without dereferencing the entry being snapshotted.
+  while [[ $parent != "$root" ]]; do
+    [[ ! -L $parent ]] || return 1
+    parent="${parent%/*}"
+  done
+  [[ ! -L $root ]]
 }
 
 device_fixture_keep() { # BACKUP PATH...
   local backup="$1" path i=0
   shift
-  device_fixture_path "$backup" && [[ -d $backup && ! -L $backup ]] || return 1
+  [[ $backup == "$sandbox/"* && -d $backup && ! -L $backup ]] && device_fixture_path "$backup" || return 1
   for path; do
-    device_fixture_path "$path" || { fail "fixture snapshot: path=$path is outside the sandbox"; return 1; }
+    device_fixture_path "$path" || { fail "fixture snapshot: path=$path is not an owned fixture entry"; return 1; }
     if [[ -e $path || -L $path ]]; then
       cp -a -- "$path" "$backup/$i" || return
     else
@@ -696,7 +751,7 @@ device_fixture_keep() { # BACKUP PATH...
 device_fixture_restore() { # BACKUP PATH...
   local backup="$1" path i=0 status=0
   shift
-  device_fixture_path "$backup" && [[ -d $backup && ! -L $backup ]] || return 1
+  [[ $backup == "$sandbox/"* && -d $backup && ! -L $backup ]] && device_fixture_path "$backup" || return 1
   for path; do
     if ! device_fixture_path "$path" ||
       [[ ! -e $backup/$i && ! -L $backup/$i && ! -f $backup/$i.absent ]] ||
@@ -724,61 +779,6 @@ devices_system_stat() {
   return 1
 }
 
-# devices_vpn_state_file: the sandbox copy of vgs.vpn's VpnLogic.js with its
-# STATE_FILE line rewritten to the kill switch's state file under the fakes'
-# tree, $devices_system_root/var/lib/vgshell/vpn/state, where the copy of
-# bin/vgshell-system probes the vpn-kill-switch step's directory, as
-# devices_system_tree rewrites that copy's `prefix=` line. The shell writes
-# no host path, and a scene reads what it wrote there. A copy is judged by
-# the host path itself, in every file under its vgs.vpn: none names it,
-# `absent`; else the STATE_FILE line must be there once and no file may
-# name the host path after the rewrite, since a host directory the step
-# set up is the user's to write and its path unit would arm the host's
-# rule. Prints `prefixed` or `absent`; else `state-line-count=<n>` or
-# `unrewritten=<file>` and returns 1.
-devices_vpn_state_file() {
-  local plugin="$repo/shell/plugins/vgs.vpn"
-  [[ -d $plugin ]] || { echo absent; return 0; }
-  python3 - "$plugin" "$devices_system_root" <<'PY'
-import os, sys
-plugin, root = sys.argv[1:]
-host = "/var/lib/vgshell/vpn"
-moved_dir = root + host
-def files():
-    for top, _, names in os.walk(plugin):
-        for name in sorted(names):
-            yield os.path.join(top, name)
-def naming():
-    out = []
-    for path in files():
-        try:
-            text = open(path, encoding="utf-8", errors="surrogateescape").read()
-        except OSError:
-            print("unrewritten=" + path)
-            sys.exit(1)
-        if host in text.replace(moved_dir, ""):
-            out.append(path)
-    return out
-before = naming()
-if not before:
-    moved = any(moved_dir in open(path, encoding="utf-8", errors="surrogateescape").read() for path in files())
-    print("prefixed" if moved else "absent")
-    sys.exit(0)
-logic = os.path.join(plugin, "VpnLogic.js")
-text = open(logic).read()
-line = 'var STATE_FILE = "' + host + '/state";'
-if text.count(line) > 1 or (text.count(line) == 0 and logic in before):
-    print("state-line-count=%d" % text.count(line))
-    sys.exit(1)
-if text.count(line) == 1:
-    open(logic, "w").write(text.replace(line, 'var STATE_FILE = "' + moved_dir + '/state";'))
-left = naming()
-if left:
-    print("unrewritten=" + left[0])
-    sys.exit(1)
-print("prefixed")
-PY
-}
 # devices_vpn_kill_tree needed|ready|remove: the vpn-kill-switch step's world in
 # the fakes' tree (devices_system_tree), never the host's. `needed` puts an
 # nft there, which the probe only looks up and nothing runs, so the step

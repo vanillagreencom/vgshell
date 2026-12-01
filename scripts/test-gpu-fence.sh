@@ -71,7 +71,9 @@
 #
 # The wiring cases run a copy of each entry point beside a stand-in fence.
 # Each must hand its own path and arguments to the fence before it makes
-# anything, and go on by itself where the fence's check passes. The tree
+# anything, and go on by itself where the fence's check passes. An entry
+# point that sources the harness asks for the VPN state fixture in both
+# its check and its run, and so does the harness's own check. The tree
 # holds a stand-in for what an entry point reads before the fence. A copy of
 # the harness, cut after its check, must stop where the check fails, having
 # started none of its tools but pkg-config, which its prerequisite check
@@ -92,7 +94,7 @@ reap="$repo/scripts/smoke/reap.sh"
 native_node="$(node -e 'process.stdout.write(process.execPath)')"
 export PATH="${native_node%/*}:$PATH"
 
-TMP_ROOT="$(mktemp -d /var/tmp/test-gpu-fence.XXXXXX)" || { echo "test-gpu-fence: scratch=mktemp-failed" >&2; exit 1; }
+TMP_ROOT="$(mktemp -d)" || { echo "test-gpu-fence: scratch=mktemp-failed" >&2; exit 1; }
 [[ -d $TMP_ROOT && ! -L $TMP_ROOT ]] || { echo "test-gpu-fence: scratch=not-a-directory value=[$TMP_ROOT]" >&2; exit 1; }
 TMP_ROOT="$(cd -- "$TMP_ROOT" && pwd -P)" || { echo "test-gpu-fence: scratch=resolve-failed" >&2; exit 1; }
 cleanup() {
@@ -1756,7 +1758,12 @@ fi
 
 # Exercise the world through its public entry with disposable host fixtures.
 # The controls live outside the worktree and execute only this contract.
-if [[ $namespace == true ]] && ! python3 - "$fence" "$repo" "$TMP_ROOT" "$BASH" <<'PYWORLD'
+# Use a short mount outside /tmp so the world can still see the fixture tree
+# and the runtime-mask control reaches its socket even after /tmp is masked.
+if [[ $namespace == true ]] && ! (
+  mkdir -- "$TMP_ROOT/world-contract" &&
+    "$real_bwrap" --dev-bind / / --bind "$TMP_ROOT/world-contract" /mnt --die-with-parent \
+      -- python3 - "$fence" "$repo" /mnt "$BASH" <<'PYWORLD'
 import errno
 import json
 import os
@@ -1770,11 +1777,9 @@ import tempfile
 import uuid
 
 fence, repo, scratch, bash = sys.argv[1:]
-base = Path(scratch) / "world-contract"
-base.mkdir()
-runtime_parent = Path("/var/tmp")
+base = Path(scratch)
 with tempfile.TemporaryDirectory(prefix="world-control-", dir="/tmp") as mutants, \
-     tempfile.TemporaryDirectory(prefix="world-runtime-", dir=runtime_parent) as runtime, \
+     tempfile.TemporaryDirectory(prefix="world-runtime-", dir=base) as runtime, \
      tempfile.TemporaryDirectory(prefix="world-socket-", dir="/tmp") as temporary, \
      tempfile.TemporaryDirectory(prefix="world-input space-", dir="/tmp") as prepared:
     # A mutant of the fence sources the reaper beside it.
@@ -1998,7 +2003,7 @@ print(os.environ["VGSHELL_WORLD_ROOT"])
     print("world-contract: nix=private-writable root=readonly host-nix=unchanged check=pass teardown=removed source-modes=unchanged external-link=untouched control=teardown-rejected")
     for item in (caller, tmp_socket, abstract, tcp, named_socket): item.close()
 PYWORLD
-then
+); then
   fail "world contract or disposable controls"
 fi
 
@@ -2098,13 +2103,17 @@ PYVPN
   fi
 fi
 
-# The wiring. A stand-in fence answers --check with the status in
-# fence-answer and records each call in fence.log; called to run a command
-# it records the words and runs nothing.
+# The wiring. A stand-in fence answers a call that ends in --check with
+# the status in fence-answer and records it in fence.log with the
+# declarations before --check; called to run a command it records the
+# words and runs nothing.
 cat >"$TMP_ROOT/fence-stand-in" <<SH
 #!/bin/sh
-if [ "\$1" = --check ]; then
-  echo check >>"$TMP_ROOT/fence.log"
+for last; do :; done
+if [ "\${last:-}" = --check ]; then
+  printf 'check' >>"$TMP_ROOT/fence.log"
+  for word in "\$@"; do [ "\$word" = --check ] || printf ' [%s]' "\$word" >>"$TMP_ROOT/fence.log"; done
+  echo >>"$TMP_ROOT/fence.log"
   read -r answer <"$TMP_ROOT/fence-answer"
   exit "\$answer"
 fi
@@ -2119,6 +2128,14 @@ chmod +x "$TMP_ROOT/fence-stand-in" "$TMP_ROOT/runner"
 # Entry points: the script and the arguments each case hands it, one of
 # them holding a space.
 entry_points=(qml-smoke.sh sandbox-shots.sh measure-shader.sh qml-unit.sh jarvis-selftest.sh test-smoke-sink.sh)
+# check_line NAME: the check NAME asks. The four that source the harness
+# ask for the VPN state fixture the harness's own check requires.
+check_line() {
+  case "$1" in
+    qml-smoke.sh|sandbox-shots.sh|measure-shader.sh|jarvis-selftest.sh) echo 'check [--vpn-state]' ;;
+    *) echo check ;;
+  esac
+}
 entry_words() {
   case "$1" in
     qml-smoke.sh) words=(--tree "$TMP_ROOT/installed tree" --nix-store "$TMP_ROOT/exported nix" --timeout "6 0" --keep --log-dir "$TMP_ROOT/smoke-logs") ;;
@@ -2233,17 +2250,17 @@ enters() {
   local want word trace tree="$TMP_ROOT/tree-$2" declarations=()
   entry "$1" "$2" 1 || return 1
   case "$2" in
-    qml-smoke.sh) declarations=(--out "$tree/tmp/display-record" --input "$TMP_ROOT/installed tree" --nix-store "$TMP_ROOT/exported nix" --keep --out "$TMP_ROOT/smoke-logs") ;;
-    sandbox-shots.sh) declarations=(--out "$tree/tmp/o ut" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep) ;;
+    qml-smoke.sh) declarations=(--vpn-state --out "$tree/tmp/display-record" --input "$TMP_ROOT/installed tree" --nix-store "$TMP_ROOT/exported nix" --keep --out "$TMP_ROOT/smoke-logs") ;;
+    sandbox-shots.sh) declarations=(--vpn-state --out "$tree/tmp/o ut" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep) ;;
     measure-shader.sh)
       trace="$(sed -n 's/^shader-cost: gpu-processes=//p' "$TMP_ROOT/out")"
       [[ $trace == "$tree/tmp/shader-cost/"gpu-processes-*.jsonl && -f $trace ]] || return 1
-      declarations=(--out "$tree/tmp/shader-cost" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep
+      declarations=(--vpn-state --out "$tree/tmp/shader-cost" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep
         -- env "VGS_SHADER_GPU_PROCESSES=$trace") ;;
-    jarvis-selftest.sh) declarations=(--net --out "$tree/tmp/display-record" --out "$tree/tmp/selftest-records" --out "$tree/tmp/qml-smoke" --out "$TMP_ROOT" --sign-in COPILOT_HOME "$TMP_ROOT/entry-account" --secrets) ;;
+    jarvis-selftest.sh) declarations=(--vpn-state --net --out "$tree/tmp/display-record" --out "$tree/tmp/selftest-records" --out "$tree/tmp/qml-smoke" --out "$TMP_ROOT" --sign-in COPILOT_HOME "$TMP_ROOT/entry-account" --secrets) ;;
     qml-unit.sh|test-smoke-sink.sh) ;;
   esac
-  want=check$'\n'run
+  want="$(check_line "$2")"$'\n'run
   for word in "${declarations[@]}" "$tree/scripts/$2"; do want+=" [$word]"; done
   if [[ $2 == sandbox-shots.sh ]]; then want+=" [--out] [$TMP_ROOT/tree-$2/tmp/o ut]"; fi
   for word in "${words[@]}"; do want+=" [$word]"; done
@@ -2261,7 +2278,7 @@ goes_on() {
   if [[ $2 == measure-shader.sh ]]; then
     [[ $status -eq 0 && "$(<"$TMP_ROOT/out")" == harness-reached ]] || return 1
   fi
-  [[ "$(<"$TMP_ROOT/fence.log")" == check ]]
+  [[ "$(<"$TMP_ROOT/fence.log")" == "$(check_line "$2")" ]]
 }
 for name in "${entry_points[@]}"; do
   # loads: scripts/qml-smoke.sh scripts/sandbox-shots.sh scripts/measure-shader.sh scripts/qml-unit.sh scripts/jarvis-selftest.sh scripts/test-smoke-sink.sh -- each runner entry_points lists
@@ -2283,7 +2300,7 @@ for name in "${entry_points[@]}"; do
   if goes_on "$mutant" "$name"; then fail "control: $name that always enters the fence stayed green"; else ok "control: $name that always enters the fence"; fi
 done
 entry "$repo/scripts/measure-shader.sh" measure-shader.sh 0 missing-hold
-if [[ $status -eq 77 && "$(<"$TMP_ROOT/fence.log")" == check && "$(<"$TMP_ROOT/err")" == *'missing=smoke-hold cause=lock-file-absent'* \
+if [[ $status -eq 77 && "$(<"$TMP_ROOT/fence.log")" == "$(check_line measure-shader.sh)" && "$(<"$TMP_ROOT/err")" == *'missing=smoke-hold cause=lock-file-absent'* \
   && ! -e $TMP_ROOT/tree-measure-shader.sh/.git/vgs-smoke-hold && ! -e $TMP_ROOT/tree-measure-shader.sh/.git/vgs-smoke-turn ]]; then
   ok 'shader entry refuses absent hold files inside the world'
 else
@@ -2299,7 +2316,7 @@ driver_enters() {
   mapfile -t calls <"$TMP_ROOT/fence.log"
   [[ $status == 1 && ${#calls[@]} == 1 && ${calls[0]} == 'run [--fresh] '* ]] || return 1
   [[ ! -e $TMP_ROOT/smoke-logs ]] || return 1
-  for word in "[--out] [$TMP_ROOT/tree-qml-smoke.sh/tmp/display-record]" \
+  for word in "[--vpn-state]" "[--out] [$TMP_ROOT/tree-qml-smoke.sh/tmp/display-record]" \
     "[--input] [$TMP_ROOT/installed tree]" "[--nix-store] [$TMP_ROOT/exported nix]" \
     "[--out] [$TMP_ROOT/smoke-logs]" "[$TMP_ROOT/tree-qml-smoke.sh/scripts/qml-smoke.sh]"; do
     [[ ${calls[0]} == *"$word"* ]] || return 1
@@ -2335,7 +2352,7 @@ else ok "control: inverted Nix host admission fails its row"; fi
 logs_beside_stdout() {
   local tree="$TMP_ROOT/tree-qml-smoke.sh"
   entry "$1" qml-smoke.sh 1 default-log || return 1
-  [[ $status -eq 0 && $(<"$TMP_ROOT/fence.log") == "check"$'\n'"run [--out] [$tree/tmp/display-record] [--out] [$TMP_ROOT] [$tree/scripts/qml-smoke.sh]" ]]
+  [[ $status -eq 0 && $(<"$TMP_ROOT/fence.log") == "check [--vpn-state]"$'\n'"run [--vpn-state] [--out] [$tree/tmp/display-record] [--out] [$TMP_ROOT] [$tree/scripts/qml-smoke.sh]" ]]
 }
 if logs_beside_stdout "$repo/scripts/qml-smoke.sh"; then
   ok "qml-smoke.sh puts default logs beside file stdout"
@@ -2375,7 +2392,7 @@ ln -s -- "$repo/bin/lib" "$TMP_ROOT/harness-tree/bin/lib"
 cp -- "$TMP_ROOT/fence-stand-in" "$TMP_ROOT/harness-tree/scripts/smoke/gpu-fence.sh"
 # The harness up to the end of its check, which must come before it starts
 # anything, then a line that says the harness went on.
-check_block='if ! "$repo/scripts/smoke/gpu-fence.sh" --check; then
+check_block='if ! "$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check; then
   printf '\''qml-smoke: status=not-measured missing=gpu-fence\n'\''
   exit 77
 fi'
@@ -2405,12 +2422,12 @@ else
   }
   if stops "$TMP_ROOT/harness-cut.sh"; then ok "the harness stops where the fence's check fails, before it starts anything"; else fail "the harness stops where the fence's check fails, before it starts anything"; show; fi
   harness_run "$TMP_ROOT/harness-cut.sh" 0
-  if [[ $status -eq 0 && "$(<"$TMP_ROOT/out")" == harness-went-on && "$(<"$TMP_ROOT/fence.log")" == check ]]; then
+  if [[ $status -eq 0 && "$(<"$TMP_ROOT/out")" == harness-went-on && "$(<"$TMP_ROOT/fence.log")" == 'check [--vpn-state]' ]]; then
     ok "the harness goes on where the fence's check passes"
   else
     fail "the harness goes on where the fence's check passes"; show
   fi
-  if ! mutate "$TMP_ROOT/harness-cut.sh" 'if ! "$repo/scripts/smoke/gpu-fence.sh" --check; then' 'if false; then' "$TMP_ROOT/harness-mutant.sh"; then
+  if ! mutate "$TMP_ROOT/harness-cut.sh" 'if ! "$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check; then' 'if false; then' "$TMP_ROOT/harness-mutant.sh"; then
     fail "control: a harness that never asks the fence"
   elif stops "$TMP_ROOT/harness-mutant.sh"; then
     fail "control: a harness that never asks the fence stayed green"

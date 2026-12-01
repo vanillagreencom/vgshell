@@ -312,8 +312,9 @@ if [[ $qml_smoke_list == true ]]; then
 fi
 
 # No process this run starts may open an amdgpu node, so the run goes on
-# only where none is visible: scripts/smoke/gpu-fence.sh.
-world_args=(--out "$repo/tmp/display-record")
+# only where none is visible: scripts/smoke/gpu-fence.sh. --vpn-state gives
+# the harness's system steps and its shells one state directory.
+world_args=(--vpn-state --out "$repo/tmp/display-record")
 [[ $source_tree == "$repo" ]] || world_args+=(--input "$source_tree")
 [[ -z $nix_store ]] || world_args+=(--nix-store "$nix_store")
 [[ $keep != true ]] || world_args+=(--keep)
@@ -329,7 +330,7 @@ if [[ -z $smoke_log_dir ]]; then
 fi
 world_args+=(--out "$smoke_log_dir")
 if [[ -n $first_bar_runs || -n ${qml_smoke_attempt:-} ]]; then
-  "$repo/scripts/smoke/gpu-fence.sh" --check || exec "$repo/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" "${argv[@]}"
+  "$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check || exec "$repo/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" "${argv[@]}"
 fi
 if [[ -n $qml_smoke_only && -z ${qml_smoke_attempt:-} ]]; then
   qml_smoke_run="${qml_smoke_only#,}"

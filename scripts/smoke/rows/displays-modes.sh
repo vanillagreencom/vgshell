@@ -46,16 +46,68 @@ set -euo pipefail
 
 user_config="$home/.config/vgshell/shell.json"
 display_modes_config_saved=false
-display_modes_greeter_dirty=false
+display_modes_greeter_identity=""
+display_modes_greeter_probe_owned=false
+display_modes_greeter_needs_refresh=false
 display_modes_layer_dirty=false
 display_modes_restore_config() {
   cp -- "$sandbox/shell-before-displays-modes.json" "$user_config.next" && mv -T -- "$user_config.next" "$user_config"
 }
-display_modes_restore_greeter() {
-  [[ $display_modes_greeter_dirty == true ]] || return 0
-  cp -- "$sandbox/layout-service.saved" "$repo/shell/plugins/vgs.displays/Service.qml" || return
-  cp -- "$sandbox/layout-helper.saved" "$repo/bin/lib/greeter-layout.js" || return
-  display_modes_greeter_dirty=false
+display_modes_greeter_probe_count() {
+  ipc shell lent | py_reply 'import json,sys; print(json.load(sys.stdin)["system"]["probes"])'
+}
+# display_modes_greeter_probe AFTER: the greeter step of a completed report
+# newer than probe AFTER, as sorted JSON; fails while none is.
+display_modes_greeter_probe() { # AFTER
+  ipc shell lent | py_reply 'import json,sys
+system=json.load(sys.stdin)["system"]
+step=system["steps"].get("greeter") if system["steps"] is not None else None
+if system["probing"] is not False or type(system["probes"]) is not int or system["probes"] <= int(sys.argv[1]) or step is None: sys.exit(1)
+if step["reason"] in ("probe-failed", "probe-timeout"): sys.exit(1)
+print(json.dumps(step, sort_keys=True, separators=(",", ":")))' "$1"
+}
+display_modes_greeter_settled() {
+  display_modes_greeter_probe 0 >/dev/null && echo true
+}
+display_modes_greeter_inactive() {
+  [[ $(read_displays greeterReady) == false && $(read_displays layoutActive) == '""' &&
+     $(read_displays layoutPending) == '""' ]] && echo true
+}
+# The greeter directory leaves the shared state directory by a rename into
+# the row's own quarantine there: a copier that had already opened it can
+# finish only in that detached tree, which the world removes.
+display_modes_greeter_detach() {
+  [[ -n $display_modes_greeter_identity ]] || return 0
+  local live="$devices_system_root/var/lib/vgshell/greeter" detached="$display_modes_greeter_quarantine/greeter"
+  [[ -d $live && ! -L $live && -O $live && $(stat -c '%d:%i' -- "$live") == "$display_modes_greeter_identity" &&
+     -d $display_modes_greeter_quarantine && ! -L $display_modes_greeter_quarantine && -O $display_modes_greeter_quarantine &&
+     $(stat -c '%d:%i' -- "$display_modes_greeter_quarantine") == "$display_modes_greeter_quarantine_identity" &&
+     ! -e $detached && ! -L $detached ]] || return 1
+  mv -T -- "$live" "$detached" || return
+  display_modes_greeter_identity=""
+}
+display_modes_restore_greeter() { # [abandon]
+  local status=0 before failures_before="$failures"
+  if [[ $display_modes_greeter_probe_owned == true ]]; then
+    system_status_fixture_restore || return
+    display_modes_greeter_probe_owned=false
+    display_modes_greeter_needs_refresh=true
+  fi
+  if [[ $display_modes_greeter_needs_refresh == true ]]; then
+    if before="$(display_modes_greeter_probe_count)" && [[ $before =~ ^[0-9]+$ ]] &&
+       rescan "the production greeter setup input is restored" &&
+       expect_poll "a fresh probe restores the original greeter reading" "$display_modes_greeter_original" display_modes_greeter_probe "$before" &&
+       expect_poll "the restored service has no waiting greeter layout copy" true display_modes_greeter_inactive &&
+       [[ $failures -eq $failures_before ]]; then
+      display_modes_greeter_needs_refresh=false
+    else
+      fail "displays-modes: the restored greeter reading or copy shutdown was not confirmed"
+      [[ ${1:-} == abandon ]] || return 1
+      status=1
+    fi
+  fi
+  display_modes_greeter_detach || { fail "displays-modes: the owned greeter directory could not be detached"; status=1; }
+  return "$status"
 }
 display_modes_restore_layer() {
   [[ $display_modes_layer_dirty == true ]] || return 0
@@ -64,7 +116,7 @@ display_modes_restore_layer() {
 }
 display_modes_restore_early() {
   local status=0
-  display_modes_restore_greeter || status=1
+  display_modes_restore_greeter abandon || status=1
   display_modes_restore_layer || status=1
   if [[ $display_modes_config_saved == true ]]; then display_modes_restore_config || status=1; fi
   return "$status"
@@ -175,31 +227,36 @@ PY
 expect "enabling vgs.displays for display modes is allowed" ok ipc shell setPluginEnabled vgs.displays true
 expect_poll "vgs.displays is built for display modes" True record_exists vgs.displays
 expect_poll "vgs.displays has outputs" present outputs_state
-# Keep the production copier and helper. Only the readiness input and the
-# helper's fixed destination change in this world's disposable source tree.
-# The QML fixture separately proves the actual system-step readiness gate.
-layout_fixture="$sandbox/greeter-layout-copy"
-mkdir -p -- "$layout_fixture"
-cp -- "$repo/shell/plugins/vgs.displays/Service.qml" "$sandbox/layout-service.saved"
-cp -- "$repo/bin/lib/greeter-layout.js" "$sandbox/layout-helper.saved"
-display_modes_greeter_dirty=true
-python3 - "$repo/shell/plugins/vgs.displays/Service.qml" "$repo/bin/lib/greeter-layout.js" "$layout_fixture" <<'PY'
-from pathlib import Path
-import json, sys
-service, helper, destination = sys.argv[1:]
-for file, old, new in [
-    (service, 'readonly property bool greeterReady: steps !== null && steps.greeter !== undefined && steps.greeter.state === "ready"', 'readonly property bool greeterReady: true'),
-    (helper, 'const DIRECTORY = "/var/lib/vgshell/greeter/theme/vgshell";', 'const DIRECTORY = ' + json.dumps(destination) + ';')
-]:
-    path = Path(file)
-    text = path.read_text()
-    assert text.count(old) == 1, old
-    changed = text.replace(old, new)
-    assert changed != text
-    path.write_text(changed)
-PY
+# The system status fixture reports the greeter step set up, and the
+# directory set-up leaves is made in the world's state directory, which the
+# shell reads at its fixed /var/lib/vgshell (gpu-fence.sh --vpn-state). The
+# capability, the service and the unprivileged copier keep their own paths.
+source "$repo/scripts/smoke/network-dns.sh"
+expect_poll "the original greeter setup probe settles" true display_modes_greeter_settled
+display_modes_greeter_original="$(display_modes_greeter_probe 0)" || return 1
+if [[ $display_modes_greeter_original == *'"state":"ready"'* ]]; then
+  fail "displays-modes: greeter setup was already ready before the fixture"
+  return 1
+fi
+display_modes_greeter_count="$(display_modes_greeter_probe_count)" || return 1
+[[ $display_modes_greeter_count =~ ^[0-9]+$ ]] || return 1
+display_modes_greeter_backing="$devices_system_root/var/lib/vgshell"
+display_modes_greeter_quarantine="$(mktemp -d -- "$display_modes_greeter_backing/.displays-modes.XXXXXX")"
+display_modes_greeter_quarantine_identity="$(stat -c '%d:%i' -- "$display_modes_greeter_quarantine")"
+mkdir -m 0755 -- "$display_modes_greeter_backing/greeter"
+display_modes_greeter_identity="$(stat -c '%d:%i' -- "$display_modes_greeter_backing/greeter")"
+mkdir -m 0755 -- "$display_modes_greeter_backing/greeter/theme" "$display_modes_greeter_backing/greeter/theme/vgshell"
+layout_fixture=/var/lib/vgshell/greeter/theme/vgshell
+[[ -d $layout_fixture && -O $layout_fixture && $(stat -c '%a' -- "$layout_fixture") == 755 &&
+   $(realpath -e -- "$layout_fixture") == "$layout_fixture" &&
+   $layout_fixture -ef $display_modes_greeter_backing/greeter/theme/vgshell ]] || return 1
+display_modes_greeter_failures="$failures"
+system_status_fixture_setup '{"greeter":{"state":"ready","reason":"granted"}}' || return 1
+display_modes_greeter_probe_owned=true
 rescan "the saved-layout fixture supplies a ready greeter destination"
+expect_poll "a fresh system probe reports the greeter setup" '{"reason":"granted","state":"ready"}' display_modes_greeter_probe "$display_modes_greeter_count"
 expect_poll "the saved-layout service observes its ready setup input" true read_displays greeterReady
+[[ $failures -eq $display_modes_greeter_failures ]] || return 1
 # Both readers print sorted JSON with whole numbers as integers, since
 # Hyprland prints 60.00000 where the copy holds 60.
 layout_copy_value() {
@@ -388,7 +445,6 @@ expect "clearing saved display rules is allowed" ok invoke_displays clearRules "
 expect_poll "the layer drops the saved monitor rule" no layer_has_rule
 expect_poll "clear hands the greeter the running layout and keeps the primary" "$(greeter_copy_json '{}' "$output")" layout_copy_value
 display_modes_restore_greeter
-rescan "the production readiness input and fixed destination are restored"
 expect "reload drops the saved rule" ok hypr reload config-only
 release_mode "display modes restores $output" "$output" "$base" 1
 

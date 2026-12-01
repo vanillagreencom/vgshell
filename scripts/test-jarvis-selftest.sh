@@ -203,8 +203,8 @@ cpu_world
 voice_inputs=(JARVIS_LOCAL_MODELS="$voice_root/models" JARVIS_LOCAL_PYTHON="$voice_root/venv/bin/python" VOXTYPE_MODELS="$voxtype_models")
 
 # The scratch tree: the runner's copy, the checkout's shell, bin and agent
-# skills, a fence
-# that answers --check from fence-answer and records every other call, and
+# skills, a fence that answers a call ending in --check from fence-answer,
+# recording it with its declarations, and records every other call, and
 # the harness stand-in. The stand-in holds the harness's own spawn and
 # sentinel stand-over, cut from its file, a secret-tool sentinel that
 # answers as the harness's does, and an exit path that ends what the run
@@ -223,7 +223,12 @@ ln -s -- "$repo/.agents" "$tree/.agents"
 ln -s -- "$repo/scripts/jarvis-selftest-cases" "$tree/scripts/jarvis-selftest-cases"
 cat >"$tree/scripts/smoke/gpu-fence.sh" <<SH
 #!/usr/bin/env bash
-if [[ \${1:-} == --check ]]; then echo check >>"$tmp/fence.log"; exit "\$(<"$tmp/fence-answer")"; fi
+if [[ \${*: -1} == --check ]]; then
+  printf 'check' >>"$tmp/fence.log"
+  for word in "\${@:1:\$#-1}"; do printf ' [%s]' "\$word" >>"$tmp/fence.log"; done
+  echo >>"$tmp/fence.log"
+  exit "\$(<"$tmp/fence-answer")"
+fi
 printf 'run' >>"$tmp/fence.log"
 for word in "\$@"; do printf ' [%s]' "\$word" >>"$tmp/fence.log"; done
 echo >>"$tmp/fence.log"
@@ -1191,7 +1196,7 @@ PY
     session_bus=(DBUS_SESSION_BUS_ADDRESS="unix:path=$bus")
     echo 1 >"$tmp/fence-answer"
     run --suite volume --brain "$brain_id" --voice "$selected_voice" --model "$selected_model" --out "$tmp/suite-entry"
-    expected=check$'\n'"run [--net] [--out] [$tree/tmp/display-record] [--out] [$tree/tmp/selftest-records] [--out] [$tree/tmp/qml-smoke] [--out] [$tmp/suite-entry]"
+    expected="check [--vpn-state]"$'\n'"run [--vpn-state] [--net] [--out] [$tree/tmp/display-record] [--out] [$tree/tmp/selftest-records] [--out] [$tree/tmp/qml-smoke] [--out] [$tmp/suite-entry]"
     [[ -z $sign_in_dir ]] || expected+=" [--sign-in] [CLAUDE_CONFIG_DIR] [$sign_in_dir]"
     expected+=" [--secrets] [$tree/scripts/jarvis-selftest.sh] [--suite] [volume] [--brain] [$brain_id] [--voice] [$selected_voice] [--model] [$selected_model] [--out] [$tmp/suite-entry]"
     [[ $status == 0 && $(<"$tmp/fence.log") == "$expected" && ! -s $tmp/harness.log ]] || held=1

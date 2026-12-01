@@ -814,34 +814,84 @@ touch "$sandbox/block"
 
 
 # The real DNS restore is called in an if condition by Network abandonment.
-# A late executable restore must preserve a refused pending-copy removal.
+# Each failed cleanup step leaves what a retry needs. Release precedes
+# unlink, a proved stop precedes profile and plugin changes, and a failed
+# restart keeps the saved profile without repeating a completed undo.
 with tempfile.TemporaryDirectory(prefix="smoke-dns-restore-") as scratch:
     reply = subprocess.run([BASH, "-c", '''
 set -euo pipefail
 source "$1"
+phase=setup
+trap 'printf "smoke-dns: failed phase=%s line=%s\\n" "$phase" "$LINENO" >&2' ERR
 repo="$2/repo"
-network_dns_target="$repo/bin/vgshell-system"
-network_dns_saved="$repo/bin/original"
-network_dns_pending_copy="$2/vgs.network"
-network_dns_steps="$2/report"
-mkdir -p -- "$repo/bin" "$network_dns_pending_copy"
-echo fixture >"$network_dns_target"
-echo stock >"$network_dns_saved"
-network_dns_installed="$(stat -c '%d:%i' -- "$network_dns_target")"
-fail() { printf '%s\\n' "$*"; }
-rescan() { :; }
-expect() { :; }
-rm() {
-  [[ $* != "-rf -- $network_dns_pending_copy" ]] || return 39
-  command rm "$@"
+home="$2/home"
+sandbox="$2/sandbox"
+target="$repo/bin/vgshell-system"
+saved="$repo/bin/original"
+profile="$home/.config/vgshell/shell.json"
+saved_profile="$sandbox/saved-profile"
+arm="$2/first-arm"
+generation="$2/first-probe.fixture"
+mkdir -p -- "$repo/bin" "$generation/ack" "${profile%/*}" "$sandbox"
+printf 'fixture\\n' >"$target"
+printf 'stock\\n' >"$saved"
+printf 'staged\\n' >"$profile"
+printf 'original\\n' >"$saved_profile"
+chmod u+x -- "$target" "$saved"
+ln -sT -- "${generation##*/}" "$arm"
+system_status_fixture_target="$target"
+system_status_fixture_saved="$saved"
+system_status_fixture_steps="$2/report"
+system_status_fixture_arm="$arm"
+system_status_fixture_installed="$(stat -c '%d:%i' -- "$target")"
+network_dns_first_generation="$generation"
+network_dns_first_saved="$saved_profile"
+network_dns_first_undo=undo_plugin
+fail() { printf '%s\\n' "$*" >&2; }
+stop_shell() { calls+=(stop); [[ $phase != stop ]]; }
+user_config_restore() {
+  calls+=(profile)
+  [[ $phase != profile ]] || return 0
+  cp -- "$1" "$profile"
 }
-if network_dns_restore; then exit 3; else [[ $? == 39 ]]; fi
-[[ $network_dns_pending_copy == "$2/vgs.network" && -d $network_dns_pending_copy ]]
-[[ -z $network_dns_saved && $(cat -- "$network_dns_target") == stock ]]
-unset -f rm
+undo_plugin() { calls+=(undo); [[ $phase != undo ]]; }
+start_shell() { calls+=(start); [[ $phase != restart ]]; }
+unlink() {
+  [[ $# == 2 && $1 == -- && $2 == "$arm" && -d $generation/release ]] || return 2
+  : >"$generation/unlink-attempted"
+  return 39
+}
+restore_refused() {
+  calls=()
+  status=0
+  network_dns_restore || status=$?
+  [[ $status == 1 && $network_dns_first_saved == "$saved_profile" ]]
+  [[ $system_status_fixture_saved == "$saved" && $(<"$target") == fixture ]]
+}
+phase=refused-unlink
+restore_refused
+[[ ${#calls[@]} == 0 && -e $generation/unlink-attempted && -d $generation/release ]]
+[[ $network_dns_first_generation == "$generation" && $(readlink -- "$arm") == "${generation##*/}" ]]
+unset -f unlink
+phase=stop
+restore_refused
+[[ ${calls[*]} == stop && $(<"$profile") == staged && $network_dns_first_undo == undo_plugin ]]
+[[ ! -e $arm && ! -L $arm && -z $network_dns_first_generation ]]
+phase=profile
+restore_refused
+[[ ${calls[*]} == 'stop profile' && $(<"$profile") == staged && $network_dns_first_undo == undo_plugin ]]
+phase=undo
+restore_refused
+[[ ${calls[*]} == 'stop profile undo' && $(<"$profile") == original && $network_dns_first_undo == undo_plugin ]]
+phase=restart
+restore_refused
+[[ ${calls[*]} == 'stop profile undo start' && -z $network_dns_first_undo ]]
+phase=retry
+calls=()
 network_dns_restore
-[[ -z $network_dns_pending_copy && ! -e $2/vgs.network ]]
+[[ ${calls[*]} == 'stop profile start' && -z $network_dns_first_saved ]]
+[[ -z $system_status_fixture_saved && -x $target && $(<"$target") == stock ]]
 ''', "_", str(HARNESS.with_name("network-dns.sh")), scratch],
         env=ENV, capture_output=True, text=True, timeout=10)
     assert reply.returncode == 0, reply
-    print("smoke-dns: pending-removal=refused executable=restored pending-retry=restored")
+    print("smoke-dns: arm-unlink=refused probe=released failed-cleanup=retryable retry=restored")

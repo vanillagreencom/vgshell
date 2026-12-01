@@ -61,9 +61,10 @@ if [[ ${#missing[@]} -gt 0 ]]; then
   printf 'qml-smoke: status=not-measured missing=%s\n' "$(IFS=,; echo "${missing[*]}")"
   exit 77
 fi
-# The caller entered scripts/smoke/gpu-fence.sh before it sourced this
+# The caller entered scripts/smoke/gpu-fence.sh, with the VPN state
+# fixture the system steps and the shell share, before it sourced this
 # file. Where it did not, nothing starts.
-if ! "$repo/scripts/smoke/gpu-fence.sh" --check; then
+if ! "$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check; then
   printf 'qml-smoke: status=not-measured missing=gpu-fence\n'
   exit 77
 fi
@@ -379,15 +380,14 @@ auth_sentinels=(sudo doas run0 pkexec su loginctl secret-tool)
 devices_write_stand_ins
 # Every shell's system-step probe reads the fakes' tree, whichever plugins
 # the set starts with: a holder of `system` would otherwise probe the
-# host's /sys and /dev.
-if [[ -e $repo/bin/vgshell-system ]] && ! devices_tree_state="$(devices_system_tree)"; then
+# host's /sys and /dev. The tree is the world's, so this harness first
+# takes it back to what the fence made.
+if ! devices_tree_state="$(devices_system_acquire)"; then
   printf 'qml-smoke: system-tree=failed %s\n' "$devices_tree_state"
   exit 1
 fi
-# The VPN kill switch's state file lies in that tree too, so no shell
-# writes the host's /var/lib/vgshell/vpn/state.
-if ! devices_vpn_state="$(devices_vpn_state_file)"; then
-  printf 'qml-smoke: vpn-state-file=failed %s\n' "$devices_vpn_state"
+if [[ -e $repo/bin/vgshell-system ]] && ! devices_tree_state="$(devices_system_tree)"; then
+  printf 'qml-smoke: system-tree=failed %s\n' "$devices_tree_state"
   exit 1
 fi
 # SudoGrant.qml probes an absolute path, so the PATH sentinel cannot

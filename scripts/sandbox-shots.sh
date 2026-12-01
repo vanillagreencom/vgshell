@@ -775,14 +775,14 @@ source "$checkout/scripts/smoke/shot.sh"
 source "$checkout/scripts/smoke/tree.sh"
 [[ -n $out ]] || out="$checkout/tmp/sandbox-shots/$(date -u +%Y%m%dT%H%M%SZ)${rev:+-$rev}$([[ $scale == 1 ]] || echo "-x$scale")"
 SHOT_DIR="$(shot_dir_under "$checkout" "$out")" || exit 2
-world_args=(--out "$SHOT_DIR" --out "$checkout/tmp/display-record" --out "$checkout/tmp/qml-smoke")
+world_args=(--vpn-state --out "$SHOT_DIR" --out "$checkout/tmp/display-record" --out "$checkout/tmp/qml-smoke")
 if [[ -n $baseline_side ]]; then
   baseline_parent="$(shot_dir_under "$checkout" "$(dirname -- "$baseline_ledger")")" || exit 2
   baseline_ledger="$baseline_parent/$(basename -- "$baseline_ledger")"
   world_args+=(--out "$baseline_parent")
 fi
 [[ $keep != true ]] || world_args+=(--keep)
-"$checkout/scripts/smoke/gpu-fence.sh" --check || exec "$checkout/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" --out "$SHOT_DIR" "${argv[@]}"
+"$checkout/scripts/smoke/gpu-fence.sh" --vpn-state --check || exec "$checkout/scripts/smoke/gpu-fence.sh" "${world_args[@]}" "$self" --out "$SHOT_DIR" "${argv[@]}"
 if [[ -e $SHOT_DIR/shots.tsv ]]; then printf 'sandbox-shots: refused: out-dir-used=%s\n' "$SHOT_DIR" >&2; exit 2; fi
 
 source_tree=""
@@ -10051,6 +10051,54 @@ PY
   rescan "the Sounds shots' voxtype stand-in is removed"
 }
 
+# network_shot_held_chrome: the shot chrome word, `clean` only while the
+# first probe network_dns_first_begin armed is still held, so take_raw
+# refuses a frame whose capture outlived the pre-report reading.
+network_shot_held_chrome() {
+  local chrome
+  chrome="$(shot_chrome_read)" || chrome=unreadable
+  if [[ $chrome == clean ]] && ! network_dns_first_phase held; then chrome=released; fi
+  printf '%s\n' "$chrome"
+}
+# revealText returns the new contentY or a state word with the same exit code.
+network_shot_dns_reveal() { # TRANSPORT TYPE LABEL
+  local reply status=0
+  reply="$("$1" smoke revealText window vgs.system "$2" "$3")" || status=$?
+  [[ $status == 0 && $reply =~ ^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$ ]] && return 0
+  row_class=operation fail "DNS capture: revealText failed type=$2 label=[$3] reply=[$reply] status=$status"
+  return 1
+}
+# network_shot_dns_pending MODE LABEL: the pre-report frame, which only a
+# shell whose core has not yet reported can draw: a fresh shell whose first
+# probe the fixture holds (network_dns_first_begin), its frame taken while
+# that probe is held, and the same pane read again once the probe completes.
+# The caller restores the profile and shell before any other frame.
+network_shot_dns_pending() { # MODE LABEL
+  local name="network-$1-dns-pending" reading chrome recorded status=0
+  if network_dns_first_begin "$sandbox/network-shot-dns-first.log"; then
+    if ! reading="$(network_dns_first_wait '["pending", "", -1, true, true]')"; then
+      fail "DNS pending: the held first probe selects the shared field: got $reading"
+      status=1
+    elif ! network_shot_dns_reveal network_dns_first_ipc Field "$2"; then
+      status=1
+    else
+      park_pointer
+      if ! chrome="$(clean_shot_chrome)"; then
+        fail "shot $name not taken: chrome $chrome"
+        status=1
+      else
+        SHOT_CHROME_READER=network_shot_held_chrome SHOT_CHROME_REQUIRE=clean take_raw "$name"
+        recorded="$(tail -n 1 -- "$SHOT_DIR/shots.tsv" 2>/dev/null | cut -f1)" || recorded=""
+        [[ $recorded == "$name" ]] || { fail "DNS pending: $name was not recorded while the probe was held"; status=1; }
+      fi
+    fi
+    network_dns_first_complete || status=1
+  else
+    status=1
+  fi
+  return "$status"
+}
+
 scene_network() { # MODE
   devices_ready network-shot || return 0
   source "$checkout/scripts/smoke/network-dns.sh"
@@ -10075,7 +10123,7 @@ scene_network() { # MODE
   network_shot_wifi_take "$1" open || return
   click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not close"
   expect_poll "the Wi-Fi device details close after the shot" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
-  local dns_case dns_want dns_notice dns_label='DNS provider'
+  local dns_case dns_want dns_notice dns_managed dns_before dns_label='DNS provider'
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Provider"'; then dns_label=Provider; fi
   while IFS='|' read -r dns_case dns_want; do
     if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
@@ -10104,9 +10152,13 @@ denied|["unavailable", "", -1, true, true]
 absent|["unavailable", "", -1, true, true]
 nixos-default|["default", "default", 2, false, true]
 nixos-foreign|["foreign", "", -1, false, true]
-pending|["pending", "", -1, true, true]
 DNSCAPTURES
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
+    # Each of its failures is already counted where it happened.
+    network_shot_dns_pending "$1" "$dns_label" || :
+    network_dns_first_end || return 1
+    expect "DNS choices: Network's pane summons in the restored shell" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+    expect_poll "DNS choices: Network's pane is mounted in the restored shell" shown network_shot_shown
     network_dns_refresh default
     expect_poll "DNS choices: network default is selected" '["default", "default", 2, false, false]' network_dns_reading
     ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS choices: the field did not scroll into view"
@@ -10123,17 +10175,28 @@ DNSCAPTURES
     # The Linux notices show identical text. Place NixOS guidance between
     # them so each capture follows a visible change.
     for dns_case in foreign nixos-foreign partial; do
+      dns_before=$failures
       expect "DNS $dns_case: the notice starts with a fresh pane" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
       network_dns_refresh "$dns_case"
       if [[ $dns_case == *foreign ]]; then dns_want='["foreign", "", -1, false, true]'; else dns_want='["partial", "", -1, false, true]'; fi
+      if [[ $dns_case == nixos-foreign ]]; then
+        dns_managed=true
+        dns_notice='NixOS manages these settings. Remove the DNS lines from your system configuration and rebuild it to use network defaults.'
+      else
+        dns_managed=false
+        dns_notice='Choose a provider and finish its setup first. Then choose Network default to restore the servers VGS replaced.'
+      fi
       expect_poll "DNS $dns_case: the notice starts from an unmatched reading" "$dns_want" network_dns_reading
-      ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
+      # Both foreign readings share the field tuple, but choose different guidance.
+      expect_poll "DNS $dns_case: the probe reports the matching configuration ownership" "$dns_managed" network_shot_dns_managed
+      [[ $failures == "$dns_before" ]] || continue
+      network_shot_dns_reveal ipc Field "$dns_label" || continue
       click_in 'window:System Settings' window vgs.network Select '' || fail "DNS $dns_case: the list did not open"
       expect_poll "DNS $dns_case: the notice choice list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
       type_keys -k Home -k Down -k Down -k Return
-      expect_poll "DNS $dns_case: the default choice has an explanation" true network_shot_dns_problem
-      dns_notice="$(ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem text | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-      ipc smoke revealText window vgs.system Callout "$dns_notice" >/dev/null || fail "DNS $dns_case: the notice did not scroll into view"
+      expect_poll "DNS $dns_case: the default choice shows the matching guidance" "$dns_notice" network_shot_dns_problem
+      [[ $failures == "$dns_before" ]] || continue
+      network_shot_dns_reveal ipc Callout "$dns_notice" || continue
       park_pointer
       take "network-$1-dns-$dns_case-default-notice"
     done
@@ -11854,7 +11917,8 @@ network_shot_panel() {
 }
 network_shot_details() { ipc smoke networkDetails window | py_reply 'import json,sys; s=sys.stdin.read(); print(s.startswith("{") and len(json.loads(s)["rows"]) > 0)'; }
 network_shot_names() { ipc smoke readDescendant window vgs.network NetworkBody rows | py_reply 'import json,sys; print(json.dumps([[r["name"],r["security"],r["known"]] for r in json.load(sys.stdin)]))'; }
-network_shot_dns_problem() { ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem text | py_reply 'import json,sys; print(str(bool(json.load(sys.stdin))).lower())'; }
+network_shot_dns_managed() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["dns"].get("configurationManaged")))'; }
+network_shot_dns_problem() { ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem text | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
 network_shot_known() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(any(r["known"] for r in json.load(sys.stdin)["network"]["wifi"]))'; }
 network_shot_action() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.load(sys.stdin)["network"]["action"]["kind"])'; }
 network_shot_prompt() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(bool(json.load(sys.stdin)["network"]["prompt"]))'; }

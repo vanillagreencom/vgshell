@@ -1357,8 +1357,9 @@ expect "the row clears its Nord designation" ok vpn_nord '{"kind":"profile","uui
 vpn_restore_nord_curl
 
 # The kill switch (D129), with the vpn-kill-switch step's world set up in
-# the fakes' tree (devices_vpn_kill_tree) and the state file under it
-# (devices_vpn_state_file): the switches' IPC writes the file whole, keeps
+# the fakes' tree (devices_vpn_kill_tree) and the state file in the world's
+# VPN state directory, which the shell reads at its fixed path
+# (gpu-fence.sh --vpn-state): the switches' IPC writes the file whole, keeps
 # the keys it does not set and leaves the pending file; a WireGuard
 # connect writes meant-on first and runs `nmcli connection up` only once
 # the vgs-kill-switch stand-in reads the table armed for that profile; a

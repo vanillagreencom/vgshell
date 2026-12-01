@@ -144,9 +144,9 @@ from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 text = path.read_text()
-old = 'world_args=(--out "$repo/tmp/display-record")'
+old = 'world_args=(--vpn-state --out "$repo/tmp/display-record")'
 assert text.count(old) == 1
-changed = text.replace(old, 'world_args=(--input "$repo" --out "$repo/tmp/display-record")')
+changed = text.replace(old, 'world_args=(--vpn-state --input "$repo" --out "$repo/tmp/display-record")')
 assert changed != text
 path.write_text(changed)
 PY

@@ -233,12 +233,14 @@ net_release_inputs() {
 
 net_abandon() {
   local status=0
+  # A held first probe's shell stops before its plugin copy goes.
+  if [[ $net_dns_fixture_active == true ]]; then
+    network_dns_restore || return 1
+    net_dns_fixture_active=false
+  fi
   net_release_close_popup || { fail "network: the close-frame popup could not be released"; status=1; }
   net_restore_motion_theme || { fail "network: the close-frame theme could not be restored"; status=1; }
   net_drop_plugin_copy || { fail "network: the plugin override could not be restored"; status=1; }
-  if [[ $net_dns_fixture_active == true ]]; then
-    if network_dns_restore; then net_dns_fixture_active=false; else status=1; fi
-  fi
   user_config_restore "$net_saved" || status=1
   net_release_inputs || status=1
   return "$status"
@@ -503,7 +505,6 @@ absent|["unavailable", "", -1, true, true]
 nixos-default|["default", "default", 2, false, true]
 nixos-foreign|["foreign", "", -1, false, true]
 nixos-unknown|["default", "default", 2, false, true]
-pending|["pending", "", -1, true, true]
 DNSREADINGS
 terminal_stand_in
 terminal_ready "network DNS"
@@ -676,22 +677,35 @@ net_dns_managed_control() { (failures=0 behaviour_failures=0; expect "DNS nixos-
 expect "control: losing configuration ownership fails the typed reading assertion" 1 net_dns_managed_control
 control_output "$sandbox/network-dns-managed-control.log"
 net_drop_plugin_copy
-network_dns_refresh pending
-expect_poll "the pre-report control starts from the pending reading" '["pending", "", -1, true, true]' network_dns_reading
-python3 - "$network_dns_pending_copy/Service.qml" <<'PYDNSWAITCONTROL'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); text=p.read_text()
-needle='kind: "pending", provider: "", ready: "", hint: ""'
-assert text.count(needle)==1
-p.write_text(text.replace(needle,'kind: "unavailable", provider: "", ready: "", hint: ""'))
-PYDNSWAITCONTROL
-rescan "the pre-report failure classification control is discovered"
-expect "the pre-report failure control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
-expect_poll "the pre-report failure control draws" '["unavailable", "", -1, true, true]' network_dns_reading
-net_dns_wait_control() { (failures=0 behaviour_failures=0; expect "DNS pending: the probe selects the field and its availability" '["pending", "", -1, true, true]' network_dns_reading >"$sandbox/network-dns-pending-control.log"; echo "$failures"); }
-expect "control: treating a pending report as failure fails the field assertion" 1 net_dns_wait_control
-control_output "$sandbox/network-dns-pending-control.log"
-network_dns_restore
+# The pre-report reading exists only before the core's first report, so it
+# is read in a fresh shell whose first probe the fixture holds
+# (network_dns_first_begin), then once that same probe completes.
+net_dns_pending='["pending", "", -1, true, true]'
+if network_dns_first_begin "$sandbox/network-dns-first.log"; then
+  if net_dns_held="$(network_dns_first_wait "$net_dns_pending")"; then
+    ok "DNS pending: the held first probe selects the field and its availability"
+  else
+    fail "DNS pending: the held first probe selects the field and its availability: got $net_dns_held"
+  fi
+  network_dns_first_complete || fail "DNS pending: the released first probe completes in the same pane"
+fi
+network_dns_first_end || return 1
+# Its control, in another fresh shell: a Network copy that reads a missing
+# report as a failure. The same handshake and a held reading come first,
+# so the stock assertion fails against a real pre-report frame.
+net_dns_pending_control() { net_copy_plugin && net_control dns-pending; }
+if network_dns_first_begin "$sandbox/network-dns-first-control.log" net_dns_pending_control net_drop_plugin_copy; then
+  if net_dns_held="$(network_dns_first_wait '["unavailable", "", -1, true, true]')"; then
+    ok "the pre-report failure control draws while the first probe is held"
+    net_dns_wait_control() { (failures=0 behaviour_failures=0; expect "DNS pending: the held first probe selects the field and its availability" "$net_dns_pending" printf '%s\n' "$1" >"$sandbox/network-dns-pending-control.log"; echo "$failures"); }
+    expect "control: treating a pending report as failure fails the field assertion" 1 net_dns_wait_control "$net_dns_held"
+    control_output "$sandbox/network-dns-pending-control.log"
+  else
+    fail "the pre-report failure control draws while the first probe is held: got $net_dns_held"
+  fi
+  network_dns_first_complete || fail "the pre-report failure control's first probe completes in the same pane"
+fi
+network_dns_restore || return 1
 net_dns_fixture_active=false
 rescan "the shipped DNS plugin and probes are restored"
 expect "the network pane reopens after DNS controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network","source":"smoke"}'

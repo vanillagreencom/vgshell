@@ -144,14 +144,14 @@ done
 shader_gpu_busy_limit=5
 # No process this run starts may open an amdgpu node, so the run goes on
 # only where none is visible: scripts/smoke/gpu-fence.sh.
-world_args=(--out "$repo/tmp/shader-cost" --out "$repo/tmp/display-record" --out "$repo/tmp/qml-smoke")
+world_args=(--vpn-state --out "$repo/tmp/shader-cost" --out "$repo/tmp/display-record" --out "$repo/tmp/qml-smoke")
 [[ $keep != true ]] || world_args+=(--keep)
 if [[ ${choice[0]} == --calibrate ]]; then
   calibration="$(realpath -m -- "${choice[1]}")"
   world_args+=(--out "${calibration%/*}")
 fi
 in_world=true
-"$repo/scripts/smoke/gpu-fence.sh" --check || in_world=false
+"$repo/scripts/smoke/gpu-fence.sh" --vpn-state --check || in_world=false
 if ! smoke_hold_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || [[ ! -d $smoke_hold_dir ]]; then
   printf 'shader-cost: status=not-measured missing=smoke-hold cause=git-common-dir-unread repo=%s\n' "$repo" >&2
   exit 77
