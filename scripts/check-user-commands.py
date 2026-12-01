@@ -174,6 +174,7 @@ EXEMPT = (
     ("hyprland", "binds", "*", "shortcut"), ("hyprland", "binds", "*", "key"), ("hyprland", "binds", "*", "hold"), ("hyprland", "binds", "*", "tap"), ("hyprland", "appearance"),
     ("hyprland", "layerRules", "*", "namespace"), ("hyprland", "layerRules", "*", "blur"), ("hyprland", "layerRules", "*", "ignoreAlpha"),
     ("hyprland", "options"), ("hyprland", "pads"), ("hyprland", "monitors"), ("hyprland", "permissions"),
+    ("hyprland", "shadows"),
 )
 
 # A clause's rest runs to its sentence's end: a `.`, `!`, `?` or `;` that
