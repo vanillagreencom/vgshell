@@ -386,7 +386,7 @@ var SECRET_REASONS = ["undeclared", "disabled", "unlisted", "not-offered", "valu
 // rule setting and the programs Hyprland refuses screen capture. Data only;
 // the core renders it (HyprlandLayer.js), so no plugin text reaches the
 // compositor's Lua.
-var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions"];
+var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];
 var HYPRLAND_BIND_KEYS = ["shortcut", "key", "hold", "tap", "info"];
 var HYPRLAND_RULE_KEYS = ["namespace", "blur", "ignoreAlpha"];
 // A layer rule matches one core host's namespace, anchored: `^vgs:<name>$`.
@@ -2504,8 +2504,8 @@ function hyprlandError(hyprland, capabilities, schema) {
         return "hyprland.binds must be a list";
     if (!Array.isArray(rules))
         return "hyprland.layerRules must be a list";
-    if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined)
-        return "hyprland declares no binds, layer rules, appearance, options, pads, monitors or permissions";
+    if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined)
+        return "hyprland declares no binds, layer rules, appearance, options, pads, monitors, permissions or shadows";
     if (binds.length > 0 && capabilities.indexOf("shortcut") === -1)
         return "hyprland.binds needs capability shortcut";
     var shortcuts = [];
@@ -2597,6 +2597,11 @@ function hyprlandError(hyprland, capabilities, schema) {
     var permissionsBad = hyprland.permissions === undefined ? "" : hyprlandPermissionsError(hyprland.permissions, capabilities, schema);
     if (permissionsBad !== "")
         return permissionsBad;
+    if (hyprland.shadows !== undefined) {
+        var shadowsBad = hyprlandShadowsError(hyprland.shadows, schema);
+        if (shadowsBad !== "")
+            return shadowsBad;
+    }
     if (options !== undefined)
         return hyprlandOptionsError(options, schema);
     if (monitors !== undefined && capabilities.indexOf("monitors") === -1)
@@ -2604,6 +2609,47 @@ function hyprlandError(hyprland, capabilities, schema) {
     if (monitors !== undefined) {
         if (typeof monitors !== "string" || !STATUS_KEY_PATTERN.test(monitors))
             return "hyprland.monitors must name a settings key";
+    }
+    return "";
+}
+
+// ConfigValues.cpp in Hyprland v0.57.0 bounds the numeric inputs.
+var SHADOW_FIELDS = {
+    mode: { type: "enum", values: ["theme", "hyprland", "custom"] },
+    enabled: { type: "boolean" },
+    tiled: { type: "boolean" },
+    floating: { type: "boolean" },
+    range: { type: "number", min: 0, max: 100, integer: true },
+    render_power: { type: "number", min: 1, max: 4, integer: true },
+    sharp: { type: "boolean" },
+    offsetX: { type: "number", min: -250, max: 250 },
+    offsetY: { type: "number", min: -250, max: 250 },
+    scale: { type: "number", min: 0.05, max: 2 },
+    color: { type: "string" },
+    color_inactive: { type: "string" }
+};
+
+function hyprlandShadowsError(shadows, schema) {
+    if (!isPlainObject(shadows))
+        return "hyprland.shadows must map shadow fields to settings";
+    var fields = Object.keys(SHADOW_FIELDS);
+    if (Object.keys(shadows).length !== fields.length || fields.some(function (field) { return !hasOwn(shadows, field); }))
+        return "hyprland.shadows must map exactly " + fields.join(", ");
+    for (var i = 0; i < fields.length; i++) {
+        var field = fields[i];
+        var key = shadows[field];
+        var at = "hyprland.shadows." + field;
+        var rule = SHADOW_FIELDS[field];
+        if (typeof key !== "string" || !hasOwn(schema, key) || schema[key].type !== rule.type)
+            return at + " must name a " + rule.type + " schema entry";
+        if (fields.slice(0, i).some(function (prior) { return shadows[prior] === key; }))
+            return at + " repeats setting " + key;
+        var entry = schema[key];
+        if (rule.values !== undefined && (entry.options.length !== rule.values.length ||
+                rule.values.some(function (value) { return optionValues(entry).indexOf(value) === -1; })))
+            return at + " must offer exactly " + rule.values.join(", ");
+        if (rule.type === "number" && (entry.min === undefined || entry.min < rule.min || entry.max === undefined || entry.max > rule.max))
+            return at + " must stay within " + rule.min + ".." + rule.max;
     }
     return "";
 }
@@ -5623,6 +5669,7 @@ function validateManifest(raw, sourceDir) {
             }),
             layerRules: clone(raw.hyprland.layerRules || []),
             appearance: clone(raw.hyprland.appearance || {}),
+            shadows: clone(raw.hyprland.shadows),
             options: clone(raw.hyprland.options || {}),
             pads: raw.hyprland.pads,
             monitors: raw.hyprland.monitors,
@@ -5808,6 +5855,7 @@ function hyprlandSection(config, manifest, outputs) {
         binds: binds.concat(pads.binds),
         layerRules: clone(declared.layerRules),
         appearance: appearance,
+        shadows: declared.shadows === undefined ? undefined : hyprlandShadows(declared.shadows, manifest.schema, settings),
         options: options,
         monitors: monitors,
         permissions: permissions,
@@ -5815,6 +5863,26 @@ function hyprlandSection(config, manifest, outputs) {
         padRefusals: pads.refusals,
         unknownKeys: Object.keys(keys).filter(function (name) { return names.indexOf(name) === -1 && !Pads.isPadShortcut(declared, name, ConfigLogic.NAME_PATTERN); }).sort()
     };
+}
+
+function hyprlandShadows(declared, schema, settings) {
+    var values = {};
+    for (var i = 0, fields = Object.keys(SHADOW_FIELDS); i < fields.length; i++) {
+        var field = fields[i];
+        var key = declared[field];
+        var value = settings[key];
+        var error = settingError(schema[key], value);
+        if (error === "" && SHADOW_FIELDS[field].integer === true && !Number.isInteger(value))
+            error = "want=integer";
+        if (error === "" && SHADOW_FIELDS[field].type === "string" && value !== "" && !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))
+            error = "want=hex-colour";
+        if (error !== "")
+            return { kind: "unfit", setting: key, error: error };
+        if (field === "mode" && value !== "custom")
+            return { kind: value };
+        values[field] = value;
+    }
+    return { kind: "custom", values: values };
 }
 
 function monitorRuleOwners(manifests, enabledIds) {
