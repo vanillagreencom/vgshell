@@ -15,8 +15,13 @@ function canonical(value) {
     return JSON.stringify(value);
 }
 
+// The setting the package reads a standing forward grant from (forward.py
+// STANDING_SETTING): the plugin's alwaysAllow (D148).
+const FORWARD_SETTING = "vgs.jarvis.alwaysAllow";
+
 // A forward route is its destination and consent mode (Satellite.js): two
-// reads naming the same three are the same route.
+// reads naming the same three are the same route. Its standing scope
+// follows the destination and grants nothing a held card's own Yes needs.
 function sameRoute(a, b) {
     return a !== null && a !== undefined && b !== null && b !== undefined
         && a.home === b.home && a.main === b.main && a.mode === b.mode;
@@ -79,8 +84,10 @@ function sentence(call, scope, grant) {
  * line the executor's name for the fixed line Jarvis says (ChainedEngine CALL_LINES);
  * final is false only for a timeout whose actual completion is still to come.
  * A generation change clears grants. Each new turn starts with clean taint.
- * context's allowed lists the saved Always allow keys; allow(grant, label)
- * saves a new one once the user's Yes with Always allow is audited.
+ * context's allowed lists the saved Always allow keys and its saved maps a
+ * saved forward key to the confirmation that saved it; allow(grant, label,
+ * confirmation) saves a new one once the user's Yes with Always allow is
+ * audited, a forward's with that Yes's own confirmation.
  */
 function create({ session, state, dispatch, context, audit, result, routed = () => {}, release = null, forwarding = () => null, allow = () => {} }) {
     const registry = new Map();
@@ -199,7 +206,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const decision = Policy.decide(value.call, { profile: facts.profile, locked: facts.locked,
             // A getter, so the snapshot is built only when Policy reads it.
             get denied() { return facts.denied; }, taint, grants: [...grants], allowed: facts.allowed, input,
-            forwardMode: value.forwardRoute?.mode, forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
+            forwardMode: value.forwardRoute?.mode, forwardScope: value.forwardRoute?.standing ?? null,
+            forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
         if (value.refined.input === null || decision.kind === "refuse") return decision;
         return { ...decision, inputTarget: Policy.inputApprovalTarget(input.target) };
     }
@@ -463,39 +471,52 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         else if (!hasInput) value.standing = savingKind;
         // sync replaces this set when the originating conversation ends.
         const conversationGrants = grants;
-        const settleApproval = () => {
+        const settleApproval = confirmation => {
             if (!accepted) return;
             if (prior.scope !== undefined && grants === conversationGrants) grants.add(prior.scope);
             if (saves) {
-                allow(prior.grant, prior.line);
+                allow(prior.grant, prior.line, confirmation);
                 value.standing = savingKind;
             }
         };
+        const forwards = Tools.TABLE[value.call.id].forward === true;
+        // A saved forward key sends under the confirmation that saved it,
+        // read before the start's row so a removed key starts nothing.
+        let standingConsent;
+        if (forwards && !accepted && fresh.grant !== undefined) {
+            const saved = context().saved?.get(fresh.grant);
+            if (saved === undefined) { value.refusal = { kind: "refuse", reason: "policy-changed" }; done("failed"); return; }
+            standingConsent = Object.freeze({ ref: saved.ref, at: saved.at, method: saved.method,
+                scope: "standing", setting: FORWARD_SETTING, key: fresh.grant });
+        }
         const action = { kind: "action", gen: value.turn.gen, op: value.turn.op,
             tool: value.call.id, args: value.call.args, effect: fresh.effect, decision: prior.kind,
             ...(value.standing === undefined ? {} : { standing: [value.standing] }),
             confirmed: value.confirmed, outcome: "pending", ...proposer(value) };
         const launch = recorded => {
-            if (!hasInput) settleApproval();
+            const request = forwards ? Object.freeze({ ref: "vgs-audit:" + recorded.time + "#" + value.turn.gen + ":" + value.turn.op,
+                at: recorded.time }) : undefined;
+            // The Yes this start's row records; a forward's Always allow
+            // saves it as the grant's confirmation (D148).
+            const own = forwards && accepted ? Object.freeze({ ...request, method: value.confirmed }) : undefined;
+            if (!hasInput) settleApproval(own);
             try {
                 const origin = Tools.TABLE[value.call.id].origin === true
                     ? Object.freeze({ labels: Policy.labels([...conversationLabels]),
                         tainted: Policy.TAINT_SOURCES.some(label => conversationLabels.has(label)) })
                     : undefined;
                 let forward;
-                if (Tools.TABLE[value.call.id].forward === true) {
-                    const request = Object.freeze({ ref: "vgs-audit:" + recorded.time + "#" + value.turn.gen + ":" + value.turn.op,
-                        at: recorded.time });
+                if (forwards) {
                     if (value.forwardRoute.mode === "off") forward = Object.freeze({ request });
                     else {
-                        const own = accepted ? Object.freeze({ ...request, method: value.confirmed }) : undefined;
                         // D134 grants cite the original accepted confirmation.
                         // Every request still keeps its own row.
                         if (accepted && value.grantRequested)
                             forwardGrant = { binding: value.binding, confirmation: own };
                         const granted = !accepted || value.grantRequested;
-                        const consent = granted && forwardGrant !== null && forwardGrant.binding === value.binding
-                            ? { scope: "session", ...forwardGrant.confirmation } : own;
+                        const consent = standingConsent !== undefined ? standingConsent
+                            : granted && forwardGrant !== null && forwardGrant.binding === value.binding
+                                ? { scope: "session", ...forwardGrant.confirmation } : own;
                         if (consent === undefined) throw new Error("jarvis: router=forward-consent");
                         forward = Object.freeze({ request, confirmation: Object.freeze(consent), session: value.binding });
                     }

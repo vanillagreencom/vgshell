@@ -99,6 +99,23 @@ function confirmCause(mode) {
 }
 
 /**
+ * The scope a standing forward grant names on the route through FOLDER to
+ * MAIN in MODE, {home, main}, or null where the package accepts no standing
+ * record. Only on mode takes one (forward.py checked_record), and only a
+ * package whose `status --main` reports `standing` true for both its
+ * forward and its watch-loop drain (kendex#7509): an older drain keeps
+ * retrying a queued standing forward after its grant is removed. The home
+ * is canonical as `jarvis-session forward` resolves `--home` (forward.py
+ * main), so the key matches the package's.
+ */
+function standingScope(answer, mode, folder, main) {
+    const support = answer.standing;
+    if (mode !== "on" || support === null || typeof support !== "object"
+            || support.forward !== true || support.drain !== true) return null;
+    return Object.freeze({ home: fs.realpathSync(folder), main });
+}
+
+/**
  * The reading `status --main` ANSWER gives for VALUE, the package's own
  * JARVIS_MAIN_HOST (`main-host --get`): {kind:"main"} for an empty value
  * the status confirms; {kind:"satellite", host, reachable, cause,
@@ -188,9 +205,9 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     // The newest refresh's work. A read it replaced resolves to its route.
     let latestRead = null;
     // The forward route the last completed read admitted: the role's exact
-    // destination {home, main} with the package's consent mode, or null. The
-    // router compares the three values at start and at a held card's
-    // approval.
+    // destination {home, main} with the package's consent mode and the
+    // scope a standing grant names (standingScope), or null. The router
+    // compares them at start and at a held card's approval.
     let admitted = null;
     // The consent mode the last completed read gave, kept across reads that
     // do not answer: a D134 grant lives only while it is "on".
@@ -579,7 +596,14 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         role = { folder: location.folder, value };
         const unconfirmed = reach.kind === "satellite" && reach.cause !== "setting-invalid" ? confirmCause(status.answer.forward_confirm) : null;
         const mode = unconfirmed === "" ? status.answer.forward_confirm : null;
-        admitted = mode === null ? null : Object.freeze({ home: role.folder, main: role.value, mode });
+        let scope = null;
+        if (mode !== null) {
+            // A home the package cannot resolve offers no Always allow; the
+            // card still asks for the request.
+            try { scope = standingScope(status.answer, mode, location.folder, role.value); }
+            catch (error) { log("jarvis: satellite=standing cause=" + (error.code || "unexpected")); }
+        }
+        admitted = mode === null ? null : Object.freeze({ home: role.folder, main: role.value, mode, standing: scope });
         // Only on mode creates a grant, and Stop is not offered outside it,
         // so leaving on retires the grant: a later on needs a new
         // confirmation (docs/architecture/jarvis.md § Consent).

@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-30
 
-**Status**: Active
+**Status**: Active (`fleet.forward` takes no Always allow key → [D148](D148-standing-forward-consent.md))
 
 **Research**: [VGS-2665](https://linear.app/vanillagreen/issue/VGS-2665), following KEN-5339, which moved the forward consent rule into the Jarvis package
 

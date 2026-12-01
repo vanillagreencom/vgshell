@@ -22,6 +22,12 @@ const cancel = { ...intent, intent: "cancel", id };
 const always = { ...intent, intent: "always", id, digest: "a".repeat(64), always: true };
 const allow = { v: 1, type: "allow", gen: 0, revision: hello.revision, grant: "shell.line:exec:/home/user/project", label: "Run commands in /home/user/project" };
 const saved = [{ grant: allow.grant, label: allow.label }];
+// A forward's saved row also keeps the Yes that saved it, which the Jarvis
+// package compares with each standing record (D148).
+const forwardConfirmation = { ref: "vgs-audit:2026-10-01T00:00:00.000Z#1:2", at: "2026-10-01T00:00:00.000Z", method: "voice" };
+const forwardAllow = { ...allow, grant: "fleet.forward:" + "a".repeat(64), label: "Forward any request to Jarvis main at cachy:/home/u/Jarvis",
+    confirmation: forwardConfirmation };
+const forwardSaved = { grant: forwardAllow.grant, label: forwardAllow.label, confirmation: forwardConfirmation };
 const shown = { v: 1, type: "shown", gen: 0, revision: hello.revision, id };
 const indicator = { v: 1, type: "indicator", gen: 0, revision: hello.revision, shown: true, bar: "gone" };
 const status = { v: 1, type: "status", gen: 0, revision: hello.revision, daemon: "ready", causes: [], cautions: [] };
@@ -392,6 +398,13 @@ const cases = [
     ["allow-grant-control", changed(allow, { grant: "a\nb" }), "daemon", "allow"],
     ["allow-label-separator", changed(allow, { label: "a\u2028b" }), "daemon", "allow"],
     ["allow-grant-c1", changed(allow, { grant: "a\u0085b" }), "daemon", "allow"],
+    ["allow-confirmation-unforwarded", changed(allow, { confirmation: forwardConfirmation }), "daemon", "allow"],
+    ["allow-forward-unconfirmed", changed(forwardAllow, { confirmation: undefined }), "daemon", "allow"],
+    ["allow-forward-method", changed(forwardAllow, { confirmation: { ...forwardConfirmation, method: "words" } }), "daemon", "allow"],
+    ["allow-forward-caller", changed(forwardAllow, { confirmation: { ...forwardConfirmation, caller: "unproved" } }), "daemon", "allow"],
+    ["allow-forward-ref", changed(forwardAllow, { confirmation: { ...forwardConfirmation, ref: "transcript:1" } }), "daemon", "allow"],
+    ["allow-forward-at", changed(forwardAllow, { confirmation: { ...forwardConfirmation, at: "2026-10-01T00:00:00+00:00" } }), "daemon", "allow"],
+    ["always-allow-forward-unconfirmed", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: forwardSaved.grant, label: forwardSaved.label }] } }), "shell", "always-allow"],
     ["always-allow-item", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: "a" }] } }), "shell", "always-allow"],
     ["always-allow-repeat", changed(hello, { settings: { ...hello.settings, alwaysAllow: saved.concat(saved) } }), "shell", "always-allow"],
     ["cancel-shape", changed(cancel, { digest: confirm.digest }), "shell", "shape-cancel"],
@@ -668,7 +681,7 @@ assert.equal(Protocol.accept(changed(intent, { intent: "main-host-read" }), "she
     assert.equal(Protocol.ROW_ID_UNPRINTABLE.source, TuiArguments.CONTROL_CHARACTER.source, "a grant key meets the row id judge");
 }
 for (const [message, direction] of [
-    [allow, "daemon"],
+    [allow, "daemon"], [forwardAllow, "daemon"],
     [taskOpen, "shell"], [{ ...taskOpen, task: "a".repeat(64) }, "shell"],
     [taskOpened, "daemon"], [{ ...taskOpened, task: "a".repeat(64), answer: "a".repeat(40) }, "daemon"],
     [{ ...taskList, rows: [] }, "daemon"], [{ ...auditFailures, rows: [] }, "daemon"],
@@ -683,12 +696,15 @@ for (const failure of [null, 1, -1, Number.MAX_SAFE_INTEGER, "lost", "reported-f
 // hand-edited row the judge would refuse never stops the daemon.
 assert.equal(JSON.stringify(Protocol.grantList([saved[0], { grant: "a" }, saved[0], { ...saved[0], label: "" }, "x"])), JSON.stringify(saved));
 assert.equal(JSON.stringify(Protocol.grantList(null)), "[]");
+// Only a forward's row holds a confirmation, and it must hold one.
+assert.equal(JSON.stringify(Protocol.grantList([forwardSaved, { grant: forwardSaved.grant.replace(/a$/, "b"), label: forwardSaved.label },
+    { ...saved[0], confirmation: forwardConfirmation }, saved[0]])), JSON.stringify([forwardSaved, saved[0]]));
 // A row the status rows judge refuses never reaches the hello or Settings:
 // a folder named with a line separator or a C1 control.
 assert.equal(JSON.stringify(Protocol.grantList([{ grant: "shell.line:exec:/home/u/a\u2028b", label: "Run commands in /home/u/a\u2028b" },
     { grant: "shell.line:exec:/home/u/c\u0085", label: "Run commands in /home/u/c" }, saved[0]])), JSON.stringify(saved));
 for (const message of [confirm, { ...confirm, source: "button" }, cancel, always, { ...always, always: false }, memoryConfirm, memoryDiscard, shown,
-    { ...hello, settings: { ...hello.settings, alwaysAllow: saved } }])
+    { ...hello, settings: { ...hello.settings, alwaysAllow: saved } }, { ...hello, settings: { ...hello.settings, alwaysAllow: [forwardSaved].concat(saved) } }])
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(message), "shell")), JSON.stringify(message));
 for (const shown of [false, true])
     assert.equal(Protocol.accept(changed(indicator, { shown }), "shell").shown, shown);

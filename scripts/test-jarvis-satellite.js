@@ -114,7 +114,7 @@ world(async () => {
             // withdraws the offer, and the reading names why. Stop retires
             // only an on-mode grant, so off mode does not offer it.
             const offRoute = s.executor.forwardRoute();
-            assert.deepEqual(offRoute, { home: h.folder, main: "cachy:" + h.folder, mode: "off" }, "the package default admits the route");
+            assert.deepEqual(offRoute, { home: h.folder, main: "cachy:" + h.folder, mode: "off", standing: null }, "the package default admits the route");
             for (const [confirm, want, cause] of [["on", "on", ""], [null, null, "package-old"], ["invalid", null, "forward-confirm-invalid"], ["off", "off", ""]]) {
                 h.state({ main: "cachy:" + h.folder, forward_confirm: confirm });
                 const read = await s.executor.readForwardRoute();
@@ -894,6 +894,125 @@ world(async () => {
         }
     }
 
+    // The installed package's own forward, minus its SSH: the real
+    // Forwarder with every host call finding the main unreachable, so a
+    // forward it accepts stays queued. ARGS: {lib, home, main, state,
+    // action: "forward" with record, or "drain"}. It prints the answer and
+    // the outbox entries, or the refusal's key.
+    const PACKAGE_FORWARD = `
+import json, sys
+from pathlib import Path
+args = json.loads(sys.argv[1])
+sys.path.insert(0, args["lib"])
+import forward, watch
+# Each drain pass is the watch loop's next one, past its retry interval.
+watch.FORWARD_EVERY_SECS = 0
+f = object.__new__(forward.Forwarder)
+# jarvis-session resolves --home as forward.py main does.
+f.home = str(Path(args["home"]).resolve(strict=True))
+f.destination, f.forward_confirm, f.reach, f.deadline = args["main"], "on", None, float("inf")
+f.settings = {"JARVIS_MAIN_HOST": args["main"], "JARVIS_FORWARD_CONFIRM": "on"}
+f.role = watch.role(f.settings)
+f.outbox = forward.Outbox(f.home, Path(args["state"]))
+f.host = lambda script, call, data=None: (forward.UNREACHABLE, "fixture")
+try:
+    answer = f.forward(args["record"]) if args["action"] == "forward" else f.send()
+    print(json.dumps({"answer": answer, "entries": f.outbox.read()["entries"]}))
+except forward.Refusal as refusal:
+    print(json.dumps({"refused": refusal.args[0]}))
+`;
+
+    // A route takes a standing scope only from a package whose forward and
+    // drain both report standing support in on mode, with the home resolved
+    // as the package resolves it. A grant saved from it passes the
+    // package's own checks; a standing record cites it until its row is
+    // removed or the main changes, and sends nothing an operation needs.
+    async function standingConsent(Satellite) {
+        const Policy = require(path.join(backend, "Policy.js"));
+        const real = fs.mkdtempSync(path.join(process.env.HOME, "standing-home-"));
+        const linked = path.join(process.env.HOME, "standing-link-" + crypto.randomUUID());
+        fs.symlinkSync(real, linked);
+        const main = "cachy:/srv/jarvis";
+        const config = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "standing-config-"));
+        const state = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "standing-state-"));
+        const records = [];
+        let support, mode;
+        const reply = answer => ({ kind: "exited", code: 0, stdout: JSON.stringify(answer), stderr: "" });
+        const s = Satellite.create({ home: () => linked, environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+            publish() {}, log() {}, clock: { set() { return {}; }, clear() {} },
+            place: folder => ({ folder, command: "/fixture/session" }),
+            run: async (_file, argv) => {
+                if (argv.includes("main-host")) return reply({ JARVIS_MAIN_HOST: main });
+                if (argv.includes("--record")) {
+                    records.push(JSON.parse(fs.readFileSync(argv[argv.indexOf("--record") + 1], "utf8")));
+                    return reply({ v: 1, request: records.at(-1).request.ref, key: "forward-" + "0".repeat(64), state: "delivered", forwarded: "1", cause: null });
+                }
+                return reply({ v: 1, role: "satellite", main: "cachy", reachable: true, cause: null, checked_at: null,
+                    forward_confirm: mode, ...(support === undefined ? {} : { standing: support }) });
+            } });
+        const scope = { home: fs.realpathSync(real), main };
+        const both = { forward: true, drain: true };
+        let route;
+        try {
+            for (const [label, value, readMode, want] of [
+                ["a package before the field", undefined, "on", null],
+                ["a drain that has not collected", { forward: true, drain: null }, "on", null],
+                ["an older drain", { forward: true, drain: false }, "on", null],
+                ["a forward that takes none", { forward: false, drain: true }, "on", null],
+                ["an unread field", true, "on", null],
+                ["off mode, where the package refuses a standing record", both, "off", null],
+                ["both take one", both, "on", scope]
+            ]) {
+                [support, mode] = [value, readMode];
+                route = await s.executor.readForwardRoute();
+                assert.deepEqual(route, { home: linked, main, mode: readMode, standing: want }, "standing scope: " + label);
+            }
+            const call = { id: "fleet.forward", args: { text: "Rebase the lanes." } };
+            const key = Policy.decide(call, { profile: "standard", locked: false, taint: { kind: "clean" },
+                forwardMode: route.mode, forwardScope: route.standing }).grant;
+            // Save: the daemon's audited Yes reaches the shell, which keeps
+            // the row grantList admits in the user shell.json.
+            const own = { ref: "vgs-audit:2026-11-30T08:10:36.642Z#7:3", at: "2026-11-30T08:10:36.642Z", method: "voice" };
+            const allow = Protocol.accept(JSON.stringify({ v: 1, type: "allow", gen: 7, revision: "a".repeat(64), grant: key,
+                label: "Forward any request to Jarvis main at " + main, confirmation: own }), "daemon");
+            const settings = path.join(config, "vgshell/shell.json");
+            fs.mkdirSync(path.dirname(settings), { recursive: true });
+            const saveRows = rows => fs.writeFileSync(settings, JSON.stringify({ version: 1,
+                plugins: [{ id: "vgs.jarvis", alwaysAllow: Protocol.grantList(rows) }] }));
+            saveRows([{ grant: allow.grant, label: allow.label, confirmation: allow.confirmation }]);
+            // Reuse: the router's standing consent, through the executor.
+            const standing = { ...own, scope: "standing", setting: "vgs.jarvis.alwaysAllow", key };
+            const request = { ref: "vgs-audit:2026-11-30T09:00:00.000Z#8:1", at: "2026-11-30T09:00:00.000Z" };
+            assert.equal((await new Promise(resolve => s.executor.start(call, resolve, () => ({ kind: "allow" }), undefined,
+                { request, confirmation: standing, session: null }))).outcome, "completed");
+            assert.deepEqual(records.at(-1), { v: 1, request: { ...request, text: call.args.text }, confirmation: standing },
+                "a standing record cites the saved confirmation and names no session, caller or operation");
+            const recordFile = path.join(state, "record.json");
+            fs.writeFileSync(recordFile, JSON.stringify(records.at(-1)));
+            const packageRun = (action, destination = main) => {
+                const run = cp.spawnSync("python3", ["-I", "-c", PACKAGE_FORWARD, JSON.stringify({ lib: packageLib, home: linked,
+                    main: destination, state, action, record: recordFile })], { encoding: "utf8",
+                    // The package runs system tools such as date (watch.py epoch).
+                    env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: process.env.HOME, XDG_CONFIG_HOME: config } });
+                assert.equal(run.status, 0, "the package driver runs: " + run.stderr);
+                return JSON.parse(run.stdout);
+            };
+            const sent = packageRun("forward");
+            assert.equal(sent.answer?.state, "queued", "the package accepts the standing record: " + JSON.stringify(sent));
+            const entry = sent.entries.find(item => item.request === request.ref);
+            assert.equal(entry.text.split("\n")[0], "forwarded-confirmation: caller=unproved",
+                "the main reads a sent request whose caller is unproved, approving no operation");
+            assert.deepEqual(packageRun("forward", "other:/srv/jarvis"), { refused: "stop" }, "another main does not take the grant");
+            // Removal: the next drain pass closes the queued forward, and a
+            // new forward under the removed grant is refused.
+            saveRows([]);
+            const drained = packageRun("drain");
+            assert.deepEqual(drained.entries.find(item => item.request === request.ref).cause, "stop", "removing the row stops a queued retry");
+            fs.rmSync(path.join(state, "forward.json"));
+            assert.deepEqual(packageRun("forward"), { refused: "stop" }, "a removed grant sends nothing");
+        } finally { await s.close(); }
+    }
+
     // While the daemon does not run, the service reads the role once
     // through this owner's own read, by its command line: one JSON line.
     function readAlone() {
@@ -939,6 +1058,8 @@ world(async () => {
     console.log("case=grant-ends passed");
     await stopRegrant(require(satelliteFile));
     console.log("case=stop-regrant passed");
+    await standingConsent(require(satelliteFile));
+    console.log("case=standing-consent passed");
 
     const sessionFile = path.join(backend, "SessionCommand.js");
     for (const [name, file, needle, replacement, check] of [
