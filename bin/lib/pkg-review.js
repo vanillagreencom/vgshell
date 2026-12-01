@@ -977,8 +977,9 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             } else failure = plan.state === "missing" ? plan.label + " is not installed." : "No review agent is installed.";
             if (plan.agent !== null) tried.push(plan.agent);
             const other = noSignedIn ? undefined : judge.REVIEW_AGENTS.find(agent => !tried.includes(agent.id) && available(agent.id));
-            const none = !noSignedIn && other === undefined && plan.state !== "none" ? NO_AGENT : "";
-            answer = await ui("agent-failed", failure, other ? other.label : "", none);
+            const none = other === undefined && plan.state !== "none" ? NO_AGENT : "";
+            const exhausted = noSignedIn ? "" : none;
+            answer = await ui("agent-failed", failure, other ? other.label : "", exhausted);
             if (answer.cancelled) return cancelled(run, answer.status);
             if (other && answer.value === "Use " + other.label) {
                 plan = judge.reviewPlan({ agent: other.id, command: "" }, foundAgents({}));
@@ -988,7 +989,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             if (answer.value === "Install without review") break;
             if (answer.value !== "Skip AUR packages") refuse("review=choice-invalid");
             // A line of its own: failureLines cuts one line at FAILURE_LINE_MAX.
-            return outcome(run, { kind: "skipped", sentence: (none || failure) + "\nYou chose to skip the AUR packages." });
+            return outcome(run, { kind: "skipped", sentence: (exhausted || failure) + "\nYou chose to skip the AUR packages." });
         }
         const concerns = new Map();
         for (const flag of [...(verdict?.flags || []), ...deterministic]) {
