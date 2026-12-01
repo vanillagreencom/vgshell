@@ -68,14 +68,17 @@ world(async () => {
             return { target: observed, text: { effective: [] },
                 key: { request: call.args.chord, chord, effective: [], emitted: chord, emittedEffective: [] } };
         };
-        // The saved Always allow keys, and those a Yes with the box saved.
+        // The saved Always allow keys, the confirmations saved forward keys
+        // hold, and those a Yes with the box saved.
         let allowed = [];
+        let confirmations = new Map();
         const saved = [];
         const router = implementation.create({ session, state: () => runner.state,
             dispatch: e => runner.dispatch(e), context: () => ({
-                profile, locked, allowed, get denied() { return denied(); } }),
+                profile, locked, allowed, saved: confirmations, get denied() { return denied(); } }),
             audit, result: value => results.push(value), release: options.release, forwarding: options.forwarding,
-            allow: (grant, label) => saved.push({ grant, label, rows: rows().length }) });
+            allow: (grant, label, confirmation) => saved.push({ grant, label, rows: rows().length,
+                ...(confirmation === undefined ? {} : { confirmation }) }) });
         Object.assign(ports, router.ports);
         for (const executor of ["windows", "compositor", "files", "input", "sandbox", "browser", "harness", "vision"]) {
             if (executor === "browser" && options.browser) continue;
@@ -134,10 +137,11 @@ world(async () => {
             time: value => { at = value; }, lock: value => { locked = value; }, target: value => { target = value; },
             deliveryTarget: value => { deliveryTarget = value; },
             profile: value => { profile = value; },
-            allow: value => { allowed = value; }, saved,
+            allow: value => { allowed = value; }, saved, keep: value => { confirmations = value; },
             builds: () => builds };
     }
-    const ON_ROUTE = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on" });
+    // A package that accepts no standing record, as Satellite.js reads it.
+    const ON_ROUTE = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on", standing: null });
     const OFF_ROUTE = Object.freeze({ ...ON_ROUTE, mode: "off" });
     function registerForward(router, start, forwardRoute = () => ON_ROUTE, readForwardRoute = forwardRoute) {
         router.register("satellite", { commands: [], timeoutMs: 1000, cancellable: false, available: () => true,
@@ -1429,6 +1433,74 @@ esac
             assert.equal(w.results.at(-1).outcome, "completed", "the replacement keeps its executor reservation");
             assert.equal(w.results.at(-1).results[0].id, "local-stop");
         }],
+        // Always allow on a forward (D148): a card offers it only where the
+        // package accepts a standing record; a Yes with the box saves the
+        // route's key with that Yes's own confirmation; the key then sends
+        // a clean turn's request with no card, citing that confirmation as
+        // standing; a tainted turn, removing it, or another main asks again;
+        // a live-session grant's card offers no box.
+        ["fleet-forward-always", async implementation => {
+            const key = "fleet.forward:9fd60af88ed6caf4b823da9f215598a258fd72d590f77d7c46106191f19350f7";
+            const standing = Object.freeze({ ...ON_ROUTE, standing: Object.freeze({ home: "/fixture/home", main: "main:/fixture/home" }) });
+            const binding = Object.freeze({ id: "vgs-voice:fixture", name: "Jarvis Voice fixture", home: "/fixture/home", main: "main:/fixture/home" });
+            const w = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
+            let current = ON_ROUTE;
+            const sent = [];
+            registerForward(w.router, (_call, done, authorize, _origin, consent) => {
+                assert.equal(authorize().kind, "allow");
+                sent.push(consent);
+                done({ outcome: "completed", content: "Completed: forwarded." });
+            }, () => current);
+            const cancel = () => { w.dispatch({ type: "approval-cancel", gen: w.runner.state.gen, id: w.runner.state.approval.id }); w.newTurn(); };
+            assert.equal((await w.call("fleet.forward", { text: "No standing package." })).kind, "held");
+            assert.equal(w.runner.state.approval.grantable, false, "a package that takes no standing record gets no box");
+            cancel();
+            current = standing;
+            assert.equal((await w.call("fleet.forward", { text: "Rebase the lanes." })).kind, "held");
+            assert.deepEqual([w.runner.state.approval.grantable, w.runner.state.approval.label],
+                [true, "Forward any request to Jarvis main at main:/fixture/home"], "the card names the main its key covers");
+            w.show(); w.time(700); w.always(); await confirmForward(w);
+            const first = w.rows().filter(row => row.tool === "fleet.forward" && row.outcome === "pending").at(-1);
+            const own = { ref: "vgs-audit:" + first.time + "#" + first.gen + ":" + first.op, at: first.time, method: "physical" };
+            assert.deepEqual(sent[0]?.confirmation, own, "the saving forward sends under its own confirmation");
+            assert.deepEqual(w.saved.map(row => [row.grant, row.confirmation]), [[key, own]], "the Yes with the box saves the key with that Yes");
+            assert.deepEqual(first.standing, ["fleet.forward"], "its row names the key's kind");
+            w.newTurn();
+            w.allow([key]);
+            w.keep(new Map([[key, own]]));
+            assert.equal((await w.call("fleet.forward", { text: "Later request." })).kind, "proposed", "the saved key sends a clean turn's request with no card");
+            assert.deepEqual(sent.at(-1).confirmation, { ...own, scope: "standing", setting: "vgs.jarvis.alwaysAllow", key },
+                "a reused grant cites the confirmation that saved it");
+            const row = w.rows().filter(entry => entry.tool === "fleet.forward" && entry.outcome === "pending").at(-1);
+            assert.deepEqual([row.decision, row.confirmed, row.standing], ["allow", "none", ["fleet.forward"]]);
+            assert.notEqual(sent.at(-1).request.ref, own.ref, "each request keeps its own audit identity");
+            w.newTurn();
+            w.router.observe(w.runner.state.turn, ["web"]);
+            assert.equal((await w.call("fleet.forward", { text: "Outside content." })).kind, "held", "a tainted turn asks under the saved key");
+            cancel();
+            w.allow([]);
+            w.keep(new Map());
+            assert.equal((await w.call("fleet.forward", { text: "Session grant.", scope: "session" })).kind, "held");
+            assert.equal(w.runner.state.approval.grantable, false, "a live-session grant's card offers no box");
+            cancel();
+            w.allow([key]);
+            w.keep(new Map([[key, own]]));
+            assert.equal(fs.readFileSync(path.join(w.directory, "audit/2026-10-01.jsonl"), "utf8").includes(key.slice("fleet.forward:".length)),
+                false, "no audit row holds the key's digest");
+            current = Object.freeze({ ...standing, main: "other:/fixture/home", standing: Object.freeze({ ...standing.standing, main: "other:/fixture/home" }) });
+            assert.equal((await w.call("fleet.forward", { text: "Another main." })).kind, "held", "another main asks again");
+            cancel();
+            current = standing;
+            w.allow([]);
+            w.keep(new Map());
+            assert.equal((await w.call("fleet.forward", { text: "Removed." })).kind, "held", "a removed key asks again");
+            cancel();
+            // A key whose row changed after Policy allowed it starts nothing.
+            const before = sent.length;
+            w.allow([key]);
+            assert.equal((await w.call("fleet.forward", { text: "Row gone." })).kind, "proposed");
+            assert.deepEqual([sent.length, w.refusal().reason], [before, "policy-changed"]);
+        }],
         ["fleet-session-consent", async implementation => {
             let binding = Object.freeze({ id: "vgs-voice:session", name: "Jarvis Voice session", home: "/fixture/home", main: "main:/fixture/home" });
             const w = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
@@ -1616,7 +1688,7 @@ esac
             ["forward-confirmed", "Tools.js", 'effect: "external", executor: "satellite"', 'effect: "exec", executor: "satellite"', "ToolRouter.js", "fleet-forward"],
             ["forward-once", "Tools.js", 'executor: "satellite", command: null, once: true,', 'executor: "satellite", command: null,', "ToolRouter.js", "fleet-forward"],
             ["forward-session-grant", "Policy.js", 'context.forwardGranted === true', 'false', "ToolRouter.js", "fleet-session-consent"],
-            ["forward-session-taint", "Policy.js", 'return clean && context.forwardGranted === true', 'return context.forwardGranted === true', "ToolRouter.js", "fleet-session-consent"],
+            ["forward-session-taint", "Policy.js", 'if (clean && context.forwardGranted === true) return', 'if (context.forwardGranted === true) return', "ToolRouter.js", "fleet-session-consent"],
             ["request-satellite-offer", "ComputerHelp.js", "            if (!main()) return false;\n", "", "ComputerHelp.js", "fleet-request"],
             ["request-satellite-start", "ComputerHelp.js", '        if (!main()) return failed("satellite");\n', "", "ComputerHelp.js", "fleet-request"]
         ]) {

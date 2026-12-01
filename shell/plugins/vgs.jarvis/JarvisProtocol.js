@@ -257,11 +257,28 @@ function printable(value, min, max) {
 // Policy.releaseGrants), a status row id of 1 to 256 characters, and its
 // Settings line, of at most 60 (PluginLogic.js STATUS_LABEL_MAX): what
 // PluginLogic.statusRowFits takes, so publishing a saved row never fails.
+// A forward's key, in the form the Jarvis package checks (forward.py
+// STANDING_KEY), also holds the confirmation that saved it, which the
+// package compares with each standing record (forward.py saved_standing);
+// no other key holds one (D148).
 var ALLOW_MAX = 64;
+var FORWARD_GRANT = /^fleet\.forward:[0-9a-f]{64}$/;
 function grantItem(value) {
-    return object(value) && Object.keys(value).sort().join(",") === "grant,label"
+    var forward = object(value) && typeof value.grant === "string" && FORWARD_GRANT.test(value.grant);
+    return object(value) && Object.keys(value).sort().join(",") === (forward ? "confirmation,grant,label" : "grant,label")
         && typeof value.grant === "string" && value.grant.length >= 1 && Array.from(value.grant).length <= 256
-        && !ROW_ID_UNPRINTABLE.test(value.grant) && statusLine(value.label, 60);
+        && !ROW_ID_UNPRINTABLE.test(value.grant) && statusLine(value.label, 60)
+        && (!forward || grantConfirmation(value.confirmation));
+}
+
+// The Yes a forward's Always allow saved: the start row's own reference and
+// time, as the forward record cites them (forward.py REFERENCE, INSTANT),
+// and how the user confirmed (forward.py METHODS).
+function grantConfirmation(value) {
+    return object(value) && Object.keys(value).sort().join(",") === "at,method,ref"
+        && typeof value.ref === "string" && /^vgs-audit:[A-Za-z0-9._:@#+\/=-]{1,200}$/.test(value.ref)
+        && typeof value.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(value.at)
+        && (value.method === "voice" || value.method === "physical");
 }
 
 // The well-formed items of the saved alwaysAllow setting, first ALLOW_MAX,
@@ -274,7 +291,12 @@ function grantList(value) {
         if (!grantItem(item) || Object.prototype.hasOwnProperty.call(seen, item.grant)) return false;
         seen[item.grant] = true;
         return true;
-    }).slice(0, ALLOW_MAX).map(function (item) { return { grant: item.grant, label: item.label }; });
+    }).slice(0, ALLOW_MAX).map(function (item) {
+        var row = { grant: item.grant, label: item.label };
+        if (item.confirmation !== undefined)
+            row.confirmation = { ref: item.confirmation.ref, at: item.confirmation.at, method: item.confirmation.method };
+        return row;
+    });
 }
 
 function argv(value) {
@@ -1020,8 +1042,11 @@ function accept(line, direction) {
         break;
     case "allow":
         if (direction !== "daemon") fail("direction-allow");
-        keys(message, ["v", "type", "gen", "revision", "grant", "label"], "allow");
-        if (!grantItem({ grant: message.grant, label: message.label })) fail("allow");
+        keys(message, ["v", "type", "gen", "revision", "grant", "label"]
+            .concat(object(message) && message.confirmation !== undefined ? ["confirmation"] : []), "allow");
+        var allowed = { grant: message.grant, label: message.label };
+        if (message.confirmation !== undefined) allowed.confirmation = message.confirmation;
+        if (!grantItem(allowed)) fail("allow");
         break;
     case "forward-notice":
         if (direction !== "shell") fail("direction-forward-notice");

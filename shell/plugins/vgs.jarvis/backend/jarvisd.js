@@ -822,13 +822,19 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     fs.mkdirSync(context.directories.runtime, { recursive: true, mode: 0o700 });
                     // A Yes with Always allow, audited, asks the shell to save
                     // the key in the plugin's alwaysAllow setting; only the
-                    // shell writes settings (configuration.md).
-                    const allow = (grant, label) => {
-                        if (!ending) write({ v: 1, type: "allow", gen: runner.state.gen, revision: context.revision, grant, label });
+                    // shell writes settings (configuration.md). A forward's
+                    // row also keeps the Yes that saved it (D148).
+                    const allow = (grant, label, confirmation) => {
+                        if (!ending) write({ v: 1, type: "allow", gen: runner.state.gen, revision: context.revision, grant, label,
+                            ...(confirmation === undefined ? {} : { confirmation }) });
                     };
                     const router = ToolRouter.create({ session: Session, state: () => runner.state,
                         dispatch: event => runner.dispatch(event), audit,
                         context: () => ({ profile: context.settings.safetyLevel, locked: context.locked, allowed: context.settings.alwaysAllow.map(row => row.grant),
+                            // The hello's rows passed Protocol.grantList, so a
+                            // forward row holds its confirmation.
+                            get saved() { return new Map(context.settings.alwaysAllow.filter(row => row.confirmation !== undefined)
+                                .map(row => [row.grant, row.confirmation])); },
                             get denied() { return deniedOrNull(); } }),
                         allow,
                         result: value => gate.deliver(value) || bridge.deliver(value) || runner.ports.brain.outcome(value),
@@ -882,6 +888,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         shared: { "vgs-diagnose": require("./Core.js").diagnoseSkill() },
                         home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null });
                     satellite = Satellite.create({ environment: process.env, acceptReach: Protocol.mainReach,
+                        saved: scope => require("./Policy.js").standingForward(scope, context.settings.alwaysAllow.map(row => row.grant)),
                         receipts: { read: () => readRecord("forward-receipts", "forward-receipts.json", 65536, value => value, []),
                             write: rows => storeRecord("forward-receipts", "forward-receipts.json", rows) },
                         runtime: context.directories.runtime, fatal,

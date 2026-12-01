@@ -1,6 +1,7 @@
 // The action and release judges. Routing, approvals, audit and confinement
 // belong to their separate owners.
 "use strict";
+const crypto = require("node:crypto");
 const Tools = require("./Tools.js");
 
 /** @typedef {{kind: "clean"}|{kind: "tainted"}} Taint */
@@ -213,6 +214,10 @@ function textChord(bound, symbols) {
  * key is saved is allowed with it: a physical step, a tainted turn's request
  * and an external one alike. A key that is no settings row id is not named.
  * forwardMode is the package's current consent mode for the admitted route.
+ * forwardScope is that route's {home, main} a standing forward grant names,
+ * home canonical as the package resolves it, or null where the package
+ * accepts no standing record (Satellite.js): then a forward card offers no
+ * Always allow.
  *
  * Allow is not an execution permit: J19 must also enforce held-action
  * serialization, approval and J21's pre-action audit. Rejudge fresh targets
@@ -306,29 +311,38 @@ function decide(call, context) {
         target = { kind: input.target.kind, id: input.target.id };
         if (input.target.kind !== "terminal") scope = input.target.kind + ":" + input.target.id;
     }
-    if (refined.call.id === "fleet.forward") {
+    // The package's consent mode, never the Safety level, decides whether
+    // a forward asks (D147): in on mode it asks as a confirm does.
+    const forward = refined.call.id === "fleet.forward";
+    if (forward) {
         const clean = context.taint.kind === "clean";
         switch (context.forwardMode) {
         case "on":
-            // D134 sending grants cover only clean turns. Tainted turns
-            // still need approval of the exact request in on mode.
-            return clean && context.forwardGranted === true ? { kind: "allow", effect }
-                : { kind: "confirm", effect, physical: false };
+            // D134 sending grants and saved forward keys cover only clean
+            // turns. A tainted turn asks for the exact request (D148).
+            if (clean && context.forwardGranted === true) return { kind: "allow", effect };
+            break;
         case "off":
             // Off removes the package's consent question, so a tainted
-            // request has no per-request approval path.
+            // request has no per-request approval path, and the package
+            // refuses a standing record there.
             return clean ? { kind: "allow", effect } : { kind: "refuse", reason: "turn-taint" };
         default:
             // A legacy, invalid or unread package status carries no authority.
             return { kind: "refuse", reason: "executor-unavailable" };
         }
     }
-    const rule = PROFILES[context.profile][effect];
-    const { key, line } = standing(refined, effect, target, rule === "application" && scope !== null);
+    const rule = forward ? "confirm" : PROFILES[context.profile][effect];
+    const { key, line } = standing(refined, effect, target, rule === "application" && scope !== null, context.forwardScope);
     const grant = line !== null && grantKey(key) ? key : undefined;
+    // A saved forward key covers a clean turn alone, and a live-session
+    // grant's card, whose text says Stop forwarding ends it, offers no box
+    // (D148).
+    const covered = grant !== undefined && allowed.includes(grant) && !(forward && context.taint.kind !== "clean");
+    const offered = forward && refined.call.args.scope === "session" ? undefined : grant;
     // A confirm, unless its key is saved.
-    const asked = (physical, extra = {}) => grant !== undefined && allowed.includes(grant) ? { kind: "allow", effect, grant }
-        : { kind: "confirm", effect, physical, ...extra, ...(grant === undefined ? {} : { grant, line: grantLine(line) }) };
+    const asked = (physical, extra = {}) => covered ? { kind: "allow", effect, grant }
+        : { kind: "confirm", effect, physical, ...extra, ...(offered === undefined ? {} : { grant: offered, line: grantLine(line) }) };
     if (rule === "physical") return asked(true);
     if (context.taint.kind === "tainted" && refined.executor === "memory-write")
         return { kind: "allow", effect };
@@ -371,12 +385,18 @@ function inputApprovalTarget(target) {
  * coding task's also names its agent and account as the call gives them.
  * TaskRunner resolves an omitted one at launch and releases the goal to it
  * through the release gate, whose key names the provider and account, so a
- * changed default asks there. decide() rules on fleet.forward before any
- * key, so it takes none (D147).
+ * changed default asks there. A forward's key is the Jarvis package's own
+ * (forward.py active_standing): `fleet.forward:` and the SHA-256 of the
+ * canonical satellite home, LF and the package's JARVIS_MAIN_HOST, from
+ * FORWARD, the route's scope; a route with none gives no key (D148).
  */
-function standing(refined, effect, target, scoped) {
+function standing(refined, effect, target, scoped, forward) {
     const id = refined.call.id;
     const args = refined.call.args;
+    if (id === "fleet.forward") {
+        const key = forwardKey(forward);
+        return { key, line: key === null ? null : "Forward any request to Jarvis main at " + forward.main };
+    }
     const where = target === null ? "" : (target.kind === "site" ? " on " : " in ") + target.id;
     if (scoped) return { key: target.kind + ":" + escaped(target.id),
         line: target.kind === "site" ? "Click and type anything on " + target.id : "Any input anywhere in " + target.id };
@@ -412,13 +432,31 @@ function standing(refined, effect, target, scoped) {
     return { key, line: Object.hasOwn(lines, id) ? lines[id]() : null };
 }
 
+// The forward key of SCOPE, a route's {home, main}, or null for none.
+function forwardKey(scope) {
+    if (!scope || typeof scope.home !== "string" || scope.home === "" || typeof scope.main !== "string" || scope.main === "")
+        return null;
+    return "fleet.forward:" + crypto.createHash("sha256").update(scope.home + "\n" + scope.main, "utf8").digest("hex");
+}
+
+/**
+ * Whether ALLOWED, the saved Always allow keys, holds the forward key of
+ * SCOPE: a saved grant that outlives a conversation's own permission.
+ */
+function standingForward(scope, allowed) {
+    const key = forwardKey(scope);
+    return key !== null && allowedKeys(allowed).includes(key);
+}
+
 /**
  * What an audit row records of a saved key: its kind with no request value,
- * the tool and effect, the input kind, or the released label.
+ * the tool and effect, the input kind, the forward, or the released label.
+ * A key whose next part is a value, an application's or site's id or a
+ * forward's digest, records its head alone.
  */
 function grantKind(key) {
     const [head, second] = key.split(":");
-    return head === "application" || head === "site" ? head : head + ":" + second;
+    return head === "application" || head === "site" || head === "fleet.forward" ? head : head + ":" + second;
 }
 
-module.exports = { grantKind, grantLine, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };
+module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };

@@ -92,7 +92,8 @@ world(() => {
     // decides a call with ALLOWED, the saved keys, and expects its decision.
     // A key covers its own kind of request alone, and every kind takes one:
     // a networked run, a destructive step and a tainted turn's request too.
-    // A forward to Jarvis main takes none (D134, D139).
+    // A forward's key names its satellite home and main as the Jarvis
+    // package does: each key below is sha256sum's of HOME, LF and MAIN.
     const otherFolder = path.join(home, "elsewhere");
     fs.mkdirSync(otherFolder, { recursive: true });
     const networked = call("shell.line", { line: "echo literal", cwd: project, network: true });
@@ -117,6 +118,10 @@ world(() => {
     const literal = { ...context, denied: { inspectPaths: pairs => ({ kind: "paths",
         paths: pairs.map(([file, role]) => ({ kind: "path", path: file, exists: role === "remove", execution: false })) }) } };
     const writeBoth = "harness.files:persistent:write=" + shortNew + ":write=" + second;
+    const scope = { home: "/home/u/Jarvis", main: "cachy:/home/u/Jarvis" };
+    const forwardKey = "fleet.forward:9c8b4f01145e5f412c570153a3ef9c7ca69991cbda6cf4a325dcc4df30a1ca87";
+    const forwardLine = "Forward any request to Jarvis main at cachy:/home/u/Jarvis";
+    const forwardOn = { forwardMode: "on", forwardScope: scope };
     const grantRows = [
         ["exec asks with its key", effects.exec, [], {}, asks("exec", false, keys.exec, lines.exec)],
         ["exec under its key is allowed", effects.exec, [keys.exec], {}, { kind: "allow", effect: "exec", grant: keys.exec }],
@@ -154,7 +159,26 @@ world(() => {
         ["a split across fields is not one list", harnessFiles([shortNew], [second]), [writeBoth], { ...literal, profile: "cautious" },
             asks("persistent", false, "harness.files:persistent:write=" + shortNew + ":move=" + second,
                 "Move and write any text to files: " + second + "; " + shortNew)],
-        ["a forward takes no key", forward, [netKey, "fleet.forward:external"], { forwardMode: "on" }, { kind: "confirm", effect: "external", physical: false }]
+        ["a forward asks with its home and main's key", forward, [], forwardOn, asks("external", false, forwardKey, forwardLine)],
+        ["a forward under its key is allowed", forward, [forwardKey], forwardOn, { kind: "allow", effect: "external", grant: forwardKey }],
+        ["a tainted turn's forward asks under its key", forward, [forwardKey], { ...forwardOn, taint: { kind: "tainted" } },
+            asks("external", false, forwardKey, forwardLine)],
+        ["a live-session grant's card offers no box", call("fleet.forward", { text: "status", scope: "session" }), [], forwardOn,
+            { kind: "confirm", effect: "external", physical: false }],
+        ["a saved key covers a clean live-session request", call("fleet.forward", { text: "status", scope: "session" }), [forwardKey], forwardOn,
+            { kind: "allow", effect: "external", grant: forwardKey }],
+        ["another main asks again", forward, [forwardKey], { ...forwardOn, forwardScope: { ...scope, main: "other:/home/u/Jarvis" } },
+            asks("external", false, "fleet.forward:eb5d9d1477bfd97499e815c8d0745bafd8c3edb6a40ccaf123a64d30fbd3c932",
+                "Forward any request to Jarvis main at other:/home/u/Jarvis")],
+        ["another home asks again", forward, [forwardKey], { ...forwardOn, forwardScope: { ...scope, home: "/home/u/Elsewhere" } },
+            asks("external", false, "fleet.forward:af36e28641c7f05b6ef6bda7320bb6d9e1ebc2dc76f9bb6df6f9c778684735b5", forwardLine)],
+        ["a package that takes no standing record gives no key", forward, [forwardKey], { ...forwardOn, forwardScope: null },
+            { kind: "confirm", effect: "external", physical: false }],
+        ["a live-session grant still covers a clean forward", forward, [forwardKey], { ...forwardOn, forwardGranted: true },
+            { kind: "allow", effect: "external" }],
+        ["off mode keeps no card and uses no key", forward, [forwardKey], { ...forwardOn, forwardMode: "off" }, { kind: "allow", effect: "external" }],
+        ["off mode refuses a tainted forward under a key", forward, [forwardKey], { ...forwardOn, forwardMode: "off", taint: { kind: "tainted" } },
+            { kind: "refuse", reason: "turn-taint" }]
     ];
     assert.deepEqual(Policy.decide(harnessFiles([existing]), context).grant, writeExisting, "always allow: an overwrite's key names its role");
     // A line's cut shortens path text alone: every role and wildcard word
@@ -218,8 +242,8 @@ world(() => {
         assert.equal(Policy.decide(call("shell.line", { line: "echo literal", cwd: odd, network: false }), context).grant,
             keyed ? "shell.line:exec:cwd=" + odd : undefined, "always allow: a key only a row id can hold: " + JSON.stringify(name));
     }
-    assert.deepEqual(["shell.line:exec:cwd=/x", "application:a", "site:https%3A//a", "release:screen:recipient=p|a|https%3A//o"].map(Policy.grantKind),
-        ["shell.line:exec", "application", "site", "release:screen"], "an audit names a key's kind alone");
+    assert.deepEqual(["shell.line:exec:cwd=/x", "application:a", "site:https%3A//a", "release:screen:recipient=p|a|https%3A//o", forwardKey].map(Policy.grantKind),
+        ["shell.line:exec", "application", "site", "release:screen", "fleet.forward"], "an audit names a key's kind alone");
     // A key's line is one the status rows judge takes as a label: one line
     // of at most 60 UTF-16 units, cut before a whole character.
     for (const [name, text, line] of [

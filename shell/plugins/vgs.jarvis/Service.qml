@@ -820,12 +820,15 @@ Item {
     }
 
     // The daemon's audited Yes with Always allow: the key joins the saved
-    // list. A full list or a refused write saves nothing and says so.
+    // list, a forward's with the confirmation the Jarvis package checks
+    // (D148). A full list or a refused write saves nothing and says so.
     function saveGrant(message) {
         const list = Protocol.grantList(shell.settings.alwaysAllow);
         if (list.some(item => item.grant === message.grant)) return;
+        const row = { grant: message.grant, label: message.label };
+        if (message.confirmation !== undefined) row.confirmation = message.confirmation;
         const answer = list.length >= Protocol.ALLOW_MAX ? "refused: always-allow=full limit=" + Protocol.ALLOW_MAX
-            : shell.configure.set("alwaysAllow", list.concat([{ grant: message.grant, label: message.label }]));
+            : shell.configure.set("alwaysAllow", list.concat([row]));
         if (answer === "ok") return;
         console.warn("jarvis: always-allow=" + answer);
         notice({ title: "Always allow not saved", tone: "warning", icon: "vgs-letter-j",
