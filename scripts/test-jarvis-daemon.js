@@ -2667,7 +2667,16 @@ async function inside() {
 
 async function main() {
     if (process.argv[2] === "--inside") return inside();
-    const parent = os.tmpdir();
+    const fresh = process.argv[2] === "--fresh";
+    if (!fresh) {
+        const fence = cp.spawnSync(path.join(tree, "scripts/smoke/gpu-fence.sh"), ["--check"], { stdio: "ignore" });
+        const mount = fence.status === 0 && cp.spawnSync("/usr/bin/stat", ["-f", "-c", "%T", "/tmp"], { encoding: "utf8" });
+        if (!mount || mount.status !== 0 || mount.stdout.trim() !== "tmpfs")
+            throw new Error("test-jarvis-daemon: private /tmp not verified; run through scripts/smoke/gpu-fence.sh --fresh");
+    }
+    // Fleet setup walks up to look for .git. Start the export in the world's
+    // private /tmp, not its TMPDIR, which can sit inside the linked checkout.
+    const parent = fresh ? os.tmpdir() : "/tmp";
     fs.mkdirSync(parent, { recursive: true });
     const root = fs.mkdtempSync(path.join(parent, "jd-"));
     try {
@@ -2675,8 +2684,8 @@ async function main() {
         // fails there, so its run is the one run of every case and control;
         // freshSuite fails with that run's output when a case fails.
         const launcher = path.join(tree, "scripts/lib/jarvis-env.sh");
-        const env = { PATH: "/usr/bin:/bin", HOME: root, JARVIS_TEST_SCRATCH_ROOT: os.tmpdir() };
-        if (process.argv[2] !== "--fresh") {
+        const env = { PATH: "/usr/bin:/bin", HOME: root, JARVIS_TEST_SCRATCH_ROOT: parent };
+        if (!fresh) {
             // Here, not in the export's run, so the row prints the control's line.
             fs.mkdirSync(path.join(root, "hung"));
             hungWorldControl(launcher, path.join(root, "hung"), env);

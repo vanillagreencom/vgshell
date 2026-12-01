@@ -14,6 +14,7 @@ const path = require("path");
 const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 const { spawnSync } = require("node:child_process");
+const assert = require("node:assert/strict");
 
 const LOGIC = path.join(__dirname, "..", "shell", "Core", "PluginLogic.js");
 const LUCIDE = path.join(__dirname, "..", "shell", "Ui", "icons", "Lucide.js");
@@ -149,6 +150,17 @@ function assertOutsideWorktree(directory) {
         throw new Error("test scratch must be outside the worktree: " + directory);
 }
 
+// TMPDIR can be in the checkout. Use /tmp only in a verified mount world.
+const fence = spawnSync(path.join(__dirname, "smoke", "gpu-fence.sh"), ["--check"], { stdio: "ignore" });
+const mount = fence.status === 0 && spawnSync("/usr/bin/stat", ["-f", "-c", "%T", "/tmp"], { encoding: "utf8" });
+if (!mount || mount.status !== 0 || mount.stdout.trim() !== "tmpfs")
+    throw new Error("test-plugin-status: private /tmp not verified; run through scripts/smoke/gpu-fence.sh --fresh");
+const CONTROL_SCRATCH = "/tmp";
+
+// A caller that inherits an in-tree TMPDIR must still be refused.
+assert.throws(() => assertOutsideWorktree(__dirname), error => error.constructor === Error && error.code === undefined);
+console.log("test-plugin-status: control=in-tree-scratch refused");
+
 // Execute the probe's completion handler too: a retired publication must not
 // schedule the next probe after suppressing its refreshed signal.
 function completeReader(root, source) {
@@ -159,7 +171,7 @@ function completeReader(root, source) {
 
 function continuationChecks(logic, check, sourceChanges = {}) {
     const sources = Object.assign({}, READER_SOURCES, sourceChanges);
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-status-effects-"));
+    const scratch = fs.mkdtempSync(path.join(CONTROL_SCRATCH, "vgs-status-effects-"));
     let sequence = 0;
     try {
         assertOutsideWorktree(scratch);
@@ -1122,7 +1134,7 @@ function handlerChecks(logic, check, source = STATUS_SOURCE) {
 // a refused write, a disabled plugin, the plugin's own configure write and
 // another caller's setSetting reach it never.
 function choiceChecks(logic, check, capabilities = CAPABILITIES_SOURCE) {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-status-choice-"));
+    const scratch = fs.mkdtempSync(path.join(CONTROL_SCRATCH, "vgs-status-choice-"));
     try {
         assertOutsideWorktree(scratch);
         for (const enabled of [true, false]) {
@@ -1342,11 +1354,7 @@ const CONTROLS = [
     ["a secret account is named as JSON when malformed", "SECRET_ACCOUNT_PATTERN.test(account) ? account : JSON.stringify(String(account));", "SECRET_ACCOUNT_PATTERN.test(account) ? account : String(account);"],
 ];
 
-const scratch = spawnSync("/usr/bin/mktemp", ["-d", path.join(os.tmpdir(), "vgs-plugin-status-control.XXXXXX")], {
-    encoding: "utf8", env: { PATH: "/usr/bin:/bin", VGS_TEST_RUN: "1" }
-});
-if (scratch.status !== 0) throw new Error("plugin status control scratch failed: " + scratch.stderr);
-const temp = fs.realpathSync(scratch.stdout.trim());
+const temp = fs.mkdtempSync(path.join(CONTROL_SCRATCH, "vgs-plugin-status-control-"));
 try {
     assertOutsideWorktree(temp);
     fs.mkdirSync(path.join(temp, "shell", "Core"), { recursive: true });

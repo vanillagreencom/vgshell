@@ -34,12 +34,17 @@
 # scripts/test-gpu-fence.sh.
 #
 # Exit 0 when every case and control holds, 1 when one does not, and 77
-# when all that ran hold and the keyring cases could not run.
+# when all that ran hold and the keyring or mailbox trace could not run.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
 runner="$repo/scripts/jarvis-selftest.sh"
+
+if ! "$repo/scripts/smoke/gpu-fence.sh" --check || [[ $(stat -f -c %T /tmp) != tmpfs ]]; then
+  echo 'test-jarvis-selftest: private /tmp not verified; run through scripts/smoke/gpu-fence.sh --fresh' >&2
+  exit 1
+fi
 
 tmp="$(mktemp -d)" || { echo "test-jarvis-selftest: scratch=mktemp-failed" >&2; exit 1; }
 [[ -d $tmp && ! -L $tmp ]] || { echo "test-jarvis-selftest: scratch=not-a-directory value=[$tmp]" >&2; exit 1; }
@@ -65,10 +70,14 @@ teardown() {
   while [[ -n $(jobs -rp) ]] && ((tries-- > 0)); do sleep 0.1; done
   for pid in $(jobs -rp); do kill -KILL "$pid" 2>/dev/null || true; done
   wait
+  [[ -z ${homes:-} ]] || rm -rf -- "${homes:?}"
   rm -rf -- "${tmp:?}"
   ((leaked == 0)) || exit 1
 }
 trap teardown EXIT
+# Nested proxy inputs still need the world-owned TMPDIR mount. Keep only the
+# plain home fixtures and stand-in sandbox in /tmp, away from Git discovery.
+homes="$(mktemp -d /tmp/vgs-selftest-homes.XXXXXX)" || exit 1
 failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 fail() { failures=$((failures + 1)); printf '  FAIL  %s\n' "$*"; }
@@ -237,7 +246,7 @@ chmod +x "$tree/scripts/smoke/gpu-fence.sh"
 cat >"$tree/scripts/smoke/harness.sh" <<SH
 echo harness-reached >>"$tmp/harness.log"
 source_repo="\$repo"
-sandbox="$tmp/sandbox"
+sandbox="$homes/sandbox"
 home="\$sandbox/home"
 repo="\$sandbox/repo"
 rm -rf -- "\${sandbox:?}"
@@ -291,10 +300,11 @@ PY
 inputs=("${voice_inputs[@]}")
 session_bus=()
 selftest_proxy_env=()
+run_prefix=()
 run() {
   : >"$tmp/fence.log"; : >"$tmp/harness.log"; rm -f -- "$tmp/default-source" "$tmp/pw-metadata.calls"
   status=0
-  (cd -- "$tmp" && env -i PATH="$path" HOME="$world" AGENT_RUNTIME_CACHE="$runtime_cache" "${inputs[@]}" "${session_bus[@]}" "${selftest_proxy_env[@]}" "$BASH" "$tree/scripts/jarvis-selftest.sh" "$@") >"$tmp/out" 2>"$tmp/err" || status=$?
+  (cd -- "$tmp" && "${run_prefix[@]}" env -i PATH="$path" HOME="$world" AGENT_RUNTIME_CACHE="$runtime_cache" "${inputs[@]}" "${session_bus[@]}" "${selftest_proxy_env[@]}" "$BASH" "$tree/scripts/jarvis-selftest.sh" "$@") >"$tmp/out" 2>"$tmp/err" || status=$?
 }
 # Outside a control the tree's runner and the cut functions are the
 # checkout's own: plant FILE puts FILE in the tree as the runner, and
@@ -354,7 +364,7 @@ ends() {
 
 echo "--- what the run refuses before it starts anything"
 echo 1 >"$tmp/fence-answer"
-sandbox="$tmp/sandbox"
+sandbox="$homes/sandbox"
 graph none vgs-smoke-speakers vgs-smoke-voice-feed vgs-smoke-voice
 # One table for the prepared local voice: what the two variables name.
 local_rows=(
@@ -655,10 +665,10 @@ control plant "a stopped run that skips the voxtype models checksum" '  selftest
 
 # The home folder: the settings name a copy, and a write under the copy's
 # state/ leaves the folder's checksum as it was.
-folder="$tmp/jarvis home"
+folder="$homes/jarvis home"
 make_folder() {
-  rm -rf -- "${folder:?}"
-  mkdir -p "$folder/state" "$folder/skills/notes"
+  rm -rf -- "${folder:?}" &&
+    mkdir -p "$folder/state" "$folder/skills/notes" || return 1
   echo instructions >"$folder/AGENTS.md"
   echo skill >"$folder/skills/notes/SKILL.md"
   ln -s AGENTS.md "$folder/CLAUDE.md"
@@ -685,7 +695,7 @@ lane_send() { # DIR FILE
 }
 home_untouched() {
   local before copy="$sandbox/home/jarvis-home"
-  make_folder
+  make_folder || return 1
   before="$(call selftest_tree_sum "$folder")" || return 1
   starts --home "$folder" || return 1
   [[ "$(row_of | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["home"])')" == "$copy" ]] || return 1
@@ -701,13 +711,53 @@ control plant "a runner whose settings name the folder itself" '"$devices_voice_
 # has none and leaves no row the folder held to be taken as the turn's.
 mail_row='{"id":"1791633000-1-1","text":"an earlier request"}'
 mail_made() {
-  make_folder
+  make_folder || return 1
   starts --home "$folder" || return 1
   [[ -d $sandbox/home/jarvis-home/tmp/lane-mail/overseer && ! -e $folder/tmp ]]
 }
+mailbox_write_check() { # TRACE COPY_PREFIX FORBIDDEN_PREFIX
+  # lane-mail passes absolute paths to its writers. Include failed opens:
+  # the world's read-only bind must not be what makes this control pass.
+  python3 - "$@" <<'PY'
+import os, re, sys
+
+trace, copy, forbidden = sys.argv[1:]
+copy, forbidden = [b"".join(b"\\x%02x" % byte for byte in os.fsencode(path)) for path in (copy, forbidden)]
+opened_copy = opened_forbidden = False
+with open(trace, "rb") as lines:
+    for line in lines:
+        call, _, rest = line.partition(b'"')
+        path, quote, flags = rest.partition(b'"')
+        if quote and (b"creat(" in call or re.search(rb"\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND|TMPFILE)\b", flags)):
+            opened_copy |= path.startswith(copy)
+            opened_forbidden |= path.startswith(forbidden)
+# The control must preserve its positive witness even when it plants a bad open.
+sys.exit(4 if not opened_copy else 3 if opened_forbidden else 0)
+PY
+}
+mail_writes_stay_in_copy() {
+  local main rc=0 trace="$tmp/mailbox.opens" forbidden="$homes/café/tmp/lane-mail/"
+  local copy="$sandbox/home/jarvis-home/tmp/lane-mail/"
+  main="$(. "$repo/.agents/skills/mailbox/scripts/lib/common-root.sh" && mailbox_common_root "$repo")" || return 1
+  local -a trace_opens=("$tracer" -f -qq -xx -e trace=open,openat,openat2,creat -s 4096 -o "$trace")
+  local -a run_prefix=("${trace_opens[@]}")
+  mail_made && mailbox_write_check "$trace" "$copy" "$main/tmp/lane-mail/" || return 1
+  # Append a real failed write-open without touching the actual checkout.
+  "${trace_opens[@]}" -A -- python3 -c '
+import os, sys
+try:
+    os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT)
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit(1)
+' "${forbidden}overseer/to-lane.cursor.lock" || return 1
+  mailbox_write_check "$trace" "$copy" "$forbidden" || rc=$?
+  [[ $rc -eq 3 ]] || return 1
+  ok "control: a failed write-open under the synthetic non-ASCII checkout is detected"
+}
 mail_read_before() {
   local rows
-  make_folder
+  make_folder || return 1
   kendex_home "$folder" && call selftest_overseer "$folder" "$world" || return 1
   printf 'an earlier request\n' >"$tmp/request.txt"
   lane_send "$folder" "$tmp/request.txt" || return 1
@@ -715,7 +765,18 @@ mail_read_before() {
   rows="$(call selftest_mailbox "$repo" "$sandbox/home/jarvis-home")" || return 1
   [[ -z $rows ]]
 }
-holds "a folder with no mailbox gets one in the home copy alone" mail_made
+trace_missing=""
+if ! tracer="$(command -v strace)"; then
+  trace_missing=strace
+elif ! "$tracer" -qq -e trace=none -o "$tmp/mailbox-probe.trace" -- /usr/bin/true; then
+  trace_missing=strace-ptrace
+fi
+if [[ -z $trace_missing ]]; then
+  holds "a folder with no mailbox opens writers in the home copy and none in the real checkout mailbox" mail_writes_stay_in_copy
+else
+  printf '  not measured: mailbox trace missing=%s\n' "$trace_missing"
+  holds "a folder with no mailbox gets one in the home copy alone" mail_made
+fi
 holds "a row the folder's mailbox held is read before Jarvis starts" mail_read_before
 control plant "a runner that makes no mailbox in the home copy" '  selftest_mailbox "$source_repo" "$home_copy" >/dev/null || stopped mailbox-unread' '  :' mail_made
 control plant "a runner that leaves the folder's own mail unread" '  selftest_mailbox "$source_repo" "$home_copy" >/dev/null || stopped mailbox-unread' '  :' mail_read_before
@@ -1744,12 +1805,12 @@ finish_rows=(
   "an authentication stand-in the run reached|ended=idle|auth|1|completed|False"
   "a sandbox check the harness counted as failed|ended=idle|checks|1|completed|False"
 )
-finish_copy="$tmp/finish copy"
+finish_copy="$homes/finish copy"
 finish_case() { # ROW
   local turn broke want_status end passed sum model_sum checks=0 status=0
   IFS='|' read -r _ turn broke want_status end passed <<<"$1"
   planted_trace final
-  make_folder
+  make_folder || return 1
   sum="$(call selftest_tree_sum "$folder")" || return 1
   model_sum="$(call selftest_tree_sum "$voxtype_models")" || return 1
   rm -rf -- "${finish_copy:?}"
@@ -1844,7 +1905,7 @@ control cut_functions "a run that writes a fleet state outside the home copy" \
 # The runner registers the controller in its copy of the home, never in the
 # folder.
 overseer_copy() {
-  make_folder
+  make_folder || return 1
   kendex_home "$folder" || return 1
   starts --home "$folder" || return 1
   [[ "$(fleet_get "$sandbox/home/jarvis-home" /controller/generation)" == 1 && ! -e $folder/tmp ]]
@@ -1874,7 +1935,7 @@ JS
 finish_mail() {
   local sum answer
   planted_trace final
-  make_folder
+  make_folder || return 1
   sum="$(call selftest_tree_sum "$folder")" || return 1
   rm -rf -- "${finish_copy:?}"
   cp -a -- "$folder" "$finish_copy"
@@ -2044,6 +2105,11 @@ if [[ $failures -gt 0 ]]; then
 fi
 if [[ ${#bus_missing[@]} -gt 0 ]]; then
   printf 'test-jarvis-selftest: status=not-measured missing=%s\n' "$(IFS=,; echo "${bus_missing[*]}")"
+fi
+if [[ -n $trace_missing ]]; then
+  printf 'test-jarvis-selftest: status=not-measured mailbox-trace missing=%s\n' "$trace_missing"
+fi
+if [[ ${#bus_missing[@]} -gt 0 || -n $trace_missing ]]; then
   exit 77
 fi
 echo "test-jarvis-selftest: ok"
