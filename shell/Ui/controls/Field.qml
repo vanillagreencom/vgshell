@@ -160,12 +160,14 @@ Column {
 
         Loader {
             id: stackedSetup
-            active: !root.inline
+            property bool built: false
+            active: built || !root.inline && root.setupBlock !== null
+            onLoaded: built = true
             x: Math.min(fieldLabel.implicitWidth, fieldLabel.width)
             y: -fieldLabel.topForCapCenter(height)
             sourceComponent: SetupWarning {
                 label: root.label
-                setupBlock: root.setupBlock
+                setupBlock: root.inline ? null : root.setupBlock
                 editor: root.setupEditor
                 screenOwner: root
                 onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)

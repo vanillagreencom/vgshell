@@ -527,6 +527,9 @@ Item {
                 : 'SettingField { width: 440; spec: ({ type: "boolean", label: "Fixture" }); value: true }';
             const editor = Qt.createQmlObject('import QtQuick\nimport qs.Ui\n' + source, root);
             try {
+                verify(renderedFrame(editor));
+                verify(!descendants(editor).some(item => item instanceof SetupWarning),
+                    "a row without a blocker does not allocate the warning");
                 editor.setupBlock = block;
                 verify(renderedFrame(editor));
                 const loadedWarning = () => descendants(editor).find(item => item instanceof SetupWarning && item.setupBlock !== null && item.editor !== null);

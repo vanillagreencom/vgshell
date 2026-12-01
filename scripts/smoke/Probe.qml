@@ -4024,6 +4024,16 @@ Scope {
             });
             return root.json({ refused: owner.refusal !== "", links: links });
         }
+        function setupWarningDestination(id: string, key: string): string {
+            const item = root.instance("window", id);
+            if (item === null) return "absent";
+            const rows = root.descendants(item).filter(child => child instanceof Loader && child.statusKey === key
+                && child.item !== null && child.item.setup === true && root.visibleInTree(child));
+            if (rows.length !== 1) return root.json({ rows: rows.length });
+            const labels = root.descendants(rows[0].item).filter(child => child instanceof Ui.InfoButton
+                && child.title === rows[0].item.label && root.visibleInTree(child));
+            return root.json({ key: rows[0].statusKey, referenced: labels.length === 1 && labels[0].referenced });
+        }
         // The focused item inside an instance's open overlay as [type,
         // text, visualFocus], "no-focus" when an overlay is open and none
         // of its items holds the focus, or "absent".

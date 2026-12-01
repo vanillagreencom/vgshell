@@ -347,15 +347,22 @@ Item {
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
     }
 
-    SetupWarning {
+    Loader {
         id: setupMark
+        // Keep the owner once built: completion can remove the mark
+        // while its modal or focus return is still in flight.
+        property bool built: false
+        active: built || root.labelColumn && root.setupBlock !== null
+        onLoaded: built = true
         x: Math.min(labelText.implicitWidth, labelText.width)
         y: labelText.y - labelText.topForCapCenter(height)
-        label: root.label
-        setupBlock: root.labelColumn ? root.setupBlock : null
-        editor: root.setupEditor
-        screenOwner: root
-        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
+        sourceComponent: SetupWarning {
+            label: root.label
+            setupBlock: root.labelColumn ? root.setupBlock : null
+            editor: root.setupEditor
+            screenOwner: root
+            onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
+        }
     }
 
     Item {

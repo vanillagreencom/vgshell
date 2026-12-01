@@ -239,6 +239,12 @@ function verify(logic, producer, readiness = setup) {
         ["built", on, [], true],
         ["refused", refused, [], false]
     ]) same(readiness.setupNeeds(rows(homeUnreported), requirements(missing), lifecycle), needed, "Setup needed " + name);
+    const disabled = { ...off, startState: "starting" };
+    const disabledHome = rows({}).find(entry => entry.key === "home");
+    const disabledView = logic.stepView(disabledHome, String, disabled);
+    same([readiness.stepReading(disabledHome, disabled, []), disabledView.hint, disabledView.lines,
+        logic.stepAction(disabledHome, [], disabled), readiness.setupNeeds([disabledHome], [], disabled)],
+        ["todo", status.home.hint, [], null, false], "a disabled plugin has no service but keeps its step's reading and hint");
     const pending = { tone: "info", text: "Working", pending: true };
     for (const [value, accepted] of [[pending, true], [{ ...pending, pending: "true" }, false],
         [{ ...pending, tone: "ok" }, false], [{ ...pending, available: false }, false], [{ ...pending, action: true }, false]]) {
@@ -779,7 +785,8 @@ try {
     const setupSource = fs.readFileSync(setupFile, "utf8");
     for (const [label, needle, replacement, failure] of [
         ["pending reads as actionable", '        if (entry.value.pending === true) return "checking";\n', "", "field readiness: reported progress"],
-        ["failure reads as actionable", '    if (!isToolKey(entry.key) && lifecycle.startState === "failed") return "unavailable";\n', "", "Not available after a failed build: the chip"],
+        ["failure reads as actionable", '        if (lifecycle.startState === "failed") return "unavailable";\n', "", "Not available after a failed build: the chip"],
+        ["off plugins are treated as starting", 'if (lifecycle.enabled && !isToolKey(entry.key))', 'if (!isToolKey(entry.key))', "a disabled plugin has no service but keeps its step's reading and hint"],
         ["optional work raises the plugin-wide warning", 'entry.setup !== "optional" && ', "", "optional step open beside a done required step: Setup needed"],
         ["request-only tools create Setup", 'return requirements.filter(row => !row.requestOnly);', 'return requirements;', "request-only tools have no passive placement"],
         ["optional tool warns", 'toolReading(toolGroup(requirements, false))', 'toolReading(passiveTools(requirements))', "only optional tool missing"],

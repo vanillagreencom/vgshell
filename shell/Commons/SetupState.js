@@ -26,8 +26,10 @@ function blockedTools(entry, requirements) {
 
 function stepReading(entry, lifecycle, requirements) {
     // A cached report can outlive a service's slot during a lending change.
-    if (!isToolKey(entry.key) && lifecycle.startState === "failed") return "unavailable";
-    if (!isToolKey(entry.key) && lifecycle.startState === "starting") return "checking";
+    if (lifecycle.enabled && !isToolKey(entry.key)) {
+        if (lifecycle.startState === "failed") return "unavailable";
+        if (lifecycle.startState === "starting") return "checking";
+    }
     if (entry.report === "reported" && entry.tone === "success") return "done";
     if (entry.report === "reported" && entry.type === "state") {
         if (entry.value.available === false || blockedTools(entry, requirements) !== null) return "unavailable";
