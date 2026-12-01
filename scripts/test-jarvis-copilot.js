@@ -17,6 +17,7 @@ const excerpt = require("./fixtures/jarvis-copilot/acp.schema.json");
 const { load } = require("../bin/lib/qml-library.js");
 const Fixture = require("./fixtures/jarvis/engine.js");
 const { clock, turn } = require("./fixtures/jarvis/playback.js");
+const { scratchTree } = require("./fixtures/jarvis/core.js");
 const cp = require("node:child_process");
 const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
 const PARAMS = { "initialize": "InitializeRequest", "session/new": "NewSessionRequest", "session/prompt": "PromptRequest",
@@ -594,8 +595,8 @@ world(async () => {
         },
         // Account discovery and Verify on a Copilot directory: no status
         // command runs, then the release record precedes the one probe prompt.
-        async verify(folder) {
-            require(path.join(folder, "backend/Core.js")).use(tree);
+        async verify(folder, core = tree) {
+            require(path.join(folder, "backend/Core.js")).use(core);
             const { Accounts } = require(path.join(folder, "backend/Accounts.js"));
             const directory = path.join(state, "vgshell/jarvis");
             fs.rmSync(path.join(directory, "audit"), { recursive: true, force: true });
@@ -683,14 +684,16 @@ world(async () => {
         for (const name of fs.readdirSync(path.join(plugin, "backend")).filter(name => name.endsWith(".js") || name === "mcp-shim"))
             fs.copyFileSync(path.join(plugin, "backend", name), path.join(folder, "backend", name));
         fs.cpSync(path.join(plugin, "backend/skills"), path.join(folder, "backend/skills"), { recursive: true });
-        const target = path.join(folder, relative);
+        const shared = relative === "shell/Commons/AccountDirectories.js";
+        const target = path.join(shared ? tree : folder, relative);
         let source = fs.readFileSync(target, "utf8");
         for (const [needle, replacement] of edits) {
             assert.equal(source.split(needle).length - 1, 1, relative + " match: " + needle);
             source = source.replace(needle, replacement);
         }
-        fs.writeFileSync(target, source);
-        await assert.rejects(check(folder), assert.AssertionError, relative + " variant must turn red: " + edits[0][0]);
+        const core = shared ? scratchTree(folder, { [relative]: source }) : tree;
+        if (!shared) fs.writeFileSync(target, source);
+        await assert.rejects(check(folder, core), assert.AssertionError, relative + " variant must turn red: " + edits[0][0]);
         for (const owner of owners.splice(0)) owner();
     }
 
@@ -771,14 +774,14 @@ world(async () => {
             ["gate-outcome", H, [['outcome: status === "completed" ? "completed"', 'outcome: status === "unreachable" ? "completed"']], "allowed"],
             ["handoff-route", "backend/Accounts.js", [['case "copilot":', 'case "copilot-removed":']], "verify"],
             ["handoff-audit", "backend/Accounts.js", [["release.start(() => CopilotHarness.probe(", "(send => send())(() => CopilotHarness.probe("]], "verify"],
-            ["status-command", "AccountProviders.js", [['{ id: "copilot", label: "GitHub Copilot", kind: "cli", command: null,', '{ id: "copilot", label: "GitHub Copilot", kind: "cli", command: ["copilot", "--version"],']], "verify"],
+            ["status-command", "shell/Commons/AccountDirectories.js", [['{ id: "copilot", folder: "copilot",', '{ id: "copilot", statusCommand: ["copilot", "--version"], folder: "copilot",']], "verify"],
             ["unchecked-state", "backend/Accounts.js", [['let state = { kind: "unchecked" };', 'let state = { kind: "found" };']], "verify"],
             ["folder-label", "backend/Accounts.js", [['item.source.kind === "cli" ? item.email || "" : item.label', 'item.source.kind === "cli" ? item.email || item.label : item.label']], "verify"],
             ["harness-reason", "backend/Accounts.js", [["(?:harness|codex|copilot|pi)-", "(?:harness|codex|pi)-"]], "verify"],
-            ["account-row", "AccountProviders.js", [['{ id: "copilot", label: "GitHub Copilot", kind: "cli", command: null,', '{ id: "copilot-removed", label: "GitHub Copilot", kind: "cli", command: null,']], "verify"],
+            ["account-row", "AccountProviders.js", [['{ id: "copilot", label: "GitHub Copilot", kind: "cli",', '{ id: "copilot-removed", label: "GitHub Copilot", kind: "cli",']], "verify"],
             ["engine-driver", "backend/ChainedEngine.js", [["\"copilot-acp\": CopilotHarness, ", ""]], "engine"]
         ]) {
-            await variant(relative, edits, folder => CASES[row](folder));
+            await variant(relative, edits, (folder, core) => CASES[row](folder, core));
             controls++;
             console.log("control=" + name + " detected");
         }

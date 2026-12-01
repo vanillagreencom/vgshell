@@ -723,7 +723,7 @@ world(async () => {
             ["handoff-audit", A, [["release.start(() => PiHarness.probe(", "(send => send())(() => PiHarness.probe("]], "accounts"],
             ["command-missing", A, [['? "command-missing" : key[1]', '? key[1] : key[1]']], "absent"],
             ["harness-reason", A, [["(?:harness|codex|copilot|pi)-", "(?:harness|codex|copilot)-"]], "accounts"],
-            ["account-row", "AccountProviders.js", [['{ id: "pi", label: "Pi", kind: "cli", command: null, signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",\n        "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-tools", "--no-mcp"] },', ""]], "accounts"],
+            ["account-row", "AccountProviders.js", [['{ id: "pi", label: "Pi", kind: "cli", signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",\n        "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-tools", "--no-mcp"] },', ""]], "accounts"],
             ["engine-driver", "backend/ChainedEngine.js", [['"pi-rpc": PiHarness, ', ""]], "engine"],
             ["started-tools", H, [["bridge.open({ gen, recipients, tools })", "bridge.open({ gen, recipients })"]], "bridge"],
             ["floor", H, [['if (part < floor[i]) fail("update need=" + FLOOR);', ""]], "floor"],

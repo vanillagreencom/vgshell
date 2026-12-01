@@ -7,12 +7,19 @@ const {create,cloneRecipe,git}=require("./world.js");
 const {load}=require("../../../bin/lib/qml-library.js");
 const recipes=path.join(__dirname,"recipes"),scratch=fs.mkdtempSync(path.join(os.tmpdir(),"package-review-recipes-"));
 const q=value=>"'"+value.replaceAll("'","'\\''")+"'";
-function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=agent,folder=null}={}){
+function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=agent,folder=null,
+ saved=null, explicit=null, custom=[], dropFailed=false, timeout=false, omitPatch=false, split=false, owner:ownerOverride}={}){
  const fixture=path.join(recipes,name),meta=JSON.parse(fs.readFileSync(path.join(fixture,"fixture.json"),"utf8"));
- const world=create(path.join(scratch,id),{settings:{agent,command:""},choices:["Review",chosen===null?"Skip AUR packages":"@skip"]});
+ const root=path.join(scratch,id);
+ const settings={agent,command:custom.length?[agent,...custom].join(" "):"",...(saved?{account:path.join(root,"home",saved)}:{})};
+ const world=create(root,{settings,choices:["Review",chosen===null?"Skip AUR packages":"@skip"]});
+ const owner=ownerOverride||world.owner;
+ if(dropFailed)fs.writeFileSync(path.join(root,"pkcheck-failed"),"");
  const clone=cloneRecipe(world,meta.pkgbase,{source:path.join(fixture,"build")});
  const pkgbuild=path.join(clone,"PKGBUILD"), srcinfo=path.join(clone,".SRCINFO");
- const recipe=fs.readFileSync(pkgbuild,"utf8"), info=fs.readFileSync(srcinfo,"utf8");
+ const recipe=fs.readFileSync(pkgbuild,"utf8"), sibling=meta.package+"-extra";
+ if(split)fs.appendFileSync(srcinfo,"\npkgname = "+sibling+"\n");
+ const info=fs.readFileSync(srcinfo,"utf8");
  const added=baseline==="added-download"?recipe.split("\n").find(line=>line.includes("https://ptpb.invalid/")):null;
  if(baseline==="added-download")assert.ok(added,id+": the replay has a download command to introduce");
  const commit=message=>{git(clone,"add","--","PKGBUILD",".SRCINFO");git(clone,"commit","--quiet","-m",message);};
@@ -32,25 +39,53 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
  // The optional paru patch is not the tree comparison. Simulate a stale
  // view link, including on first install with a previously accepted clone.
  const supplied="PARU_SUPPLIED_DIFF "+id+"\n";
- fs.writeFileSync(path.join(world.root,"hook-world.json"),JSON.stringify({packages:[{base:meta.pkgbase,names:[meta.package],diff:supplied}]}));
+ fs.writeFileSync(path.join(world.root,"hook-world.json"),JSON.stringify({packages:[{
+  base:meta.pkgbase,names:split?[meta.package,sibling]:[meta.package],diff:omitPatch?null:supplied
+ }]}));
  if(fs.existsSync(path.join(fixture,"installed.install"))){
   const local=path.join(world.root,"db/local",meta.package+"-"+meta.old);fs.mkdirSync(local,{recursive:true});
   fs.copyFileSync(path.join(fixture,"installed.install"),path.join(local,"install"));
  }
  for(const tool of ["pacman","claude","codex"]){fs.unlinkSync(path.join(world.root,"tools",tool));fs.symlinkSync(path.join(__dirname,"recipe-command.js"),path.join(world.root,"tools",tool));}
  const environment={...world.env,RECIPE_FIXTURE:fixture,RECIPE_OUT:world.root,SHELL:"/usr/bin/bash",
-  REVIEW_STATUS:JSON.stringify(status),...(added?{RECIPE_EXPECT_ADDED:added,RECIPE_INSTALLED:"1"}:{})};
- const command=[process.execPath,world.owner,"run","install","--manager","aur","--config",world.config,meta.package].map(q).join(" ");
+  REVIEW_STATUS:JSON.stringify(status),RECIPE_CUSTOM:JSON.stringify(custom),...(explicit?{CODEX_HOME:path.join(world.env.HOME,explicit)}:{}),
+  ...(added?{RECIPE_EXPECT_ADDED:added,RECIPE_INSTALLED:"1"}:{})};
+ const command=[process.execPath,owner,"run","install","--manager","aur","--config",world.config,...(split?[meta.package,sibling]:[meta.package])].map(q).join(" ");
  const result=cp.spawnSync("/usr/bin/script",["-qec",command,"/dev/null"],{env:environment,encoding:"utf8",timeout:60000});
+ const calls=world.calls(), firstStatus=calls.findIndex(call=>call.kind==="account-status");
+ if(dropFailed){
+  assert.notEqual(result.status,0,id+": a failed drop stops the review");
+  assert.equal(firstStatus,-1,id+": no status command after a failed authorization drop");
+  assert.equal(fs.existsSync(path.join(world.root,"review-agent")),false,id+": no reviewer after a failed authorization drop");
+  return meta;
+ }
+ if(status[agent+"/default"]===false&&!custom.length&&!saved&&!explicit){
+  assert.notEqual(firstStatus,-1,id+": fixture reaches the vendor status check");
+  for(const [command,argument] of [["sudo","-k"],["pkcheck","--revoke-temp"]]){
+   const drop=calls.findIndex(call=>call.kind==="credential"&&call.name===command&&call.args[0]===argument);
+   assert.ok(drop>=0&&drop<firstStatus,id+": credential drops precede the first status probe");
+  }
+ }
+ if(custom.length)assert.equal(firstStatus,-1,id+": no status probe substitutes for a saved command");
  assert.equal(result.status,0,name+": "+result.stdout+result.stderr);
  const evidence=path.join(world.root,"evidence");
- const offers=world.calls().filter(call=>call.kind==="offer");
+ const offers=calls.filter(call=>call.kind==="offer");
  const fallback=result.stdout.split(/\r?\n/).filter(line=>line.includes("vgshell: package-result: Review switched to "));
- assert.equal(fallback.length, chosen!==null&&(chosen!==agent||folder!==null)?1:0,id+": sourced fallback result lines");
+ assert.equal(fallback.length, chosen!==null&&(chosen!==agent||folder!==null||explicit!==null)?1:0,id+": sourced fallback result lines");
+ const savedAfter=JSON.parse(fs.readFileSync(path.join(world.env.XDG_CONFIG_HOME,"vgshell/shell.json"),"utf8")).packages.review;
+ assert.deepEqual(savedAfter,settings,id+": the saved review choice is unchanged");
  if(chosen===null){
   assert.equal(fs.existsSync(evidence),false,id+": no reviewer started");
   assert.deepEqual(offers.at(-1)?.offered,["Install without review","Skip AUR packages"],id+": no account chooser");
-  assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
+  if(timeout){
+   assert.match(result.stdout,/vgshell: review-diagnostic: account-verification=command-timeout/);
+   assert.match(result.stdout,/vgshell: package-review: Review account verification was unavailable:/);
+   const worker=Number(fs.readFileSync(path.join(root,"account-status-worker"),"utf8"));
+   let stat;
+   try{stat=fs.readFileSync("/proc/"+worker+"/stat","utf8");}
+   catch(error){if(error.code!=="ENOENT")throw error;}
+   assert.ok(stat===undefined||stat.slice(stat.lastIndexOf(")")+2).startsWith("Z "),id+": deadline stops the status worker");
+  }else assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
   return meta;
  }
  if(fallback.length){
@@ -59,11 +94,13 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
   if(folder!==null)assert.ok(fallback[0].includes("~/"+folder),id+": result names the selected folder");
  }
  assert.ok(fs.existsSync(path.join(evidence,"packages.txt")),name+": agent received the snapshot");
- assert.equal(fs.readFileSync(path.join(world.root,"review-agent"),"utf8"),chosen,id+": reviewer who received the evidence");
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(world.root,"review-agent"),"utf8")),
+  {name:chosen,folder:folder===null?null:path.join(world.env.HOME,folder)},id+": reviewer and account that received the evidence");
  const lines=fs.readFileSync(path.join(evidence,"packages.txt"),"utf8").split("\n");
  assert.ok(lines.includes("install "+meta.package+" "+meta.install),name+": install state");
  const scope=meta.old===null&&!added?"new":baseline===null?"unbased":"compared";
  assert.ok(lines.includes("recipe "+meta.pkgbase+" "+scope),id+": recipe scope");
+ if(split)assert.deepEqual(lines.filter(line=>line.startsWith("first-install ")),["first-install "+sibling],id+": only the new split package is judged whole");
  const deltaPath=path.join(evidence,"recipe",meta.pkgbase+".diff");
  assert.equal(fs.existsSync(deltaPath),baseline!==null,id+": baseline availability");
  if(baseline!==null){
@@ -163,17 +200,23 @@ try{
  const names=fs.readdirSync(recipes,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>entry.name).sort();
  assert.ok(names.includes("install-setuid")&&names.includes("curl-pipe-shell"),"required install-script and agent-only fixtures discovered");
  const scenarios={
-   "accepted-policy-template":{baseline:"version"},
+   "accepted-policy-template":{baseline:"version",omitPatch:true,split:true},
    "cached-malicious-unchanged":{baseline:"same"},
    "first-install-advice":{baseline:"same"},
    "curl-pipe-shell":{baseline:"added-download"}
  };
  const metadata=names.map(name=>reviewed(name,scenarios[name])),judgeFile=path.join(__dirname,"../../../shell/Core/PackageReview.js"),rows=installScriptRows();
- for(const [id,status,chosen,folder] of [
-   ["another-provider",{"claude/default":false,"codex/default":true},"codex"],
-   ["same-provider",{"claude/default":false,"claude/.claude-work":true,"codex/default":true},"claude",".claude-work"],
-   ["no-signed-in-account",{"claude/default":false,"codex/default":false},null]
- ])reviewed("accepted-policy-template",{id,agent:"claude",status,chosen,folder});
+ for(const [id,options] of [
+   ["another-provider",{status:{"claude/default":false,"codex/default":"api-key"},chosen:"codex"}],
+   ["same-provider",{status:{"claude/default":false,"claude/.claude-work":true,"codex/default":true},folder:".claude-work"}],
+   ["no-signed-in-account",{status:{"claude/default":false,"codex/default":false},chosen:null}],
+   ["verification-timed-out",{status:{"claude/default":false,"codex/default":"hang"},chosen:null,timeout:true}],
+   ["saved-folder-gone",{saved:".claude-gone",status:{"codex/default":true},chosen:"codex"}],
+   ["explicit-codex-folder-gone",{agent:"codex",saved:".codex-gone",explicit:".codex-gone",status:{"codex/default":true},chosen:"codex"}],
+   ["custom-store",{agent:"codex",custom:["-c","cli_auth_credentials_store=keyring"],status:{"claude/default":true,"codex/default":false},chosen:"codex"}],
+   ["custom-local",{agent:"codex",custom:["--oss"],status:{"claude/default":true,"codex/default":false},chosen:"codex"}],
+   ["authorization-drop-failed",{status:{"claude/default":false},dropFailed:true}]
+ ])reviewed("accepted-policy-template",{id,agent:"claude",...options});
  verifyInstallScripts(load(judgeFile),rows);
  for(const state of ["none","new","unchanged","changed"])assert.ok(metadata.some(meta=>meta.install===state),"install state coverage: "+state);
  for(const risk of [true,false])assert.ok(metadata.some(meta=>meta.installerRisk===risk),"install concern coverage: "+risk);

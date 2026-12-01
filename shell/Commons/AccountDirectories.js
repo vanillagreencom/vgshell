@@ -68,10 +68,12 @@ function loginStatus(id, result) {
             return { kind: "unavailable", reason: "status-identity" };
         return { kind: "signed-in", email: email, plan: plan };
     }
-    // Codex documents status on stderr. Do not retain the masked key suffix.
+    // Codex documents status on stderr. Since 0.167.0 a saved API key
+    // prints two lines; neither reply nor the masked suffix leaves this judge.
     var text = result.stderr.toString("utf8").trim();
     if (result.status === 1 && text === "Not logged in") return { kind: "found" };
-    if (result.status === 0 && /^Logged in using (ChatGPT|an API key(?: - .*)?|access token|personal access token|workload identity|Amazon Bedrock API key|Amazon Bedrock AWS access keys)$/.test(text))
+    if (result.status === 0 && (/^Logged in using (ChatGPT|an API key(?: - .*)?|access token|personal access token|workload identity|Amazon Bedrock API key|Amazon Bedrock AWS access keys)$/.test(text)
+        || /^API key configured - [^\r\n]+\r?\nAuthentication is checked when you send a request\.$/.test(text)))
         return { kind: "signed-in", email: "", plan: "" };
     return { kind: "unavailable", reason: "status-reply" };
 }

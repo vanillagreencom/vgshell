@@ -110,8 +110,10 @@ if(name==="pacman"||name==="paru"||name==="yay"){
     }
     fs.symlinkSync(clone,path.join(view,row.base));
     for(const name of ["PKGBUILD","SRCINFO"])fs.symlinkSync(path.join(clone,name==="SRCINFO"?".SRCINFO":name),path.join(view,row.base+"."+name));
-    const diff=path.join(diffs,row.base+".diff");fs.writeFileSync(diff,row.diff||"SUPPLIED_PARU_DIFF "+row.base+"\n");
-    fs.symlinkSync(diff,path.join(view,row.base+".diff"));
+    if(row.diff!==null){
+     const diff=path.join(diffs,row.base+".diff");fs.writeFileSync(diff,row.diff||"SUPPLIED_PARU_DIFF "+row.base+"\n");
+     fs.symlinkSync(diff,path.join(view,row.base+".diff"));
+    }
    }
    fs.writeFileSync(path.join(root,"hook-called"),"");
    const countFile=path.join(root,"hook-count");fs.writeFileSync(countFile,String(fs.existsSync(countFile)?Number(fs.readFileSync(countFile,"utf8"))+1:1));
