@@ -58,6 +58,9 @@ fi
 printf '%s\n' "$*" >"${STUB_ARGS:-/dev/null}"
 [[ -n ${STUB_NOISE:-} ]] && printf '%s\n' "$STUB_NOISE"
 reply="${STUB_REPLY:-ok}"
+if [[ ${5:-} == shell && ${6:-} == locked && -n ${STUB_LOCK_DURING_ENGINE_CHECK:-} && -f $STUB_LOCK_DURING_ENGINE_CHECK ]]; then
+  reply=true
+fi
 if [[ ${4:-} == call && ${5:-} == shell && ${6:-} == guarded ]]; then
   reply="${STUB_GUARDED:-true}"
   if [[ -n ${STUB_GUARDED_FALSE_CALLS:-} ]]; then
@@ -115,6 +118,32 @@ printf 'unexpected hyprctl args: %s\n' "$*" >&2
 exit 1
 EOF2
 chmod +x "$tmp/hyprctl"
+
+mkdir -p -- "$tmp/arch-engine/bin" "$tmp/no-package-manager"
+cat >"$tmp/pacman" <<'SH'
+#!/bin/sh
+[ "$*" = "-Qql -- vgshell-quickshell" ] || exit 98
+case "${STUB_ENGINE_QT:-absent}" in
+  absent) printf "error: package 'vgshell-quickshell' was not found\n" >&2; exit 1 ;;
+  unread) printf 'error: could not open the package database\n' >&2; exit 1 ;;
+  match|mismatch)
+    [ -z "${STUB_LOCK_DURING_ENGINE_CHECK:-}" ] || : >"$STUB_LOCK_DURING_ENGINE_CHECK"
+    printf '%s\n' "$STUB_ENGINE_EXECUTABLE" ;;
+  *) exit 99 ;;
+esac
+SH
+cat >"$tmp/arch-engine/bin/quickshell" <<'SH'
+#!/bin/sh
+[ "$*" = --private-check-compat ] || exit 98
+case "$STUB_ENGINE_QT" in
+  match) exit 0 ;;
+  mismatch)
+    printf '\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt 6.12.0 but the system has updated to Qt 6.12.1 without rebuilding the package. This is likely to cause crashes, so you must rebuild the quickshell package.\n\033[0m'
+    exit 1 ;;
+  *) exit 99 ;;
+esac
+SH
+chmod +x "$tmp/pacman" "$tmp/arch-engine/bin/quickshell"
 
 # Every row runs with this environment and nothing else. The runtime dir
 # holds the lock file; `live` names a lock file recording this process,
@@ -858,6 +887,61 @@ run_restart_capture "$rt_restart_locked_unanswered" "$tmp/record-locked-unanswer
 if [[ $restart_status == 1 && -z $restart_out && $restart_err == "vgshell: refused: locked=unanswered pid=$unanswered_pid" ]]; then ok "restart refuses when shell.locked is unanswered"; else fail "locked unanswered restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 if [[ -d /proc/$unanswered_pid ]]; then ok "a locked-unanswered restart leaves the shell running"; else fail "locked-unanswered restart stopped pid=$unanswered_pid"; fi
 if [[ ! -e $dispatch ]]; then ok "a locked-unanswered restart never dispatches"; else fail "locked-unanswered restart dispatched: $(cat "$dispatch")"; fi
+
+if no_manager="$("${base_env[@]}" PATH="$tmp/no-package-manager" "$node_bin" "$repo/bin/lib/engine.js" check-arch-qt --state)" && [[ $no_manager == absent ]]; then
+  ok "an engine outside pacman's package ownership needs no Arch Qt check"
+else
+  fail "without pacman: engine state=[$no_manager]"
+fi
+
+restart_engine_holds() { # STATE BIN RUNTIME_DIR
+  local state="$1" bin="$2" rt="$3" old="$fake_pid" dispatch="$3/dispatch-$1"
+  RESTART_BIN="$bin" run_restart_capture "$rt" "$rt/record-$state" "$dispatch" false \
+    STUB_ENGINE_QT="$state" STUB_ENGINE_EXECUTABLE="$tmp/arch-engine/bin/quickshell" STUB_HYPR_REPLY=nope
+  [[ $restart_status == 78 && -z $restart_out && $restart_err == "vgshell: refused: engine-qt=$state" &&
+    $(lock_live_pid "$rt") == "$old" && ! -e $dispatch ]]
+}
+
+rt_restart_engine="$tmp/rt-restart-engine"
+start_fake_shell "restart engine fixture starts a shell" "$rt_restart_engine" "$rt_restart_engine/record-old"
+for reading in mismatch unread; do
+  check "restart with engine $reading keeps the old shell and dispatches nothing" \
+    restart_engine_holds "$reading" "$repo/bin/vgshell" "$rt_restart_engine"
+done
+run_restart_capture "$rt_restart_engine" "$rt_restart_engine/record-locked-during-check" "$rt_restart_engine/dispatch-locked-during-check" false \
+  STUB_ENGINE_QT=match STUB_ENGINE_EXECUTABLE="$tmp/arch-engine/bin/quickshell" STUB_LOCK_DURING_ENGINE_CHECK="$rt_restart_engine/locked"
+if [[ $restart_status == 4 && -z $restart_out && $restart_err == "vgshell: refused: session=locked" &&
+  $(lock_live_pid "$rt_restart_engine") == "$fake_pid" && ! -e $rt_restart_engine/dispatch-locked-during-check ]]; then
+  ok "restart rechecks the lock after reading engine compatibility"
+else
+  fail "lock during compatibility check: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"
+fi
+if ! restart_engine_mutant="$(pre_copy '  engine_qt="$(node "$root/bin/lib/engine.js" check-arch-qt --state)" || engine_qt=unread' '  engine_qt=match')"; then
+  fail "the restart engine control could not edit its copy"
+elif ! vgshell_copy_loads "$restart_engine_mutant"; then
+  fail "the restart engine control's copy does not load"
+else
+  rt_restart_engine_control="$tmp/rt-restart-engine-control"
+  start_fake_shell "restart engine control starts a shell" "$rt_restart_engine_control" "$rt_restart_engine_control/record-old"
+  if restart_engine_holds mismatch "$restart_engine_mutant" "$rt_restart_engine_control"; then
+    fail "control: a mismatch still holds the restart without its guard"
+  elif [[ -s $rt_restart_engine_control/dispatch-mismatch ]]; then
+    ok "control: removing the compatibility guard dispatches despite the mismatch"
+  else
+    fail "control: removing the compatibility guard failed before dispatch"
+  fi
+fi
+
+old_pid="$(lock_live_pid "$rt_restart_engine")" || old_pid=""
+dispatch="$rt_restart_engine/dispatch-match"
+run_restart_capture "$rt_restart_engine" "$rt_restart_engine/record-match" "$dispatch" false \
+  STUB_ENGINE_QT=match STUB_ENGINE_EXECUTABLE="$tmp/arch-engine/bin/quickshell"
+if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ && -n $old_pid && ! -d /proc/$old_pid && -s $dispatch ]]; then
+  started_pids+=("${BASH_REMATCH[1]}")
+  ok "a compatible engine permits replacing the old shell"
+else
+  fail "compatible restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"
+fi
 
 rt_restart_lua="$tmp/rt-restart-lua"; dispatch="$tmp/dispatch-lua"
 start_fake_shell "restart lua fixture starts a shell" "$rt_restart_lua" "$tmp/record-lua-old"

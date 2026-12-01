@@ -121,7 +121,7 @@ pkg() {
   mkdir -p "$answers" "$cfg/vgshell" "$tmp/home"
   "$node_bin" - "$cfg/vgshell/shell.json" "${PKG_CONFIG:-null}" <<'CONFIG'
 const fs=require("node:fs"),value=JSON.parse(process.argv[3])||{};
-value.version=6;value.packages??={};value.packages.review={enabled:false,agent:"",command:""};
+value.version=6;value.packages??={};value.packages.review??={enabled:false,agent:"",command:""};
 fs.writeFileSync(process.argv[2],JSON.stringify(value));
 CONFIG
   local i=1 answer
@@ -188,6 +188,24 @@ row_engine_archive() {
   [[ $status == 1 ]] && ! grep -q '^apt-get ' "$log" || return 1
   pkg "$1" "$sudo_path" -- run install --manager apt "$file"
   [[ $status == 1 ]] && ! grep -q '^apt-get ' "$log"
+}
+row_engine_rebuild() {
+  local at="$1"
+  pkg "$at" "$sudo_path" -- plan reinstall aur vgshell-quickshell
+  [[ $status == 0 ]] && "$node_bin" -e 'const assert=require("node:assert/strict"), fs=require("node:fs");
+    assert.deepEqual(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).steps, [["paru", "-S", "--", "vgshell-quickshell"]]);' "$tmp/out" || return 1
+
+  PKG_CONFIG='{"packages":{"review":{"enabled":true,"agent":"","command":""}}}' pkg "$at" "$sudo_path" -- run engine-rebuild
+  [[ $status == 0 ]] && grep -qEx 'paru \[--review\] \[--nosudoloop\] \[--fm\] \[.+/review\] \[--batchinstall\] \[-S\] \[--rebuild=yes\] \[--nokeepsrc\] \[--\] \[aur/vgshell-quickshell\]' "$log" || return 1
+
+  stub "$tmp/yay-only" yay ''
+  pkg "$at" "$tmp/yay-only:$tmp/elevate-sudo" -- run engine-rebuild
+  [[ $status == 0 ]] && grep -qxF 'yay [-S] [--rebuild] [--keepsrc=false] [--] [aur/vgshell-quickshell]' "$log" || return 1
+
+  pkg "$at" "$sudo_path" -- run engine-rebuild other
+  [[ $status == 2 && ! -s $log ]] || return 1
+  PKG_TTY=none pkg "$at" "$sudo_path" -- run engine-rebuild
+  [[ $status == 1 && ! -s $log ]]
 }
 row_apt_upgrade() {
   pkg "$1" "$sudo_path" -- run upgrade --manager apt
@@ -422,7 +440,7 @@ ROWS
 rows=(no_terminal shell_process pacman_install apt_upgrade pacman_ignore aur_ignore ignore_unsupported upgrade_config first_failure doas run0 configured configured_absent
   configured_unknown no_elevator literal_name update update_installs aur_unelevated picker_install picker_remove picker_cancelled
   picker_nothing aur_picker picker_unsupported picker_without_fzf dnf_picker home_directory)
-rows+=(engine_archive failed_lines)
+rows+=(engine_archive engine_rebuild failed_lines)
 for r in "${rows[@]}"; do
   rm -f -- "$tmp/why"
   if "row_$r" "$tree"; then ok "$r"; else fail "$r: status=$status $(cat -- "$tmp/why" 2>/dev/null) out=[$(tr '\n' '|' <"$tmp/out")]"; fi

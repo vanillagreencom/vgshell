@@ -62,7 +62,9 @@
 #      excludes vgshell-git from the table upgrade, also in AUR-only runs;
 #      an unread judge excludes nothing. The helper asks sudo itself, so the
 #      phase runs under tui.sh's sudo guard: the credential it caches is
-#      dropped when the phase ends, fails or is interrupted
+#      dropped when the phase ends, fails or is interrupted. Once package
+#      updates settle, check the installed Quickshell engine and run its
+#      own reviewed rebuild when the hook reports a Qt mismatch
 #  14. record the run's end
 #  15. a reboot question when the run changed a package, by pacman -Q
 #      before the first package step and after the last, that the CachyOS
@@ -78,8 +80,9 @@
 #      rename when the run ends however it ends, which the Updates window
 #      shows until the next run replaces it: version 1, `ended`, a separate
 #      `title` and `text`, `remedy` and `endedAt` (epoch milliseconds).
-#      Restart-only remedies expire after the matching shell start or boot;
-#      a run that ends at the start question writes none
+#      Restart-only remedies expire after the matching shell start or boot.
+#      An engine repair stays due until Updates can verify compatibility.
+#      A run that ends at the start question writes none
 #
 # The package steps are the package-manager table's own plans, read with
 # `vgshell pkg plan` and run with `vgshell pkg run`: they take no -y, so each
@@ -107,6 +110,8 @@
 # part. An unread reboot check warns once
 # and adds a non-failed result line. A failed reboot permits the shell
 # restart; a failed shell restart updates the already recorded end.
+# An unresolved engine check or rebuild fails the run and withholds both
+# the reboot question and the shell restart.
 # An interrupted reboot question acts as Later through the restart,
 # recheck and result list, then exits with the question's status.
 # A package a declined AUR transaction leaves out is not retried by the
@@ -130,6 +135,7 @@ _updates_usage="usage: update.sh [-y] | update-source.sh <source> [-y]"
 # The result of a part that failed without words VGS could use, after its
 # label.
 _updates_uncaused=" failed, and VGS could not find the cause. Next: update again."
+_updates_engine_retry="Run Update all and wait for it to succeed before you restart the shell."
 
 _updates_diagnostic() { # RAW_LINE
   local dir
@@ -180,7 +186,7 @@ _updates_part() { # PART
 # resolves the whole run only while no other part failed.
 _updates_ended() { # finished|failed TITLE TEXT REMEDY
   local remedy="$4"
-  [[ $1 != failed || ${#_updates_failed_parts[@]} -le 1 ]] || remedy=""
+  [[ $remedy == update-all || $1 != failed || ${#_updates_failed_parts[@]} -le 1 ]] || remedy=""
   printf '%s\n' "$1" "$2" "$3" "$remedy" >"$_updates_run_dir/ended"
 }
 
@@ -206,7 +212,7 @@ _updates_fail() { # PART LINE TITLE TEXT [REMEDY]
 # this trap. One that ended before its first part leaves the check to the
 # end of its TUI.
 _updates_outcome_write() { # STATUS
-  local status="$1" dir="$_updates_run_dir" part ended="" title="" text="" remedy="" fields=()
+  local status="$1" dir="$_updates_run_dir" part ended="" title="" text="" remedy="" settled=0 fields=()
   [[ -f $dir/part ]] || return 0
   read -r part <"$dir/part"
   if [[ -f $dir/ended ]]; then
@@ -222,9 +228,12 @@ _updates_outcome_write() { # STATUS
     ended=failed title="$part failed" text="VGS could not find the cause. Update again."
   fi
   if [[ -n $ended ]]; then
-    flock -w 10 "$(updates_state_dir)/outcome.lock" node -e 'const fs = require("node:fs"); const [file, ended, title, text, remedy] = process.argv.slice(1);
-fs.writeFileSync(file + "." + process.pid, JSON.stringify({ version: 1, ended, title, text, remedy, endedAt: Date.now() }) + "\n");
-fs.renameSync(file + "." + process.pid, file);' "$(updates_state_dir)/outcome.json" "$ended" "$title" "$text" "$remedy" ||
+    if [[ -f $dir/engine-unchecked && $remedy != update-all ]]; then
+      text="${text:+$text }$_updates_engine_retry"
+      remedy=update-all
+    fi
+    [[ ! -f $dir/engine-settled ]] || settled=1
+    _updates_facts outcome-write "$(updates_state_dir)/outcome.json" "$ended" "$title" "$text" "$remedy" "$settled" ||
       _updates_diagnostic "updates: outcome=unwritten exit=$?"
   fi
   [[ -f $dir/checked ]] || _updates_recheck
@@ -237,6 +246,39 @@ _updates_run() { # ARGV...
 }
 
 _updates_install_helper() { "$_updates_vgshell" pkg ensure-helper; }
+
+_updates_self_update() {
+  vgs_tui_step "Updating VGS"
+  _updates_source vgs VGS "$_updates_vgshell" self update
+}
+
+# The package compatibility judge is shared with the shell's restart path.
+_updates_engine_probe() {
+  local report status=0 key value
+  engine_state=unread
+  engine_cause="VGS could not read the Quickshell compatibility check."
+  report="$(_updates_facts engine-qt 2>/dev/null)" || status=$?
+  if [[ $status != 0 ]]; then
+    _updates_diagnostic "updates: engine-qt=unread reason=judge exit=$status"
+    return 0
+  fi
+  while read -r key value; do
+    case "$key" in
+      state) engine_state="$value" ;;
+      cause) engine_cause="$value" ;;
+      diagnostic) _updates_diagnostic "$value" ;;
+    esac
+  done <<<"$report"
+}
+
+_updates_engine_fail() { # CAUSE
+  engine_restart_blocked=1
+  # This failure takes priority because another part's remedy may reboot.
+  _updates_failed_title=""
+  _updates_part "Quickshell engine"
+  _updates_fail "Quickshell engine" "Quickshell engine failed. $1 $_updates_engine_retry" \
+    "Quickshell engine needs attention" "$1 $_updates_engine_retry" update-all
+}
 
 _updates_custom_run() {
   "$_updates_vgshell" pkg review-custom-consent || return $?
@@ -383,7 +425,7 @@ _updates_cause_of() { # FILE SOURCE
       [[ $value != declined=* ]] || _updates_declined=1
       # The helper may report its file manager's exit and then rescan.
       # Neither line speaks for the earlier review refusal.
-      if [[ $value == review=* && ( $id == aur || $id == vgshell-git || $id == paru ) ]]; then
+      if [[ $value == review=* && ( $id == aur || $id == vgshell-git || $id == engine-rebuild || $id == paru ) ]]; then
         review_refusal="$value"
       fi
       tail="${line:0:${#line}-${#BASH_REMATCH[0]}}"
@@ -489,7 +531,7 @@ _updates_cause_of() { # FILE SOURCE
     _updates_unworded="$review_refusal"
   elif [[ $password_refused == 1 ]]; then
     reason=aur-password
-  elif [[ $id == pacman || $id == aur || $id == vgshell-git || $id == paru || $id == verified-file ]] &&
+  elif [[ $id == pacman || $id == aur || $id == vgshell-git || $id == engine-rebuild || $id == paru || $id == verified-file ]] &&
        [[ $transaction_fault == "$_updates_conflict_commit" || $transaction_fault == "$_updates_signature_commit" ||
           $transaction_fault == "$_updates_corrupt_commit" ]]; then
     _updates_pacman_evidence "$out" "$transaction_at"
@@ -665,7 +707,7 @@ _updates_source() { # ID LABEL ARGV...
   elif [[ $label == System ]]; then part="System packages"
   elif [[ $id == orphans ]]; then completed="$label removed."
   fi
-  case "$id" in aur|vgshell-git|paru) reviewed=1 ;; esac
+  case "$id" in aur|vgshell-git|engine-rebuild|paru) reviewed=1 ;; esac
   _updates_part "$part"
   vgs_tui_interval_open
   "$@" || status=$?
@@ -687,6 +729,10 @@ _updates_source() { # ID LABEL ARGV...
     _updates_diagnostic "updates: transcript=unread source=$id reason=$vgs_tui_unread"
     _updates_review_results=() _updates_review_final=""
     if [[ $status -eq 0 ]]; then
+      if [[ $id == engine-rebuild ]]; then
+        _updates_engine_fail "VGS could not read the rebuild result."
+        return 0
+      fi
       _updates_outcome=unknown
       _updates_results+=("$label result unknown. VGS could not read this step's output, so the review may have skipped it.")
       return 0
@@ -699,6 +745,32 @@ _updates_source() { # ID LABEL ARGV...
     _updates_build_complete=0
     _updates_cause="VGS could not read this step's output."
     _updates_next="update again."
+  fi
+  if [[ $id == engine-rebuild ]]; then
+    local cause
+    if [[ $status != 0 ]]; then
+      _updates_diagnostic "updates: failed source=$id exit=$status"
+      _updates_refusal_diagnostic "$id"
+      if [[ $_updates_declined == 1 ]]; then cause="You declined the engine rebuild."
+      elif [[ $_updates_unworded == "manager=aur reason=absent "* ]]; then cause="No AUR helper is installed."
+      else cause="${_updates_cause:-The rebuild exited with status $status.}"
+      fi
+    elif [[ -n $_updates_review_final ]]; then
+      cause="$(_updates_shown "$_updates_review_final")"
+    else
+      _updates_engine_probe
+      case "$engine_state" in
+        match) _updates_results+=("Quickshell engine rebuilt."); cause="" ;;
+        absent) cause="VGS could not find Quickshell after the rebuild." ;;
+        *) cause="$engine_cause" ;;
+      esac
+    fi
+    if [[ -n $cause ]]; then
+      [[ $cause == *[.!?] ]] || cause+="."
+      _updates_engine_fail "$cause"
+    fi
+    _updates_results+=("${_updates_review_results[@]}")
+    return 0
   fi
   if [[ $status -eq 0 ]]; then
     if [[ -n $_updates_review_final ]]; then
@@ -1219,6 +1291,11 @@ _updates_main() {
       system-text) system_text="$value" ;;
     esac
   done <<<"$facts"
+  local engine_check=0 engine_state="" engine_cause="" engine_restart_blocked=0
+  if [[ $primary == pacman ]]; then
+    if _updates_in pacman "${run[@]}"; then engine_check=1; fi
+    if [[ $engine_check == 1 || ( $only == vgs && $vgs_step == self ) ]]; then _updates_engine_probe; fi
+  fi
   for id in "${run[@]}"; do
     case "$id" in
       vgs|plugins|themes) kept+=("$id"); continue ;;
@@ -1256,6 +1333,8 @@ _updates_main() {
         0) kept+=("$id"); plan+=("$system_plan") ;;
         1)
           if [[ -n $system_text ]]; then kept+=("$id"); plan+=("$system_plan")
+          elif [[ $id == pacman && $engine_state == mismatch ]]; then
+            kept+=("$id"); plan+=("System: check for updates before rebuilding Quickshell")
           else plan+=("$label: current")
           fi ;;
         *)
@@ -1273,6 +1352,13 @@ _updates_main() {
     fi
   done
   run=("${kept[@]}")
+  if [[ $engine_check == 1 && $engine_state == mismatch ]]; then
+    plan+=("Quickshell engine: rebuild if Qt still differs after package updates")
+  elif [[ $engine_check == 1 && $engine_state == unread ]]; then
+    plan+=("Quickshell engine: could not check compatibility. Check again before finishing")
+  elif [[ $engine_check == 1 && $engine_state == match ]] && _updates_in pacman "${run[@]}"; then
+    plan+=("Quickshell engine: check compatibility after package updates")
+  fi
   if [[ $aur_current == 1 ]]; then plan+=("AUR: current"); fi
   local snapshot_tool="" snapshot_line="" upgrades=0 rebuild=0 replaces=0 build_version=""
   if [[ $snapshot_setting == auto && -z $system_blocked ]]; then
@@ -1292,7 +1378,11 @@ _updates_main() {
   while read -r key value; do
     case "$key" in
       vgs-step) vgs_step="$value" ;;
-      vgs-line) plan=("$value" "${plan[@]}") ;;
+      vgs-line)
+        if [[ $engine_check == 0 && ( $engine_state == mismatch || $engine_state == unread ) ]]; then
+          value="VGS: run Update all to check the Quickshell engine first"
+        fi
+        plan=("$value" "${plan[@]}") ;;
       upgrades) upgrades="$value" ;;
       rebuild) rebuild="$value" ;;
       replaces) replaces="$value" ;;
@@ -1357,6 +1447,9 @@ _updates_main() {
       *) exit "$status" ;;
     esac
   fi
+  if [[ $engine_check == 1 && $engine_state != absent && ( $engine_state != match || $replaces == 1 ) ]]; then
+    : >"$_updates_run_dir/engine-unchecked"
+  fi
 
   # An unread system check is a failed part, recorded once the run starts,
   # so a run cancelled at its question writes no outcome.
@@ -1417,9 +1510,13 @@ _updates_main() {
       _updates_diagnostic "$out"
     fi
   fi
+  local self_after_engine=0
   if _updates_in vgs "${run[@]}" && [[ $vgs_step == self ]]; then
-    vgs_tui_step "Updating VGS"
-    _updates_source vgs VGS "$_updates_vgshell" self update
+    # A checkout or curl self update restarts the shell itself.
+    case "$engine_state" in
+      mismatch|unread) self_after_engine=1 ;;
+      *) _updates_self_update ;;
+    esac
   fi
   # An AUR build, a file source's install and the orphan removal act on
   # the system the system step left: after a failed or declined system
@@ -1531,6 +1628,39 @@ _updates_main() {
     if [[ $guarded == 1 ]]; then vgs_tui_sudo_session end; fi
   fi
 
+  if [[ $engine_check == 1 ]]; then
+    _updates_engine_probe
+    case "$engine_state" in
+      unread) _updates_engine_fail "$engine_cause" ;;
+      mismatch)
+        if [[ $denied == 1 || -n $system_blocked ]]; then
+          _updates_engine_fail "$engine_cause VGS could not finish the system update before the rebuild."
+        else
+          local engine_guard=0
+          if command -v sudo >/dev/null; then
+            vgs_tui_sudo_session guard
+            engine_guard=1
+          fi
+          : >"$_updates_run_dir/engine-unchecked"
+          vgs_tui_step "Rebuilding the Quickshell engine for the installed Qt"
+          _updates_source engine-rebuild "Quickshell engine" "$_updates_vgshell" pkg run engine-rebuild
+          if [[ $engine_guard == 1 ]]; then vgs_tui_sudo_session end; fi
+        fi ;;
+    esac
+    if [[ $engine_restart_blocked == 0 ]]; then
+      rm -f -- "$_updates_run_dir/engine-unchecked"
+      : >"$_updates_run_dir/engine-settled"
+    fi
+  fi
+  if [[ $self_after_engine == 1 ]]; then
+    if [[ $engine_check == 0 ]]; then _updates_engine_fail "$engine_cause"; fi
+    if [[ $engine_restart_blocked == 0 ]]; then
+      _updates_self_update
+    else
+      _updates_results+=("VGS skipped. The Quickshell engine needs attention.")
+    fi
+  fi
+
   # The packages the run changed, a new version or a new name, and of
   # those the ones that need a reboot.
   local changes=()
@@ -1557,8 +1687,8 @@ _updates_main() {
   # ends; neither interruption changes the run's recorded outcome.
   if [[ $ended == failed ]]; then _updates_ended failed "$_updates_failed_title" "$_updates_failed_text" "$_updates_failed_remedy"; else _updates_ended finished "" "" ""; fi
   local reboot_status=0
-  _updates_reboot "${_updates_core[@]}" || reboot_status=$?
-  if [[ $_updates_rebooted == 0 && -n $vgs_before ]] && [[ "$(_updates_vgs_package_version)" != "$vgs_before" ]] && "$_updates_vgshell" pid >/dev/null 2>&1; then
+  if [[ $engine_restart_blocked == 0 ]]; then _updates_reboot "${_updates_core[@]}" || reboot_status=$?; fi
+  if [[ $engine_restart_blocked == 0 && $_updates_rebooted == 0 && -n $vgs_before ]] && [[ "$(_updates_vgs_package_version)" != "$vgs_before" ]] && "$_updates_vgshell" pid >/dev/null 2>&1; then
     _updates_part "Shell restart"
     vgs_tui_step "Restarting the shell on the updated VGS"
     local restart_status=0 restart_first=""

@@ -1149,7 +1149,15 @@ esac
 EOF
   printf '#!/bin/sh\nexit 0\n' >"$shim/docker"
   printf '#!/bin/sh\nexit 0\n' >"$shim/podman"
-  printf '#!/bin/sh\necho "error: No package owns $2" >&2\nexit 1\n' >"$shim/pacman"
+  cat >"$shim/pacman" <<'SH'
+#!/bin/sh
+if [ "$*" = "-Qql -- vgshell-quickshell" ]; then
+  printf "error: package 'vgshell-quickshell' was not found\n" >&2
+else
+  echo "error: No package owns $2" >&2
+fi
+exit 1
+SH
   chmod 755 "$shim/mise" "$shim/docker" "$shim/podman" "$shim/pacman"
 }
 

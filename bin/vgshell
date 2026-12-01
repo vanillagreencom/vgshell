@@ -41,7 +41,8 @@
 #
 # `restart` selects the Hyprland instance and checks the same floor before
 # stopping, so below it restart refuses as run does and leaves the running
-# shell alone. It refuses while the session is
+# shell alone. Before the stop it also requires a readable, compatible
+# Arch engine when that package is installed. It refuses while the session is
 # locked, because the shell owns the lock client. Otherwise it sends TERM to
 # the runner, the parent of the pid in the instance lock when that parent
 # holds the lock, which stops the shell and exits with no relaunch, or to
@@ -1200,9 +1201,19 @@ shell_start() { # OLD_PID USES_LUA [STEP]
 # runs in a subshell under errexit, and its status is restart's once the new
 # shell answers.
 shell_restart() { # [STEP]
-  local pid status using_lua locked_out reply stop_target
+  local pid status using_lua locked_out reply stop_target engine_qt current_pid
   pid="$(shell_pid)" || exit $?
   if hyprland_config_uses_lua; then using_lua=true; else using_lua=false; fi
+  engine_qt="$(node "$root/bin/lib/engine.js" check-arch-qt --state)" || engine_qt=unread
+  case "$engine_qt" in
+    match|absent) ;;
+    mismatch) refuse 78 "engine-qt=mismatch" "Quickshell needs to be rebuilt for the installed Qt. Open Updates and run Update all before you restart the shell." ;;
+    *) refuse 78 "engine-qt=unread" "VGS could not check Quickshell’s Qt compatibility. Open Updates and run Update all before you restart the shell." ;;
+  esac
+  # The compatibility read can wait for a subprocess. Recheck the instance
+  # before asking whether it is locked and stopping it.
+  current_pid="$(shell_pid)" || exit $?
+  [[ $current_pid == "$pid" ]] || refuse 69 "shell=changed" "The shell changed while VGS was checking it. Try to restart again."
 
   set +e
   locked_out="$(qs ipc --pid "$pid" call shell locked 2>/dev/null)"

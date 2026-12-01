@@ -22,6 +22,49 @@ function current(text) {
     return read.kind === "vgs" && read.release !== null && read.release >= RELEASE;
 }
 
+// Arch's quickshell-check.hook uses the installed executable. At the
+// pinned revision, src/launch/command.cpp compares QT_VERSION_STR with
+// qVersion() and writes its specific warning to stdout on exit 1.
+function checkArchQt() {
+    const { commandFile } = require("./judge-files.js");
+    const { spawnSync } = require("node:child_process");
+    const path = require("node:path");
+    const pacman = commandFile("pacman");
+    if (pacman === null) return { state: "absent" };
+    const run = (file, args) => spawnSync(file, args, {
+        encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000, killSignal: "SIGKILL",
+        cwd: process.env.HOME || "/", env: { ...process.env, LC_ALL: "C" }
+    });
+    const unread = (reason, result) => {
+        const code = result?.error?.code ?? result?.signal ?? result?.status;
+        const output = [result?.stdout, result?.stderr].filter(Boolean).join("\n");
+        const detail = output === "" ? "" : require("./qml-library.js")
+            .load(path.join(__dirname, "../../shell/Core/PackageReview.js"))
+            .failureLines(output).join(" ").replace(/[\u0000-\u001f\u007f]/g, " ");
+        return { state: "unread", reason, code, detail };
+    };
+    const files = run(pacman, ["-Qql", "--", "vgshell-quickshell"]);
+    // pacman 7.1 src/pacman/query.c prints this error for a missing
+    // installed package. Its other failures do not establish absence.
+    if (files.status === 1 && !files.stdout && files.stderr?.trimEnd() === "error: package 'vgshell-quickshell' was not found")
+        return { state: "absent" };
+    if (files.error?.code === "ETIMEDOUT") return unread("package-timeout", files);
+    if (files.status !== 0 || files.stderr) return unread("package-query", files);
+    const executables = files.stdout.split("\n").filter(file => /^\/.*\/bin\/quickshell$/.test(file));
+    if (executables.length === 0) return unread("executable-missing");
+    if (executables.length > 1) return unread("executable-ambiguous");
+
+    const result = run(executables[0], ["--private-check-compat"]);
+    if (result.status === 0 && !result.stdout && !result.stderr) return { state: "match" };
+    const warning = result.stdout?.replace(/^\x1b\[31m|\n\x1b\[0m$/g, "");
+    const mismatch = /^COMPATIBILITY WARNING: Quickshell was built against Qt (\d+\.\d+\.\d+) but the system has updated to Qt (\d+\.\d+\.\d+) without rebuilding the package\. This is likely to cause crashes, so you must rebuild the quickshell package\.$/.exec(warning);
+    if (result.status === 1 && !result.stderr && mismatch && mismatch[1] !== mismatch[2])
+        return { state: "mismatch", builtQt: mismatch[1], installedQt: mismatch[2] };
+    if (result.error?.code === "ENOENT") return unread("executable-missing", result);
+    if (result.error?.code === "ETIMEDOUT") return unread("compat-timeout", result);
+    return unread("compat-query", result);
+}
+
 // Only the identities emitted by the VGS recipes enter this comparison.
 // Epoch/upstream/revision ordering follows vercmp(8), rpm-version(7) and
 // Debian Policy 5.6.12 within these forms; they admit no ~ or ^ operators.
@@ -89,11 +132,14 @@ function rootFor(dataHome, tree, revision = "-", version = null) {
     return path.join(dataHome, "vgshell", ".engines", identity);
 }
 
-module.exports = { RELEASE, PACKAGE_FLOORS, DEBIAN_VERSION, RELEASE_KEY, debianAsset, rootFor, classify, current, packageCurrent };
+module.exports = { RELEASE, PACKAGE_FLOORS, DEBIAN_VERSION, RELEASE_KEY, debianAsset, rootFor, classify, current, packageCurrent, checkArchQt };
 if (require.main === module) {
     if (process.argv[2] === "path") {
         const root = rootFor(process.argv[3], process.argv[4], process.argv[5]);
         if (root !== null && require("node:fs").existsSync(root + "/bin/qs")) console.log(root + "/bin");
+    } else if (process.argv[2] === "check-arch-qt") {
+        const read = checkArchQt();
+        console.log(process.argv[3] === "--state" ? read.state : JSON.stringify(read));
     } else {
         const text = require("node:fs").readFileSync(0, "utf8");
         const read = classify(text);

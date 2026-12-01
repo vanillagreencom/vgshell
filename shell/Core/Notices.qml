@@ -180,19 +180,27 @@ Singleton {
     property var afterScans: []
 
     readonly property var current: queue.length > 0 ? queue[0] : null
-    // Whether the restart notice waits: while a floating TUI run is live or
-    // a notice still holds a plugin's script request (resumes), so it never
-    // comes up in the middle of a setup flow. The slots behind it wait with
-    // it.
-    readonly property bool restartHeld: Capabilities.tuis.live || Object.keys(resumes).length > 0
+    readonly property bool restartFlowHeld: Capabilities.tuis.live || Object.keys(resumes).length > 0
+    // Read after the core update settles and after a floating TUI flow
+    // releases its holds. A run can change Qt or repair the engine.
+    readonly property bool restartCheckNeeded: restart && !Registry.corePending && !restartFlowHeld
+    property string restartCompatibility: "pending"
+    readonly property bool restartCompatible: restartCompatibility === "match" || restartCompatibility === "absent"
+    onRestartCheckNeededChanged: {
+        restartCompatibility = "pending";
+        if (restartCheckNeeded) checkRestartCompatibility();
+    }
     // The restart notice shows behind every requirement notice, the reset
     // question behind it, the "VGS was reset" notice behind that, and the
     // consent slot last, so the welcome follows a reset's notice.
     readonly property bool showingNewer: current === null && Config.userState === "newer" && !newerDismissed
-    readonly property bool showingRestart: current === null && !showingNewer && restart && !restartHeld
-    readonly property bool showingResetAsk: current === null && !showingNewer && !restart && resetAsked
-    readonly property bool showingResetDone: current === null && !showingNewer && !restart && !resetAsked && resetBackup !== ""
-    readonly property bool showingConsent: current === null && !showingNewer && !restart && !resetAsked && resetBackup === "" && consent !== null
+    readonly property bool showingRestart: current === null && !showingNewer && restartCheckNeeded && restartCompatible
+    // Keep lower slots out of an active setup flow and its follow-up read.
+    // A completed compatibility hold may last until another repair attempt.
+    readonly property bool restartHasPriority: restart && (restartFlowHeld || restartCompatibility === "pending" || restartCompatible)
+    readonly property bool showingResetAsk: current === null && !showingNewer && !restartHasPriority && resetAsked
+    readonly property bool showingResetDone: current === null && !showingNewer && !restartHasPriority && !resetAsked && resetBackup !== ""
+    readonly property bool showingConsent: current === null && !showingNewer && !restartHasPriority && !resetAsked && resetBackup === "" && consent !== null
     // What the shown notice draws, PluginLogic.noticeView with the owner's
     // id and name and its PluginLogic.noticeTitle, or null while none
     // shows, before the first detection ended, or while its owner is gone
@@ -648,12 +656,29 @@ Singleton {
         console.info("notices: restart=owed");
     }
 
+    function checkRestartCompatibility() {
+        if (restartCheck.running) {
+            restartCheck.again = true;
+            return;
+        }
+        restartCheck.again = false;
+        restartCheck.completion = null;
+        restartCheck.running = true;
+    }
+
     // Restart: `vgshell restart`, the one route that stops the runner and has
     // Hyprland start the next shell (runtime.md § Process). It runs
     // detached, since it must outlive the shell it stops, so a restart that
-    // refuses reports nothing back and leaves this shell running.
+    // refuses reports nothing back and leaves this shell running. Qt can
+    // change after the notice read it, so Restart reads compatibility again
+    // and keeps the debt when that read refuses.
     function restartShell() {
-        if (!showingRestart) return;
+        if (!showingRestart || restartCheck.restartAfter) return;
+        restartCheck.restartAfter = true;
+        checkRestartCompatibility();
+    }
+
+    function startRestart() {
         restart = false;
         console.info("notices: restart=started");
         Quickshell.execDetached([Quickshell.shellDir + "/../bin/vgshell", "restart"]);
@@ -705,12 +730,12 @@ Singleton {
         const notice = current;
         if (notice === null) {
             if (showingNewer) newerDismissed = true;
-            else if (restart) restart = false;
-            else if (resetAsked) resetAsked = false;
-            else if (resetBackup !== "") {
+            else if (showingRestart) restart = false;
+            else if (showingResetAsk) resetAsked = false;
+            else if (showingResetDone) {
                 resetBackup = "";
                 resetForget.running = true;
-            } else if (consent !== null) answerConsent("cancel");
+            } else if (showingConsent) answerConsent("cancel");
             return;
         }
         if (installing) return;
@@ -804,6 +829,48 @@ Singleton {
             if (error !== FileViewError.FileNotFound) console.error("notices: install-failures=unreadable path=" + root.failuresPath + " error=" + error);
         }
         onSaveFailed: error => console.error("notices: install-failures=unwritten path=" + root.failuresPath + " error=" + error)
+    }
+
+    // A failed start has no exited signal. Read the completion and the
+    // collector at runningChanged, as for the other one-shot processes.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/StdioCollector/
+    Process {
+        id: restartCheck
+        property bool again: false
+        property bool restartAfter: false
+        property var completion: null
+        command: ["node", Quickshell.shellDir + "/../bin/lib/engine.js", "check-arch-qt"]
+        stdout: StdioCollector { id: restartCheckOut }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            if (!root.restartCheckNeeded) {
+                restartAfter = false;
+                return;
+            }
+            // A hold that opened and closed during this read needs a new
+            // answer. The old process may have read before the repair.
+            if (again) {
+                root.checkRestartCompatibility();
+                return;
+            }
+            let state = "unread";
+            if (completion !== null && completion.code === 0 && completion.status === 0) {
+                try {
+                    const reply = JSON.parse(restartCheckOut.text);
+                    if (reply !== null && ["match", "absent", "mismatch"].includes(reply.state)) state = reply.state;
+                } catch (_) {
+                    // An unread answer keeps the debt and holds the action.
+                }
+            }
+            const launch = restartAfter;
+            restartAfter = false;
+            root.restartCompatibility = state;
+            console.info("notices: restart-compatibility=" + state);
+            if (launch && root.showingRestart) root.startRestart();
+            else if (launch) console.info("notices: restart=refused compatibility=" + state);
+        }
     }
 
     // The reset marker, read once at start: the folder it names while that

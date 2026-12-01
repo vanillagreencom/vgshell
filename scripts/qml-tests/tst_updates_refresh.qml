@@ -618,6 +618,25 @@ Item {
             readPackageLog("");
             compareRestart(false, false);
         }
+        function test_engine_repair_defers_owed_restart() {
+            startup(10, fixtureBootId, fixtureBootId + "\n");
+            compareRestart(true, false);
+            const pending = { version: 1, ended: "failed", title: "Quickshell engine needs attention",
+                text: "VGS could not build vgshell-quickshell. Run Update all and wait for it to succeed before you restart the shell.",
+                remedy: "update-all", endedAt: 3000 };
+            service.readOutcome();
+            process("outcome").finish(0, 0, JSON.stringify(pending), "");
+            compare(root.values.lastRun, pending, "engine repair remains due across shell and boot changes");
+            verify(root.values.restartReading.owed, "the reboot debt is retained");
+            const callout = findChild(view, "updates-restart");
+            verify(callout !== null && !callout.visible, "the window withholds the reboot advice during engine repair");
+
+            const repaired = { version: 1, ended: "finished", title: "", text: "", remedy: "", endedAt: 12000 };
+            service.readOutcome();
+            process("outcome").finish(0, 0, JSON.stringify(repaired), "");
+            compare(root.values.lastRun, repaired);
+            compareRestart(true, false);
+        }
         // expected-log: updates: reboot-packages=unread exit=1 -- the facts reader is refused
         function test_reboot_read_failure_keeps_an_owed_restart() {
             startup();

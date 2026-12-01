@@ -176,7 +176,8 @@ FocusScope {
                     objectName: "updates-restart"
                     level: "raised"
                     width: parent.width
-                    visible: title !== "" || text !== ""
+                    // The repair outcome asks the user to finish updating before restarting.
+                    visible: root.outcome?.remedy !== "update-all" && (title !== "" || text !== "")
                     tone: "warning"
                     title: root.restartReading.owed && root.restartReading.unread ? "Restart the computer" : ""
                     text: root.restartReading.unread ? "VGS could not check whether a restart is needed."

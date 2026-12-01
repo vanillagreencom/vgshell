@@ -591,7 +591,8 @@ function shouldRunCheck(snapshot, checking, now, interval, failedAt, bootedAt) {
 
 // TEXT, the last update run's outcome.json (tui/pipeline.sh), as the
 // service publishes it. The producer keeps the failure's title separate
-// from its next step; remedy names only a restart that resolves the whole run.
+// from its next step. Restart remedies expire after the restart. Update all
+// remains due until a later run verifies the engine.
 var RUN_ENDINGS = ["finished", "failed", "stopped"];
 function migrateOutcome(value, modifiedAt) {
     if (!isPlainObject(value) || value.version !== undefined) return value;
@@ -616,13 +617,13 @@ function runOutcome(text) {
     }
     if (!isPlainObject(value) || value.version !== 1 || RUN_ENDINGS.indexOf(value.ended) < 0 || typeof value.text !== "string"
             || typeof value.title !== "string" || (value.ended !== "finished" && (value.title === "" || value.text === ""))
-            || ["", "shell-restart", "computer-restart"].indexOf(value.remedy) < 0
+            || ["", "shell-restart", "computer-restart", "update-all"].indexOf(value.remedy) < 0
             || typeof value.endedAt !== "number" || !isFinite(value.endedAt) || value.endedAt < 0 || Math.floor(value.endedAt) !== value.endedAt) return null;
     return { version: 1, ended: value.ended, title: value.title, text: value.text, remedy: value.remedy, endedAt: value.endedAt };
 }
 
 function pendingOutcome(outcome, startedAt, bootedAt) {
-    if (outcome === null || outcome.remedy === "") return outcome;
+    if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart")) return outcome;
     if (typeof bootedAt === "number" && bootedAt > outcome.endedAt) return null;
     if (typeof startedAt === "number" && startedAt > outcome.endedAt) return null;
     return outcome;

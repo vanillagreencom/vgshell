@@ -794,7 +794,7 @@ const controls = [
   ["an outcome names how the run ended", "value.version !== 1 || RUN_ENDINGS.indexOf(value.ended) < 0 ||", "value.version !== 1 ||"],
   ["a newer shell clears restart-only results", 'if (typeof startedAt === "number" && startedAt > outcome.endedAt) return null;', ""],
   ["a newer boot clears restart-only results", 'if (typeof bootedAt === "number" && bootedAt > outcome.endedAt) return null;', ""],
-  ["other failures survive a restart", 'if (outcome === null || outcome.remedy === "") return outcome;', 'if (outcome === null) return outcome;'],
+  ["other failures survive a restart", 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart")) return outcome;', 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart" && outcome.remedy !== "")) return outcome;'],
   ["a withdrawn outcome is written", 'if (next[key] === null && (key !== "lastRun" || !hasOwn(before, key) || before[key] === null)) continue;', "if (next[key] === null) continue;"],
   ["failed probe is reported", "if (!probe || probe.status !== 0) return { ok: false, error: commandError(name, probe || { status: null, stderr: \"\" }) };", "if (!probe || probe.status !== 0) return { ok: true, value: [] };"],
 ];

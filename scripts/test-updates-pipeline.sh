@@ -21,6 +21,7 @@
 #
 # Each control runs a row against a copy of the plugin whose
 # tui/pipeline.sh drops one rule, and that row must fail.
+# loads: bin/lib/engine.js -- facts invokes the Qt compatibility reader from the copied install tree
 set -euo pipefail
 
 # shellcheck source=scripts/vgshell-rows.sh
@@ -51,7 +52,7 @@ exec {terminal_input}<>"$tmp/terminal-input"
 # line, written with a single append so stand-ins that run at once never mix
 # their records.
 stubs="$tmp/stubs"; snapper_dir="$tmp/snapper-bin"; tools="$tmp/tools"
-mkdir -p "$stubs" "$snapper_dir" "$tools"
+mkdir -p "$stubs/engine/bin" "$snapper_dir" "$tools"
 record='_r="${0##*/}"; for a; do _r="$_r $a"; done; printf "%s\n" "$_r" >>"$CALLS"'
 stub() { # DIR NAME BODY
   printf '#!/bin/sh\n%s\n%s\n' "$record" "$3" >"$1/$2"
@@ -163,6 +164,7 @@ stub "$tree/bin" vgshell 'pkg_run() {
   [ ! -e "$FIX/transcript-gone-$5" ] || { rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; printf "error: failed to install crush\n" >&2; exit 1; }
   [ ! -e "$FIX/transcript-replaced-$5" ] || { rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; : >"$VGS_TUI_TRANSCRIPT"; printf "error: failed to install crush\n" >&2; exit 1; }
   [ ! -e "$FIX/transcript-lost-$5" ] || { rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; exit 0; }
+  if [ "$5" = pacman ] && [ -e "$FIX/qt-after-system" ]; then cp -- "$FIX/qt-after-system" "$FIX/installed-qt"; fi
 }
 order() {
   printf "Total Download Size:    952.82 MiB\nTotal Installed Size:  3120.40 MiB\nNet Upgrade Size:        12.04 MiB\n"
@@ -219,6 +221,13 @@ case "$1 $2" in
   "plugin outdated") cat "$FIX/plugins.json" ;;
   "theme outdated") cat "$FIX/themes.json" ;;
   "pkg run")
+    if [ "$3" = engine-rebuild ]; then
+      [ ! -e "$FIX/engine-build-fails" ] || { printf "error: engine compilation stopped\n" >&2; exit 9; }
+      [ ! -e "$FIX/engine-build-skipped" ] || { printf "vgshell: package-review: You skipped the engine rebuild.\n"; exit 0; }
+      [ ! -e "$FIX/engine-build-stale" ] || exit 0
+      cp -- "$FIX/installed-qt" "$FIX/built-qt"
+      exit "$?"
+    fi
     if [ "$3" = remove ]; then
       [ ! -e "$FIX/fail-remove" ] || { printf "error: failed to init transaction (unable to lock database)\n" >&2; exit 1; }
       [ ! -e "$FIX/interrupt-remove" ] || exit 130
@@ -330,6 +339,14 @@ esac'
 stub "$stubs" pacman 'case "$1" in
   --config) shift 2; [ "$1" != -Qmq ] || { [ ! -e "$FIX/foreign" ] || cat "$FIX/foreign"; exit 0; }; exit 1 ;;
   -Sl) cat "$FIX/sl-$2" ;;
+  -Qql)
+    [ "$2:$3" = --:vgshell-quickshell ] || exit 99
+    [ ! -e "$FIX/engine-files-unread" ] || { printf "error: could not open the package database\n" >&2; exit 1; }
+    if [ ! -f "$FIX/built-qt" ]; then
+      printf "error: package \047vgshell-quickshell\047 was not found\n" >&2
+      exit 1
+    fi
+    printf "%s\n" "${0%/*}/engine/bin/quickshell" ;;
   -Q)
     [ ! -e "$FIX/fail-pacman-q" ] || [ -n "${2:-}" ] || exit 1
     [ ! -e "$FIX/fail-pacman-q-after" ] || [ ! -e "$FIX/installed-asked" ] || [ -n "${2:-}" ] || exit 1
@@ -343,6 +360,12 @@ stub "$stubs" pacman 'case "$1" in
     cat "$f" ;;
   *) [ -e "$FIX/orphans" ] || exit 1; cat "$FIX/orphans" ;;
 esac'
+stub "$stubs/engine/bin" quickshell '[ "$*" = --private-check-compat ] || exit 99
+[ ! -e "$FIX/engine-probe-fails" ] || { printf "error: Qt could not load https://fixture-user:fixture-password@example.invalid/qt\n" >&2; exit 1; }
+built="$(cat "$FIX/built-qt")"; installed="$(cat "$FIX/installed-qt")"
+[ "$built" != "$installed" ] || exit 0
+printf "\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt %s but the system has updated to Qt %s without rebuilding the package. This is likely to cause crashes, so you must rebuild the quickshell package.\n\033[0m" "$built" "$installed"
+exit 1'
 stub "$stubs" pacman-conf 'if [ "$1" = --config ]; then
   [ "$3" != DBPath ] || echo "$FIX/db/"
   exit 0
@@ -601,12 +624,13 @@ assert() {
 # the orphans, the plugin and the theme, the session's end, the AUR and
 # the drop after it. No snapshot tool is 127: no warning, and the run goes on.
 full_seq=("vgshell plugin settings vgs.updates" "vgshell pkg detect --json" "vgshell pkg check --json --source aur" "vgshell self status --json"
+  "pacman -Qql -- vgshell-quickshell"
   "vgshell pkg plan upgrade pacman" "vgshell pkg check --json --source pacman" "vgshell pkg plan upgrade flatpak" "vgshell pkg plan upgrade mise" "vgshell pkg plan upgrade aur"
   "vgshell plugin outdated --json" "vgshell theme outdated --json" "gum confirm -- Start the update?"
   "vgshell pkg owner $tree/VERSION" "sudo -k" "sudo /usr/bin/true" "pacman -Q" "vgshell self update"
   "vgshell pkg run upgrade --manager pacman" "vgshell pkg run upgrade --manager flatpak" "vgshell pkg run upgrade --manager mise"
   "pacman -Qtdq" "vgshell plugin update acme.one" "vgshell theme update night" "sudo -k"
-  "vgshell pkg run upgrade --manager aur" "sudo -k" "pacman -Q" "vgshell ipc call vgs.updates invoke check run")
+  "vgshell pkg run upgrade --manager aur" "sudo -k" "pacman -Qql -- vgshell-quickshell" "pacman -Q" "vgshell ipc call vgs.updates invoke check run")
 row_full() {
   reset_fix
   pipeline update.sh
@@ -631,6 +655,106 @@ row_full() {
   check_json pacman 0 null
   pipeline update.sh
   assert "an AUR-only update upgrades the system before the AUR" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run upgrade --manager aur"
+}
+row_qt_changed() {
+  reset_fix
+  printf '6.12.0\n' >"$fix/built-qt"
+  printf '6.12.0\n' >"$fix/installed-qt"
+  printf '6.12.1\n' >"$fix/qt-after-system"
+  touch "$fix/owner" "$fix/owner-changes" "$fix/running"
+  PIPE_COLUMNS=160 pipeline update-source.sh pacman -y
+  assert "the system update plans to check Quickshell" out_has "Quickshell engine: check compatibility after package updates"
+  assert "a Qt mismatch rebuilds after the system update" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run engine-rebuild"
+  assert "the engine is checked again after the rebuild" before "vgshell pkg run engine-rebuild" "quickshell --private-check-compat"
+  assert "the rebuild settles before restart" before "vgshell pkg run engine-rebuild" "vgshell restart"
+  assert "a verified rebuild has its own success result" result_has "Quickshell engine rebuilt."
+  assert "a verified rebuild completes the update" test "$status" == 0
+}
+row_engine_rebuild() {
+  local scenario cause
+  for scenario in match retry fail skip stale probe-unread files-unread; do
+    reset_fix
+    check_json aur 0 null
+    printf '6.12.0\n' >"$fix/built-qt"
+    printf '6.12.1\n' >"$fix/installed-qt"
+    touch "$fix/owner" "$fix/owner-changes" "$fix/running"
+    reboot_hook
+    printf 'linux 6.2-1\nmesa 24.1-1\nvgshell-git 0.1.0.r2-1\n' >"$fix/installed-after"
+    echo 1 >"$fix/answer-reboot"
+    case "$scenario" in
+      match) printf '6.12.0\n' >"$fix/installed-qt" ;;
+      retry) check_json pacman 0 null ;;
+      fail)
+        touch "$fix/engine-build-fails" "$fix/fail-mise"
+        cause="error: engine compilation stopped." ;;
+      skip)
+        touch "$fix/engine-build-skipped"
+        cause="You skipped the engine rebuild." ;;
+      stale)
+        touch "$fix/engine-build-stale"
+        cause="Quickshell was built for Qt 6.12.0. The installed Qt version is 6.12.1." ;;
+      probe-unread)
+        touch "$fix/engine-probe-fails"
+        check_json pacman 0 null
+        cause="The Quickshell compatibility check failed." ;;
+      files-unread)
+        touch "$fix/engine-files-unread"
+        cause="VGS could not read the installed Quickshell package from pacman." ;;
+    esac
+    PIPE_COLUMNS=160 pipeline update.sh
+    case "$scenario" in
+      match)
+        assert "matching versions plan no rebuild" out_lacks "Quickshell engine: rebuild"
+        assert "matching versions run no rebuild" no_call "vgshell pkg run engine-rebuild"
+        assert "matching versions allow the usual early VGS self update" before "vgshell self update" "vgshell pkg run upgrade --manager pacman"
+        assert "matching versions allow normal restart" has_call "vgshell restart"
+        assert "matching versions leave a successful update" test "$status" == 0 ;;
+      retry)
+        assert "an existing mismatch is in the plan" out_has "Quickshell engine: rebuild if Qt still differs after package updates"
+        assert "repair with no pending packages still upgrades the system first" before "vgshell pkg run upgrade --manager pacman" "vgshell pkg run engine-rebuild"
+        assert "an existing mismatch waits for repair before VGS self update" before "vgshell pkg run engine-rebuild" "vgshell self update"
+        assert "a repair with no pending packages can complete" test "$status" == 0 ;;
+      *)
+        case "$scenario" in
+          probe-unread|files-unread) assert "$scenario starts no rebuild" no_call "vgshell pkg run engine-rebuild" ;;
+          *) assert "$scenario tries a rebuild" has_call "vgshell pkg run engine-rebuild" ;;
+        esac
+        assert "$scenario fails the update" test "$status" == 1
+        assert "$scenario names the cause in results" result_has "Quickshell engine failed. $cause"
+        assert "$scenario reports the restart instruction in the window's outcome" outcome_is failed \
+          "Quickshell engine needs attention" "$cause Run Update all and wait for it to succeed before you restart the shell." update-all
+        assert "$scenario withholds the VGS self update that would restart the shell" no_call "vgshell self update"
+        assert "$scenario keeps the shell running" no_call "vgshell restart"
+        assert "$scenario withholds the reboot question" no_call "gum confirm --affirmative=Reboot" ;;
+    esac
+    if [[ $scenario == fail ]]; then
+      local pending
+      pending="$(<"$outcome")"
+      pipeline update-source.sh flatpak -y
+      assert "an unrelated Flatpak update succeeds" test "$status" == 0
+      assert "an unrelated successful run retains the failure outcome" test "$(<"$outcome")" == "$pending"
+      rm -f -- "$fix/engine-build-fails" "$fix/fail-mise"
+      check_json pacman 0 null
+      pipeline update.sh -y
+      assert "the pending repair succeeds on retry" test "$status" == 0
+      assert "a verified engine allows a new outcome to replace the failure" outcome_is finished "" "" ""
+    fi
+    if [[ $scenario == probe-unread ]]; then
+      assert "an unread compatibility check is in the plan with no pending system packages" out_has "Quickshell engine: could not check compatibility"
+      assert "an unread compatibility check does not add an empty system transaction" no_call "vgshell pkg run upgrade --manager pacman"
+      assert "the check logs its loader error with credentials masked" diag_has "updates: engine-qt=unread reason=compat-query code=1 detail=error: Qt could not load https://…@example.invalid/qt"
+      assert "the original fixture password stays out of diagnostics" test "$(grep -cF fixture-password "$state/vgshell/updates/diagnostics.log" || true)" == 0
+    elif [[ $scenario == files-unread ]]; then
+      assert "the check logs the package database error" diag_has "updates: engine-qt=unread reason=package-query code=1 detail=error: could not open the package database"
+    fi
+  done
+  reset_fix
+  printf '6.12.0\n' >"$fix/built-qt"
+  printf '6.12.1\n' >"$fix/installed-qt"
+  PIPE_COLUMNS=160 pipeline update-source.sh vgs -y
+  assert "a VGS-only update reports incompatible Qt" test "$status" == 1
+  assert "a VGS-only update with incompatible Qt does not restart via self update" no_call "vgshell self update"
+  assert "a VGS-only update leaves the engine rebuild to Update all" no_call "vgshell pkg run engine-rebuild"
 }
 row_trusted() {
   reset_fix
@@ -2210,7 +2334,7 @@ SH
 if [[ $# -gt 0 ]]; then
   [[ $# == 2 && $1 == --case ]] || exit 2
   case "$2" in
-    row_aur_permissions|row_aur_rebuild_stopped|row_build_progress|row_cause|row_orphans|row_failed_end|row_review_refused|row_review_start_refused|row_vgs_devel) "$2" ;;
+    row_aur_permissions|row_aur_rebuild_stopped|row_build_progress|row_cause|row_orphans|row_failed_end|row_qt_changed|row_review_refused|row_review_start_refused|row_vgs_devel) "$2" ;;
     *) exit 2 ;;
   esac
   rows_done test-updates-pipeline
@@ -2264,7 +2388,7 @@ row_uncaused_outcomes() {
 }
 row_uncaused_outcomes
 row_pty_shell; row_record_whole
-row_full; row_trusted; row_snapshot; row_failure; row_failed_end; row_cause; row_system_failed; row_order; row_answer; row_cause_output; row_stopped; row_interrupted; row_reboot; row_reboot_core; row_reboot_unread; row_orphans; row_yes
+row_full; row_qt_changed; row_engine_rebuild; row_trusted; row_snapshot; row_failure; row_failed_end; row_cause; row_system_failed; row_order; row_answer; row_cause_output; row_stopped; row_interrupted; row_reboot; row_reboot_core; row_reboot_unread; row_orphans; row_yes
 row_declined; row_busy; row_review_start_refused; row_aur_command; row_aur_failure; row_aur_permissions; row_review_refused; row_aur_rebuild_stopped; row_build_progress; row_doas; row_vgs_only; row_vgs_helper; row_vgs_git; row_vgs_devel; row_vgs_step; row_source; row_verified_file; row_release_file; row_recheck_failure; row_recheck_replaced_tree; row_recheck_cli; row_helper_configs; row_log
 
 # Controls: each runs one row against a plugin copy whose FILE, relative
@@ -2303,6 +2427,7 @@ check "the deadline failure names the case and its control" grep -qxF \
   "test-updates-pipeline: case=hung-pipeline/row_full script=update.sh deadline=$PIPE_DEADLINE exit=124" "$tmp/deadline-control"
 check "the hung case leaves no process in its PTY group when timeout returns" dead_case_group
 control current-vgs-built '    aur_ignore=(--ignore vgshell-git)' '    aur_ignore=()' row_vgs_devel
+control missing-engine-rebuild '          _updates_source engine-rebuild "Quickshell engine" "$_updates_vgshell" pkg run engine-rebuild' '          :' row_qt_changed
 control current-vgs-pending 'if (row.package === "vgshell-git" && row.behind === false) {' 'if (false) {' row_vgs_devel UpdatesLogic.js
 # The record helper this suite wrote before VGS-2001: the name, each argument
 # and the newline as separate appends. The row must fail on it.
@@ -2348,7 +2473,7 @@ check "facts names the missing module file" out_has "qml-library: refused: unrea
 control aur-before-revoke 'if [[ $session == 1 ]]; then vgs_tui_sudo_session end; fi' \
   'if [[ $session == 1 ]]; then "$_updates_vgshell" pkg run upgrade --manager aur; vgs_tui_sudo_session end; fi' row_full
 control passes-yes '_updates_yes_flag=()' '_updates_yes_flag=(--yes)' row_full
-control aur-unguarded '      vgs_tui_sudo_session guard' '      :' row_aur_failure
+control aur-unguarded $'      vgs_tui_sudo_session guard\n      guarded=1' $'      :\n      guarded=1' row_aur_failure
 control session-ignores-elevator 'if [[ $replaces == 1 && $elevator == sudo ]]; then session=1; fi' 'if [[ $replaces == 1 ]] && command -v sudo >/dev/null; then session=1; fi' row_doas
 control session-without-package-step 'if [[ $replaces == 1 && $elevator == sudo ]]; then session=1; fi' 'if [[ $elevator == sudo ]]; then session=1; fi' row_snapshot
 control system-step-when-current '          else plan+=("$label: current")' '          else kept+=("$id"); plan+=("$label: current")' row_snapshot
@@ -2357,11 +2482,11 @@ control snapshot-ignores-elevator '_updates_snapshot "$snapshot_tool" "$elevator
 control rebuild-by-package 'var rebuild = step === "rebuild" || step === "install-helper";' 'var rebuild = input.packageName === "vgshell-git";' row_vgs_step UpdatesLogic.js
 control release-aur-command-unread '&& input.aurAvailable)' '&& false)' row_vgs_step UpdatesLogic.js
 control no-recovery "trap '_updates_failed \$?' ERR" ':' row_stopped
-control no-reboot-question '  _updates_reboot "${_updates_core[@]}"' '  :' row_reboot
-control reboot-from-earlier-upgrade '  _updates_reboot "${_updates_core[@]}"' '  _updates_reboot Hyprland' row_reboot
+control no-reboot-question '_updates_reboot "${_updates_core[@]}" || reboot_status=$?' ':' row_reboot
+control reboot-from-earlier-upgrade '_updates_reboot "${_updates_core[@]}" || reboot_status=$?' '_updates_reboot Hyprland || reboot_status=$?' row_reboot
 control reboot-still-restarts '        _updates_rebooted=1' '        :' row_reboot
 control no-desktop-is-failure 'if [[ $restart_status == 69 && $restart_first ==' 'if [[ $restart_status == 1 && $restart_first ==' row_reboot
-control outcome-migration-not-persisted 'if (before.version !== current.version)' 'if (false)' row_outcome_migration bin/facts
+control outcome-migration-not-persisted 'if (previous?.migrated) writeOutcomeFile(source, previous.current);' '' row_outcome_migration bin/facts
 control trap-outcome-wordless '"${_updates_failed_text:-VGS could not find the cause. Update again.}"' '"${_updates_failed_text:-}"' row_uncaused_outcomes
 control killed-outcome-wordless 'ended=failed title="$part failed" text="VGS could not find the cause. Update again."' 'ended=failed title="$part failed" text=""' row_uncaused_outcomes
 control system-plan-silent 'system_plan="System: $_updates_pending_count $update_word. $system_text"' 'system_plan="System: install available updates"' row_vgs_only
@@ -2440,7 +2565,8 @@ control result-unwrapped '  _vgs_tui_lines lines "$width" "$text"' '  lines=("$t
 control result-without-hanging-indent '    printf -v prefix '"'"'%*s'"'"' "${#prefix}" '"'"''"'"'' '    prefix=""' row_failed_end
 control failed-summary-at-left '  _updates_result "$width" '"'"'Failed parts: '"'"' "$failed_parts"' '  printf '"'"'Failed parts: %s\n'"'"' "$failed_parts"' row_failed_end
 control interrupt-goes-on 'if [[ $status -eq 130 ]]; then' 'if false; then' row_interrupted
-control declined-fails 'if [[ $_updates_declined == 1 ]]; then' 'if false; then' row_full
+control declined-fails $'  if [[ $_updates_declined == 1 ]]; then\n    _updates_outcome=declined' \
+  $'  if false; then\n    _updates_outcome=declined' row_full
 control reboot-ignores-upgrades 'if [[ $# -gt 0 ]]; then' 'if false; then' row_reboot_core
 control reboot-ignores-hook 'const hook = read(path.join(root, "usr/share/libalpm/hooks/cachyos-reboot-required.hook"), true);' 'const hook = null;' row_reboot_core bin/facts
 control reboot-ignores-targets '&& targetsMatch(trigger.targets, change.name);' ';' row_reboot_core UpdatesLogic.js
