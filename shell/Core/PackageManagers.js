@@ -328,6 +328,15 @@ var MANAGERS = [
 
 var ACTIONS = ["install", "reinstall", "update", "remove", "upgrade"];
 
+// Qt repair must build even with a same-version archive in cache. Paru
+// v2.2.0 install.rs and yay v12.5.7 installer.go both clean the source tree
+// before extraction when KeepSrc is off.
+var ENGINE_REBUILD_TARGET = "aur/vgshell-quickshell";
+var ENGINE_REBUILD_FLAGS = {
+    paru: ["--rebuild=yes", "--nokeepsrc"],
+    yay: ["--rebuild", "--keepsrc=false"]
+};
+
 // The commands `vgshell pkg run` may put before a step of a row whose elevate
 // is true, in the order it looks for them on PATH. They live outside the
 // rows, so the table's steps stay free of any elevation command, and
@@ -572,6 +581,11 @@ function plan(id, action, names, onPath, ignored, config) {
     var found = presentManager(id, onPath);
     if (!found.ok) return found;
     var template = found.row[action];
+    if (action === "engine-rebuild") {
+        template = null;
+        if (id === "aur" && names.length === 1 && names[0] === ENGINE_REBUILD_TARGET)
+            template = [["{bin}", "-S"].concat(ENGINE_REBUILD_FLAGS[found.binary], ["--", "{names}"])];
+    }
     if (template === null) return { ok: false, error: "manager=" + id + " action=" + action + " reason=unsupported" };
     if (config !== undefined && ((id !== "pacman" && id !== "aur") || typeof config !== "string" || config.charAt(0) !== "/" || /[\u0000-\u001f\u007f]/.test(config)))
         return { ok: false, error: "manager=" + id + " option=config reason=unsupported" };
@@ -695,7 +709,7 @@ var BOOTSTRAP_BUILD = ["makepkg", "-si"];
 // `manager=<id> action=<action> retry=unsupported`, and a helper without
 // SKIP_TESTS words as `helper=<binary> retry=unsupported`.
 function retryPlan(id, action, name, onPath, config) {
-    if (id !== "aur" || (action !== "install" && action !== "reinstall" && action !== "update" && action !== "upgrade"))
+    if (id !== "aur" || ["install", "reinstall", "update", "upgrade", "engine-rebuild"].indexOf(action) === -1)
         return { ok: false, error: "manager=" + id + " action=" + action + " retry=unsupported" };
     var r = plan(id, action === "upgrade" ? "update" : action, [name], onPath, undefined, config);
     if (!r.ok) return r;

@@ -91,6 +91,9 @@
 //       the table's filePlan over the checked files; `run upgrade` does so
 //       for each installed package its check offers newer, and runs nothing
 //       when none is.
+//   vgshell-pkg run engine-rebuild
+//       Updates' reviewed clean build of the installed Arch engine after
+//       its Qt compatibility check found a mismatch.
 //   vgshell-pkg file-check <manager>
 //       the update query of a file row: `<name> <installed> -> <offered>`
 //       for each of its installed packages its repository's database or
@@ -529,7 +532,7 @@ async function runAdmitted(action, manager, { names, ignored, installs, config, 
         if (!chosen.ok) refuse(chosen.error);
         command = chosen.command;
     }
-    const builds = command === "build" && ["install", "reinstall", "update", "upgrade"].includes(r.plan.action);
+    const builds = command === "build" && ["install", "reinstall", "update", "upgrade", "engine-rebuild"].includes(r.plan.action);
     const dir = builds || (["install", "update"].includes(action) && pkgRetry().reporting()) ? pkgRetry().evidenceDir("run-") : null;
     try {
         const parts = buildParts(r.plan);
@@ -955,6 +958,13 @@ main(async () => {
     }
     case "run": {
         const [action, ...rest] = args;
+        // Updates plans the Qt repair with one fixed target. The terminal
+        // runner still owns its review, install and retries.
+        if (action === "engine-rebuild") {
+            if (rest.length !== 0) usage("engine-rebuild=arguments");
+            refuseOutsideTerminal(verb, SHELL_CALLER);
+            return run(action, "aur", [table.ENGINE_REBUILD_TARGET]);
+        }
         if (!table.ACTIONS.includes(action) && action !== "engine-archive") usage("action=" + (action === undefined ? "missing" : action));
         let { manager, names } = managerAndNames(rest);
         let config;

@@ -14,6 +14,8 @@ The plan shows the version of the main commit selected for a tracked paru build.
 
 The pipeline takes package plans and execution from the shared package owner. Its start-confirmation option does not answer package-manager or review questions. It keeps orphaned packages and prints the reboot decision in that mode.
 
+An Arch run that includes the system source also checks the installed engine. A confirmed Qt mismatch after the package steps takes the [reviewed engine build](../../../docs/architecture/distribution.md#quickshell-engine). An existing mismatch keeps the system step in Update all even when the pending package lists are empty, so the next update can retry a failed build. A checkout or curl update can restart the shell itself, so it waits when the initial engine check finds a mismatch or cannot determine compatibility.
+
 Orphan clean-up follows the system and file sources before the shared credential session ends. pacman's removal confirmation is its only question. The package owner's build-tool judgement keeps declared tools out of removal ([D128](../../../docs/decisions/D128-keep-declared-build-tools.md)); tools installed by later AUR builds are judged at the next run. An unread orphan list or build-tool read skips only clean-up. A declined removal keeps the packages without failing the run.
 
 ## Outcomes and transcript
@@ -24,7 +26,7 @@ The cause reader owns each result sentence. A refusal that gives only its key re
 
 The terminal remains attached to both output streams. The outer TUI relay compacts source-build output after recording it, naming the full log while retaining questions on screen. Cause extraction reads marked ranges from the original shared TUI transcript, rather than the compact display. An unavailable transcript range reports that the output could not be read; it does not invent a package failure cause.
 
-The pipeline owns the outcome file the [service](developer.md#cadence) reads. Its header defines the file. One writer, the outer process's exit trap, writes it from the facts the run leaves in its private folder, so a credential session's traps cannot replace it. The log and diagnostic functions own their file paths.
+The pipeline owns the outcome the [service](developer.md#cadence) reads. The outer process's exit trap hands the result to [bin/facts](bin/facts), which preserves pending engine repair and replaces the outcome under the same lock the service's reader uses. The trap reads the facts the run leaves in its private folder, so a credential session cannot replace them. The log and diagnostic functions own their file paths.
 
 ## Third-party review
 
@@ -38,6 +40,6 @@ Updates owns source order, snapshots, results, orphan decisions and reboot decis
 
 The pipeline asks about reboot only for packages this run changed that the reboot rules name. An unread check warns once and adds a non-failed result line. Choosing Reboot runs `vgshell power reboot`, which calls `systemctl reboot` immediately; it does not ask Jarvis to save work first. The shell restart follows the reboot question when a VGS package changed, unless Reboot succeeded. Restart and Reset select an existing Hyprland session even from a terminal outside the desktop. An unreachable desktop leaves the update finished and says the shell restarts at the next login; a restart failure still counts as a failed part. The pipeline records its end before the question and updates that record with the restart result. The pipeline does not hold the system awake.
 
-Each failed or stopped outcome stores its title separately from the sentence that explains the next step. A restart-only outcome expires after a newer shell start or boot; other failures and stopped runs remain until the next run. The service reads older outcomes through the in-place converter before judging the current format ([D107](../../../docs/decisions/D107-format-change-ships-its-migration.md)).
+Each failed or stopped outcome stores its title separately from the sentence that explains the next step. A restart-only outcome expires after a newer shell start or boot. An engine repair stays due until an eligible run checks the engine and finds it compatible or absent. The window holds its reboot advice while the repair is due, so the reboot debt can still show after repair. Other failures and stopped runs remain until the next run. The service reads older outcomes through the in-place converter before judging the current format ([D107](../../../docs/decisions/D107-format-change-ships-its-migration.md)).
 
 The service observes completed TUI runs and checks again under [its cadence rules](developer.md#cadence). Source failures remain failures even when later sources succeed.

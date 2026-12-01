@@ -490,7 +490,7 @@ esac
   ["editor-other-agent-not-found",'account.state === "account" && account.directory === saved ?','account.state === "account" ?',owner=>editorVerbs("control-editor-other-agent-not-found",owner),/^review settings account: another agent's folder$/],
   ["failed-offered-again","!tried.includes(agent.id) && available(agent.id)","agent.id !== plan.agent && available(agent.id)",owner=>agentFailure(allFailed,"control-failed-offered-again",owner),/^all-failed: an agent that failed is not offered again$/],
   ["no-agent-sentence",'const none = other === undefined && plan.state !== "none" ? NO_AGENT : "";','const none = "";',owner=>agentFailure(allFailed,"control-no-agent-sentence",owner),/^all-failed: one sentence says no review agent could run$/],
-  ["upgrade-unclassified",'["install", "reinstall", "update", "upgrade"].includes(r.plan.action)','["install", "reinstall", "update"].includes(r.plan.action)',owner=>upgradeRetry("control-upgrade-unclassified",owner),/^upgrade retry: /,"bin/vgshell-pkg"],
+  ["upgrade-unclassified",'["install", "reinstall", "update", "upgrade", "engine-rebuild"].includes(r.plan.action)','["install", "reinstall", "update", "engine-rebuild"].includes(r.plan.action)',owner=>upgradeRetry("control-upgrade-unclassified",owner),/^upgrade retry: /,"bin/vgshell-pkg"],
   ["tracking-error-unread",'if (status !== 0 || review.judge.transcriptLines(stderr).some(line => line.startsWith("error:")))','if (status !== 0)',owner=>devel(develError,"control-tracking-error-unread",owner),/^devel-error: the tracking error is one result line$/,"bin/vgshell-pkg"]
  ]){
   const tree=path.join(scratch,"owner-"+name);
