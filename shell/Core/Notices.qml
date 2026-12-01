@@ -669,9 +669,16 @@ Singleton {
     // Restart: `vgshell restart`, the one route that stops the runner and has
     // Hyprland start the next shell (runtime.md § Process). It runs
     // detached, since it must outlive the shell it stops, so a restart that
-    // refuses reports nothing back and leaves this shell running.
+    // refuses reports nothing back and leaves this shell running. Qt can
+    // change after the notice read it, so Restart reads compatibility again
+    // and keeps the debt when that read refuses.
     function restartShell() {
-        if (!showingRestart) return;
+        if (!showingRestart || restartCheck.restartAfter) return;
+        restartCheck.restartAfter = true;
+        checkRestartCompatibility();
+    }
+
+    function startRestart() {
         restart = false;
         console.info("notices: restart=started");
         Quickshell.execDetached([Quickshell.shellDir + "/../bin/vgshell", "restart"]);
@@ -831,12 +838,17 @@ Singleton {
     Process {
         id: restartCheck
         property bool again: false
+        property bool restartAfter: false
         property var completion: null
         command: ["node", Quickshell.shellDir + "/../bin/lib/engine.js", "check-arch-qt"]
         stdout: StdioCollector { id: restartCheckOut }
         onExited: (code, status) => { completion = { code: code, status: status }; }
         onRunningChanged: {
-            if (running || !root.restartCheckNeeded) return;
+            if (running) return;
+            if (!root.restartCheckNeeded) {
+                restartAfter = false;
+                return;
+            }
             // A hold that opened and closed during this read needs a new
             // answer. The old process may have read before the repair.
             if (again) {
@@ -852,8 +864,12 @@ Singleton {
                     // An unread answer keeps the debt and holds the action.
                 }
             }
+            const launch = restartAfter;
+            restartAfter = false;
             root.restartCompatibility = state;
             console.info("notices: restart-compatibility=" + state);
+            if (launch && root.showingRestart) root.startRestart();
+            else if (launch) console.info("notices: restart=refused compatibility=" + state);
         }
     }
 

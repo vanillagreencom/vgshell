@@ -408,6 +408,24 @@ expect "the returned notice offers Restart and Not now" '["Restart", "Not now"]'
 expect_poll "the restart notice holds the keyboard" true ipc smoke noticeFocused
 expect_poll "Restart holds the keyboard first" '"Restart"' drift_drawn focused
 
+# Qt can change after the notice read it. Restart reads it again and keeps
+# the debt when that read refuses.
+printf '%s\n' mismatch >"$drift_engine_state"
+type_keys -k Return || fail "sending Return to Restart over a changed Qt failed"
+expect_log "Restart over a changed Qt is refused" 1 'notices: restart=refused compatibility=mismatch$'
+expect "a refused Restart keeps the restart owed" true drift_owed
+expect_poll "a refused Restart leaves the restart dialog absent" absent ipc smoke noticeDrawn
+expect "a refused Restart starts no restart" 0 log_lines 'notices: restart=started'
+hold_runs
+expect "a third core TUI opens after the refused Restart" ok ipc shell openTui core/doctor
+expect_poll "the third core TUI's run is live" busy key_idle core/doctor
+printf '%s\n' match >"$drift_engine_state"
+release_runs
+expect_run_end "the third core TUI's run ends" core/doctor
+expect_poll "the restart notice returns after the second repair" '"Restart to update"' drift_drawn title
+expect_poll "the returned notice holds the keyboard" true ipc smoke noticeFocused
+expect_poll "Restart holds the keyboard again" '"Restart"' drift_drawn focused
+
 # Restart, pressed only on the sandbox's own shell. The runner Hyprland's
 # dispatch starts is no child of the harness, so its process group joins
 # the teardown's, as in rows/start-order.sh.
