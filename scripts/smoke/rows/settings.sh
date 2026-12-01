@@ -1397,6 +1397,46 @@ rescan "the fixture restores its optional requirement"
 # retained values.
 settings_tab_click Settings || fail "the click back to the status fixture's Settings failed"
 expect_poll "the status fixture's page shows Settings for its editor" 0 settings_tab
+
+# The fixture publishes status only. The warning opens a real modal and
+# follows a page reference without ever activating the Setup action.
+setup_warning_modal() { ipc smoke setupWarningModal window vgs.settings Device; }
+setup_warning_read() {
+  setup_warning_modal | py_reply 'import json,sys; v=sys.stdin.read().strip(); print(v if v=="absent" else ("refused" if json.loads(v)["refused"] else "linked" if any(r[2]>0 and r[3]>0 for r in json.loads(v)["links"]) else "open"))'
+}
+setup_warning_follow() {
+  local rect point x y
+  rect="$(setup_warning_modal | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["links"][0]))')" || return 1
+  point="$(at_centre vgs:dialog "$rect")" || return 1
+  read -r x y <<<"$point"
+  click "$x" "$y"
+}
+expect "the fixture publishes unfinished setup" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not be clicked"
+expect_poll "pointer opens a native warning with an exact setup link" linked setup_warning_read
+type_keys -k Escape || fail "Escape did not reach the warning"
+expect_poll "Escape unmaps the warning modal" absent setup_warning_read
+expect_poll "Escape returns to the available warning icon" '["IconButton", "Setup needed for Device"]' ipc smoke activeFocusItem window vgs.settings
+type_keys -k Return || fail "Return did not reach the warning icon"
+expect_poll "Return opens the same warning" linked setup_warning_read
+expect "the fixture completes while the warning is open" ok ipc acme.status invoke set 'check={"tone":"ok","text":"Ready"}'
+expect_poll "completion hides the icon without closing its modal" false ipc smoke readMatchingDescendant window vgs.settings IconButton objectName setupWarningIcon:Device visible
+setup_warning_follow || fail "the stale warning link could not be clicked"
+expect_poll "the stale link refuses in the still-mapped modal" refused setup_warning_read
+type_keys -k Escape || fail "Escape did not reach the stale warning"
+expect_poll "Escape closes that modal too" absent setup_warning_read
+expect_poll "Escape returns to the editor after the icon disappears" true ipc smoke activeFocusWithin window vgs.settings Select
+expect "the fixture publishes unfinished setup again" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+type_keys -M shift -k Tab -m shift || fail "the preceding warning could not be focused"
+expect_poll "the warning is in the editor's keyboard path" '["IconButton", "Setup needed for Device"]' ipc smoke activeFocusItem window vgs.settings
+type_keys -k space || fail "Space did not reach the warning icon"
+expect_poll "Space opens the same warning" linked setup_warning_read
+setup_warning_follow || fail "the current warning link could not be clicked"
+expect_poll "following the link unmaps the modal" absent setup_warning_read
+expect_poll "the link reveals the fixture's exact Setup row" '"acme.status/Setup"' settings_shown
+expect_poll "the Check row is the item marked by the reveal" true ipc smoke readMatchingDescendant window vgs.settings InfoButton title Check referenced
+settings_tab_click Settings || fail "the click back to the Device editor failed"
+
 device_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"acme.status","key":"device"}'; }
 device_state() { device_field | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([d["index"],d["text"],d["value"],d["enabled"]]))'; }
 device_model() { device_field | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["model"]))'; }

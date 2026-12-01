@@ -54,6 +54,8 @@ Column {
     id: root
 
     property string label: ""
+    property var setupBlock: null
+    property Item setupEditor: null
     property bool referenced: false
     property string hint: ""
     property string info: ""
@@ -88,6 +90,7 @@ Column {
     signal hintLinkActivated()
     signal hintPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
 
     Binding {
         target: root.reasonTarget
@@ -150,9 +153,23 @@ Column {
             referenced: root.referenced && labelLine.visible
             title: root.label
             info: root.labelTooltip === "" ? root.info : root.info === "" ? root.labelTooltip : root.labelTooltip + "\n" + root.info
-            width: parent.width
+            width: Math.max(0, parent.width - stackedSetup.width)
             wrapMode: Text.Wrap
             onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
+        }
+
+        Loader {
+            id: stackedSetup
+            active: !root.inline
+            x: Math.min(fieldLabel.implicitWidth, fieldLabel.width)
+            y: -fieldLabel.topForCapCenter(height)
+            sourceComponent: SetupWarning {
+                label: root.label
+                setupBlock: root.setupBlock
+                editor: root.setupEditor
+                screenOwner: root
+                onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
+            }
         }
     }
 
@@ -160,6 +177,8 @@ Column {
         id: controlRow
         width: root.bodyWidth
         label: root.label
+        setupBlock: root.setupBlock
+        setupEditor: root.setupEditor
         referenced: root.referenced
         info: root.info
         labelTooltip: root.labelTooltip
@@ -167,6 +186,7 @@ Column {
         standsWithoutLabel: root.standsWithoutLabel
         placed: root
         Component.onCompleted: infoPageActivated.connect(root.infoPageActivated)
+        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
     }
 
     Item {

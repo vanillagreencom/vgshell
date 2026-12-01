@@ -48,20 +48,9 @@ FocusScope {
     // Whether a field of the page holds an unsaved edit.
     readonly property bool dirty: unsaved.edited
 
-    // What the page's lines act on: whether the plugin is on, its name,
-    // while it is on, why it was not built, its first failed build or the
-    // capability another plugin holds, in the shell's words (Reply.line),
-    // which a step it never reported reads in place of Checking, and
-    // `failed`, whether such a line applies, which reads such a step Not
-    // available (Steps.stepView), its `id`, and `keyTool`, the step that
-    // installs the missing tool its keys are read with (Steps.keyToolStep).
-    // A binding that reads it with the row calls pluginOf(row), so a new
-    // row reaches it in one evaluation and never beside the plugin of the
-    // row before.
     function pluginOf(row) {
-        if (row === null) return { id: "", enabled: false, name: "", error: "", failed: false, keyTool: "" };
-        const line = Steps.startError(row.errors);
-        return { id: row.id, enabled: row.enabled, name: row.name, error: Reply.line(line || "ok"), failed: line !== "", keyTool: Steps.keyToolStep(row.requirements) };
+        if (row === null) return { id: "", enabled: false, name: "", startState: "starting", failureExplanation: "", keyTool: "" };
+        return Object.assign({ id: row.id, name: row.name, keyTool: Steps.keyToolStep(row.requirements) }, row.setupLifecycle);
     }
     readonly property var plugin: pluginOf(row)
 
@@ -157,7 +146,7 @@ FocusScope {
     readonly property var setupSections: row === null ? [] : Steps.setupSections(row.tuis, row.status, row.requirements, pluginOf(row), installFailure)
     // Required declarations keep their tab after completion.
     readonly property bool hasSetup: row !== null && (Steps.setupTab(setupSections, row.requirements) || setupRows.length > 0)
-    readonly property bool setupNeeded: row !== null && Steps.setupNeeds(row.status, row.requirements, row.enabled, Steps.startFailed(row.errors)).open
+    readonly property bool setupNeeded: row !== null && SetupState.setupNeeds(row.status, row.requirements, row.setupLifecycle)
     readonly property var moreSettings: row === null ? [] : Steps.freeScreens(row.tuis, row.status, "Settings", plugin)
     // The listed screens Details draws in its Actions row: those that are
     // no setup screens and that no status entry declares.
@@ -328,7 +317,7 @@ FocusScope {
         // and its delegate is hidden.
         readonly property var view: {
             const time = ms => Timestamp.text(ms, Time.now.getTime());
-            const shown = setup && entry !== null ? Steps.stepView(entry, time, page.plugin) : Steps.statusView(entry, time);
+            const shown = setup && entry !== null && page.row !== null ? Steps.stepView(entry, time, page.plugin, page.row.requirements) : Steps.statusView(entry, time);
             return failure === null || page.installFailure === null ? shown : Steps.failedView(shown, page.installFailure, failure.lines);
         }
         width: parent.width
@@ -409,6 +398,8 @@ FocusScope {
                 pluginId: choiceField.pluginId
                 key: choiceField.key
                 spec: choiceField.spec
+                setupBlock: page.row === null ? null : SetupState.block(choiceField.pluginId, spec.blockedBySetup,
+                    page.row.status, page.row.requirements, page.row.setupLifecycle)
                 value: choiceField.value
                 choices: choiceField.choices
                 problem: choiceField.problem
@@ -417,6 +408,7 @@ FocusScope {
                 onApply: value => choiceField.apply(value)
                 onOpenLink: link => choiceField.openLink(link)
                 onOpenPage: (id, tab) => choiceField.openPage(id, tab)
+                onSetupActivated: (id, tab, reason) => page.panel.keep(id, page.panel.openPage(id, tab, reason))
                 onChoicesWanted: choiceField.choicesWanted()
                 onAddWanted: choiceField.addWanted()
                 onPreviewWanted: value => choiceField.previewWanted(value)
@@ -507,7 +499,7 @@ FocusScope {
         revealMoving = true;
         layout.scrollArea.contentY = 0;
         revealMoving = false;
-        revealTab = tabs.model.indexOf(place.tab) === -1 ? "Settings" : place.tab;
+        revealTab = place.tab === "Setup" || tabs.model.indexOf(place.tab) !== -1 ? place.tab : "Settings";
         revealing = place.key;
         revealField();
     }
@@ -603,9 +595,12 @@ FocusScope {
             const field = fieldRow(key);
             return field === null ? "unknown" : field.list || placed(field) ? "" : "undrawn";
         }
+        if (tab === "Setup") {
+            if (setupRows.indexOf(key) !== -1 || setupSections.some(section => section.items.some(item => !item.keys && item.key === key))) return "";
+            return SetupState.isToolKey(key) || statusEntry(key) !== null ? "undrawn" : "unknown";
+        }
         const entry = statusEntry(key);
         if (entry === null) return "unknown";
-        if (tab === "Setup") return setupRows.indexOf(key) !== -1 || setupSections.length > 0 && setupSections[0].items.some(item => !item.keys && item.key === key) ? "" : "undrawn";
         return Steps.detailEntries(row.status).some(shown => shown.key === key) ? "" : "undrawn";
     }
     // Scroll the tab `revealTab` names to the row `revealing` names, which
@@ -752,7 +747,7 @@ FocusScope {
                             required property string modelData
                             level: "raised"
                             text: Reply.line(modelData, page.panel.plugins, ShortcutLabels.shortcutText)
-                            tone: Steps.problemTone([modelData])
+                            tone: SetupState.problemTone([modelData])
                             width: body.width
                             onPageActivated: (id, tab) => page.panel.openPage(id, tab)
                         }
@@ -1221,7 +1216,7 @@ FocusScope {
                                             action: page.row === null ? null : tools ? requiredEntry.modelData.button
                                                 : entry === null ? null : failure !== null && page.plugin.enabled ? requiredEntry.modelData.button
                                                 : Steps.stepAction(entry, page.row.requirements, page.plugin)
-                                            asideAction: entry === null || tools || !page.plugin.enabled ? null : Steps.asideButton(entry)
+                                            asideAction: entry === null || tools || !page.plugin.enabled || page.plugin.startState !== "running" ? null : Steps.asideButton(entry)
                                             failure: requiredEntry.modelData.failure === undefined ? null : requiredEntry.modelData.failure
                                         }
                                     }

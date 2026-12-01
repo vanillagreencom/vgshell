@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Ui
-import "Steps.js" as Steps
 
 // Plugin rows use the shared required-step reading to open unfinished Setup.
 FocusScope {
@@ -177,7 +176,7 @@ FocusScope {
                 required property int index
                 // Judged once per row the manager publishes; the search
                 // filter and the cursor leave a kept row's data as it was.
-                readonly property var needs: Steps.setupNeeds(modelData.status, modelData.requirements, modelData.enabled, Steps.startFailed(modelData.errors))
+                readonly property bool needsSetup: SetupState.setupNeeds(modelData.status, modelData.requirements, modelData.setupLifecycle)
                 readonly property var problemLines: modelData.errors.map(line => Reply.line(line, page.panel.plugins, ShortcutLabels.shortcutText))
                 width: layout.contentWidth
                 text: modelData.name
@@ -188,7 +187,7 @@ FocusScope {
                 onClicked: page.panel.openRow(modelData.id, Qt.MouseFocusReason)
                 accessories: [
                     Badge {
-                        tone: Steps.problemTone(entry.modelData.errors)
+                        tone: SetupState.problemTone(entry.modelData.errors)
                         iconName: "circle-alert"
                         text: String(entry.modelData.errors.length)
                         tooltip: entry.problemLines[0] || ""
@@ -200,7 +199,7 @@ FocusScope {
                     Badge {
                         tone: "warning"
                         text: "Setup needed"
-                        visible: entry.needs.open
+                        visible: entry.needsSetup
                         anchors.verticalCenter: parent.verticalCenter
                     },
                     // keyboard-path: open the row and use the plugin page's Enabled switch

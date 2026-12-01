@@ -4009,6 +4009,21 @@ Scope {
             if (typeof paragraph === "string") return paragraph;
             return paragraph[property] === undefined ? "error: help-paragraph-property=" + property : root.json(paragraph[property]);
         }
+        function setupWarningModal(hostKey: string, id: string, label: string): string {
+            const item = root.instance(hostKey, id);
+            if (item === null) return "absent";
+            const owner = root.descendants(item).find(child => child instanceof Ui.SetupWarning && child.label === label && child.opened);
+            if (owner === undefined) return "absent";
+            const modal = root.descendants(owner).find(child => child instanceof Ui.ModalDialog);
+            const card = modal === undefined ? null : root.modalCard(modal);
+            if (card === null) return "absent";
+            const links = root.descendants(card).filter(child => child instanceof Ui.LinkText && child.linked && child.visible).map(link => {
+                const box = link.linkBox;
+                const outer = root.windowBox(link);
+                return [outer[0] + box.x, outer[1] + box.y, box.width, box.height];
+            });
+            return root.json({ refused: owner.refusal !== "", links: links });
+        }
         // The focused item inside an instance's open overlay as [type,
         // text, visualFocus], "no-focus" when an overlay is open and none
         // of its items holds the focus, or "absent".

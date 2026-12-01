@@ -18,7 +18,8 @@ const vm = require("node:vm");
 const cp = require("node:child_process");
 const { load: loadLibrary } = require("../bin/lib/qml-library.js");
 const pageReference = loadLibrary(path.join(__dirname, "..", "shell", "Commons", "PageReference.js"));
-const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference: pageReference } });
+const setupState = loadLibrary(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
+const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference: pageReference, SetupState: setupState } });
 const judge = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const settings = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
 // Required Setup projection and Details action decisions from Steps.js.
@@ -26,7 +27,7 @@ const settingsRows = sections => sections.reduce((all, section) => all.concat(se
 // The facts the Details tab draws of STATUS while Jarvis is on
 // (Steps.detailEntries), each with the actions beside it
 // (Steps.detailButtons).
-const jarvisOn = { enabled: true, name: "Jarvis", error: "" };
+const jarvisOn = { enabled: true, name: "Jarvis", startState: "running", failureExplanation: "" };
 const detailActionRows = status => Array.from(settings.detailEntries(status)).map(entry => {
     const buttons = settings.detailButtons(entry, jarvisOn);
     return { key: entry.key, entry, button: buttons.action, aside: buttons.aside };
@@ -179,7 +180,7 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
     for (const [key, label] of OPTIONAL) {
         const step = setup.find(item => item.key === key);
         assert.ok(step, key + ": a step on Setup");
-        assert.deepEqual([settings.stepReading(step.entry), step.button.label], ["optional", label], key + ": Optional, with its action");
+        assert.deepEqual([step.entry.setup, setupState.stepReading(step.entry, jarvisOn, []), step.button.label], ["optional", "todo", label], key + ": optional action");
         assert.equal(detailActionRows(status).some(row => row.key === key), false, key + ": no fact on Details");
     }
     const INSTALLED = ["shell", "browserDriver"];
@@ -383,12 +384,12 @@ function verifyClonedVoice(gate, judged) {
         const row = judge.statusRows(judged, { clonedVoiceSetup: value }).find(entry => entry.key === "clonedVoiceSetup");
         assert.deepEqual([row.action.offered, row.action.tui || null], [tui !== null, tui], label + ": its press");
         const tuis = judge.listedTuis(judged);
-        assert.equal(settings.setupNeeds([row], [], true).open, false, label + ": the row alone opens no Setup needed");
+        assert.equal(setupState.setupNeeds([row], [], jarvisOn), false, label + ": the row alone opens no Setup needed");
         assert.equal(settings.detailEntries([row]).length, 0, label + ": no fact on Details");
         const steps = settingsRows(settings.setupSections(tuis, judge.statusRows(judged,
             { setupVoice: { tone: "warning", text: "To do", action: "setup" }, clonedVoiceSetup: value }))).filter(item => item.key === "clonedVoiceSetup");
         assert.equal(steps.length, 1, label + ": one Optional step on Setup");
-        assert.notEqual(settings.stepReading(steps[0].entry), "todo", label + ": the step never waits on the user");
+        assert.equal(steps[0].entry.setup, "optional", label + ": the step never waits on the user");
         assert.equal(steps[0].button === null ? null : String(steps[0].button.name), tui, label + ": the step offers its action");
         assert.equal(steps[0].aside === null ? null : String(steps[0].aside.name), aside ? "setup-local" : null, label + ": the step that readies the Large model");
         if (tui !== null)
@@ -2033,7 +2034,7 @@ function verifyOverBudget(gate, serviceSource) {
         ["a file with more lines than the message holds", { ...text, more: true }, [], ["ok", "Set", 4, "done"]],
         ["a file over its budget", text, ["guidance=agents-over-budget"], ["ok", "Set", 4, "done"]],
         ["a file beside another text over its budget", text, ["guidance=memory-over-budget"], ["ok", "Set", 3, "done"]],
-        ["an empty file", { kind: "empty" }, [], ["info", "Your instructions are empty", undefined, "optional"]],
+        ["an empty file", { kind: "empty" }, [], ["info", "Your instructions are empty", undefined, "todo"]],
         ["no home", { kind: "none" }, [], ["info", "No home folder", undefined, "unavailable"]],
         ["a home Jarvis cannot read", { kind: "unreadable" }, [], ["info", "Cannot be read", undefined, "unavailable"]]]) {
         const values = {};
@@ -2046,7 +2047,7 @@ function verifyOverBudget(gate, serviceSource) {
             setupAnswer: { kind: "answered", causes }, mainReach: { kind: "main" } }, gate);
         const row = plain(values.instructions);
         const step = judge.statusRows(manifest, values).find(entry => entry.key === "instructions");
-        assert.deepEqual([row.tone, row.text, row.lines?.length, settings.stepReading(step, jarvisOn)], want, label);
+        assert.deepEqual([row.tone, row.text, row.lines?.length, setupState.stepReading(step, jarvisOn, [])], want, label);
         const offered = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, values, "instructions"));
         assert.deepEqual(offered, shown.kind === "text" || shown.kind === "empty" ? { ok: true, kind: "tui", name: "edit-instructions" }
             : { ok: false, answer: "refused: action=instructions reason=not-offered" }, label + ": Edit opens the whole file while there is one");
@@ -2086,7 +2087,7 @@ function verifyOverBudget(gate, serviceSource) {
 // step holds the install; every reading that is no answer stays visible
 // beside Done and never reads as current.
 // The Jarvis package row for each drift kind the wire carries: [its Setup
-// reading (Steps.stepReading), the screen its action opens or null, its
+// reading (SetupState.stepReading), the screen its action opens or null, its
 // state]. The states are the Jarvis settings design's (decision 5): Up to
 // date, Update available and Could not check, beside Checking while kendex
 // compares and kendex's own local-change reading.
@@ -2117,11 +2118,11 @@ function verifyHomeDrift(gate, serviceSource) {
             assert.equal(judge.statusWrite(manifest, {}, "setupPackage", value).ok, true, label + ": the judge accepts the Jarvis package row");
             const status = judge.statusRows(manifest, { ...required, setupPackage: value });
             const step = status.find(entry => entry.key === "setupPackage");
-            assert.equal(settings.stepReading(step, jarvisOn), reading, label + ": the row's reading");
+            assert.equal(setupState.stepReading(step, jarvisOn, []), reading === "optional" ? "todo" : reading, label + ": the row's reading");
             assert.equal(value.text, state, label + ": the row's state");
             // The Home folder step stays Done, and the tab's mark, its
             // banner and the Plugins list's Setup needed stay clear.
-            assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, settings.setupNeeds(status, [], true).open], ["Done", false],
+            assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, setupState.setupNeeds(status, [], jarvisOn)], ["Done", false],
                 label + ": a package reading leaves Home folder Done and Setup needing nothing");
             // A caution draws its own chip on this row alone (decision B).
             if (value.tone === "warning")
@@ -2858,8 +2859,8 @@ function verifyStartTextRow(gate, serviceSource) {
             const value = plain(gate.startTextStep(size, causes, home, copy));
             assert.equal(judge.statusWrite(manifest, {}, "startText", value).ok, true, at + ": the judge accepts the row");
             const status = judge.statusRows(manifest, { ...required, startText: value });
-            assert.equal(settings.stepReading(status.find(entry => entry.key === "startText"), jarvisOn), reading, at + ": the row's reading");
-            assert.equal(settings.setupNeeds(status, [], true).open, false, at + ": the row raises no Setup needed");
+            assert.equal(setupState.stepReading(status.find(entry => entry.key === "startText"), jarvisOn, []), reading === "optional" ? "todo" : reading, at + ": the row's reading");
+            assert.equal(setupState.setupNeeds(status, [], jarvisOn), false, at + ": the row raises no Setup needed");
             assert.equal(value.text, causes.length === 0 ? "Within its target" : "Longer than its target", at + ": the row's state");
             assert.equal(value.lines.length, size.layers.length + 1, at + ": a line for the whole text and each layer");
             const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { startText: value }, "startText"));
@@ -3754,7 +3755,7 @@ function verifyFleetRoute(gate, judged) {
                 assert.equal(request.ok ? request.name : null, route === null ? null : SCREENS[route], name + ": the route the row offers");
                 if (tool === null && !homeReady) {
                     const link = pageReference.parse(value.hint);
-                    assert.deepEqual([link.page, link.tab, settings.stepReading(row, jarvisOn)], ["vgs.jarvis", "Setup/setupHome", "unavailable"],
+                    assert.deepEqual([link.page, link.tab, setupState.stepReading(row, jarvisOn, [])], ["vgs.jarvis", "Setup/setupHome", "unavailable"],
                         name + ": the row links the Home folder step");
                 }
                 if (route === null) continue;
@@ -3837,9 +3838,9 @@ function verifyScreensOnce(gate) {
         // The Local voice reading's tone, and each optional step's reading
         // as the page draws its chip.
         const tones = Object.fromEntries(rows.filter(item => ["localRuntime", "browser", "input"].includes(item.key))
-            .map(item => [item.key, item.key === "localRuntime" ? item.entry.tone : settings.stepReading(item.entry)]));
+            .map(item => [item.key, item.key === "localRuntime" ? item.entry.tone : setupState.stepReading(item.entry, jarvisOn, [])]));
         const open = causes.length > 0;
-        assert.deepEqual(tones, { localRuntime: localTone, browser: open ? "optional" : "done", input: open ? "optional" : "done" },
+        assert.deepEqual(tones, { localRuntime: localTone, browser: open ? "todo" : "done", input: open ? "todo" : "done" },
             label + ": the browser and input read optional, Local voice required under Local while it holds its own setup");
     }
     // Its control: the Voice step's and the Local voice row's setup both
@@ -3907,12 +3908,12 @@ function verifyCheckFailures(gate) {
             assert.equal(row.action.offered, kind !== "timeout", key + " " + kind + ": the row offers its setup only while setup mends it");
             if (kind !== "timeout") continue;
             assert.equal(value.tone, "info", key + " timeout: the check remains informational");
-            assert.deepEqual([row.setup, settings.stepReading(row) === "todo"], ["optional", false], key + " timeout: an Optional step that never waits on the user");
+            assert.deepEqual([row.setup, setupState.setupNeeds([row], [], jarvisOn)], ["optional", false], key + " timeout: an Optional step that never waits on the user");
             const completed = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })), [key]: value };
-            assert.equal(settings.setupNeeds(judge.statusRows(manifest, completed), [], true).open, false,
+            assert.equal(setupState.setupNeeds(judge.statusRows(manifest, completed), [], jarvisOn), false,
                 key + " timeout: a completed required setup keeps its warning clear");
             const unchecked = { ...plain(readiness(gate, { kind: "checking" })), [key]: value };
-            assert.equal(settings.setupNeeds(judge.statusRows(manifest, unchecked), [], true).open, true,
+            assert.equal(setupState.setupNeeds(judge.statusRows(manifest, unchecked), [], jarvisOn), true,
                 key + " timeout: required setup still warns before its checks answer");
             assert.deepEqual(keyedCauses(value, ["text", "hint", "lines"]), [], key + " timeout: the row draws no keyed cause");
         }

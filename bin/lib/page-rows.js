@@ -4,7 +4,8 @@
 // judges place them: Settings its schema fields and `Keys`, its Keys
 // section, while PluginLogic.bindRows gives the manifest a bind at its
 // defaults, a declared key's or a pad's, Setup the status entries
-// Steps.declaresStep takes as steps and its lists (Steps.rowsEntries),
+// SetupState.declaresStep takes as steps, the passive tool groups and
+// its lists (Steps.rowsEntries),
 // and Details those Steps.detailEntries
 // draws, of PluginLogic.statusRows over the manifest with nothing
 // published. scripts/check-user-commands.py reads it, so a placement rule
@@ -27,7 +28,8 @@ const { load } = require("./qml-library.js");
 
 const repo = path.join(__dirname, "..", "..");
 const logic = load(path.join(repo, "shell", "Core", "PluginLogic.js"));
-const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"));
+const setup = load(path.join(repo, "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 
 function refuse(line) {
     process.stderr.write("page-rows: refused: " + line + "\n");
@@ -50,9 +52,12 @@ function rows(file) {
     catch (error) { refuse("unreadable path=" + file + " error=" + (error.code || error.message.split("\n")[0])); }
     if (!isObject(raw)) return { Settings: [], Setup: [], Details: [] };
     const status = logic.statusRows({ status: isObject(raw.status) ? raw.status : {}, secrets: raw.secrets }, {});
+    const tools = Array.isArray(raw.requirements) ? logic.normalRequirements(raw.requirements) : [];
+    const toolKeys = [false, true].filter(optional => setup.toolGroup(tools, optional).length > 0)
+        .map(optional => optional ? setup.TOOL_KEYS.optional : setup.TOOL_KEYS.required);
     return {
         Settings: (isObject(raw.schema) ? Object.keys(raw.schema) : []).concat(keysDrawn(raw, path.dirname(file)) ? ["Keys"] : []),
-        Setup: status.filter(steps.declaresStep).map(entry => entry.key).concat(steps.rowsEntries(status, "Setup").map(entry => entry.key)),
+        Setup: status.filter(setup.declaresStep).map(entry => entry.key).concat(toolKeys, steps.rowsEntries(status, "Setup").map(entry => entry.key)),
         Details: steps.detailEntries(status).map(entry => entry.key)
     };
 }

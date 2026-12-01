@@ -1099,6 +1099,26 @@ function suite(ctx, configLogic, check) {
         ["a setting gate with an unknown key", { settings: { on: true, a: true }, schema: { on: { type: "boolean", label: "On" }, a: { type: "boolean", label: "A", shownWhen: { setting: "on", in: [true], when: 1 } } } }, "schema.a.shownWhen has unknown key"],
         ["a list that is shown when", { capabilities: ["status"], status: { battery: { type: "presence", label: "Battery" } }, settings: { a: [] }, schema: { a: { type: "list", label: "A", shownWhen: "battery", items: { on: { type: "boolean", label: "On" } }, defaults: { on: true } } } }, "schema.a.shownWhen needs a flat setting"],
         ["a list item field that is shown when", { capabilities: ["status"], status: { battery: { type: "presence", label: "Battery" } }, settings: { a: [] }, schema: { a: { type: "list", label: "A", items: { on: { type: "boolean", label: "On", shownWhen: "battery" } }, defaults: { on: true } } } }, "schema.a.items.on.shownWhen is refused: an item draws every field"],
+        ...[
+            ["same-plugin Setup step", ["step"], [], true],
+            ["passive required tools", ["required-tools"], [{ command: "fixture-tool", purpose: "Enables the fixture" }], true],
+            ["duplicate", ["step", "step"], [], false],
+            ["no blockers", [], [], false],
+            ["another plugin", ["acme.other/Setup/step"], [], false],
+            ["Details row", ["reading"], [], false],
+            ["no matching group", ["required-tools"], [{ command: "fixture-tool", optional: true, purpose: "Enables the fixture" }], false],
+            ["request-only tools", ["optional-tools"], [{ command: "fixture-tool", optional: true, requestOnly: true, purpose: "Enables the fixture" }], false],
+            ["noncanonical group", ["optionalTools"], [{ command: "fixture-tool", optional: true, purpose: "Enables the fixture" }], false]
+        ].map(([label, blockedBySetup, requirements, allowed]) => ["field blocker: " + label, {
+            capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true }, reading: { type: "state", label: "Reading" } },
+            requirements, settings: { a: true }, schema: { a: { type: "boolean", label: "A", blockedBySetup } }
+        }, allowed ? null : "schema.a.blockedBySetup must name distinct own Setup steps or declared passive tool groups"]),
+        ["field blocker refused on a list", { capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true } },
+            settings: { a: [] }, schema: { a: { type: "list", label: "A", blockedBySetup: ["step"], items: { on: { type: "boolean", label: "On" } }, defaults: { on: true } } } },
+            "schema.a.blockedBySetup must name distinct own Setup steps or declared passive tool groups"],
+        ["field blocker refused on a list item", { capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true } },
+            settings: { a: [] }, schema: { a: { type: "list", label: "A", items: { on: { type: "boolean", label: "On", blockedBySetup: ["step"] } }, defaults: { on: true } } } },
+            "schema.a.items: schema.on.blockedBySetup must name distinct own Setup steps or declared passive tool groups"],
         // Removed placement metadata is refused by the existing key tables.
         ["an enum option refuses group", { settings: { side: "local" }, schema: { side: { type: "enum", label: "Side", options: [{ value: "local", label: "Local", group: "Local" }] } } }, "schema.side.options.0 has unknown key \"group\""],
         ["an enum refuses groupLabel", { settings: { side: "local" }, schema: { side: { type: "enum", label: "Side", groupLabel: "Kind", options: [{ value: "local", label: "Local" }] } } }, "schema.side has unknown key \"groupLabel\""],

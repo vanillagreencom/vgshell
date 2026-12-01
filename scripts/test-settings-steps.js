@@ -29,6 +29,9 @@ const path = require("node:path");
 const { load } = require("../bin/lib/qml-library.js");
 const root = path.join(__dirname, "..");
 const file = path.join(root, "shell/plugins/vgs.settings/Steps.js");
+const setupFile = path.join(root, "shell/Commons/SetupState.js");
+const setup = load(setupFile);
+const loadSteps = (from, readiness = setup) => load(from, { "qs.Commons 1.0": { SetupState: readiness } });
 const producerFile = path.join(root, "shell/Core/PluginLogic.js");
 const pageFile = path.join(root, "shell/plugins/vgs.settings/PluginPage.qml");
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message);
@@ -64,8 +67,8 @@ const blocked = { tone: "warning", text: "Waiting for account" };
 const allDone = { model: ready, home: ready, account: ready, connection: ready, ownedState: ready,
     optional: { tone: "warning", text: "Feature unavailable", action: true }, fact: { tone: "danger", text: "Alternative unavailable" } };
 const homeUnreported = Object.fromEntries(Object.entries(allDone).filter(([key]) => key !== "home"));
-const on = { id: "acme.fixture", enabled: true, name: "Fixture", error: "", failed: false, keyTool: "" };
-const off = { id: "acme.fixture", enabled: false, name: "Fixture", error: "", failed: false, keyTool: "" };
+const on = { id: "acme.fixture", enabled: true, name: "Fixture", startState: "running", failureExplanation: "", keyTool: "" };
+const off = { ...on, enabled: false };
 // A step the user cannot act on, as its plugin publishes it, and one a
 // missing or outdated required tool blocks.
 const unavailable = { tone: "warning", text: "No reader on this computer", hint: "Connect a reader to set this up", available: false };
@@ -75,7 +78,7 @@ const items = sections => sections.flatMap(section => section.items);
 // press] per action, in order.
 const offers = buttons => [buttons.action, buttons.aside].filter(button => button !== null).map(button => [button.label, button.enabled]);
 
-function verify(logic, producer) {
+function verify(logic, producer, readiness = setup) {
     const manifest = {
         status: status, tui: tui,
         requirements: producer.normalRequirements([
@@ -122,7 +125,7 @@ function verify(logic, producer) {
         ["only Home not available", Object.assign({}, allDone, { home: unavailable }), [], true, false],
         ["Home blocked by a missing tool", Object.assign({}, allDone, { home: toolBlocked }), ["required-a"], true, true],
         ["disabled plugin", {}, ["required-a"], false, false]
-    ]) same(logic.setupNeeds(rows(values), requirements(missing), enabled), { open: expected }, "readiness: " + label);
+    ]) same(readiness.setupNeeds(rows(values), requirements(missing), enabled ? on : off), expected, "readiness: " + label);
     // The two tools steps: [name, missing tools, the Tools step and the
     // Optional tools step, each [done, chip, tone, Review] or null, and
     // the tools each names].
@@ -139,11 +142,11 @@ function verify(logic, producer) {
         same(steps.map(toolReading), want, "tools steps " + label);
         named.forEach((hint, i) => { if (hint !== null) same(steps[i].entry.hint, hint, "tools steps " + label + ": each names its own tools"); });
     }
-    same(logic.setupNeeds([], requirements(["optional-tool"]), true), { open: false }, "a missing optional tool raises no Setup needed");
+    same(readiness.setupNeeds([], requirements(["optional-tool"]), on), false, "a missing optional tool raises no Setup needed");
     const outdated = requirements([]).map(row => Object.assign({}, row, { state: row.name === "required-b" ? "outdated" : "present" }));
     same(logic.toolsStep(outdated, false).done, false, "outdated required tools stay open");
     same(logic.toolsStep(outdated, false).hint, "required-b (outdated)", "Tools identifies outdated tools");
-    same(logic.setupNeeds(status0, outdated, true), { open: true }, "outdated required tools warn");
+    same(readiness.setupNeeds(status0, outdated, on), true, "outdated required tools warn");
     same(items(logic.setupSections(screens, status0, requirements(["required-a"]))).map(item => item.key), ["required-tools", "model", "home", "account", "connection", "connectionKeys", "optional-tools"], "pending Tools precede completed required steps");
     same(items(logic.setupSections(screens, status0, requirements([]))).map(item => item.key), ["model", "home", "account", "connection", "connectionKeys", "required-tools", "optional-tools"], "completed Tools retain their one step");
     const openRows = rows(Object.assign({}, allDone, { home: blocked, model: { tone: "warning", text: "Needs a key", action: true, lines: ["Open Settings"] } }));
@@ -180,7 +183,7 @@ function verify(logic, producer) {
     const byHand = rows(Object.assign({}, allDone, { home: blocked })).find(entry => entry.key === "home");
     same([logic.stepButton(byHand), logic.stepView(byHand, String, on).hint], [null, status.home.hint], "on: a by-hand step draws its explanation");
     const waiting = logic.stepView(rows({}).find(entry => entry.key === "home"), String, on);
-    same([logic.stepReading(rows({}).find(entry => entry.key === "home"), on), waiting.tone, waiting.lines.length, typeof waiting.lines[0]], ["todo", "warning", 1, "string"],
+    same([readiness.stepReading(rows({}).find(entry => entry.key === "home"), on, []), waiting.tone, waiting.lines.length, typeof waiting.lines[0]], ["todo", "warning", 1, "string"],
         "on, unreported: the step stays To do and names the wait on one line");
     same(logic.stepView(rows({}).find(entry => entry.key === "home"), String, off).lines, [], "off: an unreported step names no wait");
     // A Details reading that offers a core system step waits on the core's
@@ -189,7 +192,7 @@ function verify(logic, producer) {
     // reported, since a plugin may leave it unpublished for good.
     const probe = { status: { access: { type: "state", label: "Access", action: { label: "Allow", system: "i2c-dev" } }, note: { type: "text", label: "Note" } } };
     const probeTexts = (values, plugin) => producer.statusRows(probe, values).map(entry => logic.statusView(entry, String, plugin).text);
-    const notStarted = Object.assign({}, on, { error: "This plugin could not start.", failed: true });
+    const notStarted = { ...on, failureExplanation: "This plugin could not start.", startState: "failed" };
     same([probeTexts({}, on), probeTexts({}, off), probeTexts({}, notStarted), probeTexts({}, undefined), probeTexts({ access: ready }, on)],
         [[logic.CHECKING_LINE, "Not reported"], ["Not reported", "Not reported"], ["Not reported", "Not reported"], ["Not reported", "Not reported"], ["Ready", "Not reported"]],
         "Details: an unpublished system step's reading checks while its plugin runs");
@@ -198,8 +201,8 @@ function verify(logic, producer) {
     // value, or because the plugin, on, could not start, a failed build or
     // a refusal, which turning it off and on does not mend. [name, values, missing tools,
     // the plugin, Home's reading and chip tone, the step order].
-    const failed = Object.assign({}, on, { error: "This plugin could not start.", failed: true });
-    const refused = Object.assign({}, on, { error: "Another plugin uses this feature.", failed: true });
+    const failed = notStarted;
+    const refused = { ...failed, failureExplanation: "Another plugin uses this feature." };
     const accountOpen = { tone: "warning", text: "Signed out", action: "signIn" };
     for (const [name, values, missing, plugin, reading, order] of [
         ["by its value, between To do and Done", Object.assign({}, allDone, { model: { tone: "warning", text: "Needs a key", action: true }, account: accountOpen, home: unavailable }), [], on,
@@ -212,7 +215,7 @@ function verify(logic, producer) {
             ["unavailable", "neutral"], ["required-tools", "model", "home", "account", "connection", "connectionKeys", "optional-tools"]]
     ]) {
         const status = rows(values), home = status.find(entry => entry.key === "home");
-        same([logic.stepReading(home, plugin), logic.stepView(home, String, plugin).tone], reading, "Not available " + name + ": the chip");
+        same([readiness.stepReading(home, plugin, []), logic.stepView(home, String, plugin).tone], reading, "Not available " + name + ": the chip");
         same(items(logic.setupSections(screens, status, requirements(missing), plugin)).map(item => item.key), order, "Not available " + name + ": the order");
         same(logic.stepAction(home, requirements(missing), plugin), null, "Not available " + name + ": no action");
     }
@@ -220,7 +223,7 @@ function verify(logic, producer) {
     same([neutral.hint, neutral.lines], [unavailable.hint, [unavailable.text]], "Not available by its value: the step says why and what changes it");
     for (const [name, plugin] of [["after a failed build", failed], ["while refused", refused]]) {
         const view = logic.stepView(rows({}).find(entry => entry.key === "home"), String, plugin);
-        same([view.lines, view.hint, view.link], [[plugin.error], "", null], "Not available " + name + ": the step draws the plain line alone");
+        same([view.lines, view.hint, view.link], [[plugin.failureExplanation], "", null], "Not available " + name + ": the step draws the plain line alone");
     }
     same(items(logic.setupSections(screens, rows({}), requirements([]), failed)).filter(item => !item.keys && item.tools !== true)
         .map(item => logic.stepAction(item.entry, requirements([]), failed)), [null, null, null, null], "after a failed build no step draws an action");
@@ -229,12 +232,37 @@ function verify(logic, producer) {
     // missing tools, Setup needed], Home unreported throughout.
     const buildLine = "build failed: service: file:///fixture/Service.qml:12: No such type";
     const refusalLine = "refused: capability=fixture.audio held-by=acme.other";
-    for (const [name, errors, missing, needed] of [
-        ["after a failed build", [buildLine], [], false],
-        ["after a failed build, a required tool missing", [buildLine], ["required-a"], true],
-        ["built", [], [], true],
-        ["refused", [refusalLine], [], false]
-    ]) same(logic.setupNeeds(rows(homeUnreported), requirements(missing), true, logic.startFailed(errors)).open, needed, "Setup needed " + name);
+    for (const [name, lifecycle, missing, needed] of [
+        ["after a failed build", failed, [], false],
+        ["after a failed build, a required tool missing", failed, ["required-a"], true],
+        ["waiting for service", { ...on, startState: "starting" }, [], false],
+        ["built", on, [], true],
+        ["refused", refused, [], false]
+    ]) same(readiness.setupNeeds(rows(homeUnreported), requirements(missing), lifecycle), needed, "Setup needed " + name);
+    const pending = { tone: "info", text: "Working", pending: true };
+    for (const [value, accepted] of [[pending, true], [{ ...pending, pending: "true" }, false],
+        [{ ...pending, tone: "ok" }, false], [{ ...pending, available: false }, false], [{ ...pending, action: true }, false]]) {
+        const written = producer.statusWrite(manifest, {}, "home", value);
+        same(written.ok, accepted, "pending is an exclusive typed publication");
+        if (accepted)
+            same(rows(written.values).find(entry => entry.key === "home").value.pending, true, "published pending reaches the Setup reading");
+    }
+    for (const [name, value, lifecycle, expected, target] of [
+        ["unpublished before service builds", undefined, { ...on, startState: "starting" }, "checking", null],
+        ["service refusal", undefined, failed, "unavailable", null],
+        ["service refusal with a cached ready report", ready, failed, "unavailable", null],
+        ["reported progress", pending, on, "checking", null],
+        ["reported setup", blocked, on, "todo", "Setup/home"],
+        ["reported unavailable", unavailable, on, "unavailable", null],
+        ["finished", ready, on, null, null],
+        ["turned off", blocked, off, null, null]
+    ]) {
+        const status = rows(value === undefined ? {} : { home: value });
+        const block = readiness.block(on.id, ["home"], status, [], lifecycle);
+        const home = block === null ? null : block[0];
+        same([home && home.state, home && home.pageReference && home.pageReference.tab], [expected, target], "field readiness: " + name);
+        if (lifecycle === failed) same(home.explanation, logic.stepView(status.find(entry => entry.key === "home"), String, lifecycle).lines[0], "pane and Setup share the failure");
+    }
 
     // A step a missing or outdated tool blocks, required or optional, as a
     // required step waits on an optional tool: [name, missing tools, the
@@ -250,7 +278,7 @@ function verify(logic, producer) {
         const reqs = missing === null ? outdated : requirements(missing);
         const status = rows(Object.assign({}, allDone, { home: toolBlocked }));
         const home = items(logic.setupSections(screens, status, reqs, on)).find(item => item.key === "home");
-        same([home.button === null ? null : home.button.kind, logic.setupNeeds(status, reqs, true).open], [want, needed], "tools: " + name);
+        same([home.button === null ? null : home.button.kind, readiness.setupNeeds(status, reqs, on)], [want, needed], "tools: " + name);
         const drawn = logic.stepAction(home.entry, reqs, on);
         same(drawn === null ? null : [drawn.kind, drawn.enabled], want === null ? null : ["tools", true], "tools: " + name + ": the step's own row draws Review");
     }
@@ -307,8 +335,8 @@ function verify(logic, producer) {
         ["not available beside a required step Not available", { extra: unavailable, need: unavailable }, "unavailable", [unavailable.text, "warning"], false, ["need", "extra"]]
     ]) {
         const current = optionalRows(values), extra = current.find(entry => entry.key === "extra"), view = logic.stepView(extra, String, on);
-        same([logic.stepReading(extra, on), view.text, view.tone], [reading].concat(chip), "optional step " + name + ": the chip");
-        same(logic.setupNeeds(current, [], true).open, needed, "optional step " + name + ": Setup needed");
+        same([readiness.stepReading(extra, on, []), view.text, view.tone], [reading === "optional" ? "todo" : reading].concat(reading === "unavailable" ? ["Not available", "neutral"] : chip), "optional step " + name + ": the chip");
+        same(readiness.setupNeeds(current, [], on), needed, "optional step " + name + ": Setup needed");
         same(items(logic.setupSections(screens, current, [], on)).map(item => item.key), order, "optional step " + name + ": the order");
     }
     // The Optional tools step stands after the optional steps that are not
@@ -331,8 +359,11 @@ function verify(logic, producer) {
     // Review on its own row and raises no Setup needed.
     const extraTools = optionalRows({ extra: { tone: "info", text: "Needs its tool", action: "tools" }, need: ready }).find(entry => entry.key === "extra");
     const optionalMissing = requirements(["optional-tool"]);
-    same([logic.stepReading(extraTools, on), (logic.stepButton(extraTools, optionalMissing) || {}).kind, logic.setupNeeds([extraTools], optionalMissing, true).open],
-        ["optional", "tools", false], "optional step: a missing optional tool offers Review on its row");
+    same([readiness.stepReading(extraTools, on, optionalMissing), (logic.stepButton(extraTools, optionalMissing) || {}).kind, readiness.setupNeeds([extraTools], optionalMissing, on)],
+        ["todo", "tools", false], "optional step: a missing optional tool offers Review on its row");
+    same(readiness.block(on.id, ["extra", "optional-tools"], [extraTools], optionalMissing, on).map(step => step.pageReference.tab),
+        ["Setup/extra", "Setup/optional-tools"], "optional blockers link to both exact rows");
+    same(readiness.block(on.id, ["optional-tools"], [], [], on), null, "an absent tool group has no dead link");
     // An optional state step and an optional presence step beside a
     // required one: [name, values, the step order, Setup needed]. Optional
     // steps alone keep Setup and never need setup.
@@ -351,11 +382,11 @@ function verify(logic, producer) {
     ]) {
         const steps = producer.statusRows(mixedManifest, values);
         same(items(logic.setupSections(mixedScreens, steps, [], on)).map(item => item.key), order, "optional steps " + name + ": the order");
-        same(logic.setupNeeds(steps, [], true).open, needed, "optional steps " + name + ": Setup needed");
+        same(readiness.setupNeeds(steps, [], on), needed, "optional steps " + name + ": Setup needed");
     }
     const onlyOptional = { tui: tui, requirements: [], status: { extra: mixedManifest.status.extra } };
     same(logic.setupTab(logic.setupSections(producer.listedTuis(onlyOptional), producer.statusRows(onlyOptional, {})), []), true, "optional steps alone keep Setup");
-    same(logic.setupNeeds(producer.statusRows(onlyOptional, {}), [], true).open, false, "optional steps alone never need setup");
+    same(readiness.setupNeeds(producer.statusRows(onlyOptional, {}), [], on), false, "optional steps alone never need setup");
 
     // The tab of each `rows` entry, by the placement statusRows carries: a
     // Settings list on Settings alone, a Setup list on Setup alone, any
@@ -523,7 +554,7 @@ function verify(logic, producer) {
     // plugin's state and its published list.
     const keyEntry = (report, value, hint) => ({ key: "keys", type: "presenceList", label: "Workspaces", hint: hint, info: "", report: report, value: value });
     const keyItem = (label, more) => Object.assign({ label: label, value: "absent", hint: "", info: "", tone: "warning", secret: "acme:" + label, access: "connect" }, more);
-    const failedOn = { enabled: true, name: "Fixture", error: "Fixture could not start.", failed: true };
+    const failedOn = { ...on, failureExplanation: "Fixture could not start.", startState: "failed" };
     const keysOf = (entryValue, plugin) => logic.keyListView(entryValue, plugin);
     const offKeys = keysOf(keyEntry("reported", [keyItem("A")], "None listed"), off);
     same([offKeys.items.length, offKeys.note !== "" && offKeys.note !== "None listed"], [0, true], "Settings: an off plugin's key list draws no key and says why");
@@ -533,7 +564,7 @@ function verify(logic, producer) {
     // hint's copy rule, the manifest judge's
     // (docs/architecture/design-system.md § Copy).
     same([offKeys.note, finding.note].filter(note => !producer.hintFits(note)), [], "Settings: a key list's own sentences keep the one-sentence hint rule");
-    same(keysOf(keyEntry("unreported", null, "None listed"), failedOn), { items: [], note: failedOn.error }, "Settings: a key list of a plugin that could not start says why");
+    same(keysOf(keyEntry("unreported", null, "None listed"), failedOn), { items: [], note: failedOn.failureExplanation }, "Settings: a key list of a plugin that could not start says why");
     same(keysOf(keyEntry("reported", [], "None listed"), on), { items: [], note: "None listed" }, "Settings: an empty key list reads its hint");
     assert.notEqual(keysOf(keyEntry("reported", [], ""), on).note, "", "Settings: an empty key list with no hint still reads a sentence");
     const listed = keysOf(keyEntry("reported", [keyItem("A", { hint: "Its own" }), keyItem("B")], "Each key unlocks the feature"), on);
@@ -569,22 +600,22 @@ function verify(logic, producer) {
         [[buildLine], "danger"],
         [[refusalLine], "danger"],
         [["hyprland: SUPER+COMMA for acme.example:toggle skipped: already bound by acme.other", buildLine], "danger"]
-    ]) same(logic.problemTone(errors), tone, "problem tone follows start failure");
+    ]) same(readiness.problemTone(errors), tone, "problem tone follows start failure");
     const excluded = producer.requirementRows({ requirements: producer.normalRequirements([
         { command: "need-two", packages: { aur: "need-two" }, purpose: "Animates the screensaver text art" }
     ]) }, ["need-two"], {}, { primary: { id: "pacman", binary: "pacman" }, overlays: [{ id: "aur", binary: "paru" }], sources: [],
         aurAvailability: { machine: "aarch64", packages: { "need-two": { arches: ["x86_64"] } } } });
     const excludedTools = logic.toolsStep(excluded, false);
-    same([excludedTools.done, excludedTools.available, excludedTools.button, logic.requiredLacking(excluded).length],
-        [false, false, null, 0], "architecture exclusion: a required tool is unfinished but has no install action");
+    same([excludedTools.done, excludedTools.available, excludedTools.button],
+        [false, false, null], "architecture exclusion: a required tool is unfinished but has no install action");
     const excludedItem = items(logic.setupSections({}, [], excluded, on))[0];
-    same([logic.stepReading(excludedItem.entry, on), excludedItem.button, logic.setupNeeds([], excluded, true).open],
+    same([readiness.stepReading(excludedItem.entry, on, excluded), excludedItem.button, readiness.setupNeeds([], excluded, on)],
         ["unavailable", null, false], "architecture exclusion: Setup shows an unavailable step with no actionable warning");
     same(logic.stepButton(rows({ home: toolBlocked }).find(entry => entry.key === "home"), excluded), null,
         "architecture exclusion: a blocked step offers no impossible tool install");
     const excludedBlockedStatus = rows({ home: toolBlocked }).filter(entry => entry.key === "home");
     const excludedHome = items(logic.setupSections({}, excludedBlockedStatus, excluded, on)).find(item => item.key === "home");
-    same([logic.stepReading(excludedHome.entry, on), excludedHome.button, logic.setupNeeds(excludedBlockedStatus, excluded, true).open],
+    same([readiness.stepReading(excludedHome.entry, on, excluded), excludedHome.button, readiness.setupNeeds(excludedBlockedStatus, excluded, on)],
         ["unavailable", null, false], "architecture exclusion: tool-blocked work never reads To do without an action");
     const requestOnlyOwner = { requirements: producer.normalRequirements([
         { command: "request-tool", optional: true, requestOnly: true, floor: "2.0.0", packages: { pacman: "builder" }, purpose: "Builds the optional feature" }
@@ -594,7 +625,7 @@ function verify(logic, producer) {
     ]) {
         const held = producer.requirementRows(requestOnlyOwner, missing, versions);
         const passive = logic.setupSections(screens, [], held);
-        same([held[0].state, logic.detailRequirements(held), passive, logic.setupTab(passive, held), logic.setupNeeds([], held, true).open],
+        same([held[0].state, logic.detailRequirements(held), passive, logic.setupTab(passive, held), readiness.setupNeeds([], held, on)],
             [state, [], [], false, false], "request-only tools have no passive placement: " + state);
         const mixed = requirements([]).concat(held);
         same([logic.detailRequirements(mixed).map(row => row.name), items(logic.setupSections(screens, [], mixed)).map(item => item.key)],
@@ -623,56 +654,40 @@ function setupBody(source) {
     return masked.slice(start + 1, end - 1);
 }
 function verifyPage(source) { assert.doesNotMatch(setupBody(source), /\bButton\s*\{/, "Setup actions never declare a boxed Button"); }
-verify(load(file), load(producerFile));
+verify(loadSteps(file), load(producerFile));
 verifyPage(fs.readFileSync(pageFile, "utf8"));
 const controls = [
-    ["a failed start reads as a warning", 'return startFailed(errors) ? "danger" : "warning";', 'return "warning";', "problem tone follows start failure"],
     ["a failed install keeps Review", "item.button = retryButton();", "", "a failed install: a required tool's install fails its steps alone"],
     ["every failed step draws the lines", "first = false;", "", "a failed install: a required tool's install fails its steps alone"],
     ["every step that offers Review reads failed", "            if (!failedBy(rows, failure)) return;\n", "", "a failed install: a required tool's install fails its steps alone"],
     ["a failed tool is one of the step's own", 'return row.optional === (item.entry.setup === "optional") && !row.requestOnly; }) : required;', "return true; }) : required;", "a failed install: a required tool's install fails its steps alone"],
     ["a failed package is the failed manager's", "failure.packages.indexOf(row.packages[failure.manager]) !== -1;", "Object.keys(row.packages).some(function (m) { return failure.packages.indexOf(row.packages[m]) !== -1; });", "a failed install: a required tool's install fails its steps alone"],
     ["the last lines draw among the plain lines", 'lines: [failureText(failure) + (unread ? FAILURE_UNREAD : "")],', 'lines: [failureText(failure) + (unread ? FAILURE_UNREAD : "")].concat(lines ? failure.lines : []),', "a failed step reads Failed in the danger tone"],
-    ["optional-on-Setup", 'return entry.placement === "setup"; }', 'return entry.placement === "setup" || entry.placement === "settings"; }', "optional entries never draw on Setup"],
-    ["an optional step reads To do", 'return entry.setup === "optional" ? "optional" : "todo";', 'return "todo";', "tools steps an optional tool missing"],
-    ["an optional step the user cannot act on reads Optional", 'if (!stepOpen(entry)) return "unavailable";', 'if (!stepOpen(entry) && entry.setup !== "optional") return "unavailable";', "optional step not available: the chip"],
-    ["an optional step raises Setup needed", 'stepReading(toolBlockedEntry(entry, requirements), plugin) === "todo"; })', 'stepReading(toolBlockedEntry(entry, requirements), plugin) !== "done" && stepReading(toolBlockedEntry(entry, requirements), plugin) !== "unavailable"; })', "optional step open beside a done required step: Setup needed"],
     ["Optional reads in a warning tone", 'optional: { text: "Optional", tone: "neutral" }', 'optional: { text: "Optional", tone: "warning" }', "tools steps an optional tool missing"],
-    ["an optional problem reads as Optional", 'var chip = entry.setup === "optional" && entry.report === "reported" && entry.type === "state"\n        && (view.tone === "warning" || view.tone === "danger") ? view : STEP_CHIPS[reading];',
-        'var chip = STEP_CHIPS[reading];', "optional step warning beside a done required step: the chip"],
+    ["an optional problem reads as Optional", '? view : STEP_CHIPS.optional', '? STEP_CHIPS.optional : STEP_CHIPS.optional', "optional step warning beside a done required step: the chip"],
     ["an optional step sorts with To do", 'optional: 2, done: 3 };', 'optional: 0, done: 3 };', "optional step open beside a required step To do: the order"],
     ["an optional step sorts after Done", 'optional: 2, done: 3 };', 'optional: 4, done: 3 };', "optional step open beside a done required step: the order"],
-    ["an optional step Not available sorts with the required ones", 'return reading !== "done" && entry.setup === "optional" ?', 'return reading === "optional" ?', "optional step not available beside a required step Not available: the order"],
+    ["an optional step Not available sorts with the required ones", 'return reading !== "done" && entry.setup === "optional" ?', 'return reading !== "done" && reading !== "unavailable" && entry.setup === "optional" ?', "optional step not available beside a required step Not available: the order"],
     ["a pending Optional tools step stands last", 'var after = items.findIndex(', 'var after = tools.optional ? -1 : items.findIndex(', "optional step: a pending Optional tools step beside Done steps: the order"],
-    ["blocked required work marked done", 'return entry.report !== "reported" || (entry.tone !== "success" && entry.value.available !== false);', 'return entry.report !== "reported";', "only Home blocked"],
-    ["unknown required work marked done", 'return entry.report !== "reported" || (entry.tone !== "success" && entry.value.available !== false);', 'return entry.report === "reported" && entry.tone !== "success";', "Home not reported"],
-    ["Not available counts as open", '(entry.tone !== "success" && entry.value.available !== false)', 'entry.tone !== "success"', "readiness: only Home not available"],
-    ["Not available sorts with To do", 'var STEP_RANKS = { todo: 0, unavailable: 1,', 'var STEP_RANKS = { todo: 0, unavailable: 0,', "Not available by its value, between To do and Done: the order"],
-    ["Not available sorts with Done", 'var STEP_RANKS = { todo: 0, unavailable: 1,', 'var STEP_RANKS = { todo: 0, unavailable: 3,', "Not available by its value, after a pending Tools step: the order"],
+    ["Not available sorts with To do", 'checking: 1, unavailable: 1,', 'checking: 1, unavailable: 0,', "Not available by its value, between To do and Done: the order"],
+    ["Not available sorts with Done", 'checking: 1, unavailable: 1,', 'checking: 1, unavailable: 3,', "Not available by its value, after a pending Tools step: the order"],
     ["Not available reads To do", 'unavailable: { text: "Not available", tone: "neutral" }', 'unavailable: { text: "Not available", tone: "warning" }', "Not available by its value, between To do and Done: the chip"],
-    ["a failed build reads To do", 'if (entry.report !== "reported" && plugin !== undefined && plugin.enabled && plugin.failed) return "unavailable";', '', "Not available after a failed build: the chip"],
-    ["Setup needed ignores a failed build", 'var plugin = { enabled: enabled, failed: failed === true };', 'var plugin = { enabled: enabled, failed: false };', "Setup needed after a failed build"],
-    ["a refusal reads To do", 'return line.startsWith("build failed: ") || line.startsWith("refused: ");', 'return line.startsWith("build failed: ");', "Setup needed refused"],
-    ["a tools step offers nothing", 'return requirements.some(function (row) { return requirementApplies(row) && row.state !== "unavailable-architecture"; }) ? reviewButton() : null;', 'return null;', "tools: a missing required tool"],
-    ["a tools step offers Review with every tool present", 'return requirements.some(function (row) { return requirementApplies(row) && row.state !== "unavailable-architecture"; }) ? reviewButton() : null;', 'return reviewButton();', "tools: every tool present"],
-    ["a tools step waits on required tools alone", 'return requirements.some(function (row) { return requirementApplies(row) && row.state !== "unavailable-architecture"; }) ? reviewButton() : null;', 'return requiredLacking(requirements).length > 0 ? reviewButton() : null;', "tools: a missing optional tool alone"],
-    ["an excluded tool offers Review", 'button: actionable ? reviewButton() : null', 'button: lacking.length > 0 ? reviewButton() : null', "architecture exclusion: a required tool is unfinished but has no install action"],
+    ["a tools step offers nothing", 'return Setup.toolReading(Setup.passiveTools(requirements)) === "todo" ? reviewButton() : null;', 'return null;', "tools: a missing required tool"],
+    ["a tools step offers Review with every tool present", 'return Setup.toolReading(Setup.passiveTools(requirements)) === "todo" ? reviewButton() : null;', 'return reviewButton();', "tools: every tool present"],
+    ["a tools step waits on required tools alone", 'return Setup.toolReading(Setup.passiveTools(requirements)) === "todo" ? reviewButton() : null;', 'return Setup.toolReading(Setup.toolGroup(requirements, false)) === "todo" ? reviewButton() : null;', "tools: a missing optional tool alone"],
+    ["an excluded tool offers Review", 'button: actionable ? reviewButton() : null', 'button: reading !== "done" ? reviewButton() : null', "architecture exclusion: a required tool is unfinished but has no install action"],
     ["a Settings list draws on Details", 'return entry.placement === "rows" && entry.tab === tab;', 'return entry.placement === "rows";', "rows: each list on its own tab"],
     ["optional tools create no step", '[toolsStep(required, false), toolsStep(required, true)]', '[toolsStep(required, false)]', "optional tools alone create Setup"],
     ["request-only tools appear on Details", 'var listed = requirements.filter(function (entry) { return !entry.requestOnly; });', 'var listed = requirements;', "request-only tools have no passive placement"],
-    ["request-only tools create Setup", 'return row.optional === optional && !row.requestOnly;', 'return row.optional === optional;', "request-only tools have no passive placement"],
-    ["optional tool becomes required Tools", 'var rows = requirements.filter(function (row) { return row.optional === optional && !row.requestOnly; });', 'var rows = optional ? requirements.filter(function (row) { return row.optional && !row.requestOnly; }) : requirements.filter(function (row) { return !row.requestOnly; });', "optional tools alone create Setup"],
-    ["the optional tools step names the required tools", 'var lacking = rows.filter(requirementApplies);', 'var lacking = requirements.filter(requirementApplies);', "tools steps a required tool missing"],
+    ["optional tool becomes required Tools", 'var rows = Setup.toolGroup(requirements, optional);', 'var rows = optional ? Setup.toolGroup(requirements, true) : Setup.passiveTools(requirements);', "optional tools alone create Setup"],
+    ["the optional tools step names the required tools", 'var reading = Setup.toolReading(rows);', 'var reading = Setup.toolReading(optional ? Setup.toolGroup(requirements, false) : rows);', "tools steps a required tool missing"],
     ["ready tools drop their step", 'if (rows.length === 0) return null;', 'if (rows.length === 0 || rows.every(function (row) { return row.state === "present"; })) return null;', "tools steps every tool present"],
-    ["optional tool warns", 'return !row.optional && requirementApplies(row) && row.state !== "unavailable-architecture";', 'return requirementApplies(row) && row.state !== "unavailable-architecture";', "only optional tool missing"],
-    ["disabled plugin warns", 'open: enabled && (', 'open: (', "disabled plugin"],
-    ["outdated tool passes", 'return requirement.state !== "present";', 'return requirement.state === "missing";', "outdated required tools stay open"],
     ["pending chip leaks status words", 'view.text = chip.text;', 'view.text = entry.value.text;', "tools steps every tool present"],
     ["completed chip stays pending", 'view.text = chip.text;', 'view.text = STEP_CHIPS.todo.text;', "tools steps every tool present"],
     ["open steps follow completed ones", 'return rank(a.entry) - rank(b.entry) || a.index - b.index;', 'return rank(b.entry) - rank(a.entry) || a.index - b.index;', "Home-only blocker is first"],
     ["pending Tools follow completed steps", 'if (after !== -1) items.splice(after, 0, toolItem);', 'if (false) items.splice(after, 0, toolItem);', "pending Tools precede completed required steps"],
     ["keys leave their required step", 'keyList.step === entry.key', 'false', "optional entries never draw on Setup"],
-    ["unoffered action is drawn", 'entry.action === null || !entry.action.offered', 'entry.action === null', "after a failed build no step draws an action"],
+    ["unoffered action is drawn", 'entry.action === null || !entry.action.offered', 'entry.action === null', "unoffered required action draws nowhere"],
     ["a primary status action uses a separate screen reply", 'return { kind: "status", key: entry.key', 'return { kind: "tui", key: entry.key', "on: a step whose screen lacks an optional tool offers its own action"],
     ["More settings leaves Settings", 'place === "Settings" ? tui.settings', 'place === "Settings" ? false', "settings screens stay in More settings"],
     ["required keys keep ordinary chips", 'if (setup) {', 'if (false) {', "required stored key uses Done"],
@@ -683,7 +698,7 @@ const controls = [
     ["an off plugin's Settings keys are drawn", 'if (!plugin.enabled) return { items: [], note: "Turn on "', 'if (false) return { items: [], note: "Turn on "', "Settings: an off plugin's key list draws no key and says why"],
     ["a Settings key reads no hint of its list", 'hint: item.hint !== "" ? item.hint : entry.hint', 'hint: item.hint', "Settings: each key reads its own hint, else its list's"],
     ["a plugin that is off offers nothing", 'if (!plugin.enabled) return open ? turnOn(plugin.name) : null;', 'if (!plugin.enabled) return null;', "Details: off: a former Settings entry offers Turn on"],
-    ["every Setup step offers Turn on while the plugin is off", 'return plugin.enabled ? stepButton(entry, requirements) : null;', 'return lineAction(stepButton(entry, requirements), stepOpen(entry), plugin);', "off: no step offers Turn on and the Tools step offers Review"],
+    ["every Setup step offers Turn on while the plugin is off", 'return plugin.enabled ? stepButton(entry, requirements) : null;', 'return lineAction(stepButton(entry, requirements), Setup.stepReading(entry, plugin, requirements) === "todo", plugin);', "off: no step offers Turn on and the Tools step offers Review"],
     ["an absent required key repeats its To do as a reason", 'var reason = done || item.value === "absent" ? ""', 'var reason = done ? ""', "required absent key leaves its reason to To do and Add key"],
     ["a screen that is off names no reason", 'reason: plugin.enabled ? "" : offReason(plugin.name)', 'reason: ""', "off: Settings screens take no press and name why"],
     ["a screen takes a press while the plugin is off", 'enabled: plugin.enabled, reason:', 'enabled: true, reason:', "off: Settings screens take no press and name why"],
@@ -693,14 +708,13 @@ const controls = [
     ["a Details fact offers no Turn on while the plugin is off", 'action: lineAction(stepButton(entry), entry.action !== null, plugin)', 'action: lineAction(stepButton(entry), false, plugin)', "Details: off: a former Settings entry offers Turn on"],
     ["a Details fact draws its declared action dead", 'action: lineAction(stepButton(entry), entry.action !== null, plugin)', 'action: lineAction(stepButton(entry) || (entry.action === null ? null : { kind: "status", key: "dead", name: "", label: entry.action.label, tone: "", enabled: false, reason: "" }), entry.action !== null, plugin)', "Details: on: a fact whose feature is set up offers nothing"],
     ["optional tools leave Details", 'return listed.filter(function (entry) { return !entry.optional; }).concat(listed.filter(function (entry) { return entry.optional; }));', 'return listed.filter(function (entry) { return !entry.optional; });', "every tool is on Details with its badge"],
-    ["an unreported step names no wait", 'if (entry.report !== "reported" && plugin.enabled)', 'if (false)', "on, unreported: the step stays To do and names the wait"],
-    ["a start error reads as a wait", 'plugin.error !== "" ? plugin.error : ', '', "Not available after a failed build: the step draws the plain line alone"],
-    ["a step that could not start keeps the declaration's hint", 'if (entry.report !== "reported" && reading === "unavailable") {', 'if (false) {', "Not available after a failed build: the step draws the plain line alone"],
+    ["an unreported step names no wait", 'if (plugin.enabled && (entry.report !== "reported" || failed || reading === "checking" && plugin.startState === "starting"))', 'if (false)', "on, unreported: the step stays To do and names the wait"],
+    ["a step that could not start keeps the declaration's hint", 'if (failed || reading === "checking" || entry.report !== "reported" && reading === "unavailable") {', 'if (false) {', "Not available after a failed build: the step draws the plain line alone"],
     ["every unpublished reading checks", 'entry.report !== "reported" && entry.systemStep && plugin', 'entry.report !== "reported" && plugin', "Details: an unpublished system step's reading checks"],
-    ["a plugin that could not start checks", 'plugin.enabled && !plugin.failed;', 'plugin.enabled;', "Details: an unpublished system step's reading checks"],
+    ["a plugin that could not start checks", 'plugin.enabled && plugin.startState !== "failed";', 'plugin.enabled;', "Details: an unpublished system step's reading checks"],
     ["a system step's reading reads not reported", 'text: checking ? CHECKING_LINE : "Not reported"', 'text: "Not reported"', "Details: an unpublished system step's reading checks"],
     ["an unavailable key blames the keyring while its tool is missing", 'if (value === "unavailable" && plugin.keyTool !== "")', 'if (value === "unavailable" && false)', "names the missing key tool"],
-    ["a key's note links no step for an optional key tool", 'return tool === undefined ? "" : toolsLabel(tool.optional);', 'return tool === undefined || tool.optional ? "" : toolsLabel(tool.optional);', "an optional key tool missing"]
+    ["a key's note links no step for an optional key tool", 'return tool === undefined ? "" : Setup.toolsLabel(tool.optional);', 'return tool === undefined || tool.optional ? "" : Setup.toolsLabel(tool.optional);', "an optional key tool missing"]
 ];
 // Each producer control edits PluginLogic, whose rows the page draws.
 const producerControls = [
@@ -728,8 +742,8 @@ const producerControls = [
     ["Not available with no hint passes", ' || value.aside === true\n            || value.hint === undefined))', ' || value.aside === true))', "judge: Not available with no hint"],
     ["available true passes", '&& (value.available === undefined || value.available === false);', ';', "judge: available true"],
     ["a tools value offers a declared action", '        if (value.action === STATUS_TOOLS_ACTION) return null;\n', '', "act on a tools value: account"],
-    ["no info key in a state value", '"available", "info", "file"];', '"available", "file"];', "value info: a value with its own info is admitted"],
-    ["no file key in a state value", '"available", "info", "file"];', '"available", "info"];', "file value: a value naming its file action with a path is admitted"],
+    ["no info key in a state value", '"available", "info", "file", "pending"];', '"available", "file", "pending"];', "value info: a value with its own info is admitted"],
+    ["no file key in a state value", '"available", "info", "file", "pending"];', '"available", "info", "pending"];', "file value: a value naming its file action with a path is admitted"],
     ["a value's info is not judged", '            && infoError(value.info, "", true) === ""\n', '', "value info: an info empty is refused"],
     ["the entry's info stands over the value's", '        var info = entry.type === "state" && value !== null && value.info !== undefined\n            ? value.info : entry.info', '        var info = false\n            ? value.info : entry.info', "value info: a value's info stands in the entry's"],
     ["no file route", 'var STATUS_ACTION_ROUTES = ["tui", "system", "undo", "dictation", "file", "handler"];', 'var STATUS_ACTION_ROUTES = ["tui", "system", "undo", "dictation", "handler"];', "file action: a file action is admitted"],
@@ -761,7 +775,20 @@ function mutant(source, label, needle, replacement, name) {
 try {
     const source = fs.readFileSync(file, "utf8"), producerSource = fs.readFileSync(producerFile, "utf8");
     for (const [label, needle, replacement, failure] of controls)
-        mustFail(label, () => verify(load(mutant(source, label, needle, replacement, "Steps.js")), load(producerFile)), failure);
+        mustFail(label, () => verify(loadSteps(mutant(source, label, needle, replacement, "Steps.js")), load(producerFile)), failure);
+    const setupSource = fs.readFileSync(setupFile, "utf8");
+    for (const [label, needle, replacement, failure] of [
+        ["pending reads as actionable", '        if (entry.value.pending === true) return "checking";\n', "", "field readiness: reported progress"],
+        ["failure reads as actionable", '    if (!isToolKey(entry.key) && lifecycle.startState === "failed") return "unavailable";\n', "", "Not available after a failed build: the chip"],
+        ["optional work raises the plugin-wide warning", 'entry.setup !== "optional" && ', "", "optional step open beside a done required step: Setup needed"],
+        ["request-only tools create Setup", 'return requirements.filter(row => !row.requestOnly);', 'return requirements;', "request-only tools have no passive placement"],
+        ["optional tool warns", 'toolReading(toolGroup(requirements, false))', 'toolReading(passiveTools(requirements))', "only optional tool missing"],
+        ["disabled plugin warns", 'return lifecycle.enabled && (', 'return (', "disabled plugin"],
+        ["outdated tool passes", 'return row.state !== "present";', 'return row.state === "missing";', "outdated required tools stay open"]
+    ]) {
+        const changed = load(mutant(setupSource, label, needle, replacement, "SetupState.js"));
+        mustFail(label, () => verify(loadSteps(file, changed), load(producerFile), changed), failure);
+    }
     // The producer's copy imports its neighbours by relative path, so it
     // stands in a tree of links to theirs.
     const core = path.join(temp, "shell", "Core");
@@ -771,7 +798,7 @@ try {
     for (const name of fs.readdirSync(path.join(root, "shell", "Core")).filter(name => name.endsWith(".js") && name !== "PluginLogic.js"))
         fs.symlinkSync(path.join(root, "shell", "Core", name), path.join(core, name));
     for (const [label, needle, replacement, failure] of producerControls)
-        mustFail(label, () => verify(load(file), load(mutant(producerSource, label, needle, replacement, path.join("shell", "Core", "PluginLogic.js")))), failure);
+        mustFail(label, () => verify(loadSteps(file), load(mutant(producerSource, label, needle, replacement, path.join("shell", "Core", "PluginLogic.js")))), failure);
     const page = fs.readFileSync(pageFile, "utf8"), needle = "id: setupPage";
     assert.equal(page.split(needle).length, 2, "boxed-action-on-Setup: production body must match once");
     const pageMutant = path.join(temp, "PluginPage.qml");

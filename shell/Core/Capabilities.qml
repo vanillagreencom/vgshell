@@ -282,6 +282,8 @@ Singleton {
             act: (key, row, rowAction, done) => root.managerAct(ctx.id, key, row, rowAction, ctx, done),
             get rows() { return Logic.statusRows(Registry.manifests[ctx.id], PluginStatus.valuesOf(ctx.id)); },
             get values() { return PluginStatus.valuesOf(ctx.id); },
+            get setupLifecycle() { return Registry.setupLifecycleOf(ctx.id); },
+            get requirements() { return Registry.requirementsOf(ctx.id); },
             get viewed() { return PluginStatus.viewed === ctx.id; },
             get viewedTab() { return PluginStatus.viewedTabOf(ctx.id); },
             get revision() { return PluginStatus.revisionOf(ctx.id); }

@@ -87,6 +87,8 @@ Item {
     id: root
 
     property string label: ""
+    property var setupBlock: null
+    property Item setupEditor: null
     property bool referenced: false
     property string warning: ""
     property var warningLink: ""
@@ -235,6 +237,7 @@ Item {
     signal warningLinkActivated(string words)
     signal warningPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
 
     // Whether ITEM is the row's control or inside it, not its label, its
     // message or its action.
@@ -336,12 +339,23 @@ Item {
         referenced: root.referenced && visible
         info: root.dialogText
         visible: root.labelColumn
-        width: root.stacked ? root.valueWidth : Theme.field.labelWidth
+        width: Math.max(0, (root.stacked ? root.valueWidth : Theme.field.labelWidth) - setupMark.width)
         // Wrap prefers word boundaries and keeps an overlong word inside
         // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
         y: root.shift + root.labelTop
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
+    }
+
+    SetupWarning {
+        id: setupMark
+        x: Math.min(labelText.implicitWidth, labelText.width)
+        y: labelText.y - labelText.topForCapCenter(height)
+        label: root.label
+        setupBlock: root.labelColumn ? root.setupBlock : null
+        editor: root.setupEditor
+        screenOwner: root
+        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
     }
 
     Item {

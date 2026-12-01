@@ -353,6 +353,26 @@ Item {
                     FormRow { label: "Referenced row"; referenced: true; width: parent.width; Switch { size: "sm"; checked: true } }
                     FormRow { label: "Keyboard-focused row"; width: parent.width; Switch { size: "sm"; checked: true; focusPreview: true } }
                     FormRow { label: "Pointer speed"; warning: "Overridden"; width: parent.width; Slider { from: 0; to: 100; value: 40; width: parent.width } }
+                    Field {
+                        width: parent.width
+                        label: "Device sharing"
+                        property bool followed: false
+                        info: "Choose whether to share this device."
+                        hint: followed ? "The example setup link was selected." : ""
+                        setupBlock: [{ key: "permission", state: "todo", label: "Sharing permission",
+                            explanation: "Allow sharing before this setting can take effect.",
+                            pageReference: { page: "vgs.gallery", tab: "Setup/permission" } }]
+                        setupEditor: sharing
+                        onSetupActivated: followed = true
+                        Switch { id: sharing; size: "sm" }
+                    }
+                    FormRow {
+                        width: parent.width
+                        label: "Device access"
+                        setupBlock: [{ key: "access", state: "unavailable", label: "Device access",
+                            explanation: "No supported device is connected.", pageReference: null }]
+                        Label { role: "value"; text: "Not available" }
+                    }
                 }
                 // ValueSourceRow in each state, a value the theme can set
                 // and one mapped to a Hyprland option. Its actions are links

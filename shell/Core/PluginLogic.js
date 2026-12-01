@@ -64,7 +64,7 @@ var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];
 // page; `tooltip` is the short explanation joined to the label's
 // click-open help. Pads.js judges a `list`.
 var SETTING_TYPES = ["string", "number", "boolean", "enum", "list"];
-var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview"];
+var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup"];
 // A status-fed select's last entry, which opens the plugin's own screen
 // that adds an offer, such as a key, and stores nothing itself.
 var ADD_CHOICE_KEYS = ["label", "tui", "handler"];
@@ -239,7 +239,7 @@ var STATUS_STATE_TONES = { ok: "success", info: "info", warning: "warning", dang
 // user chose, such as a file in a folder picked in Settings. A folder's
 // path ends in `/`, as editRoute reads it; any other path opens in the
 // editor, which refuses a folder.
-var STATUS_STATE_KEYS = ["tone", "text", "lines", "hint", "action", "actionValue", "aside", "available", "info", "file"];
+var STATUS_STATE_KEYS = ["tone", "text", "lines", "hint", "action", "actionValue", "aside", "available", "info", "file", "pending"];
 // The `action` a Setup step's value names for the one install action,
 // which no entry declares: it names that action over a declared action of
 // the same name.
@@ -466,7 +466,7 @@ function settingError(entry, value) {
 // optionsFrom connects a string to a declared choices status, never to
 // another plugin. Presets declare the picker values; `allowCustom`, beside
 // presets or optionsFrom, lets another fitting value write.
-function schemaError(schema, settings, status) {
+function schemaError(schema, settings, status, requirements) {
     if (!isPlainObject(schema))
         return "schema must be an object";
     if (hasOwn(schema, "id"))
@@ -485,6 +485,19 @@ function schemaError(schema, settings, status) {
         }
         if (SETTING_TYPES.indexOf(entry.type) === -1)
             return at + ".type must be one of " + SETTING_TYPES.join(", ") + ", got " + JSON.stringify(entry.type);
+        if (entry.blockedBySetup !== undefined) {
+            var blockers = entry.blockedBySetup;
+            if (requirements === undefined || entry.type === "list" || !Array.isArray(blockers) || blockers.length === 0 ||
+                blockers.some(function (target, index) {
+                    if (typeof target !== "string" || blockers.indexOf(target) !== index) return true;
+                    if (target === "required-tools" || target === "optional-tools") {
+                        var optional = target === "optional-tools";
+                        return !requirements.some(function (row) { return !row.requestOnly && (row.optional === true) === optional; });
+                    }
+                    return !hasOwn(status, target) || !statusDisplayable(status[target]) || setupStep(status[target]) === "";
+                }))
+                return at + ".blockedBySetup must name distinct own Setup steps or declared passive tool groups";
+        }
         if (typeof entry.label !== "string" || entry.label.length === 0)
             return at + ".label must be a non-empty string";
         if (entry.description !== undefined && typeof entry.description !== "string")
@@ -1537,6 +1550,7 @@ function statusValueFits(type, value, folderProperty) {
             && (value.action === undefined || typeof value.action === "boolean" || typeof value.action === "string")
             && (value.actionValue === undefined || typeof value.actionValue === "string")
             && (value.aside === undefined || typeof value.aside === "boolean")
+            && (value.pending === undefined || value.pending === true)
             && (value.available === undefined || value.available === false);
     }
     if (type === "text") return isPrintableLine(value, STATUS_TEXT_MAX);
@@ -1745,6 +1759,8 @@ function statusDeclarationFits(manifest, entry, value) {
     if (entry.type === "state") {
         if (entry.setup === true && statusStateHidden(value)) return false;
         if (value.aside !== undefined && entry.aside === undefined) return false;
+        if (value.pending === true && (setupStep(entry) === "" || value.tone === "ok"
+            || value.available === false || value.action !== undefined || value.aside !== undefined)) return false;
         if (value.available === false && (setupStep(entry) === "" || value.tone === "ok" || (value.action !== undefined && value.action !== false) || value.aside === true
             || value.hint === undefined)) return false;
         if ((value.file !== undefined) !== statusValueOffersFile(entry, value)) return false;
@@ -5549,7 +5565,7 @@ function validateManifest(raw, sourceDir) {
         return { ok: false, error: "capability status needs a status declaration" };
     }
     var schema = raw.schema === undefined ? {} : raw.schema;
-    var badSchema = schemaError(schema, settings, raw.status === undefined ? {} : raw.status);
+    var badSchema = schemaError(schema, settings, raw.status === undefined ? {} : raw.status, requirements);
     if (badSchema !== "")
         return { ok: false, error: badSchema };
     if (capabilities.indexOf("configure") !== -1 && Object.keys(schema).length === 0)

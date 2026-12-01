@@ -1,60 +1,23 @@
 .pragma library
+.import qs.Commons 1.0 as Commons
 
-// PluginLogic.statusPlacement places each status entry, which the manager
-// row carries as `placement`; this page judge orders and draws the entries
-// and owns required readiness. The manifest judge validates every
-// reference before these manager rows reach the page.
-function requirementApplies(requirement) { return requirement.state !== "present"; }
-// Whether ENTRY, a manager status row, is a Setup step, required or
-// optional.
-function declaresStep(entry) { return entry.placement === "setup"; }
-// Whether ENTRY, a step, waits on the user: unreported, or published as
-// not done by a value that does not say the user cannot act on it
-// (`available: false`, PluginLogic.statusDeclarationFits).
-function stepOpen(entry) { return entry.report !== "reported" || (entry.tone !== "success" && entry.value.available !== false); }
-// What step ENTRY reads for PLUGIN, { enabled, failed }, `failed` true
-// while it could not start (startFailed): "done"; "unavailable" while the
-// user cannot act on it, because its value says so or because the plugin,
-// on, could not start, which turning it off and on does not change: a
-// failed build stays failed per source revision (Plugins.failedBuilds),
-// and a refusal lasts while another plugin holds what it needs; else
-// "optional" for an optional step, which never waits on the user, and
-// "todo" for a required one. PLUGIN is omitted where no start error
-// applies.
-function stepReading(entry, plugin) {
-    if (entry.report === "reported" && entry.tone === "success") return "done";
-    if (entry.report !== "reported" && plugin !== undefined && plugin.enabled && plugin.failed) return "unavailable";
-    if (!stepOpen(entry)) return "unavailable";
-    return entry.setup === "optional" ? "optional" : "todo";
-}
+var Setup = Commons.SetupState;
 // Where step ENTRY stands on Setup for PLUGIN (stepReading): the required
 // steps the user can act on, then the required ones they cannot, then
 // every optional step that is not done, whether it reads Optional or Not
 // available, then every Done step (docs/architecture/design-system.md §
 // Settings pages).
-var STEP_RANKS = { todo: 0, unavailable: 1, optional: 2, done: 3 };
-function stepRank(entry, plugin) {
-    var reading = stepReading(entry, plugin);
+var STEP_RANKS = { todo: 0, checking: 1, unavailable: 1, optional: 2, done: 3 };
+function stepRank(entry, plugin, requirements) {
+    var reading = Setup.stepReading(entry, plugin, requirements);
     return reading !== "done" && entry.setup === "optional" ? STEP_RANKS.optional : STEP_RANKS[reading];
 }
-// The line that says why a plugin, on, does not run, of its manager row's
-// ERRORS (Registry.managerRows): its first refusal or failed build, ""
-// while neither applies.
-function startError(errors) {
-    return errors.find(function (line) { return line.startsWith("build failed: ") || line.startsWith("refused: "); }) || "";
-}
-// Whether a plugin of ERRORS could not start, the `failed` stepReading
-// takes.
-function startFailed(errors) { return startError(errors) !== ""; }
-// Ignored declarations leave the plugin running; only a failed start is
-// danger. The list badge and existing page problem lines share this tone.
-function problemTone(errors) { return startFailed(errors) ? "danger" : "warning"; }
 // The chip of each reading, its word and its tone. The words are declared
 // here alone (docs/architecture/design-system.md § Settings pages).
-var STEP_CHIPS = { todo: { text: "To do", tone: "warning" }, done: { text: "Done", tone: "success" }, unavailable: { text: "Not available", tone: "neutral" },
+var STEP_CHIPS = { todo: { text: "To do", tone: "warning" }, checking: { text: "Checking", tone: "neutral" }, done: { text: "Done", tone: "success" }, unavailable: { text: "Not available", tone: "neutral" },
     optional: { text: "Optional", tone: "neutral" }, failed: { text: "Failed", tone: "danger" } };
 // The line an unreported step draws while its plugin is on and starting.
-var CHECKING_LINE = "Checking…";
+var CHECKING_LINE = Setup.CHECKING_LINE;
 // What a Setup step draws of ENTRY for PLUGIN, { enabled, name, error,
 // failed }: its chip (stepReading), and under it the published state's own
 // text, or, while the plugin is on and has published nothing for the step,
@@ -63,22 +26,25 @@ var CHECKING_LINE = "Checking…";
 // plugin could not start draws no hint: the declaration's hint, which
 // PluginLogic.statusRows gives an unreported entry, names the action the
 // step usually offers, and the row offers none.
-function stepView(entry, timeText, plugin) {
+function stepView(entry, timeText, plugin, requirements = []) {
     var view = statusView(entry, timeText);
-    var reading = stepReading(entry, plugin);
-    var chip = entry.setup === "optional" && entry.report === "reported" && entry.type === "state"
-        && (view.tone === "warning" || view.tone === "danger") ? view : STEP_CHIPS[reading];
+    var reading = Setup.stepReading(entry, plugin, requirements);
+    var chip = entry.setup === "optional" && reading === "todo"
+        ? entry.report === "reported" && entry.type === "state" && (view.tone === "warning" || view.tone === "danger") ? view : STEP_CHIPS.optional
+        : STEP_CHIPS[reading];
     view.text = chip.text;
     view.tone = chip.tone;
     // The published state explains the work beneath the chip.
     if (entry.report === "reported" && entry.type === "state" && entry.value.text !== "" && entry.value.text !== view.text)
         view.lines = [entry.value.text].concat(view.lines);
-    if (entry.report !== "reported" && plugin.enabled)
-        view.lines = [plugin.error !== "" ? plugin.error : CHECKING_LINE];
-    if (entry.report !== "reported" && reading === "unavailable") {
+    const failed = !Setup.isToolKey(entry.key) && plugin.startState === "failed" && reading === "unavailable";
+    const blocked = Setup.blockedTools(entry, requirements);
+    if (plugin.enabled && (entry.report !== "reported" || failed || reading === "checking" && plugin.startState === "starting"))
+        view.lines = [Setup.explanation(entry, plugin, requirements, reading)];
+    if (failed || reading === "checking" || entry.report !== "reported" && reading === "unavailable") {
         view.hint = "";
         view.link = null;
-    }
+    } else if (blocked !== null) view.hint = Setup.toolsText(blocked);
     return view;
 }
 // The status rows Details draws as readings, by the one placement
@@ -135,16 +101,6 @@ function failedView(view, failure, lines) {
 }
 // REQUIREMENTS by title, with an unavailable recipe's architecture and
 // purpose, or the ordinary missing/outdated reading.
-function toolsText(requirements) {
-    return requirements.map(function (row) {
-        return row.title + (row.state === "unavailable-architecture" ? ": " + row.reason
-            : row.state === "outdated" ? " (outdated)" : row.state === "missing" ? " (missing)" : "");
-    }).join(", ");
-}
-// The required tools of REQUIREMENTS the user can install or update.
-function requiredLacking(requirements) {
-    return requirements.filter(function (row) { return !row.optional && requirementApplies(row) && row.state !== "unavailable-architecture"; });
-}
 // The one step of REQUIREMENTS' required tools, Tools, while OPTIONAL is
 // false, else of their optional tools, Optional tools: { done, optional,
 // label, text, tone, hint, button }, Done while every one is present and
@@ -153,24 +109,15 @@ function requiredLacking(requirements) {
 // Review is offered only for tools the user can install or update. Null
 // while the plugin declares no such tool outside request-time consent.
 function toolsStep(requirements, optional) {
-    var rows = requirements.filter(function (row) { return row.optional === optional && !row.requestOnly; });
+    var rows = Setup.toolGroup(requirements, optional);
     if (rows.length === 0) return null;
-    var lacking = rows.filter(requirementApplies);
-    var actionable = lacking.some(function (row) { return row.state !== "unavailable-architecture"; });
-    var chip = STEP_CHIPS[lacking.length === 0 ? "done" : !actionable ? "unavailable" : optional ? "optional" : "todo"];
-    return { done: lacking.length === 0, optional: optional, label: toolsLabel(optional), text: chip.text, tone: chip.tone,
-        available: actionable || lacking.length === 0,
-        hint: lacking.length === 0 ? (optional ? "Every optional tool is installed" : "Every required tool is installed") : toolsText(lacking),
+    var reading = Setup.toolReading(rows);
+    var actionable = reading === "todo";
+    var chip = STEP_CHIPS[actionable && optional ? "optional" : reading];
+    return { done: reading === "done", optional: optional, label: Setup.toolsLabel(optional), text: chip.text, tone: chip.tone,
+        available: reading !== "unavailable",
+        hint: reading === "done" ? (optional ? "Every optional tool is installed" : "Every required tool is installed") : Setup.toolsText(rows),
         button: actionable ? reviewButton() : null };
-}
-function toolsLabel(optional) { return optional ? "Optional tools" : "Tools"; }
-// A step that asks for tools cannot proceed when every lacking tool is
-// excluded by its recipe. Give it the same unavailable reading as Tools.
-function toolBlockedEntry(entry, requirements) {
-    if (entry.report !== "reported" || entry.type !== "state" || entry.value.action !== "tools") return entry;
-    var lacking = requirements.filter(requirementApplies);
-    if (lacking.length === 0 || lacking.some(function (row) { return row.state !== "unavailable-architecture"; })) return entry;
-    return Object.assign({}, entry, { value: Object.assign({}, entry.value, { available: false }), hint: toolsText(lacking) });
 }
 // The command the core reads and stores a plugin's keys with
 // (PluginLogic.secretRequest).
@@ -180,7 +127,7 @@ var KEY_TOOL = "secret-tool";
 // or the plugin declares none.
 function keyToolStep(requirements) {
     var tool = requirements.find(function (row) { return row.name === KEY_TOOL && row.state === "missing"; });
-    return tool === undefined ? "" : toolsLabel(tool.optional);
+    return tool === undefined ? "" : Setup.toolsLabel(tool.optional);
 }
 // The Setup section of a plugin's STATUS rows and REQUIREMENTS for
 // PLUGIN, { enabled, failed }: its steps by stepRank, each in manifest
@@ -192,23 +139,24 @@ function keyToolStep(requirements) {
 // name FAILURE holds (failedBy) offers Try again in its place and carries
 // `failure`: { lines }, `lines` true on the first such step alone, which
 // draws the install's last lines (failedView).
-function setupSections(tuis, status, requirements, plugin, failure) {
-    var required = requirements === undefined ? [] : requirements;
-    var rank = function (entry) { return stepRank(entry, plugin); };
-    var ordered = status.filter(declaresStep).map(function (entry, index) { return { entry: toolBlockedEntry(entry, required), index: index }; })
+function setupSections(tuis, status, required = [], plugin = { enabled: true, startState: "running" }, failure) {
+    var rank = function (entry) { return stepRank(entry, plugin, required); };
+    var ordered = status.filter(Setup.declaresStep).map(function (entry, index) { return { entry: entry, index: index }; })
         .sort(function (a, b) { return rank(a.entry) - rank(b.entry) || a.index - b.index; })
         .map(function (step) { return step.entry; });
     var items = [];
     ordered.forEach(function (entry) {
         items.push({ key: entry.key, slot: entry.key + ":" + rank(entry), keys: false, entry: entry,
-            label: entry.label, step: true, button: stepButton(entry, required), aside: asideButton(entry) });
+            label: entry.label, step: true,
+            button: stepAction(entry, required, plugin),
+            aside: plugin.enabled && plugin.startState === "running" ? asideButton(entry) : null });
         status.filter(function (keyList) { return keyList.placement === "step" && keyList.step === entry.key; }).forEach(function (keyList) {
             items.push({ key: keyList.key, slot: keyList.key, keys: true, entry: keyList, label: keyList.label, step: false, button: null, aside: null });
         });
     });
     [toolsStep(required, false), toolsStep(required, true)].forEach(function (tools) {
         if (tools === null) return;
-        var toolEntry = { key: tools.optional ? "optional-tools" : "required-tools", label: tools.label, type: "state", setup: tools.optional ? "optional" : "required",
+        var toolEntry = { key: tools.optional ? Setup.TOOL_KEYS.optional : Setup.TOOL_KEYS.required, label: tools.label, type: "state", setup: tools.optional ? "optional" : "required",
             report: "reported", tone: tools.tone, value: { text: "", available: tools.available }, hint: tools.hint, info: "", link: null, action: null, aside: null };
         var toolItem = { key: toolEntry.key, slot: toolEntry.key + ":" + tools.done, keys: false, tools: true, entry: toolEntry,
             label: tools.label, step: true, button: tools.button, aside: null };
@@ -235,7 +183,7 @@ function setupSections(tuis, status, requirements, plugin, failure) {
 // its packages, as PackageManagers.installGroups names it.
 function failedBy(rows, failure) {
     return rows.some(function (row) {
-        return requirementApplies(row) && Object.prototype.hasOwnProperty.call(row.packages, failure.manager) && failure.packages.indexOf(row.packages[failure.manager]) !== -1;
+        return Setup.requirementApplies(row) && Object.prototype.hasOwnProperty.call(row.packages, failure.manager) && failure.packages.indexOf(row.packages[failure.manager]) !== -1;
     });
 }
 // Whether a plugin, on while ENABLED, needs setup, the one reading of the
@@ -245,11 +193,6 @@ function failedBy(rows, failure) {
 // could not start. A step that reads Not available, by its value or while
 // the plugin could not start, and an optional step raise neither
 // (stepReading).
-function setupNeeds(status, requirements, enabled, failed) {
-    var plugin = { enabled: enabled, failed: failed === true };
-    return { open: enabled && (status.some(function (entry) { return declaresStep(entry) && stepReading(toolBlockedEntry(entry, requirements), plugin) === "todo"; })
-        || requiredLacking(requirements).length > 0) };
-}
 function setupTab(sections, requirements) { return sections.length > 0 || requirements.some(function (row) { return !row.optional; }); }
 // The action ENTRY's line offers while the plugin is on: { kind, key,
 // name, label, tone, icon, enabled, reason }, `icon` the name of the mark a
@@ -266,7 +209,7 @@ function setupTab(sections, requirements) { return sections.length > 0 || requir
 // Details or rows line reads no REQUIREMENTS. Null while none is offered.
 function stepButton(entry, requirements) {
     if (entry.type === "state" && entry.report === "reported" && entry.value.action === "tools")
-        return requirements.some(function (row) { return requirementApplies(row) && row.state !== "unavailable-architecture"; }) ? reviewButton() : null;
+        return Setup.toolReading(Setup.passiveTools(requirements)) === "todo" ? reviewButton() : null;
     if (entry.action === null || !entry.action.offered) return null;
     return { kind: "status", key: entry.key + " " + entry.action.label, name: entry.action.tui,
         label: entry.action.label, tone: entry.action.tone, icon: entry.action.icon, enabled: true, reason: "" };
@@ -293,6 +236,7 @@ function lineAction(button, open, plugin) {
 // else none, since the tab's one Turn on notice stands for every step
 // (docs/architecture/design-system.md § Settings pages).
 function stepAction(entry, requirements, plugin) {
+    if (plugin.startState === "failed" || plugin.startState === "starting") return null;
     return plugin.enabled ? stepButton(entry, requirements) : null;
 }
 // The listed screens TUIS that NAMES holds, as buttons: disabled while
@@ -413,7 +357,7 @@ function rowsView(entry, plugin) {
 // its first publish apart from none.
 function statusView(entry, timeText, plugin) {
     if (entry === null) return { label: "", hint: "", info: "", link: null, tone: "", text: "", lines: [], muted: true, items: [] };
-    var checking = entry.report !== "reported" && entry.systemStep && plugin !== undefined && plugin.enabled && !plugin.failed;
+    var checking = entry.report !== "reported" && entry.systemStep && plugin !== undefined && plugin.enabled && plugin.startState !== "failed";
     var out = { label: entry.label, hint: entry.hint, info: entry.info, link: entry.link, tone: "", text: checking ? CHECKING_LINE : "Not reported", lines: [], muted: true, items: [] };
     if (entry.report !== "reported") return out;
     out.muted = false;
@@ -507,7 +451,7 @@ var WRITE_WORDS = { store: "Saving\u2026", clear: "Removing\u2026" };
 // drawn while the plugin is off.
 function keyListView(entry, plugin) {
     if (!plugin.enabled) return { items: [], note: "Turn on " + plugin.name + " to load " + entry.label };
-    if (entry.report !== "reported") return { items: [], note: plugin.failed ? plugin.error : "Finding " + entry.label + "\u2026" };
+    if (entry.report !== "reported") return { items: [], note: plugin.startState === "failed" ? plugin.failureExplanation : "Finding " + entry.label + "\u2026" };
     if (entry.value.length === 0) return { items: [], note: entry.hint !== "" ? entry.hint : "None detected" };
     return { items: itemsKeyed(entry.value).map(function (item) {
         return Object.assign({}, item, { hint: item.hint !== "" ? item.hint : entry.hint, info: item.info !== "" ? item.info : entry.info });

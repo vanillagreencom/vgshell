@@ -57,6 +57,7 @@ var MESSAGES = [
     [/^refused: preview=\S+ reason=none$/, "This plugin cannot play a preview now. Turn it on and try again."],
     [/^refused: add-choice=\S+ reason=undeclared$/, "This list no longer offers that entry. Close Plugins and open it again."],
     [/^build failed: [^:]+: /, "This plugin could not start. Check for an update."],
+    [/^refused: restart=owed$/, "Restart VGS to start this plugin."],
     [/^hyprland: (.+) for (\S+):\S+ skipped: already bound by ([^:\s]+)(?::\S+)?$/, shortcutProblem],
     [/^hyprland: appearance declaration ignored for \S+: already owned by .+$/, "Another plugin controls the window appearance. Turn off that plugin to use this one."],
     [/^hyprland: .+ for \S+:\S+ skipped: already set by .+$/, "Another plugin controls this setting. Turn off that plugin to use this one."],

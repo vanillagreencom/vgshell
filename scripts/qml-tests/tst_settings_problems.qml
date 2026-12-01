@@ -29,7 +29,8 @@ Item {
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [],
             schema: schema, settings: settings, settingChoices: {}, fieldRows: PluginLogic.fieldRows(schema, {}),
             withheldFields: [], fieldProblems: {}, status: [], secretLabel: "", guide: null,
-            tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: errors
+            tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: errors,
+            setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
         };
     }
     Item {

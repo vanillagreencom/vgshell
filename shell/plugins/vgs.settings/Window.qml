@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
-import "Steps.js" as Steps
 
 // The Plugins window: every plugin the manager lists, and one page per
 // plugin, drawn from its manager row alone. The window host builds it as a
@@ -40,7 +39,7 @@ import "Steps.js" as Steps
 // on that tab, or on Settings when the page has no such tab, and an id no
 // plugin has opens the list with a notice naming it. A row of the list
 // opens its plugin's page on Setup while the plugin asks for a setup step
-// (Steps.setupNeeds), else on Settings, and the row's warning icon opens it
+// (SetupState.setupNeeds), else on Settings, and the row's warning icon opens it
 // on Setup. Any other key,
 // a tab without a plugin, or a payload that is no object, throws out of
 // open(), which refuses the summon. A plugin that leaves the manager's rows
@@ -361,6 +360,8 @@ FocusScope {
         // Each open reads the system again: a scan asked for while one runs
         // starts when it ends, so `ok` and `busy` both mean a fresh one.
         shell.manager.rescan();
+        if (payload.tab !== undefined && PageReference.place(payload.tab).tab === "Setup" && rowOf(payload.plugin) !== null)
+            return openPlugin(payload.plugin, Qt.OtherFocusReason, payload.tab);
         // A summon of the page already shown leaves nothing; it shows the
         // tab the summon names.
         if (page !== "" && payload.plugin === page) {
@@ -416,7 +417,7 @@ FocusScope {
     function openRow(id, reason) {
         const row = rowOf(id);
         if (row === null) return "unknown: " + id;
-        return openPlugin(id, reason, Steps.setupNeeds(row.status, row.requirements, row.enabled, Steps.startFailed(row.errors)).open ? "Setup" : "Settings");
+        return openPlugin(id, reason, SetupState.setupNeeds(row.status, row.requirements, row.setupLifecycle) ? "Setup" : "Settings");
     }
 
     // Pop the plugin page to the list; answers `ok`, or `refused:
@@ -562,10 +563,10 @@ FocusScope {
     // reference's path (PageReference.file) through the core edit route,
     // `shell.tui.edit`, else plugin `id`'s page on `tab`, Settings for "",
     // as openPlugin does; answers its reply. A pane plugin opens in the
-    // panes holder unless the reference names its Settings/Keys editor.
+    // panes holder unless the reference explicitly names Setup or Settings/Keys.
     // A reference to a plugin that is not
     // listed opens nothing.
-    function openPage(id, tab) {
+    function openPage(id, tab, reason = Qt.OtherFocusReason) {
         const file = PageReference.file(id);
         if (file !== "") {
             const answer = shell.tui.edit(file);
@@ -573,8 +574,8 @@ FocusScope {
             return answer;
         }
         const row = rowOf(id);
-        if (row !== null && row.kinds.indexOf("pane") !== -1 && tab !== "Settings/Keys") return openPane(id);
-        const reply = openPlugin(id, Qt.OtherFocusReason, tab === "" ? undefined : tab);
+        if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);
+        const reply = openPlugin(id, reason, tab === "" ? undefined : tab);
         if (reply.startsWith("unknown: ")) console.warn("settings: page link " + reply);
         return reply;
     }

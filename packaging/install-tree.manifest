@@ -96,6 +96,7 @@ f share/vgshell/shell/Commons/Paths.qml
 f share/vgshell/shell/Commons/Reply.js
 f share/vgshell/shell/Commons/SessionLockState.js
 f share/vgshell/shell/Commons/SettingValues.js
+f share/vgshell/shell/Commons/SetupState.js
 f share/vgshell/shell/Commons/TextList.js
 f share/vgshell/shell/Commons/Theme.qml
 f share/vgshell/shell/Commons/ThemeLogic.js
@@ -198,6 +199,7 @@ f share/vgshell/shell/Ui/controls/SavedSlider.qml
 f share/vgshell/shell/Ui/controls/SegmentedControl.qml
 f share/vgshell/shell/Ui/controls/Select.qml
 f share/vgshell/shell/Ui/controls/SettingField.qml
+f share/vgshell/shell/Ui/controls/SetupWarning.qml
 f share/vgshell/shell/Ui/controls/ShortcutField.qml
 f share/vgshell/shell/Ui/controls/Slider.qml
 f share/vgshell/shell/Ui/controls/Switch.qml

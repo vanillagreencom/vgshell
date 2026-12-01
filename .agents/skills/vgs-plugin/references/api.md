@@ -438,7 +438,13 @@ Status declaration hints and info, `state` hints and info, and `presenceList` it
 
 A flat `schema` entry's `label` fits two lines of the Settings label column at the default theme; the judge refuses a longer label. A label that needs more words declares `tooltip`, one short printable sentence, which joins its `info` in the dotted label's help box.
 
+A Setup `state` may publish `pending: true` while its probe runs. A pending report cannot also declare success, unavailability, or an action. Setup reads it as Checking.
+
+`shell.status.setupLifecycle` and `shell.status.requirements` are read-only and bindable. The first returns `{ enabled, startState, failureExplanation }`, where `startState` is `starting`, `running`, or `failed`. The second returns the plugin's judged requirement rows. Both getters are scoped to the caller's plugin and use the same readings as the manager.
+
 ### Settings schema
+
+`blockedBySetup` is a nonempty list of distinct step keys on a flat setting. Each key names a displayed Setup step of this plugin, or `required-tools` or `optional-tools` if the plugin declares a matching passive requirement. This metadata does not change the stored value. See [Settings pages](../../../../docs/architecture/design-system.md#settings-pages) for when a field should declare a blocker.
 
 The Settings window draws one field per entry in key order, ungrouped entries first, then each `group` in the order its first entry appears. A boolean uses its own label-and-switch row. Every enum uses Select, the existing dropdown. Its `options` are `{ value, label }` rows: the configuration stores `value` and the page draws `label`, and the judge refuses a plain string or an unknown option key. `PluginLogic.schemaError` owns the allowed schema and option keys. A `list` item field may declare no `addChoice` or `preview`. A string with `optionsFrom`, a number with `presets`, or a string with `presets` and no `separator` uses a select, which adds Custom… when `allowCustom` is true. A bounded number uses a slider. A `unit` of `seconds`, `minutes`, `hours` or `days` shows the largest whole unit; `%` and `×` are drawn after the number. `format: "datetime"` previews a Qt date and time format. A `list` has its own section; when it names a group that exists, that section follows the group, else it stays after the grouped fields. `shell/Core/Pads.js` judges its items.
 

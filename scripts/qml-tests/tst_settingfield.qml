@@ -515,6 +515,35 @@ Item {
     }
 
     UnitCase {
+        function test_warning_keeps_its_dialog_owner_when_the_icon_disappears_data() {
+            return [{ tag: "choice", kind: "choice" }, { tag: "numeric", kind: "numeric" },
+                { tag: "stacked", kind: "stacked" }];
+        }
+        function test_warning_keeps_its_dialog_owner_when_the_icon_disappears(data) {
+            const block = [{ key: "step", label: "Step", state: "todo", explanation: "Fixture prerequisite",
+                pageReference: { page: "acme.fixture", tab: "Setup/step" } }];
+            const source = data.kind === "numeric" ? 'SettingField { width: 440; spec: ({ type: "number", label: "Fixture", min: 0, max: 10, step: 1 }); value: 4 }'
+                : data.kind === "stacked" ? 'Field { width: 440; label: "Fixture"; inline: false; setupEditor: editor; Switch { id: editor } }'
+                : 'SettingField { width: 440; spec: ({ type: "boolean", label: "Fixture" }); value: true }';
+            const editor = Qt.createQmlObject('import QtQuick\nimport qs.Ui\n' + source, root);
+            try {
+                editor.setupBlock = block;
+                verify(renderedFrame(editor));
+                const loadedWarning = () => descendants(editor).find(item => item instanceof SetupWarning && item.setupBlock !== null && item.editor !== null);
+                tryVerify(() => loadedWarning() !== undefined, 2000, "the field's actual editor and setup warning are loaded");
+                const warning = loadedWarning();
+                const icon = descendants(warning).find(item => item instanceof IconButton);
+                icon.clicked();
+                compare(warning.opened, true);
+                editor.setupBlock = null;
+                compare(warning.opened, true);
+                compare(icon.visible, false);
+                compare(warning.width, 0);
+                warning.follow("step", true);
+                compare(warning.opened, true);
+                verify(warning.refusal !== "");
+            } finally { editor.destroy(); }
+        }
         name: "settingfield"
         when: windowShown
 
@@ -1089,7 +1118,8 @@ Item {
                 schema: schema, settings: { interval: 15, view: "full", sort: "a", colour: true, number: "b", after: false, last: true },
                 settingChoices: ({}), status: PluginLogic.statusRows({ status: status, secrets: { service: "acme-unit", label: "Key" } }, { afterKeys: [], numberKeys: [] }),
                 secretLabel: "Key", tuis: [], opens: "", paneHolder: "", binds: [], requirements: [],
-                errors: [], fieldRows: PluginLogic.fieldRows(schema, status)
+                errors: [], fieldRows: PluginLogic.fieldRows(schema, status),
+                setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
             };
         }
 
