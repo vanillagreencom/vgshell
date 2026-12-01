@@ -76,6 +76,10 @@ const MAILBOX = "tmp/lane-mail/overseer";
 // package: the one owner of the user's Jarvis session, its record, its
 // resume and its hand-over.
 const SESSION_COMMAND = ".agents/skills/jarvis/scripts/jarvis-session";
+// The package's settings reader, which bash runs: its `config` verb prints
+// the home's effective settings as JSON
+// (.agents/skills/jarvis/references/communication.md § Presentation).
+const SETTINGS_READER = ".agents/skills/jarvis/scripts/lib/jarvis-env.sh";
 // A YAML block scalar's header: > or |, then an optional chomping mark and
 // indent digit in either order. Its text is on the lines below it.
 const BLOCK_SCALAR = /^[>|][-+1-9]{0,2}$/;
@@ -812,11 +816,25 @@ function mailTool(home) {
  * stops the user's own Jarvis session (D105).
  */
 function sessionCommand(home) {
+    return packageProgram(home, SESSION_COMMAND, found => (found.mode & fs.constants.S_IXUSR) !== 0);
+}
+
+/**
+ * The home's package settings reader, SETTINGS_READER reached through no
+ * link, in sessionCommand's form: bash runs it, so a regular file needs no
+ * execute bit.
+ */
+function settingsReader(home) {
+    return packageProgram(home, SETTINGS_READER, () => true);
+}
+
+// ENTRY of the home through no link, as sessionCommand words it: "found"
+// for a regular file RUNS accepts.
+function packageProgram(home, entry, runs) {
     try {
-        return within(home, SESSION_COMMAND, O_RDONLY | O_NONBLOCK, fd => {
+        return within(home, entry, O_RDONLY | O_NONBLOCK, fd => {
             const found = fs.fstatSync(fd);
-            const runs = found.isFile() && (found.mode & fs.constants.S_IXUSR) !== 0;
-            return runs ? { kind: "found", path: path.join(home, SESSION_COMMAND) } : { kind: "absent" };
+            return found.isFile() && runs(found) ? { kind: "found", path: path.join(home, entry) } : { kind: "absent" };
         });
     } catch (error) {
         const code = /^jarvis: home=([a-z-]+)/.exec(error.message);
@@ -830,4 +848,4 @@ function mailbox(home) {
     return held(home, MAILBOX, O_RDONLY | O_DIRECTORY, () => true) === true;
 }
 
-module.exports = { PACKAGE, SESSION_COMMAND, resolve, relativeHome, remembered, remember, offers, judge, packageInstalled, repairResult, guard, baseSet, read, declaration, skills, skill, note, notes, mailTool, mailbox, sessionCommand, directory };
+module.exports = { PACKAGE, SESSION_COMMAND, resolve, relativeHome, remembered, remember, offers, judge, packageInstalled, repairResult, guard, baseSet, read, declaration, skills, skill, note, notes, mailTool, mailbox, sessionCommand, settingsReader, directory };

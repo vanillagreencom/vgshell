@@ -325,27 +325,41 @@ const FLEET = [
     ["a home without the mail tool", "/h/Jarvis", null, true, true],
     ["a home with the mail tool", "/h/Jarvis", "/h/Jarvis/.agents/skills/mailbox/scripts/lane-mail", true, false]
 ];
-// The Cloned voice setup row (VGS-1385): [label, setup-local's clone status
-// answer, the voice the daemon runs, the published row's tone and action,
+// The Cloned voice setup row (VGS-1385, VGS-2735): [label, setup-local's
+// clone status answer, the voice the daemon runs, [the Local voice model
+// chosen with Auto resolved, "" before LocalTier's reading, and the model
+// setup left ready, null for none], the published row's tone and action,
 // whether it carries a hint of why, the TUI its press opens or null, the
-// withheld reason of SetupGate's CLONE_WITHHELD it shows or null]. Set
-// up is withheld for the Realtime voice and beside a tier off the graphics
-// card; Remove recording stays offered whatever the voice. The row is an
+// withheld reason of SetupGate's CLONE_WITHHELD it shows or null, whether
+// it offers Set up local voice beside it]. Set up is withheld under a cloud
+// voice, beside another chosen model, and beside a chosen Large that is not
+// ready yet, which offers the step that readies it; Remove recording stays
+// offered whatever the voice. The owner's report (VGS-2735, 22 November):
+// home showed "Auto: Large" chosen while the row said Needs the Large
+// model; the clone probe read the Large model not ready (comment of 28
+// November), the "a chosen Large that is not set up" case. The row is an
 // Optional step of Setup: no value of it opens the required Setup warning.
 const CLONE_ANSWER = { tone: "info", text: "Not set up", action: "setup", recording: false, tierReady: true };
 const CLONE_READY = { tone: "ok", text: "Ready", action: "remove", recording: true, tierReady: true };
+const LARGE_READY = ["large", "large"];
 const CLONED = [
-    ["a resolved Local voice on the Large model offers setup", CLONE_ANSWER, "local", "info", "setup", false, "clone-voice", null],
-    ["the Realtime voice withholds setup", CLONE_ANSWER, "realtime", "info", undefined, true, null, "provider"],
-    ["the ElevenLabs voice withholds setup", CLONE_ANSWER, "elevenlabs", "info", undefined, true, null, "provider"],
-    ["a tier off the graphics card withholds setup", { ...CLONE_ANSWER, tierReady: false }, "local", "info", undefined, true, null, "tier"],
-    ["a ready cloned voice offers Remove and says what the recording gives", CLONE_READY, "local", "ok", "remove", true, "clone-voice-remove", null],
-    ["a recording keeps Remove under the Realtime voice", CLONE_READY, "realtime", "ok", "remove", true, "clone-voice-remove", "provider"],
-    ["a recording keeps Remove beside another tier", { ...CLONE_READY, tone: "warning", tierReady: false }, "local", "info", "remove", true, "clone-voice-remove", "tier"],
-    ["a failed read offers setup", { tone: "warning", text: "Setup check failed", action: true }, "local", "info", "setup", false, "clone-voice", null],
+    ["a resolved Local voice on the Large model offers setup", CLONE_ANSWER, "local", LARGE_READY, "info", "setup", false, "clone-voice", null, false],
+    ["the Realtime voice withholds setup", CLONE_ANSWER, "realtime", LARGE_READY, "info", undefined, true, null, "provider", false],
+    ["the ElevenLabs voice withholds setup", CLONE_ANSWER, "elevenlabs", LARGE_READY, "info", undefined, true, null, "provider", false],
+    ["a smaller chosen model withholds setup", { ...CLONE_ANSWER, tierReady: false }, "local", ["small", "small"], "info", undefined, true, null, "tier", false],
+    ["a chosen Large that is not set up says so and offers its setup", { ...CLONE_ANSWER, tierReady: false }, "local", ["large", null], "info", undefined, true, null, "notReady", true],
+    ["Auto choosing Large while another model is ready", CLONE_ANSWER, "local", ["large", "small"], "info", undefined, true, null, "notReady", true],
+    ["a chosen Large the clone probe reads not ready", { ...CLONE_ANSWER, tierReady: false }, "local", LARGE_READY, "info", undefined, true, null, "notReady", true],
+    ["a smaller chosen model cannot borrow a ready Large", CLONE_ANSWER, "local", ["small", "large"], "info", undefined, true, null, "tier", false],
+    ["before the model's reading no model is named", { ...CLONE_ANSWER, tierReady: false }, "local", ["", null], "info", undefined, false, null, "unread", false],
+    ["a ready cloned voice offers Remove and says what the recording gives", CLONE_READY, "local", LARGE_READY, "ok", "remove", true, "clone-voice-remove", null, false],
+    ["a recording keeps Remove under the Realtime voice", CLONE_READY, "realtime", LARGE_READY, "ok", "remove", true, "clone-voice-remove", "provider", false],
+    ["a recording keeps Remove beside another model", { ...CLONE_READY, tone: "warning", tierReady: false }, "local", ["small", "small"], "info", "remove", true, "clone-voice-remove", "tier", false],
+    ["a recording keeps Remove beside a chosen Large not ready", CLONE_READY, "local", ["large", null], "info", "remove", true, "clone-voice-remove", "notReady", true],
+    ["a failed read offers setup", { tone: "warning", text: "Setup check failed", action: true }, "local", LARGE_READY, "info", "setup", false, "clone-voice", null, false],
     ["a timed-out read words its state", { tone: "warning", text: "Setup check timed out", hint: "Try again", action: true, lines: ["setup=probe-timeout"] },
-        "local", "info", "setup", true, "clone-voice", null],
-    ["a setup in progress offers nothing", { ...CLONE_ANSWER, text: "Setting up", action: false }, "local", "info", undefined, false, null, null],
+        "local", LARGE_READY, "info", "setup", true, "clone-voice", null, false],
+    ["a setup in progress offers nothing", { ...CLONE_ANSWER, text: "Setting up", action: false }, "local", LARGE_READY, "info", undefined, false, null, null, false],
 ];
 // A hint's sentences and the copy rule are the manifest judge's
 // (judge.hintSentences, judge.hintFits).
@@ -353,15 +367,18 @@ function oneSentence(text) {
     return judge.hintSentences(text).length === 1 && judge.hintFits(text);
 }
 function verifyClonedVoice(gate, judged) {
-    for (const [label, answer, provider, tone, action, reasoned, tui, reason] of CLONED) {
-        const value = plain(gate.clonedVoiceStep(answer, provider));
+    for (const [label, answer, provider, [selected, ready], tone, action, reasoned, tui, reason, aside] of CLONED) {
+        const value = plain(gate.clonedVoiceStep(answer, provider, selected, ready));
         assert.equal(judge.statusWrite(judged, {}, "clonedVoiceSetup", value).ok, true, label + ": the manifest judge accepts the row");
         assert.deepEqual([value.tone, value.action, value.hint !== undefined], [tone, action, reasoned], label);
         assert.deepEqual(keyedCauses(value, ["text", "hint", "lines"]), [], label + ": the row draws no keyed cause");
         const withheld = reason === null ? null : gate.CLONE_WITHHELD[reason];
-        assert.equal(reason === null ? Object.values(gate.CLONE_WITHHELD).some(row => row.hint === value.hint) : value.hint === withheld.hint, reason !== null,
-            label + ": the hint names " + (reason ?? "no withheld reason"));
-        if (withheld !== null && action === undefined) assert.equal(value.text, withheld.text, label + ": the text names the reason");
+        if (reason === null) assert.equal(Object.values(gate.CLONE_WITHHELD).some(row => row.hint !== undefined && row.hint === value.hint), false,
+            label + ": the hint names no withheld reason");
+        else assert.equal(value.hint, withheld.hint, label + ": the hint names " + reason);
+        if (withheld !== null && (action === undefined || reason !== "provider")) assert.equal(value.text, withheld.text, label + ": the text names the reason");
+        // The owner's report: a chosen Large never reads as a missing choice.
+        if (provider === "local" && selected === "large") assert.notEqual(value.text, gate.CLONE_WITHHELD.tier.text, label + ": a chosen Large is never asked for");
         assert.equal(value.hint === gate.CLONE_READY_HINT, tone === "ok" && reason === null, label + ": only a ready row with nothing withheld takes the done hint");
         const row = judge.statusRows(judged, { clonedVoiceSetup: value }).find(entry => entry.key === "clonedVoiceSetup");
         assert.deepEqual([row.action.offered, row.action.tui || null], [tui !== null, tui], label + ": its press");
@@ -373,6 +390,7 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(steps.length, 1, label + ": one Optional step on Setup");
         assert.notEqual(settings.stepReading(steps[0].entry), "todo", label + ": the step never waits on the user");
         assert.equal(steps[0].button === null ? null : String(steps[0].button.name), tui, label + ": the step offers its action");
+        assert.equal(steps[0].aside === null ? null : String(steps[0].aside.name), aside ? "setup-local" : null, label + ": the step that readies the Large model");
         if (tui !== null)
             assert.deepEqual(plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { clonedVoiceSetup: value }, "clonedVoiceSetup")),
                 { ok: true, kind: "tui", name: tui }, label + ": the press opens its TUI");
@@ -380,7 +398,7 @@ function verifyClonedVoice(gate, judged) {
     assert.notEqual(gate.CLONE_READY_HINT, judged.status.clonedVoiceSetup.hint, "the done hint is not the declared setup instruction");
     assert.equal(oneSentence(gate.CLONE_READY_HINT), true, "the ready hint is one sentence");
     assert.equal(oneSentence(judged.status.clonedVoiceSetup.hint), true, "the declared setup hint is one sentence");
-    for (const [reason, field] of [["provider", "voiceProvider"], ["tier", "localTier"]])
+    for (const [reason, field] of [["provider", "voiceProvider"], ["tier", "localTier"], ["notReady", "localTier"]])
         assert.deepEqual(settingLinks(gate.CLONE_WITHHELD[reason].hint), [field], "a withheld cloned voice links the setting it needs: " + reason);
     assert.equal(judged.tui["clone-voice"].requires.includes("pw-record"), true, "the setup TUI needs its recorder");
 }
@@ -852,12 +870,12 @@ function verifyDiagnosticSeverity(source) {
     }
     assert.equal(warnings.length, 0);
     assert.equal(logs.length, 4);
-    receive("jarvis: live=disconnected");
+    receive("jarvis: stdin=EIO");
     receive("jarvis: info capture=closed");
-    assert.equal(root.lastDiagnostic, "jarvis: live=disconnected", "capture statistics preserve the actual failure");
+    assert.equal(root.lastDiagnostic, "jarvis: stdin=EIO", "capture statistics preserve the actual failure");
     receive("jarvis: info=unexpected");
     assert.equal(root.lastDiagnostic, "jarvis: info=unexpected", "a near-prefix remains a warning");
-    assert.deepEqual(warnings, ["jarvis: stderr=jarvis: live=disconnected", "jarvis: stderr=jarvis: info=unexpected"]);
+    assert.deepEqual(warnings, ["jarvis: stderr=jarvis: stdin=EIO", "jarvis: stderr=jarvis: info=unexpected"]);
     const node = "jarvis: node=21.0.0 need=22", time = "2026-11-17T05:30:41.893Z";
     receive(node + " time=" + time);
     assert.equal(load(file).startCause(root.lastDiagnostic).kind, "node-too-old",
@@ -869,6 +887,28 @@ function verifyDiagnosticSeverity(source) {
     for (const line of [node + " time=2026-11-17T05:30:41Z", node + " time=" + time + " trailing"]) {
         receive(line);
         assert.equal(root.lastDiagnostic, line, "only the emitted terminal millisecond UTC field is metadata");
+    }
+    // A line the daemon goes on past (jarvisd.js diagnostic) is logged as a
+    // warning and never becomes the end cause: a daemon that then ends with
+    // no further line, as an outside SIGTERM or SIGKILL ends it, records its
+    // exit, and a later keyed line still records itself.
+    const exited = source.match(/onExited: (\(code, status\) => \{[\s\S]*?\n        \})\n/);
+    assert.ok(exited, "the production exit handler is read");
+    const replies = "jarvis: warn replies=unread cause=exit=1 key=dependency=mailbox-missing";
+    for (const [name, lines, exit, cause] of [
+        ["a replies line, then a quiet exit", [replies], [0, 0], "jarvis: daemon=exit code=0 status=0"],
+        ["a drift line, then a kill", ["jarvis: warn drift=timeout cause=timeout stderr=\"\""], [9, 1], "jarvis: daemon=exit code=9 status=1"],
+        ["an unreadable drift time, then a quiet exit", ["jarvis: warn home-drift=record-shape"], [0, 0], "jarvis: daemon=exit code=0 status=0"],
+        ["a replies line, then a refusal", [replies, "jarvis: protocol=unterminated-line"], [65, 0], "jarvis: protocol=unterminated-line"]
+    ]) {
+        const daemon = { errorTail: "", lastDiagnostic: "", cause: "", broken: reason => assert.fail(reason) }, warned = [];
+        const hear = vm.runInNewContext("(" + read[1] + ")", { root: daemon,
+            Protocol: { feed: (_, data) => ({ tail: "", lines: [data] }) },
+            console: { log: line => assert.fail(name + ": logged as information: " + line), warn: line => warned.push(line) } });
+        for (const line of lines) hear(line + " time=" + time);
+        vm.runInNewContext("(" + exited[1] + ")", { root: daemon })(...exit);
+        assert.equal(daemon.cause, cause, name + ": the recorded end cause");
+        assert.deepEqual(warned, lines.map(line => "jarvis: stderr=" + line + " time=" + time), name + ": each line is logged as a warning");
     }
 }
 
@@ -1510,7 +1550,7 @@ function verifySatellite(gate, sessionSource) {
         ["an unread package", unavailable("package-unread"), { tone: "warning", text: "Cannot read", action: true,
             hint: "The Jarvis package in your home folder did not say which computer runs Jarvis. Change reads it again." }, "main-host"],
         ["an older package", unavailable("package-old"), { tone: "ok", text: "This computer",
-            hint: "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Home folder step." }, "none"],
+            hint: "The Jarvis package in your home folder is too old to keep another computer's name. Update it on the Jarvis package step." }, "none"],
         ["a home missing its session program", unavailable("package"), { tone: "ok", text: "This computer",
             hint: "The Jarvis package in your home folder has no session program. Repair it on the Home folder step." }, "none"],
         ["reachable", satellite({}), { tone: "ok", text: "jarvis: reachable · checked " + clock, action: true }, "main-host"],
@@ -1534,7 +1574,7 @@ function verifySatellite(gate, sessionSource) {
     const doneStep = { tone: "ok", text: "Done", action: false };
     const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
         sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
-    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "input", "setupFleet"]) satelliteValues[key] = { hidden: true };
+    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
     const ordered = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, plain(satelliteValues))))
         .filter(item => item.step && !(item.entry.value && item.entry.value.hidden === true));
     assert.equal(ordered[0].key, "jarvisMain", "on a satellite, the Jarvis main row is the first row Setup shows: " + ordered.map(item => item.key).join(","));
@@ -1906,7 +1946,7 @@ function verifyHintStops(gate) {
         take("voiceCheck " + JSON.stringify(check), gate.voiceCheck(gate.DONE, check));
     for (const [, cause] of START_CAUSES) for (const retrying of [true, false]) take("startStatus " + cause, gate.startStatus(cause, retrying));
     take("modelStep signed out", gate.modelStep({ tone: "warning", text: "To do", action: "key" }, [], { kind: "signed-out" }));
-    for (const [label, answer, provider] of CLONED) take("clonedVoiceStep " + label, gate.clonedVoiceStep(answer, provider));
+    for (const [label, answer, provider, [selected, ready]] of CLONED) take("clonedVoiceStep " + label, gate.clonedVoiceStep(answer, provider, selected, ready));
     for (const provider of ["realtime", "gemini", "elevenlabs"])
         for (const cause of ["speech=live-key-required", "speech=live-account-unselected", "speech=live-key-refused"])
             for (const keys of [0, 1])
@@ -1965,18 +2005,13 @@ function verifyOverBudget(gate, serviceSource) {
         assert.equal(held.length, 1, cause + ": one budget owned by Guidance");
         assert.equal(gate.OVER_BUDGET[cause].bytes, Number(held[0][1]), cause + ": presentation uses the actual byte budget");
     }
+    // A text over its budget leaves the Home folder step Done and clear:
+    // its caution is the optional Conversation start text row's
+    // (verifyStartTextRow).
     for (const cause of Object.keys(OVER_BUDGET_FILES)) {
         const got = plain(readiness(gate, { kind: "answered", causes: [cause] }));
-        assert.deepEqual([got.setup, got.setupHome.tone, got.setupHome.text, got.setupVoice.tone, got.setupModel.tone],
-            [{ tone: "ok", text: "Ready" }, "ok", "Done", "ok", "ok"], cause + ": over its budget reads Ready");
-        assert.equal(typeof got.setupHome.info === "string" && got.setupHome.info.length > 0, true, cause + ": the caution has a reason info");
-        const suffix = OVER_BUDGET_FILES[cause];
-        assert.equal(pageReference.file(pageReference.parse(got.setupHome.info).page), "/home/user/Fixture" + suffix, cause + ": the caution links its chosen file");
-        assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupHome: got.setupHome }, "setupHome")),
-            { ok: true, kind: "file", path: "/home/user/Fixture" + suffix }, cause + ": the caution carries its file action");
-        const entry = judge.statusRows(manifest, { setupHome: got.setupHome }).find(row => row.key === "setupHome");
-        assert.equal(settings.stepButton(entry)?.kind, "status", cause + ": the completed step still offers its open action");
-        assert.equal(judge.statusWrite(manifest, {}, "setupHome", got.setupHome).ok, true, cause + ": the judge accepts the Home folder step");
+        assert.deepEqual([got.setup, got.setupHome, got.setupVoice.tone, got.setupModel.tone],
+            [{ tone: "ok", text: "Ready" }, plain(readiness(gate, { kind: "answered", causes: [] })).setupHome, "ok", "ok"], cause + ": over its budget reads Ready, the Home folder step as with none");
     }
     for (const cause of VOICE_RULES_CAUSES) {
         const got = plain(readiness(gate, { kind: "answered", causes: [cause] }));
@@ -1989,9 +2024,6 @@ function verifyOverBudget(gate, serviceSource) {
     const all = plain(readiness(gate, { kind: "answered", causes: ["setup=probe-timeout", ...cautions, "brain=unselected"] }));
     assert.deepEqual([all.setup.tone, all.setupHome.tone, all.setupHome.text, all.setupModel.tone], ["warning", "ok", "Done", "warning"],
         "texts over their budget beside a step to do: that step alone is open");
-    assert.equal(typeof all.setupHome.info, "string", "all cautions keep their reason info");
-    assert.equal(all.setupHome.file, "/home/user/Fixture/", "several cautions offer the chosen folder");
-    assert.equal(judge.statusWrite(manifest, {}, "setupHome", all.setupHome).ok, true, "the judge accepts the step that names every text");
     // The daemon's instructions message for each kind (JarvisProtocol
     // instructionsText): the whole file's non-blank lines, headings
     // included.
@@ -2010,7 +2042,8 @@ function verifyOverBudget(gate, serviceSource) {
             values[key] = value;
             return "ok";
         } } };
-        serviceCall(serviceSource, "publishInstructions", { shell, instructionsShown: shown, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, setupAnswer: { kind: "answered", causes } }, gate);
+        serviceCall(serviceSource, "publishInstructions", { shell, instructionsShown: shown, homePathRead: { kind: "ready", path: "/home/user/Fixture" },
+            setupAnswer: { kind: "answered", causes }, mainReach: { kind: "main" } }, gate);
         const row = plain(values.instructions);
         const step = judge.statusRows(manifest, values).find(entry => entry.key === "instructions");
         assert.deepEqual([row.tone, row.text, row.lines?.length, settings.stepReading(step, jarvisOn)], want, label);
@@ -2031,6 +2064,15 @@ function verifyOverBudget(gate, serviceSource) {
             assert.equal(pageReference.file(pageReference.parse(row.info).page), "/home/user/Fixture/AGENTS.md", label + ": the Instructions caution links the chosen file");
         }
     }
+    // On a satellite the row offers no Edit: only Jarvis main changes the
+    // home, and the row says so.
+    for (const shown of [text, { kind: "empty" }]) {
+        const row = plain(gate.instructionsRow(shown, [], { kind: "ready", path: "/home/user/Fixture" }, "jarvis"));
+        assert.equal(judge.statusWrite(manifest, {}, "instructions", row).ok, true, shown.kind + " on a satellite: the row is accepted");
+        assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { instructions: row }, "instructions")),
+            { ok: false, answer: "refused: action=instructions reason=not-offered" }, shown.kind + " on a satellite: no Edit");
+        assert.equal(row.hint, COPY_SENTENCE("jarvis"), shown.kind + " on a satellite: the row says where the home changes");
+    }
     // The row reads no section of the file: the retired missing-heading
     // reading is no kind of the message.
     assert.throws(() => gate.instructionsRow({ kind: "missing" }, [], { kind: "ready", path: "/home/user/Fixture" }), { message: "jarvis-setup: instructions=missing unexpected" });
@@ -2043,42 +2085,64 @@ function verifyOverBudget(gate, serviceSource) {
 // Repair window; a missing kendex links the tools review, whose required
 // step holds the install; every reading that is no answer stays visible
 // beside Done and never reads as current.
-const DRIFT_STEPS = {
-    none: ["done", null, false], checking: ["done", null, true], current: ["done", null, true],
-    behind: ["todo", "repair-home", true], drift: ["done", null, true], pending: ["done", null, true],
-    unknown: ["done", null, true], "kendex-missing": ["done", null, true], malformed: ["done", null, true],
-    timeout: ["done", null, true], failed: ["done", null, true]
+// The Jarvis package row for each drift kind the wire carries: [its Setup
+// reading (Steps.stepReading), the screen its action opens or null, its
+// state]. The states are the Jarvis settings design's (decision 5): Up to
+// date, Update available and Could not check, beside Checking while kendex
+// compares and kendex's own local-change reading.
+const PACKAGE_STEPS = {
+    none: ["optional", null, "Checking"], checking: ["optional", null, "Checking"], pending: ["optional", null, "Checking"],
+    current: ["done", null, "Up to date"], behind: ["optional", "repair-home", "Update available"],
+    drift: ["optional", null, "Changed in this folder"], unknown: ["optional", null, "Could not check"],
+    "kendex-missing": ["optional", null, "Could not check"], malformed: ["optional", null, "Could not check"],
+    timeout: ["optional", null, "Could not check"], failed: ["optional", null, "Could not check"]
 };
+// The sentence each satellite row says (the design's decision 5, with the
+// main's name), and kendex's fix for a source copy behind the home's record
+// (KEN-5547), which writes no file.
+const COPY_SENTENCE = host => "This home is a copy of the home on " + host + ". Change it there.";
+const SOURCE_REFRESH = "kendex source refresh";
 const DRIFT_HOME = { kind: "ready", path: "/home/user/Fixture" };
 function verifyHomeDrift(gate, serviceSource) {
     const kinds = Array.from(protocol.HOME_DRIFT);
     for (const required of ["none", "current", "behind", "kendex-missing", "unknown", "pending"])
         assert.ok(kinds.includes(required), required + ": a drift kind the wire carries");
-    assert.deepEqual(kinds.slice().sort(), Object.keys(DRIFT_STEPS).sort(), "a step for each drift kind the wire carries");
-    const done = plain(readiness(gate, { kind: "answered", causes: [] })).setupHome;
-    const currentLine = plain(gate.homeDrift(done, "current")).lines.at(-1);
+    assert.deepEqual(kinds.slice().sort(), Object.keys(PACKAGE_STEPS).sort(), "a row for each drift kind the wire carries");
+    const required = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })) };
     const lacking = judge.requirementRows(judge.requirementOwner(manifest, { nvidia: { state: "present" } }), ["kendex"], {});
-    for (const [kind, [reading, route, line]] of Object.entries(DRIFT_STEPS)) {
-        const value = plain(gate.homeDrift(done, kind));
-        assert.equal(judge.statusWrite(manifest, {}, "setupHome", value).ok, true, kind + ": the judge accepts the Home folder step");
-        const status = judge.statusRows(manifest, { setupHome: value });
-        const step = status.find(entry => entry.key === "setupHome");
-        assert.equal(settings.stepReading(step, jarvisOn), reading, kind + ": the step's reading");
-        assert.equal((value.lines || []).length, line ? 1 : 0, kind + ": the reading's line");
-        if (line && kind !== "current") assert.notEqual(value.lines.at(-1), currentLine, kind + ": the reading never reads as current");
-        const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupHome: value }, "setupHome"));
-        assert.equal(request.ok ? request.name : null, route, kind + ": the action the step offers");
-        if (kind === "kendex-missing") {
-            const link = pageReference.parse(value.hint);
-            assert.deepEqual([link.page, link.tab], ["vgs.jarvis", "Setup"], kind + ": the step links the required tools");
-            const tools = settingsRows(settings.setupSections(judge.listedTuis(manifest), status, lacking, jarvisOn)).find(item => item.key === "required-tools");
-            assert.equal(tools?.button?.kind, "tools", kind + ": the required tools step offers the install");
+    for (const [kind, [reading, route, state]] of Object.entries(PACKAGE_STEPS)) {
+        for (const copy of [null, "jarvis"]) {
+            const label = kind + (copy === null ? "" : " on a satellite");
+            const value = plain(gate.packageStep(kind, true, copy));
+            assert.equal(judge.statusWrite(manifest, {}, "setupPackage", value).ok, true, label + ": the judge accepts the Jarvis package row");
+            const status = judge.statusRows(manifest, { ...required, setupPackage: value });
+            const step = status.find(entry => entry.key === "setupPackage");
+            assert.equal(settings.stepReading(step, jarvisOn), reading, label + ": the row's reading");
+            assert.equal(value.text, state, label + ": the row's state");
+            // The Home folder step stays Done, and the tab's mark, its
+            // banner and the Plugins list's Setup needed stay clear.
+            assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, settings.setupNeeds(status, [], true).open], ["Done", false],
+                label + ": a package reading leaves Home folder Done and Setup needing nothing");
+            // A caution draws its own chip on this row alone (decision B).
+            if (value.tone === "warning")
+                assert.deepEqual(plain(settings.stepView(step, () => "", jarvisOn)).text, state, label + ": the row's own badge");
+            const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupPackage: value }, "setupPackage"));
+            assert.equal(request.ok ? request.name : null, copy === null ? route : null, label + ": the action the row offers");
+            if (copy !== null) assert.equal(value.hint, COPY_SENTENCE("jarvis"), label + ": the copy changes on Jarvis main");
+            if (state === "Could not check" && kind !== "kendex-missing")
+                assert.ok([value.hint, ...(value.lines || [])].some(text => text.includes(SOURCE_REFRESH)), label + ": the row names kendex's fix");
+            if (kind === "kendex-missing" && copy === null) {
+                const link = pageReference.parse(value.hint);
+                assert.deepEqual([link.page, link.tab], ["vgs.jarvis", "Setup"], kind + ": the row links the required tools");
+                const tools = settingsRows(settings.setupSections(judge.listedTuis(manifest), status, lacking, jarvisOn)).find(item => item.key === "required-tools");
+                assert.equal(tools?.button?.kind, "tools", kind + ": the required tools step offers the install");
+            }
         }
     }
-    // A step that is not Done keeps its own reading and action.
-    const refused = plain(readiness(gate, { kind: "answered", causes: ["home=package"] })).setupHome;
-    assert.deepEqual(plain(gate.homeDrift(refused, "behind")), refused, "a home to repair keeps its step beside a reading");
-    assert.throws(() => gate.homeDrift(done, "fixture"), { message: "jarvis-setup: home-drift=fixture unexpected" });
+    // A home that is not set up shows no package row: the Home folder step
+    // owns it.
+    assert.deepEqual(plain(gate.packageStep("behind", false, null)), { hidden: true }, "no package row beside a Home folder step to do");
+    assert.throws(() => gate.packageStep("fixture", true, null), { message: "jarvis-setup: home-drift=fixture unexpected" });
     // The service shows a reading only for the home the daemon judges now,
     // as its homes message names it: [label, the message, that home, the
     // kind].
@@ -2092,11 +2156,12 @@ function verifyHomeDrift(gate, serviceSource) {
         assert.equal(gate.driftKind(message, current), want, label);
     }
     // The shipped service: a home-drift message is kept and publishes the
-    // Home folder step, which shows it only for the selected folder.
+    // Jarvis package row, which shows it only for the selected folder, and
+    // never changes the Home folder step.
     const receive = serviceSource.match(/^                if \(message\.type === "home-drift"\) \{\n[\s\S]*?^                \}$/m);
     const publishSetup = serviceSource.match(/^    function publishSetup\(answer\) \{\n[\s\S]*?^    \}/m);
     assert.ok(receive && publishSetup, "the service reads and publishes the drift reading");
-    for (const [label, folder, want] of [["the selected home", "~/Fixture", "update"], ["a late result for an old home", "~/Old", undefined]]) {
+    for (const [label, folder, want] of [["the selected home", "~/Fixture", true], ["a late result for an old home", "~/Old", false]]) {
         const values = {};
         const context = { ...SERVICE_IMPORTS, Gate: gate, localTier: TIER_IDLE, homeRepair: { result: { kind: "unavailable" } }, homePathRead: DRIFT_HOME, dictationState: null,
             homeMessage: { homes: [], current: "~/Fixture" },
@@ -2111,7 +2176,8 @@ function verifyHomeDrift(gate, serviceSource) {
         context.publishShellSetup = () => vm.runInNewContext("(" + publishSetup[0] + ")", context)(context.setupAnswer);
         vm.runInNewContext("(function() { for (const message of [" + JSON.stringify(behind(folder)) + "]) {\n" + receive[0] + "\n} })", context)();
         assert.equal(context.driftShown.home, folder, label + ": the service keeps the last reading");
-        assert.equal(values.setupHome.action, want, label + ": the Home folder step");
+        assert.equal(values.setupPackage.action, want, label + ": the Jarvis package row");
+        assert.deepEqual([values.setupHome.tone, values.setupHome.text, values.setupHome.action], ["ok", "Done", undefined], label + ": the Home folder step stays Done");
     }
     // The Setup tab's opening and a finished Repair or Update ask for a
     // reading, once the daemon is ready; the page's opening on another tab
@@ -2168,7 +2234,7 @@ function verifyHomeSetup(gate) {
     for (const cause of ["home=missing", "home=not-set-up"])
         for (const [main, action, tui] of [[false, "setup", "setup-home"], [true, "clone", "clone-home"]]) {
             const label = cause + (main ? " beside a main" : "");
-            const value = plain(gate.readiness({ kind: "answered", causes: [cause] }, DRIFT_HOME, undefined, main).setupHome);
+            const value = plain(gate.readiness({ kind: "answered", causes: [cause] }, DRIFT_HOME, undefined, main ? "jarvis" : null).setupHome);
             assert.equal(judge.statusWrite(manifest, {}, "setupHome", value).ok, true, label + ": the judge accepts the step");
             assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupHome: value }, "setupHome")), { ok: true, kind: "tui", name: tui },
                 label + ": the step's action");
@@ -2269,36 +2335,39 @@ function verifyHomeActions(gate, source) {
     }
     // A partial package kendex installed takes Repair; one kendex never
     // installed takes Set up (fleet-setup.js repair-status). A failed Repair
-    // stays named beside a Done step with no drift reading yet.
+    // stays named on the step it left to do, never on a Done one.
     const PACKAGE_ROUTES = { home: ["repair", "repair-home"], setup: ["setup", "setup-home"] };
     for (const kind of Object.keys(PACKAGE_ROUTES)) {
         for (const lastRepair of [null, { kind: "complete" }, { kind: "failed", cause: "refresh-failed", code: 1 }, { kind: "failed", cause: "not-set-up" }]) {
             const home = { kind: "ready", path: "/home/user/Fixture", repair: { kind, folder: "/home/user/Fixture", lastRepair } };
             for (const causes of [["home=package"], []]) {
                 const normal = plain(gate.readiness({ kind: "answered", causes }, home, home).setupHome);
-                const value = plain(gate.homeRepairResult(normal, home, "none"));
+                const value = plain(gate.homeRepairResult(normal, home));
                 assert.equal(value.action, causes.length ? PACKAGE_ROUTES[kind][0] : undefined, kind + ": only a damaged Home offers its route");
                 assert.equal(value.tone, causes.length ? "warning" : "ok", kind + ": the normal Home check owns readiness");
-                assert.equal(value.hint !== normal.hint, kind === "home" && lastRepair?.kind === "failed",
-                    kind + ": only a failed Repair of a kendex package names its cause, until a current reading");
+                assert.equal(value.hint !== normal.hint, kind === "home" && lastRepair?.kind === "failed" && causes.length > 0,
+                    kind + ": only a failed Repair of a kendex package names its cause, on the step it left to do");
                 assert.equal(judge.statusWrite(manifest, {}, "setupHome", value).ok, true, kind + ": the repaired row is accepted");
                 if (causes.length) assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupHome: value }, "setupHome")),
                     { ok: true, kind: "tui", name: PACKAGE_ROUTES[kind][1] }, kind + ": the step opens its declared floating TUI");
             }
         }
     }
-    // A failed Update stays named beside every drift reading but a current
-    // one: a reading that still offers Update, a non-answer or none yet
-    // leaves the cause named (jarvis.md, the repair and drift rules).
+    // A failed Update stays named on the Jarvis package row beside every
+    // drift reading but a current one: a reading that still offers Update,
+    // a non-answer or none yet leaves the cause named (jarvis.md, the
+    // repair and drift rules), while the Done Home folder step stays clear.
     // [the reading's kind, whether the failed run stays named].
     {
         const home = { kind: "ready", path: "/home/user/Fixture", repair: { kind: "home", folder: "/home/user/Fixture", lastRepair: { kind: "failed", cause: "refresh-failed", code: 1 } } };
         const done = plain(gate.readiness({ kind: "answered", causes: [] }, home, home).setupHome);
+        assert.deepEqual(plain(gate.homeRepairResult(done, home)), done, "a failed Update leaves a Done Home folder step as it is");
         for (const [kind, named] of [["behind", true], ["current", false], ["failed", true], ["none", true], ["timeout", true], ["unknown", true]]) {
-            const drifted = plain(gate.homeDrift(done, kind));
-            assert.equal(plain(gate.homeRepairResult(drifted, home, kind)).hint !== drifted.hint, named,
+            const row = plain(gate.packageStep(kind, true, null));
+            assert.equal(plain(gate.homeRepairResult(row, home)).hint !== row.hint, named,
                 kind + ": only a failed Repair of a kendex package names its cause, until a current reading");
         }
+        assert.deepEqual(plain(gate.homeRepairResult({ hidden: true }, home)), { hidden: true }, "a hidden package row stays hidden");
     }
     const end = source.match(/^    onHomeEditEndedAtChanged: (.*)$/m);
     assert.ok(end, "the service handles edit completion");
@@ -2514,6 +2583,9 @@ function verify(gate) {
     verifyLocalSetup(gate);
     verifyHomeActions(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyOverBudget(gate, fs.readFileSync(serviceFile, "utf8"));
+    verifyStartTextRow(gate, fs.readFileSync(serviceFile, "utf8"));
+    verifyBrowserRow();
+    verifyRepliesRows(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyHomeDrift(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyHomeSetup(gate);
     verifyLimitPresentation(gate);
@@ -2691,8 +2763,130 @@ function verifyLimitPresentation(gate) {
         [["vgs.jarvis", "Setup/setupHome"]], "the home fault links its Setup row once");
     assert.equal(judge.statusWrite(manifest, {}, "startText", { tone: "info", text: "Fixture", info: combinedInfo }).ok, true,
         "the start text row accepts all file links beside every budget caution");
-    assert.ok(fs.readFileSync(serviceFile, "utf8").includes("info: Gate.startTextInfo(size.layers, causes, homePathRead)"),
-        "the start text row publishes the file links in its info");
+}
+
+// The Jarvis Voice browser row (the Jarvis settings design, decision 6):
+// its label, its hint and the explainer its label's dotted underline
+// opens are the owner's approved words, which a copy sweep must not
+// rewrite. The design's three lines hold 468 characters, past the judge's
+// INFO_MAX of 400, so the explainer keeps each line's facts in fewer words
+// until a ruling (VGS-2742).
+const BROWSER_ROW = {
+    label: "Jarvis Voice browser",
+    hint: "A separate, empty browser. Jarvis Voice asks before it clicks or types on a website.",
+    info: ["Jarvis Voice opens web pages in a browser of its own on this computer. It starts empty for each conversation and does not use your sign-ins or passwords.",
+        "Before Jarvis Voice clicks or types on a website, it asks you. Your yes covers that website until the conversation ends; sending a form asks every time.",
+        "Jarvis on Jarvis main has a different, signed-in browser. This row does not change it."].join("\n")
+};
+function verifyBrowserRow() {
+    const declared = manifest.status.browser;
+    assert.deepEqual({ label: declared.label, hint: declared.hint, info: declared.info }, BROWSER_ROW, "the Jarvis Voice browser row's words");
+    const row = judge.statusRows(manifest, {}).find(entry => entry.key === "browser");
+    assert.equal(row.info, BROWSER_ROW.info, "the label's explainer is the declared one");
+    const raw = fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8");
+    assert.equal(/act as you/.test(raw), false, "no manifest text says the browser acts as you");
+}
+
+// The Replies rows on Details: Technical and Style as the Jarvis package
+// reports them for the home the daemon judges (Replies.js), read-only,
+// and on a satellite set on Jarvis main. [label, the reading, Jarvis
+// main's name or null, the two rows' states, whether they say where they
+// are set].
+const REPLY_ROWS = [
+    ["no home", { kind: "none" }, null, [undefined, undefined], false],
+    ["before the package answers", { kind: "reading" }, null, ["Checking", "Checking"], false],
+    ["a package that does not answer", { kind: "unread" }, null, ["Cannot be read", "Cannot be read"], false],
+    ["the defaults on Jarvis main", { kind: "read", technical: "off", style: "concise" }, null, ["Off", "Concise"], false],
+    ["other choices on Jarvis main", { kind: "read", technical: "on", style: "fun" }, null, ["On", "Fun"], false],
+    ["a friendly style", { kind: "read", technical: "off", style: "friendly" }, null, ["Off", "Friendly"], false],
+    ["a satellite", { kind: "read", technical: "on", style: "friendly" }, "jarvis", ["On", "Friendly"], true]
+];
+function verifyRepliesRows(gate, serviceSource) {
+    for (const key of ["technical", "style"]) {
+        assert.equal(manifest.status[key].group, "Replies", key + ": a Replies row");
+        assert.equal(judge.statusRows(manifest, {}).find(entry => entry.key === key).placement, "details", key + ": a reading on Details, which the user does not change here");
+    }
+    for (const [label, reading, copy, states, setThere] of REPLY_ROWS) {
+        assert.equal(protocol.replies(reading), true, label + ": a reading the wire carries");
+        const rows = plain(gate.replyRows(reading, copy));
+        for (const [index, key] of ["technical", "style"].entries()) {
+            assert.equal(judge.statusWrite(manifest, {}, key, rows[key]).ok, true, label + ": the judge accepts " + key);
+            assert.equal(rows[key].hidden === true ? undefined : rows[key].text, states[index], label + ": " + key);
+            assert.equal(rows[key].hint === "Set on Jarvis main", setThere, label + ": " + key + " says it is set on Jarvis main");
+            assert.equal(rows[key].action, undefined, label + ": " + key + " offers no change");
+        }
+    }
+    assert.deepEqual(plain(gate.replyRows(null, null)), { technical: { hidden: true }, style: { hidden: true } }, "before a message: no rows");
+    assert.throws(() => gate.replyRows({ kind: "read", technical: "loud", style: "fun" }, null), /^Error: jarvis-setup: replies=/);
+    // The shipped service shows a reading only for the home the daemon
+    // judges now.
+    const message = folder => ({ v: 1, type: "replies", gen: 0, revision: 1, home: folder, replies: { kind: "read", technical: "on", style: "fun" } });
+    for (const [label, folder, current, reach, want] of [
+        ["the judged home", "~/Fixture", "~/Fixture", { kind: "main" }, gate.replyRows(message("").replies, null)],
+        ["a late result for an old home", "~/Old", "~/Fixture", { kind: "main" }, gate.replyRows(null, null)],
+        ["a satellite", "~/Fixture", "~/Fixture", { kind: "satellite", host: "jarvis", reachable: true, cause: "", checkedAt: null }, gate.replyRows(message("").replies, "jarvis")]]) {
+        const values = {};
+        const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
+            assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, label + ": accepted " + key);
+            values[key] = value;
+            return "ok";
+        } } };
+        serviceCall(serviceSource, "publishReplies", { shell, repliesShown: message(folder), homeMessage: { homes: [], current }, mainReach: reach }, gate);
+        assert.deepEqual(plain({ technical: values.technical, style: values.style }), plain(want), label + ": the service's Replies rows");
+    }
+}
+
+// The Conversation start text row, an optional Setup step since it left
+// Details (the Jarvis settings design, decision 5): Within its target, or
+// Longer than its target with the owner's sentence and an action that
+// opens the text, or the folder for several. It never raises Setup needed.
+// On a satellite it opens nothing and says where the copy changes.
+const START_LONGER = "The text Jarvis Voice reads at the start of every conversation is longer than its target. Jarvis Voice still reads all of it. Longer text makes each answer slower and costs more.";
+function verifyStartTextRow(gate, serviceSource) {
+    assert.equal(manifest.status.startText.setup, "optional", "the row is an optional Setup step");
+    assert.equal(judge.statusRows(manifest, {}).find(entry => entry.key === "startText").placement, "setup", "the row left Details");
+    const home = DRIFT_HOME;
+    const size = { kind: "read", tokens: 41000, layers: [{ layer: "home/persona", tokens: 900 }, { layer: "home/AGENTS.md", tokens: 2400 },
+        { layer: "home/skills", tokens: 1300 }, { layer: "home/MEMORY.md", tokens: 700 }, { layer: "home/state", tokens: 60 }] };
+    const required = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })) };
+    const cases = [["no text over its budget", [], "done", null],
+        ...Object.keys(OVER_BUDGET_FILES).map(cause => [cause, [cause], "optional", home.path + OVER_BUDGET_FILES[cause]]),
+        ["several texts over their budget", Object.keys(OVER_BUDGET_FILES), "optional", home.path + "/"]];
+    for (const [label, causes, reading, opened] of cases) {
+        for (const copy of [null, "jarvis"]) {
+            const at = label + (copy === null ? "" : " on a satellite");
+            const value = plain(gate.startTextStep(size, causes, home, copy));
+            assert.equal(judge.statusWrite(manifest, {}, "startText", value).ok, true, at + ": the judge accepts the row");
+            const status = judge.statusRows(manifest, { ...required, startText: value });
+            assert.equal(settings.stepReading(status.find(entry => entry.key === "startText"), jarvisOn), reading, at + ": the row's reading");
+            assert.equal(settings.setupNeeds(status, [], true).open, false, at + ": the row raises no Setup needed");
+            assert.equal(value.text, causes.length === 0 ? "Within its target" : "Longer than its target", at + ": the row's state");
+            assert.equal(value.lines.length, size.layers.length + 1, at + ": a line for the whole text and each layer");
+            const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { startText: value }, "startText"));
+            assert.deepEqual(request.ok ? request.path : null, copy === null ? opened : null, at + ": the file the row opens");
+            assert.equal(value.hint, copy !== null ? COPY_SENTENCE("jarvis") : causes.length === 0 ? undefined : START_LONGER, at + ": the row's sentence");
+            const linked = Array.from(pageReference.references(value.info).links, link => pageReference.file(link.page));
+            assert.ok(linked.includes(home.path + "/AGENTS.md") && linked.includes(home.path + "/memory/MEMORY.md"), at + ": the row's info links its texts");
+        }
+    }
+    for (const [label, value] of [["before a reading", gate.startTextStep(null, [], home, null)],
+        ["a text Jarvis cannot read", gate.startTextStep({ kind: "unreadable" }, [], home, null)],
+        ["no folder chosen", gate.startTextStep(size, [], { kind: "empty" }, null)]])
+        assert.deepEqual(plain(value), { hidden: true }, label + ": no row, the Home folder step words it");
+    // The shipped service publishes the row from the daemon's last size and
+    // causes, with the role it last read.
+    const values = {};
+    const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
+        assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, "the service's start text row is accepted");
+        values[key] = value;
+        return "ok";
+    } } };
+    for (const [reach, copy] of [[{ kind: "main" }, null], [{ kind: "satellite", host: "jarvis", reachable: true, cause: "", checkedAt: null }, "jarvis"]]) {
+        serviceCall(serviceSource, "publishStartText", { shell, startTextShown: size, homePathRead: home, mainReach: reach,
+            setupAnswer: { kind: "answered", causes: ["guidance=agents-over-budget"] } }, gate);
+        assert.deepEqual(plain(values.startText), plain(gate.startTextStep(size, ["guidance=agents-over-budget"], home, copy)),
+            reach.kind + ": the service publishes the row for its role");
+    }
 }
 
 verify(load(file));
@@ -2922,13 +3116,19 @@ const CONTROLS = [
     ["the service starts another device", 'return otherDevice(state) ? "refused: dictation=device" : "";', 'return "";', "another device"],
     ["a step's named action is dropped", ': typeof value.action === "string" ? value : noAction(value);', ': noAction(value);', "the Voice step"],
     ["the key row offers another voice's keys", "return keys.filter(function (key) { return voice !== null && key.provider === voice.provider; })", "return keys.filter(function (key) { return key.provider === \"openai\"; })"],
-    ["the Realtime voice offers clone setup", 'var reason = provider !== "local" ? CLONE_WITHHELD.provider : ', "var reason = ", "the Realtime voice withholds setup"],
-    ["a tier off the graphics card offers clone setup", 'value.tierReady === false ? CLONE_WITHHELD.tier : null', "null", "a tier off the graphics card withholds setup"],
-    ["the two withheld reasons swapped", 'provider !== "local" ? CLONE_WITHHELD.provider : value.tierReady === false ? CLONE_WITHHELD.tier : null',
-        'provider !== "local" ? CLONE_WITHHELD.tier : value.tierReady === false ? CLONE_WITHHELD.provider : null', "the Realtime voice withholds setup: the hint names provider"],
-    ["a not-ready clone row reads as an open step", 'var row = { tone: value.tone === "ok" ? "ok" : "info", text: value.text };', "var row = { tone: value.tone, text: value.text };",
-        "a recording keeps Remove beside another tier"],
-    ["a recording loses Remove under another voice", 'if (reason !== null && action !== "remove")', "if (reason !== null)", "a recording keeps Remove under the Realtime voice"],
+    ["the Realtime voice offers clone setup", '    if (provider !== "local") return CLONE_WITHHELD.provider;\n', "", "the Realtime voice withholds setup"],
+    ["another chosen model offers clone setup", '    if (selected !== "large") return CLONE_WITHHELD.tier;\n', "", "a smaller chosen model withholds setup"],
+    ["the two withheld reasons swapped", 'if (provider !== "local") return CLONE_WITHHELD.provider;\n    if (selected === "") return value.tierReady === false ? CLONE_WITHHELD.unread : null;\n    if (selected !== "large") return CLONE_WITHHELD.tier;',
+        'if (provider !== "local") return CLONE_WITHHELD.tier;\n    if (selected === "") return value.tierReady === false ? CLONE_WITHHELD.unread : null;\n    if (selected !== "large") return CLONE_WITHHELD.provider;', "the Realtime voice withholds setup: the hint names provider"],
+    // Today's row before VGS-2742: it read the clone probe's tierReady
+    // alone, so a chosen Large that was not ready read Needs the Large model.
+    ["a chosen Large reads as a missing choice", '    if (selected !== "large") return CLONE_WITHHELD.tier;\n    return value.tierReady === false || ready !== "large" ? CLONE_WITHHELD.notReady : null;',
+        "    return value.tierReady === false ? CLONE_WITHHELD.tier : null;", "a chosen Large that is not set up says so and offers its setup: the hint names notReady"],
+    ["a chosen Large not ready offers no setup", "        if (reason.aside === true) row.aside = true;\n", "", "the step that readies the Large model"],
+    ["a not-ready clone row reads as an open step", 'var row = reading ? { tone: value.tone === "ok" ? "ok" : "info", text: value.text }', "var row = reading ? { tone: value.tone, text: value.text }",
+        "a failed read offers setup"],
+    ["a recording loses Remove under another voice", 'if ((reason === null || action === "remove") && typeof action === "string") row.action = action;',
+        'if (reason === null && typeof action === "string") row.action = action;', "a recording keeps Remove under the Realtime voice"],
     ["a clone row keeps a failed read's keyed line", "    else if (row.tone === \"ok\") row.hint = CLONE_READY_HINT;\n    return row;",
         "    else if (row.tone === \"ok\") row.hint = CLONE_READY_HINT;\n    if (value.lines !== undefined) row.lines = value.lines;\n    return row;",
         "a timed-out read words its state: the row draws no keyed cause"],
@@ -2951,19 +3151,23 @@ const CONTROLS = [
     ["a caution reads not ready", 'blocking.length === 0 ? { tone: "ok", text: "Ready", hint:', 'false ? { tone: "ok", text: "Ready", hint:', "the bar and the Setup status state one readiness"],
     ["a caution turns its step to do", 'var blocking = causes.filter(function (cause) { return !Object.prototype.hasOwnProperty.call(CAUTION, cause); });\n        var out',
         'var blocking = causes.filter(function (cause) { return !Object.prototype.hasOwnProperty.call(CAUTION, cause); });\n        REQUIRED.setup = "setupVoice"; TODO["setup=probe-timeout"] = CAUTION["setup=probe-timeout"]; blocking = causes;\n        var out'],
-    ["an over-budget text drops its caution", "setupHome: homeDone(answer.causes, home),", "setupHome: HOME_READY,", "the caution has a reason info"],
+    ["an over-budget text drops its sentence", "    value.hint = START_LONGER;\n", "", "the row's sentence"],
+    ["a caution loses its reason info", "        info: startTextInfo(size.layers, causes, home) };", '        info: "Byte budgets." };', "the row's info links its texts"],
+    ["a caution loses its file action", 'value.action = over.length === 1 ? OVER_BUDGET[over[0]].action : "folder";', 'value.action = "folder";', "the file the row opens"],
+    ["a satellite start text row opens a file", "        value.hint = copyText(copy);\n        return value;\n", "        value.hint = copyText(copy);\n", "on a satellite: the file the row opens"],
+    ["a satellite keeps Instructions Edit", "    if (copy === undefined || copy === null || value.action !== true) return value;", "    return value;", "on a satellite: no Edit"],
+    ["a satellite offers a refreshing Repair", '    if (copy !== null) return { tone: "warning", text: TO_DO, hint: copyRepairText(copy) };\n', "", "on a satellite: its action"],
+    ["a satellite opens files for editing", "    if (value.action !== undefined && copy !== null) {", "    if (false) {", "on a satellite: nothing opens"],
     ["an over-budget text holds its step", 'var causes = answer.causes.filter(function (cause) { return !homeCaution(cause); });',
         "var causes = answer.causes;", "over its budget reads Ready"],
     ["a voice rules file not loaded holds its step", "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause) || Object.prototype.hasOwnProperty.call(VOICE_RULES, cause);",
         "Object.prototype.hasOwnProperty.call(OVER_BUDGET, cause);", "voice rules not loaded reads Ready"],
     ["a voice rules file not loaded adds no line", "if (rules.length === 0) return value;", "return value;", "voice rules not loaded reads Ready"],
     ["the AGENTS.md line is dropped", 'return Object.assign({}, value, { lines: ["Over the " + numberText(OVER_BUDGET["guidance=agents-over-budget"].bytes) + "-byte budget"].concat(value.lines),\n            info: budgetInfo(["guidance=agents-over-budget"], home) });', "return value;", "a file over its budget"],
-    ["a caution loses its reason info", 'info: budgetInfo(over, home)', 'unusedInfo: budgetInfo(over, home)', "the caution has a reason info"],
-    ["a caution loses its file action", 'value.file = home.path + HOME_FILES[value.action];\n    }\n    if (rules.length === 0)', 'delete value.action;\n    }\n    if (rules.length === 0)', "the caution carries its file action"],
     ["a wire-defect title overflows the chip", 'title: "Jarvis message error"', 'title: "Jarvis and its daemon could not understand each other"', "fits the Setup status chip"],
     ["a home cause marks no step", 'if (REQUIRED[step] === "setupHome") {', 'if (false) {'],
     ["a home text cause marks the voice step", 'guidance: "setupHome", ', 'guidance: "setupVoice", '],
-    ["the home causes share one reading", "out.setupHome = homeStep(cause, home, repair, main === true);", "out.setupHome = { tone: \"warning\", text: \"To do\", hint: HOME_STEP_TODO };"],
+    ["the home causes share one reading", "out.setupHome = homeStep(cause, home, repair, copy);", "out.setupHome = { tone: \"warning\", text: \"To do\", hint: HOME_STEP_TODO };"],
     ["the completed Home folder step disappears", 'var HOME_READY = { tone: "ok", text: "Done" };', "var HOME_READY = { hidden: true };"],
     ["the unchecked Home folder reads Done", 'var HOME_UNCHECKED = { tone: "warning", text: "Not checked" };', 'var HOME_UNCHECKED = { tone: "ok", text: "Done" };'],
     ["the home folder action loses its path", '        value.file = home.path + HOME_FILES[value.action];\n    }\n    if (home.kind === "ready")',
@@ -3041,12 +3245,15 @@ const CONTROLS = [
     ["the fleet row ignores the main computer", "return Object.assign({}, value, { action: homeSetupRoute(main) });", 'return Object.assign({}, value, { action: "setup" });', "beside a main: the route the row offers"],
     ["the fleet row offers setup before the home is ready", '    if (!homeReady) return { tone: "info", text: "Needs a Jarvis home", available: false, hint: FLEET_HOME_FIRST };\n', "", "beside a Home folder to do: the route the row offers"],
     ["a package kendex never installed ignores the main computer", "var route = homeSetupRoute(main === true);", 'var route = "setup";', "a package kendex never installed beside a main: the home's setup route"],
-    ["a current reading keeps a failed run's cause", 'if (value.tone === "ok" && kind === "current" || home.kind !== "ready"', 'if (home.kind !== "ready"', "names its cause, until a current reading"],
-    ["a reading that is no answer drops a failed run's cause", 'if (value.tone === "ok" && kind === "current" || home.kind !== "ready"', 'if (value.tone === "ok" || home.kind !== "ready"', "names its cause, until a current reading"],
-    ["an unknown reading reads as current", 'unknown: "kendex could not check every package in this home folder",', 'unknown: "Packages up to date",', "unknown: the reading never reads as current"],
-    ["behind offers no Update", 'var update = { tone: "warning", text: TO_DO, lines: lines, action: "update" };', "var update = { tone: \"warning\", text: TO_DO, lines: lines };", "behind: the action the step offers"],
-    ["a missing kendex reads as current", '    "kendex-missing": "kendex is not installed",', '    "kendex-missing": "Packages up to date",', "kendex-missing: the reading never reads as current"],
-    ["a missing kendex links no tools", '    if (kind === "kendex-missing") return Object.assign({}, value, { lines: lines, hint: TOOLS_HINT });\n', "", "kendex-missing: the step links the required tools"],
+    ["a current reading keeps a failed run's cause", 'if (value.hidden === true || value.tone === "ok" || home.kind !== "ready"', 'if (value.hidden === true || home.kind !== "ready"', "only a failed Repair of a kendex package names its cause"],
+    ["a reading that is no answer drops a failed run's cause", 'if (value.hidden === true || value.tone === "ok" || home.kind !== "ready"', 'if (value.hidden === true || value.tone !== "warning" || home.kind !== "ready"', "names its cause, until a current reading"],
+    ["an unknown reading reads as current", '    unknown: { tone: "warning", text: COULD_NOT_CHECK,', '    unknown: { tone: "ok", text: "Up to date",', "unknown: "],
+    ["Could not check names no fix", '    unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', '    unknown: { tone: "warning", text: COULD_NOT_CHECK, hint: "kendex could not check",', "unknown: the row names kendex's fix"],
+    ["behind offers no Update", 'hint: "A package in this home folder has an update", action: true },', 'hint: "A package in this home folder has an update" },', "behind: the action the row offers"],
+    ["a missing kendex reads as current", '    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK,', '    "kendex-missing": { tone: "ok", text: "Up to date",', "kendex-missing: the row's reading"],
+    ["a missing kendex links no tools", '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT,', '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', "kendex-missing: the row links the required tools"],
+    ["a satellite reply row hides where it is set", '{ tone: "info", text: text, hint: "Set on Jarvis main" }', '{ tone: "info", text: text }', "a satellite: technical says it is set on Jarvis main"],
+    ["a satellite package row offers Update", "    if (copy === null) return value;\n    value.action = false;\n", "    if (copy === null) return value;\n", "on a satellite: the action the row offers"],
     ["the instructions drop the file's first line", "lines: shown.more ? shown.lines.concat([INSTRUCTIONS_MORE]) : shown.lines.slice() }", "lines: shown.lines.slice(1) }", "the whole file"],
     ["an empty file offers no Edit", 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }', 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", available: false }', "an empty file"],
     ["a folder that is no home offers no Set up", '    "home=not-set-up": { setup: true },\n', "", "home=not-set-up"],
@@ -3136,7 +3343,12 @@ try {
         ["home-path-failed-accepted", 'homePathRead = homePathProbe.code === 0 && !homePathProbe.timedOut', 'homePathRead = true || homePathProbe.code === 0 && !homePathProbe.timedOut', verifyHomeActions],
         ["voice-route-fixed", 'Gate.voiceRoute(voiceProvider, Providers.cloudVoice(voiceProvider))', 'Gate.voiceRoute("local", null)', verifyVoiceRoute],
         ["edit-ipc-unregistered", 'shell.ipc.handle("instructions-file", () => instructionsFile());', 'shell.ipc.handle("notes-file", () => instructionsFile());', verifyHomeActions],
-        ["drift-unbound", "const drift = Gate.driftKind(driftShown, homeMessage.current);", 'const drift = driftShown === null ? "none" : driftShown.drift.kind;', verifyHomeDrift],
+        ["drift-unbound", "Gate.packageStep(Gate.driftKind(driftShown, homeMessage.current),", 'Gate.packageStep(driftShown === null ? "none" : driftShown.drift.kind,', verifyHomeDrift],
+        // The defect the Jarvis package row removes: a package reading that
+        // turns the Home folder step to To do.
+        ["update-turns-home-to-do", "        values.setupPackage = Gate.packageStep(",
+            '        values.setupHome = Object.assign({}, values.setupHome, { tone: "warning", text: "To do" });\n        values.setupPackage = Gate.packageStep(', verifyHomeDrift],
+        ["replies-unbound", "repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null", "repliesShown !== null ? repliesShown.replies : null", verifyRepliesRows],
         ["drift-setup-open-unasked", "onSetupViewedChanged: if (setupViewed) askDrift()", "onSetupViewedChanged: if (setupViewed) void 0", verifyHomeDrift],
         ["drift-any-page-open", "onPageViewedChanged: if (pageViewed) hello()", "onPageViewedChanged: if (pageViewed) { hello(); askDrift(); }", verifyHomeDrift],
         ["drift-any-tab", 'readonly property bool setupViewed: shell !== null && shell.status.viewedTab === "Setup"', "readonly property bool setupViewed: shell !== null && shell.status.viewed", verifyHomeDrift],
@@ -3552,9 +3764,28 @@ function verifyFleetRoute(gate, judged) {
             }
     for (const main of [false, true]) {
         const home = { kind: "ready", path: "/home/user/Fixture", repair: { kind: "setup", folder: "/home/user/Fixture", lastRepair: null } };
-        const value = plain(gate.readiness({ kind: "answered", causes: ["home=package"] }, home, home, main).setupHome);
+        const value = plain(gate.readiness({ kind: "answered", causes: ["home=package"] }, home, home, main ? "jarvis" : null).setupHome);
         assert.deepEqual(plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupHome: value }, "setupHome")),
             { ok: true, kind: "tui", name: main ? "clone-home" : "setup-home" }, "a package kendex never installed" + (main ? " beside a main" : "") + ": the home's setup route");
+    }
+    // A copy kendex installed that lost files takes Repair on Jarvis main.
+    // On a satellite a refreshing Repair would write the copy, so the step
+    // offers none and names the way back: a new copy in a new folder.
+    for (const copy of [null, "jarvis"]) {
+        const home = { kind: "ready", path: "/home/user/Fixture", repair: { kind: "home", folder: "/home/user/Fixture", lastRepair: null } };
+        const value = plain(gate.readiness({ kind: "answered", causes: ["home=package"] }, home, home, copy).setupHome);
+        assert.equal(judge.statusWrite(judged, {}, "setupHome", value).ok, true, "a broken copy: the judge accepts the step");
+        const request = plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupHome: value }, "setupHome"));
+        assert.equal(request.ok ? request.name : null, copy === null ? "repair-home" : null, "a broken copy" + (copy === null ? "" : " on a satellite") + ": its action");
+        if (copy !== null) assert.deepEqual(settingLinks(value.hint), ["home"], "a broken copy on a satellite: the step links a new Home folder");
+    }
+    // A file a satellite's step would open for editing is Jarvis main's to
+    // change: the step names it and opens nothing.
+    for (const cause of ["home=text", "guidance=home-skills-too-large"]) {
+        const value = plain(gate.readiness({ kind: "answered", causes: [cause] }, DRIFT_HOME, undefined, "jarvis").setupHome);
+        assert.equal(judge.statusWrite(judged, {}, "setupHome", value).ok, true, cause + " on a satellite: the judge accepts the step");
+        assert.equal(plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupHome: value }, "setupHome")).ok, false, cause + " on a satellite: nothing opens");
+        assert.ok(value.hint.endsWith(COPY_SENTENCE("jarvis")), cause + " on a satellite: the step says where the home changes");
     }
 }
 // The Agent fleet step offers the home's Set up, whose Jarvis bundle holds
@@ -3661,7 +3892,7 @@ function verifyCheckFailures(gate) {
         ["localRuntime", null, value => gate.localVoiceStep(value, "local", voiceDone)],
         ["browser", ["action", "label"], value => value],
         ["setupFleet", ["actions", "setup", "label"], value => gate.fleetRoute(value, true, false)],
-        ["clonedVoiceSetup", ["actions", "setup", "label"], value => gate.clonedVoiceStep(value, "local")]]) {
+        ["clonedVoiceSetup", ["actions", "setup", "label"], value => gate.clonedVoiceStep(value, "local", "large", "large")]]) {
         const label = labelPath === null ? null : labelPath.reduce((at, name) => at[name], raw.status[key]);
         for (const kind of ["failed", "unreadable", "timeout"]) {
             const value = plain(shape(gate.setupValue(gate.checkFailure(kind, manifest.status[key]), [], [])));

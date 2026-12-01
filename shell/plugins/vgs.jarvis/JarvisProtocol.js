@@ -2,7 +2,7 @@
 .import "Session.js" as Session
 
 // Shell produces hello, intent, indicator, shown, requirements-scan, tui-state, echo-cancel-refresh and reply. Voice confirmation
-// is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/start-text/level/audio-fault,
+// is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/start-text/level/audio-fault,
 // request, tasks, task-answer, model-fallback, voice-renewal, allow and transcript. A line excludes its LF.
 // A transcript is one speaker's caption segment: partial text grows under
 // a rising rev; final closes the segment.
@@ -22,6 +22,12 @@ var INSTRUCTIONS_CHARS = 200;
 // The readings of a home's package drift (backend/Drift.js KINDS): only
 // "behind" offers the update.
 var HOME_DRIFT = ["none", "checking", "current", "behind", "drift", "pending", "unknown", "kendex-missing", "malformed", "timeout", "failed"];
+// The home's two reply choices, communication's Technical and Style, as
+// the Jarvis package's `jarvis-env.sh config` prints them: the package
+// gives an unset or unlisted value its default, so a reading names one of
+// these (.agents/skills/jarvis/scripts/lib/jarvis-env.sh jarvis_load).
+var REPLY_TECHNICAL = ["off", "on"];
+var REPLY_STYLES = ["concise", "friendly", "fun"];
 // What the status judge refuses in a line: SettingValues.CONTROL_OR_SEPARATOR,
 // which PluginLogic.isPrintableLine reads. A plugin's published snapshot
 // cannot import a core file, so this is a copy, and
@@ -535,6 +541,18 @@ function mainReach(value) {
         && (value.checkedAt === null || typeof value.checkedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value.checkedAt));
 }
 
+// The `replies` message's reading of the selected home's reply choices
+// (backend/Replies.js): none while no home is read, reading while the
+// package's answer is awaited, the two choices it read, or unread when
+// the package did not answer with them.
+function replies(value) {
+    if (!object(value)) return false;
+    if (value.kind === "read")
+        return Object.keys(value).sort().join(",") === "kind,style,technical"
+            && REPLY_TECHNICAL.indexOf(value.technical) !== -1 && REPLY_STYLES.indexOf(value.style) !== -1;
+    return Object.keys(value).length === 1 && ["none", "reading", "unread"].indexOf(value.kind) !== -1;
+}
+
 // The `instructions` message's text for TEXT, the whole home AGENTS.md: each
 // non-blank line with what the status judge refuses as spaces, cut at a space into
 // pieces of at most INSTRUCTIONS_CHARS, the first INSTRUCTIONS_LINES of them;
@@ -961,6 +979,14 @@ function accept(line, direction) {
         if (!homeIdentity(message.home)) fail("home-drift-home");
         keys(message.drift, ["kind"], "home-drift");
         if (HOME_DRIFT.indexOf(message.drift.kind) === -1) fail("home-drift-kind");
+        break;
+    case "replies":
+        // The reply choices of HOME, the selected home as ~/path, or ""
+        // for none, which the service binds to its own home as home-drift.
+        if (direction !== "daemon") fail("direction-replies");
+        keys(message, ["v", "type", "gen", "revision", "home", "replies"], "replies");
+        if (!homeIdentity(message.home)) fail("replies-home");
+        if (!replies(message.replies)) fail("replies");
         break;
     case "start-text":
         if (direction !== "daemon") fail("direction-start-text");

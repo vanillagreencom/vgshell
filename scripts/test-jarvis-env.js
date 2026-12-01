@@ -375,6 +375,8 @@ async function main() {
             const input = "generated service pipe\n";
             fs.mkdirSync(packageDir, { recursive: true });
             fs.writeFileSync(path.join(packageDir, "fixture"), "seeded package\n");
+            // The mailbox library a ready home holds beside the package (fixtures/jarvis/home.js).
+            fs.mkdirSync(path.join(tree, require("./fixtures/jarvis/home.js").MAILBOX_LIBRARY), { recursive: true });
             fs.mkdirSync(homeFixture, { recursive: true });
             fs.copyFileSync(path.join(__dirname, "fixtures/jarvis/home.js"), path.join(homeFixture, "home.js"));
             fs.mkdirSync(commands);

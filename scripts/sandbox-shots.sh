@@ -37,7 +37,7 @@
 # SCENE is gallery, gallery-callouts, settings, wide-settings, focus, focus-open, flyout-titles, plugin-pages, manager, launcher,
 # notifications, bar, panels, devtools, system, network, tailscale, tailscale-starting, tailscale-locked, tailscale-flyout, vpn, vpn-locked, remote-desktop, bluetooth, power, dialog, by-hand, reset, lock, polkit,
 # greeter, narrow, theme-browser, wallpaper-browser, automations, automation-failure, googledrive, tooltips, screensaver-lock, capture, capture-notifications,
-# info-dialog, keyhints, clipboard, voice, voice-setup, voice-elsewhere, dictation-setup, package-review-terminal, packages, jarvis-console, jarvis-reach, jarvis-history, jarvis-setup, elevenlabs-voices, jarvis-fleet, jarvis-home, outdated, jarvis-causes, plugin-messages, page-links, tooltip-link, traffic, ai-usage, ai-usage-states, ai-usage-hide, sysmon, tui-edges, appearance, sounds, setup-tab, updates, clone-voice, displays-primary, displays-override, agent-debug, add-widget or theme-previews. settings takes the
+# info-dialog, keyhints, clipboard, voice, voice-setup, voice-elsewhere, dictation-setup, package-review-terminal, packages, jarvis-console, jarvis-reach, jarvis-history, jarvis-setup, elevenlabs-voices, jarvis-fleet, jarvis-role, jarvis-home, outdated, jarvis-causes, plugin-messages, page-links, tooltip-link, traffic, ai-usage, ai-usage-states, ai-usage-hide, sysmon, tui-edges, appearance, sounds, setup-tab, updates, clone-voice, displays-primary, displays-override, agent-debug, add-widget or theme-previews. settings takes the
 # automations', the Jarvis, the AI Usage and the Tray pages among the plugin pages,
 # each when the tree ships its plugin. plugin-pages, taken only when named, opens every
 # plugin the Settings window lists, in that window's order, or with --pages
@@ -215,10 +215,12 @@
 # updates-MODE-plan, the terminal's plan at its start question, run over
 # a stand-in vgshell so no check, elevation or package step runs;
 # clone-voice is the
-# Jarvis page's Settings and Details tabs at their Local voice sections,
+# Jarvis page's Settings tab at the section of its Local voice model and
+# the Cloned voice row on the tab the tree draws it on, Details or Setup,
 # over a ready Large local voice, with the Cloned voice
 # off and not set up, with the clone setup's floating terminal at its first
-# consent question beside the Settings window, set up with the setting on, and after Remove recording,
+# consent question beside the Settings window, set up with the setting on, after Remove recording,
+# and its Setup row with Large chosen and not set up (large-not-ready),
 # or once in a tree without the Cloned voice, taken only when named;
 # outdated is the
 # Jarvis page over a stand-in
@@ -232,10 +234,18 @@
 # notice once a run of its step that changed nothing has ended, taken only
 # when named; jarvis-fleet is the Settings tab's Setup section with an
 # empty Jarvis home folder chosen, its session row and the console's main
-# Jarvis line for it, taken only when named; jarvis-home is the Jarvis
+# Jarvis line for it, taken only when named; jarvis-role captures Setup and
+# Home as main and satellite, plus Provider and key help. A tree that
+# offers Stop on Setup also shows its confirmation over the stand-in
+# session. The scenes use only the selected revision's product and the
+# sandbox homes. jarvis-home is the Jarvis
 # page's instructions and session rows over a home whose AGENTS.md holds a
-# Personality section, the Home folder step beside its package drift
-# readings and the console's main Jarvis line, taken only when named; jarvis-causes plants each Jarvis start cause and
+# Personality section, the row each package drift reading draws on (the
+# Jarvis package row, or the Home folder step in an older tree), Setup as
+# Jarvis main and as a satellite with an update and a text over its budget
+# (setup-main, setup-satellite), Details' Replies rows read from the home
+# and as a satellite's where the tree has them (replies-main,
+# replies-satellite) and the console's main Jarvis line, taken only when named; jarvis-causes plants each Jarvis start cause and
 # captures its bar widget tooltip and Setup section, taken only when named;
 # automations captures its real list, editor, history and notifications;
 # where the tree has a network requirement, it also captures the switch,
@@ -712,7 +722,7 @@ while [[ $# -gt 0 ]]; do
     warden-states) scenes+=("$1"); shift ;;
     vpn-nord) scenes+=("$1"); shift ;;
     notification-limits) scenes+=("$1"); shift ;;
-    notification-actions|jarvis-speech-only) scenes+=("$1"); shift ;;
+    notification-actions|jarvis-role|jarvis-speech-only) scenes+=("$1"); shift ;;
     notice-banners) scenes+=("$1"); shift ;;
     workspaces) scenes+=("$1"); shift ;;
 
@@ -838,9 +848,13 @@ page_setup() {
 }
 # The published status row names its placement. Optional actions can stay
 # on Details even when required tools give the plugin a Setup tab.
+# status_tab ID KEY prints the tab that draws it; page_status moves there.
+status_tab() { # ID KEY
+  status_row "$1" "$2" | py_reply 'import json,sys; r=json.load(sys.stdin); print("Settings" if r.get("setting") else "Setup" if r.get("setup") or r.get("step") else "Details")'
+}
 page_status() { # ID KEY
   local tab
-  tab="$(status_row "$1" "$2" | py_reply 'import json,sys; r=json.load(sys.stdin); print("Settings" if r.get("setting") else "Setup" if r.get("setup") or r.get("step") else "Details")')" || return 1
+  tab="$(status_tab "$1" "$2")" || return 1
   case $tab in
     Settings) settings_tab_click Settings || return 1
       expect_poll "the status setting page shows Settings" Settings settings_tab_text ;;
@@ -858,8 +872,12 @@ card_hover_state=false
 tree_has shell/Ui/layout/AngledCard.qml "property bool hovered" && card_hover_state=true
 # A tree whose rescanPlugins names the scan revision is read once the scan
 # has landed (the harness's rescan); an older one answers a bare `ok`.
+# Scenes run over the sandbox's copy (tree="$repo" below), whose
+# shell/shell.qml is the smoke observer's entry: the product's own entry,
+# which declares scanRevision, is shell/SmokeProduct.qml there
+# (tree_smoke_observer in scripts/smoke/tree.sh).
 tree_rescan() { # LABEL
-  if tree_has shell/shell.qml "function scanRevision("; then rescan "$1"; else expect "$1" ok ipc shell rescanPlugins; fi
+  if tree_has shell/SmokeProduct.qml "function scanRevision("; then rescan "$1"; else expect "$1" ok ipc shell rescanPlugins; fi
 }
 tooltip_widgets=()
 for widget in "$tree"/shell/plugins/vgs.*/Widget.qml; do
@@ -922,7 +940,7 @@ scene_ships() {
     voice-keys) [[ $manager_scene == settings ]] && ships_plugin vgs.voice ;;
     elevenlabs-voices) [[ $manager_scene == settings && $has_tab_pages == true ]] && tree_has shell/plugins/vgs.jarvis/backend/ElevenLabs.js 'async function voices(' && ships_plugin vgs.jarvis ;;
     jarvis-setup|jarvis-home-repair|jarvis-fleet|jarvis-home|outdated|jarvis-causes) [[ $manager_scene == settings && $has_tab_pages == true ]] && ships_plugin vgs.jarvis ;;
-    clone-voice) [[ $manager_scene == settings && $has_setup_tab == true ]] && ships_plugin vgs.jarvis ;;
+    clone-voice|jarvis-role) [[ $manager_scene == settings && $has_setup_tab == true ]] && ships_plugin vgs.jarvis ;;
     updates-flyout) ships_plugin vgs.updates ;;
     updates) [[ $manager_scene == settings ]] && ships_plugin vgs.updates && tree_has shell/plugins/vgs.settings/PluginPage.qml "detailScreens" ;;
     reboot-notice) [[ $manager_scene == settings ]] && ships_plugin vgs.updates ;;
@@ -2514,6 +2532,13 @@ for section in ("schema", "status"):
 else:
     sys.exit("sandbox-shots: refused: info=%s reason=info-missing" % key)
 PYINFO
+}
+info_close_click() {
+  local rect x y
+  rect="$(ipc smoke popupItemGeometry window vgs.settings Dialog "$1" Button Close)" || return 1
+  [[ $rect == \[* ]] || { echo "info_close_click: no Close button in dialog $1: $rect" >&2; return 1; }
+  read -r x y < <(at_centre vgs:dialog "$rect") || return 1
+  click "$x" "$y"
 }
 scene_info-dialog() { # MODE
   local pair id key section tab scope label text entry
@@ -6441,7 +6466,10 @@ scene_jarvis-reach() { # MODE
 # a partial package kendex installed (home), one kendex never installed
 # (setup), a failed Repair and a completed one, and a failed Repair beside
 # a Done step with an unknown drift reading and with none. A revision with
-# no repair result formatter keeps its one refusal.
+# no repair result formatter keeps its one refusal. A tree with the
+# Jarvis package row (SetupGate.packageStep) draws the drift reading and a
+# failed Update's cause on that row and leaves the Done Home folder step
+# clear; an older tree draws both on the Home folder step.
 scene_jarvis-home-repair() { # MODE
   local state rows key value name
   local -a home_states=(home setup failed complete done-failed-unknown done-failed-none)
@@ -6452,7 +6480,9 @@ scene_jarvis-home-repair() { # MODE
   # A tree before the drift reading draws no drift line, so its two
   # Done-plus-failed states are one view: capture it once, as
   # done-failed-unknown, which both after states pair with.
-  if ! grep -q '^function homeDrift' "$repo/shell/plugins/vgs.jarvis/SetupGate.js"; then
+  local package=false
+  grep -q '^function packageStep' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && package=true
+  if ! "$package" && ! grep -q '^function homeDrift' "$repo/shell/plugins/vgs.jarvis/SetupGate.js"; then
     local -a drawn=()
     for state in "${home_states[@]}"; do [[ $state == done-failed-none ]] || drawn+=("$state"); done
     home_states=("${drawn[@]}")
@@ -6494,9 +6524,16 @@ const reading = state === "done-failed-unknown" ? "unknown" : "none";
 const relative = "~/" + path.basename(folder);
 const kind = typeof gate.driftKind === "function"
     ? gate.driftKind(reading === "none" ? null : { home: relative, drift: { kind: reading } }, relative) : reading;
-if (typeof gate.homeDrift === "function") values.setupHome = gate.homeDrift(values.setupHome, kind);
-if (typeof gate.homeRepairResult === "function") values.setupHome = gate.homeRepairResult(values.setupHome, home, kind);
-for (const key of ["setup", "setupHome"]) console.log(key + "\t" + JSON.stringify(values[key]));
+if (typeof gate.packageStep === "function") {
+    // The Jarvis package row beside a Done Home folder step, which keeps no
+    // run's cause; a home that is not set up shows no package row.
+    values.setupHome = gate.homeRepairResult(values.setupHome, home);
+    values.setupPackage = gate.homeRepairResult(gate.packageStep(kind, values.setupHome.tone === "ok", null), home);
+} else {
+    if (typeof gate.homeDrift === "function") values.setupHome = gate.homeDrift(values.setupHome, kind);
+    if (typeof gate.homeRepairResult === "function") values.setupHome = gate.homeRepairResult(values.setupHome, home, kind);
+}
+for (const key of ["setup", "setupHome", "setupPackage"]) if (values[key] !== undefined) console.log(key + "\t" + JSON.stringify(values[key]));
 JSHOMEREPAIR
 )" || { fail "Home repair state $state is unreadable"; continue; }
     while IFS=$'\t' read -r key value; do
@@ -6504,9 +6541,12 @@ JSHOMEREPAIR
     done <<<"$rows"
     name="jarvis-home-repair-$1-$state"
     # A Done step sorts after the open ones, below the first screen, so its
-    # shot anchors on the step's own label.
+    # shot anchors on the step's own label; a tree with the Jarvis package
+    # row frames that row, which carries the drift reading and the run.
     case $state in
-      complete|done-failed-*) jarvis_label_shot "$name" "$(jarvis_status_label setupHome)" 96 ;;
+      complete|done-failed-*)
+        if "$package"; then jarvis_label_shot "$name" "$(jarvis_status_label setupPackage)" 96
+        else jarvis_label_shot "$name" "$(jarvis_status_label setupHome)" 96; fi ;;
       *) jarvis_anchor_shot "$name" SectionHeader Setup ;;
     esac
     clone_record "$name" settings
@@ -6582,6 +6622,10 @@ scene_jarvis-setup() { # MODE
   page_setup
   expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
   jarvis_anchor_shot "jarvis-setup-$1" SectionHeader Setup
+  # The browser row under the tree's own label: Browser, or Jarvis Voice
+  # browser with its explainer, which the info-dialog scene opens with
+  # --info vgs.jarvis:browser.
+  jarvis_label_shot "jarvis-setup-$1-browser" "$(jarvis_status_label browser)" 96
   expect "the Jarvis status provider is held for Home refusal shots" held ipc smoke holdStatus service vgs.jarvis
   for home_case in "text|home=text" "skills|guidance=home-skills-too-large"; do
     IFS='|' read -r home_slug home_cause <<<"$home_case"
@@ -6917,12 +6961,57 @@ d=json.load(sys.stdin)
 detail=d.get("status",{}).get("detail") if isinstance(d,dict) else None
 print(json.dumps(detail["state"]["settings"].get("clonedVoice", False)) if isinstance(detail,dict) else "none")'
 }
-# clone_step KEY: the Details row KEY's chip texts.
+# The tab the tree draws the Cloned voice row on (status_tab): Details
+# while the row is a reading, Setup once it is an optional step.
+clone_tab=""
+clone_page() { page_status vgs.jarvis clonedVoiceSetup || fail "the Cloned voice row's tab is not shown"; }
+# clone_step KEY: what the shown tab draws of row KEY, "absent" with no
+# such row. A Details reading draws its published text as its chips. A
+# Setup step draws its step chip and the published text as a line under
+# it, or as its chip while that text warns (Steps.stepView), so it reads
+# the service's published text once drawn there, else "undrawn".
 clone_step() {
-  ipc smoke settingRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+  if [[ $clone_tab != Setup ]]; then
+    ipc smoke settingRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []
 v=next((x for x in r if x["key"]==sys.argv[1]),None)
 print("absent" if v is None else " / ".join(c[0] for c in v["chips"]))' "$1"
+    return
+  fi
+  local text
+  text="$(jarvis_status_text "$1")" || return 1
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []
+v=next((x for x in r if x["key"]==sys.argv[1]),None)
+print("absent" if v is None else sys.argv[2] if sys.argv[2] in [c[0] for c in v["chips"]] + v["lines"] else "undrawn")' "$1" "$text"
+}
+# field_section ID KEY: the Settings section that draws plugin ID's field
+# KEY, as its manager row publishes it (PluginLogic.fieldRows `section`),
+# "absent" for none.
+field_section() {
+  ipc smoke readInstance "$settings_kind" vgs.settings plugins | py_reply 'import json,sys
+p=next((p for p in json.load(sys.stdin) if p["id"]==sys.argv[1]),None)
+f=None if p is None else next((f for f in p["fieldRows"] if f["key"]==sys.argv[2]),None)
+print("absent" if f is None or f["section"]=="" else f["section"])' "$1" "$2"
+}
+# clone_settings_shot NAME: the Settings tab at the section that draws the
+# Local voice model field (field_section): Local voice in an older tree,
+# Voice in a later one.
+clone_settings_shot() {
+  local section
+  section="$(field_section vgs.jarvis localTier)" && [[ $section != absent ]] ||
+    { fail "the Local voice model field's section is unreadable: $section"; return; }
+  clone_anchor_shot "$1" SectionHeader "$section"
+}
+# clone_row_shot MODE STATE: the Cloned voice row where the tree draws it,
+# under the Local voice section on Details, or by its own label on Setup,
+# where steps sort by their reading.
+clone_row_shot() {
+  if [[ $clone_tab == Setup ]]; then
+    clone_anchor_shot "clone-voice-$1-$2-setup" DisplayedText "$(jarvis_status_label clonedVoiceSetup)" 96
+  else
+    clone_anchor_shot "clone-voice-$1-$2-details" SectionHeader "Local voice"
+  fi
 }
 # clone_offers LABEL: whether the page shows an enabled RowAction LABEL.
 clone_offers() {
@@ -7329,11 +7418,11 @@ open(os.path.join(sys.argv[2],"scenario.json"),"w").write(json.dumps({"start": "
   ! clone_ships || clone_setting false
   jarvis_voice_page "beside a ready Large local voice"
   if ! clone_ships; then
-    # A tree from before the Cloned voice: its Local voice section and
-    # Setup tab at the same places.
+    # A tree from before the Cloned voice: its Local voice model's section
+    # and Setup tab at the same places.
     clone_settings_tab "before the Cloned voice"
     expect_poll "the Local voice field reads the Large pick" false jarvis_select_list_open "$auto"
-    clone_anchor_shot "clone-voice-$mode-before-settings" SectionHeader "Local voice"
+    clone_settings_shot "clone-voice-$mode-before-settings"
     page_setup
     expect_poll "the Jarvis Setup tab draws its steps before the Cloned voice" True jarvis_setup_drawn
     clone_anchor_shot "clone-voice-$mode-before-setup" Field "$(jarvis_input_label)"
@@ -7342,17 +7431,19 @@ open(os.path.join(sys.argv[2],"scenario.json"),"w").write(json.dumps({"start": "
 row=json.load(open(sys.argv[1]))["status"]["clonedVoiceSetup"]
 print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"])' "$repo/shell/plugins/vgs.jarvis/manifest.json") ||
       fail "the manifest names no Cloned voice step, Set up or Remove action"
+    clone_tab="$(status_tab vgs.jarvis clonedVoiceSetup)" && [[ $clone_tab == Details || $clone_tab == Setup ]] ||
+      fail "the Cloned voice row's tab is unreadable: $clone_tab"
     # off: no recording, the setting off.
-    page_details
+    clone_page
     expect_poll "the Cloned voice step reads Not set up" "Not set up" clone_step clonedVoiceSetup
     expect_poll "the Cloned voice step offers $setup_label" shown clone_offers "$setup_label"
-    clone_anchor_shot "clone-voice-$mode-off-details" SectionHeader "Local voice"
+    clone_row_shot "$mode" off
     clone_settings_tab "with the Cloned voice off"
     expect_poll "the daemon holds the Cloned voice off" false clone_daemon_setting
     expect_poll "the Local voice field reads the Large pick" false jarvis_select_list_open "$auto"
-    clone_anchor_shot "clone-voice-$mode-off-settings" SectionHeader "Local voice"
+    clone_settings_shot "clone-voice-$mode-off-settings"
     # consent: the real clone setup at its first question, over the
-    # Settings tab, then opened by the row's button over Details,
+    # Settings tab, then opened by the row's button on its tab,
     # each moved beside the Settings window (clone_arrange_consent),
     # then alone once the Settings window closes; then its later steps.
     if kitty_bin="$(command -v kitty)" && gum_bin="$(command -v gum)"; then
@@ -7370,23 +7461,23 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
           clone_record "clone-voice-$mode-consent-settings" tui settings
           clone_tui_close "over the Settings tab"
         fi
-        page_details
+        clone_page
         rm -f -- "${sandbox:?}/clone-voice-confirm" "${sandbox:?}/clone-voice-confirms"
         settings_press --type RowAction "$setup_label" || fail "the click on $setup_label failed"
-        clone_consent_shown "from Details"
-        clone_arrange_consent "from Details"
+        clone_consent_shown "from $clone_tab"
+        clone_arrange_consent "from $clone_tab"
         if [[ $(clone_asking) == asking && $(clone_tui_windows) == 1 ]]; then
-          clone_window_log "$mode" "details-tab-button"
+          clone_window_log "$mode" "${clone_tab,,}-tab-button"
           park_pointer
-          take_posed "clone-voice-$mode-consent-details"
-          clone_record "clone-voice-$mode-consent-details" tui settings
+          take_posed "clone-voice-$mode-consent-${clone_tab,,}"
+          clone_record "clone-voice-$mode-consent-${clone_tab,,}" tui settings
           # A terminal that holds the whole Settings window draws the same
           # frame once that window closes, which shot.sh refuses as stale;
-          # the sheet then crops the terminal from consent-details.
+          # the sheet then crops the terminal from that consent shot.
           covered="$(clone_box_holds "$(clone_box tui)" "$(clone_box settings)")"
           settings_close
           if [[ $covered == true ]]; then
-            printf 'clone-voice: consent-tui=covered mode=%s crop=clone-voice-%s-consent-details\n' "$mode" "$mode"
+            printf 'clone-voice: consent-tui=covered mode=%s crop=clone-voice-%s-consent-%s\n' "$mode" "$mode" "${clone_tab,,}"
           else
             clone_tui_shot "clone-voice-$mode-consent-tui"
           fi
@@ -7400,7 +7491,8 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
       fail "clone-voice: kitty or gum is missing, so the consent question is not drawn"
     fi
     terminal_stand_in
-    if [[ $(settings_count) == 1 ]]; then page_details; else clone_page_show "for the cloned state"; fi
+    [[ $(settings_count) == 1 ]] || clone_page_show "for the cloned state"
+    clone_page
     # cloned: a clone setup run ended with the recording and its marker
     # present, then the setting turned on.
     hold_runs
@@ -7417,12 +7509,12 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
     expect_poll "the daemon holds the Cloned voice on" true clone_daemon_setting
     expect_poll "the Cloned voice step reads Ready" Ready clone_step clonedVoiceSetup
     expect_poll "the Cloned voice step offers $remove_label" shown clone_offers "$remove_label"
-    clone_anchor_shot "clone-voice-$mode-cloned-details" SectionHeader "Local voice"
+    clone_row_shot "$mode" cloned
     clone_settings_tab "with the Cloned voice on"
-    clone_anchor_shot "clone-voice-$mode-cloned-settings" SectionHeader "Local voice"
+    clone_settings_shot "clone-voice-$mode-cloned-settings"
     # removed: Remove recording's run ended; the page reports whether the
     # runtime turned the setting off.
-    page_details
+    clone_page
     hold_runs
     forget_record
     settings_press --type RowAction "$remove_label" || fail "the click on $remove_label failed"
@@ -7434,10 +7526,31 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
     expect_poll "no stand-in terminal window is left after the removal" 0 clone_tui_windows
     expect_poll "the Cloned voice step reads Not set up after the removal" "Not set up" clone_step clonedVoiceSetup
     expect_poll "the Cloned voice step offers $setup_label again" shown clone_offers "$setup_label"
-    clone_anchor_shot "clone-voice-$mode-removed-details" SectionHeader "Local voice"
+    clone_row_shot "$mode" removed
     clone_settings_tab "after the removal"
     printf 'clone-voice: removed-setting mode=%s value=%s\n' "$mode" "$(clone_daemon_setting)"
-    clone_anchor_shot "clone-voice-$mode-removed-settings" SectionHeader "Local voice"
+    clone_settings_shot "clone-voice-$mode-removed-settings"
+    # large-not-ready: Large chosen, by Auto here, and not set up yet, as on
+    # home when the owner reported it (VGS-2735): the clone probe reads the
+    # tier not ready. The row is the tree's own SetupGate's, planted
+    # through the held provider: an older tree reads only the probe and
+    # asks for the Large model, a later one says Large is not ready and
+    # offers Set up local voice.
+    expect "the Jarvis status provider is held for the Large model not ready" held ipc smoke holdStatus service vgs.jarvis
+    local large_row
+    large_row="$("$node_bin" - "$repo" <<'JSCLONELARGE'
+const path = require("node:path");
+const tree = process.argv[2];
+const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
+const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
+const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
+const answer = { tone: "info", text: "Not set up", action: "setup", recording: false, tierReady: false };
+console.log(JSON.stringify(gate.clonedVoiceStep(answer, "local", "large", null)));
+JSCLONELARGE
+)" || fail "the Large model not ready row is unreadable"
+    expect "the Large model not ready row publishes" ok ipc smoke heldStatusSet clonedVoiceSetup "$large_row"
+    page_setup
+    jarvis_label_shot "clone-voice-$mode-large-not-ready" "$(jarvis_status_label clonedVoiceSetup)" 96
   fi
   park_pointer
   settings_close
@@ -7523,7 +7636,10 @@ const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
 const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
 // A tree without the step's clone route has no such state to plant.
 if (typeof gate.homeSetupStep === "function")
-    console.log("setupHome\t" + JSON.stringify(gate.readiness({ kind: "answered", causes: ["home=not-set-up"] }, { kind: "ready", path: folder }, undefined, true).setupHome));
+    // A tree with the Jarvis package row names the main computer
+    // (SetupGate.copyOf); an older one takes whether there is one.
+    console.log("setupHome\t" + JSON.stringify(gate.readiness({ kind: "answered", causes: ["home=not-set-up"] }, { kind: "ready", path: folder }, undefined,
+        typeof gate.copyOf === "function" ? "jarvis-main" : true).setupHome));
 JSCLONE
 )" || fail "the main computer's Home folder step is unreadable"
   while IFS=$'\t' read -r key value; do
@@ -7545,6 +7661,178 @@ JSCLONE
   jarvis_home_lease_off
   rm -rf -- "${folder:?}"
 }
+# One scratch Jarvis home. Reuse the package doubles for role and session
+# reads. The before tree hands its former Main Jarvis host setting back to
+# the same double, and nobody can start a real session or reach a host.
+jarvis_role_fixture() { # FOLDER MAIN CHECKED_AT
+  local folder="$1" package="$1/.agents/skills/jarvis/scripts"
+  "$node_bin" -e 'require(process.argv[1]).jarvisHome(process.argv[2], process.argv[3])' \
+    "$repo/scripts/fixtures/jarvis/home.js" "$folder" "$repo" || return 1
+  install -m 755 -- "$repo/scripts/fixtures/jarvis/satellite-package.py" "$package/satellite-fixture" || return 1
+  install -m 755 -- "$repo/scripts/fixtures/jarvis/session-package.py" "$package/session-fixture" || return 1
+  cat >"$package/jarvis-session" <<'ROLESESSION' || return 1
+#!/usr/bin/env bash
+case "${1:-}:${2:-}" in
+  main-host:*|status:--main|forward:*|forward-wait:*) exec "${BASH_SOURCE[0]%/*}/satellite-fixture" "$@" ;;
+  *) exec "${BASH_SOURCE[0]%/*}/session-fixture" "$@" ;;
+esac
+ROLESESSION
+  chmod 755 -- "$package/jarvis-session" || return 1
+  python3 - "$package" "$2" "$3" <<'PYROLE'
+import json, sys
+from pathlib import Path
+
+package, main, checked = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+(package / "satellite.json").write_text(json.dumps(dict(main=main, reachable=True, checked_at=checked)))
+state, reason = ("stopped", "never-started") if main else ("running", "existing")
+answers = {
+    "status": {"object": {"state": state, "reason": reason}},
+    "stop": {"object": {"state": "stopping", "reason": "stop-requested"}},
+}
+(package / "answers.json").write_text(json.dumps(answers))
+PYROLE
+}
+
+jarvis_role_setting() { # CONFIG HOME_NAME MAIN LEGACY
+  user_config_write python3 - "$@" <<'PYROLESETTING'
+import json, sys
+from pathlib import Path
+
+config, home, main, legacy = sys.argv[1:]
+settings = json.loads(Path(config).read_text())
+rows = settings.setdefault("plugins", [])
+row = next((row for row in rows if row["id"] == "vgs.jarvis"), None)
+if row is None:
+    row = {"id": "vgs.jarvis"}
+    rows.append(row)
+row.update(home="~/" + home, startAtBoot=False)
+if legacy == "true":
+    row["mainHost"] = main
+print(json.dumps(settings))
+PYROLESETTING
+}
+
+jarvis_role_setup_rows() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json, sys
+text = sys.stdin.read()
+if not text.startswith("["):
+    print(text.strip())
+    raise SystemExit
+rows = {row["key"]: row for row in json.loads(text)}
+session = rows.get("sessionStart")
+stop = session is not None and any(button["enabled"] and button["tui"] == "stop-session" for button in session["buttons"])
+print(" ".join(name for name, present in (("role", "jarvisMain" in rows), ("session", session is not None), ("stop", stop)) if present))'
+}
+
+jarvis_role_help_shown() { # LABEL
+  ipc smoke helpParagraphGeometry "$settings_kind" vgs.settings "$1" vgs.jarvis |
+    py_reply 'import sys; text=sys.stdin.read().strip(); print("shown" if text.startswith("[") else text)'
+}
+
+# The shipped presenter asks in real gum. A refusal in the terminal's own
+# PATH keeps an accidental confirmation from reaching any vgshell IPC.
+jarvis_role_stop_shot() { # WORLD NAME
+  local world="$1"
+  terminal_world_style "$world" || return 1
+  terminal_world_gum "$world" confirm || return 1
+  cat >"$world/bin/vgshell" <<'ROLEDENY' || return 1
+#!/usr/bin/env bash
+: >"${TERMINAL_SHOT_READY:?}.stop-attempted"
+exit 71
+ROLEDENY
+  chmod 755 -- "$world/bin/vgshell" || return 1
+  terminal_shot "$world" "$2" org.vgs.tui 'Stop Jarvis' \
+    "$repo/bin/vgshell-tui" present --plugin vgs.jarvis --dir "$repo/shell/plugins/vgs.jarvis" -- \
+    tui/stop-session.sh || return 1
+  [[ ! -e $world/drawn.stop-attempted ]] || { fail "the Stop terminal tried to send IPC"; return 1; }
+}
+
+# shellcheck disable=SC2031 # The assertion functions update the caller's failure count.
+scene_jarvis-role() { # MODE
+  local mode="$1" world="$sandbox/jarvis-role-$1" config="$home/.config/vgshell/shell.json"
+  local role folder main legacy=true stop=false key label entry clock checked_at=2026-11-26T14:20:00Z
+  local before="$failures" want
+  tree_has shell/plugins/vgs.jarvis/manifest.json '"jarvisMain":' && legacy=false
+  [[ ! -x $repo/shell/plugins/vgs.jarvis/tui/stop-session.sh ]] || stop=true
+  mkdir -p -- "$world"
+  cp -- "$config" "$world/shell.json"
+  shots_baseline_safety expect "Jarvis is off before planting the role fixture" False plugin_enabled vgs.jarvis
+  [[ $failures == "$before" ]] || return 1
+  jarvis_home_lease_on || { fail "the Jarvis sandbox home lease is not prepared"; return 1; }
+  jarvis_setup_requirements || { fail "the Jarvis requirement stand-ins are not prepared"; return 1; }
+  tree_rescan "the Jarvis role scene's requirements are scanned"
+  for role in main satellite; do
+    main=""
+    [[ $role != satellite ]] || main=jarvis-main:/home/fixture/Jarvis
+    folder="$home/jarvis-role-$mode-$role"
+    jarvis_role_fixture "$folder" "$main" "$checked_at" || { fail "the Jarvis $role home fixture is not prepared"; return 1; }
+    jarvis_role_setting "$config" "${folder##*/}" "$main" "$legacy" || { fail "the Jarvis $role home setting is not written"; return 1; }
+    shots_baseline_safety expect "the Jarvis $role home setting is delivered" ok ipc shell reloadConfig
+    shots_baseline_safety expect "Jarvis enables as $role" ok ipc shell setPluginEnabled vgs.jarvis true
+    shots_baseline_safety expect_poll "the Jarvis $role daemon answers" ready jarvis_started
+    shots_baseline_safety expect_poll "the Jarvis package reports $role" "$role" jarvis_reach_kind
+    close_notices
+    shots_baseline_safety expect "Settings opens for Jarvis $role" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.jarvis"}'
+    shots_baseline_safety expect_poll "Settings maps for Jarvis $role" 1 settings_count
+    shots_baseline_safety expect_poll "Settings shows Jarvis $role" '"vgs.jarvis"' settings_page
+    page_setup
+
+    key=sessionStart
+    want=session
+    if "$legacy"; then
+      label=Running
+      [[ $role != satellite ]] || label="Not started"
+      shots_baseline_safety expect_poll "the old $role session row reports its session" "$label" jarvis_status_text sessionStart
+    else
+      key=jarvisMain
+      label="This computer"
+      want="role session"
+      if [[ $role == satellite ]]; then
+        want=role
+        clock="$(env -u TZ date -d "$checked_at" +%H:%M)" || return 1
+        label="jarvis-main: reachable · checked $clock"
+      elif "$stop"; then
+        want="role session stop"
+        shots_baseline_safety expect_poll "Jarvis main shows its running session" Running jarvis_status_text sessionStart
+      fi
+      shots_baseline_safety expect_poll "the role row shows its $role reading" "$label" jarvis_status_text jarvisMain
+    fi
+    shots_baseline_safety expect_poll "Setup shows the $role role and session controls for this revision" "$want" jarvis_role_setup_rows
+    [[ $failures == "$before" ]] || return 1
+    label="$(jarvis_status_label "$key")" || return 1
+    jarvis_label_shot "jarvis-role-$mode-$role-setup" "$label" 96
+
+    if [[ $role == main ]] && "$stop"; then
+      jarvis_role_stop_shot "$world/terminal" "jarvis-role-$mode-main-stop" ||
+        { fail "the Stop Jarvis confirmation could not be captured"; return 1; }
+      shots_baseline_safety expect "the Stop question leaves the fixture session running" Running jarvis_status_text sessionStart
+    fi
+
+    settings_tab_click Settings || { fail "the click on the Jarvis Settings tab failed"; return 1; }
+    shots_baseline_safety expect_poll "the Jarvis Settings tab is shown" Settings settings_tab_text
+    jarvis_anchor_shot "jarvis-role-$mode-$role-home" SectionHeader Home
+    if [[ $role == main ]]; then
+      entry="$(info_entry vgs.jarvis brain)" || return 1
+      IFS=$'\t' read -r _ label _ <<<"$entry"
+      settings_press --type SemanticLabel "$label" SettingField "$label" ||
+        { fail "the click on Jarvis's $label help failed"; return 1; }
+      shots_baseline_safety expect_poll "Jarvis's $label help draws" shown jarvis_role_help_shown "$label"
+      [[ $failures == "$before" ]] || return 1
+      park_pointer
+      take "jarvis-role-$mode-account"
+      info_close_click "$label" || { fail "Jarvis's $label help Close failed"; return 1; }
+      shots_baseline_safety expect_poll "Jarvis's $label help closes" absent jarvis_role_help_shown "$label"
+    fi
+    settings_close
+    shots_baseline_safety expect "Jarvis disables after its $role captures" ok ipc shell setPluginEnabled vgs.jarvis false
+    shots_baseline_safety expect_poll "the Jarvis $role daemon is gone" absent ipc smoke jarvisProcess
+  done
+  jarvis_home_lease_off
+  jarvis_restore_requirements
+  user_config_restore "$world/shell.json"
+  shots_baseline_safety expect "the settings from before the Jarvis role scene are restored" ok ipc shell reloadConfig
+}
+
 # The label the tree's manifest gives status entry KEY.
 jarvis_status_label() { # KEY
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"][sys.argv[2]]["label"])' "$repo/shell/plugins/vgs.jarvis/manifest.json" "$1"
@@ -7569,11 +7857,20 @@ jarvis_reach_kind() {
 # the J09 world's kendex stand-in (scripts/fixtures/jarvis/prepare.js),
 # whose clean report reads current; the behind and kendex-missing
 # readings are planted through the held provider, shaped by the tree's
-# own SetupGate.
+# own SetupGate. A tree with the Jarvis package row (packageStep) draws
+# each reading there, beside a Done Home folder step; an older one draws
+# it on the Home folder step. Setup is then planted as Jarvis main and as
+# a satellite of jarvis-main: an update, an AGENTS.md over its budget and
+# the instructions, as the tree words them. A tree with the Replies rows
+# reads the home's Technical and Style from its kendex.settings.toml
+# through the package's own jarvis-env.sh config, then shows them as a
+# satellite's.
 scene_jarvis-home() { # MODE
-  local config="$home/.config/vgshell/shell.json" folder="$home/jarvis-instructions" label rows key value kind
-  local instructions=false
+  local config="$home/.config/vgshell/shell.json" folder="$home/jarvis-instructions" label rows key value kind role
+  local instructions=false package=false replies=false
   grep -q '^function instructionsRow' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && instructions=true
+  grep -q '^function packageStep' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && package=true
+  grep -q '^function replyRows' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && replies=true
   rm -rf -- "${folder:?}"
   if "$instructions"; then
     "$node_bin" -e 'require(process.argv[1]).jarvisHome(process.argv[2], process.argv[3], { lock: false })' \
@@ -7595,6 +7892,12 @@ Calm and brief. Answer in short, plain sentences.
 Ask before you send a message for me.
 Keep notes in memory when I say remember.
 AGENTS
+  if "$replies"; then
+    # The home's settings, which the package's jarvis-env.sh config reads
+    # with the mailbox library the home fixture puts beside the package.
+    printf '[env]\nCOMMUNICATION_TECHNICAL = "on"\nJARVIS_STYLE = "friendly"\n' >"$folder/kendex.settings.toml" ||
+      fail "the Jarvis home's reply choices are not written"
+  fi
   jarvis_home_lease_on || fail "the Jarvis daemon's sandbox HOME lease is not written"
   jarvis_home_setting "$config" "~/jarvis-instructions"
   expect "enabling vgs.jarvis is allowed" ok ipc shell setPluginEnabled vgs.jarvis true
@@ -7607,6 +7910,12 @@ AGENTS
   expect_poll "the Jarvis page is shown" '"vgs.jarvis"' settings_page
   page_details
   expect_poll "the Jarvis page shows its daemon ready" True jarvis_page_ready
+  if "$replies"; then
+    # The daemon's own read of the home's choices, on Jarvis main.
+    expect_poll "Technical reads the home's choice" On jarvis_status_text technical
+    expect_poll "Style reads the home's choice" Friendly jarvis_status_text style
+    jarvis_label_shot "jarvis-home-$1-replies-main" "$(jarvis_status_label technical)" 96
+  fi
   page_setup
   expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
   key=personality
@@ -7618,9 +7927,17 @@ AGENTS
   expect_poll "the Jarvis session row reads the home" reported jarvis_session_reported
   jarvis_label_shot "jarvis-home-$1-session" "$(jarvis_status_label sessionStart)" 96
   if "$instructions"; then
-    expect_poll "the daemon's own drift reading reaches the Home folder step" lines jarvis_home_lines
-    # A Done step sorts after the open ones, so each shot anchors on it.
-    jarvis_label_shot "jarvis-home-$1-drift-current" "$(jarvis_status_label setupHome)" 96
+    # The row the drift reading draws on: the Jarvis package row, or the
+    # Home folder step of an older tree. A Done step sorts after the open
+    # ones, so each shot anchors on that row's label.
+    key=setupHome
+    if "$package"; then
+      key=setupPackage
+      expect_poll "the daemon's own drift reading reaches the Jarvis package row" "Up to date" jarvis_status_text setupPackage
+    else
+      expect_poll "the daemon's own drift reading reaches the Home folder step" lines jarvis_home_lines
+    fi
+    jarvis_label_shot "jarvis-home-$1-drift-current" "$(jarvis_status_label "$key")" 96
     expect "the Jarvis status provider is held for the drift readings" held ipc smoke holdStatus service vgs.jarvis
     for kind in behind kendex-missing; do
       rows="$("$node_bin" - "$repo" "$folder" "$kind" <<'JSDRIFT'
@@ -7630,13 +7947,33 @@ const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
 const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
 const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
 const values = gate.readiness({ kind: "answered", causes: [] }, { kind: "ready", path: folder });
-console.log("setupHome\t" + JSON.stringify(gate.homeDrift(values.setupHome, kind)));
+if (typeof gate.packageStep === "function") {
+    console.log("setupHome\t" + JSON.stringify(values.setupHome));
+    console.log("setupPackage\t" + JSON.stringify(gate.packageStep(kind, true, null)));
+} else console.log("setupHome\t" + JSON.stringify(gate.homeDrift(values.setupHome, kind)));
 JSDRIFT
 )" || { fail "the $kind drift reading is unreadable"; continue; }
       while IFS=$'\t' read -r key value; do
         expect "the $kind drift reading publishes" ok ipc smoke heldStatusSet "$key" "$value"
       done <<<"$rows"
-      jarvis_label_shot "jarvis-home-$1-drift-$kind" "$(jarvis_status_label setupHome)" 96
+      key=setupHome
+      ! "$package" || key=setupPackage
+      jarvis_label_shot "jarvis-home-$1-drift-$kind" "$(jarvis_status_label "$key")" 96
+    done
+    for role in main satellite; do
+      rows="$(jarvis_home_setup_rows "$folder" "$role")" || { fail "the Setup rows as $role are unreadable"; continue; }
+      while IFS=$'\t' read -r key value; do
+        expect "the Setup $key row as $role publishes" ok ipc smoke heldStatusSet "$key" "$value"
+      done <<<"$rows"
+      # The first screen of Setup, then the Home folder step, which sorts
+      # after the open and optional rows once it reads Done.
+      jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Setup
+      jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label setupHome)" 96
+      if [[ $role == satellite ]] && "$replies"; then
+        page_details
+        jarvis_label_shot "jarvis-home-$1-replies-satellite" "$(jarvis_status_label technical)" 96
+        page_setup
+      fi
     done
   fi
   settings_close
@@ -7652,6 +7989,42 @@ JSDRIFT
   jarvis_home_setting "$config" ""
   jarvis_home_lease_off
   rm -rf -- "${folder:?}"
+}
+# Setup's rows as ROLE, main or satellite (of jarvis-main), over the home
+# FOLDER, KEY TAB JSON a line, shaped by the tree's own SetupGate: a
+# package update, an AGENTS.md over its budget and the instructions, with
+# the role row; a tree with the Replies rows adds them as that role's.
+jarvis_home_setup_rows() { # FOLDER ROLE
+  "$node_bin" - "$repo" "$1" "$2" <<'JSSETUPROLE'
+const path = require("node:path");
+const [tree, folder, role] = process.argv.slice(2);
+const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
+const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
+const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
+const home = { kind: "ready", path: folder };
+const reach = role === "satellite" ? { kind: "satellite", host: "jarvis-main", reachable: true, cause: "", checkedAt: null } : { kind: "main" };
+const causes = ["guidance=agents-over-budget"];
+const shown = { kind: "text", lines: ["# Jarvis home"], more: false };
+// A tree before the role row draws none.
+const rows = typeof gate.jarvisMain === "function" ? { jarvisMain: gate.jarvisMain(reach) } : {};
+if (typeof gate.packageStep === "function") {
+    const copy = gate.copyOf(reach);
+    const size = { kind: "read", tokens: 41000, layers: [{ layer: "home/persona", tokens: 900 }, { layer: "home/AGENTS.md", tokens: 2400 },
+        { layer: "home/skills", tokens: 1300 }, { layer: "home/MEMORY.md", tokens: 700 }, { layer: "home/state", tokens: 60 }] };
+    const values = gate.readiness({ kind: "answered", causes }, home, undefined, copy);
+    Object.assign(rows, { setup: values.setup, setupHome: values.setupHome, setupPackage: gate.packageStep("behind", true, copy),
+        startText: gate.startTextStep(size, causes, home, copy), instructions: gate.instructionsRow(shown, causes, home, copy) });
+    if (typeof gate.replyRows === "function")
+        Object.assign(rows, gate.replyRows({ kind: "read", technical: "on", style: "friendly" }, copy));
+} else {
+    // The Home folder step as the older Service.qml composed it: the
+    // budget caution and the update on the one required step.
+    const values = gate.readiness({ kind: "answered", causes }, home, undefined, role === "satellite");
+    Object.assign(rows, { setup: values.setup, instructions: gate.instructionsRow(shown, causes, home),
+        setupHome: typeof gate.homeDrift === "function" ? gate.homeDrift(values.setupHome, "behind") : values.setupHome });
+}
+for (const [key, value] of Object.entries(rows)) console.log(key + "\t" + JSON.stringify(value));
+JSSETUPROLE
 }
 # The text of status entry KEY of the Jarvis service, or "pending".
 jarvis_status_text() { # KEY
@@ -13135,6 +13508,9 @@ PYOPEN
       expect_poll "Updates reads its flyout cache" 6 updates_pending
       close_notices ;;
     gallery|manager|polkit|greeter|theme-browser|wallpaper-browser|setup-tab|capture-notifications) ;;
+    # This scene summons the default-enabled Settings window directly. It
+    # needs neither the Settings bar widget nor the Settings scene's fakes.
+    jarvis-role) expect_poll "Settings is enabled for the Jarvis role scenes" True plugin_enabled vgs.settings ;;
     reboot-notice)
       devices_ready reboot-notice-shot || exit 77
       devices_system_tree >/dev/null || exit 1
@@ -13149,13 +13525,6 @@ PYOPEN
     info-dialog)
       # Use the existing popup readers and pointer helpers from their row.
       eval "$(sed -n '/^info_link_shown() {/p; /^info_link_click() {/,/^}/p' "$checkout/scripts/smoke/rows/settings.sh")"
-      info_close_click() {
-        local rect x y
-        rect="$(ipc smoke popupItemGeometry window vgs.settings Dialog "$1" Button Close)" || return 1
-        [[ $rect == \[* ]] || { echo "info_close_click: no Close button in dialog $1: $rect" >&2; return 1; }
-        read -r x y < <(at_centre vgs:dialog "$rect") || return 1
-        click "$x" "$y"
-      }
       for pair in "${info_entries[@]}"; do
         if [[ $pair == vgs.updates:rebootNotice ]]; then
           devices_ready info-dialog-shot || exit 77

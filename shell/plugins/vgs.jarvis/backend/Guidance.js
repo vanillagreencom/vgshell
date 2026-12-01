@@ -1,5 +1,5 @@
 // Session guidance for the J33 chained engine and J37 duplex delegation.
-// compose(engine, brainClass, language, home) returns { instructions, layers,
+// compose(engine, brainClass, language, home, replies) returns { instructions, layers,
 // afterToolResult, overBudget, size, withHome }. Engines are "chained" or "duplex";
 // classes are "duplex" (the voice model), "text" or "local" (a brain). The
 // local chained consumer appends afterToolResult as instructions after EACH
@@ -14,7 +14,12 @@
 // skills its persona requires among them, each read on demand through the
 // help tool, then memory/MEMORY.md,
 // the memory bootstrap that points to the memory tools when they are offered,
-// then the path of the home's state/ folder, the one its file tools reach.
+// then the path of the home's state/ folder, the one its file tools reach,
+// then, with REPLIES, the home's reply choices { technical, style } as the
+// daemon read them through the package (Replies.js): their values and the
+// route to communication's Reader modes, which the persona's required
+// guidance holds and help reads as base/communication/messages; VGS keeps
+// no copy of that rule.
 // The voice model only reads the brain's words aloud and gets no
 // home text (D105).
 // Read failures and the shipped layers' bound throw keyed errors; a home text
@@ -138,7 +143,7 @@ function tokens(bytes) {
 }
 
 /** Compose only the layers assigned to this consumer by the voice contract. */
-function compose(engine, brainClass, language, home = null) {
+function compose(engine, brainClass, language, home = null, replies = null) {
     if (engine !== "chained" && engine !== "duplex") throw new Error("jarvis: guidance=engine");
     if (!["duplex", "text", "local"].includes(brainClass)) throw new Error("jarvis: guidance=class");
     if (engine === "chained" && brainClass === "duplex") throw new Error("jarvis: guidance=consumer");
@@ -161,6 +166,14 @@ function compose(engine, brainClass, language, home = null) {
         content.push(text);
         homeSize.push(Object.freeze({ layer: name, bytes: Buffer.byteLength(text) }));
     }
+    // The choices are the home's settings, so a consumer with no home text
+    // gets none; the Setup page's start-text reading names no such layer.
+    if (home !== null && replies !== null) {
+        if (typeof replies.technical !== "string" || typeof replies.style !== "string") throw new Error("jarvis: guidance=replies");
+        names.push("home/replies");
+        content.push("The user's reply choices, from the settings of their Jarvis home: Technical " + replies.technical + ", Style " + replies.style + "."
+            + " Write every reply with these two choices, as the Reader modes section of the help topic base/communication/messages defines them.");
+    }
     const instructions = content.join("\n\n");
     // A start text larger than a model can take fails that turn alone: the
     // model or its app refuses it, or a wire brain's request bound does
@@ -171,8 +184,8 @@ function compose(engine, brainClass, language, home = null) {
     const afterToolResult = engine === "chained" && brainClass === "local" ? content[0] + "\n\n" + content[4] : null;
     return Object.freeze({ instructions, layers: Object.freeze(names), afterToolResult, overBudget: Object.freeze(overBudget),
         size: Object.freeze({ home: Object.freeze(homeSize), start }),
-        /** This consumer's guidance with the text of the home FOLDER as it reads now. */
-        withHome: folder => compose(engine, brainClass, language, folder) });
+        /** This consumer's guidance with the text of the home FOLDER as it reads now, and its reply CHOICES or null. */
+        withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices) });
 }
 
 module.exports = { compose, tokens };

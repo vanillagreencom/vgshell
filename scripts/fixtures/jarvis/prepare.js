@@ -9,6 +9,7 @@ const path = require("node:path");
 const cp = require("node:child_process");
 const { runBounded } = require("./bounded.js");
 const { standins } = require("./audio.js");
+const { MAILBOX_LIBRARY } = require("./home.js");
 const { closure } = require("../../../bin/lib/qml-library.js");
 
 // The shell libraries the suites load. Each is copied with every library its
@@ -87,8 +88,9 @@ function freshSuite(tree, suite, root) {
         { recursive: true });
     for (const beside of ["AccountProviders.js", "manifest.json"])
         fs.copyFileSync(path.join(tree, "shell/plugins/vgs.jarvis", beside), path.join(clone, "shell/plugins/vgs.jarvis", beside));
-    // The package a ready home holds (fixtures/jarvis/home.js).
-    fs.cpSync(path.join(tree, ".agents/skills/jarvis"), path.join(clone, ".agents/skills/jarvis"), { recursive: true });
+    // The package and mailbox library a ready home holds (fixtures/jarvis/home.js).
+    for (const part of [".agents/skills/jarvis", MAILBOX_LIBRARY])
+        fs.cpSync(path.join(tree, part), path.join(clone, part), { recursive: true });
     fs.mkdirSync(path.join(clone, "scripts/fixtures/jarvis-claude"), { recursive: true });
     for (const name of ["claude", "stream-json.schema.json"])
         fs.copyFileSync(path.join(tree, "scripts/fixtures/jarvis-claude", name), path.join(clone, "scripts/fixtures/jarvis-claude", name));

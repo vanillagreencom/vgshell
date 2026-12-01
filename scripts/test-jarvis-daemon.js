@@ -12,7 +12,7 @@ const { once } = require("node:events");
 const { freshSuite, shellState } = require("./fixtures/jarvis/prepare.js");
 const { runBounded, hungWorldControl } = require("./fixtures/jarvis/bounded.js");
 const { REPLY: scriptedReply, instrument, chainedEngine } = require("./fixtures/jarvis/scripted.js");
-const { jarvisHome } = require("./fixtures/jarvis/home.js");
+const { jarvisHome, MAILBOX_LIBRARY } = require("./fixtures/jarvis/home.js");
 const { standins } = require("./fixtures/jarvis/audio.js");
 const desktopFixture = require("./fixtures/jarvis/desktop.js");
 const { instrument: instrumentDesktop } = require("./fixtures/jarvis/desktop-driver.js");
@@ -65,6 +65,65 @@ async function homeReply(read, daemon, poll) {
         await poll(attempts);
     }
 }
+// Who writes the daemon's stderr, read from the daemon's own source: every
+// write site in jarvisd.js and in each module it reaches by a relative
+// require. The service records a line as the daemon's end cause unless it
+// opens with `jarvis: info ` or `jarvis: warn ` (Service.qml stderr), so
+// only a line the daemon ends on may lack them. In jarvisd.js the one raw
+// write is stderrLine's, called by its two writers: diagnostic, for a line
+// the daemon goes on past, and exitWith, which sets the status the daemon
+// ends with. A module writes stderr itself only with one of the two
+// prefixes. A module's own command line (`require.main === module`) is its
+// own process. Source shape only: a write through an alias of
+// process.stderr, a child that inherits the daemon's stderr and the shared
+// bin/lib libraries Core.js loads by path, which write only before they
+// exit, stay with review.
+const STDERR_WRITERS = Object.freeze({ raw: "stderrLine", diagnostic: "advisory", exitWith: "fatal" });
+// A module write the daemon never reaches, with its reason.
+const UNREACHED_WRITES = [["Browser.js", "jarvis: browser-vendor=", "browser-setup.js's vendor sink: Browser.install, the daemon's route, creates its owner with none"]];
+// Modules the inventory must reach, so a broken require reading fails.
+const REACHED = ["jarvisd.js", "Replies.js", "Drift.js", "OwnerAsks.js", "Executors.js", "Vision.js", "ToolBridge.js", "ChainedEngine.js"];
+function stderrWriters(backend) {
+    const modules = new Map(), queue = ["jarvisd.js"];
+    while (queue.length > 0) {
+        const name = queue.pop();
+        if (modules.has(name)) continue;
+        const text = fs.readFileSync(path.join(backend, name), "utf8");
+        const cli = text.indexOf("\nif (require.main === module) {");
+        modules.set(name, cli === -1 ? text : text.slice(0, cli));
+        for (const [, target] of text.matchAll(/require\("(\.\.?\/[^"]+\.js)"\)/g))
+            queue.push(path.relative(backend, path.join(backend, target)));
+    }
+    for (const name of REACHED) assert.ok(modules.has(name), "the inventory reaches " + name);
+    // The body of a top-level function NAME of jarvisd.js, as [start, end).
+    const daemon = modules.get("jarvisd.js");
+    const span = name => {
+        const start = daemon.indexOf("\nfunction " + name + "(");
+        assert.ok(start !== -1, "jarvisd.js defines " + name);
+        return [start, daemon.indexOf("\n}\n", start)];
+    };
+    const within = (at, name) => { const [start, end] = span(name); return at > start && at < end; };
+    const rows = [];
+    for (const [name, text] of modules) {
+        for (const site of text.matchAll(/process\.stderr\.write\(|console\.(?:log|info|warn|error|debug|trace)\(/g)) {
+            const literal = /^\s*"([^"]*)"/.exec(text.slice(site.index + site[0].length))?.[1] ?? null;
+            const unreached = UNREACHED_WRITES.find(([file, prefix]) => file === name && literal?.startsWith(prefix));
+            const kind = name === "jarvisd.js" ? (within(site.index, STDERR_WRITERS.raw) ? "raw" : "stray")
+                : literal !== null && /^jarvis: (?:info|warn) /.test(literal) ? "advisory"
+                : unreached !== undefined ? "unreached" : "stray";
+            rows.push([name, literal ?? text.slice(site.index, site.index + 60), kind]);
+        }
+    }
+    for (const call of daemon.matchAll(new RegExp("\\b" + STDERR_WRITERS.raw + "\\(", "g"))) {
+        if (daemon.startsWith("function ", call.index - "function ".length)) continue;
+        const writer = Object.keys(STDERR_WRITERS).find(name => name !== "raw" && within(call.index, name));
+        rows.push(["jarvisd.js", STDERR_WRITERS.raw + " call", writer === undefined ? "stray" : STDERR_WRITERS[writer]]);
+    }
+    assert.deepEqual(rows.filter(row => row[2] === "stray"), [], "every daemon stderr line is advisory or ends the daemon");
+    for (const kind of ["raw", "advisory", "fatal"]) assert.ok(rows.some(row => row[2] === kind), "the inventory reads a " + kind + " writer");
+    assert.equal(rows.filter(row => row[2] === "raw").length, 1, "jarvisd.js has one raw write");
+    return rows;
+}
 async function homeReplyOrder() {
     const stale = { type: "start-text", size: { kind: "read", layers: [] } };
     const current = { type: "start-text", size: { kind: "read", layers: [{ layer: "home/AGENTS.md", tokens: 2110 }] } };
@@ -99,6 +158,8 @@ async function inside() {
     };
     let controls = 0;
     let cases = 0;
+    stderrWriters(path.join(tree, "shell/plugins/vgs.jarvis/backend"));
+    cases++;
     await homeReplyOrder();
     cases++;
     async function run(file, chunks, code, reason = null, expected = [], observations = null) {
@@ -131,9 +192,9 @@ async function inside() {
             const keepMemory = expected.some(frame => frame.type === "memory");
             const keepMemoryInbox = expected.some(frame => frame.type === "memory-inbox");
             const keepHomes = expected.some(frame => frame.type === "homes");
-            // The Voice offers, the instructions row, the home's drift and the
-            // start text's size each judgement sends.
-            const shownTypes = ["voices", "instructions", "home-drift", "start-text"];
+            // The Voice offers, the instructions row, the home's drift, its
+            // reply choices and the start text's size each judgement sends.
+            const shownTypes = ["voices", "instructions", "home-drift", "replies", "start-text"];
             const keepShown = expected.some(frame => shownTypes.includes(frame.type));
             const publicFrames = frames.filter(frame => ["task-list", "audit-failures"].includes(frame.type));
             for (const frame of frames.filter(frame => frame.type === "owner-asks")) {
@@ -141,7 +202,7 @@ async function inside() {
                 assert.notEqual(frame.snapshot.kind, "ready", "this legacy Home has no asks source; startup must never fabricate an empty inbox");
             }
             // Validate independent readings without pinning their device availability.
-            for (const frame of frames.filter(frame => ["main-reach", "echo-cancel"].includes(frame.type)))
+            for (const frame of frames.filter(frame => ["main-reach", "echo-cancel", "replies"].includes(frame.type)))
                 Protocol.accept(JSON.stringify(frame), "daemon");
             if (observations !== null) assert.deepEqual(publicFrames, observations, "startup publishes both bounded lists");
             for (const frame of publicFrames) {
@@ -501,7 +562,7 @@ async function inside() {
         assert.deepEqual(offered(), [[]], "unchanged offers are not sent again");
         // The partial home and the step back to the chosen folder log a
         // refusal each.
-        assert.equal(diagnosticPayload(err), "jarvis: home=missing\njarvis: home=not-set-up\njarvis: home=not-set-up\njarvis: home=not-set-up\njarvis: home=link\njarvis: home=link\njarvis: home=path\n");
+        assert.equal(diagnosticPayload(err), "jarvis: warn home=missing\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\njarvis: warn home=link\njarvis: warn home=link\njarvis: warn home=path\n");
         assert.equal(fs.existsSync("/etc/vgs-jarvis-home"), false);
         // A ready home's package drift is read once, and with no kendex on
         // the world's PATH it reads as missing, never current (Drift.js); a
@@ -509,6 +570,16 @@ async function inside() {
         // is never read.
         assert.deepEqual(frames().filter(frame => frame.type === "home-drift" && frame.home !== "").map(frame => [frame.home, frame.drift.kind]),
             [["~/home-chosen", "none"], ["~/home-chosen", "kendex-missing"]], "only the ready home's drift is read, once, and kendex's absence is shown");
+        // The reply choices are read for the ready home alone, each judgement
+        // of it reading them again (Replies.js): its first judgement says
+        // they are being read, and a refused folder is read for none.
+        const replied = frames().filter(frame => frame.type === "replies");
+        const wire = require(path.join(tree, "bin/lib/qml-library.js")).load(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));
+        for (const frame of replied) wire.accept(JSON.stringify(frame), "daemon");
+        assert.deepEqual([...new Set(replied.filter(frame => frame.home !== "").map(frame => frame.home))], ["~/home-chosen"],
+            "only the ready home's reply choices are read");
+        assert.equal(replied.find(frame => frame.home === "~/home-chosen").replies.kind, "reading", "a home's first reading says the choices are being read");
+        assert.deepEqual([replied.at(-1).home, replied.at(-1).replies.kind], ["", "none"], "a refused folder after it reads none");
         cases++;
     }
     const fleet = require("./fixtures/jarvis/fleet.js");
@@ -557,7 +628,7 @@ async function inside() {
     await control("start-text-total-tokens", "tokens: Guidance.tokens(read.start),", "tokens: read.start,", homeStatus);
     await control("start-text-layer-tokens", "tokens: Guidance.tokens(layer.bytes) }", "tokens: layer.bytes }", homeStatus);
     await control("home-refusal", 'return { path: folder, state: { kind: "refused", cause } };', 'return { path: folder, state: { kind: "none" } };', homeStatus);
-    await control("home-engine", "directories: context.directories, home: () => homeFolder.state, rejudge: judgeSetup });", "directories: context.directories, rejudge: judgeSetup });", homeStatus);
+    await control("home-engine", "directories: context.directories, home: () => homeFolder.state, rejudge: judgeSetup,", "directories: context.directories, rejudge: judgeSetup,", homeStatus);
     await control("home-each-hello", "                judgeSetup();\n", "                if (first) judgeSetup(); else configured(engine.configure(context.settings));\n", homeStatus);
     await control("home-rejudged", " && (engine.homeHeld() || engine.voicesHeld() || engine.modelsHeld())) judgeSetup();", " && (engine.homeHeld() || engine.voicesHeld() || engine.modelsHeld())) void judgeSetup;", homeStatus);
     await control("home-rejudged-held", ' && (engine.homeHeld() || engine.voicesHeld() || engine.modelsHeld())) judgeSetup();', ') judgeSetup();', homeStatus,
@@ -623,7 +694,7 @@ async function inside() {
             child.stdin.end();
             assert.deepEqual(await closed, [0, null], err);
         } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
-        assert.equal(diagnosticPayload(err), "jarvis: home=link\n");
+        assert.equal(diagnosticPayload(err), "jarvis: warn home=link\n");
         cases++;
     }
     await homesRecord(daemon);
@@ -633,6 +704,39 @@ async function inside() {
         'if (false) return;', homesRecord);
     await control("homes-record-state-dir", "        const directory = context.directories.state;\n",
         "        const directory = homeFolder.state.path;\n", homesRecord);
+    // A reader the daemon goes on past, here a ready home's reply choices
+    // the package refuses to read without its mailbox library, logs its
+    // keyed line as a `jarvis: warn ` one, which the service never records
+    // as the daemon's end cause (Service.qml stderr).
+    {
+        const base = fs.realpathSync(process.env.HOME);
+        const home = path.join(base, "home-advisory");
+        fs.rmSync(home, { recursive: true, force: true });
+        jarvisHome(home, tree);
+        fs.rmSync(path.join(home, MAILBOX_LIBRARY), { recursive: true });
+        const child = cp.spawn("node", [daemon, "--tree", tree], { env: {
+            PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+            XDG_DATA_HOME: process.env.XDG_DATA_HOME
+        }, stdio: ["pipe", "pipe", "pipe"] });
+        let out = "", err = "";
+        child.stdout.on("data", data => { out += data; });
+        child.stderr.on("data", data => { err += data; });
+        const closed = once(child, "close");
+        const unread = () => out.split("\n").slice(0, -1).map(line => JSON.parse(line))
+            .some(frame => frame.type === "replies" && frame.home === "~/home-advisory" && frame.replies.kind === "unread");
+        try {
+            child.stdin.write(JSON.stringify({ ...hello, settings: { ...hello.settings, home: "~/home-advisory" } }) + "\n");
+            for (let attempts = 0; !unread(); attempts++) {
+                assert.ok(attempts < 1000 && child.exitCode === null, "the refused read answers: " + out + err);
+                await new Promise(resolve => setTimeout(resolve, 10)); // Polls the daemon's output.
+            }
+            child.stdin.end();
+            assert.deepEqual(await closed, [0, null], err);
+        } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
+        assert.deepEqual(diagnosticPayload(err).split("\n").filter(line => line.includes("replies=")),
+            ["jarvis: warn replies=unread cause=exit=1 key=dependency=mailbox-missing"], "the reader's line is advisory");
+        cases++;
+    }
     // Homes are a Settings offer cache. A long offerable home must not crash
     // the wire, malformed cache records fall back to an empty list, bad
     // entries are dropped, and a write failure leaves the daemon running with
@@ -705,7 +809,7 @@ async function inside() {
         try {
             corruptRun.child.stdin.write(JSON.stringify(named("", corruptState)) + "\n");
             await corruptRun.wait(messages => messages.some(frame => frame.type === "homes" && frame.homes.length === 0));
-            await corruptRun.close("jarvis: homes=record-json\n");
+            await corruptRun.close("jarvis: warn homes=record-json\n");
         } finally { if (corruptRun.child.exitCode === null) corruptRun.child.kill("SIGKILL"); }
 
         const writeState = path.join(hello.directories.state, "homes-write");
@@ -719,7 +823,7 @@ async function inside() {
             await writeRun.wait(messages => messages.some(frame => frame.type === "homes"
                 && frame.homes.some(row => row.value === longValue)));
             assert.equal(writeRun.child.exitCode, null, "a homes write failure keeps the daemon running");
-            await writeRun.close("jarvis: homes=write-failed\n");
+            await writeRun.close("jarvis: warn homes=write-failed\n");
         } finally {
             if (writeRun.child.exitCode === null) writeRun.child.kill("SIGKILL");
         }
@@ -1343,7 +1447,7 @@ async function inside() {
     const unbuiltCheck = async file => {
         fs.symlinkSync(path.join(process.env.HOME, "absent-config"), configRoot);
         try {
-            await deniedCheck(file, unbuilt, Array(2).fill("jarvis: denied=unavailable cause=ENOENT").join("\n"));
+            await deniedCheck(file, unbuilt, Array(2).fill("jarvis: warn denied=unavailable cause=ENOENT").join("\n"));
         } finally { fs.rmSync(configRoot); }
     };
     await unbuiltCheck(deniedDaemon);
@@ -1835,7 +1939,7 @@ async function inside() {
         assert.equal(statuses.length, judged + 1, "the request judges the home once");
         assert.equal(statuses.at(-1).causes[0], "home=not-set-up", "the home waits for Setup");
         assert.equal(fs.existsSync(path.join(renderHome, ".agents")), false, "VGS restores no package file");
-    }, true, 0, "jarvis: home=not-set-up", null, hello.settings.sounds, {}, true);
+    }, true, 0, "jarvis: warn home=not-set-up", null, hello.settings.sounds, {}, true);
     for (const [name, needle, replacement] of [["render-removed", null, null],
         ["render-removed-unjudged", 'if (error.message !== "jarvis: home=absent") throw error; }\n        rejudge();\n',
             'if (error.message !== "jarvis: home=absent") throw error; }\n']]) {

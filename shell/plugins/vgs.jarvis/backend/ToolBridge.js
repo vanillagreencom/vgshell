@@ -24,7 +24,8 @@ const SOCKET_PATH_BYTES = 107;
 const READY = JSON.stringify({ v: 1, type: "ready" });
 
 function fail(code) { throw new Error("jarvis: bridge=" + code); }
-function log(line) { process.stderr.write("jarvis: bridge=" + line + "\n"); }
+// A line the daemon goes on past (jarvisd.js diagnostic).
+function log(line) { process.stderr.write("jarvis: warn bridge=" + line + "\n"); }
 function digest(token) { return crypto.createHash("sha256").update(token).digest(); }
 
 /**

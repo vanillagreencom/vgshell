@@ -1013,7 +1013,7 @@ world(async () => {
             assert.equal(code, 0, stderr);
             const keyed = stderr.replace(/ time=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?=\n)/g,
                 (_, time) => { assert.equal(new Date(time).toISOString(), time); return ""; });
-            assert.equal(keyed, refused === null ? "" : "jarvis: " + refused + "\n");
+            assert.equal(keyed, refused === null ? "" : "jarvis: warn " + refused + "\n");
             if (refused !== null) assert.notEqual(keyed, stderr, "daemon refusals carry wall time");
         } finally {
             clearTimeout(timeout);
