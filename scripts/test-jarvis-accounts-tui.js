@@ -583,15 +583,15 @@ process.execve(process.execPath,[process.execPath,${JSON.stringify(path.join(tre
     keyRefused(plugin);
     await control("backend/Accounts.js", "sign-in-terminal-required", 'if (process.stdin.isTTY !== true)',
         'if (false)', terminalRequired);
-    await control("AccountProviders.js", "sign-in-copilot-row", 'command: null, signIn: ["copilot", "login"] }',
-        'command: null }', signInProviders);
+    await control("AccountProviders.js", "sign-in-copilot-row", ', signIn: ["copilot", "login"] }',
+        ' }', signInProviders);
     await control("AccountProviders.js", "sign-in-copilot-argv", 'signIn: ["copilot", "login"]',
         'signIn: ["copilot", "auth", "login"]', successfulSignIn);
     await control("backend/Accounts.js", "sign-in-copilot-marker", '(account.state.kind === "unchecked" && account.marker === "present")',
         'account.state.kind === "unchecked"', incompleteSignIn);
     await control("backend/Accounts.js", "sign-in-provider-refusal", 'if (row.kind !== "cli" || !Array.isArray(row.signIn)) fail("sign-in=provider");',
         '', keyRefused);
-    await control("AccountProviders.js", "sign-in-pi-row", 'command: null, signIn: ["pi",', 'command: null, unused: ["pi",', signInProviders);
+    await control("AccountProviders.js", "sign-in-pi-row", 'signIn: ["pi",', 'unused: ["pi",', signInProviders);
     await control("AccountProviders.js", "sign-in-pi-no-tools", '"--no-approve", "--no-tools", "--no-mcp"] }',
         '"--no-approve", "--no-mcp"] }', successfulSignIn);
     await control("backend/Accounts.js", "sign-in-pi-model-list", 'if (row.id === "pi") account.state = await this.piState(entry.directory);',

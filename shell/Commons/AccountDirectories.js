@@ -28,10 +28,12 @@
 // variable for another harness, so the other rows name none.
 var HARNESSES = [
     { id: "claude", folder: "claude", home: ".claude", variable: "CLAUDE_CONFIG_DIR", marker: ".credentials.json",
+        statusCommand: ["claude", "auth", "status"],
         outranks: ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
             "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"],
         strays: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] },
-    { id: "codex", folder: "codex", home: ".codex", variable: "CODEX_HOME", marker: "auth.json" },
+    { id: "codex", folder: "codex", home: ".codex", variable: "CODEX_HOME", marker: "auth.json",
+        statusCommand: ["codex", "login", "status"] },
     { id: "copilot", folder: "copilot", home: ".copilot", variable: "COPILOT_HOME", marker: "config.json" },
     { id: "pi", folder: "pi", accountSubdir: "agent", home: ".pi/agent", variable: "PI_CODING_AGENT_DIR", marker: "auth.json" }
 ];
@@ -41,6 +43,39 @@ function harness(id) {
     for (var i = 0; i < HARNESSES.length; i++)
         if (HARNESSES[i].id === id) return HARNESSES[i];
     return null;
+}
+
+// Only the vendor CLI opens its own login store. Status is a local sign-in
+// hint, not proof that the next inference will work.
+// https://code.claude.com/docs/en/cli-reference
+// https://github.com/openai/codex/blob/main/codex-rs/cli/src/login.rs
+function loginStatus(id, result) {
+    if (result.error || result.signal || (result.status !== 0 && result.status !== 1)) {
+        var code = result.error && result.error.code;
+        return { kind: "unavailable", reason: code === "ENOENT" ? "command-missing"
+            : code === "ETIMEDOUT" ? "command-timeout" : "command-failed" };
+    }
+    if (id === "claude") {
+        var value;
+        try { value = JSON.parse(result.stdout); } catch (_) { return { kind: "unavailable", reason: "status-reply" }; }
+        if (!value || typeof value !== "object" || typeof value.loggedIn !== "boolean"
+            || value.loggedIn !== (result.status === 0)) return { kind: "unavailable", reason: "status-reply" };
+        if (!value.loggedIn) return { kind: "found" };
+        var email = value.email == null ? "" : value.email;
+        var plan = value.subscriptionType == null ? "" : value.subscriptionType;
+        if ((email !== "" && (typeof email !== "string" || email.length > 80 || /[\x00-\x1f\x7f]/.test(email) || !/^[^ @]+@[^ @]+\.[^ @]+$/.test(email)))
+            || ["", "pro", "max", "team", "enterprise", "free", "api"].indexOf(plan) < 0)
+            return { kind: "unavailable", reason: "status-identity" };
+        return { kind: "signed-in", email: email, plan: plan };
+    }
+    // Codex documents status on stderr. Since 0.167.0 a saved API key
+    // prints two lines; neither reply nor the masked suffix leaves this judge.
+    var text = result.stderr.toString("utf8").trim();
+    if (result.status === 1 && text === "Not logged in") return { kind: "found" };
+    if (result.status === 0 && (/^Logged in using (ChatGPT|an API key(?: - .*)?|access token|personal access token|workload identity|Amazon Bedrock API key|Amazon Bedrock AWS access keys)$/.test(text)
+        || /^API key configured - [^\r\n]+\r?\nAuthentication is checked when you send a request\.$/.test(text)))
+        return { kind: "signed-in", email: "", plan: "" };
+    return { kind: "unavailable", reason: "status-reply" };
 }
 
 /**

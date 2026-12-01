@@ -38,11 +38,12 @@ function create(root,{choices=["Install without review"],settings={agent:"claude
  const runtimeParent=protectedParent();
  const protectedRoot=fs.mkdtempSync(path.join(runtimeParent,"vgs-review-fixture-"));owned.add(protectedRoot);
  for(const dir of ["tools","home","tmp","config/vgshell","db/local","hooks","state","data"])fs.mkdirSync(path.join(root,dir),{recursive:true,mode:0o700});
+ fs.mkdirSync(path.join(root,"home/.codex"),{mode:0o700});
  fs.mkdirSync(path.join(protectedRoot,"runtime"),{mode:0o700});
  fs.mkdirSync(path.join(protectedRoot,"cache"),{mode:0o700});fs.symlinkSync(path.join(protectedRoot,"cache"),path.join(root,"cache"));
  fs.symlinkSync(path.join(protectedRoot,"runtime"),path.join(root,"run"));
  fs.symlinkSync(protectedRoot,path.join(root,"protected"));
- for(const tool of ["bash","python3","readlink","dirname","cat","head","stat","awk","grep","sort","df","uname","findmnt","flock","sleep","mktemp","mkdir","mv","ln","cp","basename","rm","chmod","diff","env","id","date","sed","tail","wc","tr","script","timeout",...(gitStandIn?[]:["git"])]){
+ for(const tool of ["bash","python3","readlink","dirname","cat","head","stat","awk","grep","sort","df","uname","findmnt","flock","sleep","mktemp","mkdir","mv","ln","cp","basename","rm","chmod","diff","env","id","date","sed","tail","wc","tr","script","timeout","setpriv",...(gitStandIn?[]:["git"])]){
   const found="/usr/bin/"+tool;fs.accessSync(found,fs.constants.X_OK);fs.symlinkSync(found,path.join(root,"tools",tool));
  }
  fs.symlinkSync(node,path.join(root,"tools/node"));

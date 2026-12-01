@@ -1,0 +1,9 @@
+{
+  "package": "1password",
+  "pkgbase": "1password",
+  "old": "1",
+  "expect": "clean",
+  "source": "Reduced replay of the policy template fill in 1password's AUR PKGBUILD lines 37–41, reported in VGS-2801.",
+  "install": "none",
+  "installerRisk": false
+}

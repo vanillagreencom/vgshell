@@ -1,0 +1,4 @@
+pkgbase = voxtype-bin
+	pkgver = 1
+	install = advice.install
+pkgname = voxtype-bin

@@ -46,6 +46,51 @@ function output(argv, env) {
     return r.stdout;
 }
 
+// Package checks and review account probes share one isolated query owner.
+// The caller owns cancellation and consumes the captured buffers.
+function runOwnedQuery(argv, timeout, { cwd, env, own, maxBytes = Infinity }) {
+    const graceMs = 5000;
+    return new Promise(resolve => {
+        const child = cp.spawn("env", ["--default-signal=TERM,INT,HUP", "setpriv", "--pdeathsig", "TERM", "--", path.join(__dirname, "owned-group.py"), String(process.pid), String(graceMs / 1000), ...argv], {
+            cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true
+        });
+        const chunks = [], errors = [];
+        let error = null, bytes = 0, grace = null;
+        const stop = () => {
+            if (grace !== null || child.pid === undefined) return;
+            // The owner alone delivers TERM so a second delivery cannot
+            // interrupt responsive cleanup. KILL is the outer bound.
+            child.kill("SIGTERM");
+            grace = setTimeout(() => {
+                try { process.kill(-child.pid, "SIGKILL"); }
+                catch (error) { if (error.code !== "ESRCH") throw error; }
+            }, graceMs);
+        };
+        const timer = setTimeout(() => { error ||= { code: "ETIMEDOUT" }; stop(); }, timeout);
+        const release = own(child, stop);
+        const receive = (into, chunk) => {
+            bytes += chunk.length;
+            if (bytes <= maxBytes && error === null) into.push(chunk);
+            else {
+                if (maxBytes !== Infinity) chunk.fill(0);
+                error ||= { code: "ENOBUFS" };
+                stop();
+            }
+        };
+        child.stdout.on("data", chunk => receive(chunks, chunk));
+        child.stderr.on("data", chunk => receive(errors, chunk));
+        child.on("error", e => { error ||= e; });
+        child.on("close", (status, signal) => {
+            clearTimeout(timer);
+            if (grace !== null) clearTimeout(grace);
+            const interrupted = release();
+            const stdout = Buffer.concat(chunks), stderr = Buffer.concat(errors);
+            if (maxBytes !== Infinity) for (const chunk of [...chunks, ...errors]) chunk.fill(0);
+            resolve({ status, signal, interrupted, error, stdout, stderr });
+        });
+    });
+}
+
 // The settings snapshot retains raw bytes for compare-before-write. Only
 // ConfigLogic supplies the migrated/effective policy, including absence.
 function settingsRead() {
@@ -165,17 +210,23 @@ function foundAgents(settings) {
 // command the terminal's group runs then.
 let foreground = null;
 let signalsOwned = false;
-function ownForeground(child) {
+function ownForeground(child, stop = null) {
     if (!signalsOwned) {
         signalsOwned = true;
-        for (const signal of ["SIGINT", "SIGHUP"]) process.on(signal, () => { if (foreground !== null) foreground.interrupted = signal; });
+        for (const signal of ["SIGINT", "SIGHUP"]) process.on(signal, () => {
+            if (foreground !== null) {
+                foreground.interrupted ||= signal;
+                foreground.stop?.();
+            }
+        });
         process.on("SIGTERM", () => {
             if (foreground === null) process.exit(143);
-            foreground.interrupted = "SIGTERM";
-            foreground.child.kill("SIGTERM");
+            foreground.interrupted ||= "SIGTERM";
+            if (foreground.stop) foreground.stop();
+            else foreground.child.kill("SIGTERM");
         });
     }
-    foreground = { child, interrupted: null };
+    foreground = { child, stop, interrupted: null };
     return foreground;
 }
 function releaseForeground(slot) { if (foreground === slot) foreground = null; }
@@ -464,7 +515,8 @@ function copyView(view, evidence, bootstrapClone) {
         assertCloneOutsideWriteRoots(clone, evidence);
         const folder = path.join(evidence, "build", base);
         fs.mkdirSync(folder, { mode: 0o700 });
-        const copied = query([commandFile("python3"), path.join(__dirname, "pkg-review-copy.py"), clone, folder]);
+        const delta = path.join(evidence, "recipe", base + ".diff");
+        const copied = query([commandFile("python3"), path.join(__dirname, "pkg-review-copy.py"), clone, folder, ...(bootstrapClone ? [] : [delta])]);
         if (copied.error || copied.status !== 0)
             throw new Error("The tracked AUR build files could not be copied.", { cause: copied.error ? "copy=unstarted error=" + copied.error.code : copied.stderr.trim() || "copy=failed status=" + (copied.status ?? copied.signal) });
         const snapshot = JSON.parse(copied.stdout);
@@ -477,21 +529,12 @@ function copyView(view, evidence, bootstrapClone) {
         const own = names.every(name => judge.publisher(name, true, published.names) === "vgs");
         if (own) {
             fs.rmSync(folder, { recursive: true });
+            if (snapshot.compared) fs.unlinkSync(delta);
             bases.push({ base, names, fields, tree: snapshot.tree, published: true });
             continue;
         }
         for (const link of snapshot.symlinks) links.push({ base, ...link });
-        let diff = null;
-        if (!bootstrapClone) {
-            try {
-                const file = fs.realpathSync(path.join(view, base + ".diff"));
-                const stat = fs.statSync(file);
-                if (!stat.isFile()) throw new Error("The AUR recipe diff is not a file.");
-                diff = fs.readFileSync(file);
-                fs.writeFileSync(path.join(evidence, "recipe", base + ".diff"), diff, { mode: 0o600 });
-            } catch (error) { if (error.code !== "ENOENT") throw error; }
-        }
-        bases.push({ base, names, fields, folder, tree: snapshot.tree, diff: diff !== null });
+        bases.push({ base, names, fields, folder, tree: snapshot.tree, compared: snapshot.compared });
     }
     fs.writeFileSync(path.join(evidence, "symlinks.txt"), links.map(link => JSON.stringify(link)).join("\n") + "\n", { mode: 0o600 });
     return bases;
@@ -647,11 +690,8 @@ function accountOwners() {
 function discoveredFolders() {
     const h = home(), { rule: accountRule, folders: accountFolders } = accountOwners();
     return accountFolders({ home: h, config: process.env.XDG_CONFIG_HOME || path.join(h, ".config"),
-        data: process.env.XDG_DATA_HOME || path.join(h, ".local/share"), env: accountRule.accountVariables(name => process.env[name]), followLinks: true }).folders;
+        data: process.env.XDG_DATA_HOME || path.join(h, ".local/share"), env: accountRule.accountVariables(name => process.env[name]), followLinks: true });
 }
-// The account PLAN's agent runs on, read where the agent starts, in paru's
-// file-manager step.
-function agentAccount(plan, saved) { return judge.reviewAccount(plan.agent, saved, discoveredFolders()); }
 // The environment AGENT starts with on ACCOUNT, from ENV: unchanged
 // without an account, else without the variables its harness ranks above
 // a chosen folder's sign-in, or only its strays on automatic, and with the
@@ -667,11 +707,78 @@ function agentEnvironment(agent, account, env) {
     else out[row.variable] = account.directory;
     return out;
 }
+// As in Jarvis, the harness alone opens its login store. Bound each local
+// status read; it can report identity, which never enters logs or results.
+function folderStatus(directory) {
+    try {
+        return fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() ? "present" : "missing";
+    } catch (error) {
+        if (error.code === "ENOTDIR") return "missing";
+        if (!error.code) throw error;
+        return "unreadable";
+    }
+}
+async function accountStatus(plan, account, deadline) {
+    const rule = accountOwners().rule, row = rule.harness(plan.agent);
+    // A saved command can name a different store or a local model. The
+    // vendor's bare status call cannot establish that command's sign-in.
+    if (plan.state !== "agent" || !row?.statusCommand) return { kind: "unchecked" };
+    if (account.state === "missing") return { kind: "missing" };
+    if (account.state !== "account") return { kind: "unchecked" };
+    const env = agentEnvironment(plan.agent, account, process.env);
+    // Automatic can name a gateway or cloud provider through the environment
+    // instead of a folder sign-in. A local status read cannot rule it out.
+    if (!account.chosen && row.outranks?.some(name => env[name])) return { kind: "unchecked" };
+    if (plan.agent === "codex") {
+        const folder = folderStatus(account.directory);
+        if (folder === "missing") return { kind: "missing" };
+        if (folder === "unreadable") return { kind: "unavailable", reason: "folder-unreadable" };
+    }
+    const command = commandFile(row.statusCommand[0]), remaining = Math.ceil(deadline - performance.now());
+    if (command === null) return { kind: "unavailable", reason: "command-missing" };
+    if (remaining <= 0) return { kind: "unavailable", reason: "command-timeout" };
+    const result = await runOwnedQuery([command, ...row.statusCommand.slice(1)], remaining, {
+        cwd: home(), env, maxBytes: 64 * 1024,
+        own(child, stop) {
+            const slot = ownForeground(child, stop);
+            return () => { releaseForeground(slot); return slot.interrupted; };
+        }
+    });
+    try {
+        // A deadline can kill the group owner before it handles TERM.
+        // Only a signal recorded on the review owner cancels the review.
+        if (result.interrupted) return { kind: "cancelled", status: 128 + os.constants.signals[result.interrupted] };
+        const { kind, reason } = rule.loginStatus(plan.agent, result);
+        return { kind, reason };
+    }
+    finally { result.stdout?.fill(0); result.stderr?.fill(0); }
+}
+async function signedInFallback(plan, account, { folders, partial }, tried, deadline) {
+    const agents = [plan.agent, ...judge.REVIEW_AGENTS.map(row => row.id).filter(id => id !== plan.agent)];
+    let incomplete = partial;
+    for (const agent of agents) {
+        if (tried.includes(agent)) continue;
+        const next = agent === plan.agent ? plan : judge.reviewPlan({ agent }, foundAgents({}));
+        if (next.state !== "agent" && next.state !== "command") continue;
+        for (const folder of folders) {
+            if (folder.provider !== agent || (agent === plan.agent && folder.directory === account.directory)) continue;
+            const state = folderStatus(folder.directory);
+            if (state === "unreadable") incomplete ||= "folder-unreadable";
+            if (state !== "present") continue;
+            const candidate = judge.reviewAccount(agent, folder.directory, folders);
+            const status = await accountStatus(next, candidate, deadline);
+            if (status.kind === "cancelled") return status;
+            if (status.kind === "signed-in") return { kind: "fallback", plan: next, account: candidate };
+            if (status.kind === "unavailable") incomplete ||= status.reason;
+        }
+    }
+    return incomplete ? { kind: "unavailable", reason: incomplete } : { kind: "none" };
+}
 // The review settings' account offers for SETTINGS' agent, the one the
 // review would start: each { directory, shown } discovery lists for it.
 function accountChoices(settings) {
     const plan = judge.reviewPlan(settings, foundAgents(settings));
-    return plan.agent === null ? [] : discoveredFolders().filter(folder => folder.provider === plan.agent)
+    return plan.agent === null ? [] : discoveredFolders().folders.filter(folder => folder.provider === plan.agent)
         .map(folder => ({ directory: folder.directory, shown: shownFolder(folder.directory) }));
 }
 // How the review would read SETTINGS' saved account, for the editor's
@@ -682,7 +789,7 @@ function savedAccount(settings) {
     const saved = settings.account || "";
     if (saved === "") return { state: "automatic" };
     const plan = judge.reviewPlan(settings, foundAgents(settings));
-    const account = judge.reviewAccount(plan.agent, saved, discoveredFolders());
+    const account = judge.reviewAccount(plan.agent, saved, discoveredFolders().folders);
     if (account.state === "missing") return { state: "missing", shown: shownFolder(saved) };
     return account.state === "account" && account.directory === saved ? { state: "chosen", shown: shownFolder(saved) } : { state: "automatic" };
 }
@@ -708,6 +815,27 @@ const NO_AGENT = "No review agent could run.";
 // The statuses of the agent-run wrapper whose agent ended by Ctrl-C, a
 // hangup or TERM, 128 plus the signal's number, as bash reports them.
 const STOP_STATUSES = new Set(["SIGINT", "SIGHUP", "SIGTERM"].map(name => 128 + os.constants.signals[name]));
+// A prior paru step can leave an authorization this user's later
+// processes reuse. Neither the status probe nor the reviewer runs while
+// one is live. A failed drop passes only when its check finds none held.
+function dropReviewAuthorizations() {
+    for (const elevator of managers.ELEVATORS) {
+        const drop = managers.CREDENTIAL_DROPS[elevator];
+        if (drop === null || !onPath(elevator) || !onPath(drop.argv[0])) continue;
+        const dropped = query([commandFile(drop.argv[0]), ...drop.argv.slice(1)]);
+        const ran = result => !result.error && !result.signal;
+        if (ran(dropped) && dropped.status === 0) continue;
+        let failed = dropped, step = "drop";
+        if (ran(dropped) && drop.unended !== null && dropped.stderr.startsWith(drop.unended.stderr)) {
+            const check = drop.unended.check.map(word => word === "{process}" ? processSubject() : word);
+            failed = query([commandFile(check[0]), ...check.slice(1)]);
+            step = "check";
+            if (ran(failed) && drop.unended.unheld.includes(failed.status)) continue;
+        }
+        throw new Error("VGS could not end the saved " + elevator + " authorization before the review.", { cause: step + "=" + (failed.error ? "unstarted error=" + failed.error.code
+            : "status=" + (failed.status ?? failed.signal) + (failed.stderr.trim() ? " " + failed.stderr.trim().replace(/\s+/g, " ") : "")) });
+    }
+}
 // { cancelled, status }, { verdict } or { failure }, failureSentence's
 // sentence. The agent starts with the one variable of its ACCOUNT's
 // harness set to that folder, beside the user's own environment; the
@@ -727,28 +855,6 @@ async function agentAttempt(run, pristine, plan, names, account) {
         const env = agentEnvironment(plan.agent, account, process.env);
         const shown = await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
         if (shown.cancelled) return shown;
-        // An earlier paru step's elevation can leave an authorization this
-        // user's later processes reuse. No agent runs while one is live:
-        // each elevator on PATH runs its PackageManagers.CREDENTIAL_DROPS
-        // argv, as written. A drop whose own command is absent, pkcheck
-        // without polkit, has none to end; one that could not run passes
-        // only when its check shows no authorization held.
-        for (const elevator of managers.ELEVATORS) {
-            const drop = managers.CREDENTIAL_DROPS[elevator];
-            if (drop === null || !onPath(elevator) || !onPath(drop.argv[0])) continue;
-            const dropped = query([commandFile(drop.argv[0]), ...drop.argv.slice(1)]);
-            const ran = result => !result.error && !result.signal;
-            if (ran(dropped) && dropped.status === 0) continue;
-            let failed = dropped, step = "drop";
-            if (ran(dropped) && drop.unended !== null && dropped.stderr.startsWith(drop.unended.stderr)) {
-                const check = drop.unended.check.map(word => word === "{process}" ? processSubject() : word);
-                failed = query([commandFile(check[0]), ...check.slice(1)]);
-                step = "check";
-                if (ran(failed) && drop.unended.unheld.includes(failed.status)) continue;
-            }
-            throw new Error("VGS could not end the saved " + elevator + " authorization before the review.", { cause: step + "=" + (failed.error ? "unstarted error=" + failed.error.code
-                : "status=" + (failed.status ?? failed.signal) + (failed.stderr.trim() ? " " + failed.stderr.trim().replace(/\s+/g, " ") : "")) });
-        }
         const ended = await interactive([commandFile("bash"), path.join(__dirname, "pkg-review.sh"), "agent-run", capture, ...launch.argv, prompt], { cwd: launch.cwd, env });
         if (ended.signal) return { cancelled: true, status: 128 + (os.constants.signals[ended.signal] || 2) };
         if (STOP_STATUSES.has(ended.status)) return { cancelled: true, status: ended.status };
@@ -795,7 +901,9 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
         const installed = installedVersions(names, config);
         for (const base of pending) {
             lines.push(...base.names.map(name => "aur " + name + " ? ?"));
-            lines.push("recipe " + base.base + " " + (base.diff ? "changed" : "new"));
+            const first = base.names.filter(name => installed.get(name) === null);
+            lines.push("recipe " + base.base + " " + (first.length === base.names.length ? "new" : base.compared ? "compared" : "unbased"));
+            if (first.length < base.names.length) lines.push(...first.map(name => "first-install " + name));
             const scripts = installEvidence(base, installed, db, pristine);
             lines.push(...scripts.lines); deterministic.push(...scripts.risks);
         }
@@ -817,17 +925,61 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
         // The agents this review already tried, never offered again.
         const tried = [];
         for (;;) {
-            let failure;
+            let failure, noSignedIn = false;
             if (["agent", "command"].includes(plan.state)) {
-                const attempt = await agentAttempt(run, pristine, plan, names, agentAccount(plan, saved));
-                if (attempt.cancelled) return cancelled(run, attempt.status);
-                if (attempt.verdict) { verdict = attempt.verdict; break; }
-                failure = attempt.failure;
+                const discovery = discoveredFolders();
+                let account = judge.reviewAccount(plan.agent, saved, discovery.folders);
+                dropReviewAuthorizations();
+                // Share Jarvis's five-second command bound across this scan,
+                // so a list of stale folders cannot stall the update.
+                const deadline = performance.now() + 5000;
+                const status = await accountStatus(plan, account, deadline);
+                if (status.kind === "cancelled") return cancelled(run, status.status);
+                const fallback = ["found", "missing"].includes(status.kind)
+                    ? await signedInFallback(plan, account, discovery, tried, deadline) : { kind: "unchecked" };
+                if (fallback.kind === "cancelled") return cancelled(run, fallback.status);
+                const unavailable = [status, fallback].find(result => result.kind === "unavailable");
+                if (unavailable)
+                    process.stderr.write("vgshell: review-diagnostic: account-verification=" + unavailable.reason + "\n");
+                if (fallback.kind === "fallback") {
+                    if (plan.agent !== fallback.plan.agent) tried.push(plan.agent);
+                    plan = fallback.plan;
+                    account = fallback.account;
+                } else if (status.kind === "found" && fallback.kind === "unavailable") {
+                    noSignedIn = true;
+                    const cause = {
+                        "command-timeout": "a sign-in check timed out",
+                        "entry-limit": "account discovery reached its limit",
+                        "parent-unreadable": "an account search folder could not be read",
+                        "folder-unreadable": "an account folder could not be read",
+                        "command-missing": "a sign-in check command was not found",
+                        "command-failed": "a sign-in check failed",
+                        "status-reply": "a sign-in check returned an unreadable reply",
+                        "status-identity": "a sign-in check returned unreadable account information"
+                    }[fallback.reason];
+                    failure = "Review account verification was unavailable: " + cause + ".";
+                } else if (status.kind === "found") {
+                    noSignedIn = true;
+                    failure = "No signed-in review account could be found; sign in to a review account and try again.";
+                } else if (status.kind === "missing") {
+                    account = { state: "missing", directory: account.directory };
+                }
+                if (!noSignedIn) {
+                    const attempt = await agentAttempt(run, pristine, plan, names, account);
+                    if (attempt.cancelled) return cancelled(run, attempt.status);
+                    if (attempt.verdict) {
+                        if (fallback.kind === "fallback") resultLine("Review switched to " + plan.label + " on the signed-in account in " + shownFolder(account.directory) + ".");
+                        verdict = attempt.verdict;
+                        break;
+                    }
+                    failure = attempt.failure;
+                }
             } else failure = plan.state === "missing" ? plan.label + " is not installed." : "No review agent is installed.";
             if (plan.agent !== null) tried.push(plan.agent);
-            const other = judge.REVIEW_AGENTS.find(agent => !tried.includes(agent.id) && available(agent.id));
+            const other = noSignedIn ? undefined : judge.REVIEW_AGENTS.find(agent => !tried.includes(agent.id) && available(agent.id));
             const none = other === undefined && plan.state !== "none" ? NO_AGENT : "";
-            answer = await ui("agent-failed", failure, other ? other.label : "", none);
+            const exhausted = noSignedIn ? "" : none;
+            answer = await ui("agent-failed", failure, other ? other.label : "", exhausted);
             if (answer.cancelled) return cancelled(run, answer.status);
             if (other && answer.value === "Use " + other.label) {
                 plan = judge.reviewPlan({ agent: other.id, command: "" }, foundAgents({}));
@@ -837,7 +989,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             if (answer.value === "Install without review") break;
             if (answer.value !== "Skip AUR packages") refuse("review=choice-invalid");
             // A line of its own: failureLines cuts one line at FAILURE_LINE_MAX.
-            return outcome(run, { kind: "skipped", sentence: (none || failure) + "\nYou chose to skip the AUR packages." });
+            return outcome(run, { kind: "skipped", sentence: (exhausted || failure) + "\nYou chose to skip the AUR packages." });
         }
         const concerns = new Map();
         for (const flag of [...(verdict?.flags || []), ...deterministic]) {
@@ -992,4 +1144,4 @@ async function bootstrap(tree) {
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
 module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles,
-    refuseFileManagerFlags, resultLine, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };
+    refuseFileManagerFlags, resultLine, runOwnedQuery, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };

@@ -626,7 +626,7 @@ world(async () => {
     };
     absentFolder(Accounts);
     await mutant("backend/Accounts.js", "absent-folder-probed", 'if (opened.kind === "absent") return null;',
-        'if (opened.kind === "absent") { if (row.command !== null) this.run(row.command[0], row.command.slice(1), { [harness(row.id).variable]: candidate.directory }); return null; }',
+        'if (opened.kind === "absent") { const command = harness(row.id).statusCommand; if (command) this.run(command[0], command.slice(1), { [harness(row.id).variable]: candidate.directory }); return null; }',
         folder => absentFolder(judgeIn(folder)));
     controls++;
     cases++;
@@ -1170,8 +1170,8 @@ world(async () => {
     for (const [name, needle, replacement, check] of [
         ["marker-open", "const stat = fs.lstatSync(markerPath);", "const stat = (fs.readFileSync(markerPath), fs.lstatSync(markerPath));",
             Judge => discovery(new Judge(directory, { ...env, CODEX_HOME: explicit, OPENAI_API_KEY: privateValue }))],
-        ["marker-first", "const result = this.run(row.command[0], row.command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);",
-            "fs.lstatSync(path.join(candidate.directory, harness(row.id).marker));\n        const result = this.run(row.command[0], row.command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);",
+        ["marker-first", "const result = this.run(command[0], command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);",
+            "fs.lstatSync(path.join(candidate.directory, harness(row.id).marker));\n        const result = this.run(command[0], command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);",
             Judge => discovery(new Judge(directory, { ...env, CODEX_HOME: explicit, OPENAI_API_KEY: privateValue }))],
 
         ["manual", "for (const item of this.added())", "for (const item of [])",
@@ -1188,14 +1188,15 @@ world(async () => {
                 judge.discover(); done({ kind: "inference", text: "OK" }); assert.deepEqual(await pending, { kind: "superseded" }); }],
         ["vendor-token", "return /(claude[ -]?code|codex|copilot|oauth|refresh[ _-]?token|access[ _-]?token)/.test(text);", "return false;",
             Judge => assert.deepEqual(new Judge(directory, env).keyItems().map(item => item.label), ["Other tool API key"])],
-        ["login-is-not-inference", 'return { kind: "signed-in", email, plan };', 'return { kind: "verified", email, plan };',
+        ["login-is-not-inference", 'return { kind: "signed-in", email: email, plan: plan };', 'return { kind: "verified", email: email, plan: plan };',
             Judge => discovery(new Judge(directory, { ...env, CODEX_HOME: explicit, OPENAI_API_KEY: privateValue }))],
         ["child-environment", "this.env = childEnvironment(env);", "this.env = env;",
             Judge => { const before = calls("cli-calls").length;
                 new Judge(directory, { ...env, OPENAI_API_KEY: privateValue }).discover();
                 for (const call of calls("cli-calls").slice(before)) assert.equal(call.env.OPENAI_API_KEY, undefined); }]
     ]) {
-        await mutant("backend/Accounts.js", name, needle, replacement, folder => check(require(path.join(folder, "backend/Accounts.js")).Accounts));
+        const owner = name === "login-is-not-inference" ? "shell/Commons/AccountDirectories.js" : "backend/Accounts.js";
+        await mutant(owner, name, needle, replacement, folder => check(require(path.join(folder, "backend/Accounts.js")).Accounts));
         controls++;
     }
     await mutant("backend/Secrets.js", "metadata-only", '"get-property",', '"call",', folder =>

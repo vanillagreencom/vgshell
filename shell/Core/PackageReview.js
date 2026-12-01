@@ -186,7 +186,8 @@ function reviewCommand(plan, review) {
 // Automatic takes the harness's own choice: the folder its variable names
 // in this environment, else its default. A saved folder listed for another
 // agent belongs to that agent, so it leaves this one automatic. A saved
-// folder that is gone never selects another account.
+// folder that is gone has no initial account; the review runtime owns
+// any fallback after it checks sign-in.
 function reviewAccount(agent, saved, folders) {
     if (reviewAgentRow(agent) === null) return { state: "none" };
     var own = folders.filter(function (folder) { return folder.provider === agent; });
@@ -288,8 +289,9 @@ function scriptLines(text) {
 }
 
 function riskyScriptLine(line) {
-    // A quoted printf assignment can hide a setuid payload; exempt only stdout %s formats and echo without active expansion, pipes or redirection.
-    if (!/[<>|`]|\$\(/.test(line) && /^(?:echo|printf (?:'%s(?:\\n)?'|"%s(?:\\n)?"))(?: (?:'[^']*'|"(?:[^"\\$]|\\[^$])*"))+;?$/.test(line)) return false;
+    // A plain variable read can change the message, but cannot run its
+    // contents. Keep substitutions, printf assignments and writes in scope.
+    if (/^(?:echo|printf (?:'%s(?:\\n)?'|"%s(?:\\n)?"))(?: (?:'[^']*'|"(?:[^"\\$`]|\\.|[$](?=[a-zA-Z_]))*"))+;?$/.test(line)) return false;
     for (var i = 0; i < INSTALL_SCRIPT_RISKS.length; i++)
         if (INSTALL_SCRIPT_RISKS[i].test(line)) return true;
     return false;

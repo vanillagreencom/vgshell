@@ -150,7 +150,7 @@
 //
 // A check holds flock on $XDG_RUNTIME_DIR/vgshell/pkg-check.lock until it
 // exits, so a second one waits for the first. Each query runs in its own
-// process group, which gets SIGTERM and, KILL_GRACE_MS later, SIGKILL when
+// process group, which gets SIGTERM and, after its cleanup grace, SIGKILL when
 // the query passes its row's timeout or the check itself is stopped by a
 // signal; a stopped check exits only after every group has ended, so it
 // releases the lock with no query left running. The queries run at once,
@@ -218,7 +218,6 @@ const SHIPPED_CONFIG = path.join(repo, "config", "shell.json");
 // A picker's list and fzf's answer: a system's whole repository fits.
 const LIST_BUFFER = 256 * 1024 * 1024;
 const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
-const KILL_GRACE_MS = 5000;
 // The seconds one owner or installed query may take: a package database
 // query reads local files.
 const QUERY_TIMEOUT = 30;
@@ -290,7 +289,7 @@ function holdCheckLock(dir) {
 }
 
 // Every running query's process group: its leader's pid mapped to the
-// function that signals the whole group.
+// function that stops the group.
 const liveGroups = new Map();
 // The exit status of a check a signal stopped, or null while none has.
 let stopStatus = null;
@@ -302,64 +301,32 @@ function stopQueries(signal) {
     if (stopStatus !== null) return;
     stopStatus = 128 + os.constants.signals[signal];
     if (liveGroups.size === 0) process.exit(stopStatus);
-    for (const signalGroup of liveGroups.values()) signalGroup("SIGTERM");
-    setTimeout(() => {
-        for (const signalGroup of liveGroups.values()) signalGroup("SIGKILL");
-    }, KILL_GRACE_MS).unref();
+    for (const stop of liveGroups.values()) stop();
 }
 
-// Run CHECK's argv and resolve to what it printed means: `{ packages }` or
-// `{ error }`, judged by the table's checkOutcome.
-function runCheck(check) {
-    return new Promise(resolve => {
-        if (!path.isAbsolute(check.argv[0]) && !onPath(check.argv[0])) {
-            resolve({ error: "absent=" + check.argv[0] });
-            return;
+// Judge only package-check replies here, not review account status.
+async function runCheck(check) {
+    if (!path.isAbsolute(check.argv[0]) && !onPath(check.argv[0])) return { error: "absent=" + check.argv[0] };
+    const { runOwnedQuery } = require("./lib/pkg-review.js");
+    const result = await runOwnedQuery(check.argv, check.timeout * 1000, {
+        cwd: process.env.HOME || "/",
+        env: Object.assign({}, process.env, { LC_ALL: "C" }),
+        own(child, stop) {
+            if (child.pid !== undefined) liveGroups.set(child.pid, stop);
+            return () => { liveGroups.delete(child.pid); return null; };
         }
-        const child = childProcess.spawn("env", ["--default-signal=TERM,INT,HUP", "setpriv", "--pdeathsig", "TERM", "--", path.join(__dirname, "lib", "owned-group.py"), String(process.pid), String(KILL_GRACE_MS / 1000), ...check.argv], {
-            cwd: process.env.HOME || "/",
-            env: Object.assign({}, process.env, { LC_ALL: "C" }),
-            stdio: ["ignore", "pipe", "pipe"],
-            detached: true
-        });
-        const chunks = [];
-        const errors = [];
-        let timedOut = false;
-        let failed = null;
-        const signalGroup = signal => {
-            try {
-                // The owner alone delivers TERM so a second delivery cannot
-                // interrupt a responsive query's cleanup. KILL is the bound.
-                if (signal === "SIGTERM") child.kill(signal);
-                else process.kill(-child.pid, signal);
-            } catch (e) {
-                if (e.code !== "ESRCH") throw e;
-            }
-        };
-        let grace = null;
-        const timer = setTimeout(() => {
-            timedOut = true;
-            signalGroup("SIGTERM");
-            grace = setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
-        }, check.timeout * 1000);
-        if (child.pid !== undefined) liveGroups.set(child.pid, signalGroup);
-        child.stdout.on("data", chunk => chunks.push(chunk));
-        child.stderr.on("data", chunk => errors.push(chunk));
-        child.on("error", e => { failed = e.code; });
-        child.on("close", (status, signal) => {
-            clearTimeout(timer);
-            if (grace !== null) clearTimeout(grace);
-            liveGroups.delete(child.pid);
+    }).then(result => {
             if (stopStatus !== null) {
                 if (liveGroups.size === 0) process.exit(stopStatus);
-                return;
+                return null;
             }
-            if (timedOut) resolve({ error: "timeout=" + check.timeout });
-            else if (failed !== null) resolve({ error: "spawn=" + failed });
-            else if (signal !== null) resolve({ error: "signal=" + signal });
-            else resolve(table.checkOutcome(check, status, Buffer.concat(chunks).toString("utf8"), Buffer.concat(errors).toString("utf8")));
-        });
+            return result;
     });
+    if (result === null) return new Promise(() => {});
+    if (result.error?.code === "ETIMEDOUT") return { error: "timeout=" + check.timeout };
+    if (result.error) return { error: "spawn=" + result.error.code };
+    if (result.signal !== null) return { error: "signal=" + result.signal };
+    return table.checkOutcome(check, result.status, result.stdout.toString("utf8"), result.stderr.toString("utf8"));
 }
 
 // One source's result row.
