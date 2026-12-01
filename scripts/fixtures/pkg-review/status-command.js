@@ -18,7 +18,10 @@ function handleStatus(name, args) {
     if (signedIn === "hang") {
         const marker = path.join(process.env.REVIEW_WORLD, "account-status-worker");
         require("node:child_process").spawn(process.execPath, ["-e",
-            'require("node:fs").writeFileSync(process.argv[1],String(process.pid));setInterval(() => {},1000);', marker],
+            `const fs=require("node:fs"), marker=process.argv[1];
+             fs.writeFileSync(marker,String(process.pid));
+             const watch=setInterval(()=>{if(!fs.existsSync(marker))clearInterval(watch);},100);
+             setTimeout(()=>clearInterval(watch),20000).unref();`, marker],
         { stdio: "ignore" });
         return true;
     }

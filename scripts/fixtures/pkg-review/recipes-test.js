@@ -8,7 +8,8 @@ const {load}=require("../../../bin/lib/qml-library.js");
 const recipes=path.join(__dirname,"recipes"),scratch=fs.mkdtempSync(path.join(os.tmpdir(),"package-review-recipes-"));
 const q=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=agent,folder=null,
- saved=null, explicit=null, custom=[], dropFailed=false, timeout=false, omitPatch=false, split=false, owner:ownerOverride}={}){
+ saved=null, explicit=null, custom=[], dropFailed=false, timeout=false, omitPatch=false, split=false,
+ probe=null, reason=null, owner:ownerOverride}={}){
  const fixture=path.join(recipes,name),meta=JSON.parse(fs.readFileSync(path.join(fixture,"fixture.json"),"utf8"));
  const root=path.join(scratch,id);
  const settings={agent,command:custom.length?[agent,...custom].join(" "):"",...(saved?{account:path.join(root,"home",saved)}:{})};
@@ -49,6 +50,7 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
  for(const tool of ["pacman","claude","codex"]){fs.unlinkSync(path.join(world.root,"tools",tool));fs.symlinkSync(path.join(__dirname,"recipe-command.js"),path.join(world.root,"tools",tool));}
  const environment={...world.env,RECIPE_FIXTURE:fixture,RECIPE_OUT:world.root,SHELL:"/usr/bin/bash",
   REVIEW_STATUS:JSON.stringify(status),RECIPE_CUSTOM:JSON.stringify(custom),...(explicit?{CODEX_HOME:path.join(world.env.HOME,explicit)}:{}),
+  ...(probe?{RECIPE_PROBE:probe}:{}),
   ...(added?{RECIPE_EXPECT_ADDED:added,RECIPE_INSTALLED:"1"}:{})};
  const command=[process.execPath,owner,"run","install","--manager","aur","--config",world.config,...(split?[meta.package,sibling]:[meta.package])].map(q).join(" ");
  const result=cp.spawnSync("/usr/bin/script",["-qec",command,"/dev/null"],{env:environment,encoding:"utf8",timeout:60000});
@@ -67,9 +69,17 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
   }
  }
  if(custom.length)assert.equal(firstStatus,-1,id+": no status probe substitutes for a saved command");
- assert.equal(result.status,0,name+": "+result.stdout+result.stderr);
  const evidence=path.join(world.root,"evidence");
  const offers=calls.filter(call=>call.kind==="offer");
+ if(probe)assert.equal(fs.readFileSync(path.join(root,"probe-started"),"utf8"),probe,id+": inert query reached the owned child");
+ if(probe==="caller"){
+  assert.equal(result.status,143,id+": caller interruption cancels the review");
+  assert.equal(offers.length,1,id+": cancellation opens no consent question");
+  assert.equal(fs.existsSync(evidence),false,id+": cancellation launches no reviewer");
+  return meta;
+ }
+ assert.equal(result.status,0,id+": "+result.stdout+result.stderr);
+ if(reason)assert.ok(result.stdout.includes("vgshell: review-diagnostic: account-verification="+reason),id+": unavailable verification cause");
  const fallback=result.stdout.split(/\r?\n/).filter(line=>line.includes("vgshell: package-result: Review switched to "));
  assert.equal(fallback.length, chosen!==null&&(chosen!==agent||folder!==null||explicit!==null)?1:0,id+": sourced fallback result lines");
  const savedAfter=JSON.parse(fs.readFileSync(path.join(world.env.XDG_CONFIG_HOME,"vgshell/shell.json"),"utf8")).packages.review;
@@ -85,9 +95,10 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
    try{stat=fs.readFileSync("/proc/"+worker+"/stat","utf8");}
    catch(error){if(error.code!=="ENOENT")throw error;}
    assert.ok(stat===undefined||stat.slice(stat.lastIndexOf(")")+2).startsWith("Z "),id+": deadline stops the status worker");
-  }else assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
+  }else if(!reason)assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
   return meta;
  }
+
  if(fallback.length){
   assert.equal(offers.length,1,id+": fallback asked no additional question");
   assert.ok(fallback[0].includes(chosen==="codex"?" to Codex ":" to Claude Code "),id+": result names the successful reviewer");
@@ -117,6 +128,48 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
  assert.equal(offers.filter(call=>call.offered.includes("Install anyway")).length,added||meta.installerRisk?1:0,id+": review concerns");
  return meta;
 }
+
+// Keep the real review entry and replace only the dependency needed by a
+// case. The view and status commands still run on the normal stand-ins.
+function copiedOwner(label, file, edit) {
+ const repo=path.resolve(__dirname,"../../.."), tree=path.join(scratch,label);
+ fs.mkdirSync(tree);
+ fs.cpSync(path.join(repo,"bin"),path.join(tree,"bin"),{recursive:true});
+ for(const entry of ["VERSION","shell","config","packaging"])fs.symlinkSync(path.join(repo,entry),path.join(tree,entry));
+ const target=path.join(tree,file);
+ fs.writeFileSync(target,edit(fs.readFileSync(target,"utf8")));
+ return path.join(tree,"bin/vgshell-pkg");
+}
+
+function verificationRows() {
+ // Model the launcher before it installs its TERM handler. It remains
+ // inert, and its own alarm bounds it if the package owner stops waiting.
+ const probeOwner=copiedOwner("probe-owner","bin/lib/owned-group.py",()=>`#!/usr/bin/env python3
+import os
+from pathlib import Path
+import signal
+import sys
+
+mode = os.environ["RECIPE_PROBE"]
+parent = int(sys.argv[1])
+assert os.getppid() == parent and os.getpgrp() == os.getpid()
+signal.alarm(12)
+Path(os.environ["REVIEW_WORLD"], "probe-started").write_text(mode)
+if mode == "caller":
+    os.kill(parent, signal.SIGTERM)
+signal.pause()
+`);
+ reviewed("accepted-policy-template",{id:"launcher-times-out",agent:"claude",probe:"deadline",reason:"command-timeout",owner:probeOwner});
+ reviewed("accepted-policy-template",{id:"caller-stops-probe",agent:"claude",probe:"caller",owner:probeOwner});
+ const partialOwner=copiedOwner("discovery-owner","bin/lib/account-folders.js",source=>{
+  const limit="const MAX_PARENT_ENTRIES = 10000;";
+  assert.equal(source.split(limit).length,2,"discovery has one parent limit");
+  return source.replace(limit,"const MAX_PARENT_ENTRIES = 1;");
+ });
+ reviewed("accepted-policy-template",{id:"partial-discovery",agent:"claude",status:{"claude/default":false,"codex/default":false},
+  chosen:null,reason:"entry-limit",owner:partialOwner});
+}
+
 function installScriptRows() {
     const read = name => {
         const build = path.join(recipes, name, "build"), scripts = fs.readdirSync(build).filter(file => file.endsWith(".install"));
@@ -217,6 +270,7 @@ try{
    ["custom-local",{agent:"codex",custom:["--oss"],status:{"claude/default":true,"codex/default":false},chosen:"codex"}],
    ["authorization-drop-failed",{status:{"claude/default":false},dropFailed:true}]
  ])reviewed("accepted-policy-template",{id,agent:"claude",...options});
+ verificationRows();
  verifyInstallScripts(load(judgeFile),rows);
  for(const state of ["none","new","unchanged","changed"])assert.ok(metadata.some(meta=>meta.install===state),"install state coverage: "+state);
  for(const risk of [true,false])assert.ok(metadata.some(meta=>meta.installerRisk===risk),"install concern coverage: "+risk);

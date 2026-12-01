@@ -86,7 +86,7 @@ function runOwnedQuery(argv, timeout, { cwd, env, own, maxBytes = Infinity }) {
             const interrupted = release();
             const stdout = Buffer.concat(chunks), stderr = Buffer.concat(errors);
             if (maxBytes !== Infinity) for (const chunk of [...chunks, ...errors]) chunk.fill(0);
-            resolve({ status, signal: interrupted || signal, error, stdout, stderr });
+            resolve({ status, signal, interrupted, error, stdout, stderr });
         });
     });
 }
@@ -745,8 +745,9 @@ async function accountStatus(plan, account, deadline) {
         }
     });
     try {
-        const status = result.signal ? 128 + os.constants.signals[result.signal] : result.status;
-        if (STOP_STATUSES.has(status)) return { kind: "cancelled", status };
+        // A deadline can kill the group owner before it handles TERM.
+        // Only a signal recorded on the review owner cancels the review.
+        if (result.interrupted) return { kind: "cancelled", status: 128 + os.constants.signals[result.interrupted] };
         const { kind, reason } = rule.loginStatus(plan.agent, result);
         return { kind, reason };
     }
@@ -937,8 +938,9 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                 const fallback = ["found", "missing"].includes(status.kind)
                     ? await signedInFallback(plan, account, discovery, tried, deadline) : { kind: "unchecked" };
                 if (fallback.kind === "cancelled") return cancelled(run, fallback.status);
-                if (fallback.kind === "unavailable")
-                    process.stderr.write("vgshell: review-diagnostic: account-verification=" + fallback.reason + "\n");
+                const unavailable = [status, fallback].find(result => result.kind === "unavailable");
+                if (unavailable)
+                    process.stderr.write("vgshell: review-diagnostic: account-verification=" + unavailable.reason + "\n");
                 if (fallback.kind === "fallback") {
                     if (plan.agent !== fallback.plan.agent) tried.push(plan.agent);
                     plan = fallback.plan;
