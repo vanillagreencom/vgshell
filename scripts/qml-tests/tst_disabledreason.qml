@@ -164,8 +164,11 @@ Item {
         function test_a_locked_control_draws_faded_with_no_hover() {
             const faded = token => Qt.color(token).a * Theme.opacity.disabled;
             compare(sw.opacity, 1);
-            tryVerify(() => Math.abs(sw.indicator.color.a - faded(Theme.toggle.off)) < 0.01, 1000, "the track draws faded: " + sw.indicator.color);
-            compare(drawnOpacity(sw.indicator.children[0]), Theme.opacity.disabled, "the knob draws faded");
+            // A switch draws its disabled track and knob at full strength,
+            // with no accent and no fade, and fades its text.
+            tryVerify(() => Qt.colorEqual(sw.indicator.color, Theme.toggle.disabledTrack), 1000, "the track draws the disabled track: " + sw.indicator.color);
+            verify(Qt.colorEqual(sw.indicator.children[0].color, Theme.toggle.disabledKnob), "the knob draws the disabled knob");
+            compare(drawnOpacity(sw.indicator.children[0]), 1, "the knob draws at full strength");
             compare(sw.contentItem.opacity, Theme.opacity.disabled);
             tryVerify(() => Math.abs(button.background.color.a - faded(Theme.button.variant.primary.background)) < 0.01, 1000, "the fill draws faded: " + button.background.color);
             compare(button.contentItem.opacity, Theme.opacity.disabled);

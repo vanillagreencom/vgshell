@@ -199,14 +199,21 @@ const DEFAULTS = [
     ["field.labelGap", 12],
     // An input boundary: the raised surface's colour, mix(#000000,
     // #d7d7d9, 0.075) = 16.125, moved halfway toward white,
-    // contrast(#000000): 16.125 + 0.5 * 238.875 = 135.56. The off track
-    // moves it 0.46 instead, 125.99, then 0.08 toward black: 115.91; the
-    // knob on it is the white that contrasts with it best.
+    // contrast(#000000): 16.125 + 0.5 * 238.875 = 135.56. The resting
+    // outline of a field is that halfway from the background: 67.78. The
+    // off track moves it 0.46 instead, 125.99, then 0.08 toward black,
+    // 115.91, then 0.3 toward the accent #ff5a36: 157.6, 108.1, 97.3; the
+    // knob on it is white, 4.4:1 there. A field's fill is halfway from the
+    // raised surface, 16.125, to the hover fill, 0.11 * 215 = 23.65: 19.9.
     ["color.borderControl", "#888888ff"],
     ["checkbox.borderColor", "#888888ff"],
     ["segmented.border", "#888888ff"],
     ["tileGroup.border", "#888888ff"],
-    ["toggle.off", "#747474ff"],
+    ["color.borderRest", "#444444ff"],
+    ["textField.borderColor", "#444444ff"],
+    ["button.variant.secondary.border", "#444444ff"],
+    ["textField.background", "#141414ff"],
+    ["toggle.off", "#9e6c61ff"],
     ["toggle.knobOff", "#ffffffff"],
     ["toggle.size.sm.width", 28],
     ["toggle.size.sm.height", 16],
@@ -403,8 +410,19 @@ const ACCEPTED = [
     { tokens: { row: { height: 40, twoLineHeight: 60 } }, want: [["listItem.height", 40], ["listItem.twoLineHeight", 60], ["menu.item.height", 40], ["menu.maxHeight", 360], ["textField.height", 32]] },
     { tokens: { row: { paddingX: 16 } }, want: [["listItem.paddingX", 16], ["menu.item.paddingX", 16], ["field.paddingX", 0], ["button.paddingX", 12]] },
     { tokens: { field: { paddingX: 6 } }, want: [["field.paddingX", 6], ["listItem.paddingX", 12]] },
-    // A menu entry's fill rounds with the menu, never with the small radius.
-    { tokens: { radius: { sm: 6, md: 12 } }, want: [["menu.radius", 12], ["menu.item.radius", 12], ["listItem.radius", 6]] },
+    // A theme's corner reaches every role through the corner rule at the
+    // role's side: a 240 px list 12 * 7.5^0.25 = 19.86, a 36 px row
+    // 12 * 1.125^0.25 = 12.36, an entry inside the list no rounder than
+    // 19.86 - 6.
+    { tokens: { radius: { sm: 6, md: 12 } }, want: [["radius.control", 12], ["menu.radius", 20], ["menu.item.radius", 12], ["listItem.radius", 12]] },
+    // The rule's ends: a side's half caps the corner, so a 20 px chip is a
+    // pill at 16 (16 * 0.625^0.25 = 14.2 > 10), and a theme's own corner
+    // for one role stands.
+    { tokens: { radius: { control: 16 } }, want: [["badge.radius", 10], ["button.radius", 16], ["toggle.knobRadius", 8], ["segmented.segmentRadius", 14]] },
+    { tokens: { radius: { control: 8 }, button: { radius: 3 } }, want: [["button.radius", 3], ["textField.radius", 8]] },
+    { tokens: { radius: { control: "corner(16, 8)" } }, want: [["radius.control", 4]] },
+    { tokens: { radius: { control: "nested(10, 4, 9)" } }, want: [["radius.control", 6]] },
+    { tokens: { radius: { control: "nested(3, 4, 9)" } }, want: [["radius.control", 0]] },
     // A group list's hairline is a tenth of the foreground: 0.1 * 255 = 25.5, 0x1a.
     { tokens: { palette: { foreground: "#ffffff" } }, want: [["groupList.divider", "#ffffff1a"]] },
     { tokens: { font: { size: 16 } }, want: [["text.body.size", 16], ["text.hint.size", 14], ["stack.titleSpace", 1]] },
@@ -499,6 +517,15 @@ const REFUSED = [
     { tokens: { text: { body: { family: 4 } } }, reason: "type", token: "text.body.family" },
     { tokens: { text: { body: { family: " " } } }, reason: "type", token: "text.body.family" },
     { tokens: { radius: { md: -1 } }, reason: "range", token: "radius.md" },
+    // corner and nested take lengths: two and three of them, and a side the
+    // fractional power can read.
+    { tokens: { radius: { control: "corner(8)" } }, reason: "arity", token: "radius.control" },
+    { tokens: { radius: { control: "corner(8, 32, 1)" } }, reason: "arity", token: "radius.control" },
+    { tokens: { radius: { control: "nested(8, 2)" } }, reason: "arity", token: "radius.control" },
+    { tokens: { radius: { control: "corner(8, #ffffff)" } }, reason: "type", token: "radius.control" },
+    { tokens: { radius: { control: "corner(8, -32)" } }, reason: "range", token: "radius.control" },
+    { tokens: { radius: { control: "corner(-8, 32)" } }, reason: "range", token: "radius.control" },
+    { tokens: { color: { border: "corner(8, 32)" } }, reason: "type", token: "color.border" },
     { tokens: { radius: { md: 5000 } }, reason: "range", token: "radius.md" },
     { tokens: { radius: { md: 33 } }, reason: "range", token: "hyprland.window.radius" },
     { tokens: { hyprland: { border: { size: 21 } } }, reason: "range", token: "hyprland.border.size" },
@@ -558,6 +585,12 @@ const RAISED_LOOK = Object.assign({}, LOOK, {
     color: { surfaceRaised: { type: "color", value: "#000000" } },
     card: Object.assign({}, LOOK.card, { fill: { type: "color", value: "alpha({color.surfaceRaised}, 0.5)" } })
 });
+// A look whose card follows the user's card shape: its corner is the
+// shape input times its own round corner.
+const SHAPE_LOOK = Object.assign({}, LOOK, {
+    shape: { round: { type: "number", value: 1, min: 0, max: 1 } },
+    card: Object.assign({}, LOOK.card, { corner: { type: "length", value: "mul({card.radius}, {shape.round})" } })
+});
 // The must-fail controls of the interface font check: a look that keeps a
 // fixed family of its own, beside or in place of the input.
 const FIXED_FAMILY_LOOKS = [
@@ -575,7 +608,8 @@ const LIGHT_THEME = shellTheme({ scheme: { mode: "light" }, palette: { accent: "
 // stay.
 const UNRELATED_THEME = shellTheme({ palette: { accent: "#7aa2f7", foreground: "#ff00ff", background: "#00ff00" }, font: { size: 22, family: { mono: "Courier" } }, space: { unit: 7 }, radius: { md: 9 } });
 
-// Accepted appearance rows: [label, table, light, theme, want].
+// Accepted appearance rows: [label, table, light, theme, want, the user's
+// Appearance values].
 const APPEARANCE_ACCEPTED = [
     ["dark mode keeps the table's own values and takes the accent", LOOK, LOOK_LIGHT, DARK_THEME, [["card.fill", "#151515c7"], ["card.text", "#e8e8e8ff"], ["palette.accent", "#7aa2f7ff"], ["card.edge", "#7aa2f780"], ["card.radius", 18], ["motion.open", 200]]],
     ["light mode applies the light overrides and the light accent", LOOK, LOOK_LIGHT, LIGHT_THEME, [["card.fill", "#efefefcc"], ["card.text", "#2a2a2aff"], ["card.edge", "#a8330a80"], ["card.radius", 18]]],
@@ -584,7 +618,15 @@ const APPEARANCE_ACCEPTED = [
     ["the scale doubles the plugin's durations", LOOK, LOOK_LIGHT, shellTheme({ motion: { scale: 2 } }), [["motion.open", 400]]],
     ["the theme's interface family reaches the plugin's text", FONT_LOOK, {}, shellTheme({ font: { family: { sans: "Serif" } } }), [["font.family.sans", "Serif"], ["card.title", "Serif"]]],
     // alpha(#224466, 0.5): round(127.5) = 128 = 0x80.
-    ["the theme's raised surface reaches a look that holds it", RAISED_LOOK, {}, shellTheme({ color: { surfaceRaised: "#224466" } }), [["color.surfaceRaised", "#224466ff"], ["card.fill", "#22446680"]]]
+    ["the theme's raised surface reaches a look that holds it", RAISED_LOOK, {}, shellTheme({ color: { surfaceRaised: "#224466" } }), [["color.surfaceRaised", "#224466ff"], ["card.fill", "#22446680"]]],
+    // The card shape: Rounded while nothing is stored, as under Rounded;
+    // Square squares the corners that follow it; a look without the input
+    // takes nothing from it.
+    ["a look that holds the shape draws Rounded with nothing stored", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], undefined],
+    ["a look that holds the shape draws Rounded with no shape stored", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], { glass: "on" }],
+    ["a look that holds the shape under Rounded", SHAPE_LOOK, {}, DARK_THEME, [["shape.round", 1], ["card.corner", 18]], { cardShape: "rounded" }],
+    ["a look that holds the shape under Square", SHAPE_LOOK, LOOK_LIGHT, LIGHT_THEME, [["shape.round", 0], ["card.corner", 0], ["card.radius", 18]], { cardShape: "square" }],
+    ["a look without the shape under Square", LOOK, {}, DARK_THEME, [["card.radius", 18]], { cardShape: "square" }]
 ];
 
 // Refused appearance rows: [label, table, light, theme, reason, token].
@@ -599,6 +641,9 @@ const APPEARANCE_REFUSED = [
     ["light overrides setting the scale", LOOK, { motion: { scale: 0 } }, DARK_THEME, "appearance-input", "motion.scale"],
     ["light overrides setting the interface family", FONT_LOOK, { font: { family: { sans: "Serif" } } }, DARK_THEME, "appearance-input", "font.family.sans"],
     ["light overrides setting the raised surface", RAISED_LOOK, { color: { surfaceRaised: "#ffffff" } }, DARK_THEME, "appearance-input", "color.surfaceRaised"],
+    ["light overrides setting the card shape", SHAPE_LOOK, { shape: { round: 0 } }, DARK_THEME, "appearance-input", "shape.round"],
+    ["a card shape that is no number", Object.assign({}, LOOK, { shape: { round: { type: "length", value: 1 } } }), {}, DARK_THEME, "appearance-shape", "shape.round"],
+    ["a card shape that is a group", Object.assign({}, LOOK, { shape: { round: { on: { type: "number", value: 1, min: 0, max: 1 } } } }), {}, DARK_THEME, "appearance-shape", "shape.round"],
     ["an interface family that is no family", Object.assign({}, LOOK, { font: { family: { sans: { type: "color", value: "#ffffff" } } } }), {}, DARK_THEME, "appearance-font", "font.family.sans"],
     ["an interface family that is a group", Object.assign({}, LOOK, { font: { family: { sans: { text: { type: "family", value: "Serif" } } } } }), {}, DARK_THEME, "appearance-font", "font.family.sans"],
     ["a theme without a mode", LOOK, LOOK_LIGHT, {}, "appearance-theme", "scheme.mode"],
@@ -695,7 +740,7 @@ const CATALOG_REFUSED = [
 const catalogTheme = (name, mode, accent) => JSON.stringify({ schemaVersion: 1, name, tokens: { scheme: { mode }, palette: Object.assign({}, CATALOG_PALETTE, { accent }) } });
 const READABILITY_ROLES = ["color.text", "color.textHeading", "color.textMuted", "color.textFaint", "text.keyHint.color", "color.accent", "color.success", "color.warning", "color.danger", "color.info"];
 const READABILITY_SURFACES = ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"];
-const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.borderColor", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
+const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.hover", "textField.focus", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
 const CALLOUT_INKS = [
     ["title", "text", "bodyStrong"],
     ["text", "textMuted", "body"],
@@ -883,6 +928,14 @@ function verify(judge) {
     const knobFailure = judge.accept(TOKENS, document({ toggle: { knobOff: "{toggle.off}" } }));
     assert.equal(knobFailure.ok, true, knobFailure.ok ? "" : judge.refusalLine(knobFailure));
     assert.deepEqual(plain(readability(judge, knobFailure.values)), [{ text: "toggle.knobOff", surface: "toggle.off", ratio: 1, floor: 3 }]);
+    // A field's resting outline has no floor, its text and label name it;
+    // its hover and focus outlines hold 3:1 on every resting surface.
+    const restingField = judge.accept(TOKENS, document({ color: { borderRest: "{color.surface}" } }));
+    assert.deepEqual(plain(readability(judge, restingField.values)), [], "a resting field outline has no floor");
+    for (const state of ["hover", "focus"]) {
+        const failure = judge.accept(TOKENS, document({ textField: { [state]: "{color.surface}" } }));
+        assert.deepEqual(plain(readability(judge, failure.values).map(row => [row.text, row.surface, row.floor])), READABILITY_SURFACES.map(surface => ["textField." + state, surface, 3]), "a field's " + state + " outline holds the floor");
+    }
     // A modal card over a scrim the colour of the background, with a
     // strong border: in a light theme that scrim lightens the page past
     // the card's fill, so fill and border fall under the 3:1 floor on
@@ -1186,8 +1239,8 @@ function verify(judge) {
     for (const text of ["", "/", "a.png", "./a.png", "~/a.png", "//a", "/a//b", "/a/", "/a/./b", "/a/../b", "/..", "/a\u0000b", null, ["/a"]])
         assert.equal(judge.isAbsolutePath(text), false, JSON.stringify(text));
 
-    for (const [label, table, light, theme, want] of APPEARANCE_ACCEPTED) {
-        const result = judge.acceptAppearance(table, light, theme);
+    for (const [label, table, light, theme, want, values] of APPEARANCE_ACCEPTED) {
+        const result = judge.acceptAppearance(table, light, theme, values);
         assert.equal(result.ok, true, `${label}: ${result.ok ? "" : judge.refusalLine(result)}`);
         for (const [token, value] of want)
             assert.deepEqual(at(result.values, token), value, `${label} ${token}`);
@@ -1297,25 +1350,31 @@ function verifyAppearance(judge) {
         assert.deepEqual(plain(over(theme, {}).values), plain(theme.values), theme.name + ": no Appearance value");
         assert.deepEqual(plain(judge.published(TOKENS, theme, "").values), plain(theme.values), theme.name + ": no appearance key");
     }
-    // A corner radius of 12: windows 12, flyouts 12 * 0.75 = 9, group tabs
-    // 12 * 0.5 = 6; a menu entry follows its menu.
+    // A window corner of 12 sets Hyprland's windows 12 and group tabs
+    // 12 * 0.5 = 6, and leaves the shell's panels, popovers and controls to
+    // the UI corner.
     const twelve = over(shipped, { windowRadius: 12 }).values;
-    assert.deepEqual([at(twelve, "hyprland.window.radius"), at(twelve, "surface.radius"), at(twelve, "popover.radius"), at(twelve, "menu.radius"), at(twelve, "menu.item.radius"), at(twelve, "dialog.radius"), at(twelve, "osd.radius"), at(twelve, "hyprland.window.groupRadius")],
-        [12, 9, 9, 9, 9, 9, 9, 6], "a corner radius of 12 and its ratios");
-    assert.equal(at(twelve, "button.radius"), 0, "the corner radius leaves controls to the UI base");
-    // 13: 13 * 0.75 = 9.75 rounds to 10, 13 * 0.5 = 6.5 rounds to 7.
+    assert.deepEqual([at(twelve, "hyprland.window.radius"), at(twelve, "hyprland.window.groupRadius")], [12, 6], "a window corner of 12 and its ratio");
+    assert.deepEqual(["surface.radius", "popover.radius", "menu.radius", "dialog.radius", "osd.radius", "card.radius", "button.radius"].map(token => at(twelve, token)), [0, 0, 0, 0, 0, 0, 0], "the window corner leaves the shell's own parts");
+    // 13 * 0.5 = 6.5 rounds to 7.
     const thirteen = over(shipped, { windowRadius: 13 }).values;
-    assert.deepEqual([at(thirteen, "surface.radius"), at(thirteen, "hyprland.window.groupRadius")], [10, 7], "lengths round to whole pixels");
+    assert.equal(at(thirteen, "hyprland.window.groupRadius"), 7, "lengths round to whole pixels");
+    // A UI corner of 6 is the corner of a 32 px control; every role takes
+    // 6 * (side / 32)^0.25 at its side, at most half of it: a 20 px chip
+    // 5.33, a 16 px checkbox 5.05, a 96 px card 7.90, a 240 px list 9.93,
+    // a 540 px panel 12.16.
     const controls = over(shipped, { controlRadius: 6 }).values;
-    assert.deepEqual([at(controls, "button.radius"), at(controls, "textField.radius"), at(controls, "segmented.radius"), at(controls, "surface.radius"), at(controls, "checkbox.radius")], [6, 6, 6, 0, 0], "a control radius sets buttons, inputs and segmented controls alone");
+    assert.deepEqual(["radius.control", "button.radius", "textField.radius", "segmented.radius", "badge.radius", "checkbox.radius", "card.radius", "menu.radius", "surface.radius", "hyprland.window.radius"].map(token => at(controls, token)),
+        [6, 6, 6, 6, 5, 5, 8, 10, 12, 0], "a UI corner rounds every role at its side and leaves the windows");
     assert.equal(at(over(shipped, { borderWidth: 5 }).values, "hyprland.border.size"), 5, "a border width sets the window border");
-    // A theme's own radius stands without a ratio, and a user's value wins
-    // over a theme's.
-    const roundTheme = accepted({ hyprland: { window: { radius: 12 } }, button: { radius: 2 }, surface: { radius: 3 } });
-    assert.deepEqual([at(roundTheme.values, "surface.radius"), at(roundTheme.values, "hyprland.window.groupRadius")], [3, 12], "the theme's values stand without a ratio");
+    // A theme's own corners stand without a ratio, and a user's value wins
+    // over a theme's: a theme corner of 2 draws a 540 px panel
+    // 2 * 2.0268 = 4.05.
+    const roundTheme = accepted({ hyprland: { window: { radius: 12 } }, radius: { control: 2 } });
+    assert.deepEqual([at(roundTheme.values, "button.radius"), at(roundTheme.values, "surface.radius"), at(roundTheme.values, "hyprland.window.groupRadius")], [2, 4, 12], "the theme's values stand without a ratio");
     assert.deepEqual(plain(over(roundTheme, {}).values), plain(roundTheme.values), "no value keeps the theme's own");
     const userWins = over(roundTheme, { windowRadius: 8, controlRadius: 4 }).values;
-    assert.deepEqual([at(userWins, "surface.radius"), at(userWins, "button.radius")], [6, 4], "a user's value wins over the theme's");
+    assert.deepEqual([at(userWins, "hyprland.window.radius"), at(userWins, "button.radius")], [8, 4], "a user's value wins over the theme's");
     // Motion: off stills every duration, a speed of 2 halves each,
     // 150 / 2 = 75, and Snappy sets the preset and both easings.
     const still = over(shipped, { motion: false }).values;
@@ -1371,7 +1430,7 @@ function verifyAppearance(judge) {
     // Where each value comes from, what the theme shows, and which layer
     // groups the user leaves to Hyprland.
     const plainResult = over(shipped, {}).appearance;
-    assert.deepEqual(plain(plainResult.sources), { windowRadius: "theme", borderWidth: "theme", controlRadius: "theme", motion: "theme", motionStyle: "theme", motionSpeed: "theme", windowAnimations: "hyprland", interfaceFont: "theme", terminalFont: "theme", glass: "surface", windowGlass: "hyprland", windowGlow: "hyprland", layerGlass: "theme" }, "every value from the theme, animations, window glass and glow from Hyprland, glass from each surface");
+    assert.deepEqual(plain(plainResult.sources), { windowRadius: "theme", borderWidth: "theme", controlRadius: "theme", motion: "theme", motionStyle: "theme", motionSpeed: "theme", windowAnimations: "hyprland", interfaceFont: "theme", terminalFont: "theme", cardShape: "rounded", glass: "surface", windowGlass: "hyprland", windowGlow: "hyprland", layerGlass: "theme" }, "every value from the theme, animations, window glass and glow from Hyprland, glass from each surface, the cards Rounded");
     assert.deepEqual(plain(plainResult.hyprland), { radius: true, borders: true, motion: false, glass: false, glow: false, surfaceBlur: false }, "the layer writes borders and radius and leaves animations, window glass and glow");
     assert.deepEqual(plain(plainResult.theme), { motion: true, motionStyle: "smooth", motionSpeed: 1, windowRadius: 0, borderWidth: 2, controlRadius: 0, interfaceFont: "Inter Variable" }, "the theme's own values");
     assert.equal(over(accepted({ motion: { scale: 2 } }), {}).appearance.theme.motionSpeed, 0.5, "a theme's speed is 1 / its scale");
@@ -1399,28 +1458,49 @@ function verifyAppearance(judge) {
         assert.deepEqual(plain(layerOnly.values), plain(over(shipped, { glass: glass }).values), "layer glass changes no theme token");
     }
     // The glass corner: while the user's glass is on, a menu, a dialog, a
-    // popover and an OSD whose corner would be 0 take radius.glass, 16, a
-    // menu entry following its menu; a corner above 0 stands, the theme's
-    // or the user's 24 * 0.75 = 18, as with glass off; a panel and a
-    // tooltip are never set. Each row: [label, theme, user, the four
+    // popover and an OSD whose corner resolves to 0 take radius.glass, 16;
+    // a corner above 0 stands, the theme's or the one the user's UI corner
+    // of 8 gives, 8 * 7.5^0.25 = 13.2 for a list and 8 * 16.875^0.25 = 16.2
+    // for a dialog, as with glass off; a panel and a tooltip are never set.
+    // A menu entry runs inside its menu's corner, 6 from it, no rounder than
+    // its own 8 * 1.125^0.25 = 8.2. Each row: [label, theme, user, the four
     // corners and the menu entry's, the panel's, the tooltip's].
-    const squareCorners = [0, 0, 0, 0, 0], glassCorners = [16, 16, 16, 16, 16];
+    const squareCorners = [0, 0, 0, 0, 0], glassCorners = [16, 16, 16, 16, 0], userCorners = [13, 16, 13, 13, 7];
     for (const [label, theme, user, corners, panel, tooltip] of [
         ["a square theme, glass on", shipped, { glass: "on" }, glassCorners, 0, 0],
         ["a square theme, glass off", shipped, { glass: "off" }, squareCorners, 0, 0],
         ["a square theme, glass unset", shipped, {}, squareCorners, 0, 0],
         ["a square theme, the windows' own glass", shipped, { windowGlass: true }, squareCorners, 0, 0],
-        ["a user's corner radius of 24, glass on", shipped, { glass: "on", windowRadius: 24 }, [18, 18, 18, 18, 18], 18, 0],
-        ["a user's corner radius of 24, glass off", shipped, { glass: "off", windowRadius: 24 }, [18, 18, 18, 18, 18], 18, 0],
-        ["a user's corner radius of 0, glass on", shipped, { glass: "on", windowRadius: 0 }, glassCorners, 0, 0],
-        ["the user's own Hyprland radius, glass on", shipped, { glass: "on", windowRadius: "hyprland" }, glassCorners, 0, 0],
-        ["a rounded theme, glass on", accepted({ radius: { sm: 4, md: 8 } }), { glass: "on" }, [8, 8, 8, 8, 8], 8, 4],
-        ["a theme that rounds its menu alone, glass on", accepted({ menu: { radius: 6 } }), { glass: "on" }, [6, 16, 16, 16, 6], 0, 0],
-        ["a theme's own glass corner", accepted({ radius: { glass: 10 } }), { glass: "on" }, [10, 10, 10, 10, 10], 0, 0]
+        ["a user's UI corner of 8, glass on", shipped, { glass: "on", controlRadius: 8 }, userCorners, 16, 13],
+        ["a user's UI corner of 8, glass off", shipped, { glass: "off", controlRadius: 8 }, userCorners, 16, 13],
+        ["a user's UI corner of 0, glass on", shipped, { glass: "on", controlRadius: 0 }, glassCorners, 0, 0],
+        ["a user's window corner of 24, glass on", shipped, { glass: "on", windowRadius: 24 }, glassCorners, 0, 0],
+        ["a rounded theme, glass on", accepted({ radius: { sm: 4, md: 8 } }), { glass: "on" }, userCorners, 16, 13],
+        ["a theme that rounds its menu alone, glass on", accepted({ menu: { radius: 6 } }), { glass: "on" }, [6, 16, 16, 16, 0], 0, 0],
+        ["a theme's own glass corner", accepted({ radius: { glass: 10 } }), { glass: "on" }, [10, 10, 10, 10, 0], 0, 0]
     ]) {
         const values = over(theme, user).values;
         assert.deepEqual(["menu.radius", "dialog.radius", "popover.radius", "osd.radius", "menu.item.radius"].map(token => at(values, token)), corners, label);
         assert.deepEqual([at(values, "surface.radius"), at(values, "tooltip.radius")], [panel, tooltip], label + ": the panel and the tooltip");
+    }
+    // One resolution of the whole table per Appearance answer, at startup
+    // and on each save: with glass on the corners it rounds resolve alone
+    // first, square ones included. Each row holds glass on and another
+    // user value, so the table resolves for that value too.
+    const resolveTable = judge.resolve;
+    const tableResolutions = [];
+    judge.resolve = (tokens, overrides, paths) => {
+        if (paths === undefined) tableResolutions.push(Object.keys(overrides).length);
+        return resolveTable(tokens, overrides, paths);
+    };
+    try {
+        for (const user of [{ glass: "on", motion: false }, { glass: "on", controlRadius: 0 }, { glass: "on", controlRadius: 8 }, { glass: "on", motionStyle: "snappy" }]) {
+            tableResolutions.length = 0;
+            assert.equal(over(shipped, user).ok, true, JSON.stringify(user));
+            assert.equal(tableResolutions.length, 1, "one table resolution under " + JSON.stringify(user));
+        }
+    } finally {
+        judge.resolve = resolveTable;
     }
     // Window glow: the windows' own choice, written only while window glass
     // is. Each row: [glass, windowGlass, windowGlow, the layer writes glow].
@@ -1446,10 +1526,10 @@ function verifyAppearance(judge) {
     assert.ok(refused.refusals.every(row => row.line.startsWith("refused: ")), "each refusal is a keyed line");
     assert.deepEqual(plain(refused.values), plain(shipped.values), "refused members draw the theme");
     assert.deepEqual(plain(refused.appearance.values), {}, "refused members hold no value");
-    for (const [key, value] of [["windowRadius", 32], ["windowRadius", 0], ["windowRadius", "hyprland"], ["borderWidth", 20], ["borderWidth", "hyprland"], ["controlRadius", 16], ["motion", true], ["motion", false], ["motionStyle", "smooth"], ["motionSpeed", 0.5], ["motionSpeed", 2], ["windowAnimations", true], ["glass", "on"], ["glass", "off"], ["windowGlass", true], ["windowGlow", true],
+    for (const [key, value] of [["windowRadius", 32], ["windowRadius", 0], ["windowRadius", "hyprland"], ["borderWidth", 20], ["borderWidth", "hyprland"], ["controlRadius", 16], ["motion", true], ["motion", false], ["motionStyle", "smooth"], ["motionSpeed", 0.5], ["motionSpeed", 2], ["windowAnimations", true], ["glass", "on"], ["glass", "off"], ["windowGlass", true], ["windowGlow", true], ["cardShape", "rounded"], ["cardShape", "square"],
         ["interfaceFont", "Inter Variable"], ["terminalFont", "JetBrainsMono Nerd Font"], ["terminalFont", "Noto Sans Mono CJK JP"], ["terminalFont", "M+ 1mn"], ["interfaceFont", "x".repeat(100)]])
         assert.equal(judge.appearanceRefusal(key, value), "", key + "=" + JSON.stringify(value) + " is accepted");
-    for (const [key, value] of [["windowRadius", 33], ["windowRadius", "12"], ["windowRadius", 12.5], ["borderWidth", 0.5], ["controlRadius", 4.25], ["borderWidth", 21], ["controlRadius", 17], ["controlRadius", "hyprland"], ["motionSpeed", 0.25], ["motionSpeed", "hyprland"], ["motion", "hyprland"], ["windowAnimations", false], ["motionStyle", "none"], ["corner", 1], ["windowRadius", undefined], ["glass", true], ["glass", "auto"], ["glass", "hyprland"], ["windowGlass", false], ["windowGlass", "on"], ["windowGlow", false], ["windowGlow", "on"],
+    for (const [key, value] of [["windowRadius", 33], ["windowRadius", "12"], ["windowRadius", 12.5], ["borderWidth", 0.5], ["controlRadius", 4.25], ["borderWidth", 21], ["controlRadius", 17], ["controlRadius", "hyprland"], ["motionSpeed", 0.25], ["motionSpeed", "hyprland"], ["motion", "hyprland"], ["windowAnimations", false], ["motionStyle", "none"], ["corner", 1], ["windowRadius", undefined], ["glass", true], ["glass", "auto"], ["glass", "hyprland"], ["windowGlass", false], ["windowGlass", "on"], ["windowGlow", false], ["windowGlow", "on"], ["cardShape", "round"], ["cardShape", 0], ["cardShape", true],
         // A family: text, with nothing that ends or changes the terminal's
         // configuration line and nothing the resolver reads as a reference.
         ["terminalFont", ""], ["terminalFont", 12], ["terminalFont", ["Fira Code"]], ["terminalFont", " Fira Code"], ["terminalFont", "Fira Code "], ["terminalFont", "x".repeat(101)],
@@ -1463,7 +1543,7 @@ function verifyAppearance(judge) {
     const text = JSON.stringify({ windowRadius: 12, controlRadius: 99 });
     const published = judge.published(TOKENS, shipped, text);
     assert.ok(Object.isFrozen(published.appearance) && Object.isFrozen(published.appearance.sources), "the publication is frozen");
-    assert.equal(at(published.values, "surface.radius"), 9, "the publication resolves the accepted members");
+    assert.equal(at(published.values, "hyprland.window.radius"), 12, "the publication resolves the accepted members");
     assert.equal(published.logs.length, 1, "one line per refused member");
     const brittle = accepted({ focusRing: { offset: "mul({button.radius}, 300)" } });
     assert.equal(judge.withAppearance(TOKENS, brittle, { controlRadius: 16 }).ok, false, "16 * 300 = 4800 leaves the length range");
@@ -1920,7 +2000,7 @@ verifyMidToneThemes(load(judgeFile));
 // endpoint whose weakest ground reads best: a field's selection mark in
 // these themes reaches no hint margin.
 function verifyUnreachedHintGround(judge) {
-    for (const [name, part] of [["catalog/eldritch", "key"], ["catalog/kurayami", "key"], ["catalog/lunar", "word"], ["catalog/lunar", "key"]]) {
+    for (const [name, part] of [["catalog/eldritch", "key"], ["catalog/kurayami", "key"], ["catalog/lunar", "word"], ["catalog/dracula", "key"]]) {
         const values = JUDGED_THEMES.find(theme => theme.name === name).values;
         const plate = judge.overlay(judge.parseColor(values.color.selection), judge.parseColor(values.textField.background));
         const ground = part === "key" ? judge.overlay(judge.parseColor(values.kbd.background), plate) : plate;
@@ -2334,7 +2414,6 @@ const CONTROLS = [
     ["a modal fill darker than the dimmed page is judged", "pairs[q][4] === true && luminance(text) >= luminance(surface)", "pairs[q][4] === true"],
     ["only the modal fill passes by its lightness", "if (ratio !== null && pairs[q][4] === true && luminance(text)", "if (ratio !== null && pairs[q][3] !== undefined && luminance(text)"],
     ["title space below body line", '"body-lines": [1, 4096]', '"body-lines": [0, 4096]'],
-    ["appearance flyout ratio", "flyout: 0.75,", "flyout: 1,"],
     ["appearance group tab ratio", "groupTab: 0.5,", "groupTab: 1,"],
     ["appearance control ratio", "control: 1 };", "control: 0.5 };"],
     ["appearance user over theme", "Object.keys(stated).forEach(function (path) { overrides[path] = stated[path]; });", "Object.keys(stated).forEach(function (path) { if (!hasOwn(overrides, path)) overrides[path] = stated[path]; });"],
@@ -2374,11 +2453,11 @@ const CONTROLS = [
     ["glass on overrides a surface's choice", "return values.glass === \"on\" || (", "return ("],
     ["the shell's surfaces take the blur only while every surface draws glass", "hyprland.surfaceBlur = glassOn(values, false);", "hyprland.surfaceBlur = hyprland.glass;"],
     ["glass takes a surface's choice only when true", "values.glass !== \"off\" && optIn === true", "values.glass !== \"off\" && !!optIn"],
-    ["glass rounds a square corner", "if (glassOn(values, false))\n        GLASS_CORNERS.forEach", "if (false)\n        GLASS_CORNERS.forEach"],
-    ["glass rounds only while the user's glass is on", "if (glassOn(values, false))\n        GLASS_CORNERS.forEach", "if (glassOn(values, values.windowGlass === true))\n        GLASS_CORNERS.forEach"],
-    ["glass keeps a corner above 0", "if ((hasOwn(stated, path) ? stated[path] : valueAt(theme.values, path)) === 0)", "if (true)"],
-    ["glass reads the user's corner before the theme's", "if ((hasOwn(stated, path) ? stated[path] : valueAt(theme.values, path)) === 0)", "if (valueAt(theme.values, path) === 0)"],
-    ["glass reads the theme's corner where the user sets none", "if ((hasOwn(stated, path) ? stated[path] : valueAt(theme.values, path)) === 0)", "if (hasOwn(stated, path) && stated[path] === 0)"],
+    ["glass rounds a square corner", "if (glassOn(values, false)) {\n        var corners", "if (false) {\n        var corners"],
+    ["glass rounds only while the user's glass is on", "if (glassOn(values, false)) {\n        var corners", "if (glassOn(values, values.windowGlass === true)) {\n        var corners"],
+    ["glass keeps a corner above 0", "return valueAt(corners.values, path) === 0;", "return true;"],
+    ["glass reads the corner the user's values give", "return valueAt(corners.values, path) === 0;", "return valueAt(theme.values, path) === 0;"],
+    ["glass decides under the user's values", "stateOver(tokens, theme, stated, GLASS_CORNERS)", "stateOver(tokens, theme, {}, GLASS_CORNERS)"],
     ["glass rounds to the theme's glass corner", "stated[path] = valueAt(theme.values, GLASS_RADIUS);", "stated[path] = 16;"],
     ["glass rounds an OSD", "\"popover.radius\", \"osd.radius\"];", "\"popover.radius\"];"],
     ["glass leaves a panel square", "var GLASS_CORNERS = [\"menu.radius\",", "var GLASS_CORNERS = [\"surface.radius\", \"menu.radius\","],
@@ -2424,7 +2503,7 @@ const GRID_EXCEPTIONS = [
     [/^(icon\.size\.|button\.size\.[^.]+\.icon$|rowAction\.icon$|bar\.stacked\.icon$|menu\.item\.icon$|slider\.handle$|radio\.dot$)/, "indicator and icon drawing sizes"],
     [/^(space\.xxs|segmented\.padding|segmented\.gap|toggle\.inset|focusRing\.offset|scrollArea\.barInset|titleButton\.underlineGap|rowAction\.underlineGap)$/, "2 px steps inside one component"],
     [/^textField\.paddingX$/, "optical insets inside one component"],
-    [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX)$/, "6 px padding inside a chip or a key cap"],
+    [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX|menu\.inset)$/, "6 px padding inside a chip, a key cap or a menu's list"],
     [/^pathChip\.padding$/, "the owner's 3 px path chip padding (Slack 1793993418)"],
     [/^bar\.spacer\.(gap|inset)$/, "the owner's bar gap and separator room"],
     [/^motion\./, "motion distances"],

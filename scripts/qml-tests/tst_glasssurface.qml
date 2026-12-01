@@ -363,17 +363,20 @@ Item {
         // Glass rounds a square role and overrides no rounding: with glass
         // on, a menu, an OSD and a dialog whose corner the theme leaves at
         // 0 take 16, a panel keeps the square edge, and a corner the theme
-        // (radius.md 8) or the user's Corner radius (24, of which a flyout
-        // takes 0.75, 18) sets stands as it does with glass off. Each row:
-        // [name, theme tokens, the user's values, menu, OSD, dialog, panel].
+        // or the user's UI corner sets stands as it does with glass off: a
+        // corner of 8 gives a 240 px list 8 * 7.5^0.25 = 13.2 and a 540 px
+        // dialog or panel 8 * 16.875^0.25 = 16.2. The window corner sets no
+        // shell surface. Each row: [name, theme tokens, the user's values,
+        // menu, OSD, dialog, panel].
         function test_glass_rounds_a_square_role_and_no_other() {
             const rows = [
                 ["a square theme, glass on", {}, { glass: "on" }, 16, 16, 16, 0],
                 ["a square theme, glass off", {}, { glass: "off" }, 0, 0, 0, 0],
                 ["a square theme, glass unset", {}, {}, 0, 0, 0, 0],
-                ["a rounded theme, glass on", { radius: { md: 8 } }, { glass: "on" }, 8, 8, 8, 8],
-                ["a user's corner radius, glass on", {}, { glass: "on", windowRadius: 24 }, 18, 18, 18, 18],
-                ["a user's corner radius, glass off", {}, { glass: "off", windowRadius: 24 }, 18, 18, 18, 18]
+                ["a rounded theme, glass on", { radius: { md: 8 } }, { glass: "on" }, 13, 13, 16, 16],
+                ["a user's UI corner, glass on", {}, { glass: "on", controlRadius: 8 }, 13, 13, 16, 16],
+                ["a user's UI corner, glass off", {}, { glass: "off", controlRadius: 8 }, 13, 13, 16, 16],
+                ["a user's window corner, glass on", {}, { glass: "on", windowRadius: 24 }, 16, 16, 16, 0]
             ];
             for (const [name, tokens, user, menu, level, card, flyout] of rows) {
                 compare(UnitTheme.override(tokens), "ok", name);
@@ -400,12 +403,13 @@ Item {
                 ["transparent", {}, solids.menu.dark, "#1c1c1c", "#17e8e8e8"],
                 ["#cc101010", {}, solids.menu.dark, "#1c1c1c", "#17e8e8e8"],
                 ["transparent", light, solids.menu.light, "#eae7dc", "#1a2a2a2a"],
-                ["transparent", { radius: { md: 8 } }, solids.menu.dark, "#1c1c1c", "#17e8e8e8"]
+                ["transparent", { radius: { md: 4 } }, solids.menu.dark, "#1c1c1c", "#17e8e8e8"]
             ];
             for (const [colour, tokens, menuFill, dialogFill, hairline] of rows) {
                 root.Window.window.color = colour;
                 compare(UnitTheme.override(tokens), "ok");
                 const row = "window=" + colour + " theme=" + JSON.stringify(tokens);
+                // A theme corner of 4 rounds a 540 px dialog 4 * 16.875^0.25 = 8.1.
                 const dialogCorner = tokens.radius ? 8 : 16;
                 compare([menuOver.drawn, dialogOver.drawn], [false, false], row);
                 compare(look(menuOver), [menuFill, 16, 1, hairline, 16, false, false], "menu " + row);

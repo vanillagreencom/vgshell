@@ -104,7 +104,7 @@ T.Slider {
         y: root.topPadding + (root.availableHeight - height) / 2
         implicitWidth: Theme.slider.handle
         implicitHeight: Theme.slider.handle
-        radius: Theme.slider.radius
+        radius: Theme.slider.handleRadius
         color: Theme.slider.handleColor
         border.width: Theme.border.thick
         border.color: root.pressed ? Theme.slider.fill : Theme.slider.handleBorder

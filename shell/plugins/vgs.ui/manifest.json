@@ -4,7 +4,7 @@
   "name": "UI",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set the corner radius of buttons and inputs.",
+  "description": "Set the corners of controls, cards and panels, and the shape of the launcher and notifications.",
   "license": "MIT",
   "icon": "sliders-horizontal",
   "kinds": ["pane"],

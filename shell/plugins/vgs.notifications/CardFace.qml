@@ -98,6 +98,9 @@ Item {
         follow: card
         fill: face.look.card.fill
         radius: card.radius
+        // Without glass the raised surface at its own corner, no rounder
+        // than the card's shape, so Square draws square there too (D132).
+        standard: ({ background: glass.raised.background, border: glass.raised.border, radius: Math.min(glass.raised.radius, face.look.radius.card) })
         elevation: "tight"
         // The card morphs, so its shadow is not cached.
         shadowCached: false

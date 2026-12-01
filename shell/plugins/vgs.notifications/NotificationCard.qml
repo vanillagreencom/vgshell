@@ -61,7 +61,7 @@ Item {
     property bool keyboardActions: false
     readonly property bool hovered: hoverTracker.hovered
     readonly property bool menuOpened: overflowMenu.opened
-    readonly property real radius: look.radius.full
+    readonly property real radius: look.radius.card
     signal actionTriggered(string id)
     signal closeRequested()
     signal cardClicked()

@@ -646,20 +646,20 @@ Item {
             let list = null;
             for (const child of long.resources) if (child.anchor !== undefined) list = child;
             verify(list !== null, "the select holds its list window");
-            const scope = list.contentItem.children.find(child => child.popup !== undefined);
-            const view = scope.children.find(child => child.overflowing !== undefined);
-            verify(view !== undefined, "the list holds its view");
+            const view = long.frame.view;
             compare(view.overflowing, true);
             tryCompare(view, "width", list.width - 2 * Theme.border.thin);
-            // The entries span the list, and each keeps the bar's strip
-            // clear at its end: the bar lies inside it, over no text. The
-            // second entry is not the choice, which draws no check mark.
+            // The entries span the list inside its inset, and each keeps the
+            // bar's strip clear at its end: the bar lies in that strip or the
+            // inset past it, over no text. The second entry is not the
+            // choice, which draws no check mark.
+            const inset = long.frame.rowInset;
             const entry = view.itemAtIndex(1);
-            compare(entry.width, view.width);
+            compare(entry.width, view.width - 2 * inset);
             compare(entry.rightPadding, entry.sidePadding + Theme.scrollArea.gutter);
             const bar = view.children.find(child => child.thumb !== undefined);
             verify(bar !== undefined, "the list holds its bar");
-            verify(bar.x >= entry.width - Theme.scrollArea.gutter && bar.x + bar.width <= entry.width, "the bar lies in the entry's end strip: " + bar.x);
+            verify(bar.x >= inset + entry.width - Theme.scrollArea.gutter && bar.x + bar.width <= view.width, "the bar lies in the entry's end strip: " + bar.x);
             long.choose(0);
         }
     }

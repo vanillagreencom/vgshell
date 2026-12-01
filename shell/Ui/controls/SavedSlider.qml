@@ -16,13 +16,14 @@ import qs.Ui
 // hit exactly, saves nothing too. The slider ends `field.labelGap` before
 // the reading, in the role `readingRole` names and never narrower than
 // `readingWidth`, `size.control.md` unless set, so the sliders of a page
-// end together. `accessibleName` names the slider to assistive
-// technology. `slider` is the tab stop, for a page's initial focus.
+// end together. With `showsReading` false the slider draws no reading and
+// spans the whole width, for a value whose number means nothing to the
+// user. `accessibleName` names the slider to assistive technology. `slider` is the tab stop, for a page's initial focus.
 Item {
     id: root
 
     // The inner slider keeps its field minimum beside the reading.
-    readonly property real minimumWidth: bar.minimumWidth + Theme.field.labelGap + reading.width
+    readonly property real minimumWidth: bar.minimumWidth + (showsReading ? Theme.field.labelGap + reading.width : 0)
     readonly property real maximumWidth: Theme.control.maxWidth
     Layout.minimumWidth: minimumWidth
     Layout.maximumWidth: maximumWidth
@@ -34,6 +35,7 @@ Item {
     property real stepSize: 1
     property real shown: 0
     property var formatValue: value => String(value)
+    property bool showsReading: true
     property real tolerance: 0
     property string readingRole: "label"
     property real readingWidth: Theme.size.control.md
@@ -43,7 +45,7 @@ Item {
     signal saved(real value)
 
     implicitWidth: minimumWidth
-    implicitHeight: Math.max(bar.implicitHeight, reading.implicitHeight)
+    implicitHeight: Math.max(bar.implicitHeight, showsReading ? reading.implicitHeight : 0)
 
     function commit() {
         const wanted = bar.value;
@@ -53,7 +55,7 @@ Item {
 
     Slider {
         id: bar
-        width: reading.x - Theme.field.labelGap
+        width: root.showsReading ? reading.x - Theme.field.labelGap : root.width
         anchors.verticalCenter: parent.verticalCenter
         from: root.from
         to: root.to
@@ -73,6 +75,7 @@ Item {
 
     Label {
         id: reading
+        visible: root.showsReading
         role: root.readingRole
         text: root.formatValue(bar.value)
         width: Math.max(implicitWidth, root.readingWidth)

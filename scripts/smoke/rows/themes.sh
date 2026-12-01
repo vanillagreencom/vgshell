@@ -1737,7 +1737,7 @@ theme_notice_evidence() {
   theme_notice_rows | py_reply 'import json,re,sys
 rows=json.load(sys.stdin)
 lines=rows[0][1].splitlines() if isinstance(rows,list) and len(rows)==1 else []
-print(1<=len(lines)<=2 and rows[0][0]=="Faint User: some text may be hard to read" and lines[0]=="1 text style affected.")'
+print(1<=len(lines)<=2 and rows[0][0]=="Faint User: some text may be hard to read" and lines[0]=="2 text styles affected.")'
 }
 theme_notice_assertion_failures() {
   (failures=0 behaviour_failures=0
@@ -1752,7 +1752,7 @@ theme_notice_add() {
 }
 expect "the user theme adds" 0 theme_notice_add
 expect_poll "the add notifier completes its send" 0 ipc smoke themeNoticeRuns
-expect_poll "the add notice names its theme once and counts its faint role" True theme_notice_evidence
+expect_poll "the add notice names its theme once and counts its faint role and the hover outline" True theme_notice_evidence
 notes_first_card "the theme add readability notice"
 notes_clear "theme add readability"
 expect "the probe enables for the readability notice" ok ipc shell setPluginEnabled acme.probe true

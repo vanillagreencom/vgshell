@@ -783,6 +783,8 @@ Item {
                         Menu { id: menu
                             MenuItem { text: "Rescan plugins"; iconName: "refresh-cw"; shortcut: "R" }
                             MenuItem { text: "Open settings"; iconName: "settings" }
+                            MenuItem { text: "More agents"; iconName: "users"; opensSubmenu: true }
+                            MenuDivider {}
                             MenuItem { text: "Quit"; iconName: "power"; enabled: false }
                         }
                     }

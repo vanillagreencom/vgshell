@@ -5,11 +5,13 @@
 #
 # Through the acme.appearance fixture the row writes a corner radius of 12
 # and reads it in the file, in the capability, in the window radius token,
-# in a flyout's token at 12 * 0.75 = 9, in a menu entry that follows its
-# menu, in the nested Hyprland's rounding and in its group tab rounding at
-# half the radius times the layer's highest monitor scale; it reads that the
-# capability refuses Use my Hyprland value for the control radius and writes
-# nothing, that a motion style reaches the Hyprland preset, and that an
+# in a flyout's token left at the theme's 0, in the nested Hyprland's
+# rounding and in its group tab rounding at half the radius times the
+# layer's highest monitor scale; it reads that the capability refuses Use my
+# Hyprland value for the control radius and a card shape outside Rounded and
+# Square and writes nothing, that a Square card shape is written beside the
+# corner radius with Rounded read while none is stored, that a motion style
+# reaches the Hyprland preset, and that an
 # unset puts the theme's values back. An interface font of the bundled
 # JetBrains Mono reaches the reading text, and one of the bundled Inter
 # Variable the capitals of the bar and of labels while code keeps the
@@ -26,8 +28,9 @@
 # shows no focus ring. In the Motion
 # section Space turns Motion off and every duration goes still, Use theme
 # value moves them again, and Window animations writes Hyprland's
-# animations. In the UI section End sets the control radius to 16 for
-# buttons, text fields and segmented controls. In the Fonts section the
+# animations. In the UI section End sets the control radius to 16, which
+# rounds buttons, text fields and segmented controls 16, a 16 px checkbox
+# to a circle, 8, and a card 16 * 3^0.25 = 21.1. In the Fonts section the
 # keys start on the interface font's select, Down chooses the next family
 # the list offers, which the reading text and the bar then draw in, and Use theme
 # value puts the theme's back. The row takes three names from fontconfig in
@@ -217,13 +220,19 @@ expect "the user file holds the corner radius" '{"windowRadius": 12}' app_saved
 expect_poll "the fixture reads the corner radius back" '{"windowRadius":12}' app_read values
 expect "the corner radius reads as the user's" user app_source windowRadius
 expect_poll "the window radius token is the user's 12" 12 ipc smoke themeValue hyprland.window.radius
-expect_poll "a flyout takes three quarters of it, 12 * 0.75" 9 ipc smoke themeValue popover.radius
-expect_poll "a menu entry follows its menu" 9 ipc smoke themeValue menu.item.radius
+expect_poll "the window corner leaves a flyout to the UI corner" 0 ipc smoke themeValue popover.radius
 expect_poll "group tabs take half of it" 6 ipc smoke themeValue hyprland.window.groupRadius
 expect_poll "Hyprland's window rounding is the user's 12" 12 hypr_int decoration:rounding
 expect_poll "Hyprland's group tabs take half the radius times the highest scale" ok app_groupbar
 expect "Use my Hyprland value is refused for the control radius" refused app_refused '{"key":"controlRadius","value":"hyprland"}'
 expect "a refused value leaves the user file as it was" '{"windowRadius": 12}' app_saved
+expect "the card shape reads Rounded with nothing stored" rounded app_source cardShape
+expect "a card shape outside Rounded and Square is refused" refused app_refused '{"key":"cardShape","value":"round"}'
+expect "a Square card shape is written" ok app_set '{"key":"cardShape","value":"square"}'
+expect "the user file holds the card shape beside the corner radius" '{"cardShape": "square", "windowRadius": 12}' app_saved
+expect "the card shape reads as the user's" user app_source cardShape
+expect "the card shape is unset" ok app_unset cardShape
+expect "the user file drops the card shape" '{"windowRadius": 12}' app_saved
 expect "the Snappy style is written" ok app_set '{"key":"motionStyle","value":"snappy"}'
 expect_poll "the Snappy style reaches the Hyprland preset token" '"snappy"' ipc smoke themeValue hyprland.motion.preset
 expect "the style is unset" ok app_unset motionStyle
@@ -407,7 +416,8 @@ expect_poll "End writes a control radius of 16 beside the window animations" '{"
 expect_poll "buttons take the control radius" 16 ipc smoke themeValue button.radius
 expect_poll "text fields take the control radius" 16 ipc smoke themeValue textField.radius
 expect_poll "segmented controls take the control radius" 16 ipc smoke themeValue segmented.radius
-expect "checkboxes keep the theme's radius" 0 ipc smoke themeValue checkbox.radius
+expect "a 16 px checkbox is a circle at the full corner" 8 ipc smoke themeValue checkbox.radius
+expect "a card takes the corner at its own side" 21 ipc smoke themeValue card.radius
 
 # The Fonts section. The families are the host's, so the row reads the one
 # each key chose from the user file.

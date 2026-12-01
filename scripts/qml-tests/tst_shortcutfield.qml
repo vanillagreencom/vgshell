@@ -629,7 +629,7 @@ Item {
         // Under a pill theme the first cap starts past the inset, by
         // Theme.controlPadding, so it clears the drawn corner.
         function test_the_caps_clear_a_rounded_corner() {
-            compare(UnitTheme.override({ radius: { sm: 4096 } }), "ok");
+            compare(UnitTheme.override({ radius: { control: 4096 } }), "ok");
             const b = box(field);
             tryVerify(() => b.leftPadding > field.inset, 1000, "padding " + b.leftPadding);
             compare(b.leftPadding, field.sidePadding);

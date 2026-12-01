@@ -86,6 +86,7 @@ PassivePopup 1.0 overlay/PassivePopup.qml
 Tooltip 1.0 overlay/Tooltip.qml
 Menu 1.0 overlay/Menu.qml
 MenuItem 1.0 overlay/MenuItem.qml
+MenuDivider 1.0 overlay/MenuDivider.qml
 TitleButton 1.0 controls/TitleButton.qml
 RowAction 1.0 controls/RowAction.qml
 RowActions 1.0 controls/RowActions.qml
@@ -95,6 +96,7 @@ ValueSourceRow 1.0 controls/ValueSourceRow.qml
 SavedSlider 1.0 controls/SavedSlider.qml
 internal DismissScope overlay/DismissScope.qml
 internal ListMask overlay/ListMask.qml
+internal MenuList overlay/MenuList.qml
 internal ScrollBar layout/ScrollBar.qml
 internal InputWidth controls/InputWidth.qml
 internal IndicatorLabel controls/IndicatorLabel.qml

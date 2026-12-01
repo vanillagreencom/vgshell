@@ -1010,6 +1010,9 @@ Item {
         width: root.cardWidth
         height: Math.min(root.cardHeight, root.height - root.look.card.margin - root.effectiveCardTop)
         radius: Math.min(height / 2, root.look.card.radius)
+        // Without glass the raised surface at its own corner, no rounder
+        // than the card's shape, so Square draws square there too (D132).
+        standard: ({ background: card.raised.background, border: card.raised.border, radius: Math.min(card.raised.radius, root.look.card.radius) })
         anchors.horizontalCenter: parent.horizontalCenter
         y: root.effectiveCardTop + lift
         padding: root.look.card.padding
@@ -1281,7 +1284,7 @@ Item {
                     wide: root.look.scrollbar.wide
                     minLength: root.look.scrollbar.minHeight
                     color: root.look.text.foreground
-                    radius: root.look.radius.full
+                    radius: root.look.radius.shaped
                     idleOpacity: root.look.scrollbar.idle
                     movingOpacity: root.look.scrollbar.moving
                     activeOpacity: root.look.scrollbar.active

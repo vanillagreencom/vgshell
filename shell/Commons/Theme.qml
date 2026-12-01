@@ -41,6 +41,19 @@ Singleton {
     // sources, hyprland } (ThemeLogic.withAppearance). The groups below
     // already hold the resolved values.
     readonly property var appearanceState: source.appearance
+    // The inputs a plugin-owned look takes (ThemeLogic.acceptAppearance):
+    // the theme's mode, accent, motion scale, interface font and raised
+    // surface, and the user's card shape. Each is a string or a number, so
+    // a look that reads them is built again only when one of them changes:
+    // `source.values` is a new object on every Appearance change, and a
+    // declared property of a value type notifies only when its value
+    // changes (tst_theme.qml test_a_look_is_kept_across_an_unrelated_appearance_change).
+    readonly property string lookMode: source.values.scheme.mode
+    readonly property string lookAccent: source.values.palette.accent
+    readonly property real lookScale: source.values.motion.scale
+    readonly property string lookFamily: source.values.font.family.sans
+    readonly property string lookRaised: source.values.color.surfaceRaised
+    readonly property string cardShape: appearanceState.values.cardShape === "square" ? "square" : "rounded"
     // VGlass, the one shared glass look (Glass.js), resolved as a plugin's
     // own look is: it follows the theme's five look inputs alone.
     // GlassSurface of qs.Ui draws it.
@@ -150,13 +163,6 @@ Singleton {
         return Inset.controlPadding(pad, radius, height, contentHeight, inset.cornerStep);
     }
 
-    // The top and bottom inset of the list of a menu or a select `width`
-    // wide, inside the menu's border: the border alone while an entry's
-    // corner is as round as the menu's, more under a menu corner rounder
-    // than an entry's (Inset.listInset). The side inset is the border.
-    function menuListInset(width) {
-        return Inset.listInset(Math.min(menu.radius, width / 2), border.thin, menuItemCorner);
-    }
     // The corner a menu or select entry's highlight draws: `menu.item.radius`
     // up to a one-line entry's half height, on a wrapped entry too, so every
     // entry clears it with a one-line entry's side padding.
@@ -511,14 +517,20 @@ Singleton {
     // `appearance`: its table resolved against the active theme's
     // `scheme.mode`, `palette.accent`, `motion.scale`, `font.family.sans`,
     // the user's interface font, and `color.surfaceRaised`, and nothing
-    // else of it, converted as the shell's groups are. A binding on it
+    // else of it, and the user's card shape (ThemeLogic.SHAPE_INPUT),
+    // converted as the shell's groups are. A binding on it
     // follows the theme and answers the same values for any theme with
-    // those five.
+    // those five and the same card shape.
     // A refusal is logged and answers null, so the caller fails loudly
     // instead of drawing a look the judge did not accept. A family is drawn
     // as the judge resolved it and is never substituted.
     function appearance(table, light) {
-        const accepted = ThemeLogic.acceptAppearance(table, light, source.values);
+        // Only a table that takes the card shape reads it, so the other
+        // looks, VGlass's among them, are not built again when it changes.
+        const shaped = ThemeLogic.nodeAt(table, ThemeLogic.SHAPE_INPUT) !== undefined;
+        const inputs = { scheme: { mode: root.lookMode }, palette: { accent: root.lookAccent }, motion: { scale: root.lookScale },
+            font: { family: { sans: root.lookFamily } }, color: { surfaceRaised: root.lookRaised } };
+        const accepted = ThemeLogic.acceptAppearance(table, light, inputs, shaped ? { cardShape: root.cardShape } : undefined);
         if (!accepted.ok) {
             console.error("appearance: refused: " + ThemeLogic.refusalLine(accepted).replace(/^theme: refused: /, ""));
             return null;

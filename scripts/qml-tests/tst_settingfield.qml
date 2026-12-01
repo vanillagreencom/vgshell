@@ -729,9 +729,7 @@ Item {
         }
 
         function selectList(owner) {
-            const window = selectListWindow(owner);
-            const scope = window.contentItem.children.find(child => child.popup !== undefined);
-            return scope.children.find(child => child.currentIndex !== undefined);
+            return owner.frame.view;
         }
 
         function closeSelectPopup(owner) {

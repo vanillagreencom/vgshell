@@ -488,10 +488,10 @@ Item {
             const window = windowOf(menu);
             verify(window !== null, "the open menu holds a popup window");
             // Past `menu.maxWidth` the window stops growing; the entries fill
-            // it inside the border.
-            verify(wide.implicitWidth + 2 * Theme.border.thin > Theme.menu.maxWidth, "the wide entry passes the cap: " + wide.implicitWidth);
+            // it inside the list's inset.
+            verify(wide.implicitWidth + menu.frame.chrome > Theme.menu.maxWidth, "the wide entry passes the cap: " + wide.implicitWidth);
             compare(window.width, Theme.menu.maxWidth);
-            compare(wide.width, window.width - 2 * Theme.border.thin);
+            compare(wide.width, window.width - menu.frame.chrome);
             menu.close();
             // Under the cap no entry elides, whatever fraction of a pixel
             // its text measures: the window rounds its width up.
@@ -566,25 +566,22 @@ Item {
             const window = windowOf(barMenu);
             const opening = window.width;
             const longest = settingsEntry;
-            tryCompare(longest, "width", window.width - 2 * Theme.border.thin);
+            const inset = barMenu.frame.inset;
+            tryCompare(longest, "width", window.width - 2 * inset);
             compare(window.width, opening, "the menu opens at the width it settles at");
             // No strip for a bar the menu never shows wraps an entry that
             // fits, even before the list takes its window's size.
             compare(settingsLines.count, 0, "Settings keeps one line while its menu opens");
             verify(longest.implicitWidth > hideEntry.implicitWidth, "Settings is the longest entry");
-            compare(window.width, Math.ceil(longest.implicitWidth) + 2 * Theme.border.thin);
+            compare(window.width, Math.ceil(longest.implicitWidth) + 2 * inset);
             const icon = longest.contentItem.children[0];
             const title = longest.contentItem.children[1];
-            const left = Theme.border.thin + longest.contentItem.x + icon.x;
-            const right = window.width - (Theme.border.thin + longest.contentItem.x + title.x + title.implicitWidth);
-            compare(left, Theme.border.thin + longest.sidePadding);
+            compare(icon.size, Theme.menu.item.leadIcon, "an entry's icon draws at an icon's own size");
+            const left = inset + longest.contentItem.x + icon.x;
+            const right = window.width - (inset + longest.contentItem.x + title.x + title.implicitWidth);
+            compare(left, inset + longest.sidePadding);
             verify(Math.abs(right - left) <= 1, "the text ends as far from the right edge as the icon starts from the left: " + left + " and " + right);
             const capitals = itemMetrics.capitalHeight;
-            for (const entry of [hideEntry, settingsEntry]) {
-                const glyph = entry.contentItem.children[0];
-                const ink = glyph.painted[3] - glyph.painted[1];
-                verify(Math.abs(ink - capitals) <= 1, entry.text + "'s icon ink " + ink + " is within a pixel of the capitals " + capitals);
-            }
             const baseline = longest.contentItem.y + title.y + title.baselineOffset;
             const capTop = baseline - capitals;
             verify(Math.abs(capTop - longest.sidePadding) <= 1, "the capitals start " + capTop + " below the entry's top, its side padding " + longest.sidePadding);
@@ -595,7 +592,7 @@ Item {
             verify(Math.abs(inkCentre - (baseline - xHeight / 2)) <= 1, "the icon's ink centre " + inkCentre + " is within a pixel of the x-height centre " + (baseline - xHeight / 2));
             barMenu.close();
             oneWord.open("key");
-            verify(oneWord.items()[0].implicitWidth + 2 * Theme.border.thin < Theme.menu.minWidth, "the one word is narrower than the minimum");
+            verify(oneWord.items()[0].implicitWidth + oneWord.frame.chrome < Theme.menu.minWidth, "the one word is narrower than the minimum");
             compare(windowOf(oneWord).width, Theme.menu.minWidth);
             oneWord.close();
         }
@@ -631,28 +628,29 @@ Item {
             compare(UnitTheme.override({ menu: { maxHeight: 90 } }), "ok");
             long.open("key");
             const window = longWindow();
-            compare(window.height, 90 + 2 * Theme.border.thin);
+            compare(window.height, 90 + long.frame.chrome);
             compare(long.scrollArea.overflowing, true);
             compare(long.scrollArea.bar.visible, true);
-            // The entries span the list, and each keeps the bar's strip
-            // clear at its end: the bar lies inside it.
+            // The entries span the list inside its inset, and each keeps the
+            // bar's strip clear at its end: the bar lies in that strip or the
+            // inset past it.
             const first = long.items()[0];
             // The window's content item takes the window's size a turn
             // after it shows.
             tryCompare(long.scrollArea, "width", window.width - 2 * Theme.border.thin);
-            compare(first.width, long.scrollArea.width);
+            compare(first.width, long.scrollArea.width - 2 * long.frame.rowInset);
             compare(first.barRoom, Theme.scrollArea.gutter);
             const bar = long.scrollArea.bar;
-            verify(bar.x >= first.width - first.barRoom && bar.x + bar.width <= first.width, "the bar lies in the entry's end strip: " + bar.x);
+            verify(bar.x >= first.x + first.width - first.barRoom && bar.x + bar.width <= long.scrollArea.width, "the bar lies in the entry's end strip: " + bar.x);
             compare(first.contentItem.x + first.contentItem.width, first.width - first.barRoom - first.sidePadding, "the entry's text stops a side padding before the bar");
             // The menu is as wide as its widest entry with the strip once:
             // that entry's text ends its right padding, the strip in it,
-            // from the list's end, within the whole pixel the window
+            // from the entry's end, within the whole pixel the window
             // rounds up to.
             const widest = long.items().reduce((wide, item) => item.implicitWidth > wide.implicitWidth ? item : wide);
             const text = widest.contentItem.children[1];
-            const gap = long.scrollArea.width - (widest.contentItem.x + text.x + text.implicitWidth);
-            verify(gap >= widest.rightPadding && gap < widest.rightPadding + 1, widest.text + "'s text ends " + gap + " from the list's end, its right padding " + widest.rightPadding);
+            const gap = widest.width - (widest.contentItem.x + text.x + text.implicitWidth);
+            verify(gap >= widest.rightPadding && gap < widest.rightPadding + 1, widest.text + "'s text ends " + gap + " from the entry's end, its right padding " + widest.rightPadding);
             long.close();
             // A menu that fits keeps no strip.
             UnitTheme.reset();
@@ -843,10 +841,11 @@ Item {
             // The chevron's ink ends as far from the window's right edge as
             // the text's ink starts from its left edge.
             const window = windowOf(nested);
-            tryCompare(submenuEntry, "width", window.width - 2 * Theme.border.thin);
+            const inset = nested.frame.inset;
+            tryCompare(submenuEntry, "width", window.width - 2 * inset);
             const title = submenuEntry.contentItem.children[1];
-            const textLeft = Theme.border.thin + submenuEntry.contentItem.x + title.x + itemMetrics.tightBoundingRect(title.text).x;
-            const inkRight = window.width - (Theme.border.thin + chevron(submenuEntry).x + chevron(submenuEntry).painted[2]);
+            const textLeft = inset + submenuEntry.contentItem.x + title.x + itemMetrics.tightBoundingRect(title.text).x;
+            const inkRight = window.width - (inset + chevron(submenuEntry).x + chevron(submenuEntry).painted[2]);
             verify(Math.abs(inkRight - textLeft) <= 1, "the chevron's ink gap " + inkRight + " matches the text's " + textLeft);
             compare(uncheckedSubmenu.rightPadding, uncheckedSubmenu.sidePadding + uncheckedSubmenu.barRoom + Theme.menu.item.icon + uncheckedSubmenu.spacing, "the chevron takes the check mark's room");
             compare(chevron(uncheckedSubmenu).visible, true);
@@ -1090,12 +1089,7 @@ Item {
         }
 
         function selectList(owner) {
-            let window = null;
-            for (let i = 0; i < owner.resources.length; i++)
-                if (owner.resources[i].anchor !== undefined) window = owner.resources[i];
-            // The list's content sits in the popup's DismissScope.
-            const scope = window.contentItem.children.find(child => child.popup !== undefined);
-            return scope.children.find(child => child.currentIndex !== undefined);
+            return owner.frame.view;
         }
 
         // The open previewing list, its window active and its keys its own.
@@ -1297,33 +1291,31 @@ Item {
             return true;
         }
 
-        function test_the_first_menu_entry_meets_the_border_data() {
+        function test_the_first_menu_entry_stays_inside_the_corner_data() {
             return [
-                { tag: "square", theme: {}, flush: true },
-                { tag: "rounded", theme: { radius: { sm: 6, md: 12, lg: 16 } }, flush: true },
-                { tag: "square entries in a round menu", theme: { radius: { md: 12 }, menu: { item: { radius: 0 } } }, flush: false }
+                { tag: "square", theme: {}, user: {} },
+                { tag: "rounded theme", theme: { radius: { sm: 6, md: 12, lg: 16 } }, user: {} },
+                { tag: "user middle", theme: {}, user: { controlRadius: 8 } },
+                { tag: "user full", theme: {}, user: { controlRadius: 16 } }
             ];
         }
 
-        // The first entry's highlight reaches the list's border at the top
-        // and both sides, with no gutter, and stays inside the menu's drawn
-        // corner; entries less round than the corner start lower, inside it.
-        function test_the_first_menu_entry_meets_the_border(data) {
+        // The first entry's highlight draws the menu's entry corner and
+        // stays inside the menu's drawn corner at every corner value.
+        function test_the_first_menu_entry_stays_inside_the_corner(data) {
             compare(UnitTheme.override(data.theme), "ok");
+            Theme.appearanceInput = JSON.stringify(data.user);
             menu.open("key");
             const window = windowOf(menu);
             const plate = menu.items()[0].cursor;
             tryCompare(plate, "opacity", 1);
             tryVerify(() => plate.target === menu.items()[0] && plate.height === menu.items()[0].height, 2000, "the cursor holds the first entry");
             const fill = boxIn(plate, window);
-            const border = Theme.border.thin;
-            compare(fill.x, border, "the fill meets the left border");
-            compare(fill.x + fill.width, window.width - border, "the fill meets the right border");
-            if (data.flush) compare(fill.y, border, "the fill meets the top border");
-            else verify(fill.y > border, "a square entry starts below a round corner: " + fill.y);
             compare(plate.radius, Theme.menuItemCorner);
-            verify(insideCorner(fill, plate.radius, window.width, window.height, Theme.menu.radius, border), "the fill's corners stay inside the menu's corner: " + JSON.stringify(fill));
+            const inside = insideCorner(fill, plate.radius, window.width, window.height, Theme.menu.radius, Theme.border.thin);
             menu.close();
+            Theme.appearanceInput = "";
+            verify(inside, "the fill's corners stay inside the menu's corner: " + JSON.stringify(fill));
         }
 
         function test_a_hidden_wrapped_entry_takes_a_rounded_theme_data() {
@@ -1349,16 +1341,16 @@ Item {
             compare(made.wrapped.rightPadding, made.oneLine.rightPadding);
         }
 
-        function test_the_first_select_entry_meets_the_border_data() {
-            return test_the_first_menu_entry_meets_the_border_data();
+        function test_the_first_select_entry_stays_inside_the_corner_data() {
+            return test_the_first_menu_entry_stays_inside_the_corner_data();
         }
 
         // The list opens on the control's edges, as wide as it; the
-        // highlight on the chosen entry reaches the border at the top and
-        // both sides and stays inside the list's corner, and the entry's
-        // text starts where the field's does.
-        function test_the_first_select_entry_meets_the_border(data) {
+        // highlight on the chosen entry stays inside the list's corner, and
+        // the entry's text starts where the field's does.
+        function test_the_first_select_entry_stays_inside_the_corner(data) {
             compare(UnitTheme.override(data.theme), "ok");
+            Theme.appearanceInput = JSON.stringify(data.user);
             select.choose(0);
             select.openList();
             const list = selectList(select);
@@ -1367,21 +1359,19 @@ Item {
             let popup = null;
             for (let i = 0; i < select.resources.length; i++)
                 if (select.resources[i].anchor !== undefined) popup = select.resources[i];
-            const border = Theme.border.thin;
             compare(popup.anchor.margins.left, 0);
             compare(popup.width, select.width);
             const plate = list.contentItem.children.find(child => child.follow !== undefined);
             tryVerify(() => plate.target === entry && plate.height === entry.height, 2000, "the cursor holds the chosen entry");
             const fill = boxIn(plate, popup);
-            compare(fill.x, border, "the highlight meets the left border");
-            compare(fill.x + fill.width, popup.width - border, "the highlight meets the right border");
-            if (data.flush) compare(fill.y, border, "the highlight meets the top border");
-            else verify(fill.y > border, "a square entry starts below a round corner: " + fill.y);
             compare(plate.radius, Theme.menuItemCorner);
-            verify(insideCorner(fill, plate.radius, popup.width, popup.height, Theme.menu.radius, border), "the highlight's corners stay inside the list's corner: " + JSON.stringify(fill));
+            const inside = insideCorner(fill, plate.radius, popup.width, popup.height, Theme.menu.radius, Theme.border.thin);
             const text = entry.contentItem.mapToItem(popup.contentItem, 0, 0);
-            compare(text.x, select.contentItem.x, "the entry's text starts where the field's does");
+            const field = select.contentItem.x;
             select.choose(select.currentIndex);
+            Theme.appearanceInput = "";
+            verify(inside, "the highlight's corners stay inside the list's corner: " + JSON.stringify(fill));
+            compare(text.x, field, "the entry's text starts where the field's does");
         }
 
         function test_an_open_list_covers_the_field_under_it_data() {
@@ -1392,9 +1382,9 @@ Item {
             return out;
         }
 
-        // A field whose bottom border ends 1 to 4 px below the edge the
-        // entries alone put the list at, their height inside its inset,
-        // draws none of its rows outside the list: the composite of the
+        // A field whose bottom border ends 1 to 4 px below the last entry,
+        // where the entries alone end the list, the list's own inset under
+        // them aside, draws none of its rows outside the list: the composite of the
         // page's image and the list's, placed where the popup's anchor puts
         // it, shows the list's opaque fill over each of them.
         function test_an_open_list_covers_the_field_under_it(data) {
@@ -1407,7 +1397,7 @@ Item {
             const list = selectList(select);
             tryVerify(() => list.itemAtIndex(2) !== null && list.height > 0, 1000, "the list builds its entries");
             const listTop = select.y + select.height - popup.anchor.margins.bottom;
-            const edge = listTop + 2 * select.listInset + list.contentHeight;
+            const edge = listTop + select.frame.inset + list.contentHeight;
             field.y = edge + data.below - field.height;
             verify(field.y > listTop, "the field starts under the list's top");
             const page = grabImage(scene.contentItem);
@@ -1513,7 +1503,7 @@ Item {
             // The window's content item takes the window's size a turn after
             // it shows.
             tryCompare(long.scrollArea, "width", window.width - 2 * Theme.border.thin);
-            tryCompare(long.scrollArea, "height", window.height - 2 * long.listInset);
+            tryCompare(long.scrollArea, "height", window.height - long.frame.chrome);
             return window;
         }
 
@@ -1553,7 +1543,7 @@ Item {
             longSelect.openList();
             const window = windowOf(longSelect);
             const list = selectList(longSelect);
-            tryVerify(() => list.itemAtIndex(1) !== null && list.height === window.height - 2 * longSelect.listInset - longSelect.listCover, 1000, "the list builds its entries and takes its window's height");
+            tryVerify(() => list.itemAtIndex(1) !== null && list.height === window.height - longSelect.frame.chrome, 1000, "the list builds its entries and takes its window's height");
             compare(list.overflowing, true);
             return [window, list];
         }
@@ -1585,13 +1575,14 @@ Item {
             verify(inside, "the thumb at the top stays inside the corner");
         }
 
-        // A square list keeps its rectangular clip and draws no layer.
+        // A square list keeps its rectangular clip, and the interior it
+        // stands in (MenuList) draws no layer.
         function test_a_square_list_draws_no_layer() {
             menu.open("key");
-            compare(menu.scrollArea.layer.enabled, false);
+            compare(menu.scrollArea.parent.layer.enabled, false);
             menu.close();
             select.openList();
-            compare(selectList(select).layer.enabled, false);
+            compare(selectList(select).parent.layer.enabled, false);
             select.choose(select.currentIndex);
         }
 
@@ -1610,7 +1601,7 @@ Item {
             const entry = list.itemAtIndex(1);
             compare(entry.barRoom, 0, "no strip without a bar");
             compare(entry.rightPadding, entry.sidePadding, "an entry keeps only its side padding");
-            list.anchors.bottomMargin = Qt.binding(() => select.listInset + select.listCover);
+            list.anchors.bottomMargin = Qt.binding(() => select.frame.rowInset);
             select.choose(select.currentIndex);
         }
 

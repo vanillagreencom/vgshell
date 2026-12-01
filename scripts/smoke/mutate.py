@@ -280,7 +280,6 @@ OVERLAY_POPOVER = "shell/Ui/overlay/Popover.qml"
 OVERLAY_MENU = "shell/Ui/overlay/Menu.qml"
 OVERLAY_DIALOG = "shell/Ui/feedback/Dialog.qml"
 
-OVERLAY_SELECT_CURSOR = ObjectType(OVERLAY_SELECT, "ListCursor", "PublicUi.ListCursor", "plate")
 OVERLAY_SELECT_MARKS = AddBinding(
     OVERLAY_SELECT, "T.AbstractButton", "smokeMarks", "0", "emptyText", "root", declaration="property int",
 )
@@ -992,7 +991,6 @@ MUTATIONS = {
         OVERLAY_SELECT_MARKS,
         AddBinding(OVERLAY_SELECT, "DismissScope", "onSmokePressed", "root.smokeMarks += 1", "anchor", parent_id="list"),
         ObjectType(OVERLAY_SELECT, "DismissScope", "DismissScopeNoCatch", parent_id="list"),
-        OVERLAY_SELECT_CURSOR,
     ),
     "overlays-select-no-escape": (
         AddSignal(OVERLAY_DISMISS, "FocusScope", "smokeEscaped", "focus", "scope"),
@@ -1002,13 +1000,11 @@ MUTATIONS = {
         OVERLAY_SELECT_MARKS,
         AddBinding(OVERLAY_SELECT, "DismissScope", "onSmokeEscaped", "root.smokeMarks += 1", "anchor", parent_id="list"),
         ObjectType(OVERLAY_SELECT, "DismissScope", "DismissScopeNoEscape", parent_id="list"),
-        OVERLAY_SELECT_CURSOR,
     ),
     "overlays-popover-no-grab": Binding(OVERLAY_POPOVER, "PopupWindow", "grabFocus", "false", "window"),
     "overlays-menu-no-grab": Binding(OVERLAY_MENU, "PopupWindow", "grabFocus", "false", "window"),
     "overlays-select-no-grab": (
         Binding(OVERLAY_SELECT, "PopupWindow", "grabFocus", "false", "list"),
-        OVERLAY_SELECT_CURSOR,
     ),
     "overlays-popover-cap": OVERLAY_POPOVER_CAP,
     "overlays-popover-old-output": (

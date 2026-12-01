@@ -78,7 +78,7 @@ T.TextField {
     }
 
     background: Rectangle {
-        radius: root.searchVariant ? 0 : Theme.textField.radius
+        radius: Theme.textField.radius
         color: root.searchVariant ? "transparent" : Theme.textField.background
         border.width: root.searchVariant ? 0 : Theme.textField.border
         border.color: root.outline
