@@ -89,6 +89,7 @@ Item {
     property string label: ""
     property var setupBlock: null
     property Item setupEditor: null
+    property Item setupMark: null
     property bool referenced: false
     property string warning: ""
     property var warningLink: ""
@@ -339,7 +340,7 @@ Item {
         referenced: root.referenced && visible
         info: root.dialogText
         visible: root.labelColumn
-        width: Math.max(0, (root.stacked ? root.valueWidth : Theme.field.labelWidth) - setupMark.width)
+        width: Math.max(0, (root.stacked ? root.valueWidth : Theme.field.labelWidth) - (root.setupMark === null ? 0 : root.setupMark.width))
         // Wrap prefers word boundaries and keeps an overlong word inside
         // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
@@ -347,23 +348,31 @@ Item {
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
     }
 
-    Loader {
-        id: setupMark
-        // Keep the owner once built: completion can remove the mark
-        // while its modal or focus return is still in flight.
-        property bool built: false
-        active: built || root.labelColumn && root.setupBlock !== null
-        onLoaded: built = true
-        x: Math.min(labelText.implicitWidth, labelText.width)
-        y: labelText.y - labelText.topForCapCenter(height)
-        sourceComponent: SetupWarning {
-            label: root.label
-            setupBlock: root.labelColumn ? root.setupBlock : null
-            editor: root.setupEditor
-            screenOwner: root
-            onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
-        }
+    // The row owns the mark once it exists: completion can hide its icon
+    // while the modal or its deferred focus return still needs the owner.
+    // A row that never needs it has no Loader or dormant modal tree.
+    function mountSetupMark() {
+        if (setupMark !== null || !labelColumn || setupBlock === null) return;
+        const component = Qt.createComponent("SetupWarning.qml");
+        // Keep the icon in the label's subtree, before the editor in Tab order.
+        const mark = component.createObject(labelText, {
+            label: Qt.binding(() => root.label),
+            setupBlock: Qt.binding(() => root.labelColumn ? root.setupBlock : null),
+            editor: Qt.binding(() => root.setupEditor),
+            screenOwner: root,
+            x: Qt.binding(() => Math.min(labelText.implicitWidth, labelText.width))
+        });
+        if (mark === null) throw new Error(component.errorString());
+        mark.y = Qt.binding(() => -labelText.topForCapCenter(mark.height));
+        mark.setupActivated.connect(root.setupActivated);
+        setupMark = mark;
     }
+    function queueSetupMark() {
+        if (setupMark === null && labelColumn && setupBlock !== null) Qt.callLater(root.mountSetupMark);
+    }
+    onSetupBlockChanged: queueSetupMark()
+    onLabelColumnChanged: queueSetupMark()
+    Component.onCompleted: queueSetupMark()
 
     Item {
         id: slot

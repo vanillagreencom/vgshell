@@ -53,6 +53,17 @@ FocusScope {
         return Object.assign({ id: row.id, name: row.name, keyTool: Steps.keyToolStep(row.requirements) }, row.setupLifecycle);
     }
     readonly property var plugin: pluginOf(row)
+    readonly property var setupBlocks: {
+        const current = row;
+        const blocks = Object.create(null);
+        if (current === null) return blocks;
+        for (const key of Object.keys(current.schema)) {
+            const targets = current.schema[key].blockedBySetup;
+            if (targets !== undefined)
+                blocks[key] = SetupState.block(current.id, targets, current.status, current.requirements, current.setupLifecycle);
+        }
+        return blocks;
+    }
 
     Component {
         id: stickyTabsBackground
@@ -398,8 +409,7 @@ FocusScope {
                 pluginId: choiceField.pluginId
                 key: choiceField.key
                 spec: choiceField.spec
-                setupBlock: page.row === null ? null : SetupState.block(choiceField.pluginId, spec.blockedBySetup,
-                    page.row.status, page.row.requirements, page.row.setupLifecycle)
+                setupBlock: spec.blockedBySetup === undefined ? null : page.setupBlocks[choiceField.key] ?? null
                 value: choiceField.value
                 choices: choiceField.choices
                 problem: choiceField.problem

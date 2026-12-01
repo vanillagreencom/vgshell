@@ -56,6 +56,7 @@ Column {
     property string label: ""
     property var setupBlock: null
     property Item setupEditor: null
+    property Item stackedSetup: null
     property bool referenced: false
     property string hint: ""
     property string info: ""
@@ -103,7 +104,31 @@ Column {
             console.error("Field: disabledReason=" + JSON.stringify(disabledReason) + " no control takes it, label=" + JSON.stringify(label));
     }
     onDisabledReasonChanged: judgeReason()
-    Component.onCompleted: judgeReason()
+    Component.onCompleted: {
+        judgeReason();
+        queueStackedSetup();
+    }
+
+    function mountStackedSetup() {
+        if (stackedSetup !== null || inline || setupBlock === null) return;
+        const component = Qt.createComponent("SetupWarning.qml");
+        const mark = component.createObject(labelLine, {
+            label: Qt.binding(() => root.label),
+            setupBlock: Qt.binding(() => root.inline ? null : root.setupBlock),
+            editor: Qt.binding(() => root.setupEditor),
+            screenOwner: root,
+            x: Qt.binding(() => Math.min(fieldLabel.implicitWidth, fieldLabel.width))
+        });
+        if (mark === null) throw new Error(component.errorString());
+        mark.y = Qt.binding(() => -fieldLabel.topForCapCenter(mark.height));
+        mark.setupActivated.connect(root.setupActivated);
+        stackedSetup = mark;
+    }
+    function queueStackedSetup() {
+        if (stackedSetup === null && !inline && setupBlock !== null) Qt.callLater(root.mountStackedSetup);
+    }
+    onSetupBlockChanged: queueStackedSetup()
+    onInlineChanged: queueStackedSetup()
 
     // The space above a key/value row, which its row measures (FormRow
     // `inkTop`), so a Field and a bare FormRow stand by one rule.
@@ -153,26 +178,11 @@ Column {
             referenced: root.referenced && labelLine.visible
             title: root.label
             info: root.labelTooltip === "" ? root.info : root.info === "" ? root.labelTooltip : root.labelTooltip + "\n" + root.info
-            width: Math.max(0, parent.width - stackedSetup.width)
+            width: Math.max(0, parent.width - (root.stackedSetup === null ? 0 : root.stackedSetup.width))
             wrapMode: Text.Wrap
             onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
         }
 
-        Loader {
-            id: stackedSetup
-            property bool built: false
-            active: built || !root.inline && root.setupBlock !== null
-            onLoaded: built = true
-            x: Math.min(fieldLabel.implicitWidth, fieldLabel.width)
-            y: -fieldLabel.topForCapCenter(height)
-            sourceComponent: SetupWarning {
-                label: root.label
-                setupBlock: root.inline ? null : root.setupBlock
-                editor: root.setupEditor
-                screenOwner: root
-                onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
-            }
-        }
     }
 
     FormRow {
