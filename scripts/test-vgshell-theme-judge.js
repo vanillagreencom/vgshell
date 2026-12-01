@@ -47,10 +47,14 @@ function run(base) {
 }
 
 // Actual add and apply verdicts, isolated from applications and the host.
-// Their ratios come from a black-on-black faint role, not the judge.
+// Their ratios come from a black-on-black faint role, not the judge. A text
+// field's hover outline takes the faint ink, so it falls under its 3:1
+// boundary floor on the same surfaces. Each expected row is [text, surface,
+// floor].
+const SURFACES = ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"];
 function verifyUserReadability(check, root, verb) {
     for (const [name, tokens, expected] of [
-        ["faint", { color: { textFaint: "#000000" } }, ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"]],
+        ["faint", { color: { textFaint: "#000000" } }, SURFACES.map(surface => ["color.textFaint", surface, 4.5]).concat(SURFACES.map(surface => ["textField.hover", surface, 3]))],
         ["passing", {}, []]
     ]) {
         const home = path.join(root, verb, name);
@@ -71,10 +75,8 @@ function verifyUserReadability(check, root, verb) {
         assert.ok(Array.isArray(result.readabilityShortfalls), verb + ": user verdict carries the shortfall field");
         assert.equal(result.reason, null);
         assert.equal(result.theme, name);
-        assert.deepEqual(result.readabilityShortfalls.map(row => row.surface), expected);
+        assert.deepEqual(result.readabilityShortfalls.map(row => [row.text, row.surface, row.floor]), expected);
         for (const row of result.readabilityShortfalls) {
-            assert.equal(row.text, "color.textFaint");
-            assert.equal(row.floor, 4.5);
             assert.ok(row.ratio >= 1 && row.ratio < row.floor);
             if (row.surface === "color.background") assert.equal(row.ratio, 1);
         }
