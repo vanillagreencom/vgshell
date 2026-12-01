@@ -1,0 +1,4 @@
+post_install() {
+    echo "For the input group, run sudo usermod -aG input \$USER."
+    echo "For the input group, run sudo usermod -aG input $USER."
+}

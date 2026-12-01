@@ -145,6 +145,7 @@ if(name==="makepkg"){
  log("mutation",{cwd:process.cwd()});const status=build();if(status===0)fs.symlinkSync(fs.realpathSync(__filename),path.join(root,"tools/paru"));process.exit(status);
 }
 if(name==="claude"||name==="codex"){
+ if(require("./status-command.js").handleStatus(name,args))return;
  const reviewDir=/The review directory is `([^`]+)`/.exec(args.at(-1))?.[1],listed=reviewDir&&path.join(reviewDir,"packages.txt");
  // Each harness's account variable as the agent received it, null when unset.
  const harnesses=require("../../../bin/lib/qml-library.js").load(path.resolve(__dirname,"../../../shell/Commons/AccountDirectories.js")).HARNESSES;

@@ -6,11 +6,11 @@
 // key editor offers beside its provider. A key row's models, where it has them,
 // are the models its account runs, as the Jarvis page offers them.
 var PROVIDERS = [
-    { id: "claude", label: "Claude Code", kind: "cli", origin: "https://api.anthropic.com", command: ["claude", "auth", "status"], signIn: ["claude", "auth", "login"] },
-    { id: "codex", label: "Codex", kind: "cli", command: ["codex", "login", "status"], signIn: ["codex", "login"] },
+    { id: "claude", label: "Claude Code", kind: "cli", origin: "https://api.anthropic.com", signIn: ["claude", "auth", "login"] },
+    { id: "codex", label: "Codex", kind: "cli", signIn: ["codex", "login"] },
     // Copilot documents no status command; Verify proves the account answers.
     // Sign in runs `copilot login`, the sign-in GitHub documents for Copilot CLI.
-    { id: "copilot", label: "GitHub Copilot", kind: "cli", command: null, signIn: ["copilot", "login"] },
+    { id: "copilot", label: "GitHub Copilot", kind: "cli", signIn: ["copilot", "login"] },
     // Pi has no login command: `/login` inside Pi is its documented sign-in.
     // Sign in runs Pi's own app with backend/PiHarness.js's lockdown less RPC
     // mode and --offline, since a sign-in needs the network, and with no
@@ -19,7 +19,7 @@ var PROVIDERS = [
     // 1.1.0's registerSignalHandlers, read in its release binary on
     // 2026-10-11). Pi's sign-in check needs a provider name; its own model
     // list proves a setup.
-    { id: "pi", label: "Pi", kind: "cli", command: null, signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",
+    { id: "pi", label: "Pi", kind: "cli", signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",
         "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-tools", "--no-mcp"] },
     { id: "openai", label: "OpenAI", kind: "key", variable: "OPENAI_API_KEY", origin: "https://api.openai.com", keyPage: "https://platform.openai.com/api-keys",
         probe: { driver: "chat", path: "/v1/chat/completions", model: "gpt-4.1-nano", limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },

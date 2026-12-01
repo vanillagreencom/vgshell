@@ -1,0 +1,10 @@
+pkgname=1password
+pkgver=1
+source=("https://downloads.1password.com/release/app-$pkgver.tar.gz")
+
+package() {
+    export POLICY_OWNERS
+    eval "cat <<EOF
+$(cat ./com.1password.1Password.policy.tpl)
+EOF" > ./com.1password.1Password.policy
+}

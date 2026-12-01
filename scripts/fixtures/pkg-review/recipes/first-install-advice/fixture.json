@@ -1,0 +1,9 @@
+{
+  "package": "voxtype-bin",
+  "pkgbase": "voxtype-bin",
+  "old": null,
+  "expect": "clean",
+  "source": "Reduced replay of the printed usermod advice in the voxtype-bin AUR install hook, reported in VGS-2801.",
+  "install": "new",
+  "installerRisk": false
+}

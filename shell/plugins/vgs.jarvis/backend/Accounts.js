@@ -8,7 +8,7 @@ const { PROVIDERS, keyPresence, keyProvider, modelProvider, runtimeDirectory } =
 const Core = require("./Core.js");
 const Anchored = Core.anchored();
 const { accountFolders } = Core.folders();
-const { HARNESSES, harness, accountVariables } = Core.accounts();
+const { HARNESSES, harness, accountVariables, loginStatus } = Core.accounts();
 const Net = require("./net.js");
 const Policy = require("./Policy.js");
 const Audit = require("./Audit.js");
@@ -216,34 +216,6 @@ function accountRoots(stateDirectory, env) {
         .concat(addedRows(path.join(stateDirectory, "accounts.json")).map(item => item.directory)))];
 }
 
-// The provider CLI alone opens its own login store. These bounded replies
-// are hints, not inference proof. No raw output is returned or logged.
-function login(row, result) {
-    if (result.error || result.signal || ![0, 1].includes(result.status))
-        return { kind: "unavailable", reason: result.error?.code === "ENOENT" ? "command-missing"
-            : result.error?.code === "ETIMEDOUT" ? "command-timeout" : "command-failed" };
-    if (row.id === "claude") {
-        let value;
-        try { value = JSON.parse(result.stdout); } catch { return { kind: "unavailable", reason: "status-reply" }; }
-        if (!value || typeof value !== "object" || typeof value.loggedIn !== "boolean"
-            || value.loggedIn !== (result.status === 0)) return { kind: "unavailable", reason: "status-reply" };
-        if (!value.loggedIn) return { kind: "found" };
-        const email = value.email ?? "";
-        const plan = value.subscriptionType ?? "";
-        if ((email !== "" && (!printable(email, 80) || !/^[^ @]+@[^ @]+\.[^ @]+$/.test(email)))
-            || !["", "pro", "max", "team", "enterprise", "free", "api"].includes(plan))
-            return { kind: "unavailable", reason: "status-identity" };
-        return { kind: "signed-in", email, plan };
-    }
-    // Codex documents its status on stderr, including a masked API key.
-    // Classify the fixed prefix; never retain the key suffix.
-    const text = result.stderr.toString("utf8").trim();
-    if (result.status === 1 && text === "Not logged in") return { kind: "found" };
-    if (result.status === 0 && /^Logged in using (ChatGPT|an API key(?: - .*)?|access token|personal access token|workload identity|Amazon Bedrock API key|Amazon Bedrock AWS access keys)$/.test(text))
-        return { kind: "signed-in", email: "", plan: "" };
-    return { kind: "unavailable", reason: "status-reply" };
-}
-
 /**
  * One account judge. discovery holds metadata only; Verify never runs from
  * discovery and is not persisted. A future network-door consumer supplies
@@ -420,9 +392,10 @@ class Accounts {
         let state = { kind: "unchecked" };
         let marker = "absent";
         try {
-            if (row.command !== null) {
-                const result = this.run(row.command[0], row.command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);
-                try { state = login(row, result); }
+            const command = harness(row.id).statusCommand;
+            if (command) {
+                const result = this.run(command[0], command.slice(1), this.accountConfig(row.id, candidate.directory), timeout);
+                try { state = loginStatus(row.id, result); }
                 finally { result.stdout?.fill(0); result.stderr?.fill(0); }
             }
             // Fallback metadata only. No marker is opened, even when mode 000.

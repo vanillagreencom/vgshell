@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Copy a recipe's committed regular files: CLONE EMPTY_PRIVATE_DEST.
+"""Copy a recipe's committed regular files: CLONE EMPTY_PRIVATE_DEST [DELTA].
 
-Print {tree, files, symlinks}; callers list the links beside the snapshots.
+Print {tree, files, symlinks, compared}; callers list links beside snapshots.
+If DELTA is given and AUR_SEEN exists, write the net change to DELTA.
 The destination receives no links, Git metadata or untracked build output.
 Each copied file must equal the clone's checked-out file at its path, the
 file makepkg sources; any other file ends the copy with
@@ -46,7 +47,7 @@ def copy_checked(source, built, output):
     return not built.read(1)
 
 
-def snapshot(clone, destination):
+def snapshot(clone, destination, delta=None):
     destination = Path(destination)
     info = destination.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
@@ -55,7 +56,8 @@ def snapshot(clone, destination):
         raise ValueError("destination-not-empty-private-directory")
 
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_ATTR_NOSYSTEM="1")
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_ATTR_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
     git = ["git", "--no-replace-objects", "-C", clone,
            "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
            "-c", "core.attributesFile=/dev/null"]
@@ -73,6 +75,17 @@ def snapshot(clone, destination):
         commit + "^{tree}").split("\n")
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
         raise ValueError("tree-unreadable")
+    accepted = None
+    if delta is not None:
+        # aur-fetch 0.11.3 git_mark_seen updates AUR_SEEN to HEAD. Its view
+        # may lack a patch even when that ref points to the reviewed tree.
+        # https://docs.rs/crate/aur-fetch/0.11.3/source/src/fetch.rs
+        seen = subprocess.run([*git, "show-ref", "--exists", "AUR_SEEN"],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if seen.returncode == 0:
+            accepted = read("rev-parse", "--verify", read("show-ref", "--verify", "--hash", "AUR_SEEN") + "^{commit}^{tree}")
+        elif seen.returncode != 2:
+            seen.check_returncode()
     files, symlinks = [], []
     # Committed and local attributes may omit or transform archive files.
     # Fresh bare metadata has neither info attributes nor a worktree; this
@@ -92,11 +105,11 @@ def snapshot(clone, destination):
                            env=env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             # Only this read-only archive receives the source object directory.
             # Initialization writes solely into the new private metadata folder.
-            subprocess.run(["git", "--no-replace-objects", "--git-dir", metadata,
-                            "-c", "core.attributesFile=/dev/null", "archive",
-                            "--worktree-attributes", "--format=tar", commit, "--"],
-                           env={**env, "GIT_OBJECT_DIRECTORY": objects}, check=True,
-                           stdout=stream, stderr=subprocess.PIPE)
+            bare = ["git", "--no-replace-objects", "--git-dir", metadata,
+                    "-c", "core.attributesFile=/dev/null"]
+            object_env = {**env, "GIT_OBJECT_DIRECTORY": objects}
+            subprocess.run([*bare, "archive", "--worktree-attributes", "--format=tar", commit, "--"],
+                           env=object_env, check=True, stdout=stream, stderr=subprocess.PIPE)
             stream.seek(0)
             with tarfile.open(fileobj=stream, mode="r:") as archive:
                 for member in archive:
@@ -124,17 +137,25 @@ def snapshot(clone, destination):
                         files.append(name)
                     else:
                         raise ValueError("archive-entry-unsupported")
+            if accepted is not None:
+                # Both operands are tree IDs; no working-tree filters,
+                # text conversion, external diff or rename heuristics.
+                with Path(delta).open("xb") as patch:
+                    os.fchmod(patch.fileno(), 0o600)
+                    subprocess.run([*bare, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                                    "--no-renames", "--unified=3", accepted, tree, "--"],
+                                   env=object_env, check=True, stdout=patch, stderr=subprocess.PIPE)
     finally:
         os.close(clone_fd)
-    return {"tree": tree, "files": files, "symlinks": symlinks}
+    return {"tree": tree, "files": files, "symlinks": symlinks, "compared": accepted is not None}
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print("pkg-review-copy: snapshot=arguments", file=sys.stderr)
         return 2
     try:
-        print(json.dumps(snapshot(sys.argv[1], sys.argv[2])))
+        print(json.dumps(snapshot(*sys.argv[1:])))
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print("pkg-review-copy: snapshot=failed cause=" + type(error).__name__
               + " error=" + " ".join(str(error).split()), file=sys.stderr)
