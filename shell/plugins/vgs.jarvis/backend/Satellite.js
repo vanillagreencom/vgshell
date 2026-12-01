@@ -184,10 +184,12 @@ function statusValue(answer) {
  * wait. answer receives agent-labelled content and a predicate for speech.
  * Its last argument retires the receipt on success or leaves its answer
  * available for notification on the next reach read. fatal ends the daemon
- * if it cannot safely retire a lease or save a receipt.
+ * if it cannot safely retire a lease or save a receipt. saved(scope)
+ * answers whether a saved Always allow key covers forwards on a route's
+ * standing scope (Policy.standingForward), which Stop forwarding names.
  */
 function create({ home, ready = () => true, environment, runtime, publish, acceptReach, log,
-    waiting = () => {}, answer = null, receipts = null,
+    waiting = () => {}, answer = null, receipts = null, saved = () => false,
     fatal = error => { throw error; }, clock = CLOCK, now = () => performance.now(), run = Child.run, place = SessionCommand.place }) {
     let last = null;
     let readHome = null;
@@ -860,8 +862,12 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         stopExecutor: { commands: [], timeoutMs: LOCAL_MS, cancellable: false,
             available: () => !closed && voiceSession !== null && satellite() && admitted?.mode !== "off",
             start(_call, done) {
+                // Stop ends this conversation's permission alone; a saved
+                // Always allow key still sends a clean turn's request (D148).
+                const standing = admitted?.standing ? saved(admitted.standing) === true : false;
                 stopForwarding();
-                done({ outcome: "completed", content: "Completed: forwarding from this conversation stopped." });
+                done({ outcome: "completed", content: "Completed: the forwarding permission for this conversation ended."
+                    + (standing ? " Always allow is still saved for Jarvis main, so requests still go there without a question. Remove it under Always allowed in Jarvis settings." : "") });
             } },
         refresh, sync, main, newRequest, session: currentSession,
         close() {

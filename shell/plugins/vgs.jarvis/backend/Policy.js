@@ -318,8 +318,8 @@ function decide(call, context) {
         const clean = context.taint.kind === "clean";
         switch (context.forwardMode) {
         case "on":
-            // D134 sending grants cover only clean turns. A tainted turn
-            // asks for the exact request unless a saved key covers it (D148).
+            // D134 sending grants and saved forward keys cover only clean
+            // turns. A tainted turn asks for the exact request (D148).
             if (clean && context.forwardGranted === true) return { kind: "allow", effect };
             break;
         case "off":
@@ -335,9 +335,14 @@ function decide(call, context) {
     const rule = forward ? "confirm" : PROFILES[context.profile][effect];
     const { key, line } = standing(refined, effect, target, rule === "application" && scope !== null, context.forwardScope);
     const grant = line !== null && grantKey(key) ? key : undefined;
+    // A saved forward key covers a clean turn alone, and a live-session
+    // grant's card, whose text says Stop forwarding ends it, offers no box
+    // (D148).
+    const covered = grant !== undefined && allowed.includes(grant) && !(forward && context.taint.kind !== "clean");
+    const offered = forward && refined.call.args.scope === "session" ? undefined : grant;
     // A confirm, unless its key is saved.
-    const asked = (physical, extra = {}) => grant !== undefined && allowed.includes(grant) ? { kind: "allow", effect, grant }
-        : { kind: "confirm", effect, physical, ...extra, ...(grant === undefined ? {} : { grant, line: grantLine(line) }) };
+    const asked = (physical, extra = {}) => covered ? { kind: "allow", effect, grant }
+        : { kind: "confirm", effect, physical, ...extra, ...(offered === undefined ? {} : { grant: offered, line: grantLine(line) }) };
     if (rule === "physical") return asked(true);
     if (context.taint.kind === "tainted" && refined.executor === "memory-write")
         return { kind: "allow", effect };
@@ -389,11 +394,8 @@ function standing(refined, effect, target, scoped, forward) {
     const id = refined.call.id;
     const args = refined.call.args;
     if (id === "fleet.forward") {
-        if (!forward || typeof forward.home !== "string" || forward.home === ""
-                || typeof forward.main !== "string" || forward.main === "")
-            return { key: null, line: null };
-        return { key: "fleet.forward:" + crypto.createHash("sha256").update(forward.home + "\n" + forward.main, "utf8").digest("hex"),
-            line: "Forward any request to Jarvis main at " + forward.main };
+        const key = forwardKey(forward);
+        return { key, line: key === null ? null : "Forward any request to Jarvis main at " + forward.main };
     }
     const where = target === null ? "" : (target.kind === "site" ? " on " : " in ") + target.id;
     if (scoped) return { key: target.kind + ":" + escaped(target.id),
@@ -430,6 +432,22 @@ function standing(refined, effect, target, scoped, forward) {
     return { key, line: Object.hasOwn(lines, id) ? lines[id]() : null };
 }
 
+// The forward key of SCOPE, a route's {home, main}, or null for none.
+function forwardKey(scope) {
+    if (!scope || typeof scope.home !== "string" || scope.home === "" || typeof scope.main !== "string" || scope.main === "")
+        return null;
+    return "fleet.forward:" + crypto.createHash("sha256").update(scope.home + "\n" + scope.main, "utf8").digest("hex");
+}
+
+/**
+ * Whether ALLOWED, the saved Always allow keys, holds the forward key of
+ * SCOPE: a saved grant that outlives a conversation's own permission.
+ */
+function standingForward(scope, allowed) {
+    const key = forwardKey(scope);
+    return key !== null && allowedKeys(allowed).includes(key);
+}
+
 /**
  * What an audit row records of a saved key: its kind with no request value,
  * the tool and effect, the input kind, the forward, or the released label.
@@ -441,4 +459,4 @@ function grantKind(key) {
     return head === "application" || head === "site" || head === "fleet.forward" ? head : head + ":" + second;
 }
 
-module.exports = { grantKind, grantLine, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };
+module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };

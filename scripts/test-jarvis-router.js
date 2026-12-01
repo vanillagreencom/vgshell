@@ -1436,12 +1436,14 @@ esac
         // Always allow on a forward (D148): a card offers it only where the
         // package accepts a standing record; a Yes with the box saves the
         // route's key with that Yes's own confirmation; the key then sends
-        // with no card, in any turn, citing that confirmation as standing;
-        // removing it, or another main, asks again.
+        // a clean turn's request with no card, citing that confirmation as
+        // standing; a tainted turn, removing it, or another main asks again;
+        // a live-session grant's card offers no box.
         ["fleet-forward-always", async implementation => {
             const key = "fleet.forward:9fd60af88ed6caf4b823da9f215598a258fd72d590f77d7c46106191f19350f7";
             const standing = Object.freeze({ ...ON_ROUTE, standing: Object.freeze({ home: "/fixture/home", main: "main:/fixture/home" }) });
-            const w = make(implementation, Session, { profile: "trusted" });
+            const binding = Object.freeze({ id: "vgs-voice:fixture", name: "Jarvis Voice fixture", home: "/fixture/home", main: "main:/fixture/home" });
+            const w = make(implementation, Session, { profile: "trusted", forwarding: () => binding });
             let current = ON_ROUTE;
             const sent = [];
             registerForward(w.router, (_call, done, authorize, _origin, consent) => {
@@ -1466,16 +1468,23 @@ esac
             w.newTurn();
             w.allow([key]);
             w.keep(new Map([[key, own]]));
-            for (const taint of [[], ["web"]]) {
-                w.router.observe(w.runner.state.turn, taint);
-                assert.equal((await w.call("fleet.forward", { text: "Later request." })).kind, "proposed", "the saved key sends with no card: " + taint);
-                assert.deepEqual(sent.at(-1).confirmation, { ...own, scope: "standing", setting: "vgs.jarvis.alwaysAllow", key },
-                    "a reused grant cites the confirmation that saved it");
-                const row = w.rows().filter(entry => entry.tool === "fleet.forward" && entry.outcome === "pending").at(-1);
-                assert.deepEqual([row.decision, row.confirmed, row.standing], ["allow", "none", ["fleet.forward"]]);
-                assert.notEqual(sent.at(-1).request.ref, own.ref, "each request keeps its own audit identity");
-                w.newTurn();
-            }
+            assert.equal((await w.call("fleet.forward", { text: "Later request." })).kind, "proposed", "the saved key sends a clean turn's request with no card");
+            assert.deepEqual(sent.at(-1).confirmation, { ...own, scope: "standing", setting: "vgs.jarvis.alwaysAllow", key },
+                "a reused grant cites the confirmation that saved it");
+            const row = w.rows().filter(entry => entry.tool === "fleet.forward" && entry.outcome === "pending").at(-1);
+            assert.deepEqual([row.decision, row.confirmed, row.standing], ["allow", "none", ["fleet.forward"]]);
+            assert.notEqual(sent.at(-1).request.ref, own.ref, "each request keeps its own audit identity");
+            w.newTurn();
+            w.router.observe(w.runner.state.turn, ["web"]);
+            assert.equal((await w.call("fleet.forward", { text: "Outside content." })).kind, "held", "a tainted turn asks under the saved key");
+            cancel();
+            w.allow([]);
+            w.keep(new Map());
+            assert.equal((await w.call("fleet.forward", { text: "Session grant.", scope: "session" })).kind, "held");
+            assert.equal(w.runner.state.approval.grantable, false, "a live-session grant's card offers no box");
+            cancel();
+            w.allow([key]);
+            w.keep(new Map([[key, own]]));
             assert.equal(fs.readFileSync(path.join(w.directory, "audit/2026-10-01.jsonl"), "utf8").includes(key.slice("fleet.forward:".length)),
                 false, "no audit row holds the key's digest");
             current = Object.freeze({ ...standing, main: "other:/fixture/home", standing: Object.freeze({ ...standing.standing, main: "other:/fixture/home" }) });

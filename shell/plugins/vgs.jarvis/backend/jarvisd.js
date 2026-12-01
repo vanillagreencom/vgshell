@@ -888,6 +888,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         shared: { "vgs-diagnose": require("./Core.js").diagnoseSkill() },
                         home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null });
                     satellite = Satellite.create({ environment: process.env, acceptReach: Protocol.mainReach,
+                        saved: scope => require("./Policy.js").standingForward(scope, context.settings.alwaysAllow.map(row => row.grant)),
                         receipts: { read: () => readRecord("forward-receipts", "forward-receipts.json", 65536, value => value, []),
                             write: rows => storeRecord("forward-receipts", "forward-receipts.json", rows) },
                         runtime: context.directories.runtime, fatal,

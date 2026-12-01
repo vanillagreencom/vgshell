@@ -936,9 +936,9 @@ except forward.Refusal as refusal:
         const config = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "standing-config-"));
         const state = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "standing-state-"));
         const records = [];
-        let support, mode;
+        let support, mode, allowed = [];
         const reply = answer => ({ kind: "exited", code: 0, stdout: JSON.stringify(answer), stderr: "" });
-        const s = Satellite.create({ home: () => linked, environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
+        const s = Satellite.create({ home: () => linked, saved: scope => Policy.standingForward(scope, allowed), environment: { HOME: process.env.HOME }, acceptReach: Protocol.mainReach,
             publish() {}, log() {}, clock: { set() { return {}; }, clear() {} },
             place: folder => ({ folder, command: "/fixture/session" }),
             run: async (_file, argv) => {
@@ -1010,6 +1010,15 @@ except forward.Refusal as refusal:
             assert.deepEqual(drained.entries.find(item => item.request === request.ref).cause, "stop", "removing the row stops a queued retry");
             fs.rmSync(path.join(state, "forward.json"));
             assert.deepEqual(packageRun("forward"), { refused: "stop" }, "a removed grant sends nothing");
+            // Stop forwarding names what it ended, and a saved key it left:
+            // the result the brain receives and speaks.
+            const stop = () => new Promise(resolve => s.stopExecutor.start({ id: "fleet.forward.stop", args: {} }, resolve));
+            const ended = "Completed: the forwarding permission for this conversation ended.";
+            assert.deepEqual(await stop(), { outcome: "completed", content: ended }, "with no saved key, Stop names the conversation's permission");
+            allowed = [key];
+            assert.deepEqual(await stop(), { outcome: "completed", content: ended
+                + " Always allow is still saved for Jarvis main, so requests still go there without a question. Remove it under Always allowed in Jarvis settings." },
+                "with a saved key, Stop says it stays and where to remove it");
         } finally { await s.close(); }
     }
 
