@@ -90,6 +90,7 @@ Item {
     property var setupBlock: null
     property Item setupEditor: null
     property Item setupMark: null
+    property bool setupOwnerReady: false
     property bool referenced: false
     property string warning: ""
     property var warningLink: ""
@@ -352,7 +353,7 @@ Item {
     // while the modal or its deferred focus return still needs the owner.
     // A row that never needs it has no Loader or dormant modal tree.
     function mountSetupMark() {
-        if (setupMark !== null || !labelColumn || setupBlock === null) return;
+        if (!setupOwnerReady || setupMark !== null || !labelColumn || setupBlock === null) return;
         const component = Qt.createComponent("SetupWarning.qml");
         // Keep the icon in the label's subtree, before the editor in Tab order.
         const mark = component.createObject(labelText, {
@@ -367,12 +368,15 @@ Item {
         mark.setupActivated.connect(root.setupActivated);
         setupMark = mark;
     }
-    function queueSetupMark() {
-        if (setupMark === null && labelColumn && setupBlock !== null) Qt.callLater(root.mountSetupMark);
+    // Create in the row's live QML context. Navigation can retire the
+    // context before a deferred callback's QObject is destroyed.
+    onSetupBlockChanged: mountSetupMark()
+    onLabelColumnChanged: mountSetupMark()
+    Component.onCompleted: {
+        setupOwnerReady = true;
+        mountSetupMark();
     }
-    onSetupBlockChanged: queueSetupMark()
-    onLabelColumnChanged: queueSetupMark()
-    Component.onCompleted: queueSetupMark()
+    Component.onDestruction: setupOwnerReady = false
 
     Item {
         id: slot

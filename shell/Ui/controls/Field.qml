@@ -57,6 +57,7 @@ Column {
     property var setupBlock: null
     property Item setupEditor: null
     property Item stackedSetup: null
+    property bool setupOwnerReady: false
     property bool referenced: false
     property string hint: ""
     property string info: ""
@@ -106,11 +107,13 @@ Column {
     onDisabledReasonChanged: judgeReason()
     Component.onCompleted: {
         judgeReason();
-        queueStackedSetup();
+        setupOwnerReady = true;
+        mountStackedSetup();
     }
+    Component.onDestruction: setupOwnerReady = false
 
     function mountStackedSetup() {
-        if (stackedSetup !== null || inline || setupBlock === null) return;
+        if (!setupOwnerReady || stackedSetup !== null || inline || setupBlock === null) return;
         const component = Qt.createComponent("SetupWarning.qml");
         const mark = component.createObject(labelLine, {
             label: Qt.binding(() => root.label),
@@ -124,11 +127,8 @@ Column {
         mark.setupActivated.connect(root.setupActivated);
         stackedSetup = mark;
     }
-    function queueStackedSetup() {
-        if (stackedSetup === null && !inline && setupBlock !== null) Qt.callLater(root.mountStackedSetup);
-    }
-    onSetupBlockChanged: queueStackedSetup()
-    onInlineChanged: queueStackedSetup()
+    onSetupBlockChanged: mountStackedSetup()
+    onInlineChanged: mountStackedSetup()
 
     // The space above a key/value row, which its row measures (FormRow
     // `inkTop`), so a Field and a bare FormRow stand by one rule.
