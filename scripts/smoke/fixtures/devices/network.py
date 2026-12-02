@@ -76,7 +76,8 @@ objects["{AP}"].Set("{NM}.AccessPoint", "Frequency", dbus.UInt32(5180))
     root.VgsHotspotPrepare()
     root.NetworkQuiet()
     # python-dbusmock supplies SettingsAddConnection but not AddConnection2.
-    # NM GetSettings omits the PSK. Only GetSecrets can read it back.
+    # NM GetSettings omits the PSK. GetSecrets refuses, so a saved start
+    # that read the PSK back would fail its row.
     settings.AddMethod(SETTINGS, "AddConnection2", "a{sa{sv}}ua{sv}", "oa{sv}", f'''
 self.call_log.pop()
 if args[0]["connection"]["uuid"] != "{HOTSPOT_UUID}" or not int(args[1]) & 1:
@@ -89,7 +90,7 @@ profile.log = lambda msg: None
 profile.MethodCalled = lambda name, args: None
 profile.AddProperty("{CONNECTION}", "VersionId", dbus.UInt64(1))
 profile.AddMethod("{CONNECTION}", "GetSettings", "", "a{{sa{{sv}}}}", 'ret = {{key: {{k: v for k, v in value.items() if k != "psk"}} for key, value in self.settings.items()}}')
-profile.AddMethod("{CONNECTION}", "GetSecrets", "s", "a{{sa{{sv}}}}", 'ret = {{args[0]: {{"psk": self.settings[args[0]]["psk"]}}}}')
+profile.AddMethod("{CONNECTION}", "GetSecrets", "s", "a{{sa{{sv}}}}", 'raise dbus.exceptions.DBusException("secret readback", name="org.freedesktop.DBus.Error.AccessDenied")')
 profile.AddMethod("{CONNECTION}", "Update2", "a{{sa{{sv}}}}ua{{sv}}", "a{{sv}}", """
 self.call_log.pop()
 version = self.Get("{CONNECTION}", "VersionId")

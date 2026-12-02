@@ -46,15 +46,17 @@ FocusScope {
     readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", action: { kind: "idle" }, prompt: null, detail: { state: "idle", rows: [] } })
     readonly property var rows: network.wifi || []
     readonly property var hotspot: network.hotspot || ({
-        state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card."
+        state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card.", tools: []
     })
-    readonly property bool hotspotActive: hotspot.state === "active" || hotspot.state === "stopping"
-    readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || hotspot.firewallBlocked ? hotspot.disabledReason : ""]
+    readonly property bool hotspotActive: ["active", "connecting", "stopping"].includes(hotspot.state)
+    readonly property bool hotspotNeedsTools: hotspot.tools.length > 0
+    // The flyout explains a reason only when it disables the checkbox.
+    readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || !canToggleHotspot ? hotspot.disabledReason : ""]
         .filter(text => text !== "").join("\n")
     readonly property string hotspotInput: expanded ? Logic.hotspotInput(hotspotName.text, hotspotPassword.text, hotspot) : ""
     readonly property bool hotspotIdle: hotspot.pending === "" && !busy
     readonly property bool canToggleHotspot: hotspotIdle && (hotspotActive ||
-        (hotspot.state === "inactive" && (!hotspot.saved || hotspot.needsTools || hotspot.disabledReason === "")))
+        (hotspot.state === "inactive" && (!hotspot.saved || hotspotNeedsTools || hotspot.disabledReason === "")))
     readonly property var dns: network.dns || ({ kind: "pending", provider: "", ready: "", hint: "", disabledReason: "The DNS provider is being read. Wait for the network services to answer." })
     readonly property var dnsChoices: [
         { value: "cloudflare", label: "Cloudflare" },
@@ -173,15 +175,15 @@ FocusScope {
     }
     function toggleHotspot() {
         if (!canToggleHotspot) return "";
-        if (!hotspotActive && (!hotspot.saved || hotspot.needsTools)) return "settings";
+        if (!hotspotActive && (!hotspot.saved || hotspotNeedsTools)) return "settings";
         return requestHotspot(hotspotActive ? "stop" : "start");
     }
     function submitHotspot() {
         if (!hotspotIdle || shell === null) return;
         if (hotspotActive) {
             requestHotspot("stop");
-        } else if (hotspot.needsTools) {
-            answered(shell.requirements.offer(["iw"]));
+        } else if (hotspotNeedsTools) {
+            answered(shell.requirements.offer(hotspot.tools));
         } else if (hotspotInput !== "" && hotspot.disabledReason === "") {
             requestHotspot(hotspotInput);
         }
@@ -508,8 +510,8 @@ FocusScope {
             Button {
                 objectName: "network-hotspot-action"
                 text: root.hotspot.pending === "setup" ? "Setting up…" : root.hotspot.pending === "stop" ? "Stopping…"
-                    : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop" : root.hotspot.needsTools ? "Install Wi-Fi tools" : "Start"
-                enabled: root.hotspotIdle && (root.hotspotActive || root.hotspot.needsTools ||
+                    : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop" : root.hotspotNeedsTools ? "Install Wi-Fi tools" : "Start"
+                enabled: root.hotspotIdle && (root.hotspotActive || root.hotspotNeedsTools ||
                     (root.hotspot.state === "inactive" && root.hotspot.disabledReason === "" && root.hotspotInput !== ""))
                 onClicked: root.submitHotspot()
             }

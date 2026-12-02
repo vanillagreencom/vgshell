@@ -21,12 +21,26 @@ function hotspotReply(text) {
     try {
         const reply = JSON.parse(text);
         if (["active", "connecting", "stopping", "inactive", "unknown"].includes(reply.state) &&
-            typeof reply.saved === "boolean" && typeof reply.name === "string") {
+            typeof reply.saved === "boolean" && typeof reply.name === "string" &&
+            typeof reply.device === "string" && /^[A-Za-z0-9_.-]{0,15}$/.test(reply.device)) {
             const reason = typeof reply.reason === "string" && /^[a-z-]{1,40}$/.test(reply.reason) ? reply.reason : "";
-            return { state: reply.state, saved: reply.saved, name: reply.name, reason: reason };
+            return { state: reply.state, saved: reply.saved, name: reply.name, device: reply.device, reason: reason };
         }
     } catch (_) {}
-    return { state: "unknown", saved: false, name: "", reason: "unreadable" };
+    return { state: "unknown", saved: false, name: "", device: "", reason: "unreadable" };
+}
+
+// A reading no longer refreshed: its profile fields stay, its live state
+// does not.
+function hotspotStale(reading) {
+    return { state: "unknown", saved: reading.saved, name: reading.name, device: "", reason: "stale" };
+}
+
+// The device the live hotspot occupies, from NetworkManager's activation.
+// An unknown reading keeps the previous device.
+function hotspotDeviceOf(reading, previous) {
+    if (["active", "connecting", "stopping"].includes(reading.state)) return reading.device;
+    return reading.state === "unknown" ? previous : "";
 }
 
 function hotspotNameValid(name) {
@@ -42,23 +56,31 @@ function hotspotInput(name, password, saved) {
     return hotspotNameValid(name) && /^[\x20-\x7e]{8,63}$/.test(password) ? "configure" : "";
 }
 
-function hotspotFailure(kind, reason) {
+function hotspotFailure(kind, reason, saved) {
+    const kept = kind === "configure" && saved ? " The name and password are saved." : "";
     const causes = {
+        "activation-failed": "NetworkManager could not start the hotspot." + kept,
+        "activation-refused": "NetworkManager refused to start the hotspot." + kept,
         "channel-unavailable": "The Wi-Fi channel cannot host a hotspot while the connection is active.",
         "device-busy": "The Wi-Fi card is busy. Wait for the connection to settle and try again.",
         "device-unavailable": "The Wi-Fi card is unavailable for the hotspot.",
         "foreign-profile": "Another profile is using the hotspot’s identity.",
         "invalid-input": "Check the hotspot name and password.",
+        "networkmanager-unreadable": "NetworkManager did not answer. Try again.",
         "no-saved-profile": "Set the hotspot name and password in Network settings.",
+        "no-secrets": "NetworkManager has no saved password for the hotspot. Enter it in Network settings.",
         "permission-denied": "NetworkManager denied the hotspot change.",
         "profile-write-failed": "NetworkManager could not save the hotspot.",
         "radio-changed": "The Wi-Fi card changed. Try starting the hotspot again.",
-        "single-radio-firewall": "This card needs to disconnect from Wi-Fi to start a hotspot. The firewall blocks sharing on this card."
+        "radio-unreadable": "Network could not read the Wi-Fi card. Try again.",
+        "single-radio-firewall": "This card needs to disconnect from Wi-Fi to start a hotspot. The firewall blocks sharing on this card.",
+        "timeout": (kind === "stop" ? "The hotspot did not stop in time." : "The hotspot did not start in time.") + kept,
+        "unreadable": "The hotspot helper stopped without an answer."
     };
     return causes[reason] || (kind === "stop" ? "The hotspot could not stop." : "The hotspot could not start.");
 }
 
-function hotspotView(reading, step, pending, writable, wifiEnabled, stationConnected, problem) {
+function hotspotView(reading, step, pending, writable, wifiEnabled, stationConnected, problem, tools) {
     const inactive = reading.state === "inactive";
     const reason = step?.reason || "";
     const mode = step?.state === "ready" && reason === "single-radio" ? "single-radio" : "concurrent";
@@ -67,25 +89,30 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
     const reasons = {
         "ambiguous-radio": "Network could not choose a Wi-Fi card for the hotspot.",
         "ap-unsupported": "This Wi-Fi card cannot run a hotspot.",
+        "firewall-unreadable": "Network could not read the firewall state.",
+        "firewalld-active": "The hotspot is unavailable while firewalld is running.",
         "interface-foreign": "Another service is using the hotspot interface.",
-        "iw-missing": "The hotspot needs a Wi-Fi tools package.",
         "nixos-unsupported": "NixOS manages the system changes this hotspot needs.",
         "other-account": "Another account set up the hotspot.",
+        "radio-unreadable": hotspotFailure("start", "radio-unreadable"),
         "single-radio-firewall": hotspotFailure("start", reason)
     };
-    const transition = reading.state === "connecting" ? "start" : reading.state === "stopping" ? "stop" : "";
+    // NetworkManager bounds its own deactivation; a connecting hotspot can
+    // still be stopped.
+    const transition = reading.state === "stopping" ? "stop" : "";
     const disabledReason = pending !== "" || transition !== "" ? ""
-        : reading.state === "active" ? ""
+        : reading.state === "active" || reading.state === "connecting" ? ""
+        : reading.reason === "stale" ? "Checking the hotspot."
         : !wifiEnabled ? "Turn on Wi-Fi to start a hotspot."
         : !writable ? "NetworkManager is unavailable for hotspot changes."
         : step === undefined ? "Checking the Wi-Fi card."
+        : tools.length > 0 ? "The hotspot needs Wi-Fi tools packages."
         : !setup && !ready ? reasons[reason] || "Hotspot setup is unavailable."
         : !inactive ? "NetworkManager could not report the hotspot state." : "";
     return {
         state: reading.state, saved: reading.saved, name: reading.name, pending: pending || transition,
         warning: inactive && stationConnected && mode === "single-radio" ? "Starting the hotspot will disconnect Wi-Fi." : "",
-        firewallBlocked: reason === "single-radio-firewall",
-        disabledReason: disabledReason, problem: problem, setup: setup, mode: mode, needsTools: reason === "iw-missing"
+        disabledReason: disabledReason, problem: problem, setup: setup, mode: mode, tools: tools
     };
 }
 

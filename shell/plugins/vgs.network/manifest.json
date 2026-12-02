@@ -40,7 +40,8 @@
     { "command": "nmcli", "packages": { "pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager" }, "optional": false, "purpose": "Reads saved profiles for QR sharing, connection details and network permissions" },
     { "command": "qrencode", "packages": { "pacman": "qrencode", "apt": "qrencode", "dnf": "qrencode", "nix": "qrencode" }, "optional": false, "purpose": "Encodes a saved Wi-Fi network for sharing by QR code" },
     { "command": "systemctl", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" }, "optional": false, "purpose": "Reads whether NetworkManager is installed and running" },
-    { "command": "iw", "packages": { "pacman": "iw", "apt": "iw", "dnf": "iw", "nix": "iw" }, "optional": true, "purpose": "Checks what the Wi-Fi card supports before starting a hotspot" }
+    { "command": "iw", "packages": { "pacman": "iw", "apt": "iw", "dnf": "iw", "nix": "iw" }, "optional": true, "purpose": "Checks what the Wi-Fi card supports before starting a hotspot" },
+    { "command": "dnsmasq", "packages": { "pacman": "dnsmasq", "apt": "dnsmasq-base", "dnf": "dnsmasq", "nix": "dnsmasq" }, "optional": true, "purpose": "Gives devices on the hotspot an address and name lookups through NetworkManager" }
   ],
   "settings": {
     "showDisconnected": true

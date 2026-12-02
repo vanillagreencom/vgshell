@@ -789,7 +789,8 @@ net_hotspot_fixture_active=true
 net_expect_fixture "the mock has a connected station and a separate AP device" hotspot-prepare || return 1
 device_reply iw 0 $'Interface wlan0\n\ttype managed\n\twiphy 0' dev wlan0 info
 device_reply iw 0 $'Interface vgs-ap0\n\ttype AP\n\twiphy 0' dev vgs-ap0 info
-device_reply iw 0 $'Connected to 00:11:22:33:44:01 (on wlan0)\n\tfreq: 5180' dev wlan0 link
+# iw 6.17 link.c prints the MHz with its kHz offset.
+device_reply iw 0 $'Connected to 00:11:22:33:44:01 (on wlan0)\n\tfreq: 5180.0' dev wlan0 link
 if [[ $(net_shown window) == shown ]]; then
   expect "System closes before the empty hotspot checkbox opens it" ok ipc shell hide window vgs.system
 fi

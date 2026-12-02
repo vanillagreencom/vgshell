@@ -14,6 +14,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 
 
 GIO_LIBRARY = "libgio-2.0.so.0"
@@ -35,6 +36,13 @@ COMMAND_TIMEOUT = 3
 CALL_TIMEOUT_MS = 4000
 # Bound the whole helper even if the system bus stalls during authentication.
 OPERATION_TIMEOUT = 20
+# NetworkManager's activation and deactivation finish inside this bound or
+# the reply says timeout; it leaves room for the calls around them.
+SETTLE_TIMEOUT = 10
+SETTLE_POLL = 0.2
+# NMDeviceStateReason NM_DEVICE_STATE_REASON_NO_SECRETS
+# (libnm-core-public/nm-dbus-interface.h).
+DEVICE_NO_SECRETS = 7
 
 
 class Refusal(Exception):
@@ -196,14 +204,16 @@ def iw(interface, operation):
                               stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                               env={**os.environ, "LC_ALL": "C"}, timeout=COMMAND_TIMEOUT).stdout
     except (OSError, subprocess.SubprocessError):
-        raise Refusal("radio-changed") from None
+        raise Refusal("radio-unreadable") from None
 
 
 def radio(interface, allowed):
     data = iw(interface, "info")
     kind = re.search(r"^\s*type ([^\n]+)$", data, re.MULTILINE)
     phy = re.search(r"^\s*wiphy (\d+)$", data, re.MULTILINE)
-    if not kind or kind[1] not in allowed or not phy:
+    if not kind or not phy:
+        raise Refusal("radio-unreadable")
+    if kind[1] not in allowed:
         raise Refusal("radio-changed")
     return phy[1]
 
@@ -212,8 +222,11 @@ def channel(station):
     report = iw(station, "link")
     if report.strip() == "Not connected.":
         return "", 0
-    frequency = re.search(r"^\s*freq: (\d+)$", report, re.MULTILINE)
+    # iw 6.17 link.c prints "freq: %d.%d", the MHz and its kHz offset.
+    frequency = re.search(r"^\s*freq: (\d+)(?:\.(\d+))?$", report, re.MULTILINE)
     if not report.startswith("Connected to ") or not frequency:
+        raise Refusal("radio-unreadable")
+    if frequency[2] and int(frequency[2]):
         raise Refusal("channel-unavailable")
     mhz = int(frequency[1])
     # NetworkManager's documented bands "bg" and "a". Keep 6 GHz and
@@ -288,19 +301,6 @@ def inspect_profile(bus, path, permission):
     return name, bus.text(security, "key-mgmt") == "wpa-psk" and bus.number(security, "psk-flags") == 0
 
 
-def has_password(bus, path):
-    try:
-        response = bus.call(path, PROFILE, "GetSecrets", "(s)", f'("{SECURITY}",)', "(a{sa{sv}})")
-    except BusError as error:
-        if str(error).endswith(".NoSecrets"):
-            return False
-        raise
-    security = bus.field(response, SECURITY, "a{sv}")
-    password = bus.field(security, "psk", "s")
-    # Do not decode or publish the returned password.
-    return bool(password and bus.gio.g_variant_get_size(password) > 1)
-
-
 def active_connection(bus, profile):
     paths = bus.prop(ROOT, NM, "ActiveConnections", "ao")
     for path in bus.children(paths):
@@ -314,8 +314,37 @@ def active_connection(bus, profile):
         if bus.text(properties, "Connection", "o") == profile:
             state = bus.number(properties, "State")
             if state in (1, 2, 3):
-                return path, state
-    return "", 0
+                return path, state, active_device(bus, properties)
+    return "", 0, ""
+
+
+def active_device(bus, properties):
+    for device in bus.children(bus.field(properties, "Devices", "ao")):
+        return bus.string(bus.prop(bus.string(device), DEVICE, "Interface", "s"))
+    return ""
+
+
+def settle(bus, active, done):
+    """Polls the activation until DONE(state), or returns None at the bound.
+
+    An activation NetworkManager no longer lists has ended (state 4)."""
+    deadline = time.monotonic() + SETTLE_TIMEOUT
+    while True:
+        listed = (bus.string(path) for path in bus.children(bus.prop(ROOT, NM, "ActiveConnections", "ao")))
+        state = bus.number(bus.properties(active, ACTIVE), "State") if active in listed else 4
+        if done(state):
+            return state
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(SETTLE_POLL)
+
+
+def start_failure(bus, target):
+    try:
+        reason = bus.child(bus.prop(target, DEVICE, "StateReason", "(uu)"), 1)
+    except BusError:
+        return "activation-failed"
+    return "no-secrets" if bus.gio.g_variant_get_uint32(reason) == DEVICE_NO_SECRETS else "activation-failed"
 
 
 def update_profile(bus, path, version, data):
@@ -343,24 +372,28 @@ def operation(bus, action, request, credentials, result):
         version = bus.gio.g_variant_get_uint64(revision)
         if not version:
             raise Refusal("profile-write-failed")
-    name, stored = inspect_profile(bus, path, permission) if path else ("", False)
-    active, state = active_connection(bus, path) if path else ("", 0)
-    result.update(name=name, state=state_name(state))
+    # NetworkManager keeps the PSK; saved reads only its non-secret flags.
+    name, saved = inspect_profile(bus, path, permission) if path else ("", False)
+    active, state, device = active_connection(bus, path) if path else ("", 0, "")
+    result.update(name=name, saved=saved, state=state_name(state), device=device)
     if action == "stop":
         # Deactivate only our AP. NetworkManager owns autoconnect and can
         # select a station profile again after a single-radio AP stops.
         if state in (1, 2):
-            bus.call(ROOT, NM, "DeactivateConnection", "(o)", f"({quoted(active)},)")
-            result["state"] = state_name(active_connection(bus, path)[1])
-        result["saved"] = stored and has_password(bus, path)
+            try:
+                bus.call(ROOT, NM, "DeactivateConnection", "(o)", f"({quoted(active)},)")
+            except BusError as error:
+                raise Refusal("permission-denied" if str(error).endswith(".PermissionDenied") else "stop-failed") from None
+            result["state"] = "stopping"
+            if settle(bus, active, lambda current: current == 4) is None:
+                raise Refusal("timeout")
+            result.update(state="inactive", device="")
         return
-    if action != "configure":
-        result["saved"] = stored and has_password(bus, path)
     if action == "configure" and state:
         raise Refusal("device-busy")
     if action == "status" or state:
         return
-    if action == "start" and not result["saved"]:
+    if action == "start" and not saved:
         raise Refusal("no-saved-profile")
     target, device, band, slot = hotspot_device(bus, *request)
     name, password = credentials if credentials is not None else (name, None)
@@ -373,16 +406,27 @@ def operation(bus, action, request, credentials, result):
     result.update(name=name, saved=True)
     if request[1] == "concurrent" and channel(request[0]) != (band, slot):
         raise Refusal("radio-changed")
-    active = bus.string(bus.call(ROOT, NM, "ActivateConnection", "(ooo)",
-                                 f'({quoted(path)}, {quoted(target)}, "/")', "(o)"))
-    state = bus.number(bus.properties(active, ACTIVE), "State")
-    if state not in (1, 2):
-        raise Refusal("start-failed")
-    result["state"] = state_name(state)
+    try:
+        active = bus.string(bus.call(ROOT, NM, "ActivateConnection", "(ooo)",
+                                     f'({quoted(path)}, {quoted(target)}, "/")', "(o)"))
+    except BusError as error:
+        raise Refusal("no-secrets" if str(error).endswith(".NoSecrets") else "activation-refused") from None
+    result.update(state="connecting", device=device)
+    state = settle(bus, active, lambda current: current in (2, 4))
+    if state is None:
+        raise Refusal("timeout")
+    if state != 2:
+        result.update(state="inactive", device="")
+        raise Refusal(start_failure(bus, target))
+    result["state"] = "active"
+
+
+def on_alarm(signum, frame):
+    raise Refusal("timeout")
 
 
 def main(argv):
-    result = {"state": "unknown", "name": "", "saved": False, "reason": ""}
+    result = {"state": "unknown", "name": "", "saved": False, "device": "", "reason": ""}
     failure = "unavailable"
     try:
         if not argv:
@@ -394,6 +438,8 @@ def main(argv):
               or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", request[0])
               or request[1] not in ("concurrent", "single-radio")):
             raise Refusal("invalid-input")
+        # The handler's refusal still prints the JSON reply below.
+        signal.signal(signal.SIGALRM, on_alarm)
         signal.alarm(OPERATION_TIMEOUT)
         credentials = configure_input() if action == "configure" else None
         with ExitStack() as owner:
@@ -404,7 +450,8 @@ def main(argv):
                 except OSError:
                     raise Refusal("device-busy") from None
             bus = Bus(owner)
-            failure = {"configure": "start-failed", "start": "start-failed", "stop": "stop-failed"}.get(action, "unavailable")
+            # Every mutation maps its own failure; another bus error is a read.
+            failure = "networkmanager-unreadable"
             operation(bus, action, request, credentials, result)
     except Refusal as error:
         result["reason"] = str(error)

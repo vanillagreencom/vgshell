@@ -336,9 +336,18 @@ function suite(logic) {
     logic.releaseService(owner);
     assert.equal(logic.submitJoin(request, feed, done), "unavailable");
     assert.equal(logic.submitHotspot("start", "panel", null), "unavailable");
-    const hotspot = logic.hotspotReply('{"state":"inactive","saved":true,"name":"Travel","password":"dummy"}');
-    assert.equal(JSON.stringify(hotspot), '{"state":"inactive","saved":true,"name":"Travel","reason":""}');
-    assert.equal(logic.hotspotReply('{"state":"active","saved":1,"name":"Travel"}').state, "unknown");
+    const hotspot = logic.hotspotReply('{"state":"inactive","saved":true,"name":"Travel","device":"","password":"dummy"}');
+    assert.equal(JSON.stringify(hotspot), '{"state":"inactive","saved":true,"name":"Travel","device":"","reason":""}');
+    assert.equal(logic.hotspotReply('{"state":"active","saved":1,"name":"Travel","device":""}').state, "unknown");
+    assert.equal(logic.hotspotReply('{"state":"active","saved":true,"name":"Travel","device":"../wlan0"}').state, "unknown");
+    // The occupied device follows NetworkManager's live activation alone.
+    for (const [state, device, previous, want] of [["active", "wlan0", "", "wlan0"], ["connecting", "wlan0", "", "wlan0"],
+        ["stopping", "wlan0", "", "wlan0"], ["inactive", "", "wlan0", ""], ["unknown", "", "wlan0", "wlan0"]]) {
+        assert.equal(logic.hotspotDeviceOf({ state, device }, previous), want, state);
+    }
+    const stale = logic.hotspotStale(logic.hotspotReply('{"state":"active","saved":true,"name":"Travel","device":"wlan0"}'));
+    assert.deepEqual([stale.state, stale.saved, stale.name, stale.device], ["unknown", true, "Travel", ""]);
+    assert.notEqual(logic.hotspotView(stale, { state: "ready", reason: "configured" }, "", true, true, true, "", []).disabledReason, "");
     assert.equal(logic.hotspotInput("Travel", "", hotspot), "start");
     assert.equal(logic.hotspotInput("Other", "", hotspot), "");
     assert.equal(logic.hotspotInput("Other", "abcdefgh", hotspot), "configure");
@@ -351,13 +360,20 @@ function suite(logic) {
     assert.equal(logic.hotspotNameValid("a\n"), false);
     const singleRadio = { state: "ready", reason: "single-radio" };
     for (const [linked, warning] of [[true, "Starting the hotspot will disconnect Wi-Fi."], [false, ""]]) {
-        const view = logic.hotspotView(hotspot, singleRadio, "", true, true, linked, "");
+        const view = logic.hotspotView(hotspot, singleRadio, "", true, true, linked, "", []);
         assert.equal(view.warning, warning);
         assert.equal(view.disabledReason, "");
     }
-    const firewall = logic.hotspotView(hotspot, { state: "denied", reason: "single-radio-firewall" }, "", true, true, true, "");
-    assert.equal(firewall.firewallBlocked, true);
-    assert.match(firewall.disabledReason, /firewall blocks sharing/);
+    // Each refusal the setup probe reports names its own cause in both views.
+    const fallback = logic.hotspotView(hotspot, { state: "denied", reason: "unmapped" }, "", true, true, true, "", []).disabledReason;
+    for (const [state, reason] of [["denied", "single-radio-firewall"], ["denied", "firewalld-active"],
+        ["unknown", "firewall-unreadable"], ["unknown", "radio-unreadable"]]) {
+        const refused = logic.hotspotView(hotspot, { state, reason }, "", true, true, true, "", []).disabledReason;
+        assert.ok(refused !== "" && refused !== fallback, reason);
+    }
+    const tools = logic.hotspotView(hotspot, { state: "ready", reason: "configured" }, "", true, true, true, "", ["dnsmasq"]);
+    assert.deepEqual(tools.tools, ["dnsmasq"]);
+    assert.notEqual(tools.disabledReason, "");
     for (const [security, supported] of [["WpaEap", true], ["Wpa2Eap", true], ["Wpa3SuiteB192", false], ["Wpa2Psk", false], ["Unknown", false]]) assert.equal(logic.supportsEnterprise(security), supported);
     assert.equal(logic.enumName(7, { NoSecrets: 7, WifiAuthTimeout: 8 }), "NoSecrets");
     assert.equal(logic.enumName(99, { NoSecrets: 7 }), "Unknown");

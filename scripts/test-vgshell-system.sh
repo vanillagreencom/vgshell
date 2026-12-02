@@ -487,7 +487,7 @@ fresh() {
   rm -f -- "$bin/bandwhich" "$tmp/capture-caps" "$tmp/wrapper-caps" "$tmp/capture-probes" "$tmp/getcap-fail" "$tmp/setcap-fail" "$tmp/setcap.log"
   rm -f -- "$tmp/wake-expected"
   rm -f -- "$tmp/logind-values" "$tmp/logind-stale"
-  rm -f -- "${bin:?}/iw" "${bin:?}/ufw" "${tmp:?}/iw-phy" "${tmp:?}/iw-ap" "${tmp:?}/iw.log" "${tmp:?}/ufw.log"
+  rm -f -- "${bin:?}/iw" "${bin:?}/ufw" "${tmp:?}/iw-phy" "${tmp:?}/iw-ap" "${tmp:?}/iw.log" "${tmp:?}/ufw.log" "${tmp:?}/iw-info-fail" "${tmp:?}/ufw-show-header"
   rm -f -- "${bin:?}/nmcli" "${tmp:?}/nm.json" "${tmp:?}/nmcli.log" "${tmp:?}/nm-down" "${tmp:?}/nm-modify-fails" "${tmp:?}/nm-reapply-refused"
 }
 wake_fixture() {
@@ -2874,7 +2874,7 @@ if args == ["dev"]:
 elif args == ["phy", "phy0", "info"]:
     sys.stdout.write((tmp / "iw-phy").read_text())
 elif args == ["dev", "vgs-ap0", "info"]:
-    if not fields:
+    if not fields or (tmp / "iw-info-fail").exists():
         sys.exit(237)
     print(f"Interface vgs-ap0\n\tifindex {fields[1]}\n\twdev {fields[2]}\n\ttype {fields[3]}\n\twiphy {fields[0]}")
 elif args == ["dev", "wlan0", "interface", "add", "vgs-ap0", "type", "__ap"]:
@@ -2891,8 +2891,12 @@ else:
     sys.exit(64)
 EOF
 # UFW 0.36.2 keeps each user rule as a `### tuple ###` line: action, proto,
-# dport, dst, sport, src, direction_interface and an optional hex comment.
-# A delete matches the tuple without its comment.
+# dport, dst, sport, src, direction_interface and an optional hex comment
+# (backend_iptables.py). `show added` prints each in parser.py
+# get_command's form, here for the full and short IPv4 forms the rows use;
+# $tmp/ufw-show-header replaces its header. Like set_rule, an add replaces
+# a rule that differs only in action, log type or comment, and a delete
+# with a comment removes only the rule with that comment.
 cat >"$tmp/ufw-standin" <<EOF
 #!$(command -v python3)
 import pathlib, sys
@@ -2900,8 +2904,33 @@ tmp, root = pathlib.Path("$tmp"), pathlib.Path("$root")
 args = sys.argv[1:]
 with (tmp / "ufw.log").open("a") as log:
     log.write(" ".join(args) + "\n")
+rules = root / "etc/ufw/user.rules"
+lines = rules.read_text().splitlines()
+def command(fields):
+    action, proto, dport, dst, sport, src, direction = fields[3:10]
+    note = bytes.fromhex(fields[10][8:]).decode() if len(fields) > 10 else ""
+    route = action.startswith("route:")
+    action, _, logtype = action.removeprefix("route:").partition("_")
+    iface = direction[3:] if direction.startswith("in_") else ""
+    if dst == src == "0.0.0.0/0" and sport == "any" and not iface and dport != "any":
+        out = action + (" " + logtype if logtype else "") + " " + dport + ("/" + proto if proto != "any" else "")
+    else:
+        out = action + (" in on " + iface if iface else "") + (" " + logtype if logtype else "")
+        for word, loc, port in (("from", src, sport), ("to", dst, dport)):
+            loc = "any" if loc == "0.0.0.0/0" else loc
+            if loc != "any" or port != "any":
+                out += f" {word} {loc}" + (f" port {port}" if port != "any" else "")
+        out += f" proto {proto}" if proto != "any" else ""
+    out += f" comment '{note}'" if note else ""
+    return ("route " if route else "") + out
 if args == ["status"]:
     print("Status: active" if "ENABLED=yes" in (root / "etc/ufw/ufw.conf").read_text() else "Status: inactive")
+    sys.exit(0)
+if args == ["show", "added"]:
+    header = tmp / "ufw-show-header"
+    print(header.read_text().strip() if header.exists() else "Added user rules (see 'ufw status' for running firewall):")
+    shown = [command(line.split()) for line in lines if line.startswith("### tuple ### ")]
+    print("\n".join("ufw " + rule for rule in shown) if shown else "(None)")
     sys.exit(0)
 route = args[:1] == ["route"]
 args = args[route:]
@@ -2911,15 +2940,22 @@ action, words = args[0], dict(zip(args[4::2], args[5::2]))
 if action != "allow" or args[1:3] != ["in", "on"]:
     sys.exit(64)
 words["on"] = args[3]
-tuple_ = " ".join(["### tuple ###", ("route:" if route else "") + action, words.get("proto", "any"), words.get("port", "any"),
-                   words["to"], "any", words["from"], "in_" + words["on"]])
-rules = root / "etc/ufw/user.rules"
-lines = rules.read_text().splitlines()
+key = [words.get("proto", "any"), words.get("port", "any"), words["to"], "any", words["from"], "in_" + words["on"]]
+note = " comment=" + words["comment"].encode().hex() if "comment" in words else ""
+tuple_ = " ".join(["### tuple ###", ("route:" if route else "") + action, *key]) + note
+def same(line):
+    fields = line.split()
+    return line.startswith("### tuple ### ") and fields[4:10] == key and fields[3].startswith("route:") == route
 if delete:
-    lines = [line for line in lines if " ".join(line.split()[:10]) != tuple_]
+    kept = [line for line in lines if not (same(line) and (not note or line.endswith(note)))]
+    if len(kept) == len(lines):
+        print("Could not delete non-existent rule")
+    lines = kept
+elif any(line == tuple_ for line in lines):
+    print("Skipping adding existing rule")
 else:
-    comment = words.get("comment")
-    lines.insert(lines.index("### END RULES ###"), tuple_ + (" comment=" + comment.encode().hex() if comment else ""))
+    lines = [line for line in lines if not same(line)]
+    lines.insert(lines.index("### END RULES ###"), tuple_)
 rules.write_text("\n".join(lines) + "\n")
 EOF
 chmod +x "$tmp/iw-standin" "$tmp/ufw-standin"
@@ -2942,6 +2978,7 @@ ufw_fixture() { # ENABLED
   printf 'ENABLED=%s\nLOGLEVEL=low\n' "$1" >"$root/etc/ufw/ufw.conf"
   printf '*filter\n### RULES ###\n\n### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0\n\n### END RULES ###\nCOMMIT\n' >"$hotspot_rules"
   chmod 0644 "$root/etc/ufw/ufw.conf"; chmod 0640 "$hotspot_rules"
+  [[ $1 != yes ]] || touch "$tmp/units/ufw.service.active"
 }
 owned_rules() { grep -c " comment=$(printf 'vgs-hotspot-%s' "$boot_a" | od -An -v -tx1 | tr -d ' \n')\$" "$hotspot_rules" || true; }
 user_rules_kept() { grep -qx '### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in' "$hotspot_rules" && grep -qx '### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0' "$hotspot_rules"; }
@@ -2984,6 +3021,42 @@ run "undo refuses an interface VGS did not add" 1 "vgs-system: refused: interfac
 check "the foreign interface stays" test -e "$root/sys/class/net/vgs-ap0"
 check "the refused undo never deletes an interface" test "$(grep -c ' del$' "$tmp/iw.log" || true)" == 0
 check "the refused undo keeps the record" test -e "$records/wifi-hotspot"
+# UFW is live only while ufw.service runs; ENABLED is its boot flag.
+fresh; hotspot_fixture single-radio; ufw_fixture yes; rm -f -- "${tmp:?}/units/ufw.service.active"
+check "a stopped ufw.service leaves a single-radio card ready" test "$(step_state wifi-hotspot)" == "ready single-radio"
+touch "$tmp/units/ufw.service.failed"
+check "a failed ufw.service reads the firewall unreadable" test "$(step_state wifi-hotspot)" == "unknown firewall-unreadable"
+fresh; hotspot_fixture concurrent; touch "$tmp/units/firewalld.service.active"
+check "running firewalld refuses the hotspot" test "$(step_state wifi-hotspot)" == "denied firewalld-active"
+# The UFW report decides before any change.
+fresh; hotspot_fixture concurrent; ufw_fixture yes; printf 'Regeln:\n' >"$tmp/ufw-show-header"
+run_tty "apply refuses an unreadable UFW report" 1 apply wifi-hotspot
+check "the unreadable report refuses as unreadable" out_has 'vgs-system: refused: firewall=unreadable'
+check "the unreadable report changes no UFW rule" test "$(grep -cv -e '^status$' -e '^show added$' "$tmp/ufw.log" || true)" == 0
+check "the unreadable report adds no interface" test ! -e "$root/sys/class/net/vgs-ap0"
+fresh; hotspot_fixture concurrent; ufw_fixture yes
+sed -i 's|^### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0$|### tuple ### deny udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0|' "$hotspot_rules"
+run_tty "apply refuses a deny rule on the hotspot's DHCP rule" 1 apply wifi-hotspot
+check "the conflict names the DHCP rule" out_has 'vgs-system: refused: firewall=conflict rule=dhcp'
+check "the user's deny rule stays" grep -qx '### tuple ### deny udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0' "$hotspot_rules"
+# Undo keeps the record until the owned rules are confirmed gone.
+fresh; hotspot_fixture concurrent; ufw_fixture yes
+run_tty "apply before UFW's report becomes unreadable" 0 apply wifi-hotspot
+printf 'Regeln:\n' >"$tmp/ufw-show-header"
+run_tty "undo refuses an unreadable UFW report" 1 undo wifi-hotspot
+check "the unconfirmed cleanup keeps the record" test -e "$records/wifi-hotspot"
+check "the unconfirmed cleanup keeps the owned rules" test "$(owned_rules)" == 3
+# An unreadable identity is not a foreign interface.
+fresh; hotspot_fixture concurrent
+run_tty "apply before iw stops answering" 0 apply wifi-hotspot
+touch "$tmp/iw-info-fail"
+check "an unreadable interface identity reads unknown" test "$(step_state wifi-hotspot)" == "unknown radio-unreadable"
+run "undo refuses an unreadable interface identity" 1 "vgs-system: refused: interface=unreadable" undo wifi-hotspot
+check "the unreadable undo keeps the interface and the record" test -e "$root/sys/class/net/vgs-ap0" -a -e "$records/wifi-hotspot"
+fresh; hotspot_fixture concurrent; touch "$tmp/iw-info-fail"
+run_tty "apply refuses an added interface it cannot identify" 1 apply wifi-hotspot
+check "the unidentified interface is removed in the same apply" test ! -e "$root/sys/class/net/vgs-ap0"
+check "the record claims no unidentified interface" test "$(grep -c '^ifindex=' "$records/wifi-hotspot" || true)" == 0
 
 # This stand-in reads synthetic JSON and changes only its fixture file.
 voxtype_fixture() {
