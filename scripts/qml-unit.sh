@@ -399,7 +399,7 @@ for file in "${files[@]}"; do
   render_command=(env -i)
   render_environment=()
   platform_environment=(QT_QPA_PLATFORM="offscreen:configfile=$root/screens.json" QT_SCREEN_SCALE_FACTORS="one=1;two=2")
-  if [[ ${file##*/} == tst_notification_scroll.qml || ${file##*/} == tst_notification_tray.qml || ${file##*/} == tst_scroll.qml || ${file##*/} == tst_settings_window_height.qml || ${file##*/} == tst_radialbackdrop.qml || ${file##*/} == tst_jarvis_plates.qml ]]; then
+  if [[ ${file##*/} == tst_notification_scroll.qml || ${file##*/} == tst_notification_tray.qml || ${file##*/} == tst_scroll.qml || ${file##*/} == tst_settings_window_height.qml || ${file##*/} == tst_radialbackdrop.qml || ${file##*/} == tst_jarvis_plates.qml || ${file##*/} == tst_glasssurface.qml ]]; then
     # Offscreen defaults to Qt's Software renderer, which cannot paint
     # MultiEffect. An isolated X display supplies a software OpenGL
     # context for these shader tests. xvfb-run owns its auth file and

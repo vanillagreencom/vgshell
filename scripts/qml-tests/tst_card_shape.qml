@@ -112,13 +112,14 @@ Item {
         // A UI corner of 8 rounds the raised surface 16, so a card without
         // glass shows whether it keeps that corner or squares it.
         function test_a_notification_card_takes_the_shape(data) {
-            const user = { glass: data.glass, controlRadius: 8 };
+            const user = { glassSurfaces: { notifications: data.glass }, controlRadius: 8 };
             if (data.shape !== "unset") user.cardShape = data.shape;
             Theme.appearanceInput = JSON.stringify(user);
             const face = createTemporaryObject(faceComponent, root, { summary: "Google Drive", body: data.body === "tallest" ? "" : data.body });
             face.height = data.body === "tallest" ? root.look.card.maxHeight : face.implicitHeight;
             const glass = glassOf(face);
             verify(glass !== null, "the card draws its glass");
+            compare(glass.on, data.glass === "on", "the card follows its Glass page row");
             tryVerify(() => face.height > 0 && glass.height === face.height, 1000, "the glass follows the card");
             const square = data.shape === "square";
             compare(face.card.radius, square ? 0 : Theme.radius.full, "the card's corner");
@@ -146,12 +147,13 @@ Item {
             return rows;
         }
         function test_the_launcher_card_takes_the_shape(data) {
-            const user = { glass: data.glass, controlRadius: 8 };
+            const user = { glassSurfaces: { launcher: data.glass }, controlRadius: 8 };
             if (data.shape !== "unset") user.cardShape = data.shape;
             Theme.appearanceInput = JSON.stringify(user);
             const launcher = createTemporaryObject(launcherComponent, root);
             const card = glassOf(launcher);
             verify(card !== null, "the launcher draws its card");
+            compare(card.on, data.glass === "on", "the card follows its Glass page row");
             compare(launcher.look.card.radius, data.corner, "the card's corner");
             if (data.glass === "off")
                 compare(card.corner, Math.min(Theme.surface.radius, data.corner), "without glass, the raised surface's corner, no rounder than the shape");

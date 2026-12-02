@@ -11,7 +11,7 @@ import "../../shell/plugins/vgs.notifications/Appearance.js" as Appearance
 // native Text widths and pixels establish complete labels and the gradient.
 Item {
     id: scene
-    readonly property var look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT)
+    readonly property var look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT, { surface: "notifications", clear: Appearance.CLEAR })
     readonly property real textColumn: Math.ceil(Inset.clearing(look.card.pad, look.radius.full, look.card.width, look.card.maxHeight, look.radius.clearance, look.card.pad))
     width: look.card.width
     height: look.card.maxHeight
@@ -327,7 +327,7 @@ Item {
 
         function test_each_label_reads_over_the_faded_text(row) {
             compare(UnitTheme.override({ scheme: { mode: row.mode }, motion: { scale: 0 } }), "ok");
-            const base = Qt.color(scene.look.card.base);
+            const base = Qt.color(scene.look.glass.base);
             ground.color = "#000000";
             const card = row.control === "row-edges" ? alteredCard(lineInk(), rowEdgesFade()) : build(shippedCard);
             try {
@@ -389,7 +389,7 @@ Item {
                     "label readings " + JSON.stringify({ readings: readings, faint: faint }));
             } finally {
                 card.destroy();
-                ground.color = Qt.binding(() => scene.look.card.base);
+                ground.color = Qt.binding(() => scene.look.glass.base);
                 UnitTheme.reset();
             }
         }
@@ -465,7 +465,7 @@ Item {
                     "line readings " + JSON.stringify(readings));
             } finally {
                 card.destroy();
-                ground.color = Qt.binding(() => scene.look.card.base);
+                ground.color = Qt.binding(() => scene.look.glass.base);
                 UnitTheme.reset();
             }
         }

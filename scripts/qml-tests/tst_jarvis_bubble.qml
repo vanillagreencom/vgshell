@@ -685,13 +685,17 @@ Item {
             let menu = null;
             try {
                 tryCompare(card, "visible", true);
+                mouseMove(root, 1, 1);
+                tryCompare(bubble, "iconsShown", false, bubble.look.icon.hold + 500, "the icon capsule's hover hold has ended");
                 verify(bubble.platesShown);
                 bubble.openMenu(box, Qt.point(card.x + card.width / 2, card.y + card.height / 2));
                 menu = collect(box, item => item instanceof Menu, [])[0];
                 verify(menu !== undefined && menu.opened);
                 service.values = {};
                 tryCompare(card, "visible", false);
-                verify(!bubble.iconsShown && !bubble.stateShown && bubble.hold === null);
+                compare(bubble.iconsShown, false, "no icon capsule keeps the layer mapped");
+                compare(bubble.stateShown, false, "no state card keeps the layer mapped");
+                compare(bubble.hold, null, "no approval keeps the layer mapped");
                 verify(menu.opened && bubble.platesShown, "the menu still needs its parent window");
                 menu.close();
                 menu = null;
