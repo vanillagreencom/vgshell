@@ -48,10 +48,13 @@ function hotspotOwnership(previous, reading) {
     return { resolved: true, device: device };
 }
 
-// Client scanning and controls wait while the first read is in flight, and
-// while the hotspot occupies the station device or a single-radio start is.
-function hotspotRadioHeld(ownership, station, singleStart) {
-    return station !== "" && (!ownership.resolved || ownership.device === station || singleStart);
+// owned: the hotspot occupies the station device, or a single-radio start
+// is taking it; its client networks are not published. held: client
+// scanning and station controls also wait while the first read is in
+// flight, which never hides the connected link the bar reads.
+function hotspotRadio(ownership, station, singleStart) {
+    const owned = station !== "" && (ownership.device === station || singleStart);
+    return { owned: owned, held: owned || (station !== "" && !ownership.resolved) };
 }
 
 function hotspotNameValid(name) {

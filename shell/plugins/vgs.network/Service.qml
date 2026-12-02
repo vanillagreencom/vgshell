@@ -31,6 +31,8 @@ Item {
     // Unresolved until the first status read completes: a hotspot that
     // outlived an earlier instance may hold the station card.
     property var hotspotOwnership: ({ resolved: false, device: "" })
+    // A lost reply's fresh read waits behind a read already running.
+    property bool hotspotReconcileQueued: false
     property string hotspotRequestMode: ""
     // A new view session or a lost source starts a new generation; a reply
     // from an older one publishes no live state.
@@ -78,10 +80,10 @@ Item {
     // A single-radio hotspot runs on the station device itself; the station
     // probe cannot see that card while it is in AP mode.
     readonly property bool hotspotSingleStart: hotspotRequestMode === "single-radio" && ["start", "configure"].includes(hotspotPending)
-    readonly property bool hotspotOwnsRadio: Logic.hotspotRadioHeld(Object.assign({}, hotspotOwnership, { resolved: true }),
-        wifiDevice === null ? "" : wifiDevice.name, hotspotSingleStart)
-    readonly property bool hotspotRadioHeld: Logic.hotspotRadioHeld(hotspotOwnership, wifiDevice === null ? "" : wifiDevice.name, hotspotSingleStart)
-    readonly property var wifiObjects: wifiDevice && !hotspotRadioHeld ? wifiDevice.networks.values : []
+    readonly property var hotspotRadio: Logic.hotspotRadio(hotspotOwnership, wifiDevice === null ? "" : wifiDevice.name, hotspotSingleStart)
+    readonly property bool hotspotOwnsRadio: hotspotRadio.owned
+    readonly property bool hotspotRadioHeld: hotspotRadio.held
+    readonly property var wifiObjects: wifiDevice && !hotspotOwnsRadio ? wifiDevice.networks.values : []
     readonly property var wifiRows: Logic.ordered(wifiObjects.map(n => ({
         key: JSON.stringify([n.device.name, n.name]), name: n.name, interface: n.device.name,
         strength: Logic.strength(n.signalStrength), security: Logic.enumName(n.security, securityVariants),
@@ -281,12 +283,16 @@ Item {
         else finishOperation(operation === null ? "" : "The network device is no longer available.");
         if (wifiDevice === null) expireHotspot();
         Qt.callLater(root.moveScanner);
+        Qt.callLater(root.resolveHotspotOwnership);
     }
     onLeaseCountChanged: {
         moveScanner();
         if (leaseCount === 0) expireHotspot();
     }
-    onBackendAvailableChanged: if (!backendAvailable) expireHotspot()
+    onBackendAvailableChanged: {
+        if (!backendAvailable) expireHotspot();
+        Qt.callLater(root.resolveHotspotOwnership);
+    }
     onHotspotRadioHeldChanged: moveScanner()
     onWifiObjectsChanged: {
         if (operation !== null && operation.kind !== "join" && wifiObjects.indexOf(operation.network) === -1)
@@ -380,7 +386,7 @@ Item {
 
     function startJoin(request, feed, done) {
         if (!Logic.writable(state)) return "refused: network=" + state;
-        if (operation !== null || joinHelper.running || hotspotPending !== "") return "busy";
+        if (operation !== null || joinHelper.running || hotspotPending !== "" || hotspotRadioHeld) return "busy";
         if (!nmcliPresent || wifiDevice === null || request.interface !== wifiDevice.name || !Networking.wifiEnabled) return "refused: device=unavailable";
         prompt = null;
         problem = "";
@@ -456,7 +462,9 @@ Item {
             (kind === "start" && !hotspot.saved) || (kind === "configure" && typeof feed !== "function")) {
             return "unavailable";
         }
-        const request = { kind: kind, station: hotspotDevice?.name || "", mode: hotspot.mode, warned: hotspot.warning !== "" };
+        // The session admitting the action; checking, setup and launch carry it.
+        const request = { kind: kind, station: hotspotDevice?.name || "", mode: hotspot.mode, warned: hotspot.warning !== "",
+            generation: hotspotGeneration };
         hotspotProbeCurrent = false;
         hotspotProblem = "";
         hotspotOwner = owner;
@@ -525,7 +533,7 @@ Item {
     function runHotspot(request) {
         const kind = request.kind;
         hotspotPending = kind;
-        hotspotActionGeneration = hotspotGeneration;
+        hotspotActionGeneration = request.generation;
         const args = kind === "stop" ? [kind] : [kind, request.station, request.mode];
         hotspotHelper.command = ["python3", "-I", hotspotHelperPath].concat(args);
         hotspotHelper.stdinEnabled = kind === "configure";
@@ -554,16 +562,35 @@ Item {
         Qt.callLater(root.refreshHotspot);
     }
 
-    function setHotspotReading(reading) {
+    // LIVE: a view session is open to show the reading; otherwise only its
+    // ownership and profile fields are kept.
+    function setHotspotReading(reading, live) {
         hotspotOwnership = Logic.hotspotOwnership(hotspotOwnership, reading);
-        hotspotReading = reading;
+        hotspotReading = live ? reading : Logic.hotspotStale(reading);
+    }
+
+    // One read when the service starts, so ownership resolves without a
+    // view. A completed read resolves it, so this runs at most once per
+    // instance once it answers.
+    function resolveHotspotOwnership() {
+        if (hotspotOwnership.resolved || shell === null || wifiDevice === null || !backendAvailable ||
+            hotspotProbe.running || hotspotPending !== "") return;
+        readHotspot();
     }
 
     // After a lost reply NetworkManager may have acted: actions stay held
     // until a fresh status read answers.
     function reconcileHotspot() {
-        if (shell === null || leaseCount === 0 || wifiDevice === null || !backendAvailable || hotspotProbe.running) return;
+        if (shell === null || wifiDevice === null || !backendAvailable) {
+            hotspotPending = "";
+            return;
+        }
         hotspotPending = "reconcile";
+        if (hotspotProbe.running) {
+            hotspotProbeCurrent = false;
+            hotspotReconcileQueued = true;
+            return;
+        }
         readHotspot();
     }
 
@@ -593,12 +620,19 @@ Item {
         stderr: StdioCollector { waitForEnd: true }
         onExited: {
             root.hotspotProbeReplied = true;
-            if (root.hotspotProbeCurrent) root.setHotspotReading(Logic.hotspotReply(hotspotStatus.text));
+            if (root.hotspotProbeCurrent) root.setHotspotReading(Logic.hotspotReply(hotspotStatus.text), root.leaseCount > 0);
         }
         onRunningChanged: {
             if (running) return;
+            // Only the queued fresh read, or its bounded failure, ends a
+            // reconciliation.
+            if (root.hotspotReconcileQueued) {
+                root.hotspotReconcileQueued = false;
+                Qt.callLater(root.readHotspot);
+                return;
+            }
             if (!root.hotspotProbeCurrent) Qt.callLater(root.refreshHotspot);
-            else if (!root.hotspotProbeReplied) root.setHotspotReading(Logic.hotspotReply(""));
+            else if (!root.hotspotProbeReplied) root.setHotspotReading(Logic.hotspotReply(""), root.leaseCount > 0);
             if (root.hotspotPending === "reconcile") root.hotspotPending = "";
         }
     }
@@ -624,17 +658,27 @@ Item {
             const kind = root.hotspotPending;
             const kept = kind === "stop" && !reading.saved && reading.name === ""
                 ? Object.assign({}, reading, { saved: root.hotspotReading.saved, name: root.hotspotReading.name }) : reading;
-            const current = root.hotspotActionGeneration === root.hotspotGeneration;
-            // A reply from an expired session keeps its profile fields and
-            // message; its live state waits for a fresh read.
-            if (current) root.setHotspotReading(kept);
-            else root.hotspotReading = Logic.hotspotStale(kept);
+            // Only the session that admitted the action, still open, may
+            // publish its live result. Others keep profile fields and message.
+            const current = root.hotspotActionGeneration === root.hotspotGeneration && root.leaseCount > 0;
             // A crash prints no reply, which reads as unreadable.
             const failed = code !== 0 || reading.reason !== "";
+            const message = failed ? Logic.hotspotFailure(kind, reading.reason || "unreadable", reading.written) : "";
             if (reading.reason === "no-secrets") root.hotspotMissingVersion = reading.version;
             else if (kind === "configure" && reading.written) root.hotspotMissingVersion = -1;
-            root.finishHotspot(failed ? Logic.hotspotFailure(kind, reading.reason || "unreadable", reading.written) : "");
-            if (current && reading.reason === "no-reply") root.reconcileHotspot();
+            if (current && reading.reason === "no-reply") {
+                // NetworkManager may have acted: hold actions, publishing
+                // nothing live, until a fresh read answers.
+                root.hotspotReading = Logic.hotspotStale(kept);
+                root.hotspotFeed = null;
+                root.hotspotOwner = "";
+                root.hotspotRequestMode = "";
+                root.hotspotProblem = message;
+                root.reconcileHotspot();
+            } else {
+                root.setHotspotReading(kept, current);
+                root.finishHotspot(message);
+            }
             // A single-radio card is visible to the setup probe again only
             // once the hotspot leaves it.
             if (kind === "stop") root.shell.system.refresh();
@@ -676,6 +720,7 @@ Item {
             device.autoconnect = !device.autoconnect;
             return "ok";
         }
+        if (hotspotRadioHeld) return "busy";
         const n = network(request.key);
         if (n === null) return "refused: network=absent";
         if (!n.device.nmManaged) return "refused: network=unmanaged";
@@ -763,6 +808,7 @@ Item {
             shell.ipc.handle("refresh", arg => root.refresh());
             shell.ipc.handle("open", arg => shell.surfaces.summon("panel", arg || "{}"));
             refresh();
+            Qt.callLater(root.resolveHotspotOwnership);
         }
         publish();
     }

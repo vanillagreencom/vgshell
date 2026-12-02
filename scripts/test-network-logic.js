@@ -344,15 +344,17 @@ function suite(logic) {
     }
     // The occupied device follows NetworkManager's live activation alone, and
     // any completed read resolves the hold on the station's client controls.
+    // Before that read the connected link stays published for the bar.
     const cold = { resolved: false, device: "" };
-    assert.equal(logic.hotspotRadioHeld(cold, "wlan0", false), true);
-    for (const [state, device, previous, held] of [["active", "wlan0", cold, true], ["connecting", "wlan0", cold, true],
+    assert.equal(JSON.stringify(logic.hotspotRadio(cold, "wlan0", false)), '{"owned":false,"held":true}');
+    assert.equal(JSON.stringify(logic.hotspotRadio(cold, "wlan0", true)), '{"owned":true,"held":true}');
+    for (const [state, device, previous, owned] of [["active", "wlan0", cold, true], ["connecting", "wlan0", cold, true],
         ["stopping", "wlan0", cold, true], ["active", "vgs-ap0", cold, false], ["inactive", "", { resolved: true, device: "wlan0" }, false],
         ["unknown", "", { resolved: true, device: "wlan0" }, true], ["unknown", "", cold, false]]) {
         const ownership = logic.hotspotOwnership(previous, { state, device });
-        assert.equal(logic.hotspotRadioHeld(ownership, "wlan0", false), held, state + " " + JSON.stringify(previous));
+        assert.equal(JSON.stringify(logic.hotspotRadio(ownership, "wlan0", false)), JSON.stringify({ owned, held: owned }), state + " " + JSON.stringify(previous));
     }
-    assert.equal(logic.hotspotRadioHeld(logic.hotspotOwnership(cold, logic.hotspotReply("")), "wlan0", false), false);
+    assert.equal(JSON.stringify(logic.hotspotRadio(logic.hotspotOwnership(cold, logic.hotspotReply("")), "wlan0", false)), '{"owned":false,"held":false}');
     const stale = logic.hotspotStale(logic.hotspotReply(reply({ state: "active", device: "wlan0" })));
     assert.deepEqual([stale.state, stale.saved, stale.name, stale.device], ["unknown", true, "Travel", ""]);
     assert.notEqual(logic.hotspotView(stale, { state: "ready", reason: "configured" }, "", true, true, true, "", [], false).disabledReason, "");
