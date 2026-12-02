@@ -189,33 +189,56 @@ function verifyUserBindLifecycle() {
     const calls = [];
     const context = vm.createContext({
         active: true, keymapRevision: 0, foreignKeys: ["SUPER+SHIFT+S"],
+        clearReload: null, clearReloadSerial: 0, clearErrorsRevision: -1, diagnosticsSerial: 0, diagnosticsPending: 0,
+        written: [], appearanceWritten: [],
         foreignBindRows: [{ key: "SUPER+SHIFT+S", description: "Old bind" }], userBindRows: [],
         bindsFailure: "", bindsPending: false, userBindsPending: false, layerBinds: [], State: state, console: { error: error => calls.push(error) },
         bindsReader: { read: (...args) => calls.push(["binds", ...args]) },
         userBindsReader: { read: (...args) => calls.push(["user", ...args]) },
         configurationReloaded: () => {}, readDevices: () => {}, readOptions: () => {},
-        readUserValues: () => calls.push(["userValues"]), readPermissions: () => calls.push(["permissions"]),
+        userValuesReader: { read: (...args) => calls.push(["userValues", ...args]) },
+        userPermissionsReader: { read: (...args) => calls.push(["permissions", ...args]) },
         readWorkspaceRules: () => calls.push(["workspaceRules"]),
         configErrorsReader: { read: (...args) => calls.push(["errors", ...args]) }, finishLayerGlassRead: () => {}
     });
     context.root = context;
-    vm.runInContext(["same", "readBinds", "readConfigErrors", "finishConfigErrors"].map(name => method(stateSource, name)).join("\n"), context);
+    vm.runInContext(["same", "readBinds", "readConfigErrors", "finishConfigErrors", "currentDiagnostic",
+        "beginClearReload", "finishClearReload"].map(name => method(stateSource, name)).join("\n"), context);
     const reload = stateSource.match(/function onRawEvent\(event\) \{([\s\S]*?)\n        \}\n    \}/);
     assert.ok(reload, "the production reload handler is available");
     vm.runInContext("(function(event) {" + reload[1] + "})({name:'configreloaded'})", context);
     assert.equal(context.keymapRevision, 1, "reload invalidates key identities");
     same([context.bindsPending, context.userBindsPending], [true, true],
         "reload marks both readings pending before a replacement read");
-    const nonMutating = [["binds", state.BINDS_REQUEST, null], ["workspaceRules"], ["errors", state.LAYER_GLASS_REQUESTS.errors, 1]];
+    const diagnosticRead = { revision: 1, reload: 0 };
+    const nonMutating = [["binds", state.BINDS_REQUEST, null], ["workspaceRules"], ["errors", state.LAYER_GLASS_REQUESTS.errors, diagnosticRead]];
     same(calls, nonMutating, "reload reads workspace rules and errors before running Lua diagnostics");
-    context.finishConfigErrors(0, '[""]', "");
+    context.finishConfigErrors({ revision: 0, reload: 0 }, '[""]', "");
     assert.equal(context.configErrors, null, "an earlier clean read cannot settle the current reload");
     same(calls, nonMutating, "an earlier clean read starts no Lua diagnostics");
-    context.finishConfigErrors(1, '["syntax error"]', "");
+    context.finishConfigErrors(diagnosticRead, '["syntax error"]', "");
     same(calls, nonMutating, "Lua diagnostics cannot clear the failed reload");
-    context.finishConfigErrors(1, '[""]', "");
-    same(calls.slice(nonMutating.length), [["userValues"], ["user", state.USER_BINDS_REQUEST, null], ["permissions"]],
+    context.finishConfigErrors(diagnosticRead, '[""]', "");
+    const diagnostic = { serial: 1, revision: 1 };
+    same(calls.slice(nonMutating.length), [["userValues", state.USER_VALUES_REQUEST, { written: [], ...diagnostic }],
+        ["user", state.USER_BINDS_REQUEST, diagnostic], ["permissions", state.USER_PERMISSIONS_REQUEST, diagnostic]],
         "a clean reload allows Lua diagnostics");
+    assert.equal(context.beginClearReload(), 0, "an outstanding eval prevents proof at reload dispatch");
+    for (let i = 0; i < 3; i++) context.currentDiagnostic(diagnostic);
+    assert.equal(context.clearErrorsRevision, -1, "old eval replies cannot confer proof after dispatch");
+    const owned = context.beginClearReload();
+    assert.notEqual(owned, 0, "drained diagnostics allow the writer's own reload to seek proof");
+    const beforeOwned = calls.length;
+    context.finishClearReload(owned, true);
+    assert.equal(calls.length, beforeOwned, "the writer reply does not authorize a read before a new observed reload");
+    vm.runInContext("(function(event) {" + reload[1] + "})({name:'configreloaded'})", context);
+    const ownedRead = { revision: 2, reload: owned };
+    same(calls.slice(beforeOwned), [["binds", state.BINDS_REQUEST, null], ["workspaceRules"],
+        ["errors", state.LAYER_GLASS_REQUESTS.errors, ownedRead]], "the fresh reload obtains its own errors before any eval starts");
+    context.finishConfigErrors({ revision: 2, reload: 0 }, '[""]', "");
+    assert.equal(context.clearErrorsRevision, -1, "an unrelated errors reply cannot replace the fenced read");
+    context.finishConfigErrors(ownedRead, '[""]', "");
+    assert.equal(context.clearErrorsRevision, 2, "the exact fenced reply proves the current reload");
     const callback = stateSource.match(/id: bindsReader[\s\S]*?onReadDone: \(request, text, failure\) => \{([\s\S]*?)\n        \}\n    \}/);
     assert.ok(callback, "production binds callback is available");
     const bind = { submap: "", key: "S", keycode: 0, modmask: 65, description: "Move window down" };
@@ -2490,13 +2513,26 @@ function verifyGlassNamespaces(layer) {
     same(block({ glassEnabled: false, glassStyle: "clear" }).application, null, "an excluded draw cannot be acknowledged");
     const text = block({ glassStyle: "clear" }).lines.join("\n") + "\n";
     for (const [label, files, ready] of [
-        ["healthy", { wiring: "wired", sourcesClear: true, text }, true],
-        ["unwired", { wiring: "unwired", sourcesClear: true, text }, false],
-        ["excluded", { wiring: "wired", sourcesClear: false, text }, false],
-        ["changed bytes", { wiring: "wired", sourcesClear: true, text: text.slice(0, -1) }, false],
-        ["missing bytes", { wiring: "wired", sourcesClear: true, text: null }, false],
+        ["healthy", { wiring: "wired", activeConfig: true, sourcesClear: true, text }, true],
+        ["unwired", { wiring: "unwired", activeConfig: true, sourcesClear: true, text }, false],
+        ["active config unread", { wiring: "wired", sourcesClear: true, text }, false],
+        ["different config", { wiring: "wired", activeConfig: false, sourcesClear: true, text }, false],
+        ["excluded", { wiring: "wired", activeConfig: true, sourcesClear: false, text }, false],
+        ["changed bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: text.slice(0, -1) }, false],
+        ["missing bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: null }, false],
         ["unreadable", null, false]
     ]) same(layer.layerGlassFilesMatch(text, JSON.stringify(files)), ready, "layer-glass file evidence: " + label);
+    const expected = "/config/hypr/hyprland.lua";
+    for (const [label, args, proved] of [
+        ["explicit default", ["--config", expected], true],
+        ["short explicit default", ["--watchdog-fd", "8", "-c", expected], true],
+        ["no path", [], false],
+        ["alternate profile", ["--config", "/other/hyprland.lua"], false],
+        ["operand of another option", ["--locked-cmd", "--config", expected], false],
+        ["missing path", ["--config"], false],
+        ["conflicting paths", ["--config", expected, "-c", "/other/hyprland.lua"], false],
+        ["safe mode", ["--safe-mode", "--config", expected], false]
+    ]) same(layer.explicitDefaultConfig(args, expected), proved, "active config: " + label);
     // Clear's tone, transcribed from hyprglass's shader: white dims to
     // 255 * 0.47 = 119.85; black stays black; a mid grey under the curve's
     // start, 0.2, keeps its value; magenta keeps 80% of its colour.
@@ -2507,6 +2543,11 @@ function verifyGlassNamespaces(layer) {
     same(toned([1, 0, 1]), [0.84, 0.056, 0.84], "saturated magenta keeps 80% of its colour and dims a little");
 }
 verifyGlassNamespaces(load(layerFile));
+
+const clearReloadReady = load(stateFile).clearReloadReady;
+same(clearReloadReady({ revision: 5, acknowledged: false }, 6), false, "a reload event cannot authorize before the writer's own reply");
+same(clearReloadReady({ revision: 5, acknowledged: true }, 5), false, "the writer's reply cannot authorize a stale reload revision");
+same(clearReloadReady({ revision: 5, acknowledged: true }, 6), true, "both signs allow a non-mutating configerrors read");
 function verifyLayerReadAdmission(layer) {
     let state = layer.initialState();
     const feed = (event, text) => { state = layer.step(state, event, text).state; };
@@ -2546,6 +2587,7 @@ const CONTROLS = [
     [layerFile, "layer glass precedes the reload commit", "].concat(layerGlass.lines, appliedLines(applied, paths), lines);", "].concat(appliedLines(applied.concat(layerGlass.lines), paths), lines);", verifyLayerGlass],
     [layerFile, "layer glass retains its declaration with a namespace", "if hl.plugin.hyprglass or ", "if not hl.plugin.hyprglass and ", verifyLayerGlass],
     [layerFile, "layer glass reseeds the reload queue", "hl.on(\"config.reloaded\", configure)", "hl.on(\"config.reloaded\", function() end)", verifyLayerGlass],
+    [layerFile, "layer glass requires the running config", " && files.activeConfig === true", "", verifyGlassNamespaces],
     [layerFile, "layer glass refuses an exclusion", " && files.sourcesClear === true", "", verifyGlassNamespaces],
     [layerFile, "layer glass can confirm healthy files", 'files.wiring === "wired"', "false", verifyGlassNamespaces],
     [layerFile, "layer glass keeps windows globally disabled", "hg.config({ enabled = false, layers = { enabled = true } })", "hg.config({ enabled = true, layers = { enabled = true } })", verifyLayerGlass],

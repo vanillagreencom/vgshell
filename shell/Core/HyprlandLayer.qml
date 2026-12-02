@@ -61,6 +61,7 @@ Scope {
     readonly property bool bindSourcesReady: Capabilities.hyprland.foreignKeys !== null
         && Capabilities.hyprland.userBindRows !== null
         && !Capabilities.hyprland.bindsPending && !Capabilities.hyprland.userBindsPending
+        && (Theme.glassStyle !== "clear" || !themeAppearance.layerGlass || Capabilities.hyprland.diagnosticsPending === 0)
     readonly property string bindRequest: Registry.scanned && Config.ready && bindSourcesReady
         ? JSON.stringify([Layer.requestedBindKeys(sections, Capabilities.hyprland.foreignKeys,
             Capabilities.hyprland.userBindRows), Capabilities.hyprland.keymapRevision]) : ""
@@ -506,6 +507,8 @@ Scope {
             reloader.layerGlassGeneration = layerGlassRequest.generation;
             reloader.layerGlassEnabled = themeAppearance.layerGlass;
             reloader.layerGlassText = machine.onDisk;
+            reloader.clearReload = themeAppearance.layerGlass && themeAppearance.glassStyle === "clear"
+                ? Capabilities.hyprland.beginClearReload() : 0;
             reloader.running = true;
             return;
         }
@@ -685,6 +688,7 @@ Scope {
         property int layerGlassGeneration: 0
         property bool layerGlassEnabled: false
         property string layerGlassText: ""
+        property int clearReload: 0
         command: ["hyprctl", "reload", "config-only"]
         property var completion: null
         stdout: StdioCollector { id: reloadOut }
@@ -700,7 +704,9 @@ Scope {
             const generation = layerGlassGeneration;
             const enabled = layerGlassEnabled;
             const exact = root.machine.onDisk === layerGlassText && root.rendered !== null && root.rendered.text === layerGlassText;
+            const proof = clearReload;
             root.feed({ type: "reloadDone", failure: failure });
+            if (proof !== 0) Capabilities.hyprland.finishClearReload(proof, exact && failure === "");
             if (exact) Capabilities.hyprland.layerGlassLayerDone(generation, enabled, failure);
         }
     }

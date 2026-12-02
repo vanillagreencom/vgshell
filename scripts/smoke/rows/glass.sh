@@ -5,13 +5,40 @@
 # saves Clear and removes the override on Auto. The disposable copy omits
 # each write. No pixel, timing or compositor glass is measured; reads use
 # expect_poll's 200 ms interval.
-# inputs: shell/plugins/vgs.glass/* shell/plugins/vgs.system/manifest.json shell/plugins/vgs.system/Window.qml shell/Hosts/PaneHost.qml shell/Hosts/AppWindow.qml shell/Core/Capabilities.qml shell/Core/Config.qml shell/Core/ConfigLogic.js shell/Core/PluginLogic.js shell/Commons/ThemeLogic.js shell/Commons/Theme.qml shell/Commons/Glass.js shell/Ui/controls/Switch.qml shell/Ui/controls/Select.qml shell/Ui/controls/FormRow.qml
+# loads: shell/Hosts/PaneHost.qml shell/Hosts/AppWindow.qml shell/Core/Capabilities.qml shell/Core/Config.qml -- a startup file the row observes through the live pane and saved Appearance values
 set -euo pipefail
 
 glass_file="$home/.config/vgshell/shell.json"
 glass_saved_copy="$sandbox/shell-before-glass.json"
 glass_control="$home/.config/vgshell/plugins/vgs.glass"
+glass_config_saved=false
+glass_control_owned=false
+glass_remove_control() {
+  [[ $glass_control_owned == true ]] || return 0
+  rm -rf -- "${glass_control:?}" || return
+  glass_control_owned=false
+}
+glass_abandon() {
+  local status=0
+  glass_remove_control || status=1
+  if [[ $glass_config_saved == true ]]; then user_config_restore "$glass_saved_copy" || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(glass_abandon)
 cp -- "$glass_file" "$glass_saved_copy"
+glass_config_saved=true
+glass_system_was="$(plugin_enabled vgs.system)" || fail "System Settings enablement is unreadable"
+glass_pane_was="$(plugin_enabled vgs.glass)" || fail "the Glass pane's enablement is unreadable"
+user_config_write python3 - "$glass_saved_copy" <<'GLASSDEFAULTS'
+import json, sys
+with open(sys.argv[1]) as saved:
+    config = json.load(saved)
+appearance = config.get("appearance", {})
+for field in ("glassEnabled", "glassStyle", "glassSurfaces", "glassRememberedChoices"):
+    appearance.pop(field, None)
+print(json.dumps(config))
+GLASSDEFAULTS
+expect "the Glass defaults fixture reloads" ok ipc shell reloadConfig
 
 glass_saved() { python3 -c 'import json,sys; print(json.dumps((json.load(open(sys.argv[1])).get("appearance") or {}).get("glassSurfaces")))' "$glass_file"; }
 glass_switch() { ipc smoke readMatchingDescendant window vgs.system Switch objectName "glass-$1" checked; }
@@ -38,13 +65,17 @@ glass_pick_style() { # Home for Auto, End for Clear
 glass_open() {
   expect "System Settings opens Glass" ok ipc shell summon window vgs.system '{"pane":"vgs.glass"}'
   expect_poll "Glass mounts in System Settings" '["vgs.glass"]' window_panes
+  expect_poll "System Settings receives keyboard input" true window_keyboard vgs.system
 }
 glass_click_launcher() {
   ipc smoke revealScopedText window vgs.system FormRow 'Launcher' Switch '' >/dev/null || fail "the Launcher row is not reachable"
   click_item 'scoped:System Settings' window vgs.glass FormRow 'Launcher' Switch '' || fail "the Launcher switch does not take the click"
 }
 
+expect "System Settings enables" ok ipc shell setPluginEnabled vgs.system true
 expect "Glass enables" ok ipc shell setPluginEnabled vgs.glass true
+expect_poll "System Settings is enabled before opening it" True plugin_enabled vgs.system
+expect_poll "the Glass pane is enabled before mounting it" True plugin_enabled vgs.glass
 glass_open
 expect_poll "the Style select shows Auto while no style is saved" '"Auto"' glass_style
 glass_auto="$(ipc smoke themeValue scheme.mode)"
@@ -66,7 +97,9 @@ expect_poll "turning the Launcher row on again removes the default from the file
 expect "System Settings closes after the Glass rows" ok ipc shell hide window vgs.system
 
 # Keep both controls intact but omit the settings writes from their handlers.
-cp -R -- "$repo/shell/plugins/vgs.glass" "$glass_control"
+mkdir -- "$glass_control"
+glass_control_owned=true
+cp -R -- "$repo/shell/plugins/vgs.glass/." "$glass_control/"
 python3 - "$glass_control/Pane.qml" <<'GLASSCONTROL'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
@@ -90,6 +123,10 @@ glass_style_control() {
 expect "control: the write-less Style handler fails the same Clear assertion" 1 glass_style_control
 expect "control: the file and resolved Theme still show Auto" "absent|$glass_auto" glass_style_readback
 expect "System Settings closes after the Glass control" ok ipc shell hide window vgs.system
-rm -rf -- "${glass_control:?}"
-cp -- "$glass_saved_copy" "$glass_file.next" && mv -T -- "$glass_file.next" "$glass_file"
+glass_remove_control
+user_config_restore "$glass_saved_copy"
+expect "the original configuration reloads" ok ipc shell reloadConfig
 rescan "the production Glass page returns"
+expect_poll "System Settings is in its original enabled state" "$glass_system_was" plugin_enabled vgs.system
+expect_poll "the Glass pane is in its original enabled state" "$glass_pane_was" plugin_enabled vgs.glass
+smoke_row_abandon=()

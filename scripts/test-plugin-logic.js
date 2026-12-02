@@ -242,6 +242,53 @@ function conversationMigration(configLogic, check) {
     check("conversation migration: current identity", migrate(current), { config: current, migrated: false });
 }
 
+function glassMigration(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const migrate = config => configLogic.migrateConfig(config, shipped);
+    const ordered = value => JSON.parse(JSON.stringify(value, (_, member) =>
+        member !== null && typeof member === "object" && !Array.isArray(member)
+            ? Object.fromEntries(Object.keys(member).sort().map(key => [key, member[key]])) : member));
+    const reach = { windows: "on", tooltips: "on", flyouts: "on", menus: "on", launcher: "on",
+        notifications: "on", dialogs: "on", indicators: "on", clipboard: "on" };
+    const stripped = [{ id: "vgs.launcher", keep: 1 }, { id: "vgs.notifications", duration: 5 }, { id: "acme.other", glass: true }];
+    for (const [name, version, appearance, launcher, notifications, want] of [
+        ["no saved choices", 9, undefined, undefined, undefined, undefined],
+        ["version 9 preserves false and each plugin choice", 9, { windowGlass: false }, false, true,
+            { glassSurfaces: { windows: "off", launcher: "off", notifications: "on" } }],
+        ["the old off switch keeps the saved per-surface choices", 9, { glass: "off", motion: false }, true, false,
+            { glassEnabled: false, motion: false, glassSurfaces: { launcher: "on", notifications: "off" } }],
+        ["the old on switch remembers a choice it overrode", 9, { glass: "on" }, false, true,
+            { glassSurfaces: reach, glassRememberedChoices: { launcher: "off" } }],
+        ["a saved destination wins", 9, { glass: "off", glassEnabled: true, glassSurfaces: { launcher: "on" } }, false, false,
+            { glassEnabled: true, glassSurfaces: { launcher: "on", notifications: "off" } }],
+        ["a skipped release converts", 3, { windowGlass: true }, undefined, false,
+            { glassSurfaces: { windows: "on", notifications: "off" } }],
+        ["an unversioned choice converts", undefined, { windowGlass: false }, undefined, undefined, { glassSurfaces: { windows: "off" } }],
+        ["a damaged source refuses the write", 9, undefined, "yes", undefined, "glass-source-type field=vgs.launcher.glass"],
+        ["a damaged destination refuses the write", 9, { glassSurfaces: "off" }, undefined, undefined,
+            "glass-destination-type field=appearance.glassSurfaces"]
+    ]) {
+        const user = { plugins: stripped.map(row => ({ ...row })), disabledPlugins: ["vgs.launcher"], unrelated: { keep: true } };
+        if (version !== undefined) user.version = version;
+        if (appearance !== undefined) user.appearance = appearance;
+        if (launcher !== undefined) user.plugins[0].glass = launcher;
+        if (notifications !== undefined) user.plugins[1].glass = notifications;
+        const before = JSON.stringify(user);
+        const got = migrate(user);
+        const label = "glass migration: " + name;
+        check(label + " leaves the input intact", JSON.stringify(user), before);
+        if (typeof want === "string") {
+            check(label, [got.migrated, got.error, got.config], [false, want, user]);
+            continue;
+        }
+        const expected = { ...user, version: 10, plugins: stripped };
+        if (want !== undefined) expected.appearance = want;
+        check(label, ordered(got), ordered({ migrated: true, config: expected }));
+        check(label + " passes the current judge", configLogic.configError(got.config), "");
+        check(label + " runs once", migrate(got.config), { config: got.config, migrated: false });
+    }
+}
+
 function keyClashResets(ctx, check) {
     const key = "SUPER+COMMA";
     const manifest = (id, name, defaults) => ctx.validateManifest({
@@ -368,6 +415,7 @@ function suite(ctx, configLogic, check) {
     systemValueActions(ctx, check);
     keyClashResets(ctx, check);
     conversationMigration(configLogic, check);
+    glassMigration(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     drmDriverRequirements(ctx, check);

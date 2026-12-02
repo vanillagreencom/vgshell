@@ -3024,7 +3024,14 @@ case "$cmd" in
         ;;
       state)
         if [[ $# -eq 1 && $1 == --layer-glass ]]; then
-          exec node "$hypr_judge" state "$config_home" "$state_home/vgshell" --layer-glass
+          glass_pid=
+          if [[ ${HYPRLAND_INSTANCE_SIGNATURE:-} =~ ^[a-zA-Z0-9_-]+$ && -n ${XDG_RUNTIME_DIR:-} ]]; then
+            # shellcheck source=bin/lib/hyprland-instance.sh
+            if source "$root/bin/lib/hyprland-instance.sh" && vgs_hyprland_instance "$HYPRLAND_INSTANCE_SIGNATURE"; then
+              glass_pid="$vgs_hyprland_pid"
+            fi
+          fi
+          VGS_HYPRLAND_PID="$glass_pid" exec node "$hypr_judge" state "$config_home" "$state_home/vgshell" --layer-glass
         fi
         ;;
     esac

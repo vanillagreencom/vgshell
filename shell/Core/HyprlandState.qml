@@ -117,6 +117,11 @@ Scope {
     // The errors belong to the latest observed reload, not to whichever
     // Lua state remains after it. An unread result is not a clean reload.
     property var configErrors: null
+    property int diagnosticsSerial: 0
+    property int diagnosticsPending: 0
+    property int clearReloadSerial: 0
+    property var clearReload: null
+    property int clearErrorsRevision: -1
 
     onActiveChanged: {
         if (active) {
@@ -146,6 +151,8 @@ Scope {
         userPermissions = null;
         workspaceRules = null;
         configErrors = null;
+        clearReload = null;
+        clearErrorsRevision = -1;
     }
 
     // The capability for one instance; it holds nothing to release.
@@ -210,6 +217,7 @@ Scope {
             && root.layerGlassApplication === root.layerGlassReadApplication
             && root.layerGlassApplication.style === Theme.glassStyle
             && root.layerGlassSetupDisabledReason === ""
+            && root.clearErrorsRevision === root.keymapRevision
             && root.configErrors !== null && root.configErrors.ok && root.configErrors.value.length === 0
             && !root.layerGlass.observed.stale && root.layerGlass.observed.kind === "eligible"
     }
@@ -502,11 +510,6 @@ Scope {
         optionsReader.read(State.OPTIONS_REQUEST, written.concat(appearanceWritten));
     }
 
-    function readUserValues() {
-        if (!active) return;
-        userValuesReader.read(State.USER_VALUES_REQUEST, written.concat(appearanceWritten));
-    }
-
     function readBinds() {
         if (!active) return;
         // HyprctlReader drops an in-flight reply when a new read is queued,
@@ -516,28 +519,57 @@ Scope {
         bindsReader.read(State.BINDS_REQUEST, null);
     }
 
-    function readConfigErrors() {
-        configErrorsReader.read(State.LAYER_GLASS_REQUESTS.errors, keymapRevision);
+    // Lua diagnostics clear Hyprland's error buffer (v0.57.1,
+    // ConfigManager.cpp CConfigManager::eval). An eval can finish before
+    // the reload event reaches this process even if it ran after that
+    // reload. Fence only our own reload, before sending it, after every
+    // diagnostic's reply. Keep eval requests out until its errors are read.
+    function beginClearReload() {
+        clearErrorsRevision = -1;
+        if (!active || diagnosticsPending !== 0) return 0;
+        const serial = ++clearReloadSerial;
+        clearReload = { serial: serial, revision: keymapRevision, acknowledged: false };
+        return serial;
     }
 
-    function finishConfigErrors(revision, text, failure) {
-        if (!active || revision !== keymapRevision) return;
+    function finishClearReload(serial, succeeded) {
+        if (clearReload === null || clearReload.serial !== serial) return;
+        clearReload = succeeded ? Object.assign({}, clearReload, { acknowledged: true }) : null;
+        readConfigErrors();
+    }
+
+    function readConfigErrors() {
+        if (!active) return;
+        const reload = clearReload;
+        if (reload !== null && !State.clearReloadReady(reload, keymapRevision)) return;
+        configErrorsReader.read(State.LAYER_GLASS_REQUESTS.errors,
+            { revision: keymapRevision, reload: reload === null ? 0 : reload.serial });
+    }
+
+    function finishConfigErrors(request, text, failure) {
+        if (!active || request.revision !== keymapRevision
+                || request.reload !== (clearReload === null ? 0 : clearReload.serial)) return;
         const errors = State.layerGlassRead("errors", text, failure);
         configErrors = errors;
-        // Hyprland v0.57.1's Lua eval clears the configerrors buffer
-        // (ConfigManager::eval). Run the existing Lua diagnostics only
-        // after a clean read and never on an unread or failed reload.
+        if (clearReload !== null) {
+            clearErrorsRevision = keymapRevision;
+            clearReload = null;
+        }
         if (errors.ok && errors.value.length === 0) {
-            readUserValues();
-            userBindsReader.read(State.USER_BINDS_REQUEST, null);
-            readPermissions();
+            const diagnostic = { serial: ++diagnosticsSerial, revision: keymapRevision };
+            diagnosticsPending = 3;
+            userValuesReader.read(State.USER_VALUES_REQUEST,
+                Object.assign({ written: written.concat(appearanceWritten) }, diagnostic));
+            userBindsReader.read(State.USER_BINDS_REQUEST, diagnostic);
+            userPermissionsReader.read(State.USER_PERMISSIONS_REQUEST, diagnostic);
         }
         finishLayerGlassRead();
     }
 
-    function readPermissions() {
-        if (!active) return;
-        userPermissionsReader.read(State.USER_PERMISSIONS_REQUEST, null);
+    function currentDiagnostic(request) {
+        if (request.serial !== diagnosticsSerial) return false;
+        diagnosticsPending--;
+        return active && request.revision === keymapRevision;
     }
 
     function readWorkspaceRules() {
@@ -596,6 +628,7 @@ Scope {
         target: root.active ? Hyprland : null
         function onRawEvent(event) {
             if (event.name === "configreloaded") {
+                root.clearErrorsRevision = -1;
                 root.configErrors = null;
                 root.configurationReloaded();
                 if (root.layerGlassHeld) root.refreshLayerGlass(false);
@@ -751,8 +784,8 @@ Scope {
         id: userValuesReader
         label: "user-values"
         onReadDone: (asked, text, failure) => {
-            if (!root.active) return;
-            const read = State.userValues(asked, text);
+            if (!root.currentDiagnostic(asked)) return;
+            const read = State.userValues(asked.written, text);
             if (!read.ok) {
                 root.userValueRows = null;
                 console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
@@ -768,7 +801,7 @@ Scope {
         id: userBindsReader
         label: "user-binds"
         onReadDone: (request, text, failure) => {
-            if (!root.active) return;
+            if (!root.currentDiagnostic(request)) return;
             const read = State.userBinds(text, root.hyprDir);
             if (!read.ok) {
                 root.userBindRows = null;
@@ -786,7 +819,7 @@ Scope {
         id: userPermissionsReader
         label: "user-permissions"
         onReadDone: (request, text, failure) => {
-            if (!root.active) return;
+            if (!root.currentDiagnostic(request)) return;
             const read = State.userPermissions(text);
             if (!read.ok) console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
             if (!root.same(read, root.userPermissions)) root.userPermissions = read;

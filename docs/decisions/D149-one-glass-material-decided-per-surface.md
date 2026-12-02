@@ -1,4 +1,4 @@
-# D139: One glass material, decided per surface, in the Glass page's style
+# D149: One glass material, decided per surface, in the Glass page's style
 
 [← Decision Index](INDEX.md)
 

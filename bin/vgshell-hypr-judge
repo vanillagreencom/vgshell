@@ -33,7 +33,8 @@
 //
 // `state` is read-only and prints `ok hypr=wired|unwired|absent path=<file>`.
 // With --layer-glass it answers JSON instead: the wiring verdict, whether
-// the user's sources permit Clear, and the generated layer's exact text.
+// the user's sources permit Clear, whether the running instance names
+// that config, and the generated layer's exact text.
 // Prints `ok hypr=wired|unwired|unchanged path=<file>` for edits. Every refusal is one
 // line on stderr and exit 1: `vgshell: refused: hypr=wiring-file-absent
 // path=<file>` for `wire` with no hyprland.lua, `hypr=unreadable` or
@@ -45,7 +46,9 @@
 const path = require("path");
 const { refuse, main, editFile } = require(path.join(__dirname, "lib", "judge-files.js"));
 const render = require(path.join(__dirname, "lib", "theme-render.js"));
-const State = require(path.join(__dirname, "lib", "qml-library.js")).load(path.join(__dirname, "..", "shell", "Core", "HyprlandState.js"));
+const { load } = require(path.join(__dirname, "lib", "qml-library.js"));
+const core = path.join(__dirname, "..", "shell", "Core");
+const State = load(path.join(core, "HyprlandState.js"));
 
 const fs = require("fs");
 
@@ -116,11 +119,33 @@ function clearSources(file, text, loader, seen) {
     return true;
 }
 
-function layerGlassState(wiring, file, text, loader, layer) {
-    const result = { wiring, sourcesClear: false, text: null };
+// The CLI resolves the current instance's lock through hyprland-instance.sh.
+// The explicit path must already be canonical: Hyprland resolves its -c
+// argument when starting, so a symlink's current target cannot prove which
+// file it originally selected. Inspect only argv and never print it.
+function activeDefaultConfig(file, source) {
+    const pid = process.env.VGS_HYPRLAND_PID || "";
+    if (!/^[1-9][0-9]{0,8}$/.test(pid) || source !== file) return false;
+    try {
+        const proc = "/proc/" + pid;
+        const before = fs.statSync(proc);
+        if (before.uid !== process.getuid() || path.basename(fs.readlinkSync(proc + "/exe")) !== "Hyprland") return false;
+        const argv = fs.readFileSync(proc + "/cmdline", "utf8").split("\0");
+        const after = fs.statSync(proc);
+        if (before.dev !== after.dev || before.ino !== after.ino || argv.pop() !== "") return false;
+        const layer = load(path.join(core, "HyprlandLayer.js"));
+        return layer.explicitDefaultConfig(argv.slice(1), source);
+    } catch (e) {
+        return false;
+    }
+}
+
+function layerGlassState(wiring, file, source, text, loader, layer) {
+    const result = { wiring, sourcesClear: false, activeConfig: false, text: null };
     if (wiring !== "wired") return result;
     try {
-        result.sourcesClear = clearSources(file, text, loader, new Set());
+        result.activeConfig = activeDefaultConfig(file, source);
+        result.sourcesClear = clearSources(source, text, loader, new Set());
         if (!result.sourcesClear || !fs.lstatSync(layer).isFile()) return result;
         const bytes = fs.readFileSync(layer);
         const decoded = bytes.toString("utf8");
@@ -152,13 +177,13 @@ main(() => {
             text = fs.readFileSync(source, "latin1");
         } catch (e) {
             if (e.code === "ENOENT") {
-                process.stdout.write(glassState ? '{"wiring":"absent","sourcesClear":false,"text":null}\n' : "ok hypr=absent path=" + file + "\n");
+                process.stdout.write(glassState ? JSON.stringify(layerGlassState("absent")) + "\n" : "ok hypr=absent path=" + file + "\n");
                 return;
             }
             refuse("hypr=unreadable path=" + file + " error=" + e.code, "unreadable");
         }
         const wiring = render.wiredText(text, line, undefined) === null ? "wired" : "unwired";
-        process.stdout.write(glassState ? JSON.stringify(layerGlassState(wiring, source, text, line, layer)) + "\n"
+        process.stdout.write(glassState ? JSON.stringify(layerGlassState(wiring, file, source, text, line, layer)) + "\n"
             : "ok hypr=" + wiring + " path=" + file + "\n");
         return;
     }
