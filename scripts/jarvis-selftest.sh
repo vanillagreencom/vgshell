@@ -1618,6 +1618,21 @@ if [[ -n $home_source ]]; then
   home_copy="$home/jarvis-home"
   home_sum="$(selftest_tree_sum "$home_source")" || stopped home-unread
   selftest_home_copy "$home_source" "$home_copy" || stopped home-not-copied
+  # A plain copy under a linked checkout can resolve to its main checkout.
+  # Use lane-mail inbox's resolver and fallback before giving the copy to
+  # either the overseer or the mailbox reader.
+  mailbox_root="$(env -i PATH="$PATH" "$BASH" -c '
+    . "$1/.agents/skills/mailbox/scripts/lib/common-root.sh" || exit 1
+    mailbox_common_root "$2" 2>/dev/null || printf "%s\n" "$2"
+  ' _ "$source_repo" "$home_copy")" || stopped home-mailbox-root-unread
+  [[ $mailbox_root -ef $home_copy ]] || stopped home-mailbox-outside-copy
+  # cp -a keeps links, and lane-mail allows a linked tmp. Check physical
+  # paths before either consumer can write, including a mailbox not yet made.
+  physical_home="$(realpath -e -- "$home_copy")" || stopped home-mailbox-path-unread
+  for scratch in "$home_copy/tmp" "$home_copy/tmp/lane-mail"; do
+    physical_scratch="$(realpath -m -- "$scratch")" || stopped home-mailbox-path-unread
+    [[ $physical_scratch == "$physical_home/"* ]] || stopped home-mailbox-path-outside-copy
+  done
   selftest_overseer "$home_copy" "$home" || stopped overseer-unrecorded
   # The Jarvis session's read before the turn: the read after it hands over
   # only the rows the turn added.

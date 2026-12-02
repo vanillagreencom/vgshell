@@ -243,10 +243,19 @@ for word in "\$@"; do printf ' [%s]' "\$word" >>"$tmp/fence.log"; done
 echo >>"$tmp/fence.log"
 SH
 chmod +x "$tree/scripts/smoke/gpu-fence.sh"
+if ! sandbox_layout="$(sed -n '/^sandbox="$(mktemp -d /p' "$repo/scripts/smoke/harness.sh")" ||
+   [[ -z $sandbox_layout || $sandbox_layout == *$'\n'* ]]; then
+  echo 'test-jarvis-selftest: scratch=shipped-layout-unread' >&2
+  exit 1
+fi
 cat >"$tree/scripts/smoke/harness.sh" <<SH
 echo harness-reached >>"$tmp/harness.log"
 source_repo="\$repo"
-sandbox="$homes/sandbox"
+if [[ -n \${TMPDIR:-} ]]; then
+  $sandbox_layout
+else
+  sandbox="$homes/sandbox"
+fi
 home="\$sandbox/home"
 repo="\$sandbox/repo"
 rm -rf -- "\${sandbox:?}"
@@ -781,6 +790,49 @@ holds "a row the folder's mailbox held is read before Jarvis starts" mail_read_b
 control plant "a runner that makes no mailbox in the home copy" '  selftest_mailbox "$source_repo" "$home_copy" >/dev/null || stopped mailbox-unread' '  :' mail_made
 control plant "a runner that leaves the folder's own mail unread" '  selftest_mailbox "$source_repo" "$home_copy" >/dev/null || stopped mailbox-unread' '  :' mail_read_before
 control plant "a reader that leaves the mailbox's cursor where it was" 'inbox --item overseer' 'inbox --peek --item overseer' mail_read_before
+
+# Give the shipped sandbox allocator the TMPDIR shape of a world under a
+# linked checkout. The guard's mutant can reach only this disposable main.
+fixture_main="$homes/checkout"
+fixture_linked="$homes/linked"
+fixture_tmpdir="$fixture_linked/tmp/vgshell-world.fixture/tmp"
+git init -q --template= "$fixture_main"
+git -C "$fixture_main" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm fixture
+git -C "$fixture_main" worktree add -q --detach "$fixture_linked" HEAD
+mkdir -p -- "$fixture_tmpdir"
+if ! fixture_root="$(. "$repo/.agents/skills/mailbox/scripts/lib/common-root.sh" && mailbox_common_root "$fixture_tmpdir")" ||
+   [[ ! $fixture_root -ef $fixture_main ]]; then
+  echo 'test-jarvis-selftest: scratch=linked-checkout-root-mismatch' >&2
+  exit 1
+fi
+plain_home_in_linked_checkout() {
+  local -a inputs=("${inputs[@]}" TMPDIR="$fixture_tmpdir")
+  make_folder || return 1
+  run --type hello --brain "$sign_in" --home "$folder"
+  [[ $status -eq 1 && "$(tail -n 1 -- "$tmp/out")" == selftest=home-mailbox-outside-copy &&
+     ! -e $fixture_main/tmp/lane-mail ]]
+}
+holds "a plain copy under a linked checkout stops before opening its main mailbox" plain_home_in_linked_checkout
+control plant "a runner that accepts the linked checkout's mailbox as its own" \
+  '  [[ $mailbox_root -ef $home_copy ]] || stopped home-mailbox-outside-copy' '  :' plain_home_in_linked_checkout
+holds "the planted runner reaches only the disposable main mailbox" test -d "$fixture_main/tmp/lane-mail/overseer"
+
+external_mailbox_tmp="$homes/external-mailbox-tmp"
+mkdir -- "$external_mailbox_tmp"
+mailbox_tmp_link_outside_copy() {
+  local before
+  make_folder && ln -s -- "$external_mailbox_tmp" "$folder/tmp" || return 1
+  before="$(call selftest_tree_sum "$external_mailbox_tmp")" || return 1
+  run --type hello --brain "$sign_in" --home "$folder" --out "$external_mailbox_tmp/record.json"
+  [[ $status -eq 1 && "$(tail -n 1 -- "$tmp/out")" == selftest=home-mailbox-path-outside-copy &&
+     "$(call selftest_tree_sum "$external_mailbox_tmp")" == "$before" ]]
+}
+holds "a copied tmp link cannot write to the external output directory" mailbox_tmp_link_outside_copy
+control plant "a runner that ignores the physical mailbox path" \
+  '    [[ $physical_scratch == "$physical_home/"* ]] || stopped home-mailbox-path-outside-copy' '    :' mailbox_tmp_link_outside_copy
+holds "the planted runner opens the synthetic external cursor lock" \
+  test -f "$external_mailbox_tmp/lane-mail/overseer/to-lane.cursor.lock"
+
 # The checksum is the instrument: each kind of change must move it.
 make_folder
 sum_moves() { # CHANGE...
