@@ -406,81 +406,6 @@ function migrateShortcutKeysV5(config, packageReviewSettingsSource, shortcutKeyM
     return { config: Object.assign(out, { version: CONFIG_VERSION }), migrated: true };
 }
 
-// Select the retained chain by the saved version, since its converters
-// stamp CONFIG_VERSION. Only shipped data grants authority over a row.
-// Resolve automatic voice selection before removing the mode it used.
-function migrateConfig(config, shipped) {
-    var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9].indexOf(config.version) === -1)) return same;
-    var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
-    var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
-    if (previous.error !== undefined) return previous;
-    var out = clone(previous.config), moved = previous.migrated;
-    var migration = shipped.conversationSettingsMigration;
-    if ((config.version === undefined || config.version < 6) && migration !== undefined && Array.isArray(out.plugins)) {
-        for (var i = 0; i < out.plugins.length; i++) {
-            var row = out.plugins[i];
-            if (!isPlainObject(row) || row.id !== migration.id) continue;
-            var oldMode = row[migration.mode];
-            if (hasOwn(row, migration.holdToTalk) && typeof row[migration.holdToTalk] !== "boolean")
-                return { config: config, migrated: false, error: "conversation-setting-type field=" + migration.holdToTalk };
-            if (hasOwn(row, migration.mode)) {
-                if (!hasOwn(migration.modeValues, oldMode))
-                    return { config: config, migrated: false, error: "conversation-setting-value field=" + migration.mode };
-                if (!hasOwn(row, migration.holdToTalk)) row[migration.holdToTalk] = migration.modeValues[oldMode];
-            }
-            if (row[migration.voiceProvider] === "auto") {
-                var account = row[migration.voiceAccount];
-                if (account !== undefined && typeof account !== "string")
-                    return { config: config, migrated: false, error: "conversation-setting-type field=" + migration.voiceAccount };
-                row[migration.voiceProvider] = oldMode !== "always" && typeof account === "string" && account !== "" ? "realtime" : "local";
-                moved = true;
-            }
-            if (hasOwn(row, migration.mode)) {
-                delete row[migration.mode];
-                moved = true;
-            }
-            if (isPlainObject(row.keys) && hasOwn(row.keys, migration.retiredKey)) {
-                delete row.keys[migration.retiredKey];
-                moved = true;
-            }
-        }
-    }
-    if ((config.version === undefined || config.version < 7) && shortcutKeyMigrations !== undefined && Array.isArray(out.plugins)) {
-        shortcutKeyMigrations.forEach(function (replacement) {
-            if (replacement.targetVersion !== 7) return;
-            var key = hyprlandKey(replacement.to).key;
-            out.plugins.forEach(function (row) {
-                if (!isPlainObject(row) || row.id !== replacement.id || !isPlainObject(row.keys)) return;
-                var value = row.keys[replacement.shortcut];
-                if (value === undefined || value === null || keyValueError(value, "key", false) !== "") return;
-                if (value === key) return;
-                row.keys[replacement.shortcut] = key;
-                moved = true;
-            });
-        });
-    }
-    if (config.version === undefined || config.version < 8) {
-        var widget = migrateBuiltinWidgetV8(out, shipped.builtinWidgetMigration);
-        if (widget.error !== undefined) return { config: config, migrated: false, error: widget.error };
-        out = widget.config;
-        moved = moved || widget.migrated;
-    }
-    if ((config.version === undefined || config.version < 9) && shipped.defaultBarV8 !== undefined
-        && isPlainObject(shipped.bar) && isPlainObject(shipped.bar.layout)
-        && isDefaultBarV8(out.bar, shipped.defaultBarV8)) {
-        // Keep the saved Tailscale placement, which records that the VPN
-        // split must not copy source settings or disablement over it (D110).
-        out.bar.layout = clone(shipped.bar.layout);
-        moved = true;
-    }
-    var glass = migrateGlassV10(out, shipped.glassSettingsMigration);
-    if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
-    if (config.version === undefined && !moved && !glass.moved) return same;
-    out.version = CONFIG_VERSION;
-    return { config: out, migrated: true };
-}
-
 // The Glass page surfaces a plugin row's own glass choice moves to, as
 // shipped `glassSettingsMigration.rows` names them.
 var GLASS_ROW_SURFACES = ["launcher", "notifications"];
@@ -556,6 +481,81 @@ function migrateGlassV10(out, migration) {
     }
     if (Object.keys(appearance).length > 0) out.appearance = appearance;
     return { moved: moved };
+}
+
+// Select the retained chain by the saved version, since its converters
+// stamp CONFIG_VERSION. Only shipped data grants authority over a row.
+// Resolve automatic voice selection before removing the mode it used.
+function migrateConfig(config, shipped) {
+    var same = { config: config, migrated: false };
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9].indexOf(config.version) === -1)) return same;
+    var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
+    var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
+    if (previous.error !== undefined) return previous;
+    var out = clone(previous.config), moved = previous.migrated;
+    var migration = shipped.conversationSettingsMigration;
+    if ((config.version === undefined || config.version < 6) && migration !== undefined && Array.isArray(out.plugins)) {
+        for (var i = 0; i < out.plugins.length; i++) {
+            var row = out.plugins[i];
+            if (!isPlainObject(row) || row.id !== migration.id) continue;
+            var oldMode = row[migration.mode];
+            if (hasOwn(row, migration.holdToTalk) && typeof row[migration.holdToTalk] !== "boolean")
+                return { config: config, migrated: false, error: "conversation-setting-type field=" + migration.holdToTalk };
+            if (hasOwn(row, migration.mode)) {
+                if (!hasOwn(migration.modeValues, oldMode))
+                    return { config: config, migrated: false, error: "conversation-setting-value field=" + migration.mode };
+                if (!hasOwn(row, migration.holdToTalk)) row[migration.holdToTalk] = migration.modeValues[oldMode];
+            }
+            if (row[migration.voiceProvider] === "auto") {
+                var account = row[migration.voiceAccount];
+                if (account !== undefined && typeof account !== "string")
+                    return { config: config, migrated: false, error: "conversation-setting-type field=" + migration.voiceAccount };
+                row[migration.voiceProvider] = oldMode !== "always" && typeof account === "string" && account !== "" ? "realtime" : "local";
+                moved = true;
+            }
+            if (hasOwn(row, migration.mode)) {
+                delete row[migration.mode];
+                moved = true;
+            }
+            if (isPlainObject(row.keys) && hasOwn(row.keys, migration.retiredKey)) {
+                delete row.keys[migration.retiredKey];
+                moved = true;
+            }
+        }
+    }
+    if ((config.version === undefined || config.version < 7) && shortcutKeyMigrations !== undefined && Array.isArray(out.plugins)) {
+        shortcutKeyMigrations.forEach(function (replacement) {
+            if (replacement.targetVersion !== 7) return;
+            var key = hyprlandKey(replacement.to).key;
+            out.plugins.forEach(function (row) {
+                if (!isPlainObject(row) || row.id !== replacement.id || !isPlainObject(row.keys)) return;
+                var value = row.keys[replacement.shortcut];
+                if (value === undefined || value === null || keyValueError(value, "key", false) !== "") return;
+                if (value === key) return;
+                row.keys[replacement.shortcut] = key;
+                moved = true;
+            });
+        });
+    }
+    if (config.version === undefined || config.version < 8) {
+        var widget = migrateBuiltinWidgetV8(out, shipped.builtinWidgetMigration);
+        if (widget.error !== undefined) return { config: config, migrated: false, error: widget.error };
+        out = widget.config;
+        moved = moved || widget.migrated;
+    }
+    if ((config.version === undefined || config.version < 9) && shipped.defaultBarV8 !== undefined
+        && isPlainObject(shipped.bar) && isPlainObject(shipped.bar.layout)
+        && isDefaultBarV8(out.bar, shipped.defaultBarV8)) {
+        // Keep the saved Tailscale placement, which records that the VPN
+        // split must not copy source settings or disablement over it (D110).
+        out.bar.layout = clone(shipped.bar.layout);
+        moved = true;
+    }
+    var glass = migrateGlassV10(out, shipped.glassSettingsMigration);
+    if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
+    if (config.version === undefined && !moved && !glass.moved) return same;
+    out.version = CONFIG_VERSION;
+    return { config: out, migrated: true };
 }
 
 function packageReviewError(settings) {

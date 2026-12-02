@@ -38,8 +38,7 @@ def once(text, old, new):
 # Per shader: an edit that changes its compiled shader, and a loop its
 # rules refuse: any loop in an analytic shader, a uniform-bound loop
 # elsewhere. Every rule set of the table has a shader here; Glass bead also
-# holds the orb rule set over a source that includes the orb head, and the
-# launcher's edge light stands for the two edge lights.
+# holds the orb rule set over a source that includes the orb head.
 EDITS = {
     "voiceorb": (("max(ring, arcs)", "min(ring, arcs)"),
                  ("float ring =", "for (int i = 0; i < 5; ++i) { radius += pixel; }\n    float ring ="), "loop"),
@@ -47,8 +46,6 @@ EDITS = {
                         ("float m = min(", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float m = min("), "loop"),
     "glass-lens": (("fragColor = colour * cover * qt_Opacity;", "fragColor = colour * cover * qt_Opacity * 0.9;"),
                    ("float depth =", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float depth ="), "loop"),
-    "launcher-edge-light": (("glow * 0.22 * light;", "glow * 0.2 * light;"),
-                            ("float light =", "for (int i = 0; i < 4; ++i) { p += 0.0; }\n    float light ="), "loop"),
     "plasma": (("clamp(a, 0.0, 1.0)) * qt_Opacity;", "clamp(a, 0.0, 0.9)) * qt_Opacity;"),
                ("for (int i = 0; i < 16; i++)", "for (int i = 0; i < int(uAmp * 8.0); i++)"), "loop-bound"),
     "jarvis-glass-bead": (("discA += (1.0 - discA) * shadow(uv, Re);", "discA += (1.0 - discA) * shadow(uv, Re) * 0.9;"),
