@@ -491,8 +491,6 @@ MUTATIONS = {
     "settings-tab-and-info-control": (
         *SETTINGS_CONTROL_IMPORT,
         CallArgument(SETTINGS_WINDOW, "FocusScope", "open", "show", None, "root",
-                     in_function=True, argument_index=2, first_argument_reference="page"),
-        CallArgument(SETTINGS_WINDOW, "FocusScope", "open", "show", None, "root",
                      in_function=True, argument_index=2, first_argument_reference="payload.plugin"),
         Binding(SETTINGS_CONTROL_FIELD, "Field", "onInfoPageActivated", None, "primary"),
     ),

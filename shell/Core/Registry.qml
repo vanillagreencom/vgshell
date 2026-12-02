@@ -599,7 +599,11 @@ Singleton {
         const failure = Plugins.failedBuilds[JSON.stringify([hostKey, "service", id])];
         if (failure !== undefined && failure.revision === manifest.__revision)
             return failed("build failed: service: " + failure.error);
-        if (Plugins.builtServices.some(row => row.id === id && row.revision === manifest.__revision))
+        // The catalog can bind before the Plugins singleton initializes
+        // its service slot. No publication is not proof of a running service.
+        const services = Plugins.builtServices;
+        if (services === undefined) return waiting;
+        if (services.some(row => row.id === id && row.revision === manifest.__revision))
             return running;
         const restart = Plugins.restartRefusal(id, "service");
         return restart === "" ? waiting : failed(restart);
