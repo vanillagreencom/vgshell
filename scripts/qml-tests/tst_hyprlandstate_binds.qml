@@ -271,6 +271,7 @@ Item {
             try {
                 owner.active = true;
                 answerRead(owner, "binds", binds);
+                answerRead(owner, "configerrors", '[""]');
                 answerRead(owner, "user-binds", userBinds);
                 field = keyFieldFixture.createObject(root, { capture: registry.provider({ id: "acme.other", active: true, onDispose: fn => () => {} }).capture });
                 verify(field !== null);
@@ -278,6 +279,7 @@ Item {
                 Hyprland.rawEvent({ name: "configreloaded", data: "" });
                 compare(field.shortcutField.hintLink, link, "the re-read keeps the cited line before either reader answers");
                 answerRead(owner, "binds", binds);
+                answerRead(owner, "configerrors", '[""]');
                 compare(field.shortcutField.hintLink, link, "the cited line stands while the user binds are read");
                 answerRead(owner, "user-binds", userBinds);
                 compare(field.shortcutField.hintLink, link, "both answers cite the user's line");

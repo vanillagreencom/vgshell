@@ -317,15 +317,19 @@ Item {
             try {
                 styled.edgeShown = false;
                 tryCompare(styled, "litShare", 0, 2000);
+                verify(renderedFrame(styled));
                 const resting = grabImage(styled);
                 styled.lit = true;
                 tryCompare(styled, "litShare", 1, 2000);
+                verify(renderedFrame(styled));
                 verify(grabImage(styled).equals(resting), "a lit card at rest keeps the same rim");
                 styled.edgeShown = true;
+                verify(renderedFrame(styled));
                 const lit = grabImage(styled);
                 verify(!lit.equals(resting), "the edge lights paint when shown");
                 styled.lit = false;
                 tryCompare(styled, "litShare", 0, 2000);
+                verify(renderedFrame(styled));
                 verify(!grabImage(styled).equals(lit), "the shown edge lights take the accent");
             } finally {
                 styled.lit = false;

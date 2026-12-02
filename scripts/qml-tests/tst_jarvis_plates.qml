@@ -456,12 +456,40 @@ Item {
             Theme.appearanceInput = JSON.stringify({ glassStyle: data.style });
             ground.color = data.ground;
             const pose = poses()[1];
-            put(pose);
+            const words = bubble.textItems.find(item => item.shownLines !== undefined);
+            verify(words !== undefined, "the caption is built");
+            const capture = state => {
+                put(state);
+                tryCompare(words, "settled", true);
+                for (const name of pose.plates) {
+                    const plate = named(name);
+                    verify(plate !== undefined, name + " is built");
+                    tryCompare(plate, "visible", true);
+                    verify(plate.drawn, name + " draws glass");
+                }
+                verify(renderedFrame(root), "the settled plates draw");
+                return { image: grabImage(root), plates: plates() };
+            };
+            const dark = capture(pose);
             const values = JSON.stringify(root.look);
-            const dark = grabImage(root);
-            put(Object.assign({}, pose, { light: true }));
+            const light = capture(Object.assign({}, pose, { light: true }));
             compare(JSON.stringify(root.look), values, "the mode selects no other material or ink value");
-            verify(grabImage(root).equals(dark), "the plates and their ink draw the same over " + data.ground + " in both modes");
+            for (const name of pose.plates) {
+                const box = dark.plates[name].box;
+                compare(light.plates[name].box, box, name + " keeps its box in both modes");
+                // GlassSurface's shader extends one pixel past the box for antialiasing.
+                const left = Math.floor(box.x) - 1, right = Math.ceil(box.x + box.width) + 1;
+                const top = Math.floor(box.y) - 1, bottom = Math.ceil(box.y + box.height) + 1;
+                verify(left >= 0 && top >= 0 && right <= dark.image.width && bottom <= dark.image.height,
+                    name + " and its rim lie inside the captured frame");
+                for (let y = top; y < bottom; y++) {
+                    for (let x = left; x < right; x++) {
+                        const before = dark.image.pixel(x, y), after = light.image.pixel(x, y);
+                        if (!Qt.colorEqual(before, after))
+                            compare(after, before, name + " keeps its pixels over " + data.ground + " at " + x + "," + y);
+                    }
+                }
+            }
         }
 
         // The look judges its inks on the drawn glass's ground, in each

@@ -64,7 +64,8 @@ Item {
         property bool presented: true
         property bool visible: true
         property bool presentationAvailable: true
-        property Window sourceWindow: root.Window.window
+        // QtTest's root is a QQuickView, while the second window is a QML Window.
+        property var sourceWindow: root.Window.window
         property int frames: 0
         signal feedbackSubmitted(int serial)
         signal feedbackPresented(int serial)
