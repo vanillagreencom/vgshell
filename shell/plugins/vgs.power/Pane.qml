@@ -180,8 +180,9 @@ FocusScope {
     }
 
     function openWakeSetup(page, tab) {
-        const reply = shell.surfaces.openPage(page, tab, result => { root.problem = Reply.line(result); });
-        problem = Reply.line(reply);
+        const destination = { page: page, tab: tab };
+        const showReply = result => { root.problem = Reply.line(result, undefined, undefined, destination); };
+        showReply(shell.surfaces.openPage(page, tab, showReply));
     }
 
     implicitWidth: Theme.size.window.width
@@ -463,13 +464,14 @@ FocusScope {
             }
         }
 
-        Label {
+        LinkText {
             visible: root.problem !== ""
             width: parent.width
             role: "hint"
             color: Theme.color.danger
             text: root.problem
             wrapMode: Text.Wrap
+            onPageActivated: (page, tab) => root.openWakeSetup(page, tab)
         }
     }
 }
