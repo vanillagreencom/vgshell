@@ -418,6 +418,12 @@ power_wake_modal_ready() { power_wake_modal_link >/dev/null && echo yes || echo 
 power_wake_destination() {
   ipc smoke setupWarningDestination vgs.settings wakeSources | jq -c '.key == "wakeSources" and .referenced'
 }
+power_fake_usb_permission() {
+  local attribute="$devices_sysfs_root/bus/usb/devices/usb99/power/wakeup" value
+  IFS= read -r value <"$attribute" || return 1
+  [[ $value == enabled || $value == disabled ]] || return 1
+  printf '%s\n' "$value"
+}
 power_wake_failure_reason_matches() {
   local blocker rows explanation hint
   blocker="$(ipc smoke readInstance window acme.power-wakefail wakeBlocker)" || return 1
@@ -435,6 +441,11 @@ power_wake_setup_guidance() {
   expect_poll "Wake sources has a reported setup step" needed power_wake_step
   expect_poll "the mounted Power pane agrees with the manager service lifecycle" running power_wake_lifecycle vgs.power
   expect_poll "Wake sources has a plain readiness reading, no chip or duplicate Allow" plain power_wake_plain vgs.power 'Setup needed'
+  terminal_stand_in
+  terminal_ready "Wake Setup navigation"
+  expect "the fake hub starts with wake permission disabled" disabled power_fake_usb_permission
+  expect "there is no system action in flight" idle key_idle core/system
+  forget_record
   power_pane_pick 'Wake sources' IconButton 'Setup needed for Wake sources' || { fail "the Wake sources warning could not be opened"; return 1; }
   expect_poll "the warning dialog offers a laid-out Setup link" yes power_wake_modal_ready
   point="$(at_centre vgs:dialog "$(power_wake_modal_link)")" || { fail "the Wake sources link has no position"; return 1; }
@@ -442,7 +453,9 @@ power_wake_setup_guidance() {
   click "$x" "$y" || fail "clicking the Wake sources link failed"
   expect_poll "the warning opens Power's Setup tab, not System Settings" '"vgs.power/Setup"' ipc smoke readInstance window vgs.settings shownPage
   expect_poll "the exact Wake sources row receives the reveal mark" true power_wake_destination
-  expect "following the link does not change the fake USB permission" needed power_wake_step
+  expect "following the link starts no system action" idle key_idle core/system
+  expect "no Allow terminal was launched" absent recorded
+  expect "following the link leaves the actual fake USB permission disabled" disabled power_fake_usb_permission
   expect "the Settings window closes without running Allow" ok ipc shell hide window vgs.settings
   devices_usb_wake remove
   rescan "Power restores the prior fake USB inventory"

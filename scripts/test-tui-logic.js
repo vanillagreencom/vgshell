@@ -1493,7 +1493,8 @@ function referenceSuite(source, hostSource, check) {
             instances: { "vgs.settings": { open: (json, done) => {
                 const payload = JSON.parse(json);
                 seen.pages.push([payload.plugin, payload.tab || ""]);
-                route = done;
+                if (page === "ok" && ends.length === 0 && done !== undefined) done("ok");
+                else route = done;
                 return page;
             } } },
             route: (verb, kind, id, json, origin) => sandbox[verb](id, json, origin),
@@ -1521,9 +1522,9 @@ function referenceSuite(source, hostSource, check) {
             { reply: "ok", edits: [["/home/me/a.pdf", undefined, "undefined"]], pages: [], atCall: [], done: [] }],
         ["an immediate Settings open completes once", "openReference(\"acme.models\", \"Setup\", finished)", "ok", "ok", [],
             { reply: "ok", edits: [], pages: [["acme.models", "Setup"]], atCall: ["ok"], done: ["ok"] }],
-        ...["ok", "refused: page-open=cancelled"].map(outcome =>
-            ["a pending Settings open completes later: " + outcome, "openReference(\"acme.models\", \"Setup/model\", finished)", "ok", "ok pending=unsaved", [outcome],
-                { reply: "ok pending=unsaved", edits: [], pages: [["acme.models", "Setup/model"]], atCall: [], done: [outcome] }]),
+        ...["ok", "refused: page-open=cancelled", "refused: page-open=unsaved"].map(outcome =>
+            ["a pending Settings open accepts with bare ok and completes later: " + outcome, "openReference(\"acme.models\", \"Setup/model\", finished)", "ok", "ok", [outcome],
+                { reply: "ok", edits: [], pages: [["acme.models", "Setup/model"]], atCall: [], done: [outcome] }]),
         ["a Settings page that is refused ends no done", "openReference(\"acme.models\", \"\", finished)", "ok", "unknown: acme.models", [],
             { reply: "unknown: acme.models", edits: [], pages: [["acme.models", ""]], atCall: [], done: [] }],
         ["a Settings page with no done answers its reply", "openReference(\"acme.models\", \"\")", "ok", "ok", [],
@@ -1536,7 +1537,7 @@ referenceSuite(PLUGINS, SUMMON_HOST, report);
 for (const [layer, label, needle, replacement] of [
     ["plugins", "a file's open is handed no done", "return Capabilities.tuis.edit(file, undefined, done);", "return Capabilities.tuis.edit(file);"],
     ["plugins", "the Settings caller's done is dropped", "return openSettingsPage(page, tab, done);", "return openSettingsPage(page, tab);"],
-    ["host", "a pending or refused Settings page ends its done at once", "if (reply === \"ok\" && done !== undefined) done(reply);", "if (done !== undefined) done(reply);"],
+    ["host", "the reused host completes an accepted request prematurely", "focusOpen(id);\n                return reply;", "focusOpen(id);\n                if (reply === \"ok\" && done !== undefined) done(reply);\n                return reply;"],
 ]) {
     const source = layer === "host" ? SUMMON_HOST : PLUGINS;
     report("control: " + label + ": the text to replace occurs once", source.split(needle).length - 1, 1);

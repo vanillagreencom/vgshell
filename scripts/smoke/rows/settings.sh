@@ -1512,7 +1512,7 @@ expect "choosing the Device's Custom… writes no configuration" "$device_change
 expect_poll "the Device's custom editor opens on the unset value" '[true, ""]' device_custom
 expect "a custom device is typed into the editor" edited edit_device_custom "hw:2"
 expect "a typed custom device is not written before Enter" "$device_changes" config_changes
-expect "the real summon host reports an unsaved Setup navigation as pending" 'ok pending=unsaved' \
+expect "the real summon host accepts an unsaved Setup navigation with bare ok" ok \
   ipc smoke setupNavigation acme.bare required-tools
 expect "a pending summon has not completed" '' ipc smoke setupNavigationReply
 expect "cancelling the prompt takes no immediate reply" '' \

@@ -64,8 +64,8 @@ Scope {
             if (wasClosing && PluginLogic.hasOwn(reopeners, id)) reopeners[id]();
             const reply = callOpen(id, instances[id], payloadJson, done);
             if (reply !== null) {
+                // A reused window can defer completion behind its edit prompt.
                 focusOpen(id);
-                if (reply === "ok" && done !== undefined) done(reply);
                 return reply;
             }
             drop(id);

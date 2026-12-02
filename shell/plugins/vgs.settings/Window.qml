@@ -386,16 +386,16 @@ FocusScope {
         if (page !== "" && payload.plugin === page) {
             cancelLeave();
             place();
+            if (done !== undefined) done("ok");
             return "ok";
         }
-        let deferred = false;
-        const opened = leave(() => {
+        leave(() => {
             const missing = payload.plugin !== undefined && rowOf(payload.plugin) === null;
             place();
-            if (setup && deferred && done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
+            if (setup && done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
         }, !setup || done === undefined ? undefined : reason => done("refused: page-open=" + reason));
-        deferred = !opened;
-        return opened || !setup ? "ok" : "ok pending=unsaved";
+        if (!setup && done !== undefined) done("ok");
+        return "ok";
     }
 
     function close() {

@@ -65,6 +65,27 @@ Item {
             compare(warning.setupBlock[0].pageReference, null);
             if (data.cause !== "") compare(warning.setupBlock[0].explanation, data.cause);
         }
+        function test_wake_retry_names_the_exact_setup_step() {
+            const scope = shell(battery("discharging"));
+            let finish;
+            const requests = [];
+            scope.surfaces = { openPage: (page, tab, done) => {
+                requests.push([page, tab]);
+                finish = done;
+                return "ok";
+            } };
+            const view = createTemporaryObject(section, root, { shell: scope });
+            verify(view !== null);
+            view.openWakeSetup("vgs.power", "Setup/wakeSources");
+            finish("refused: page-open=cancelled");
+            const retry = descendants(view).find(item => item instanceof LinkText && item.visible && item.references.links.length > 0
+                && item.text === view.problem);
+            verify(retry !== undefined);
+            const target = retry.references.links[0];
+            compare([target.page, target.tab], ["vgs.power", "Setup/wakeSources"]);
+            retry.pageActivated(target.page, target.tab);
+            compare(requests, [["vgs.power", "Setup/wakeSources"], ["vgs.power", "Setup/wakeSources"]]);
+        }
         function test_field_height_in_both_surfaces_data() {
             return [
                 { tag: "flyout", component: flyout },

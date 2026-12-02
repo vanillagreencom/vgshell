@@ -735,7 +735,7 @@ Item {
             edit.text = "20";
             tryCompare(pageOf(window), "dirty", true);
             const answers = [];
-            compare(window.open('{"plugin":"acme.todo","tab":"Setup/model"}', reply => answers.push(reply)), "ok pending=unsaved");
+            compare(window.open('{"plugin":"acme.todo","tab":"Setup/model"}', reply => answers.push(reply)), "ok");
             compare(answers, []);
             compare(window.shownPage, "acme.optional/Settings");
             window.answer(data.choice);
