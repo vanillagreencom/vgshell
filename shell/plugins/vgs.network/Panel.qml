@@ -20,8 +20,8 @@ Item {
 
     // Open System on the Network pane and close the dropdown; answers the
     // panes holder's reply.
-    function openSettings() {
-        const reply = shell.surfaces.summon("pane", "{}");
+    function openSettings(showHotspot = false) {
+        const reply = shell.surfaces.summon("pane", showHotspot ? '{"hotspot":true}' : "{}");
         if (reply !== "ok") {
             console.warn("network panel: pane " + reply);
             body.localProblem = "System Settings is not available. Turn it on in [Plugins](page:vgs.system).";
@@ -45,6 +45,21 @@ Item {
         switchName: "Wi-Fi"
         onSwitchToggled: checked => body.action("radio", null)
 
+        titleContent: Checkbox {
+            objectName: "network-hotspot-toggle"
+            // The title slot already reserves the Settings gear. Leave
+            // the built-in Wi-Fi switch and its label their full width.
+            x: parent.width - layout.switchRoom - width - Theme.stack.inline
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Hotspot"
+            visible: layout.switchShown
+            enabled: body.canToggleHotspot
+            checked: body.hotspotActive
+            onClicked: {
+                checked = Qt.binding(() => body.hotspotActive);
+                if (body.toggleHotspot() === "settings") root.openSettings(true);
+            }
+        }
         footer: [Button { width: layout.contentWidth; text: "Network settings"; iconName: "settings"; variant: "tertiary"; onClicked: root.openSettings() }]
         NetworkBody { id: body; objectName: "network-body"; width: layout.contentWidth; shell: root.shell; promptPane: layout }
     }

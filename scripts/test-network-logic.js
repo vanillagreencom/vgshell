@@ -10,7 +10,8 @@ const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.network/NetworkLogic.js");
 const nmcliFile = path.join(__dirname, "../shell/Commons/Nmcli.js");
-const commons = { "qs.Commons 1.0": { Nmcli: load(nmcliFile) } };
+const settingsFile = path.join(__dirname, "../shell/Commons/SettingValues.js");
+const commons = { "qs.Commons 1.0": { Nmcli: load(nmcliFile), SettingValues: load(settingsFile) } };
 function activateSuite(source) {
     const match = source.match(/function activate\(row\) \{([\s\S]*?)\n    \}\n    function join\(row\)/);
     assert.ok(match);
@@ -309,22 +310,87 @@ function suite(logic) {
     // This exercises the shared endpoint itself. QML smoke owns proof that
     // the real service Process outlives the form during UUID cleanup.
     const calls = [];
-    const owner = { startJoin: (...args) => { calls.push(args); return "ok"; }, cancelJoin: id => calls.push(id) };
+    const owner = {
+        startJoin: (...args) => { calls.push(args); return "ok"; },
+        cancelJoin: id => calls.push(id),
+        startHotspot: (...args) => { calls.push(args); return "ok"; },
+        cancelHotspotInput: id => calls.push(id)
+    };
     const request = { owner: "form", interface: "wlan0", name: "Hidden" };
     const feed = () => {};
     const done = () => {};
     assert.equal(logic.submitJoin(request, feed, done), "unavailable");
-    logic.attachJoin(owner);
+    logic.attachService(owner);
     assert.equal(logic.submitJoin(request, feed, done), "ok");
     assert.equal(calls[0][0], request);
     assert.equal(calls[0][1], feed);
     assert.equal(calls[0][2], done);
     logic.closeJoin("form");
     assert.equal(calls[1], "form");
-    logic.releaseJoin({});
+    logic.releaseService({});
     assert.equal(logic.submitJoin(request, feed, done), "ok");
-    logic.releaseJoin(owner);
+    assert.equal(logic.submitHotspot("configure", "form", feed), "ok");
+    assert.deepEqual(calls[3], ["configure", "form", feed]);
+    logic.closeHotspot("form");
+    assert.equal(calls[4], "form");
+    logic.releaseService(owner);
     assert.equal(logic.submitJoin(request, feed, done), "unavailable");
+    assert.equal(logic.submitHotspot("start", "panel", null), "unavailable");
+    const reply = fields => JSON.stringify(Object.assign({ state: "inactive", saved: true, written: false, version: 3, name: "Travel", device: "" }, fields));
+    const hotspot = logic.hotspotReply(reply({ password: "dummy" }));
+    assert.equal(JSON.stringify(hotspot), '{"state":"inactive","saved":true,"written":false,"version":3,"name":"Travel","device":"","reason":""}');
+    for (const bad of [{ saved: 1 }, { device: "../wlan0" }, { written: "yes" }, { version: -1 }, { version: 1.5 }]) {
+        assert.equal(logic.hotspotReply(reply(Object.assign({ state: "active" }, bad))).state, "unknown", JSON.stringify(bad));
+    }
+    // The occupied device follows NetworkManager's live activation alone, and
+    // any completed read resolves the hold on the station's client controls.
+    // Before that read the connected link stays published for the bar.
+    const cold = { resolved: false, device: "" };
+    assert.equal(JSON.stringify(logic.hotspotRadio(cold, "wlan0", false)), '{"owned":false,"held":true}');
+    assert.equal(JSON.stringify(logic.hotspotRadio(cold, "wlan0", true)), '{"owned":true,"held":true}');
+    for (const [state, device, previous, owned] of [["active", "wlan0", cold, true], ["connecting", "wlan0", cold, true],
+        ["stopping", "wlan0", cold, true], ["active", "vgs-ap0", cold, false], ["inactive", "", { resolved: true, device: "wlan0" }, false],
+        ["unknown", "", { resolved: true, device: "wlan0" }, true], ["unknown", "", cold, false]]) {
+        const ownership = logic.hotspotOwnership(previous, { state, device });
+        assert.equal(JSON.stringify(logic.hotspotRadio(ownership, "wlan0", false)), JSON.stringify({ owned, held: owned }), state + " " + JSON.stringify(previous));
+    }
+    assert.equal(JSON.stringify(logic.hotspotRadio(logic.hotspotOwnership(cold, logic.hotspotReply("")), "wlan0", false)), '{"owned":false,"held":false}');
+    const stale = logic.hotspotStale(logic.hotspotReply(reply({ state: "active", device: "wlan0" })));
+    assert.deepEqual([stale.state, stale.saved, stale.name, stale.device], ["unknown", true, "Travel", ""]);
+    assert.notEqual(logic.hotspotView(stale, { state: "ready", reason: "configured" }, "", true, true, true, "", [], false).disabledReason, "");
+    // A profile NetworkManager found no password for counts as unsaved, so
+    // the flyout opens Settings and Settings asks for the password.
+    const missing = logic.hotspotView(hotspot, { state: "ready", reason: "configured" }, "", true, true, true, "", [], true);
+    assert.equal(missing.saved, false);
+    assert.equal(logic.hotspotInput("Travel", "", missing), "");
+    assert.equal(logic.hotspotInput("Travel", "", hotspot), "start");
+    assert.equal(logic.hotspotInput("Other", "", hotspot), "");
+    assert.equal(logic.hotspotInput("Other", "abcdefgh", hotspot), "configure");
+    assert.equal(logic.hotspotInput("Other", "abcdefg", hotspot), "");
+    assert.equal(logic.hotspotInput("Other", "ábcdefgh", hotspot), "");
+    assert.equal(logic.hotspotInput("Other", "a".repeat(64), hotspot), "");
+    assert.equal(logic.hotspotNameValid("é".repeat(16)), true);
+    assert.equal(logic.hotspotNameValid("é".repeat(17)), false);
+    assert.equal(logic.hotspotNameValid("a\ud800"), false);
+    assert.equal(logic.hotspotNameValid("a\n"), false);
+    const singleRadio = { state: "ready", reason: "single-radio" };
+    for (const [linked, warning] of [[true, "Starting the hotspot will disconnect Wi-Fi."], [false, ""]]) {
+        const view = logic.hotspotView(hotspot, singleRadio, "", true, true, linked, "", [], false);
+        assert.equal(view.warning, warning);
+        assert.equal(view.disabledReason, "");
+    }
+    // Each refusal the setup probe reports names its own cause in both views.
+    // A confirmed refusal also shows while the flyout checkbox opens Settings.
+    const fallback = logic.hotspotView(hotspot, { state: "denied", reason: "unmapped" }, "", true, true, true, "", [], false).disabledReason;
+    for (const [state, reason, confirmed] of [["denied", "single-radio-firewall", true], ["denied", "firewalld-active", true],
+        ["unknown", "firewall-unreadable", false], ["unknown", "radio-unreadable", false]]) {
+        const view = logic.hotspotView(Object.assign({}, hotspot, { saved: false }), { state, reason }, "", true, true, true, "", [], false);
+        assert.ok(view.disabledReason !== "" && view.disabledReason !== fallback, reason);
+        assert.equal(view.refused, confirmed, reason);
+    }
+    const tools = logic.hotspotView(hotspot, { state: "ready", reason: "configured" }, "", true, true, true, "", ["dnsmasq"], false);
+    assert.deepEqual(tools.tools, ["dnsmasq"]);
+    assert.notEqual(tools.disabledReason, "");
     for (const [security, supported] of [["WpaEap", true], ["Wpa2Eap", true], ["Wpa3SuiteB192", false], ["Wpa2Psk", false], ["Unknown", false]]) assert.equal(logic.supportsEnterprise(security), supported);
     assert.equal(logic.enumName(7, { NoSecrets: 7, WifiAuthTimeout: 8 }), "NoSecrets");
     assert.equal(logic.enumName(99, { NoSecrets: 7 }), "Unknown");
@@ -415,7 +481,9 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "network-logic-"));
 try {
     const source = fs.readFileSync(file, "utf8");
     for (const [name, needle, replacement] of [
-        ["join endpoint release", 'if (joinOwner === owner) joinOwner = null;', 'joinOwner = owner;'],
+        ["network service endpoint release", 'if (networkService === owner) networkService = null;', 'networkService = owner;'],
+        ["hotspot password minimum", '{8,63}', '{7,63}'],
+        ["single-radio warning before dropping the station", 'inactive && stationConnected && mode === "single-radio"', 'false'],
         ["enterprise security routing", 'return security === "WpaEap" || security === "Wpa2Eap";', 'return false;'],
         ["strength uses the upstream share", " * 100)", ")"],
         ["the full Wi-Fi glyph starts at 75", "percent >= 75", "percent >= 76"],

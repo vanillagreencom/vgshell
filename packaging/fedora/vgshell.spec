@@ -77,6 +77,8 @@ Recommends:     brightnessctl
 Recommends:     upower
 Recommends:     ppd-service
 Recommends:     hdparm
+Recommends:     iw
+Recommends:     dnsmasq
 Recommends:     cronie
 Recommends:     ddcutil
 Recommends:     libcap

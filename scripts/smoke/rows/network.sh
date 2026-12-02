@@ -11,7 +11,8 @@
 # dialog when it shows and leave the page enabled behind it. The scrim's
 # control, in another copy, parents the Scrim back to the body, so it
 # leaves the dropdown's header and footer undimmed and a click on the
-# Wi-Fi switch turns Wi-Fi off.
+# Wi-Fi switch turns Wi-Fi off. Hotspot drives the native NM settings and
+# active connection methods from both views against a second Wi-Fi device.
 # loads: scripts/smoke/rows/device-fakes.sh scripts/smoke/rows/start-order.sh scripts/smoke/rows/overlay-capture.sh -- state another row leaves
 # loads: bin/vgshell-scan bin/vgshell-plugin-judge bin/lib/check-manifests.js bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: shell/Core/* shell/Hosts/* shell/Commons/AccountDirectories.js shell/Commons/Duration.js shell/Commons/SessionLockState.js shell/Commons/TextList.js shell/Commons/Timestamp.js shell/Commons/Workspaces.qml shell/shell.qml config/shell.json -- a startup file the row observes
@@ -85,6 +86,7 @@ net_shim_originals="$(mktemp -d -- "$sandbox/network-shims.XXXXXX")" || return 1
 net_qr_seed="$net_shim_originals/qrencode-seed"
 net_qr_restored_identity=""
 net_dns_fixture_active=false
+net_hotspot_fixture_active=false
 net_replies_active=false
 net_portal_reply_active=false
 net_plugin_overlay="$home/.config/vgshell/plugins/vgs.network"
@@ -215,9 +217,17 @@ net_restore_shim() { # NAME
   if [[ -e $target.next || -L $target.next ]]; then unlink -- "$target.next" || return; fi
 }
 
+net_hotspot_restore() {
+  [[ $net_hotspot_fixture_active == true ]] || return 0
+  device_reply_clear iw || return 1
+  net_expect_fixture "the mock restores the station and removes the hotspot" hotspot-clean || return 1
+  net_hotspot_fixture_active=false
+}
+
 net_release_inputs() {
   local status=0 name remaining=()
   rm -f -- "$net_hold" "$net_connectivity_dir/active" "$net_connectivity_dir/hold" || status=1
+  net_hotspot_restore || status=1
   if [[ $net_portal_reply_active == true ]]; then
     if device_reply_clear xdg-open; then net_portal_reply_active=false; else status=1; fi
   fi
@@ -309,6 +319,73 @@ net_placed() { bar_widget_ids | py_reply 'import json,sys; print(any("vgs.networ
 net_do() { ipc vgs.network invoke action "{\"kind\":\"$1\",\"key\":\"[\\\"wlan0\\\",\\\"VGS Smoke Wi-Fi\\\"]\"}"; }
 net_refresh() { ipc vgs.network invoke refresh ""; }
 net_widget_click() { rest_pointer && click_centre "$(bar_key)" vgs.network; }
+
+net_hotspot_view() { # HOST TYPE OBJECT PROPERTY
+  ipc smoke readMatchingDescendant "$1" vgs.network "$2" objectName "network-hotspot-$3" "$4"
+}
+net_hotspot_checked() { net_hotspot_view panel Checkbox toggle checked; }
+net_hotspot_has_reason() {
+  net_snapshot | py_reply 'import json,sys; print(bool(json.load(sys.stdin).get("network", {}).get("hotspot", {}).get(sys.argv[1])))' "$1"
+}
+net_hotspot_step() { # STATE REASON
+  system_status_fixture_set "{\"wifi-hotspot\":{\"state\":\"$1\",\"reason\":\"$2\"}}" && net_refresh
+}
+net_hotspot_no_secret() {
+  local snapshot
+  snapshot="$(net_snapshot)" || return 1
+  printf '%s' "$snapshot" | py_reply 'import pathlib,sys
+files = (pathlib.Path(p) for p in sys.argv[1:])
+entries = [sys.stdin.read(), *(p.read_text(errors="replace") for p in files if p.is_file())]
+print("leaked" if any("hotspot-smoke-fixture-password" in entry for entry in entries) else "clean")' \
+    "$home/.config/vgshell/shell.json" "$instance_log" "$shell_log" "$sandbox/ipc.log" "$devices_dir/network.log" "$devices_dir/calls/iw.calls"
+}
+net_hotspot_exercise() {
+  expect "the hotspot uses the prepared interface reading" ok net_hotspot_step ready configured
+  net_widget_click || { fail "the hotspot flyout did not open"; return 1; }
+  expect_poll "the Hotspot checkbox starts off" false net_hotspot_checked
+  expect_poll "the Hotspot checkbox can open Settings" true net_hotspot_view panel Checkbox toggle enabled
+  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the Hotspot checkbox could not be pressed"; return 1; }
+  expect_poll "the checkbox with no saved profile opens the name field" true net_hotspot_view window TextField name activeFocus
+  expect "opening the Hotspot group without credentials starts nothing" '[0, false, false, 0, true]' net_fixture hotspot-reading
+  [[ $(net_hotspot_view window TextField name activeFocus) == true ]] || return 1
+  # The Password field's info button takes the first Tab, as every Field
+  # with info does (shell/Ui/controls/Field.qml's label InfoButton).
+  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab -k Tab || return 1
+  expect_poll "the Hotspot password field takes focus" true net_hotspot_view window TextField password activeFocus
+  expect "the Hotspot password is masked" true net_hotspot_view window TextField password password
+  [[ $(net_hotspot_view window TextField password activeFocus) == true ]] || return 1
+  type_keys hotspot-smoke-fixture-password || return 1
+  ipc smoke revealText window vgs.system Button Start | py_reply 'import json,sys; json.load(sys.stdin)' || return 1
+  click_in 'window:System Settings' window vgs.network Button Start || { fail "the Hotspot Start button could not be pressed"; return 1; }
+  expect_poll "settings saves and activates one WPA2 AP profile with shared IPv4 on the station channel" '[1, true, true, 1, true]' net_fixture hotspot-reading
+  expect_poll "the settings button reads the active hotspot" '"Stop"' net_hotspot_view window Button action text
+  expect_poll "the Hotspot password clears on submission" 0 net_hotspot_view window TextField password length
+  expect "the Hotspot password stays out of status, configuration, command records and logs" clean net_hotspot_no_secret
+
+  net_widget_click || { fail "the hotspot flyout did not reopen"; return 1; }
+  expect_poll "the flyout reads the hotspot started in settings" true net_hotspot_checked
+  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the active Hotspot checkbox could not be pressed"; return 1; }
+  expect_poll "the checkbox stops only the hotspot profile" '[1, true, false, 1, true]' net_fixture hotspot-reading
+  expect_poll "the checkbox reads the stopped hotspot" false net_hotspot_checked
+  expect_poll "the stopped Hotspot checkbox can use the saved credentials" true net_hotspot_view panel Checkbox toggle enabled
+  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the saved Hotspot checkbox could not be pressed"; return 1; }
+  expect_poll "the checkbox starts the same saved profile" '[1, true, true, 2, true]' net_fixture hotspot-reading
+  expect_poll "the checkbox reads the restarted hotspot" true net_hotspot_checked
+  net_expect_fixture "NetworkManager stops the hotspot outside the shell" hotspot-drop || return 1
+  expect_poll "the checkbox follows an external NetworkManager stop" false net_hotspot_checked
+  expect_poll "the settings button also follows NetworkManager's stop" '"Start"' net_hotspot_view window Button action text
+  expect "the hotspot sees a single-radio card" ok net_hotspot_step ready single-radio
+  expect_poll "the station drop warning is available before start" True net_hotspot_has_reason warning
+  expect_poll "the Settings group shows the station drop warning" true net_hotspot_view window Label warning visible
+  expect_poll "the flyout shows the station drop warning" true net_hotspot_view panel Label warning visible
+  expect "the hotspot sees active UFW on a single-radio card" ok net_hotspot_step denied single-radio-firewall
+  expect_poll "the refusal explains the firewall restriction" True net_hotspot_has_reason disabledReason
+  expect_poll "the Settings group shows the firewall restriction" true net_hotspot_view window Label warning visible
+  expect_poll "the flyout shows the firewall restriction" true net_hotspot_view panel Label warning visible
+  expect_poll "the Settings Start button is disabled for the firewall refusal" false net_hotspot_view window Button action enabled
+  expect_poll "the flyout checkbox is disabled for the firewall refusal" false net_hotspot_view panel Checkbox toggle enabled
+  expect "the firewall refusal keeps the hotspot stopped" '[1, true, false, 2, true]' net_fixture hotspot-reading
+}
 # The password prompt of the view HOST holds: whether its dialog shows,
 # whether the dialog names the prompted network, and its top in the body.
 net_dialog() { ipc smoke readMatchingDescendant "$1" vgs.network Dialog objectName network-prompt visible; }
@@ -708,6 +785,26 @@ fi
 network_dns_restore || return 1
 net_dns_fixture_active=false
 rescan "the shipped DNS plugin and probes are restored"
+network_dns_setup || return 1
+net_dns_fixture_active=true
+net_hotspot_fixture_active=true
+net_expect_fixture "the mock has a connected station and a separate AP device" hotspot-prepare || return 1
+device_reply iw 0 $'Interface wlan0\n\ttype managed\n\twiphy 0' dev wlan0 info
+device_reply iw 0 $'Interface vgs-ap0\n\ttype AP\n\twiphy 0' dev vgs-ap0 info
+# iw 6.17 link.c prints the MHz with its kHz offset.
+device_reply iw 0 $'Connected to 00:11:22:33:44:01 (on wlan0)\n\tfreq: 5180.0' dev wlan0 link
+if [[ $(net_shown window) == shown ]]; then
+  expect "System closes before the empty hotspot checkbox opens it" ok ipc shell hide window vgs.system
+fi
+net_hotspot_exercise || fail "the hotspot interaction did not complete"
+expect "the hotspot flyout closes after its checks" ok ipc shell hide panel vgs.network
+# The interaction opens System Settings; an abort part way leaves it open.
+if [[ $(net_shown window) == shown ]]; then
+  expect "System closes after the hotspot checks" ok ipc shell hide window vgs.system
+fi
+net_hotspot_restore || return 1
+network_dns_restore || return 1
+net_dns_fixture_active=false
 expect "the network pane reopens after DNS controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network","source":"smoke"}'
 expect_poll "the network pane is mounted after DNS controls" shown net_shown window
 net_join_result() {
@@ -1664,7 +1761,9 @@ expect "System opens the focus controls" ok ipc shell summon window vgs.system '
 expect_poll "the focus controls' pane is mounted" shown net_shown window
 net_reprompt "Focus controls in System" || return 1
 expect_poll "the focus controls' System dialog shows" true net_dialog window
-click_in 'window:System Settings' window vgs.network TextField "" || fail "the click on the focus controls' field failed"
+# The prompt Dialog draws its title; the Hotspot group's empty fields come
+# first on the page.
+click_scoped_in 'window:System Settings' window vgs.network Dialog 'Wi-Fi password' TextField "" || fail "the click on the focus controls' field failed"
 type_keys partial
 expect_poll "the focus controls' field takes the typed text" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField window
 net_search_click || fail "the click on the focus controls' System search failed"

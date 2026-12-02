@@ -36,12 +36,28 @@ FocusScope {
     property string joinInterface: ""
     property string openDetails: ""
     property var readyDetails: ({})
+    property bool showHotspot: false
+    property string hotspotDraftName: ""
+    property bool hotspotNameEdited: false
     readonly property var values: shell === null ? ({}) : shell.status.values
     // Whether the details tool is installed; its install is the plugin's
     // own offer, as a join's and a share's are.
     readonly property bool detailsReady: shell !== null && !shell.requirements.missing.includes("nmcli")
     readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", action: { kind: "idle" }, prompt: null, detail: { state: "idle", rows: [] } })
     readonly property var rows: network.wifi || []
+    readonly property var hotspot: network.hotspot || ({
+        state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card.", tools: []
+    })
+    readonly property bool hotspotActive: ["active", "connecting", "stopping"].includes(hotspot.state)
+    readonly property bool hotspotNeedsTools: hotspot.tools.length > 0
+    // The flyout explains a reason when it disables the checkbox, and a
+    // confirmed refusal even while the checkbox can open Settings.
+    readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || !canToggleHotspot || hotspot.refused ? hotspot.disabledReason : ""]
+        .filter(text => text !== "").join("\n")
+    readonly property string hotspotInput: expanded ? Logic.hotspotInput(hotspotName.text, hotspotPassword.text, hotspot) : ""
+    readonly property bool hotspotIdle: hotspot.pending === "" && !busy
+    readonly property bool canToggleHotspot: hotspotIdle && (hotspotActive ||
+        (hotspot.state === "inactive" && (!hotspot.saved || hotspotNeedsTools || hotspot.disabledReason === "")))
     readonly property var dns: network.dns || ({ kind: "pending", provider: "", ready: "", hint: "", disabledReason: "The DNS provider is being read. Wait for the network services to answer." })
     readonly property var dnsChoices: [
         { value: "cloudflare", label: "Cloudflare" },
@@ -51,7 +67,7 @@ FocusScope {
     ]
     readonly property var selected: rows.find(row => row.key === currentKey) || null
     readonly property string permissionNotice: network.access === "unavailable" && network.state !== "unavailable" ? "Network permissions could not be checked" : ""
-    readonly property bool busy: network.action.kind !== "idle"
+    readonly property bool busy: network.action.kind !== "idle" || hotspot.pending !== ""
     readonly property bool prompting: promptKey !== "" && content.visible
     // The prompted network while its dialog shows, else "". Its change is
     // the one place the dialog takes the focus: when it shows, a prompt
@@ -60,7 +76,7 @@ FocusScope {
     // binding has followed `prompting`.
     readonly property string shownPrompt: prompting ? promptKey : ""
     onShownPromptChanged: if (shownPrompt !== "") Qt.callLater(() => { if (root.prompting) prompt.takeFocus(); })
-    readonly property Item initialFocus: prompting ? password : list
+    readonly property Item initialFocus: prompting ? password : showHotspot && hotspotName.visible && hotspotName.enabled ? hotspotName : list
     readonly property string promptName: network.prompt === null || !network.prompt ? "" : network.prompt.name
     property Pane promptPane: null
     readonly property Item promptHost: promptPane === null ? root : promptPane
@@ -91,6 +107,8 @@ FocusScope {
     function close() {
         closeJoin();
         closeShare();
+        Logic.closeHotspot(leaseId);
+        hotspotPassword.text = "";
         if (promptKey !== "") cancelPassword(false);
         password.text = "";
         promptKey = "";
@@ -105,6 +123,7 @@ FocusScope {
         if (promptKey !== "" && !rows.some(row => row.key === promptKey)) cancelPassword();
         if (shareTarget !== null && !rows.some(row => row.key === shareTarget.key && row.known)) closeShare();
     }
+    onHotspotChanged: if (hotspot.state === "active" && hotspot.name === hotspotDraftName) hotspotNameEdited = false
     onNetworkChanged: {
         if (!network.wifiEnabled || !network.hasWifi || (joinTarget !== undefined && joinInterface !== network.wifiInterface)) closeJoin();
         if (!network.wifiEnabled) closeShare();
@@ -154,6 +173,31 @@ FocusScope {
         const key = provider === "default" ? "dnsDefault" : "dns" + provider;
         const reply = shell.status.act(key);
         localProblem = shell.status.isOk(reply) ? "" : "The DNS change could not start. Try again.";
+    }
+    function toggleHotspot() {
+        if (!canToggleHotspot) return "";
+        if (!hotspotActive && (!hotspot.saved || hotspotNeedsTools)) return "settings";
+        return requestHotspot(hotspotActive ? "stop" : "start");
+    }
+    function submitHotspot() {
+        if (!hotspotIdle || shell === null) return;
+        if (hotspotActive) {
+            requestHotspot("stop");
+        } else if (hotspotNeedsTools) {
+            answered(shell.requirements.offer(hotspot.tools));
+        } else if (hotspotInput !== "" && hotspot.disabledReason === "") {
+            requestHotspot(hotspotInput);
+        }
+    }
+    function requestHotspot(kind) {
+        // Leave the password in its masked field until this direct callback
+        // can write it. The service releases the callback if the form closes.
+        const feed = kind !== "configure" ? null : helper => {
+            const input = JSON.stringify({ name: hotspotName.text, password: hotspotPassword.text });
+            hotspotPassword.text = "";
+            helper.write(input);
+        };
+        return answered(Logic.submitHotspot(kind, leaseId, feed));
     }
     function activate(row) {
         if (row === null || !network.writable || busy) return;
@@ -414,9 +458,69 @@ FocusScope {
             text: "The hardware switch blocks Wi-Fi."
             wrapMode: Text.Wrap
         }
+        Label {
+            objectName: root.expanded ? "" : "network-hotspot-warning"
+            width: parent.width
+            visible: !root.expanded && text !== ""
+            role: "hint"
+            text: root.hotspotNotice
+            wrapMode: Text.Wrap
+        }
+        Section {
+            objectName: "network-hotspot"
+            width: parent.width
+            visible: root.expanded && !!root.network.hasWifi
+            title: "Hotspot"
+            Label {
+                objectName: "network-hotspot-warning"
+                width: parent.width
+                role: "hint"
+                text: root.hotspotNotice
+                visible: text !== ""
+                wrapMode: Text.Wrap
+            }
+            Field {
+                width: parent.width
+                label: "Name"
+                info: "Devices see this name in their Wi-Fi lists. The name can use up to 32 bytes."
+                TextField {
+                    id: hotspotName
+                    objectName: "network-hotspot-name"
+                    text: root.hotspotNameEdited ? root.hotspotDraftName : root.hotspot.name
+                    enabled: root.hotspotIdle && !root.hotspotActive
+                    error: text !== "" && !Logic.hotspotNameValid(text)
+                    onTextEdited: {
+                        root.hotspotDraftName = text;
+                        root.hotspotNameEdited = true;
+                    }
+                }
+            }
+            Field {
+                width: parent.width
+                label: "Password"
+                info: "For WPA2, use 8 to 63 characters. Use letters, numbers, spaces or punctuation from a standard English keyboard."
+                TextField {
+                    id: hotspotPassword
+                    objectName: "network-hotspot-password"
+                    password: true
+                    enabled: root.hotspotIdle && !root.hotspotActive
+                    placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
+                    onAccepted: root.submitHotspot()
+                }
+            }
+            Button {
+                objectName: "network-hotspot-action"
+                text: root.hotspot.pending === "setup" ? "Setting up…" : root.hotspot.pending === "stop" ? "Stopping…"
+                    : root.hotspot.pending === "reconcile" ? "Checking…"
+                    : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop" : root.hotspotNeedsTools ? "Install Wi-Fi tools" : "Start"
+                enabled: root.hotspotIdle && (root.hotspotActive || root.hotspotNeedsTools ||
+                    (root.hotspot.state === "inactive" && root.hotspot.disabledReason === "" && root.hotspotInput !== ""))
+                onClicked: root.submitHotspot()
+            }
+        }
         Section {
             title: "Wi-Fi networks"
-            visible: !!root.network.hasWifi && !!root.network.wifiEnabled
+            visible: !!root.network.hasWifi && !!root.network.wifiEnabled && !root.network.hotspotOwnsRadio
             width: parent.width
             description: root.rows.length ? "" : "No networks found."
             // focus-indicator: the one ListCursor marks the selected network
