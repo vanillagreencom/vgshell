@@ -106,8 +106,16 @@ snd_widget() { ipc smoke readInstance "$(bar_key)" vgs.sound "$1"; }
 snd_use_mine() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(sum("Use my binding" in texts for texts in json.load(sys.stdin)))'; }
 snd_status() { ipc smoke statusValues vgs.sound | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("streams"), sort_keys=True))'; }
 snd_binds() { hypr -j binds | py_reply 'import json,sys; print(json.dumps(sorted([b["key"], b["description"]] for b in json.load(sys.stdin) if b["description"].startswith("vgs.sound:") and b.get("submap", "") in ("", "default"))))'; }
-# Stream-move controls exclude metadata-owner calls.
-snd_pactl() { device_calls pactl | py_reply 'import json,sys; print(json.dumps([a for a in json.load(sys.stdin) if a[:2] != ["--format=json", "subscribe"] and a not in [["--format=json", "list", "sources"], ["--format=json", "list", "cards"]]]))'; }
+# Stream-move controls exclude metadata-owner calls. The offset counts all calls.
+snd_pactl() {
+  device_calls pactl | py_reply '
+import json, sys
+calls = json.load(sys.stdin)[int(sys.argv[1]):]
+ignored = [["--format=json", "list", "sources"], ["--format=json", "list", "cards"]]
+print(json.dumps([args for args in calls
+                  if args[:2] != ["--format=json", "subscribe"] and args not in ignored]))
+' "${1:-0}"
+}
 snd_source_reads() { device_calls pactl | py_reply 'import json,sys; print(sum(a == ["--format=json", "list", "sources"] for a in json.load(sys.stdin)))'; }
 snd_subscriptions() { device_calls pactl | py_reply 'import json,sys; print(sum(a == ["--format=json", "subscribe"] for a in json.load(sys.stdin)))'; }
 snd_routes() { ipc smoke statusValues vgs.sound | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["inputRoutes"][sys.argv[1]]))' "$1"; }
@@ -444,8 +452,10 @@ snd_hotplug_pending() {
     py_reply 'import json,sys; request=json.load(sys.stdin); print(json.dumps(request.get("name") if isinstance(request,dict) else None))'
 }
 snd_hotplug_hold_move() {
+  # Keep the subscription record for the census later in the row.
+  snd_hotplug_calls_before="$(device_calls pactl |
+    py_reply 'import json,sys; print(len(json.load(sys.stdin)))')" || return
   snd_hotplug_move_barrier="$1"
-  rm -f -- "${devices_dir:?}/calls/pactl.calls"
   snd_wait_reply "$snd_hotplug_move_barrier" move-sink-input 42 vgs-smoke-headphones || return
   expect "the headphones are explicitly selected before Bluetooth connects" ok ipc vgs.sound invoke output vgs-smoke-headphones
   expect_poll "WirePlumber holds the configured headphones" '"vgs-smoke-headphones"' snd_audio '["defaults"]["configuredSink"]'
@@ -477,7 +487,7 @@ snd_hotplug_connect_while_held || { fail "the Bluetooth sink could not connect";
 snd_release_hotplug_move || { fail "the first headphone move could not be released"; return 1; }
 expect_poll "Bluetooth takes over from the configured headphones after the move" "\"$devices_bluetooth_sink\"" snd_audio '["defaults"]["sink"]'
 expect_poll "the existing playback follows the Bluetooth default" true snd_hotplug_player_on "$devices_bluetooth_sink"
-expect "the queued second move cannot target the old default" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"]]" snd_pactl
+expect "the queued second move cannot target the old default" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"]]" snd_pactl "$snd_hotplug_calls_before"
 expect "the microphone stays the input when Bluetooth connects" '"vgs-smoke-microphone"' snd_audio '["defaults"]["source"]'
 devices_bluetooth_sink_remove || { fail "the Bluetooth sink could not disconnect"; return 1; }
 expect_poll "the Sound service processes the removed output inventory" false snd_hotplug_seen
@@ -492,7 +502,7 @@ snd_hotplug_connect_while_held || { fail "the Bluetooth sink could not reconnect
 expect "the newer speaker choice supersedes pending Bluetooth" ok ipc vgs.sound invoke output vgs-smoke-speakers
 expect "the newer choice drops the pending automatic request" null snd_hotplug_pending
 snd_release_hotplug_move || { fail "the second headphone move could not be released"; return 1; }
-expect_poll "both app moves use the latest selection after the held move" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"], [\"--format=json\", \"list\", \"sink-inputs\"], [\"move-sink-input\", \"42\", \"vgs-smoke-speakers\"], [\"move-sink-input\", \"46\", \"vgs-smoke-speakers\"]]" snd_pactl
+expect_poll "both app moves use the latest selection after the held move" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"], [\"--format=json\", \"list\", \"sink-inputs\"], [\"move-sink-input\", \"42\", \"vgs-smoke-speakers\"], [\"move-sink-input\", \"46\", \"vgs-smoke-speakers\"]]" snd_pactl "$snd_hotplug_calls_before"
 expect "the newest manual output stays effective after the moves" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
 device_reply pactl 0 "$snd_inputs" --format=json list sink-inputs
 
