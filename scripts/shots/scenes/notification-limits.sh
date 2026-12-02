@@ -80,7 +80,7 @@ nl_notice() { # INDEX DIR
 
 nl_panel_box() {
   local layer
-  layer="$(surface_box vgs:panel)" || return 1
+  layer="$(surface_box "$(material_ns vgs:panel)")" || return 1
   ipc smoke instanceGeometry panel vgs.notifications | py_reply 'import json,sys
 box = json.load(sys.stdin); layer = json.loads(sys.argv[1])
 print(json.dumps([layer[0] + box[0], layer[1] + box[1], box[2], box[3]]) if box[2] > 0 and box[3] > 0 else "absent")' "$layer"
@@ -108,7 +108,7 @@ nl_view_place() { ipc smoke notificationViewHolding panel vgs.notifications | py
 # wheel there hovers no card.
 nl_wheel_point() {
   local layer
-  layer="$(surface_box vgs:panel)" || return 1
+  layer="$(surface_box "$(material_ns vgs:panel)")" || return 1
   ipc smoke notificationViewHolding panel vgs.notifications | py_reply 'import json,sys
 box = json.load(sys.stdin)["box"]; layer = json.loads(sys.argv[1])
 print("%d %d" % (layer[0] + box[0] + 12, layer[1] + box[1] + box[3] / 2))' "$layer"
@@ -118,7 +118,7 @@ print("%d %d" % (layer[0] + box[0] + 12, layer[1] + box[1] + box[3] / 2))' "$lay
 # card titled SUMMARY, or `absent`.
 nl_arrow_point() {
   local layer
-  layer="$(surface_box vgs:panel)" || return 1
+  layer="$(surface_box "$(material_ns vgs:panel)")" || return 1
   ipc smoke descendantGeometry panel vgs.notifications | py_reply 'import json,sys
 rows = json.load(sys.stdin); layer = json.loads(sys.argv[2])
 card = next((i for i, r in enumerate(rows) if r["type"] == "NotificationCard" and r["text"] == sys.argv[1] and r["visible"]), None)
@@ -219,7 +219,7 @@ nl_action_hint_shot() { # MODE
   expect_poll "the Capture card holds still for its action hint" same nl_settled ipc smoke readMatchingDescendant panel vgs.notifications NotificationCard summary "Recording saved" height
   rect="$(ipc smoke scopedWindowGeometry panel vgs.notifications NotificationCard "Recording saved" PillButton Open)" || return
   [[ $rect == \[* ]] || { fail "the Capture Open action has no box: $rect"; return; }
-  read -r x y < <(at_centre vgs:panel "$rect") || return
+  read -r x y < <(at_centre "$(material_ns vgs:panel)" "$rect") || return
   hover "$x" "$y" || { fail "the Capture Open action hover failed"; return; }
   expect_poll "the Capture Open action tooltip is shown" True nl_action_hint_opened
   nl_panel_shot "notification-limits-$1-action-hint" take_posed
@@ -251,7 +251,7 @@ nl_boundary_shots() { # MODE
     nl_panel_shot "notification-limits-$mode-boundary-$lines-closed" take
     if (( lines == 12 )); then
       box="$(ipc smoke descendantGeometry panel vgs.notifications)" || return
-      layer="$(surface_box vgs:panel)" || return
+      layer="$(surface_box "$(material_ns vgs:panel)")" || return
       at="$(python3 -c 'import json,sys
 rows=json.loads(sys.argv[1]); layer=json.loads(sys.argv[2]); title=sys.argv[3]
 card=next((r for r in rows if r["type"] == "NotificationCard" and r["text"] == title and r["visible"]), None)

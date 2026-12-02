@@ -262,10 +262,19 @@ if vgs_smoke_workspace_rules == nil then
 end
 LUA
 # mode_hold_file: the monitor rule a row holds, which hold_mode writes and
-# release_mode removes. The configuration loads it after its default rule,
-# on every load, so a reload applies the held rule again.
+# release_mode removes. Keep the include literal for the Clear guard's
+# source inventory. An empty seed is readable before the first hold.
 mode_hold_file="$rt_dir/monitor-hold.lua"
-printf 'local hold_file = "%s"\nlocal hold = io.open(hold_file)\nif hold then hold:close(); dofile(hold_file) end\n' "$mode_hold_file" >>"$home/.config/hypr/hyprland.lua"
+case "$mode_hold_file" in
+  /*) ;;
+  *) printf 'qml-smoke: monitor-hold=nonabsolute\n' >&2; exit 1 ;;
+esac
+case "$mode_hold_file" in
+  *[\"\'\\]*|*$'\n'*|*$'\r'*) printf 'qml-smoke: monitor-hold=unquotable\n' >&2; exit 1 ;;
+esac
+: >"$mode_hold_file"
+printf 'local hold = io.open("%s")\nif hold then\n    hold:close()\n    dofile("%s")\nend\n' \
+  "$mode_hold_file" "$mode_hold_file" >>"$home/.config/hypr/hyprland.lua"
 # The consent row wires this file, so later rows compare it with the
 # harness's own text.
 cp -- "$home/.config/hypr/hyprland.lua" "$sandbox/hyprland-harness.lua"
@@ -909,9 +918,10 @@ sink_check() {
 # (rows/start-order.sh). It sets the Wayland and Hyprland variables of its
 # children itself.
 display_stream_kind=wayland
+hypr_default_config="$(realpath -e -- "$home/.config/hypr/hyprland.lua")"
 spawn "$sandbox/hyprland.log" "${sandbox_env[@]}" "${shell_start_words[@]}" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=$rt_dir/bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$rt_dir/system-bus" \
-  WAYLAND_DEBUG=client WAYLAND_DISPLAY="$sink_socket" Hyprland --config "$home/.config/hypr/hyprland.lua"
+  WAYLAND_DEBUG=client WAYLAND_DISPLAY="$sink_socket" Hyprland --config "$hypr_default_config"
 compositor_pid="$spawn_pid"
 display_record_call mark compositor-launch "$compositor_pid" >/dev/null || true
 compositor_started_ns="$(date +%s%N)"
