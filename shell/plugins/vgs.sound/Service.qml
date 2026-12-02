@@ -53,8 +53,13 @@ Item {
     property var moveQueue: []
     // The output inventory of this PipeWire connection, null before sync.
     property var seenOutputs: null
+    property string seenDefaultOutput: ""
+    property var outputHistory: []
     // A move already sent to Pulse must finish before the default changes.
-    property string pendingBluetoothOutput: ""
+    property var pendingOutput: null
+    readonly property var preferredOutput: Pipewire.preferredDefaultAudioSink
+    property string automaticPreference: ""
+    property bool automaticPreferenceSeen: false
 
     // One event owner for every Audio instance. Status contains primitives;
     // each view and chooseInput resolve their own current PipeWire objects.
@@ -94,6 +99,12 @@ Item {
             root.cancelMoves();
             stopInputs("pactl");
         }
+    }
+    onPreferredOutputChanged: {
+        if (root.pendingOutput === null && root.outputHistory.length === 0) return;
+        if (preferredOutput === null) Qt.callLater(root.checkClearedPreference);
+        else if (String(preferredOutput.name) === root.automaticPreference) root.automaticPreferenceSeen = true;
+        else if (root.automaticPreference === "" || root.automaticPreferenceSeen) root.clearAutomaticOutputs();
     }
 
     function publish() {
@@ -136,7 +147,7 @@ Item {
         if (node === undefined) return "unknown: " + name;
         // The click supersedes any hotplug already in the live inventory.
         root.rememberOutputs(outputs);
-        root.pendingBluetoothOutput = "";
+        root.clearAutomaticOutputs();
         root.cancelMoves();
         if (root.pactl) {
             root.moveTo = name;
@@ -148,35 +159,67 @@ Item {
     }
 
     function rememberOutputs(outputs) {
-        const previous = root.seenOutputs;
         root.seenOutputs = outputs.map(output => String(output.name));
-        return previous;
+        root.seenDefaultOutput = root.seenOutputs.includes(audio.sinkName) ? audio.sinkName : "";
+    }
+
+    function clearAutomaticOutputs() {
+        root.outputHistory = [];
+        root.pendingOutput = null;
+        root.automaticPreference = "";
+        root.automaticPreferenceSeen = false;
+    }
+
+    function checkClearedPreference() {
+        if (preferredOutput !== null || !root.automaticPreferenceSeen) return;
+        // Losing the configured node also clears Quickshell's object. A
+        // clear while the node is still in the registry is a new choice.
+        if (audio.outputNodes(Pipewire.nodes.values).some(output => String(output.name) === root.automaticPreference))
+            root.clearAutomaticOutputs();
     }
 
     function followNewOutput(outputs) {
         if (!audio.available || root.registeredWith === null || root.ending) return;
-        const previous = root.rememberOutputs(outputs);
+        const previous = root.seenOutputs;
+        if (previous !== null && previous.length === outputs.length
+                && outputs.every((output, index) => output.name === previous[index])) return;
+        const displaced = root.seenDefaultOutput;
+        root.rememberOutputs(outputs);
         if (root.moveTo !== "" && !root.seenOutputs.includes(root.moveTo)) root.cancelMoves();
-        const name = Logic.newBluetoothOutput(previous, root.seenOutputs, audio.sinkName);
-        if (name !== "") {
+        if (root.pendingOutput !== null && !root.seenOutputs.includes(root.pendingOutput.name))
+            root.pendingOutput = null;
+        const change = Logic.bluetoothOutputChange(previous, root.seenOutputs, root.outputHistory, displaced, audio.sinkName);
+        root.outputHistory = change.history;
+        if (change.request !== null) {
             root.cancelMoves();
-            root.pendingBluetoothOutput = name;
+            if (root.pendingOutput !== null && root.pendingOutput.kind === "connect" && change.request.kind === "restore")
+                root.pendingOutput = { kind: "connect", name: root.pendingOutput.name, prior: change.request.name };
+            else
+                root.pendingOutput = change.request;
         }
-        if (root.pendingBluetoothOutput !== "" && !root.seenOutputs.includes(root.pendingBluetoothOutput))
-            root.pendingBluetoothOutput = "";
-        root.applyBluetoothOutput();
+        root.applyOutputChange();
     }
 
-    function applyBluetoothOutput() {
-        if (root.pendingBluetoothOutput === "" || mover.running || !audio.available || root.ending) return;
-        const name = root.pendingBluetoothOutput;
-        root.pendingBluetoothOutput = "";
+    function applyOutputChange() {
+        const request = root.pendingOutput;
+        if (request === null || mover.running || !audio.available || root.ending) return;
+        const effective = audio.sinkName;
+        // A disappeared default can briefly read null. Wait for
+        // WirePlumber's own fallback before deciding whether to restore.
+        if (request.kind === "restore" && !root.seenOutputs.includes(effective)) return;
+        root.pendingOutput = null;
+        const name = request.kind === "connect"
+            && Logic.bluetoothDevice(request.name) === Logic.bluetoothDevice(effective) ? effective : request.name;
         const node = audio.outputNodes(Pipewire.nodes.values).find(output => String(output.name) === name);
-        if (node === undefined || Logic.bluetoothDevice(name) === Logic.bluetoothDevice(audio.sinkName)) return;
+        if (node === undefined) return;
+        if (request.kind === "connect")
+            root.outputHistory = Logic.rememberTakeover(root.outputHistory, root.seenOutputs, request.prior, name);
+        if (name === effective) return;
         // WirePlumber ranks an available configured sink above new devices.
-        // Its rescan on removal restores a remembered sink or chooses the
-        // best remaining one, and default-following streams move with it.
+        // Retain its own choice when it finds our prior output on removal.
         // https://pipewire.pages.freedesktop.org/wireplumber/scripting/existing_scripts/default_nodes.html
+        root.automaticPreference = name;
+        root.automaticPreferenceSeen = preferredOutput !== null && String(preferredOutput.name) === name;
         Pipewire.preferredDefaultAudioSink = node;
     }
 
@@ -227,6 +270,8 @@ Item {
         inputMetadata: root.inputRoutes
         onOutputsChanged: root.followNewOutput(outputs)
         onSinkNameChanged: {
+            if (root.seenOutputs !== null && root.seenOutputs.includes(sinkName)) root.seenDefaultOutput = sinkName;
+            if (root.pendingOutput !== null) Qt.callLater(root.applyOutputChange);
             if (root.moveNeedsList) root.list();
             else if (root.moveTo !== "" && root.moveTo !== sinkName) root.cancelMoves();
         }
@@ -237,7 +282,8 @@ Item {
             if (available) root.rememberOutputs(outputNodes(Pipewire.nodes.values));
             else {
                 root.seenOutputs = null;
-                root.pendingBluetoothOutput = "";
+                root.seenDefaultOutput = "";
+                root.clearAutomaticOutputs();
                 root.cancelMoves();
             }
             if (root.registeredWith === null || root.ending) return;
@@ -432,7 +478,7 @@ Item {
             completion = null;
             if (done === null) console.warn("sound: pactl move start-failed argv=" + JSON.stringify(command));
             else if (done.code !== 0) console.warn("sound: pactl move exit=" + done.code + " argv=" + JSON.stringify(command) + " " + moveErr.text.trim());
-            root.applyBluetoothOutput();
+            root.applyOutputChange();
             root.moveNext();
         }
     }

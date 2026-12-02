@@ -152,6 +152,13 @@ function streamsToMove(inputs) {
     return out;
 }
 
+// The notification rule (vgs-notification-sounds.lua,
+// default-nodes/vgs-exclude-mute-hold) excludes this private sink from
+// WirePlumber's default selection. Other virtual sinks remain choices.
+function offersOutput(name) {
+    return name !== "vgs-notification-mute-hold";
+}
+
 // WirePlumber's BlueZ monitor names output nodes bluez_output.<device>.<node>
 // in monitors/bluez/name-node.lua and lib/monitor-utils.lua. Several nodes
 // can represent one device, and adding a second one does not reconnect it.
@@ -160,9 +167,9 @@ function bluetoothDevice(name) {
     return match === null ? "" : match[1];
 }
 
-// The most recently added Bluetooth device's first sink. The registry
-// appends new nodes in announcement order. A removal does not ask for a
-// sink: WirePlumber rescans the remaining outputs itself.
+// The most recently added Bluetooth device's first sink, or its effective
+// sink if WirePlumber already selected it. The registry appends new nodes
+// in announcement order.
 function newBluetoothOutput(previous, current, effective) {
     if (previous === null) return "";
     var seen = new Set(previous.map(bluetoothDevice));
@@ -175,7 +182,47 @@ function newBluetoothOutput(previous, current, effective) {
         candidate = current[i];
         device = key;
     }
-    return device === bluetoothDevice(effective) ? "" : candidate;
+    return candidate !== "" && device === bluetoothDevice(effective) ? effective : candidate;
+}
+
+// The first entry is the original effective output (or ""), followed by
+// automatic takeovers still live. Removing an earlier sink also removes
+// its entry, so history never grows beyond the current graph.
+function bluetoothOutputChange(previous, current, history, displaced, effective) {
+    var active = history[history.length - 1];
+    var live = [];
+    var activeLive = "";
+    if (history.length > 0) {
+        live.push(current.includes(history[0]) ? history[0] : "");
+        for (var i = 1; i < history.length; i++) {
+            var name = liveBluetoothOutput(history[i], current, effective);
+            if (name !== "" && !live.includes(name)) live.push(name);
+            if (i === history.length - 1) activeLive = name;
+        }
+    }
+    var restore = active !== undefined && active !== activeLive ? activeLive || live[live.length - 1] : "";
+    if (live.length === 1) live = [];
+
+    var next = newBluetoothOutput(previous, current, effective);
+    if (next !== "")
+        return { history: live, request: { kind: "connect", name: next, prior: restore || displaced } };
+    if (restore)
+        return { history: live, request: { kind: "restore", name: restore } };
+    return { history: live, request: null };
+}
+
+function liveBluetoothOutput(name, current, effective) {
+    if (current.includes(name)) return name;
+    var key = bluetoothDevice(name);
+    if (key === "") return "";
+    if (current.includes(effective) && bluetoothDevice(effective) === key) return effective;
+    return current.find(output => bluetoothDevice(output) === key) || "";
+}
+
+function rememberTakeover(history, available, prior, next) {
+    if (history.length === 0) return [prior !== next && available.includes(prior) ? prior : "", next];
+    var live = history.slice(1).filter(name => name !== next);
+    return [history[0] === next ? "" : history[0]].concat(live, next);
 }
 
 // The sink a volume change reaches while SINKNAME is the default output.

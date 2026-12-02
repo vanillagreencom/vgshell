@@ -103,7 +103,7 @@ Item {
     }
 
     function outputNodes(nodes) {
-        return nodes.filter(n => n !== null && n.audio !== null && !n.isStream && n.isSink);
+        return nodes.filter(n => n !== null && n.audio !== null && !n.isStream && n.isSink && Logic.offersOutput(n.name));
     }
 
     function refresh() {

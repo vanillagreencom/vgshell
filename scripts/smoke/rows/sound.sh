@@ -12,10 +12,12 @@
 # stand-in, read with the others. The row reads every volume,
 # mute, default and link from the private PipeWire itself through
 # devices_audio, never only from the plugin, and reads:
-# - a Bluetooth-labelled null output added while the flyout is open
-#   taking over the playing stream, the two manual output choices
-#   changing WirePlumber's default and the list's check mark, and
-#   disconnecting restoring the speakers without switching input;
+# - a Bluetooth-labelled null output waiting for an in-flight move, then
+#   taking over the playing stream while the flyout is open; disconnecting
+#   restores the lower-ranked headphones without switching input;
+# - a newer manual choice superseding a waiting automatic switch, and
+#   clicks in both directions keeping the effective output and check mark
+#   together;
 # - an app that starts while the pane is open getting its row;
 # - the widget following a volume set by a click on the pane's output
 #   slider, and the wheel and a middle click on the widget changing the
@@ -79,9 +81,8 @@ snd_saved="$sandbox/shell-before-sound.json"
 snd_copy="$home/.config/vgshell/plugins/vgs.sound"
 snd_control_module=
 snd_settings_control_source=
-snd_hotplug_name=bluez_output.00_00_00_00_00_01.1
 snd_hotplug_player=
-snd_hotplug_present=false
+snd_hotplug_move_barrier=
 snd_system_copy="$home/.config/vgshell/plugins/vgs.system"
 snd_spawns="$sandbox/sound-spawns.calls"
 snd_recorded=(wpctl pw-cli pw-cat pw-metadata pamixer amixer)
@@ -180,14 +181,14 @@ snd_route_reply() { # availability, optional read-barrier marker
     {"name":"vgs-smoke-voice", "description":"Smoke Voice", "properties":{}, "active_port":None, "ports":[]}
   ]))' "$1")" || return 1
   device_reply pactl 0 "$sources" --format=json list sources
-  if [[ -n ${2-} ]]; then snd_wait_reply sources "$2"; fi
+  if [[ -n ${2-} ]]; then snd_wait_reply "$2" --format=json list sources; fi
 }
-snd_wait_reply() { # list kind, marker
-  python3 - "$devices_dir/replies/pactl.json" "$1" "$2" <<'PYWAIT'
+snd_wait_reply() { # marker, pactl arguments
+  python3 - "$devices_dir/replies/pactl.json" "$@" <<'PYWAIT'
 import json, os, sys
-path, kind, marker = sys.argv[1:]
+path, marker, *argv = sys.argv[1:]
 rows = json.load(open(path))
-next(row for row in rows if row["argv"] == ["--format=json", "list", kind])["wait"] = marker
+next(row for row in rows if row["argv"] == argv)["wait"] = marker
 json.dump(rows, open(path + ".next", "w"))
 os.replace(path + ".next", path)
 PYWAIT
@@ -361,10 +362,11 @@ snd_release_control() {
   release_plugin_control vgs.sound "$snd_control_module" || return
   snd_control_module=
 }
-snd_hotplug_remove() {
-  [[ $snd_hotplug_present == true ]] || return 0
-  "${shell_env[@]}" pw-cli destroy "$snd_hotplug_name" || return
-  snd_hotplug_present=false
+snd_release_hotplug_move() {
+  [[ -n $snd_hotplug_move_barrier ]] || return 0
+  : >"$devices_dir/$snd_hotplug_move_barrier" || return
+  snd_hotplug_move_barrier=
+  device_reply pactl 0 "" move-sink-input 42 vgs-smoke-headphones
 }
 snd_hotplug_stop_player() {
   [[ -n $snd_hotplug_player ]] || return 0
@@ -380,7 +382,8 @@ snd_abandon() {
     if snd_release_control; then rescan "rescan drops the abandoned Sound copy"; else status=1; fi
   fi
   snd_hotplug_stop_player || status=1
-  snd_hotplug_remove || status=1
+  snd_release_hotplug_move || status=1
+  devices_bluetooth_sink_remove || status=1
   snd_remove_recorders || status=1
   user_config_restore "$snd_saved" || status=1
   return "$status"
@@ -429,72 +432,86 @@ snd_output_open() {
 }
 snd_output_checked() { ipc smoke popupItemRead panel vgs.sound "" "" MenuItem "$1" checked; }
 snd_hotplug_offered() {
-  snd_output_property model | py_reply 'import json,sys; print(str(any(r["name"] == sys.argv[1] for r in json.load(sys.stdin))).lower())' "$snd_hotplug_name"
-}
-snd_configured_output() {
-  "${shell_env[@]}" pw-dump | py_reply '
-import json, sys
-for obj in json.load(sys.stdin):
-    if obj.get("type") != "PipeWire:Interface:Metadata" or (obj.get("props") or {}).get("metadata.name") != "default":
-        continue
-    for entry in obj.get("metadata") or []:
-        if entry.get("key") == "default.configured.audio.sink" and isinstance(entry.get("value"), dict):
-            print(json.dumps(entry["value"].get("name")))
-            sys.exit(0)
-print("absent")
-'
+  snd_output_property model | py_reply 'import json,sys; print(str(any(r["name"] == sys.argv[1] for r in json.load(sys.stdin))).lower())' "$devices_bluetooth_sink"
 }
 snd_hotplug_player_on() { snd_audio "[\"links\"].__contains__([\"smoke-player\", \"$1\"])"; }
+snd_hotplug_seen() {
+  ipc smoke readInstance service vgs.sound seenOutputs |
+    py_reply 'import json,sys; outputs=json.load(sys.stdin); print(str(isinstance(outputs,list) and sys.argv[1] in outputs).lower())' "$devices_bluetooth_sink"
+}
+snd_hotplug_pending() {
+  ipc smoke readInstance service vgs.sound pendingOutput |
+    py_reply 'import json,sys; request=json.load(sys.stdin); print(json.dumps(request.get("name") if isinstance(request,dict) else None))'
+}
+snd_hotplug_hold_move() {
+  snd_hotplug_move_barrier="$1"
+  rm -f -- "${devices_dir:?}/calls/pactl.calls"
+  snd_wait_reply "$snd_hotplug_move_barrier" move-sink-input 42 vgs-smoke-headphones || return
+  expect "the headphones are explicitly selected before Bluetooth connects" ok ipc vgs.sound invoke output vgs-smoke-headphones
+  expect_poll "WirePlumber holds the configured headphones" '"vgs-smoke-headphones"' snd_audio '["defaults"]["configuredSink"]'
+  expect_poll "the headphones are effective before the connect" '"vgs-smoke-headphones"' snd_audio '["defaults"]["sink"]'
+  expect_poll "the first manual move reaches its barrier" 1 snd_marker "$devices_dir/$snd_hotplug_move_barrier.waiting"
+}
+snd_hotplug_connect_while_held() {
+  devices_bluetooth_sink_add || return
+  expect_poll "the flyout offers the Bluetooth sink connected after opening" true snd_hotplug_offered
+  expect_poll "the Sound service processes the new output inventory" true snd_hotplug_seen
+  expect "the automatic choice waits for the in-flight move" "\"$devices_bluetooth_sink\"" snd_hotplug_pending
+  expect "the in-flight move keeps the headphone default" '"vgs-smoke-headphones"' snd_audio '["defaults"]["sink"]'
+}
 expect "Sound opens before the Bluetooth sink connects" ok ipc shell summon panel vgs.sound '{}'
 expect_poll "the open flyout starts on the speakers" '"Smoke Speakers"' snd_output_property currentText
 expect "the Bluetooth sink is absent before it connects" false snd_hotplug_offered
-expect "the speakers are explicitly selected before Bluetooth connects" ok ipc vgs.sound invoke output vgs-smoke-speakers
-expect_poll "WirePlumber holds the configured speakers" '"vgs-smoke-speakers"' snd_configured_output
+# Two app entries let the first move wait while the second stays queued.
+snd_hotplug_inputs="${snd_inputs%]}, {\"index\":46,\"sink\":1,\"properties\":{\"application.name\":\"Second Player\",\"node.name\":\"second-player\"}}]"
+device_reply pactl 0 "$snd_hotplug_inputs" --format=json list sink-inputs
+for snd_sink in vgs-smoke-speakers vgs-smoke-headphones; do device_reply pactl 0 "" move-sink-input 46 "$snd_sink"; done
+device_reply pactl 0 "" move-sink-input 42 "$devices_bluetooth_sink"
+snd_hotplug_hold_move sound-hotplug-first-move || { fail "the first headphone move could not be held"; return 1; }
 expect "the microphone is effective before Bluetooth connects" '"vgs-smoke-microphone"' snd_audio '["defaults"]["source"]'
-# devices_audio_play starts an unpinned native client stream, which
-# WirePlumber's linking policy can move as the default changes.
+# This unpinned native client independently reads WirePlumber's relinking.
 devices_audio_play
 snd_hotplug_player="$devices_player_pid"
-expect_poll "the player starts on the selected speakers" true snd_hotplug_player_on vgs-smoke-speakers
-# The private PipeWire uses the same null adapter as the speaker fixture.
-# PipeWire's pw-cli and pipewire-props manuals describe create-node and
-# object.linger. The Bluetooth properties label the node without a radio.
-snd_hotplug_present=true
-"${shell_env[@]}" pw-cli create-node adapter "{
-  factory.name = support.null-audio-sink
-  node.name = $snd_hotplug_name
-  node.description = \"Smoke Bluetooth\"
-  media.class = Audio/Sink
-  device.api = bluez5
-  audio.position = [ FL FR ]
-  priority.session = 200
-  object.linger = true
-}" || { fail "the Bluetooth sink could not connect"; return 1; }
-device_reply pactl 0 "" move-sink-input 42 "$snd_hotplug_name"
-expect_poll "the flyout offers the Bluetooth sink connected after opening" true snd_hotplug_offered
-expect_poll "the Bluetooth connection takes over from the configured speakers" "\"$snd_hotplug_name\"" snd_audio '["defaults"]["sink"]'
-expect_poll "the existing playback follows the Bluetooth default" true snd_hotplug_player_on "$snd_hotplug_name"
+expect_poll "the player starts on the selected headphones" true snd_hotplug_player_on vgs-smoke-headphones
+snd_hotplug_connect_while_held || { fail "the Bluetooth sink could not connect"; return 1; }
+snd_release_hotplug_move || { fail "the first headphone move could not be released"; return 1; }
+expect_poll "Bluetooth takes over from the configured headphones after the move" "\"$devices_bluetooth_sink\"" snd_audio '["defaults"]["sink"]'
+expect_poll "the existing playback follows the Bluetooth default" true snd_hotplug_player_on "$devices_bluetooth_sink"
+expect "the queued second move cannot target the old default" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"]]" snd_pactl
 expect "the microphone stays the input when Bluetooth connects" '"vgs-smoke-microphone"' snd_audio '["defaults"]["source"]'
-snd_output_open || { fail "the output choices did not open for the speaker"; return 1; }
-click_item popup:panel vgs.sound "" "" MenuItem "Smoke Speakers" || { fail "the speaker choice could not be clicked"; return 1; }
-expect_poll "the speaker selection is effective before the Bluetooth click" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
-expect_poll "the flyout shows the speaker before the Bluetooth click" '"Smoke Speakers"' snd_output_property currentText
-snd_output_open || { fail "the output choices did not open for the Bluetooth sink"; return 1; }
-expect "clicking speakers ticks the speaker" true snd_output_checked "Smoke Speakers"
-expect "clicking speakers clears the Bluetooth tick" false snd_output_checked "Smoke Bluetooth"
-click_item popup:panel vgs.sound "" "" MenuItem "Smoke Bluetooth" || { fail "the Bluetooth choice could not be clicked"; return 1; }
-expect_poll "the Bluetooth click sets WirePlumber's effective default" "\"$snd_hotplug_name\"" snd_audio '["defaults"]["sink"]'
-snd_output_open || { fail "the output choices did not reopen after the Bluetooth click"; return 1; }
-expect_poll "the flyout ticks the Bluetooth output after the click" true snd_output_checked "Smoke Bluetooth"
-expect "the flyout clears the speaker's tick after the click" false snd_output_checked "Smoke Speakers"
-expect "the flyout closes after its Bluetooth check" ok ipc shell hide panel vgs.sound
-snd_hotplug_remove || { fail "the Bluetooth sink could not disconnect"; return 1; }
-expect_poll "the private graph drops the Bluetooth sink" false snd_audio "[\"nodes\"].__contains__(\"$snd_hotplug_name\")"
-expect_poll "disconnecting Bluetooth restores the speakers without a click" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
-expect_poll "the existing playback returns to the speakers" true snd_hotplug_player_on vgs-smoke-speakers
+devices_bluetooth_sink_remove || { fail "the Bluetooth sink could not disconnect"; return 1; }
+expect_poll "the Sound service processes the removed output inventory" false snd_hotplug_seen
+expect_poll "disconnecting Bluetooth restores the lower-ranked headphones without a click" '"vgs-smoke-headphones"' snd_audio '["defaults"]["sink"]'
+expect_poll "the existing playback returns to the headphones" true snd_hotplug_player_on vgs-smoke-headphones
 expect "the microphone stays the input when Bluetooth disconnects" '"vgs-smoke-microphone"' snd_audio '["defaults"]["source"]'
 snd_hotplug_stop_player || { fail "the Bluetooth test player could not stop"; return 1; }
 expect_poll "the Bluetooth test player is gone" false snd_audio '["nodes"].__contains__("smoke-player")'
+
+snd_hotplug_hold_move sound-hotplug-second-move || { fail "the second headphone move could not be held"; return 1; }
+snd_hotplug_connect_while_held || { fail "the Bluetooth sink could not reconnect"; return 1; }
+expect "the newer speaker choice supersedes pending Bluetooth" ok ipc vgs.sound invoke output vgs-smoke-speakers
+expect "the newer choice drops the pending automatic request" null snd_hotplug_pending
+snd_release_hotplug_move || { fail "the second headphone move could not be released"; return 1; }
+expect_poll "both app moves use the latest selection after the held move" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"], [\"--format=json\", \"list\", \"sink-inputs\"], [\"move-sink-input\", \"42\", \"vgs-smoke-speakers\"], [\"move-sink-input\", \"46\", \"vgs-smoke-speakers\"]]" snd_pactl
+expect "the newest manual output stays effective after the moves" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
+device_reply pactl 0 "$snd_inputs" --format=json list sink-inputs
+
+snd_output_choose() { # label, sink, unchecked label
+  snd_output_open || return
+  click_item popup:panel vgs.sound "" "" MenuItem "$1" || return
+  expect_poll "clicking $1 sets WirePlumber's effective default" "\"$2\"" snd_audio '["defaults"]["sink"]'
+  snd_output_open || return
+  expect_poll "clicking $1 ticks it in the flyout" true snd_output_checked "$1"
+  expect "clicking $1 clears the $3 check mark" false snd_output_checked "$3"
+  type_keys -k Escape || return
+  expect_poll "the output list closes after its check mark is read" false snd_output_property listOpen
+}
+snd_output_choose "Smoke Bluetooth" "$devices_bluetooth_sink" "Smoke Speakers" || { fail "the Bluetooth picker choice did not complete"; return 1; }
+snd_output_choose "Smoke Speakers" vgs-smoke-speakers "Smoke Bluetooth" || { fail "the speaker picker choice did not complete"; return 1; }
+expect "the flyout closes after its Bluetooth check" ok ipc shell hide panel vgs.sound
+devices_bluetooth_sink_remove || { fail "the reconnected Bluetooth sink could not disconnect"; return 1; }
+expect_poll "the private graph drops the Bluetooth sink" false snd_audio "[\"nodes\"].__contains__(\"$devices_bluetooth_sink\")"
+expect_poll "the manually chosen speakers remain the default after disconnect" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
 
 # Count real source-to-reader links, not just the QML enabled flag.
 snd_input_readers() { devices_audio | py_reply 'import json,sys; d=json.load(sys.stdin); print(len([link for link in d["links"] if link[0] == d["defaults"]["source"]]))'; }
@@ -542,7 +559,7 @@ expect "Sound flyout closes after unavailable check" ok ipc shell hide panel vgs
 
 # Hold old cards, then new sources: an old publication would become
 # visible while the newer pair is still blocked.
-snd_wait_reply cards sound-old-cards
+snd_wait_reply sound-old-cards --format=json list cards
 snd_event source
 expect_poll "the old pair reaches its cards barrier" 1 snd_marker "$devices_dir/sound-old-cards.waiting"
 snd_route_reply available sound-new-sources
