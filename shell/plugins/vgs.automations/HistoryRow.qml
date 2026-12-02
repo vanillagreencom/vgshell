@@ -15,6 +15,7 @@ NavigationRow {
 
     width: parent ? parent.width : implicitWidth
     text: row.name
+    preserveMetadataInk: true
     secondary: View.historySecondary(row, Engine)
     cursor: cursorItem
     onClicked: root.openRequested(row.transcript)

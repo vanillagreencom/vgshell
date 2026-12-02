@@ -195,9 +195,8 @@ ListItem {
                 readonly property var marks: ({ "": "", success: "check", info: "info", warning: "triangle-alert", danger: "circle-alert" })
                 readonly property bool wanted: root.status !== ""
                 readonly property bool alarm: root.statusTone === "warning" || root.statusTone === "danger"
-                // On the plate the words take the plate's ink, as the name does;
-                // the mark keeps its tone.
-                readonly property color ink: root.lit ? Theme.listItem.selectedForeground : alarm ? Theme.color[root.statusTone] : Theme.text.itemHint.color
+                // Warning and error marks keep their tone even on accent-ink rows.
+                readonly property color ink: root.metadataLit ? Theme.listItem.selectedForeground : alarm ? Theme.color[root.statusTone] : Theme.text.itemHint.color
                 readonly property real inkAbove: mark.drawn ? Math.min(stateText.inkAbove, mark.y + mark.painted[1]) : stateText.inkAbove
                 readonly property real inkBelow: height - (mark.drawn ? Math.max(stateText.height - stateText.inkBelow, mark.y + mark.painted[3]) : stateText.height - stateText.inkBelow)
                 visible: wanted
@@ -209,7 +208,7 @@ ListItem {
                     visible: drawn
                     name: statusLine.marks[root.statusTone] || ""
                     size: Theme.rowAction.icon
-                    color: statusLine.alarm ? Theme.color[root.statusTone] : root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
+                    color: statusLine.alarm ? Theme.color[root.statusTone] : root.metadataLit ? Theme.listItem.selectedForeground : Theme.color.textMuted
                     y: stateText.topForLeadingIcon(height, 0, false)
                 }
                 Label {
@@ -231,7 +230,7 @@ ListItem {
                 role: "itemHint"
                 textFormat: Text.PlainText
                 text: root.detail
-                color: root.lit ? Theme.listItem.selectedForeground : Theme.text.itemHint.color
+                color: root.metadataLit ? Theme.listItem.selectedForeground : Theme.text.itemHint.color
                 wrapMode: Text.Wrap
             }
             Row {

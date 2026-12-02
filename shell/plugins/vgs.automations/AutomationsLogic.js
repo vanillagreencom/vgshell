@@ -736,6 +736,16 @@ function weekdayNameOfDate(text) {
     return WEEKDAY_NAMES[weekdayOf(d.y, d.m, d.d)];
 }
 
+// A daily clock list is a cadence only if its gaps agree across midnight too.
+function dailyCadenceSeconds(s) {
+    if (s.interval !== 1 || s.times.length < 2) return 0;
+    var minutes = dayTimes(s).map(function (time) { return time.h * 60 + time.mi; });
+    var gap = 24 * 60 + minutes[0] - minutes[minutes.length - 1];
+    for (var i = 1; i < minutes.length; i++)
+        if (minutes[i] - minutes[i - 1] !== gap) return 0;
+    return gap * 60;
+}
+
 // The rule in one line: "Every weekday at 09:00", "Every 2 weeks on Monday
 // and Thursday at 08:30 and 17:00, 10 times", "Every 10 minutes", "Every
 // 10 seconds, at least 30 seconds after the last run ends".
@@ -756,9 +766,16 @@ function summaryText(s) {
     case "hourly":
         head = every(s.interval, "Every hour", "hours");
         break;
-    case "daily":
-        head = every(s.interval, "Every day", "days");
+    case "daily": {
+        var cadence = dailyCadenceSeconds(s);
+        if (cadence > 0) {
+            head = cadence === 3600 ? "Every hour" : "Every " + secondsText(cadence);
+            at = "";
+        } else {
+            head = every(s.interval, "Every day", "days");
+        }
         break;
+    }
     case "weekly": {
         var days = orderedWeekdays(s.weekdays);
         if (s.interval === 1 && days.length === 7) head = "Every day";
