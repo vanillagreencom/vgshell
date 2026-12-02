@@ -245,12 +245,41 @@ async function writeLifetime(logic) {
     assert.equal(t.published.length, count, "closing reaps the writer without publishing");
 }
 
+async function failedWrites(logic) {
+    const home = jarvisHome(fs.mkdtempSync(path.join(process.env.HOME, "write failure-")), tree);
+    const reading = { kind: "read", technical: "off", style: "concise" };
+    const configAnswer = exited(0, config({ COMMUNICATION_TECHNICAL: "off", JARVIS_STYLE: "concise" }));
+    const detail = "private diagnostic";
+    const unsupported = "error: unexpected argument 'set' found";
+    let result;
+    const t = owner(logic, (_file, argv) => Promise.resolve(argv[3] === "bash" ? configAnswer : result), "/standin/kendex");
+    t.replies.select(home);
+    await settle();
+
+    for (const [child, cause] of [
+        [{ kind: "stopped", reason: "timeout", stdout: detail, stderr: detail }, "timeout"],
+        [{ kind: "stopped", reason: "output-limit", stdout: detail, stderr: detail }, "output-limit"],
+        [{ kind: "exited", code: null, signal: "SIGTERM", stdout: detail, stderr: detail }, "interrupted"],
+        [exited(2, "", unsupported + "\n\nUsage: kendex project settings\n"), "unsupported"],
+        [exited(3, "", unsupported), "unknown"],
+        [exited(2, "", detail), "unknown"]
+    ]) {
+        result = child;
+        t.replies.set("style", "fun");
+        await settle();
+        assert.deepEqual(t.published.at(-1), [home, reading, { kind: "refused", key: "style", cause }]);
+        assert.deepEqual(t.replies.current(), { technical: "off", style: "concise" });
+    }
+    await t.replies.close();
+}
+
 world(async () => {
     readings(Replies);
     await lifetime(Replies);
     await packageAnswers(Replies);
     await packageWrites(Replies);
     await writeLifetime(Replies);
+    await failedWrites(Replies);
     let controls = 0;
     const fails = async check => {
         await mutant(file, check.name, check.needle, check.replacement, logic => check.run(logic));

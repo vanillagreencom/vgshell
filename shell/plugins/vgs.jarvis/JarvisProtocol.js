@@ -573,14 +573,14 @@ function mainReach(value) {
         && (value.checkedAt === null || typeof value.checkedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value.checkedAt));
 }
 
-// The `replies` message's reading of the selected home's reply choices
-// (backend/Replies.js): none while no home is read, reading while the
-// package's answer is awaited, the two choices it read, or unread when
-// the package did not answer with them.
 function replyChoice(key, value) {
     return key === "technical" ? REPLY_TECHNICAL.indexOf(value) !== -1 : key === "style" && REPLY_STYLES.indexOf(value) !== -1;
 }
 
+// The `replies` message's reading of the selected home's reply choices
+// (backend/Replies.js): none while no home is read, reading while the
+// package's answer is awaited, the two choices it read, or unread when
+// the package did not answer with them.
 function replies(value) {
     if (!object(value)) return false;
     if (value.kind === "read")
@@ -598,7 +598,8 @@ function replyWrite(value) {
         && ["private-file", "nested-settings", "root-settings", "template-default"].indexOf(value.layer) !== -1;
     return value.kind === "refused" && fields === "cause,key,kind"
         && ["not-declared", "not-allowed", "credential", "contested", "unread", "write", "unread-after-write",
-            "unknown", "unavailable", "locked", "main-only"].indexOf(value.cause) !== -1;
+            "unknown", "unavailable", "locked", "main-only", "unsupported", "timeout", "output-limit", "interrupted"]
+            .indexOf(value.cause) !== -1;
 }
 
 // The `instructions` message's text for TEXT, the whole home AGENTS.md: each

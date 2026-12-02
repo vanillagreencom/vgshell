@@ -63,8 +63,15 @@ function classify(child, accept) {
 function writeAnswer(child, key, requested, accept) {
     const refusal = { kind: "refused", key, cause: "unknown" };
     if (child.kind === "error") return { ...refusal, cause: "unavailable" };
+    if (child.kind === "stopped")
+        return { ...refusal, cause: child.reason === "timeout" || child.reason === "output-limit" ? child.reason : "interrupted" };
     if (child.kind !== "exited") return refusal;
+    if (child.code === null) return { ...refusal, cause: "interrupted" };
     if (child.code !== 0) {
+        // The v1.25.0 Debian release pinned in PackageManagers.js rejects
+        // `set` before any write, as measured with KENDEX_UI=plain.
+        if (child.code === 2 && child.stderr.split("\n", 1)[0] === "error: unexpected argument 'set' found")
+            return { ...refusal, cause: "unsupported" };
         const match = /^Error: settings-set: (?:refused=([a-z-]+)|(unread-after-write)) key=([A-Z_]+)(?:[; \t]|$)/m.exec(child.stderr);
         if (match === null || match[3] !== KEYS[key]) return refusal;
         const named = { ...refusal, cause: match[1] || match[2] };

@@ -1298,8 +1298,16 @@ var REPLY_REFUSALS = {
     unread: "Kendex could not read the settings.",
     write: "Kendex could not write the settings.",
     unavailable: "The settings command could not start.",
-    locked: "Unlock your session to change this choice.",
+    unsupported: "Reply settings need Kendex 1.26.0 or later.",
+    locked: "Your session was locked.",
     "main-only": "Change this choice on Jarvis main."
+};
+
+var REPLY_UNCONFIRMED = {
+    unknown: "Could not confirm the save.",
+    timeout: "Could not confirm the save. Kendex took too long.",
+    "output-limit": "Could not confirm the save. Kendex returned too much output.",
+    interrupted: "Could not confirm the save. Kendex stopped before it answered."
 };
 
 // Keep the package's effective choice visible through a save or refusal.
@@ -1318,7 +1326,7 @@ function replyRows(reading, copy, writable, write) {
             row.secondary = "Saved " + words[write.written] + ". " + REPLY_LAYERS[write.layer] + " keep " + words[write.value] + ".";
         if (write.kind === "refused")
             row.secondary = write.cause === "unread-after-write" ? "Saved the choice. Could not read it back."
-                : write.cause === "unknown" ? "Could not confirm the save." : "Could not save. " + REPLY_REFUSALS[write.cause];
+                : REPLY_UNCONFIRMED[write.cause] || "Could not save. " + REPLY_REFUSALS[write.cause];
         return row;
     });
 }

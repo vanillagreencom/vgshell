@@ -2818,6 +2818,16 @@ function verifyRepliesRows(gate, serviceSource) {
     assert.deepEqual([layered[1].state.text, layered[1].secondary], ["Friendly", "Saved Fun. Private settings keep Friendly."]);
     const refused = rowsFor(reading, null, true, { kind: "refused", key: "technical", cause: "not-allowed" });
     assert.deepEqual([refused[0].state.text, refused[0].secondary], ["On", "Could not save. The Jarvis package does not allow this choice."]);
+    for (const [cause, message] of [
+        ["timeout", "Could not confirm the save. Kendex took too long."],
+        ["output-limit", "Could not confirm the save. Kendex returned too much output."],
+        ["interrupted", "Could not confirm the save. Kendex stopped before it answered."],
+        ["unsupported", "Could not save. Reply settings need Kendex 1.26.0 or later."],
+        ["locked", "Could not save. Your session was locked."]
+    ]) {
+        const outcome = rowsFor(reading, null, true, { kind: "refused", key: "style", cause })[1];
+        assert.deepEqual([outcome.state.text, outcome.secondary], ["Friendly", message], cause);
+    }
     for (const [folder, want] of [["~/Fixture", main], ["~/Old", []]]) {
         const values = {};
         const shell = { status: { values, isOk: judge.statusReplyOk, set: (key, value) => { values[key] = value; return "ok"; } } };
