@@ -3932,8 +3932,8 @@ Scope {
         function setupLifecycleRead(id: string): string {
             const row = Registry.managerListing.find(plugin => plugin.id === id);
             if (row === undefined) return "absent";
-            const service = root.instance("service", id);
-            const scoped = service === null || service.shell === null ? null : service.shell.status.setupLifecycle;
+            const owner = root.instance("window", id) ?? root.instance("service", id);
+            const scoped = owner === null || owner.shell === null ? null : owner.shell.status.setupLifecycle;
             return root.json({ manager: row.setupLifecycle, scoped: scoped, catalogChanges: root.managerListingChanges });
         }
         function setupNavigation(page: string, key: string): string {

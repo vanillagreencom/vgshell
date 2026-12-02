@@ -185,10 +185,12 @@ power_short_dir="$home/.config/vgshell/plugins/acme.power-short"
 power_writes_dir="$home/.config/vgshell/plugins/acme.power-writes"
 power_order_dir="$home/.config/vgshell/plugins/acme.power-order"
 power_wol_dir="$home/.config/vgshell/plugins/acme.power-wol"
+power_wake_failure_dir="$home/.config/vgshell/plugins/acme.power-wakefail"
 power_fixture_plugins=(
   "$power_dim_dir" "$power_away_dir" "$power_relatch_dir" "$power_nocharge_dir"
   "$power_busenv_dir" "$power_once_dir" "$power_quiet_dir" "$power_noend_dir"
   "$power_nocritical_dir" "$power_short_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
+  "$power_wake_failure_dir"
 )
 power_notify_calls="$sandbox/power-notify-send.calls"
 power_moved_count=0
@@ -399,6 +401,89 @@ power_field_pick() {
   click_scoped_in "window:$1" window "$3" Field "$4" "$5" "$6"
 }
 power_install_shown() { [[ $(ipc smoke windowGeometry window vgs.power RowAction "Install power profiles") == \[* ]] && echo yes || echo no; }
+power_wake_lifecycle() {
+  ipc smoke setupLifecycleRead "$1" | jq -r 'if .manager == .scoped then .manager.startState else "disagrees" end'
+}
+power_wake_plain() { # ID READING
+  local label badge action
+  label="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Label "$2")" || return 1
+  badge="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Badge "$2")" || return 1
+  action="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' RowAction Allow)" || return 1
+  [[ $label == \[* && $badge == absent && $action == absent ]] && echo plain || echo mismatch
+}
+power_wake_modal_link() {
+  ipc smoke setupWarningModal window vgs.power 'Wake sources' | jq -ce '.links[] | select(.[2]>0 and .[3]>0)'
+}
+power_wake_modal_ready() { power_wake_modal_link >/dev/null && echo yes || echo no; }
+power_wake_destination() {
+  ipc smoke setupWarningDestination vgs.settings wakeSources | jq -c '.key == "wakeSources" and .referenced'
+}
+power_wake_failure_reason_matches() {
+  local blocker rows explanation hint
+  blocker="$(ipc smoke readInstance window acme.power-wakefail wakeBlocker)" || return 1
+  rows="$(ipc smoke setupRows window vgs.settings)" || return 1
+  explanation="$(jq -er .explanation <<<"$blocker")" || return 1
+  hint="$(ipc smoke scopedWindowGeometry window acme.power-wakefail Field 'Wake sources' LinkText "$explanation")" || return 1
+  jq -cn --argjson blocker "$blocker" --argjson rows "$rows" --arg hint "$hint" \
+    '$blocker.state == "unavailable" and $blocker.explanation != "" and $blocker.pageReference == null and ($hint | startswith("[")) and
+     any($rows[]; .key == "wakeSources" and (.lines | index($blocker.explanation) != null) and .buttons == [])'
+}
+power_wake_setup_guidance() {
+  local point x y tree="$sandbox/power-wake-failure"
+  devices_usb_wake disabled
+  rescan "Power rereads the disabled permission on the fake USB hub"
+  expect_poll "Wake sources has a reported setup step" needed power_wake_step
+  expect_poll "the mounted Power pane agrees with the manager service lifecycle" running power_wake_lifecycle vgs.power
+  expect_poll "Wake sources has a plain readiness reading, no chip or duplicate Allow" plain power_wake_plain vgs.power 'Setup needed'
+  power_pane_pick 'Wake sources' IconButton 'Setup needed for Wake sources' || { fail "the Wake sources warning could not be opened"; return 1; }
+  expect_poll "the warning dialog offers a laid-out Setup link" yes power_wake_modal_ready
+  point="$(at_centre vgs:dialog "$(power_wake_modal_link)")" || { fail "the Wake sources link has no position"; return 1; }
+  read -r x y <<<"$point"
+  click "$x" "$y" || fail "clicking the Wake sources link failed"
+  expect_poll "the warning opens Power's Setup tab, not System Settings" '"vgs.power/Setup"' ipc smoke readInstance window vgs.settings shownPage
+  expect_poll "the exact Wake sources row receives the reveal mark" true power_wake_destination
+  expect "following the link does not change the fake USB permission" needed power_wake_step
+  expect "the Settings window closes without running Allow" ok ipc shell hide window vgs.settings
+  devices_usb_wake remove
+  rescan "Power restores the prior fake USB inventory"
+
+  # Publish a copy of the real pane with an entry point that fails before
+  # creating any service or device reader. The pane still has its own facade.
+  mkdir -m 700 -- "$tree" &&
+    cp -R -- "$repo/shell/plugins/vgs.power/." "$tree" &&
+    python3 - "$tree" <<'PYTHON'
+import json, sys
+from pathlib import Path
+tree = Path(sys.argv[1])
+path = tree / "manifest.json"
+manifest = json.loads(path.read_text())
+assert manifest["id"] == "vgs.power"
+manifest["id"] = "acme.power-wakefail"
+manifest["name"] = "Power Wake fixture"
+manifest["kinds"] = ["service", "pane"]
+manifest["entryPoints"] = {"service": "Service.qml", "pane": "Pane.qml"}
+del manifest["capabilityKinds"]["idle"]
+for key in ("defaultSection", "hyprland", "menu", "idleStages"):
+    manifest.pop(key, None)
+path.write_text(json.dumps(manifest))
+(tree / "Service.qml").write_text("import QtQml\nQtObject {}\n")
+PYTHON
+  [[ $? == 0 ]] && mv -T -- "$tree" "$power_wake_failure_dir" || { fail "the failed-service fixture could not be published"; return 1; }
+  expected_errors+=('plugins: acme\.power-wakefail service not built: entry point must be an Item')
+  rescan "the failed-service Power pane fixture is discovered"
+  expect "the failed-service fixture can be enabled" ok ipc shell setPluginEnabled acme.power-wakefail true
+  expect "the Power pane can open despite the fixture's failed service" ok ipc shell summon window vgs.system '{"pane":"acme.power-wakefail"}'
+  expect_poll "the pane survives and both lifecycle readers report failed" failed power_wake_lifecycle acme.power-wakefail
+  expect_poll "the failed pane draws plain unavailable readiness" plain power_wake_plain acme.power-wakefail 'Not available'
+  expect "the fixture's Setup tab can be inspected without an action" ok ipc shell summon window vgs.settings '{"plugin":"acme.power-wakefail","tab":"Setup"}'
+  expect_poll "the pane and Setup draw the same cause and offer no dead link or action" true power_wake_failure_reason_matches
+  expect "the fixture's Settings page closes" ok ipc shell hide window vgs.settings
+  expect "the failed fixture is disabled" ok ipc shell setPluginEnabled acme.power-wakefail false
+  power_move_away "$power_wake_failure_dir"
+  rescan "the failed-service fixture is removed before continuing"
+  expect "the shipped Power pane is restored" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+  expect_poll "the shipped Power pane is mounted again" '["vgs.power"]' window_panes
+}
 # The declared status identifies the Field without pinning its copy.
 power_disk_drawn() { ipc smoke itemValues window vgs.power Field label,visible | py_reply 'import json,sys
 label = json.load(open(sys.argv[1]))["status"]["diskSleep"]["label"]
@@ -1715,6 +1800,7 @@ EOF_STAND
   expect "enabling System Settings for Power's section is allowed" ok ipc shell setPluginEnabled vgs.system true
   expect "System Settings opens on Power's section" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "Power's section is mounted" '["vgs.power"]' window_panes
+  power_wake_setup_guidance || return 1
   power_display_wake_check
   power_timeline_defaults='[["[After 2 minutes](page:acme.power-dim/Settings/dimAfter)", false], ["[After 150 seconds](page:acme.power-away/Settings/saverAfter)", false], ["[After 450 seconds](page:vgs.power/Settings/displayOffSeconds)", false], ["[Never](page:vgs.power/Settings/sleepAfterSeconds)", false]]'
   expect_poll "the timeline reads each other stage in order with its default time, a link to its field and no warning" "$power_timeline_defaults" power_timeline
