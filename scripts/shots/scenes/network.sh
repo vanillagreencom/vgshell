@@ -1,0 +1,266 @@
+# Sourced by scripts/sandbox-shots.sh.
+
+scene_network_ships() { ships_plugin vgs.system vgs.network; }
+
+scene_network_order() { echo 11; }
+
+# network_shot_held_chrome: the shot chrome word, `clean` only while the
+# first probe network_dns_first_begin armed is still held, so take_raw
+# refuses a frame whose capture outlived the pre-report reading.
+network_shot_held_chrome() {
+  local chrome
+  chrome="$(shot_chrome_read)" || chrome=unreadable
+  if [[ $chrome == clean ]] && ! network_dns_first_phase held; then chrome=released; fi
+  printf '%s\n' "$chrome"
+}
+
+# revealText returns the new contentY or a state word with the same exit code.
+network_shot_dns_reveal() { # TRANSPORT TYPE LABEL
+  local reply status=0
+  reply="$("$1" smoke revealText window vgs.system "$2" "$3")" || status=$?
+  [[ $status == 0 && $reply =~ ^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$ ]] && return 0
+  row_class=operation fail "DNS capture: revealText failed type=$2 label=[$3] reply=[$reply] status=$status"
+  return 1
+}
+
+# network_shot_dns_pending MODE LABEL: the pre-report frame, which only a
+# shell whose core has not yet reported can draw: a fresh shell whose first
+# probe the fixture holds (network_dns_first_begin), its frame taken while
+# that probe is held, and the same pane read again once the probe completes.
+# The caller restores the profile and shell before any other frame.
+network_shot_dns_pending() { # MODE LABEL
+  local name="network-$1-dns-pending" reading chrome recorded status=0
+  if network_dns_first_begin "$sandbox/network-shot-dns-first.log"; then
+    if ! reading="$(network_dns_first_wait '["pending", "", -1, true, true]')"; then
+      fail "DNS pending: the held first probe selects the shared field: got $reading"
+      status=1
+    elif ! network_shot_dns_reveal network_dns_first_ipc Field "$2"; then
+      status=1
+    else
+      park_pointer
+      if ! chrome="$(clean_shot_chrome)"; then
+        fail "shot $name not taken: chrome $chrome"
+        status=1
+      else
+        SHOT_CHROME_READER=network_shot_held_chrome SHOT_CHROME_REQUIRE=clean take_raw "$name"
+        recorded="$(tail -n 1 -- "$SHOT_DIR/shots.tsv" 2>/dev/null | cut -f1)" || recorded=""
+        [[ $recorded == "$name" ]] || { fail "DNS pending: $name was not recorded while the probe was held"; status=1; }
+      fi
+    fi
+    network_dns_first_complete || status=1
+  else
+    status=1
+  fi
+  return "$status"
+}
+
+scene_network() { # MODE
+  devices_ready network-shot || return 0
+  source "$checkout/scripts/smoke/network-dns.sh"
+  network_dns_setup
+  device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' show --property=LoadState --property=ActiveState NetworkManager.service
+  device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
+  expect "the network shot has a saved fake profile" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" prepare
+  expect "the network shot has two wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" wired
+  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.0.2.2/24' -t device show wlan0
+  device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nIP4.ADDRESS[1]:192.0.2.10/24\nIP4.GATEWAY:192.0.2.1' -t device show enp10s0
+  expect "Network enables for its shot" ok ipc shell setPluginEnabled vgs.network true
+  expect "System enables for the network shot" ok ipc shell setPluginEnabled vgs.system true
+  expect "Network's pane summons" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+  expect_poll "Network's pane is mounted" shown network_shot_shown
+  expect_poll "Network's pane reads the saved mock" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
+  park_pointer
+  take "network-$1-pane"
+  expect "the Wi-Fi device details are closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
+  network_shot_wifi_take "$1" closed || return
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not open"
+  expect_poll "the Wi-Fi device details show their fake address" '{"visible":true,"rows":[["GENERAL.DEVICE","wlan0"],["IP4.ADDRESS[1]","192.0.2.2/24"]]}' ipc smoke networkDetails window
+  network_shot_wifi_take "$1" open || return
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not close"
+  expect_poll "the Wi-Fi device details close after the shot" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
+  local dns_case dns_want dns_notice dns_managed dns_before dns_label='DNS provider'
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Provider"'; then dns_label=Provider; fi
+  while IFS='|' read -r dns_case dns_want; do
+    if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
+      network_dns_refresh "$dns_case"
+      expect_poll "DNS $dns_case: the captured probe selects the shared field" "$dns_want" network_dns_reading
+      ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
+    else
+      # The before revision has no DNS field. Frame the same bottom part
+      # of Network, where the field is added above the Bar section.
+      ipc smoke revealText window vgs.system Field 'Show disconnected icon' >/dev/null || fail "DNS before: Network's last field did not scroll into view"
+    fi
+    park_pointer
+    take "network-$1-dns-$dns_case"
+    # Every probe reading has the same before view, with no DNS field.
+    # One observed frame is the baseline for all of its after readings.
+    tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"' || break
+  done <<'DNSCAPTURES'
+default|["default", "default", 2, false, false]
+cloudflare|["ready", "cloudflare", 0, false, false]
+google|["ready", "google", 1, false, false]
+custom|["ready", "custom", 3, false, false]
+foreign|["foreign", "", -1, false, true]
+partial|["partial", "", -1, false, true]
+unknown|["unavailable", "", -1, true, true]
+denied|["unavailable", "", -1, true, true]
+absent|["unavailable", "", -1, true, true]
+nixos-default|["default", "default", 2, false, true]
+nixos-foreign|["foreign", "", -1, false, true]
+DNSCAPTURES
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
+    # Each of its failures is already counted where it happened.
+    network_shot_dns_pending "$1" "$dns_label" || :
+    network_dns_first_end || return 1
+    expect "DNS choices: Network's pane summons in the restored shell" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+    expect_poll "DNS choices: Network's pane is mounted in the restored shell" shown network_shot_shown
+    network_dns_refresh default
+    expect_poll "DNS choices: network default is selected" '["default", "default", 2, false, false]' network_dns_reading
+    ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS choices: the field did not scroll into view"
+    click_in 'window:System Settings' window vgs.network Select 'Network default' || fail "DNS choices: the list did not open"
+    expect_poll "DNS choices: the list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
+    park_pointer
+    take_posed "network-$1-dns-choices"
+    type_keys -k Escape
+    # The default choice on an unmatched reading explains the required
+    # next step. Its notice is above the field, so capture it separately.
+    # Even a regressed choice reaches only the stand-in terminal.
+    terminal_stand_in
+    capture_terminal_ready
+    # The Linux notices show identical text. Place NixOS guidance between
+    # them so each capture follows a visible change.
+    for dns_case in foreign nixos-foreign partial; do
+      dns_before=$failures
+      expect "DNS $dns_case: the notice starts with a fresh pane" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+      network_dns_refresh "$dns_case"
+      if [[ $dns_case == *foreign ]]; then dns_want='["foreign", "", -1, false, true]'; else dns_want='["partial", "", -1, false, true]'; fi
+      if [[ $dns_case == nixos-foreign ]]; then
+        dns_managed=true
+        dns_notice='NixOS manages these settings. Remove the DNS lines from your system configuration and rebuild it to use network defaults.'
+      else
+        dns_managed=false
+        dns_notice='Choose a provider and finish its setup first. Then choose Network default to restore the servers VGS replaced.'
+      fi
+      expect_poll "DNS $dns_case: the notice starts from an unmatched reading" "$dns_want" network_dns_reading
+      # Both foreign readings share the field tuple, but choose different guidance.
+      expect_poll "DNS $dns_case: the probe reports the matching configuration ownership" "$dns_managed" network_shot_dns_managed
+      [[ $failures == "$dns_before" ]] || continue
+      network_shot_dns_reveal ipc Field "$dns_label" || continue
+      click_in 'window:System Settings' window vgs.network Select '' || fail "DNS $dns_case: the list did not open"
+      expect_poll "DNS $dns_case: the notice choice list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
+      type_keys -k Home -k Down -k Down -k Return
+      expect_poll "DNS $dns_case: the default choice shows the matching guidance" "$dns_notice" network_shot_dns_problem
+      [[ $failures == "$dns_before" ]] || continue
+      network_shot_dns_reveal ipc Callout "$dns_notice" || continue
+      park_pointer
+      take "network-$1-dns-$dns_case-default-notice"
+    done
+  fi
+  expect "Network's pane resets after DNS shots" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+  expect "Other Network is revealed for its form shot" scrolled network_shot_other_reveal
+  click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "Other Network did not open for its shot"
+  expect_poll "the hidden PSK form takes focus" true ipc smoke activeFocusWithin window vgs.network NetworkJoin
+  type_keys 'Hidden office Wi-Fi'
+  type_keys -k Tab
+  type_keys -k Tab
+  type_keys 'network-shot-synthetic-password'
+  park_pointer
+  take_posed "network-$1-other-psk"
+  # Click the existing shared Select; Down chooses Enterprise without a popup.
+  click_in 'window:System Settings' window vgs.network Select 'WPA/WPA2 Personal' || fail "the security choice did not open"
+  type_keys -k Down -k Return
+  expect_poll "the enterprise form is selected" true ipc smoke readDescendant window vgs.network NetworkJoin enterprise
+  click_in 'window:System Settings' window vgs.network Select 'PEAP / MSCHAPv2' || fail "the enterprise method choice did not open"
+  type_keys -k Down -k Return
+  expect "the enterprise shot chooses TTLS" 1 ipc smoke readMatchingDescendant window vgs.network Select objectName network-join-method currentIndex
+  type_keys -k Tab
+  type_keys 'office.user'
+  type_keys -k Tab
+  type_keys 'auth.example.com'
+  type_keys -k Tab
+  type_keys 'network-shot-synthetic-password'
+  park_pointer
+  take_posed "network-$1-other-enterprise"
+  expect "Cancel is revealed after the enterprise shot" scrolled network_shot_cancel_reveal
+  click_in 'window:System Settings' window vgs.network Button Cancel || fail "the form did not close after its shot"
+  expect_poll "the Other Network shot releases its form" absent ipc smoke readDescendant window vgs.network NetworkJoin result
+  expect "enp10s0 scrolls into view" scrolled network_shot_reveal
+  click_in "window:System Settings" window vgs.network "$disclosure_row" enp10s0 || fail "the click on enp10s0 failed"
+  expect_poll "enp10s0's details draw" True network_shot_details
+  park_pointer
+  take "network-$1-pane-details"
+  expect "the network System window closes" ok ipc shell hide window vgs.system
+  click_centre "$(bar_key)" vgs.network || fail "the click on the network widget failed"
+  expect_poll "the network widget opens its panel" shown network_shot_panel
+  park_pointer
+  take "network-$1-dropdown"
+  # The saved profile's activation fails on its password, so the service
+  # prompts, as the network row's net_reprompt drives it. A tree from
+  # before the prompt's Dialog draws the password field in the list.
+  expect "the network shot starts the saved profile" ok ipc vgs.network invoke action '{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}'
+  expect_poll "the network shot's activation is pending" connect network_shot_action
+  expect "the network shot's mock refuses the saved password" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" fail
+  expect_poll "the network shot's service prompts" True network_shot_prompt
+  expect "the network shot's failed activation is removed" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" drop-active
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-prompt"'; then
+    expect_poll "the password dialog shows in the dropdown" true ipc smoke readMatchingDescendant panel vgs.network Dialog objectName network-prompt visible
+    expect_poll "the password dialog focuses its empty masked field" '{"masked":true,"length":0,"focused":true}' ipc smoke networkField panel
+  else
+    expect_poll "the password field shows in the dropdown's list" true ipc smoke readMatchingDescendant panel vgs.network TextField objectName network-password visible
+  fi
+  park_pointer
+  take_posed "network-$1-dropdown-password"
+  expect "the network shot cancels its prompt" ok ipc vgs.network invoke action '{"kind":"cancel"}'
+  expect_poll "the network shot's prompt ends" False network_shot_prompt
+  expect "the network panel hides" ok ipc shell hide panel vgs.network
+  expect "the network shot forgets its saved fake profile" ok ipc vgs.network invoke action '{"kind":"forget","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}'
+  expect_poll "the network shot releases its saved fake profile" False network_shot_known
+  expect "the network shot removes its wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" unwired
+  expect "Network disables after its shot" ok ipc shell setPluginEnabled vgs.network false
+  device_reply_clear nmcli
+  device_reply_clear systemctl
+  network_dns_restore
+}
+
+network_shot_cancel_reveal() { ipc smoke revealText window vgs.system Button Cancel | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
+
+network_shot_wifi_take() { # MODE open|closed
+  local name="network-$1-wifi-device-$2" surface='window:System Settings'
+  local reveal view crop label
+  local -a boxes=()
+  # System Settings has separate navigation and content viewports. Reveal
+  # the section heading in its own view, then read that view for the crop.
+  if ! reveal="$(ipc smoke revealText window vgs.system SectionHeader 'Wi-Fi options')" || [[ ! $reveal =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    fail "shot $name: Wi-Fi options did not scroll into view: ${reveal:-no reply}"
+    return 1
+  fi
+  view="$(ipc smoke viewHolding window vgs.system 'Wi-Fi options')" || { fail "shot $name: the Wi-Fi viewport was unreadable"; return 1; }
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network SectionHeader 'Wi-Fi options')") || return 1
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network "$disclosure_row" 'Wi-Fi device')") || return 1
+  for label in 'Forget' 'Share QR code'; do
+    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network RowAction "$label")") || return 1
+  done
+  if [[ $2 == open ]]; then
+    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network Field 'IP4.ADDRESS[1]')") || return 1
+  fi
+  if [[ $view != \{* ]] || ! crop="$(shot_scroll_crop "$surface" "$view" "${boxes[@]}")"; then
+    fail "shot $name: Wi-Fi options did not fit its viewport"
+    return 1
+  fi
+  record_item "$name" "$crop"
+  # At a tall viewport the closed pose can match the Network pane shot.
+  # Take a fresh settled frame after verifying the target and its crop.
+  if [[ $2 == closed ]]; then shot_last_hash="" take "$name"; else take "$name"; fi
+}
+
+network_shot_reveal() { ipc smoke revealText window vgs.system "$disclosure_row" enp10s0 | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
+
+network_shot_details() { ipc smoke networkDetails window | py_reply 'import json,sys; s=sys.stdin.read(); print(s.startswith("{") and len(json.loads(s)["rows"]) > 0)'; }
+
+network_shot_dns_managed() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["dns"].get("configurationManaged")))'; }
+
+network_shot_dns_problem() { ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem text | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
+
+network_shot_action() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.load(sys.stdin)["network"]["action"]["kind"])'; }
+
+network_shot_prompt() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(bool(json.load(sys.stdin)["network"]["prompt"]))'; }

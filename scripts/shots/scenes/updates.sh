@@ -1,0 +1,54 @@
+# Sourced by scripts/sandbox-shots.sh.
+
+scene_updates_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.updates && tree_has shell/plugins/vgs.settings/PluginPage.qml "detailScreens"; }
+
+scene_updates_init() {
+  # The Updates page with every tool it requires found: its tab strip holds
+  # Settings and Details alone. Each
+  # requirement command the shell does not find, optional ones included,
+  # since any tool not present gives the page its Setup tab, is stood in by
+  # a stand-in no step runs: the service reads the planted snapshot
+  # (updates_snapshot_plant), so it starts no check, and it only looks the
+  # review agents up on the PATH. The smoke set starts Updates turned off
+  # with no snapshot, and turning it on then would start a check.
+  updates_requirement_standins=()
+  return 0
+}
+
+updates_tabs() { ipc smoke itemValues "$settings_kind" vgs.settings TabPages model | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v[0]["model"]) if len(v) == 1 else "tabs=%d" % len(v))'; }
+
+scene_updates() { # MODE
+  local command commands at
+  updates_requirement_standins=()
+  commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
+    fail "the Updates requirements are unreadable"
+  while IFS= read -r command; do
+    [[ -n $command && $(shell_resolves "$command") == none ]] || continue
+    printf '#!/bin/sh\nexit 99\n' >"$shim/$command" && chmod 755 "$shim/$command" || fail "the $command stand-in is not written"
+    updates_requirement_standins+=("$command")
+  done <<<"$commands"
+  updates_snapshot_plant
+  tree_rescan "the Updates requirement stand-ins are scanned"
+  expect "enabling vgs.updates for its page shots is allowed" ok ipc shell setPluginEnabled vgs.updates true
+  expect_poll "the updates service reads the planted snapshot" 6 updates_pending
+  expect "the updates service runs no check" False updates_checking
+  close_notices
+  expect "the Settings window opens for the Updates page" ok ipc shell summon "$settings_kind" vgs.settings '{}'
+  expect_poll "the Settings window maps for the Updates page" 1 settings_count
+  setup_tab_page vgs.updates
+  park_pointer
+  expect_poll "the Updates page draws no Setup tab before its Settings shot" '["Settings", "Details"]' updates_tabs
+  take "updates-$1-settings"
+  page_details
+  at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" || at=""
+  [[ $at == "["* ]] || fail "the Updates Details tab did not scroll to its top: ${at:-no reply}"
+  park_pointer
+  expect_poll "the Updates page draws no Setup tab before its Details shot" '["Settings", "Details"]' updates_tabs
+  take "updates-$1-details"
+  settings_close
+  expect "the updates service ran no check" False updates_checking
+  for command in "${updates_requirement_standins[@]}"; do
+    rm -f -- "${shim:?}/$command"
+  done
+  tree_rescan "the Updates requirement stand-ins are removed"
+}

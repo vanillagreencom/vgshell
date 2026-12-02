@@ -17,6 +17,7 @@ set -euo pipefail
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
 helper="$repo/scripts/smoke/shot.sh"
+scenes_dir="$repo/scripts/shots/scenes"
 
 # The EXIT trap is armed only on the directory mktemp made: an empty or
 # non-directory answer never reaches rm -rf.
@@ -31,7 +32,7 @@ ok() { printf '  ok    %s\n' "$*"; }
 fail() { failures=$((failures + 1)); printf '  FAIL  %s\n' "$*"; }
 
 # A failed producer must publish no rows, even when it wrote partial output.
-if python3 - "$repo/scripts/sandbox-shots.sh" "$BASH" <<'PYCAUSE'
+if python3 - "$scenes_dir/jarvis-causes.sh" "$BASH" <<'PYCAUSE'
 from pathlib import Path
 import subprocess
 import sys
@@ -84,7 +85,7 @@ import subprocess
 import sys
 
 repo, scratch, bash = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-text = (repo / "scripts/sandbox-shots.sh").read_text()
+text = (repo / "scripts/shots/scenes/googledrive.sh").read_text()
 start = text.index('    local confirmation="$cs/confirmation"\n')
 end = text.index('    rm -- "$home/googledrive-', start)
 block = text[start:end]
@@ -168,7 +169,7 @@ import sys
 repo, scratch, bash, node = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 host_rclone = shutil.which("rclone")
 assert host_rclone is not None, "rclone=missing"
-scene = (repo / "scripts/sandbox-shots.sh").read_text()
+scene = (repo / "scripts/shots/scenes/googledrive.sh").read_text()
 harness = (repo / "scripts/smoke/harness.sh").read_text()
 start = harness.index("py_reply() {")
 reader = harness[start:harness.index("\n}\n", start) + 3]
@@ -394,7 +395,7 @@ sed -n '/^at_centre() {/,/^}/p; /^click_in() {/,/^}/p' "$repo/scripts/smoke/harn
 click_case() {
   env -i PATH="$PATH" bash -c '
 set -euo pipefail
-# loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+# loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
 source "$1"
 ipc() { printf "%s\n" "[20, 30, 40, 20]"; }
 surface_box() { printf "%s\n" "[100, 200, 800, 600]"; }
@@ -424,7 +425,7 @@ bar_reveal_case() { # HELPER SIDE X BUTTON
   rm -f -- "$tmp/bar-clicks" "$tmp/bar-ready" "$tmp/bar-hovered" "$tmp/bar-target"
   env -i PATH="$tmp/bin:$PATH" T="$tmp" SIDE="$side" X="$x" "$BASH" -c '
 set -euo pipefail
-# loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+# loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
 source "$1"
 bar_key() { echo bar; }
 smoke_poll_tries() { smoke_poll_n=6; }
@@ -501,7 +502,7 @@ panel_case() { # HELPER
       status=0
       state="$(env -i PATH="$PATH" REPLY="$response" STATUS="$expected_status" "$BASH" -c '
 set -euo pipefail
-# loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+# loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
 source "$1"
 locked_id=vgs.tailscale
 ipc() { printf "%s\n" "$REPLY"; return "$STATUS"; }
@@ -534,7 +535,7 @@ sed -n '/^monitor_size() {/p; /^bar_settled_judge() {/,/^}/p' "$repo/scripts/smo
 size_case() {
   env -i PATH="$PATH" bash -c '
 set -euo pipefail
-# loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+# loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
 source "$1"
 py_reply() { python3 -c "$@"; }
 for scale in 1 2; do
@@ -1683,16 +1684,20 @@ scene_continuation_case() {
   dir="$(mktemp -d "$tmp/scene-continuation.XXXXXX")" || return 1
   mkdir -p "$dir/bin" "$dir/shots"
   for tool in wc awk tr; do ln -s "$(command -v "$tool")" "$dir/bin/$tool"; done
-  python3 - "$script" "$dir/runner.sh" "$repo/scripts/smoke/devices.sh" <<'PY'
+  python3 - "$script" "$dir/runner.sh" "$repo/scripts/smoke/devices.sh" "$scenes_dir" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
-start = text.index('scene_screensaver() {')
-end = text.index('\n# The setup each scene needs', start)
-tail = text.index('# The first shot is the bare desktop;')
-power, = re.findall(r'^scene_power\(\) \{.*?^\}', text, re.M | re.S)
-ready, = re.findall(r'^devices_ready\(\) \{.*?^\}', open(sys.argv[3]).read(), re.M | re.S)
-scene_run, = re.findall(r'^shots_scene_run\(\) \{.*?^\}', text, re.M | re.S)
-open(sys.argv[2], 'w').write('\n'.join((power, ready, scene_run, text[start:end], text[tail:])))
+from pathlib import Path
+directory = Path(sys.argv[4])
+def function(name, source):
+    body, = re.findall(r'^' + name + r'\(\) \{.*?^\}', source, re.M | re.S)
+    return body
+blocks = [function("scene_screensaver", (directory / "screensaver.sh").read_text()),
+          function("scene_power", (directory / "power.sh").read_text()),
+          function("devices_ready", Path(sys.argv[3]).read_text()),
+          function("shots_scene_run", text),
+          text[text.index('\npark_pointer\ntake "00-desktop"\n'):]]
+Path(sys.argv[2]).write_text('\n'.join(blocks))
 PY
   : >"$dir/auth.log"
   env -i PATH="$dir/bin" "$BASH" -c '
@@ -1802,15 +1807,17 @@ tailscale_stop_case() { # SCRIPT FAULT STATUS TEARDOWN
   mkdir -p -- "$dir/shots" "$dir/sandbox" "$dir/shim" "$dir/root/usr/bin" "$dir/bin"
   : >"$dir/shim/tailscale"
   : >"$dir/auth.log"
-  python3 - "$script" "$dir/runner.sh" <<'PY'
+  python3 - "$script" "$dir/runner.sh" "$scenes_dir/launcher.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 names = ('scene_tailscale-section', 'tailscale_section_shots', 'tailscale_section_take', 'shots_scene_run', 'shots_baseline_safety')
 bodies = [re.findall(r'^' + re.escape(n) + r'\(\) \{.*?^\}', text, re.M | re.S) for n in names]
 assert all(len(b) == 1 for b in bodies), 'tailscale-stop-extraction'
 tail = text.index('\npark_pointer\ntake "00-desktop"\n')
-open(sys.argv[2], 'w').write('\n'.join([b[0] for b in bodies] + [text[tail:]]))
+end = text.index("\n# Sourced by scripts/sandbox-shots.sh.", tail)
+open(sys.argv[2], 'w').write('\n'.join([b[0] for b in bodies] + [text[tail:end]]))
 # The Launcher heredoc is a shipped multiline BASH_COMMAND producer.
+text = open(sys.argv[3]).read()
 start = text.index('  python3 - "$theme_file" <<' + "'PYLAUNCHER'")
 end = text.index('\nPYLAUNCHER', start) + len('\nPYLAUNCHER')
 open(sys.argv[2].replace('runner.sh', 'multiline.sh'), 'w').write(text[start + 2:end] + '\n')
@@ -1874,7 +1881,9 @@ multiline 1 no
 arith 1 no
 TAILSCALE_STOP_CASES
 }
-if tailscale_stop_cases "$repo/scripts/sandbox-shots.sh"; then
+tailscale_stop_source="$tmp/tailscale-stop-source.sh"
+cat -- "$repo/scripts/sandbox-shots.sh" "$scenes_dir/tailscale-section.sh" >"$tailscale_stop_source"
+if tailscale_stop_cases "$tailscale_stop_source"; then
   ok "a failed Tailscale section step is recorded, runs the scene's teardown and fails the run"
 else
   fail "Tailscale section stop contract"
@@ -1889,7 +1898,7 @@ tailscale_stop_controls=(
 for (( i = 0; i < ${#tailscale_stop_controls[@]}; i += 4 )); do
   label="${tailscale_stop_controls[i + 1]}"
   tailscale_stop_mutant="$tmp/tailscale-stop-mutant.sh"
-  mutate "$repo/scripts/sandbox-shots.sh" "${tailscale_stop_controls[i + 2]}" "${tailscale_stop_controls[i + 3]}" "$tailscale_stop_mutant" || { fail "control: $label could not be planted"; continue; }
+  mutate "$tailscale_stop_source" "${tailscale_stop_controls[i + 2]}" "${tailscale_stop_controls[i + 3]}" "$tailscale_stop_mutant" || { fail "control: $label could not be planted"; continue; }
   if tailscale_stop_cases "$tailscale_stop_mutant" "${tailscale_stop_controls[i]}"; then fail "control: $label stayed green"; else ok "control: $label"; fi
 done
 
@@ -1981,7 +1990,9 @@ return|false true|0|true false|none
 return|false true|0|false false|none
 CAPTURE_SCENE_CASES
 }
-if capture_scene_cases "$repo/scripts/sandbox-shots.sh"; then
+capture_scene_source="$tmp/capture-scene-source.sh"
+cat -- "$repo/scripts/sandbox-shots.sh" "$scenes_dir/capture.sh" >"$capture_scene_source"
+if capture_scene_cases "$capture_scene_source"; then
   ok "scene_capture returns Capture as it found it, and a refused placement fails once with no frame"
 else
   fail "scene_capture found-state contract"
@@ -1997,7 +2008,7 @@ capture_scene_controls=(
 for (( i = 0; i < ${#capture_scene_controls[@]}; i += 4 )); do
   label="${capture_scene_controls[i + 1]}"
   capture_scene_mutant="$tmp/capture-scene-mutant.sh"
-  mutate "$repo/scripts/sandbox-shots.sh" "${capture_scene_controls[i + 2]}" "${capture_scene_controls[i + 3]}" "$capture_scene_mutant" || { fail "control: $label could not be planted"; continue; }
+  mutate "$capture_scene_source" "${capture_scene_controls[i + 2]}" "${capture_scene_controls[i + 3]}" "$capture_scene_mutant" || { fail "control: $label could not be planted"; continue; }
   if capture_scene_cases "$capture_scene_mutant" "${capture_scene_controls[i]}" >/dev/null; then fail "control: $label stayed green"; else ok "control: $label"; fi
 done
 
@@ -2007,11 +2018,14 @@ done
 displays_geometry_case() { # SCRIPT
   local script="$1" dir status=0
   dir="$(mktemp -d "$tmp/displays-geometry.XXXXXX")" || return 1
-  python3 - "$script" "$repo/scripts/smoke/harness.sh" "$dir/scene.sh" <<'PY'
+  python3 - "$script" "$repo/scripts/smoke/harness.sh" "$dir/scene.sh" "$repo/scripts/sandbox-shots.sh" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
 harness = open(sys.argv[2]).read()
-blocks = [text[text.index('system_shown() {'):text.index('\nsound_lists_player() {')]]
+from pathlib import Path
+main = Path(sys.argv[4]).read_text()
+start = main.index("\nsystem_shown() {")
+blocks = [text, main[start:main.index("\n}\n", start) + 3]]
 for start, end in [('py_reply() {', '\n# jarvis_ready'), ('expect() {', '\n# rescan LABEL'), ('hypr_lua_save() {', '\n# The key capture rows')]:
     offset = harness.index(start)
     blocks.append(harness[offset:harness.index(end, offset)])
@@ -2039,6 +2053,7 @@ PY
     set -euo pipefail
     source "$D/scene.sh"
     sandbox="$D" home="$D/home" shim="$D/shim"
+    scene_system_init
     ipc_timeout_log="$sandbox/ipc-timeout.log"
     mkdir -p "$home/.local/state/vgshell/plugins/vgs.displays" "$home/.config/hypr" "$shim"
     printf "#!/usr/bin/env bash\nexit 1\n" >"$shim/hyprctl.real"
@@ -2072,7 +2087,7 @@ PY
       fi
     }
     assert_geometry() {
-      # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+      # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
       python3 - "$@" <<PY
 import json, sys
 m, = json.load(open(sys.argv[1]))
@@ -2149,13 +2164,13 @@ PY
   ' >"$dir/out" 2>"$dir/err" || status=$?
   [[ $status == 0 ]]
 }
-if displays_geometry_case "$repo/scripts/sandbox-shots.sh"; then
+if displays_geometry_case "$scenes_dir/system.sh"; then
   ok "Displays keeps exact geometry across a reload after agreement, restores it, and refuses capture without agreement"
 else
   fail "Displays keeps exact geometry across a reload after agreement, restores it, and refuses capture without agreement"
 fi
 displays_mutant="$tmp/displays-without-wait.sh"
-python3 - "$repo/scripts/sandbox-shots.sh" "$displays_mutant" <<'PY'
+python3 - "$scenes_dir/system.sh" "$displays_mutant" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
 lines = text.splitlines(keepends=True)
@@ -2172,7 +2187,7 @@ else
   ok "control: Displays without its wait fails geometry"
 fi
 displays_mutant="$tmp/displays-without-saved-rule.sh"
-if mutate "$repo/scripts/sandbox-shots.sh" '      printf '\''%s\n'\'' "$displays_output_rule" >>"$home/.config/hypr/hyprland.lua"' '      :' "$displays_mutant"; then
+if mutate "$scenes_dir/system.sh" '      printf '\''%s\n'\'' "$displays_output_rule" >>"$home/.config/hypr/hyprland.lua"' '      :' "$displays_mutant"; then
   if displays_geometry_case "$displays_mutant"; then
     fail "control: Displays without its saved rule stayed green"
   else
@@ -2192,7 +2207,8 @@ fi
 # harness, which, with no Wayland socket in the environment, exits 77.
 shots_repo="$tmp/shots-repo"
 mkdir -p "$shots_repo/scripts" "$shots_repo/shell/plugins/vgs.bar" "$shots_repo/bin" "$shots_repo/config" "$shots_repo/themes" "$shots_repo/tmp"
-mkdir -p "$shots_repo/scripts/smoke"
+mkdir -p "$shots_repo/scripts/smoke" "$shots_repo/scripts/shots"
+cp -R -- "$scenes_dir" "$shots_repo/scripts/shots/"
 for smoke_helper in "$repo"/scripts/smoke/*; do
   [[ ${smoke_helper##*/} == harness.sh ]] || ln -s "$smoke_helper" "$shots_repo/scripts/smoke/${smoke_helper##*/}"
 done
@@ -2287,6 +2303,23 @@ for n in "${!scene_arity[@]}"; do
   if scene_case "$repo/scripts/sandbox-shots.sh" "$label" "$status" "$line" "${args[@]}"; then ok "$label"; else fail "$label"; fi
 done
 
+# Discover a file created after the runner was copied. The name also
+# appears in help and the refusal for another unknown name.
+printf '%s\n' 'scene_fixture-discovered() { :; }' >"$shots_repo/scripts/shots/scenes/fixture-discovered.sh"
+if scene_case "$repo/scripts/sandbox-shots.sh" "a new scene is discovered" 77 "qml-smoke: status=not-measured" fixture-discovered &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "an unknown scene is refused" 2 "sandbox-shots: refused: scene=fixture-unknown reason=unknown" fixture-unknown &&
+   grep -Eq '^Known scenes: .*\bfixture-discovered\b' "$tmp/scene.err" &&
+   "$BASH" "$shots_repo/scripts/sandbox-shots.sh" --help | grep -Eq '^Scenes: .*\bfixture-discovered\b'; then
+  ok "a new file becomes a scene and appears in help and unknown-scene refusals"
+else
+  fail "scene file discovery or unknown-scene diagnostic"
+fi
+if scene_case "$repo/scripts/sandbox-shots.sh" "ledger in tmp itself" 2    "shot: refused: reason=out-dir-outside-tmp value=$shots_repo/tmp"    --baseline-side before --baseline-ledger "$shots_repo/tmp/ledger.jsonl" settings; then
+  ok "a ledger directly in tmp refuses on stderr before starting a sandbox"
+else
+  fail "ledger containment diagnostic"
+fi
+
 # Drive the production assertion boundary and closing verdict without
 # starting a compositor. Commands below are fixtures, never replacements
 # for expect, reader_stderr, verdict.sh or the baseline decision.
@@ -2299,6 +2332,8 @@ import sys
 
 repo, scratch, bash = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 source = (repo / "scripts/sandbox-shots.sh").read_text()
+for scene_file in ("settings", "outdated", "theme-previews", "system", "tooltip-link", "restart-owed", "power"):
+    source += "\n" + (repo / f"scripts/shots/scenes/{scene_file}.sh").read_text()
 harness = (repo / "scripts/smoke/harness.sh").read_text()
 jarvis = (repo / "scripts/smoke/jarvis-console.sh").read_text()
 power = (repo / "scripts/smoke/power-fakes.sh").read_text()
@@ -2321,6 +2356,9 @@ scene=$5 mode=$6 label=$7 got_fixture=$8 want_fixture=$9
 sandbox=${10} SHOT_DIR=${10} auth_log=${10}/auth ipc_timeout_log=${10}/timeout
 home="$sandbox/home" repo="$sandbox/repo" rt_dir="$VGSHELL_WORLD_ROOT/runtime/owned/vs.${sandbox##*.}"
 dependency=${17} settings_kind=window
+script_hash="$(sha256sum -- "$self")"
+script_hash="${script_hash%% *}"
+shots_source_args=("$script_hash" gallery "${18}" "${19}")
 mkdir -p "$sandbox"
 jarvis_asks_home="$sandbox"
 shim="$sandbox/shim" power_display_wake_saved="$sandbox/power-display-wake"
@@ -2335,6 +2373,9 @@ source "${13}"
 source "${15}"
 source "${16}"
 unmeasured=0 smoke_poll_scope=0 smoke_poll_bound_ms=200
+cleanup() { printf 'fixture cleanup status=%s\n' "$1" >&2; }
+trap 'cleanup "$?"' EXIT
+trap 'trap - EXIT; cleanup 143; exit 143' TERM
 shots_baseline_start
 reading() {
   case "$kind" in
@@ -2384,6 +2425,7 @@ hypr() {
 }
 probe() {
   case "$kind" in
+    interrupted) kill -TERM "$BASHPID" ;;
     timeout) : >"$ipc_timeout_log"; printf 'latched\n' >"$ipc_timeout_log"; expect_poll "$label" "$want_fixture" reading ;;
     poll) expect_poll "$label" "$want_fixture" reading ;;
     safety) shots_baseline_safety expect "$label" "$want_fixture" reading ;;
@@ -2405,7 +2447,8 @@ shots_scene_run probe
 source "${14}"
 ''')
 tail = root / "closing.sh"
-tail.write_text(source[source.index("# No scene may authenticate against the host user:"):])
+runner_source = (repo / "scripts/sandbox-shots.sh").read_text()
+tail.write_text(runner_source[runner_source.index("# No scene may authenticate against the host user:"):])
 
 def prepare(text, name):
     script = root / (name + ".sh")
@@ -2427,7 +2470,7 @@ def prepare(text, name):
     blocks.append(next(line for line in jarvis.splitlines() if line.startswith("jarvis_asks_refresh()")))
     blocks.extend(function(owner, power) for owner in
                   ("power_display_wake_set", "power_display_wake_transport", "power_display_wake_end"))
-    blocks.extend(next(line for line in text.splitlines() if line.startswith(key + "="))
+    blocks.extend(next(line.strip() for line in text.splitlines() if line.strip().startswith(key + "="))
                   for key in ("displays_output", "displays_output_rule"))
     readers.write_text("\n".join(blocks) + "\n")
     operations = root / (name + "-operations.sh")
@@ -2456,7 +2499,10 @@ def prepare(text, name):
     return script, boundary, readers, operations
 
 def run(pair, side, ledger, kind="assertion", scene="gallery", mode="dark",
-        label="fixture-value", got="old", want="expected", dependency="none"):
+        label="fixture-value", got="old", want="expected", dependency="none", scene_source=None):
+    import hashlib
+    scene_source = scene_source or repo / "scripts/shots/scenes/gallery.sh"
+    scene_hash = hashlib.sha256(scene_source.read_bytes()).hexdigest()
     world = root / ("world-" + str(run.serial))
     sandbox = world / "tmp" / ("vgshell-smoke.identity" + str(run.serial))
     run.serial += 1
@@ -2467,7 +2513,7 @@ def run(pair, side, ledger, kind="assertion", scene="gallery", mode="dark",
     return subprocess.run([bash, str(driver), str(pair[0]), side, str(ledger), kind,
                            scene, mode, label, paths(got), paths(want), str(sandbox),
                            str(repo / "scripts/smoke/verdict.sh"), str(assertions), str(pair[1]), str(tail),
-                           str(pair[2]), str(pair[3]), dependency],
+                           str(pair[2]), str(pair[3]), dependency, str(scene_source), scene_hash],
                           env={"PATH": os.environ["PATH"], "HOME": str(world), "LC_ALL": "C",
                                "VGSHELL_WORLD_ROOT": str(world)},
                           capture_output=True, text=True, timeout=10)
@@ -2604,9 +2650,25 @@ def suite(text, name):
     assert run(pair, "after", damaged, got="expected").returncode == 1, "ledger-hash"
     unsealed = root / (name + "-unsealed.jsonl")
     unsealed.write_text(records[0] + "\n")
-    assert run(pair, "after", unsealed).returncode == 1, "unsealed"
+    refused = run(pair, "after", unsealed)
+    assert refused.returncode == 1 and "cause=unsealed" in refused.stderr, ("unsealed", refused)
+    failed = root / (name + "-failed-before.jsonl")
+    result = run(pair, "before", failed, kind="operation")
+    assert result.returncode == 1 and "baseline=unsealed" in result.stderr and not failed.read_bytes(), (
+        "failed-before-unsealed", result)
+    assert "fixture cleanup status=1\n" in result.stderr, ("failed-before-cleanup", result)
+    assert "cause=unsealed" in run(pair, "after", failed).stderr, "empty-unsealed"
+    interrupted = root / (name + "-interrupted-before.jsonl")
+    result = run(pair, "before", interrupted, kind="interrupted")
+    assert result.returncode == 143 and "fixture cleanup status=143\n" in result.stderr and "baseline=unsealed" in result.stderr, (
+        "interrupted-before-cleanup", result)
+    changed_scene = root / (name + "-changed-gallery.sh")
+    changed_scene.write_text((repo / "scripts/shots/scenes/gallery.sh").read_text() + "\n# changed scene\n")
+    refused = run(pair, "after", ledger, got="expected", scene_source=changed_scene)
+    assert refused.returncode == 1 and "cause=seal-mismatch" in refused.stderr, ("scene-hash", refused)
     wrong = prepare(text + "\n# different harness\n", name + "-wrong")
-    assert run(wrong, "after", ledger).returncode == 1, "script-hash"
+    refused = run(wrong, "after", ledger, got="expected")
+    assert refused.returncode == 1 and "cause=seal-mismatch" in refused.stderr, ("script-hash", refused)
     absent = root / (name + "-absent.jsonl")
     assert run(pair, "after", absent).returncode == 1, "unreadable-ledger"
     fifo = root / (name + "-fifo.jsonl")
@@ -2622,7 +2684,7 @@ controls = (
      'elif true; then', "same-omission"),
     ("exact-match", 'elif [[ -z ${shots_baseline_keys["$key"]+known} ]]; then',
      'elif false; then', "changed-key"),
-    ("seal", 'if seal != {"script": script_hash, "sha256": hashlib.sha256(body).hexdigest()}:',
+    ("seal", 'if seal != {**binding, "sha256": hashlib.sha256(body).hexdigest()}:',
      'if False:', "ledger-hash"),
     ("planted-control", '${label:-} != control:*', 'true', "ordinary-failure"),
     ("observation", "shell:hide|shell:summon|", "smoke:noticeFocused|shell:hide|shell:summon|", "observation-eligible"),
@@ -2651,6 +2713,131 @@ else
   fail "sealed baseline assertions or their must-fail controls"
 fi
 
+# Drive the real info scene with a semantic label and real modal reads at
+# the IPC boundary. A plain explanation has no page-link paragraph.
+if python3 - "$repo" "$tmp" "$BASH" <<'PYINFO_SCENE'
+from pathlib import Path
+import subprocess
+import sys
+
+repo, scratch, bash = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+runner = (repo / "scripts/sandbox-shots.sh").read_text()
+def function(name):
+    start = runner.index("\n" + name + "() {") + 1
+    return runner[start:runner.index("\n}\n", start) + 3]
+helpers = scratch / "info-helpers.sh"
+helpers.write_text("\n".join(function(name) for name in ("info_entry", "info_close_click", "shots_baseline_safety")))
+fixture = r"""
+set -euo pipefail
+source "$1"
+source "$2"
+tree="$3" settings_kind=window info_entries=(vgs.updates:rebootNotice) click_pane=""
+park_pointer() { :; }
+settings_close() { [[ $shown == false ]]; }
+settings_tab_text() { echo Settings; }
+settings_count() { echo 1; }
+settings_page() { printf '"vgs.updates"\n'; }
+page_status() { :; }
+py_reply() { python3 -c "$@"; }
+fail() { echo "$*" >&2; exit 1; }
+expect() {
+  local label="$1" want="$2" got
+  shift 2
+  got="$("$@")" || return
+  [[ $got == "$want" ]] || fail "$label: got $got want $want"
+}
+expect_poll() { expect "$@"; }
+take() { [[ $shown == true && $1 == info-dark-vgs.updates-rebootNotice ]]; echo "$1"; }
+ipc() {
+  case "$*" in
+    "shell summon "*|"smoke invokeInstance "*|"shell hide "*) echo ok ;;
+    "smoke readInstance window vgs.settings shownPage") printf '"vgs.updates/Settings"\n' ;;
+    "smoke helpLabelRead window vgs.settings Reboot notice infoOpen") printf '%s\n' "$shown" ;;
+    "smoke helpParagraphGeometry window vgs.settings Reboot notice ") echo absent ;;
+    "smoke popupItemGeometry window vgs.settings Dialog Reboot notice Button Close")
+      [[ $shown == true ]] && echo '[0,0,20,20]' ;;
+    *) return 19 ;;
+  esac
+}
+settings_press() { [[ $* == '--type SemanticLabel Reboot notice SettingField Reboot notice' ]] && shown=true; }
+at_centre() { [[ $* == 'vgs:dialog [0,0,20,20]' ]] && echo '10 10'; }
+click() { [[ $* == '10 10' && $shown == true ]] && shown=false; }
+shown=false
+scene_info-dialog dark
+"""
+scene = repo / "scripts/shots/scenes/info-dialog.sh"
+def run(path):
+    return subprocess.run([bash, "-c", fixture, "_", str(helpers), str(path), str(repo)],
+                          capture_output=True, text=True, timeout=10)
+good = run(scene)
+assert good.returncode == 0 and good.stdout == "info-dark-vgs.updates-rebootNotice\n", good
+for good, old, message in (
+    ('settings_press --type SemanticLabel "$label"', 'settings_press --type InfoButton "About $label"', "the click on"),
+    ('helpLabelRead window vgs.settings "$1" infoOpen', 'helpParagraphGeometry window vgs.settings "$1" ""', "info opens: got absent want shown"),
+):
+    text = scene.read_text()
+    assert good in text, good
+    mutant = scratch / "info-scene-mutant.sh"
+    mutant.write_text(text.replace(good, old))
+    result = run(mutant)
+    assert result.returncode != 0 and message in result.stderr, result
+PYINFO_SCENE
+then
+  ok "info scene presses the displayed label and observes the open and closed modal"
+else
+  fail "info scene semantic label or modal reads"
+fi
+
+# A product can expose scanRevision through an IPC component. Exercise
+# both scan replies and prove that a numbered scan reaches its revision.
+if python3 - "$repo" "$BASH" <<'PYSCAN'
+from pathlib import Path
+import subprocess
+import sys
+
+repo, bash = Path(sys.argv[1]), sys.argv[2]
+runner = (repo / "scripts/sandbox-shots.sh").read_text()
+harness = (repo / "scripts/smoke/harness.sh").read_text()
+def function(name, text):
+    start = text.index("\n" + name + "() {") + 1
+    return text[start:text.index("\n}\n", start) + 3]
+fixture = r"""
+set -euo pipefail
+ipc() {
+  case "$*" in
+    "shell rescanPlugins") printf '%s\n' "$protocol" ;;
+    "shell scanRevision") printf '%s\n' "$landed" ;;
+  esac
+}
+fail() { echo "$*" >&2; exit 1; }
+shots_baseline_safety() { "$@"; }
+expect_poll() {
+  local label="$1" want="$2" got
+  shift 2
+  got="$("$@")"
+  [[ $got == "$want" ]] || fail "$label: got $got want $want"
+  echo "$got"
+}
+expect() { expect_poll "$@"; }
+tree_has() { return 1; }
+protocol="$1" landed="$2"
+tree_rescan 'Jarvis fixture scan'
+"""
+for reply, revision, status, output in (
+    ("ok", 0, 0, ""), ("ok scan=2", 2, 0, "landed\n"), ("busy scan=3", 4, 0, "landed\n"),
+    ("ok scan=3", 2, 1, ""), ("refused", 0, 1, ""),
+):
+    result = subprocess.run([bash, "-c", function("tree_rescan", runner) + "\n" +
+        function("scan_landed", harness) + "\n" + fixture, "_", reply, str(revision)],
+        capture_output=True, text=True, timeout=10)
+    assert (result.returncode, result.stdout) == (status, output), (reply, result)
+PYSCAN
+then
+  ok "scene scans use the live reply and require numbered scans to land"
+else
+  fail "scene scan protocol"
+fi
+
 # Controls, four fields each: label, the refusal's text, which must match
 # once, its replacement, and the refused case. A copy with that refusal
 # planted away must send the case's arguments on to the harness, which
@@ -2661,13 +2848,13 @@ shots_controls=(
   "  if ! scene_ships \"\$scene\"; then" "  if false; then"
   "a checkout with the Settings plugin refuses the manager scene"
   "the manager's scene is not read"
-  "    settings|manager) [[ \$1 == \"\$manager_scene\" ]] ;;" "    settings|manager) true ;;"
+  'scene_manager_ships() { [[ $manager_scene == manager ]]; }' 'scene_manager_ships() { true; }'
   "a checkout with the Settings plugin refuses the manager scene"
   "a scene's plugin is not looked for"
   "[[ -f \$tree/shell/plugins/\$id/manifest.json ]] || return 1" "true || return 1"
   "a checkout without the Dev Tools plugin refuses the devtools scene"
   "the polkit scene's plugin is not looked for"
-  "    polkit) ships_plugin vgs.polkit ;;" "    polkit) true ;;"
+  'scene_polkit_ships() { ships_plugin vgs.polkit; }' 'scene_polkit_ships() { true; }'
   "a revision without the polkit plugin refuses the polkit scene"
   "a refused scale goes on to the harness"
   "refused: scale=%s\\n' \"\$scale\" >&2; exit 2; }" "refused: scale=%s\\n' \"\$scale\" >&2; }"
@@ -2676,7 +2863,7 @@ shots_controls=(
   "refused: theme-card=%s\\n' \"\$theme_card\" >&2; exit 2; }" "refused: theme-card=%s\\n' \"\$theme_card\" >&2; }"
   "a theme card that is no catalog name is refused"
   "a theme card the catalog lacks goes on to the harness"
-  "if [[ \$scene == theme-browser && ! -f \$tree/themes/catalog/\$theme_card/theme.json ]]; then" "if false; then"
+  '[[ -f $tree/themes/catalog/$theme_card/theme.json ]] || {' 'true || {'
   "a theme card the catalog lacks is refused"
   "a catalog mode is looked for in the checkout"
   "-f \$tree/themes/catalog/\${mode#catalog-}/theme.json" "-f \$checkout/themes/catalog/\${mode#catalog-}/theme.json"
@@ -2693,13 +2880,21 @@ for (( i = 0; i < ${#shots_controls[@]}; i += 4 )); do
   label="${shots_controls[i]}"; target="${shots_controls[i + 3]}"
   if [[ -z ${scene_at[$target]+set} ]]; then fail "control: $label names no case: $target"; continue; fi
   args=("${scene_cases[@]:${scene_at[$target]} + 3:${scene_argc[$target]}}")
-  if python3 -c '
-import sys
-src, dst, needle, replacement = sys.argv[1:]
-text = open(src).read()
-assert text.count(needle) == 1, "the refusal must match once"
-open(dst, "w").write(text.replace(needle, replacement))' "$repo/scripts/sandbox-shots.sh" "$shots_mutant" "${shots_controls[i + 1]}" "${shots_controls[i + 2]}"; then
-    if scene_case "$shots_mutant" "control: $label" 77 "qml-smoke: status=not-measured" "${args[@]}"; then ok "control: $label"; else fail "control: $label did not take '$target' on to the harness"; fi
+  script="$repo/scripts/sandbox-shots.sh"
+  control_source="$script"
+  case $label in
+    "the manager's scene is not read") control_source="$scenes_dir/manager.sh" ;;
+    "the polkit scene's plugin is not looked for") control_source="$scenes_dir/polkit.sh" ;;
+    "a theme card the catalog lacks goes on to the harness") control_source="$scenes_dir/theme-browser.sh" ;;
+  esac
+  if mutate "$control_source" "${shots_controls[i + 1]}" "${shots_controls[i + 2]}" "$shots_mutant"; then
+    if [[ $control_source == "$script" ]]; then
+      script="$shots_mutant"
+    else
+      cp -- "$shots_mutant" "$shots_repo/scripts/shots/scenes/${control_source##*/}"
+    fi
+    if scene_case "$script" "control: $label" 77 "qml-smoke: status=not-measured" "${args[@]}"; then ok "control: $label"; else fail "control: $label did not take '$target' on to the harness"; fi
+    if [[ $control_source == "$scenes_dir/"* ]]; then cp -- "$control_source" "$shots_repo/scripts/shots/scenes/"; fi
   else
     fail "control: $label could not be planted"
   fi
@@ -2928,9 +3123,9 @@ mkdir -p -- "$catalog_export" "$catalog_sandbox"
 ) || fail "the catalog revision could not be exported and copied"
 rm -rf -- "${catalog_export:?}"
 printf 'wallpaper\n' >"$tmp/catalog-wallpaper.png"
-# catalog_extract NAME FILE: the body of the function NAME in sandbox-shots.sh.
+# catalog_extract SOURCE NAME FILE: extract one function from SOURCE.
 catalog_extract() {
-  python3 - "$repo/scripts/sandbox-shots.sh" "$1" "$2" <<'PY'
+  python3 - "$@" <<'PY'
 import sys
 src, name, dst = sys.argv[1:]
 text = open(src).read()
@@ -2967,7 +3162,7 @@ catalog_run() {
     mkdir -p -- "$home/.config/vgshell"
     expect_poll() { :; }
     theme_idle() { echo idle; }
-    # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+    # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$5"
     eval "$6"
   ' _ "$catalog_sandbox" "$catalog_repo" "$home" "$tmp/catalog-wallpaper.png" "$1" "$2"
@@ -2988,9 +3183,9 @@ mode_case() {
 }
 preview_reader="$tmp/preview-package.sh"
 mode_reader="$tmp/set-mode.sh"
-catalog_extract preview_package "$preview_reader"
-catalog_extract set_mode "$mode_reader"
-catalog_extract capture_mode_name "$tmp/mode-name.sh"
+catalog_extract "$scenes_dir/theme-previews.sh" preview_package "$preview_reader"
+catalog_extract "$repo/scripts/sandbox-shots.sh" set_mode "$mode_reader"
+catalog_extract "$repo/scripts/sandbox-shots.sh" capture_mode_name "$tmp/mode-name.sh"
 cat -- "$tmp/mode-name.sh" >>"$mode_reader"
 if preview_case "$preview_reader"; then ok "a revision's preview package holds its catalog values"; else fail "a revision's preview package holds its catalog values"; fi
 if mode_case "$mode_reader" catalog-demo demo; then ok "a revision's catalog mode holds its catalog values"; else fail "a revision's catalog mode holds its catalog values"; fi
@@ -3017,7 +3212,7 @@ done
 observer_render() { # TREE_HELPER TARGET MODE
   env -i PATH="/usr/bin:/bin" HOME="$tmp" "$BASH" -c '
     set -euo pipefail
-    # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+    # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$1"
     tree_smoke_observer "$2" "$3" "$4"
   ' _ "$1" "$repo" "$2" "$3"
@@ -3134,6 +3329,8 @@ import tempfile
 
 repo, scratch, bash = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 source = (repo / 'scripts/sandbox-shots.sh').read_text()
+for scene_file in ("clone-voice", "dictation-setup", "notifications", "power"):
+    source += "\n" + (repo / f"scripts/shots/scenes/{scene_file}.sh").read_text()
 harness = (repo / 'scripts/smoke/harness.sh').read_text()
 devices = (repo / 'scripts/smoke/devices.sh').read_text()
 registry = re.search(r'(?m)^device_stand_in_names=\([^)]*\)', devices).group()
@@ -3482,7 +3679,7 @@ def tab_case(text, reply, ipc_status, click_status, expected, clicked):
     world = Path(tempfile.mkdtemp(prefix='capture-tabs-', dir=scratch))
     runner = world / 'case.sh'
     runner.write_text('set -euo pipefail\nworld=$1 reply=$2 ipc_status=$3 click_status=$4\n' +
-        functions(text, ('settings_tab_click',)) + r'''
+        functions(harness, ('settings_tab_click',)) + r'''
 ipc() {
   [[ $* == 'smoke revealText window vgs.settings QQuickTabButton Setup' ]] || return 99
   printf '%s\n' "$reply"
@@ -3516,11 +3713,11 @@ then ok "capture scenes isolate theme targets, release failed setup, enable Noti
 # The tree ships Power's section, whose shots, its page's among them,
 # follow the panel's.
 power_scene="$tmp/power-scene.sh"
-catalog_extract scene_power "$power_scene"
+catalog_extract "$scenes_dir/power.sh" scene_power "$power_scene"
 power_charge_scene="$tmp/power-charge-scene.sh"
-catalog_extract power_shot_charge_limits "$power_charge_scene"
+catalog_extract "$scenes_dir/power.sh" power_shot_charge_limits "$power_charge_scene"
 power_charge_take="$tmp/power-charge-take.sh"
-catalog_extract power_shot_charge_take "$power_charge_take"
+catalog_extract "$scenes_dir/power.sh" power_shot_charge_take "$power_charge_take"
 power_tree="$tmp/power-tree"
 mkdir -p "$power_tree/shell/plugins/vgs.power"
 : >"$power_tree/shell/plugins/vgs.power/Pane.qml"
@@ -3529,11 +3726,11 @@ power_scene_case() { # SCENE [WANT [TREE]]
   local want="${2:-$'power-dark-bar\npower-dark-panel\npower-dark-panel-charge-limit-off\npower-dark-panel-charge-limit-on\npower-dark-panel-charge-limit-refused\npower-dark-panel-charge-limit-unsupported\npower-dark-pane\npower-dark-notice-low\npower-dark-notice-critical\npower-dark-panel-no-battery'}"
   env -i PATH="$PATH" tree="${3:-$power_tree}" "$BASH" -c '
     set -euo pipefail
-    # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+    # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$1"
-    # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+    # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$2"
-    # loads: scripts/sandbox-shots.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
+    # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
     source "$3"
     power_charge_battery=/org/freedesktop/UPower/devices/mock_BAT0
     expected_errors=()
