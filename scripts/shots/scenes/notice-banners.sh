@@ -1,11 +1,19 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_notice-banners_ships() { ships_plugin vgs.settings vgs.system vgs.packages vgs.network vgs.vpn vgs.tailscale vgs.bluetooth vgs.updates vgs.windows; }
+scene_notice-banners_ships() {
+  ships_plugin vgs.settings vgs.system vgs.packages vgs.network vgs.vpn vgs.tailscale vgs.bluetooth vgs.updates &&
+    { ships_plugin vgs.glass || ships_plugin vgs.windows; }
+}
+
+# The archived notice lived on Windows. The live Glass pane owns it now.
+notice_banner_glass_pane() {
+  if ships_plugin vgs.glass; then echo vgs.glass; else echo vgs.windows; fi
+}
 
 scene_notice-banners_setup() {
       # Plant refused results in the disposable product tree. The real
       # callers, their containers and their routing remain the renderer.
-      python3 - "$repo" <<'PYBANNERS'
+      python3 - "$repo" "$(notice_banner_glass_pane)" <<'PYBANNERS'
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
@@ -61,7 +69,7 @@ method("vgs.updates", "Window", '''
     function bannerShot(state) { bannerShotOutcome = { ended: state, text: state === "stopped" ? "The update run was stopped." : "The update run failed. Open the last log for details." }; return state; }''')
 edit("shell/plugins/vgs.updates/Window.qml", "readonly property var outcome: values.lastRun ?? null", "readonly property var outcome: bannerShotOutcome ?? values.lastRun ?? null")
 edit("shell/plugins/vgs.updates/Window.qml", "        refresh();", "")
-edit("shell/plugins/vgs.windows/Pane.qml", '    readonly property string layerGlassProblem: layerGlass === null ? "" : layerGlass.operation.reason !== ""\n        ? layerGlass.operation.reason : ["eligible", "not-loaded", "checking"].indexOf(layerGlass.observed.kind) === -1\n            ? layerGlass.observed.reason : ""', '    readonly property string layerGlassProblem: "VGlass could not load. Try rebuilding it."')
+edit(f"shell/plugins/{sys.argv[2]}/Pane.qml", '    readonly property string layerGlassProblem: layerGlass === null ? "" : layerGlass.operation.reason !== ""\n        ? layerGlass.operation.reason : ["eligible", "not-loaded", "checking"].indexOf(layerGlass.observed.kind) === -1\n            ? layerGlass.observed.reason : ""', '    readonly property string layerGlassProblem: "VGlass could not load. Try rebuilding it."')
 PYBANNERS
       tree_rescan "the notice banner capture states are scanned"
       for id in vgs.settings vgs.system; do expect "the banner capture enables $id" ok ipc shell setPluginEnabled "$id" true; done
@@ -91,7 +99,8 @@ notice_banner_take() { # MODE NAME HOST ID TYPE TEXT
 }
 
 scene_notice-banners() { # MODE
-  local mode="$1" state type=Label
+  local mode="$1" state type=Label glass_pane
+  glass_pane="$(notice_banner_glass_pane)"
   expect "Plugins opens for its notices" ok ipc shell summon window vgs.settings '{}'
   expect_poll "Plugins maps for its notices" 1 settings_count
   for state in problems refusals list; do
@@ -175,11 +184,11 @@ scene_notice-banners() { # MODE
     notice_banner_take "$mode" "updates-$state" window vgs.updates Callout "$message"
   done
   expect "Updates closes after its outcome notices" ok ipc shell hide window vgs.updates
-  expect "Windows enables for its VGlass notice" ok ipc shell setPluginEnabled vgs.windows true
+  expect "$glass_pane enables for its layer glass notice" ok ipc shell setPluginEnabled "$glass_pane" true
   close_notices
-  expect "System opens Windows for its VGlass notice" ok ipc shell summon window vgs.system '{"pane":"vgs.windows"}'
-  expect_poll "System mounts Windows for its VGlass notice" '["vgs.windows"]' window_panes
+  expect "System opens $glass_pane for its layer glass notice" ok ipc shell summon window vgs.system "{\"pane\":\"$glass_pane\"}"
+  expect_poll "System mounts $glass_pane for its layer glass notice" "[\"$glass_pane\"]" window_panes
   ipc smoke revealText window vgs.system Callout 'VGlass could not load. Try rebuilding it.' >/dev/null || fail "the VGlass notice is not drawn"
-  notice_banner_take "$mode" windows window vgs.windows Callout 'VGlass could not load. Try rebuilding it.'
-  expect "System closes after the VGlass notice" ok ipc shell hide window vgs.system
+  notice_banner_take "$mode" "${glass_pane#vgs.}" window "$glass_pane" Callout 'VGlass could not load. Try rebuilding it.'
+  expect "System closes after the layer glass notice" ok ipc shell hide window vgs.system
 }

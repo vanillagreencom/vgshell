@@ -61,7 +61,7 @@ scene_launcher() { # MODE
     expect_poll "the Dev Tools provider is gone" False record_exists vgs.devtools
   fi
   expect "the launcher summons" ok ipc vgs.launcher invoke summon '{}'
-  expect_poll "the launcher maps its overlay" 1 layer_count vgs:overlay
+  expect_poll "the launcher maps its overlay" 1 layer_count "$(material_ns vgs:overlay)"
   expect_poll "the launcher holds the keyboard" true ipc smoke activeFocusIn overlay vgs.launcher
   take "launcher-$1-open"
   # The orbiting edge light: frames a moment apart, each proved to differ
@@ -113,7 +113,7 @@ PYLAUNCHER
   fi
   park_pointer
   type_keys -k Escape -k Escape -k Escape || fail "sending Escape failed"
-  expect_poll "the launcher closes" 0 layer_count vgs:overlay
+  expect_poll "the launcher closes" 0 layer_count "$(material_ns vgs:overlay)"
   if [[ $devtools == True ]]; then
     expect "Dev Tools is restored after the launcher fixture" ok ipc shell setPluginEnabled vgs.devtools true
     expect_poll "Dev Tools is built again" True record_exists vgs.devtools

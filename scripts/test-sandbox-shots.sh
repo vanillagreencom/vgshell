@@ -30,6 +30,106 @@ export PATH="${node_bin%/*}:$PATH"
 failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 fail() { failures=$((failures + 1)); printf '  FAIL  %s\n' "$*"; }
+# A native capture must prove the style and readiness independently of
+# exit status. Exercise the production readers with disposable replies.
+if python3 - "$repo/scripts/sandbox-shots.sh" "$BASH" "$tmp" <<'PYGLASS'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+source = Path(sys.argv[1]).read_text()
+
+def function(name):
+    start = source.index("\n" + name + "() {") + 1
+    return source[start:source.index("\n}\n", start) + 3]
+
+fixture = r'''
+set -euo pipefail
+SHOT_DIR=$1 glass_style=$2 style_reply=$3 ready_reply=$4 compositor=$5 glass_tree=$6 launcher_reply=$7
+failures=0 hyprglass=""
+[[ $compositor == standard ]] || hyprglass=fixture.so
+fail() { failures=$((failures + 1)); }
+hypr() {
+  if [[ $compositor == broken && $2 == hyprglass ]]; then return 23; fi
+  printf '{}\n'
+}
+ipc() {
+  case "$*" in
+    'smoke themeValue scheme.mode') printf '"dark"\n' ;;
+    'smoke themeValue glassStyle') printf '%s\n' "$style_reply"; [[ $style_reply != failed ]] ;;
+    'smoke themeValue layerGlassReady') printf '%s\n' "$ready_reply"; [[ $ready_reply != failed ]] ;;
+    *) return 2 ;;
+  esac
+}
+plugin_enabled() { [[ $1 == vgs.launcher ]] && printf '%s\n' "$launcher_reply"; }
+expect() { printf '%s\n' "${*:3}"; }
+expect_poll() {
+  if [[ $3 == ipc ]]; then
+    local got
+    if ! got="$("${@:3}")" || [[ $got != "$2" ]]; then fail; fi
+  fi
+}
+'''
+
+def run(name, body, style, style_reply, ready_reply, compositor="standard", tree="true", launcher="True"):
+    directory = Path(sys.argv[3]) / name
+    result = subprocess.run(
+        [sys.argv[2], "-c", fixture + body + '\nstatus=0; "$operation" || status=$?; echo "$status $failures"',
+         "_", str(directory), style, style_reply, ready_reply, compositor, tree, launcher],
+        check=True, capture_output=True, text=True, timeout=10)
+    folder = directory / ("glass" if compositor == "standard" else "hyprglass")
+    sidecar = folder / "fixture.shell.json"
+    return result.stdout.splitlines(), json.loads(sidecar.read_text()) if sidecar.exists() else None, folder
+
+readings = '\nread_capture() { glass_readings fixture; }; operation=read_capture\n'
+reader = function("glass_readings")
+for name, request, style, ready, compositor, tree, expected in (
+    ("native-clear", "clear", '"clear"', "true", "native", "true", ("native", "clear", True)),
+    ("standard-clear", "clear", '"clear"', "false", "standard", "true", ("standard", "clear", False)),
+    ("standard-auto", "auto", '"dark"', "false", "standard", "true", ("standard", "dark", False)),
+    ("legacy-revision", "clear", "absent", "absent", "standard", "false", ("standard", None, None)),
+    ("style-failed", "clear", "failed", "true", "native", "true", None),
+    ("style-mismatch", "clear", '"dark"', "true", "native", "true", None),
+    ("auto-mismatch", "auto", '"light"', "false", "standard", "true", None),
+    ("ready-not-bool", "clear", '"clear"', '"true"', "native", "true", None),
+    ("ready-failed", "clear", '"clear"', "failed", "native", "true", None),
+    ("native-not-ready", "clear", '"clear"', "false", "native", "true", None),
+    ("standard-ready", "clear", '"clear"', "true", "standard", "true", None),
+    ("status-unreadable", "clear", '"clear"', "true", "broken", "true", None),
+):
+    output, receipt, folder = run(name, reader + readings, request, style, ready, compositor, tree)
+    if expected is None:
+        assert (output, receipt) == (["1 1"], None), (name, output, receipt)
+    else:
+        kind, resolved, usable = expected
+        assert (output, receipt) == (["0 0"], {"capture": kind, "requestedStyle": request,
+            "glassStyle": resolved, "layerGlassReady": usable}), (name, output, receipt)
+        if kind == "native":
+            assert all(json.loads((folder / f"fixture.{name}.json").read_text()) == {}
+                       for name in ("plugins", "status", "layers", "configerrors"))
+
+needle = ' || [[ $style != "$want" ]]'
+assert reader.count(needle) == 1
+mutant = reader.replace(needle, "")
+output, receipt, _ = run("accept-wrong-style", mutant + readings, "clear", '"dark"', "true", "native")
+assert output == ["0 0"] and receipt["glassStyle"] == "dark", (output, receipt)
+
+warm = function("glass_warm_clear") + "\noperation=glass_warm_clear\n"
+for name, launcher, ready, expected in (
+    ("launcher-on", "True", "true", ["0 0"]),
+    ("launcher-off", "False", "true", ["0 0"]),
+    ("launcher-off-not-ready", "False", "false", ["1 1"]),
+    ("launcher-unreadable", "absent", "true", ["1 1"]),
+):
+    output, _, _ = run(name, warm, "clear", '"clear"', ready, "native", launcher=launcher)
+    assert output[-1:] == expected, (name, output)
+    if launcher == "False":
+        assert output[0] == "ipc shell setPluginEnabled vgs.launcher true" and output[-2] == "ipc shell setPluginEnabled vgs.launcher false", output
+PYGLASS
+then ok "glass evidence requires the expected style, readiness and native compositor reads"
+else fail "glass evidence and Clear warm-up"
+fi
 
 # A failed producer must publish no rows, even when it wrote partial output.
 if python3 - "$scenes_dir/jarvis-causes.sh" "$BASH" <<'PYCAUSE'
@@ -2303,6 +2403,16 @@ for n in "${!scene_arity[@]}"; do
   at=$((at + 3 + ${scene_arity[n]}))
   if scene_case "$repo/scripts/sandbox-shots.sh" "$label" "$status" "$line" "${args[@]}"; then ok "$label"; else fail "$label"; fi
 done
+if scene_case "$repo/scripts/sandbox-shots.sh" "unknown ground" 2 "sandbox-shots: refused: ground=grey" --ground grey settings &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "busy ground" 77 "qml-smoke: status=not-measured" --ground busy settings &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "unknown glass style" 2 "sandbox-shots: refused: glass-style=frosted" --glass-style frosted settings &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "old revision reaches Clear baseline" 77 "qml-smoke: status=not-measured" --rev "$old_rev" --glass-style clear manager &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "missing hyprglass module" 2 "sandbox-shots: refused: hyprglass=/nonexistent/hyprglass.so" --hyprglass /nonexistent/hyprglass.so settings &&
+   scene_case "$repo/scripts/sandbox-shots.sh" "relative hyprglass path" 2 "sandbox-shots: refused: hyprglass=hyprglass.so" --hyprglass hyprglass.so settings; then
+  ok "capture options accept fixed grounds and old baselines and refuse invalid inputs"
+else
+  fail "ground, Glass style and hyprglass option validation"
+fi
 
 # Discover a file created after the runner was copied. The name also
 # appears in help and the refusal for another unknown name.

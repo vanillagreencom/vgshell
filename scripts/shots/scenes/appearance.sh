@@ -2,10 +2,8 @@
 
 scene_appearance_ships() { ships_plugin vgs.system vgs.motion vgs.windows vgs.ui; }
 
-# Network reads S08's mock and command stand-ins. Its pane is a real
-# System section, so this shot includes the holder's sidebar and inset.
-# The Appearance group of the System window: Motion, Windows, UI and, where
-# the tree ships it, Fonts,
+# The Appearance group of the System window: Motion, Windows, UI and,
+# where the tree ships them, Glass and Fonts,
 # appearance-<mode>-<section>, each enabled for its shot and Set by theme,
 # then Windows with a user corner radius of 12 in shell.json,
 # appearance-<mode>-windows-radius, which reaches the window itself and
@@ -14,9 +12,11 @@ scene_appearance_ships() { ships_plugin vgs.system vgs.motion vgs.windows vgs.ui
 appearance_radius() { ipc smoke themeValue popover.radius; }
 
 scene_appearance() { # MODE
-  local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-appearance-shot.json" id
+  local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-appearance-shot.json" id section at
+  local panes=(vgs.motion vgs.windows vgs.glass vgs.ui vgs.fonts) glass_was=absent
+  if ships_plugin vgs.glass; then glass_was="$(plugin_enabled vgs.glass)" || return 1; fi
   expect "enabling vgs.system for the Appearance shots is allowed" ok ipc shell setPluginEnabled vgs.system true
-  for id in vgs.motion vgs.windows vgs.ui vgs.fonts; do
+  for id in "${panes[@]}"; do
     ships_plugin "$id" || continue
     expect "enabling $id for its shot is allowed" ok ipc shell setPluginEnabled "$id" true
     expect "System → $id summons" ok ipc shell summon window vgs.system "{\"pane\":\"$id\"}"
@@ -24,6 +24,16 @@ scene_appearance() { # MODE
     expect "the System window's root takes the focus for $id" focused ipc smoke invokeInstance window vgs.system focusInstance ""
     park_pointer
     take "appearance-$1-${id#vgs.}"
+    if [[ $id == vgs.glass ]]; then
+      for section in "Where glass appears" "Layer glass"; do
+        if ! at="$(ipc smoke revealText window vgs.system SectionHeader "$section")" || [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+          fail "the Glass page's $section section could not be revealed"
+          return 1
+        fi
+        if [[ $section == "Layer glass" ]]; then take "appearance-$1-glass-layer"
+        else take "appearance-$1-glass-surfaces"; fi
+      done
+    fi
   done
   cp -- "$user" "$saved"
   python3 - "$user" <<'PY' || fail "the user file took no corner radius"
@@ -46,8 +56,9 @@ PY
   expect "the configuration reloads as the Appearance shots found it" ok ipc shell reloadConfig
   expect "the System window hides after the Appearance shots" ok ipc shell hide window vgs.system
   expect_poll "the System window is gone after the Appearance shots" hidden system_shown
-  for id in vgs.motion vgs.windows vgs.ui vgs.fonts; do
+  for id in "${panes[@]}"; do
     ships_plugin "$id" || continue
+    [[ $id != vgs.glass || $glass_was != True ]] || continue
     expect "disabling $id after its shot is allowed" ok ipc shell setPluginEnabled "$id" false
   done
 }
