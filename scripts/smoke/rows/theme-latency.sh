@@ -595,13 +595,11 @@ expect_poll "the catalog answer is held behind installed rows" held latency_cata
 
 printf 'theme-latency: host=%s date=%s warm_samples=6 ipc_poll=back-to-back compositor_logs=on\n' "$(hostname)" "$(date -u +%Y-%m-%d)"
 for temperature in cold warm warm warm warm warm warm; do
-  [[ $temperature == cold ]] || smoke_hold_begin theme-latency open_warm
   latency_pressure_start
   expect "the $temperature open reader arms" ok ipc theme-latency themeLatencyBegin open "$temperature" ''
   type_keys -M logo -M shift -k t -m shift -m logo || fail "the theme open key failed"
   expect_poll "the $temperature browser draws and takes keys" drawn latency_done
   latency_window_end
-  [[ $temperature == cold ]] || smoke_hold_end
   latency_report "open-$temperature"
   if [[ $temperature == cold ]]; then
     expect "cold open draws the shell-known installed theme" True latency_installed
@@ -617,7 +615,13 @@ for temperature in cold warm warm warm warm warm warm; do
   fi
   type_keys -k Escape || fail "the theme browser close key failed"
   expect_poll "the browser closes between readings" 0 layer_count vgs:overlay
+  if [[ $temperature == cold ]]; then
+    # Reuse the quiet hold across warm samples so each reopen does not wait
+    # for every other world's current row to finish.
+    smoke_hold_begin theme-latency open_warm
+  fi
 done
+smoke_hold_end
 
 type_keys -M logo -M shift -k t -m shift -m logo || fail "the held theme browser open failed"
 expect_poll "the held theme browser takes keys" true latency_theme_value activeFocus
@@ -697,6 +701,7 @@ expect "the queue settles after theme apply" idle theme_idle
 
 # Alternate installed packages so every sample writes a changed theme.
 latency_previous=latency
+smoke_hold_begin theme-latency theme_apply_repeated
 for latency_package in sample-peer latency sample-peer latency sample-peer; do
   type_keys -M logo -M shift -k t -m shift -m logo || fail "the repeated apply browser open failed"
   expect_poll "the repeated apply browser reads cards" true latency_theme_value loaded
@@ -704,18 +709,17 @@ for latency_package in sample-peer latency sample-peer latency sample-peer; do
   type_keys "$latency_package" || fail "the repeated apply filter failed"
   expect_poll "the repeated apply card is selected" "\"$latency_package\"" latency_theme_value selectedName
   expect "the next sample starts from a different published theme" "$latency_previous" ipc smoke themeName
-  smoke_hold_begin theme-latency theme_apply
   latency_pressure_start
   expect "the repeated theme reader arms" ok ipc theme-latency themeLatencyBegin theme "$latency_package" "file://$home/.config/vgshell/themes/$latency_package/backgrounds/a.jpg"
   type_keys -k Return || fail "the repeated theme apply key failed"
   expect_poll "the repeated desktop presents the changed theme" drawn latency_done
   latency_window_end
-  smoke_hold_end
   latency_report theme
   expect_poll "the repeated apply browser closes" 0 layer_count vgs:overlay
   expect "the queue settles after the repeated theme apply" idle theme_idle
   latency_previous="$latency_package"
 done
+smoke_hold_end
 
 latency_theme_samples="$(printf '%s\n' "${latency_theme_readings[@]}" | py_reply 'import json,sys; print(json.dumps([json.loads(line) for line in sys.stdin]))')" || fail "theme readings could not be collected"
 latency_theme_result="$(latency_theme_summary "$latency_theme_samples")" || fail "theme readings could not be summarized"
