@@ -38,6 +38,16 @@ Kendex workflow policy VGS keeps (KEN-3470):
 - VGS selects the full-bypass permission mode for its Claude handoff lanes explicitly; carry it through the existing launch arguments. Do not infer it from the use of orchestration alone. (ORCH-M21)
 - For an outside contribution, maintainers supply missing version, changelog and generated-render bookkeeping during takeover; never send the contributor back only for those steps. (ORCH-M27)
 
+## VGS worker account on Home
+
+At the lane launch **Choose** step, confirm the overseer is on `home` and the ordinary VGS worker will run on that same machine. For that local launch, judge scodex before the ordinary account choice.
+
+```bash
+.agents/skills/orch/scripts/orch-runtime lane pick --fleet --harness codex --native-model gpt-6.2-sol --lane "$HOME/.scodex" --projected
+```
+
+If the command succeeds with `.result.exit` equal to `0` and `.result.record.config_dir` matches the named directory, launch the worker with that account and Codex `gpt-6.2-sol`, carrying the selected effort. On any other reading, including a held account or unread capacity, continue with the ordinary walk or pick. Use the ordinary routes directly for controller, succession and off-host launches.
+
 ## VGS dependency pin check
 
 On its first pass of each UTC day, the overseer runs the upstream check command of every row in `docs/dep-radar/inventory.md`, reading the rows from that file in the base checkout at main that day. It runs each row's check alone, never a whole sweep. The row's Upstream check cell says what each exit means:
