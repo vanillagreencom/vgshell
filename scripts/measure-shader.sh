@@ -10,7 +10,7 @@
 # measures one, voiceorb, plasma, jarvis-orb-STYLE for each option of the
 # Jarvis manifest's Orb style setting, jarvis-orb-reduced, radial-backdrop
 # or glass-lens. --shader launcher or --shader notification-stack measures
-# the whole glass, flat form and edge light, of the launcher's card or of
+# the shared GlassSurface at the geometry of the launcher's card or
 # a stack of notification cards, in its off and on scenes alone, and
 # prints the readings and the on scene's whole GPU frame time with no
 # ceiling, costly control or calibration. --shader jarvis-orb-motion-STYLE

@@ -8,7 +8,7 @@ import qs.Ui
 // written through capability `appearance`: `glassEnabled` and `glassStyle`
 // unset at their defaults, `glassSurfaces` holding only the rows that
 // differ from their default. A row edit also clears that row's choice kept
-// by the version 7 conversion (`glassRememberedChoices`), which Restore
+// by the version 10 conversion (`glassRememberedChoices`), which Restore
 // moves back into the rows. Controls follow the card they lie on and save
 // nothing. Layer glass keeps its install, check and rebuild route.
 FocusScope {
@@ -45,7 +45,7 @@ FocusScope {
     ]
     // Copy and order only; an entry added to Theme still gets a switch.
     readonly property var rowCopy: ({
-        windows: { label: "Windows", info: "On: Hyprland draws your windows with blur, transparency and a shadow. Off: Hyprland keeps the window look from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "." },
+        windows: { label: "Windows", info: "On: Hyprland draws your windows with blur and transparency. Glass adds a shadow when Shadows is set to Use theme default. Off: Hyprland keeps the window look from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "." },
         tooltips: { label: "Tooltips", info: "Tooltips keep a solid ground in every style, so their text reads on any background." },
         flyouts: { label: "Widget flyouts" },
         menus: { label: "Menus", info: "Menus include the list a choice opens." },

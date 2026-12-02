@@ -1883,12 +1883,42 @@ function layerGlassPath(username) {
     return typeof username === "string" && /^[A-Za-z0-9_.-]+$/.test(username) && username !== "." && username !== ".."
         ? "/var/cache/hyprpm/" + username + "/HyprGlass/hyprglass.so" : null;
 }
-// The wiring judge returns exact UTF-8 bytes only after inspecting the
-// user's sources. Missing, unread and mismatched evidence cannot pass.
+// Hyprland 0.57.1's main.cpp accepts a canonicalized config path as a
+// separate -c or --config argument. An operand of another option is not
+// a config selector. Without an explicit path its launch directory and
+// environment would be needed to prove the default.
+function explicitDefaultConfig(args, expected) {
+    var path = null;
+    for (var i = 0; i < args.length; i++) {
+        switch (args[i]) {
+        case "-c":
+        case "--config":
+            if (path !== null || ++i === args.length) return false;
+            path = args[i];
+            break;
+        case "--socket":
+        case "--wayland-fd":
+        case "--watchdog-fd":
+        case "--locked-cmd":
+            if (++i === args.length) return false;
+            break;
+        case "--locked":
+        case "--i-am-really-stupid":
+            break;
+        default:
+            return false;
+        }
+    }
+    return path === expected;
+}
+
+// Missing, unread or mismatched active-config and generated-byte evidence
+// cannot authorize Clear.
 function layerGlassFilesMatch(expected, reply) {
     try {
         var files = JSON.parse(reply);
-        return files !== null && files.wiring === "wired" && files.sourcesClear === true && files.text === expected;
+        return files !== null && files.wiring === "wired" && files.activeConfig === true
+            && files.sourcesClear === true && files.text === expected;
     } catch (e) {
         return false;
     }

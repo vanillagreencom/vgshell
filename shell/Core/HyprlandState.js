@@ -559,6 +559,12 @@ var LAYER_GLASS_REQUESTS = {
     status: ["hyprctl", "-j", "hyprglass", "status"],
     errors: ["hyprctl", "-j", "configerrors"]
 };
+
+// An owned reload's reply and event use different sockets. Either can
+// reach QML first. Wait for both while diagnostics are excluded.
+function clearReloadReady(reload, revision) {
+    return reload.acknowledged === true && revision > reload.revision;
+}
 // A config load with ASK permission can complete outside the recursive
 // reload that configures it before drawing. Reuse effective option reads
 // and the layer's proof that its catch-all plugin allow rules are loaded.

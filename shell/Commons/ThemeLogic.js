@@ -616,6 +616,16 @@ function valueAt(values, path) {
     return node;
 }
 
+function setValueAt(values, path, value) {
+    var parts = path.split(".");
+    var group = values;
+    for (var i = 0; i < parts.length - 1; i++) {
+        if (!hasOwn(group, parts[i])) group[parts[i]] = {};
+        group = group[parts[i]];
+    }
+    group[parts[parts.length - 1]] = value;
+}
+
 // Every pair of the readability table below its floor, as { text,
 // surface, ratio, floor }: text roles on resting surfaces and text on a
 // control's fill at 4.5, a translucent fill laid over each resting surface
@@ -993,14 +1003,7 @@ function resolve(tokens, overrides, paths) {
             return failure;
         if (wanted[i].leaf.type === "duration")
             value = Math.round(value * scale);
-        var parts = wanted[i].path.split(".");
-        var group = values;
-        for (var p = 0; p < parts.length - 1; p++) {
-            if (!hasOwn(group, parts[p]))
-                group[parts[p]] = {};
-            group = group[parts[p]];
-        }
-        group[parts[parts.length - 1]] = value;
+        setValueAt(values, wanted[i].path, value);
     }
     return { ok: true, values: values };
 }
@@ -1105,10 +1108,17 @@ function accept(tokens, text) {
 // stand on, so a look that draws them, as VGlass does, shares their hue.
 var INTERFACE_FAMILY = "font.family.sans";
 var RAISED_SURFACE = "color.surfaceRaised";
-var APPEARANCE_INPUTS = ["palette.accent", MOTION_SCALE, INTERFACE_FAMILY, RAISED_SURFACE];
-
 // The token whose value picks the plugin's light overrides.
 var SCHEME_MODE = "scheme.mode";
+var APPEARANCE_INPUTS = ["palette.accent", MOTION_SCALE, INTERFACE_FAMILY, RAISED_SURFACE, SCHEME_MODE];
+
+// The input values in the judge's usual tree shape. A primitive key keeps
+// a new theme document's related input changes in one QML notification.
+function appearanceInputKey(theme) {
+    var inputs = {};
+    APPEARANCE_INPUTS.forEach(function (path) { setValueAt(inputs, path, valueAt(theme, path)); });
+    return JSON.stringify(inputs);
+}
 
 // The one input a look takes from the user's Appearance values rather than
 // the theme: 1 while the cards draw Rounded, the default, and 0 under
@@ -1163,7 +1173,8 @@ function acceptAppearance(table, light, theme, glass, values) {
         return refusal("appearance-light", "", "got=" + JSON.stringify(light));
     // The glass inputs are inputs only to a look that takes them; the glass
     // table, which hands no values, owns them.
-    var inputs = APPEARANCE_INPUTS.concat(SHAPE_INPUT);
+    var themeTokens = APPEARANCE_INPUTS.filter(function (path) { return path !== SCHEME_MODE; });
+    var inputs = themeTokens.concat(SHAPE_INPUT);
     if (isPlainObject(glass) && glass.values !== undefined)
         inputs = inputs.concat(GLASS_INPUTS);
     var setsInput = function (overrides) {
@@ -1203,11 +1214,12 @@ function acceptAppearance(table, light, theme, glass, values) {
             }
         }
     }
-    for (var j = 0; j < APPEARANCE_INPUTS.length; j++) {
-        var value = valueAt(theme, APPEARANCE_INPUTS[j]);
+    for (var j = 0; j < themeTokens.length; j++) {
+        var path = themeTokens[j];
+        var value = valueAt(theme, path);
         if (value === undefined)
-            return refusal("appearance-theme", APPEARANCE_INPUTS[j], "got=undefined");
-        overrides[APPEARANCE_INPUTS[j]] = value;
+            return refusal("appearance-theme", path, "got=undefined");
+        overrides[path] = value;
     }
     if (shape !== undefined)
         overrides[SHAPE_INPUT] = isPlainObject(values) && values.cardShape === "square" ? 0 : 1;
@@ -1612,8 +1624,8 @@ var APPEARANCE = {
     cardShape: { type: "choice", options: ["rounded", "square"], unset: "rounded" },
     // The Glass page (glassFor): the main switch, unset on; the style,
     // unset Auto; each surface's choice by GLASS_SURFACES id, unset its
-    // default; and the choices the version 7 conversion kept from under the
-    // old switch that turned glass on everywhere (ConfigLogic.migrateGlassV7),
+    // default; and the choices the version 10 conversion kept from under the
+    // old switch that turned glass on everywhere (ConfigLogic.migrateGlassV10),
     // which the page offers to restore. Window glass, the layer's `glass`
     // group the windows row decides, is written while that row draws glass
     // and is otherwise left to the user's Hyprland config (withAppearance).

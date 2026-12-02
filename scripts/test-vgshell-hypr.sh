@@ -70,11 +70,13 @@ cfg="$tmp/cfg-glass"; mkdir -p -- "$cfg/hypr" "$(dirname -- "$layer")"
 printf 'generated glass\n' >"$layer"
 printf '%s\n%s\n' "$line" "dofile(\"$cfg/hypr/glass.lua\")" >"$cfg/hypr/hyprland.lua"
 printf '%s\n' 'hg.layer("waybar")' >"$cfg/hypr/glass.lua"
-inst "layer glass reads the exact wired bytes" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":true,"text":"generated glass\n"}' "" hypr state --layer-glass
+inst "layer glass reads the exact wired bytes with no proved running instance" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":true,"activeConfig":false,"text":"generated glass\n"}' "" hypr state --layer-glass
 printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$cfg/hypr/glass.lua"
-inst "layer glass refuses an exclusion in a sourced file" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"text":null}' "" hypr state --layer-glass
+inst "layer glass refuses an exclusion in a sourced file" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
+printf '%s\n%s\n' "$line" 'dofile(runtime_glass_path)' >"$cfg/hypr/hyprland.lua"
+inst "layer glass cannot confirm an indirect source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
 printf '%s\n%s\n' "$line" "dofile(\"$cfg/hypr/absent.lua\")" >"$cfg/hypr/hyprland.lua"
-inst "layer glass cannot confirm an unreadable source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"text":null}' "" hypr state --layer-glass
+inst "layer glass cannot confirm an unreadable source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
 
 # Refusals: a hyprland.lua that cannot be read, a state directory no Lua
 # string can hold, and bad invocations.
