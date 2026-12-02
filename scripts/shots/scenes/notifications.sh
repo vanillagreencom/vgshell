@@ -89,7 +89,9 @@ scene_notifications() { # MODE
   ids+=("$(notify smoke-power "Battery low" "12% left" '[]' '{"urgency": <byte 2>}')")
   ids+=("$(notify smoke-chat "New message" "Lunch at noon?" '["default", "Open", "reply", "Reply"]' '{}')")
   expect_poll "three toasts are on screen" 3 on_screen
-  expect_poll "the notification toasts map their layer" 1 layer_count "$(material_ns vgs:layer)"
+  if [[ -n $hyprglass ]]; then
+    shots_baseline_safety expect_poll "the notification toasts map their material layer" 1 layer_count "$(material_ns vgs:layer)"
+  fi
   take "notifications-$1-toasts"
   at="$(card_centre "New message")" || at=""
   if [[ -n $at ]]; then

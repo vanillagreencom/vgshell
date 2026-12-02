@@ -47,9 +47,11 @@ def function(name):
 fixture = r'''
 set -euo pipefail
 SHOT_DIR=$1 glass_style=$2 style_reply=$3 ready_reply=$4 compositor=$5 glass_tree=$6 launcher_reply=$7
-failures=0 hyprglass=""
+failures=0 hyprglass="" title_inventory=false
 [[ $compositor == standard ]] || hyprglass=fixture.so
 fail() { failures=$((failures + 1)); }
+shot() { echo captured; }
+shots_baseline_safety() { "$@"; }
 hypr() {
   if [[ $compositor == broken && $2 == hyprglass ]]; then return 23; fi
   printf '{}\n'
@@ -67,6 +69,8 @@ expect() { printf '%s\n' "${*:3}"; }
 expect_poll() {
   if [[ $3 == ipc ]]; then
     local got
+    # The first ready poll spans a compositor reload.
+    if [[ $ready_reply == reloading ]]; then ready_reply=true; fi
     if ! got="$("${@:3}")" || [[ $got != "$2" ]]; then fail; fi
   fi
 }
@@ -114,6 +118,11 @@ assert reader.count(needle) == 1
 mutant = reader.replace(needle, "")
 output, receipt, _ = run("accept-wrong-style", mutant + readings, "clear", '"dark"', "true", "native")
 assert output == ["0 0"] and receipt["glassStyle"] == "dark", (output, receipt)
+
+capture = '\ncapture() { take_raw fixture; }; operation=capture\n'
+output, receipt, _ = run("ready-after-reload", reader + function("take_raw") + capture,
+                         "clear", '"clear"', "reloading", "native")
+assert output == ["captured", "0 0"] and receipt["layerGlassReady"] is True, (output, receipt)
 
 warm = function("glass_warm_clear") + "\noperation=glass_warm_clear\n"
 for name, launcher, ready, expected in (

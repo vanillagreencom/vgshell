@@ -917,6 +917,13 @@ clean_shot_chrome() {
 }
 # take_raw NAME: one shot.
 take_raw() { # NAME
+  if [[ -n $hyprglass ]]; then
+    local failures_before="$failures"
+    # A scene can change a layer input between shots, as the launcher does
+    # when it stops motion. Wait for the shell to verify the new rules.
+    shots_baseline_safety expect_poll "shot $1 can draw Clear" true ipc smoke themeValue layerGlassReady || return
+    [[ $failures == "$failures_before" ]] || return 0
+  fi
   if [[ -n $glass_style ]]; then glass_readings "$1" || return 0; fi
   if shot "$1"; then
     if [[ $title_inventory == true ]]; then
@@ -2841,9 +2848,6 @@ shots_scene_loop() {
     for scene in "${scenes[@]}"; do
       set_mode "$mode" || { fail "the $scene $mode capture theme could not be set"; continue; }
       scene_desktop "$scene" "$mode" || { fail "the $scene $mode desktop could not be set"; continue; }
-      if [[ -n ${hyprglass:-} ]]; then
-        shots_baseline_safety expect_poll "the $scene $mode capture can draw Clear" true ipc smoke themeValue layerGlassReady
-      fi
       capture_state_record "$scene" "$mode" || continue
       shots_scene_run "scene_$scene" "$mode"
     done
