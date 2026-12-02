@@ -1,6 +1,7 @@
 # Real owners stop producing work in their idle state and resume with demand.
 # State reads poll every 200 ms through expect_poll. The observations sample
-# frame swaps and published readings over intervals, with no latency ceiling.
+# frame swaps, published readings and timer firings, with no latency ceiling.
+# loads: scripts/smoke/fixtures/screensaver-ttfx -- the generated silent stand-in delegates its help to this fixture
 set -euo pipefail
 
 idle_work_counter() { # READER [ARG...]
@@ -75,26 +76,32 @@ idle_work_sysmon_count() {
 print(json.load(sys.stdin).get("readings", {}).get("sampledAt", "unsampled"))'
 }
 
-idle_work_sysmon_options() {
+idle_work_options() { # PLUGIN KEY...
   ipc shell listShellConfig | py_reply 'import json,sys
-options = next((row for row in json.load(sys.stdin)["plugins"] if row["id"] == "vgs.sysmon"), {})
-print(json.dumps([options.get(key) for key in ("showCpu", "showMemory", "showGpu", "refreshSeconds")]))'
+plugin, *keys = sys.argv[1:]
+options = next((row for row in json.load(sys.stdin)["plugins"] if row["id"] == plugin), {})
+print(json.dumps([options.get(key) for key in keys]))' "$@"
 }
 
-idle_work_sysmon_settings() { # SHOW_MEMORY SHOW_GPU
+idle_work_set_options() { # PLUGIN PATCH_JSON
   user_config_write python3 -c 'import json,sys
-path, memory, gpu = sys.argv[1:]
+path, plugin, patch = sys.argv[1:]
 with open(path) as current:
     doc = json.load(current)
 rows = doc.setdefault("plugins", [])
-row = next((row for row in rows if row["id"] == "vgs.sysmon"), None)
+row = next((row for row in rows if row["id"] == plugin), None)
 if row is None:
-    row = {"id": "vgs.sysmon"}
+    row = {"id": plugin}
     rows.append(row)
-row.update(showCpu=False, showMemory=memory == "true", showGpu=gpu == "true", refreshSeconds=1)
+row.update(json.loads(patch))
 json.dump(doc, sys.stdout)' "$idle_work_config" "$1" "$2"
-  expect "the shell reloads System Monitor settings" ok ipc shell reloadConfig
-  expect_poll "the shell has applied the selected System Monitor readings" "[false, $1, $2, 1]" idle_work_sysmon_options
+  expect "the shell reloads $1 settings" ok ipc shell reloadConfig
+}
+
+idle_work_sysmon_settings() { # SHOW_MEMORY SHOW_GPU
+  idle_work_set_options vgs.sysmon "{\"showCpu\":false,\"showMemory\":$1,\"showGpu\":$2,\"refreshSeconds\":1}"
+  expect_poll "the shell has applied the selected System Monitor readings" "[false, $1, $2, 1]" \
+    idle_work_options vgs.sysmon showCpu showMemory showGpu refreshSeconds
 }
 
 idle_work_sysmon_has_sample() {
@@ -147,14 +154,126 @@ idle_work_sysmon() {
   expect "the reading stays unchanged without a widget or panel" 0 idle_work_quiet 1.2 idle_work_sysmon_count
 }
 
+idle_work_screensaver_count() { ipc smoke popupRead idle-work-cover ticks; }
+
+idle_work_screensaver_command() {
+  if [[ ! -s $idle_work_ttfx_dir/argv ]]; then printf 'pending\n'; return; fi
+  awk '/^--frame-rate$/ { getline; rate = $0 } END { print rate, $0 }' "$idle_work_ttfx_dir/argv"
+}
+
+idle_work_restore_ttfx() {
+  [[ $idle_work_ttfx_installed == true ]] || return 0
+  if [[ -e $idle_work_ttfx_dir/previous || -L $idle_work_ttfx_dir/previous ]]; then
+    mv -T -- "$idle_work_ttfx_dir/previous" "$shim/ttfx" || return
+  else
+    rm -f -- "$shim/ttfx" || return
+  fi
+  idle_work_ttfx_installed=false
+}
+
+idle_work_restore() {
+  local status=0 reply
+  if [[ $idle_work_cover_started == true ]]; then
+    ipc smoke popupDrop idle-work-cover >/dev/null || status=1
+    if reply="$(ipc vgs.screensaver invoke stop '')" && [[ $reply == ok ]]; then
+      idle_work_cover_started=false
+    else
+      fail "idle-work: the screensaver cover did not stop: ${reply:-unreadable}"
+      status=1
+    fi
+  fi
+  idle_work_restore_ttfx || status=1
+  user_config_restore "$idle_work_saved" || status=1
+  return "$status"
+}
+
+idle_work_screensaver() {
+  local screen host before
+  screen="$(first_name)" || return
+  host="cover:$screen"
+  expect "the screensaver starts closed" 0 layer_count vgs:cover
+  idle_work_ttfx_dir="$(mktemp -d "$sandbox/idle-work-ttfx.XXXXXX")" || return
+  if [[ -e $shim/ttfx || -L $shim/ttfx ]]; then cp -a -- "$shim/ttfx" "$idle_work_ttfx_dir/previous"; fi
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ncase "${1:-}" in\n  --help) exec %q "$@" ;;\n  -i) printf "%%s\\n" "$@" >%q; exec sleep 600 ;;\n  *) exit 2 ;;\nesac\n' \
+    "$repo/scripts/smoke/fixtures/screensaver-ttfx" "$idle_work_ttfx_dir/argv" >"$idle_work_ttfx_dir/ttfx"
+  chmod 755 "$idle_work_ttfx_dir/ttfx"
+  idle_work_ttfx_installed=true
+  mv -T -- "$idle_work_ttfx_dir/ttfx" "$shim/ttfx"
+
+  cat >"$idle_work_ttfx_dir/CoverObserver.qml" <<'QML'
+import QtQuick
+
+QtObject {
+    id: observer
+    required property Item cover
+    readonly property var timer: {
+        const matches = Array.from(cover.resources).filter(resource =>
+            resource instanceof Timer && resource.repeat && resource.interval === 33);
+        return matches.length === 1 ? matches[0] : null;
+    }
+    readonly property bool attached: timer !== null
+    readonly property bool running: timer !== null && timer.running
+    property int ticks: 0
+    property string queuedFrame: ""
+    property Connections counting: Connections {
+        target: observer.timer
+        function onTriggered() { observer.ticks++; }
+    }
+    function receive(arg) {
+        for (const frame of JSON.parse(arg).frames) cover.receiveFrame(frame);
+        queuedFrame = cover.pendingFrame;
+    }
+}
+QML
+
+  idle_work_set_options vgs.screensaver '{"idleEnabled":false,"art":"","effect":"planted","frameRate":30}'
+  expect_poll "the screensaver takes the manual 30 fps settings" '[false, "", "planted", 30]' \
+    idle_work_options vgs.screensaver idleEnabled art effect frameRate
+  rescan "the screensaver finds the sandbox effect producer"
+  leak_plugin_setup vgs.screensaver true
+  expect_poll "the screensaver service is built" True record_exists vgs.screensaver
+  idle_work_cover_started=true
+  expect "the screensaver opens the real cover" ok ipc vgs.screensaver invoke start ''
+  expect_poll "the screensaver cover is shown" true ipc smoke readInstance "$host" vgs.screensaver shown
+  expect_poll "the cover starts the silent effect at 30 fps" '30 planted' idle_work_screensaver_command
+  expect "the observer loads on the cover" ok ipc smoke popupLoad idle-work-cover \
+    "$idle_work_ttfx_dir/CoverObserver.qml" "$host" vgs.screensaver '{"cover":"@instance"}'
+  expect "the observer finds the cover's 30 fps timer" true ipc smoke popupRead idle-work-cover attached
+  expect "a shown cover with a silent producer does no frame-timer work" 0 idle_work_quiet 0.3 idle_work_screensaver_count
+  before="$(idle_work_counter idle_work_screensaver_count)" || return
+  expect "an empty parser group reaches the cover" ok ipc smoke popupCallWith idle-work-cover receive '{"frames":[""]}'
+  sleep 0.3
+  expect "an empty parser group does no frame-timer work" 0 idle_work_delta "$before" idle_work_screensaver_count
+
+  before="$(idle_work_counter idle_work_screensaver_count)" || return
+  expect "a new frame reaches the cover" ok ipc smoke popupCallWith idle-work-cover receive '{"frames":["first"]}'
+  expect_poll "new data restarts the real frame timer" advanced idle_work_advanced "$before" idle_work_screensaver_count
+  expect_poll "the cover draws the arriving frame" '"first"' ipc smoke readDescendant "$host" vgs.screensaver QQuickText text
+  expect_poll "the frame timer stops after draining" false ipc smoke popupRead idle-work-cover running
+
+  before="$(idle_work_counter idle_work_screensaver_count)" || return
+  expect "a two-frame burst reaches the cover in one turn" ok ipc smoke popupCallWith idle-work-cover receive '{"frames":["stale","newest"]}'
+  expect "only the newest frame stays queued" '"newest"' ipc smoke popupRead idle-work-cover queuedFrame
+  expect_poll "the frame timer processes the burst" advanced idle_work_advanced "$before" idle_work_screensaver_count
+  expect_poll "the cover draws the newest frame" '"newest"' ipc smoke readDescendant "$host" vgs.screensaver QQuickText text
+  expect_poll "the frame timer stops after the burst" false ipc smoke popupRead idle-work-cover running
+  expect "the frame timer remains quiet after data runs out" 0 idle_work_quiet 0.3 idle_work_screensaver_count
+  expect "the observer detaches" ok ipc smoke popupDrop idle-work-cover
+  expect "the screensaver closes" ok ipc vgs.screensaver invoke stop ''
+  expect_poll "the screensaver unmaps its cover" 0 layer_count vgs:cover
+  idle_work_cover_started=false
+}
+
 idle_work_config="$home/.config/vgshell/shell.json"
 idle_work_saved="$(mktemp "$sandbox/idle-work-config.XXXXXX")"
 cp -- "$idle_work_config" "$idle_work_saved"
-smoke_row_abandon=(user_config_restore "$idle_work_saved")
-for idle_work_case in gallery sysmon; do
+idle_work_cover_started=false
+idle_work_ttfx_installed=false
+smoke_row_abandon=(idle_work_restore)
+for idle_work_case in gallery sysmon screensaver; do
   "idle_work_$idle_work_case"
 done
-user_config_restore "$idle_work_saved"
+idle_work_restore
 expect "the shell reloads the original idle-work configuration" ok ipc shell reloadConfig
 expect_poll "the original idle-work configuration settles" true ipc smoke configSettled
 smoke_row_abandon=()

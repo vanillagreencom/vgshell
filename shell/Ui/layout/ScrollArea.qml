@@ -43,6 +43,7 @@ Flickable {
     // grows toward its content: the bar stays hidden for that overflow.
     property bool barHeld: false
     property bool keyboardScroll: false
+    property bool pauseClippedSpinners: false
     property real contentPadding: 0
     // Keep fixed content at the top of a scrolling page clear of the fade.
     // The top fade begins below this many pixels inside the clip.

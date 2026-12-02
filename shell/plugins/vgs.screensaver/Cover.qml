@@ -53,6 +53,7 @@ Item {
             firstX = pointer.mouseX;
             firstY = pointer.mouseY;
         }
+        if (!shown) frameTimer.stop();
         clearRows();
         pendingFrame = "";
         exitState = Logic.createExitState();
@@ -110,7 +111,12 @@ Item {
     }
 
     function receiveFrame(frame) {
+        // SplitParser can deliver empty groups or flush stdout after hide.
+        // Quickshell 0.3.1: SplitParser::parseBytes and streamEnded.
+        if (!shown || frame === "") return;
         pendingFrame = Logic.newestFrame(pendingFrame, frame);
+        // Qt 6 Timer.start() leaves a running timer's cadence alone.
+        frameTimer.start();
     }
 
     function clearRows() {
@@ -189,11 +195,14 @@ Item {
     }
 
     Timer {
+        id: frameTimer
         interval: Math.max(16, Math.round(1000 / root.frameRate))
         repeat: true
-        running: root.shown
         onTriggered: {
-            if (root.pendingFrame === "") return;
+            if (root.pendingFrame === "") {
+                frameTimer.stop();
+                return;
+            }
             const parsed = Logic.parseFrame(root.pendingFrame, root.frameState);
             root.pendingFrame = "";
             root.frameState = parsed;

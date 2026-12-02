@@ -36,6 +36,7 @@ Item {
 
     Pane {
         id: layout
+        scrollArea.pauseClippedSpinners: true
         anchors.fill: parent
         container: "window"
         Component.onCompleted: scrollArea.keyboardScroll = true
@@ -633,10 +634,7 @@ Item {
                 Flow {
                     width: parent.width
                     spacing: Theme.stack.inline
-                    Spinner {
-                        id: spinnerExample
-                        animationPaused: !layout.scrollArea.contentClipIntersects(spinnerExample)
-                    }
+                    Spinner {}
                     Repeater {
                         model: ["accent", "neutral", "info", "success", "warning", "danger"]
                         Column {
