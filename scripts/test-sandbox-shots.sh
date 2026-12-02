@@ -3812,7 +3812,7 @@ def tab_case(text, reply, ipc_status, click_status, expected, clicked):
     world = Path(tempfile.mkdtemp(prefix='capture-tabs-', dir=scratch))
     runner = world / 'case.sh'
     runner.write_text('set -euo pipefail\nworld=$1 reply=$2 ipc_status=$3 click_status=$4\n' +
-        functions(harness, ('settings_tab_click',)) + r'''
+        functions(text, ('settings_tab_click',)) + r'''
 ipc() {
   [[ $* == 'smoke revealText window vgs.settings QQuickTabButton Setup' ]] || return 99
   printf '%s\n' "$reply"
