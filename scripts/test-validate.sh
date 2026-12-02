@@ -1241,6 +1241,110 @@ for name in killed live; do
   [[ ! -s $tmp/reap-$name/.git/row-pid ]] || kill -KILL "$(<"$tmp/reap-$name/.git/row-pid")" 2>/dev/null || true
 done
 
+# lslocks can see no entries in a nested PID namespace. Read the
+# holders' descriptors in the same namespace as this fixture instead.
+smoke_lock_fds() { # GIT-DIR held|released
+  python3 - "$@" <<'PYCODE'
+from pathlib import Path
+import os
+import select
+import signal
+import sys
+import time
+
+git_dir = Path(sys.argv[1]).resolve()
+paths = {str(git_dir / f"vgs-smoke-{name}") for name in ("hold", "turn")}
+
+def descriptors():
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            target = os.readlink(fd)
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+        if target in paths:
+            yield fd, target
+
+if sys.argv[2] == "held":
+    sys.exit(0 if any(target == str(git_dir / "vgs-smoke-hold") for _, target in descriptors()) else 1)
+
+deadline = time.monotonic() + 3
+while True:
+    remaining = list(descriptors())
+    if not remaining:
+        sys.exit(0)
+    if time.monotonic() >= deadline:
+        break
+    time.sleep(0.1)
+for fd, path in remaining:
+    pid = int(fd.parent.parent.name)
+    print(f"lock descriptor still open: pid={pid} path={path}", file=sys.stderr)
+    # Clean only this fixture's holder, after binding its process identity.
+    try:
+        handle = os.pidfd_open(pid)
+        try:
+            if os.readlink(fd) == path:
+                signal.pidfd_send_signal(handle, signal.SIGKILL)
+                poller = select.poll()
+                poller.register(handle, select.POLLIN)
+                poller.poll(1000)
+        finally:
+            os.close(handle)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+sys.exit(1)
+PYCODE
+}
+
+# Signal the row group before the driver, as a service stop can. Keep a
+# second row active without a hold until the driver reaps the first
+# group's leader. Its payload ignores TERM and keeps working in teardown.
+stop_hold() { # SIGNAL EXPECTED-EXIT
+  local signal="$1" want="$2" d="$tmp/stop-hold-$1" pid leader stat parent group tick status=0 during=0
+  jobs_fixture "$d" test-stop-hold.sh \
+    '"tools|stop first group|scripts/test-stop-hold.sh first|"' \
+    '"tools|keep validator active|scripts/test-stop-hold.sh peer||entry"' <<'SH'
+#!/usr/bin/env bash
+read -r stat </proc/self/stat
+read -r _ _ group _ <<<"${stat##*) }"
+if [[ $1 == first ]]; then trap '' TERM; fi
+printf '%s\n' "$group" >".git/ready-$1"
+if [[ $1 == peer ]]; then exec sleep 45; fi
+until [[ -e .git/end-first ]] || ((SECONDS >= 30)); do sleep 0.05; done
+SH
+  (cd -- "$d" && exec "${base_env[@]}" OMP_NUM_THREADS=2 VGS_VALIDATE_JOBS=2 \
+    setsid env --default-signal=INT "$BASH" scripts/validate tools --full) >"$d.out" 2>&1 &
+  pid=$!
+  for ((tick = 0; tick < 100; tick++)); do
+    [[ -s $d/.git/ready-first && -s $d/.git/ready-peer ]] && break
+    sleep 0.1
+  done
+  if [[ -s $d/.git/ready-first && -s $d/.git/ready-peer ]] && read -r leader <"$d/.git/ready-first" &&
+     read -r stat 2>/dev/null <"/proc/$leader/stat" &&
+     read -r _ parent group _ <<<"${stat##*) }" && [[ $parent == "$pid" && $group == "$leader" ]] &&
+     smoke_lock_fds "$d/.git" held && kill -TERM -- "-$leader"; then
+    for ((tick = 0; tick < 100; tick++)); do
+      [[ -e /proc/$leader ]] || break
+      sleep 0.1
+    done
+    [[ ! -e /proc/$leader ]] || fail "$signal: validator did not reap the first group's leader"
+  else
+    fail "$signal: could not verify the active rows and shared lock descriptor"
+  fi
+  kill -s "$signal" "$pid" || true
+  flock -x -E 75 -w 3 "$d/.git/vgs-smoke-hold" true || during=$?
+  : >"$d/.git/end-first"
+  [[ $during == 75 ]] || fail "$signal: exclusive lock during teardown exited $during, expected 75"
+  wait "$pid" || status=$?
+  [[ $status == "$want" ]] || fail "$signal: validator exit=$status expected=$want"
+  if smoke_lock_fds "$d/.git" released; then
+    ok "$signal: stopped validator releases both smoke locks"
+  else
+    fail "$signal: a smoke lock survived the validator's exit"
+  fi
+}
+stop_hold TERM 143
+stop_hold INT 130
+
 if [[ $failures -gt 0 ]]; then
   echo "test-validate: failed=$failures"
   exit 1

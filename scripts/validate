@@ -305,18 +305,19 @@ fi
 # tries the shared lock. A shared timeout runs the row with `hold=none`.
 row_hold_dir="" row_hold_secs="${VGS_SMOKE_IDLE_SECS:-600}" row_hold_pid=""
 # row_lock MODE NAME: flock MODE on row_hold_dir's vgs-smoke-NAME in a
-# holder process of its own, a bash that execs a sleep keeping only the
-# lock's descriptor, so no process a row starts inherits the lock (D053)
-# and killing the holder frees it. Sets row_lock_pid on success; returns 1
+# holder process of its own, so no process a row starts inherits the lock
+# (D053). The holder follows the validator's lifetime even if the row
+# leader has already exited. Sets row_lock_pid on success; returns 1
 # with row_lock_cause, which starts `wait-bound` for a wait that reached
 # row_hold_secs.
 row_lock() { # MODE NAME
   local said="" fd
   row_lock_pid="" row_lock_cause=""
-  exec {fd}< <(exec "$BASH" -c 'flock -E 75 -w "$2" "$1" 3 || { echo "flock-status=$?"; exit; }
+  exec {fd}< <(exec "$BASH" -c 'tail --pid="$3" -f --version >/dev/null || { echo "tail-status=$?"; exit; }
+    flock -E 75 -w "$2" "$1" 3 || { echo "flock-status=$?"; exit; }
     # Row-group TERM can leave the payload in teardown until group KILL.
     if [[ $1 == -s ]]; then trap "" TERM; fi
-    echo held; exec sleep infinity >&-' row-lock "$1" "$row_hold_secs" 3<"$row_hold_dir/vgs-smoke-$2" </dev/null 2>/dev/null)
+    echo held; exec tail --pid="$3" -f /dev/null >/dev/null' row-lock "$1" "$row_hold_secs" "$$" 3<"$row_hold_dir/vgs-smoke-$2" </dev/null 2>/dev/null)
   local pid=$!
   IFS= read -r said <&"$fd" || said=""
   exec {fd}<&-
@@ -3410,6 +3411,11 @@ while :; do
   # Only a row's job counts; any other child is passed over.
   [[ -n ${row_of_pid[$pid]-} ]] || continue
   k="${row_of_pid[$pid]}"
+  # A service stop can reach the row before the driver handles TERM.
+  # Keep its group in the bounded wait without claiming it for signals.
+  if ((status > 128)) && [[ ${row_command[k]} != scripts/qml-smoke.sh* ]] && kill -0 -- "-$pid" 2>/dev/null; then
+    row_waited+=("$pid")
+  fi
   unset 'row_of_pid[$pid]'
   row_state[k]=ended row_status[k]=$status
   weight_in_flight=$((weight_in_flight - row_weight[selected[k]]))
