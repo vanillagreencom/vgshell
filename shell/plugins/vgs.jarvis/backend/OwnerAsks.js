@@ -14,7 +14,28 @@ const OUTPUT_BYTES = 128 * 1024;
 // open and Refresh read at once either way.
 const CLOSED_REFRESH_MS = 300000;
 const OPEN_REFRESH_MS = 60000;
+// A first read can reach a package dependency before it is ready.
+const FIRST_READ_RETRY_MS = 2500;
+const FIRST_READ_RETRIES = 2;
+const READ_FAILED = "Your asks could not be read. Press Refresh to try again.";
 const CLOCK = { set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle) };
+
+// Only owner_asks.py's diagnostic() redacts dependency text before emitting it.
+function listDiagnostic(stderr) {
+    const prefix = "jarvis-session: owner-asks-failure=";
+    for (const line of stderr.split("\n")) {
+        if (!line.startsWith(prefix) || /[\x00-\x1f\x7f-\x9f]/.test(line)) continue;
+        try {
+            const key = JSON.parse(line.slice(prefix.length))?.key;
+            if (!Array.isArray(key) || (key.length !== 2 && key.length !== 3) || key.some(part => typeof part !== "string")) continue;
+            // Sources.home_threads can warn before a required source fails.
+            // diagnostic() uses the caller's operation if redaction is unavailable.
+            if (key[0] === "slack/slack" || key[0] === "owner-asks-presentation-threads") continue;
+            return { key: JSON.stringify(key), line };
+        } catch { continue; }
+    }
+    return null;
+}
 
 function create({ Protocol, environment, publish, answer, log, clock = CLOCK, run = Child.run, place = SessionCommand.place }) {
     let home = null;
@@ -24,6 +45,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     let closed = false;
     let activeRequest = null;
     let consoleShown = false;
+    let firstReadRetries = 0;
     // The last list failure logged for this home, so a failing periodic
     // read logs once per cause rather than at every poll.
     let listCause = null;
@@ -57,7 +79,13 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
 
     const live = token => !closed && token.home === home && token.generation === generation && !token.signal.aborted;
     function schedule() {
-        timer = clock.set(() => { timer = null; refresh(false); }, consoleShown ? OPEN_REFRESH_MS : CLOSED_REFRESH_MS);
+        const retry = consoleShown && firstReadRetries > 0;
+        const delay = retry ? FIRST_READ_RETRY_MS : consoleShown ? OPEN_REFRESH_MS : CLOSED_REFRESH_MS;
+        timer = clock.set(() => {
+            timer = null;
+            if (retry) firstReadRetries--;
+            refresh(false);
+        }, delay);
     }
     function later(token) {
         if (!live(token) || home === null) return;
@@ -66,17 +94,20 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     // A list failure logs on a change of cause and once at the next complete
     // read (cause null). Actions are the user's own presses, so each failed
     // action logs.
-    function report(token, verb, cause) {
+    function report(token, verb, cause, diagnostic = null) {
         if (verb !== "list") { log("jarvis: owner-asks=" + verb + " cause=" + cause); return; }
-        if (!live(token) || cause === listCause) return;
-        listCause = cause;
-        log("jarvis: owner-asks=list " + (cause === null ? "recovered" : "cause=" + cause));
+        if (!live(token)) return;
+        const key = diagnostic === null ? cause : cause + " " + diagnostic.key;
+        if (key === listCause) return;
+        listCause = key;
+        log("jarvis: owner-asks=list " + (cause === null ? "recovered" : "cause=" + cause)
+            + (diagnostic === null ? "" : " stderr=" + diagnostic.line));
     }
     function track(work, token, completed) {
         const settled = work.catch(error => {
             if (!live(token)) return;
             log("jarvis: owner-asks=failed cause=" + (error.code || "unexpected"));
-            show({ kind: "unavailable", cause: "Your asks could not be read. Press Refresh to try again." });
+            show({ kind: "unavailable", cause: READ_FAILED });
         }).finally(() => {
             if (completed !== undefined) completed();
             pending.delete(settled);
@@ -93,7 +124,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             report(token, verb, "home-unreadable");
             return { kind: "unavailable" };
         }
-        if (location.kind === "blocked") return { kind: "unavailable" };
+        if (location.kind === "blocked") return { kind: "blocked" };
         let result;
         const childEnvironment = SessionCommand.callEnvironment(environment);
         try {
@@ -111,8 +142,9 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             // An older package has no owner-asks command and answers its
             // ordinary argument refusal. That is unavailable, not a fault
             // in the otherwise usable voice session.
-            if (!(verb === "list" && result.kind === "exited" && result.code === 2))
-                report(token, verb, result.kind === "exited" ? "exit-" + result.code : result.reason);
+            if (verb === "list" && result.kind === "exited" && result.code === 2) return { kind: "package-refused" };
+            const diagnostic = verb === "list" && result.kind === "exited" && result.code === 1 ? listDiagnostic(result.stderr) : null;
+            report(token, verb, result.kind === "exited" ? "exit-" + result.code : result.reason, diagnostic);
             return { kind: verb === "list" ? "unavailable" : "unknown" };
         }
         try {
@@ -130,25 +162,32 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             const result = await command(token, "list", ["--view", view, ...(cursor === null ? [] : ["--cursor", cursor])]);
             if (!live(token)) return;
             if (result.kind !== "value") {
+                if (result.kind === "package-refused") {
+                    firstReadRetries = 0;
+                    show({ kind: "unavailable", cause: "The selected Jarvis package cannot provide asks." });
+                    return;
+                }
+                if (result.kind === "blocked") firstReadRetries = 0;
                 // The package can reject a stale cursor (KEN-5920). Refresh
                 // clears both cursors and reads the current first pages.
-                show({ kind: "unavailable", cause: cursor === null ? "The selected Jarvis package cannot provide asks." : listChanged });
+                show({ kind: "unavailable", cause: cursor === null ? READ_FAILED : listChanged });
                 return;
             }
             try { pages[view] = Protocol.ownerAsksPage(result.value, view, cursor); }
             catch (error) {
                 report(token, "list", "unaccepted");
-                show({ kind: "unavailable", cause: "The ask list could not be read. Press Refresh to start again." });
+                show({ kind: "unavailable", cause: READ_FAILED });
                 return;
             }
         }
-        report(token, "list", null);
         const a = pages.active, s = pages.snoozed;
         if (a.homeId !== s.homeId || a.revision !== s.revision || a.activeCount !== s.activeCount || a.snoozedCount !== s.snoozedCount
                 || expectedRevision !== null && a.revision !== expectedRevision) {
             show({ kind: "unavailable", cause: listChanged });
             return;
         }
+        firstReadRetries = 0;
+        report(token, "list", null);
         show({ kind: "ready", homeId: a.homeId, revision: a.revision, observedAt: a.observedAt,
             activeCount: a.activeCount, snoozedCount: a.snoozedCount, active: a.rows, snoozed: s.rows,
             activeCursor: cursors.active, activeNextCursor: a.nextCursor,
@@ -157,7 +196,10 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
 
     function refresh(first = true) {
         if (closed || activeRequest !== null) return;
-        if (first) cursors = { active: null, snoozed: null };
+        if (first) {
+            cursors = { active: null, snoozed: null };
+            firstReadRetries = FIRST_READ_RETRIES;
+        }
         republish = first;
         const token = begin();
         if (home === null) {
@@ -176,6 +218,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     function page(view, cursor, expectedRevision) {
         if (closed || activeRequest !== null || snapshot.kind !== "ready" || snapshot.revision !== expectedRevision
                 || cursor !== null && cursor !== snapshot[view + "NextCursor"]) return false;
+        firstReadRetries = 0;
         cursors[view] = cursor;
         const token = begin();
         show({ kind: "reading" });
@@ -200,6 +243,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         // A replay must reach it even after this child lost its old page.
         const token = begin();
         activeRequest = request.requestId;
+        firstReadRetries = 0;
         const work = (async () => {
             const body = { requestId: request.requestId, expectedRevision: request.expectedRevision };
             if (request.action === "later") body.until = request.until;

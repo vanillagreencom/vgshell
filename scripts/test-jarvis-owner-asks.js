@@ -75,12 +75,19 @@ function control(...args) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim() === "" ? null : JSON.parse(result.stdout);
 }
+const commandAt = folder => path.join(folder, ".agents/skills/jarvis/scripts/jarvis-session");
 function home(name, count) {
-    const folder = path.join(root, name), command = path.join(folder, ".agents/skills/jarvis/scripts/jarvis-session");
+    const folder = path.join(root, name), command = commandAt(folder);
     control("--seed", folder, String(count));
     fs.mkdirSync(path.dirname(command), { recursive: true });
     fs.copyFileSync(fixture, command); fs.chmodSync(command, 0o700);
     return folder;
+}
+function failList(folder, code, stdout, stderr) {
+    fs.writeFileSync(commandAt(folder), "#!/usr/bin/env node\n"
+        + `process.stdout.write(${JSON.stringify(stdout)});\n`
+        + `process.stderr.write(${JSON.stringify(stderr)});\n`
+        + `process.exitCode = ${code};\n`);
 }
 // Timers keep their period; scheduled() resolves at the next set, so a test
 // awaits the read that schedules it rather than a sleep.
@@ -319,16 +326,69 @@ function client(extra = {}) {
     await cadence.owner.close();
     assert.equal(cadence.time.timers.size, 0);
 
+    const threadWarning = 'jarvis-session: owner-asks-failure={"detail":"The Slack threads could not be read.","key":["slack/slack","exit","1"]}';
+    const redactionWarning = 'jarvis-session: owner-asks-failure={"detail":"unavailable","key":["owner-asks-presentation-threads","diagnostic-redaction-unavailable"]}';
+    const askFailure = 'jarvis-session: owner-asks-failure={"detail":"The mailbox read timed out.","key":["mailbox/lane-mail","timeout","None"]}';
+    const lockFailure = 'jarvis-session: owner-asks-failure={"detail":"The mailbox lock could not be acquired.","key":["mailbox/lane-mail","refusal","lock-failed"]}';
+    const firstReadCause = "Your asks could not be read. Press Refresh to try again.";
+    const recovering = client(), recoveringHome = home("recovering-list", 3);
+    failList(recoveringHome, 1, '{"v":1,"kind":"unavailable","cause":"The mailbox read timed out."}\n',
+        ["Unrelated child stderr", threadWarning, askFailure, "More unrelated child stderr", ""].join("\n"));
+    await recovering.owner.setHome(recoveringHome);
+    assert.deepEqual(recovering.current(), { kind: "unavailable", cause: firstReadCause });
+    const firstReadLog = "jarvis: owner-asks=list cause=exit-1 stderr=" + askFailure;
+    assert.deepEqual(recovering.logs, [firstReadLog], "log the package diagnostic alone beside the failed list exit");
+    assert.equal(recovering.time.pending(), 300000, "a startup failure while closed keeps the ordinary closed-console period");
+    recovering.owner.setConsole(true);
+    const retryDelay = recovering.time.pending();
+    assert.ok(retryDelay > 0 && retryDelay <= 3000, "the first failed read retries within a few seconds");
+    fs.copyFileSync(fixture, commandAt(recoveringHome));
+    scheduled = recovering.time.scheduled();
+    recovering.time.fire();
+    assert.equal((await scheduled).ms, 60000, "a successful first retry cancels the unused retry");
+    assert.equal(recovering.current().kind, "ready");
+    assert.equal(recovering.current().activeCount, 3);
+    failList(recoveringHome, 1, "", "");
+    scheduled = recovering.time.scheduled();
+    recovering.time.fire();
+    assert.equal((await scheduled).ms, 60000, "a failed ordinary poll keeps the open-console period");
+    assert.equal(recovering.current().kind, "unavailable");
+    await recovering.owner.close();
+
+    const exhausted = client(), exhaustedHome = home("exhausted-list", 3);
+    // Render can exit zero with a framed cause. Any such answer to list is a failed read.
+    failList(exhaustedHome, 0, 'kendex-owner-asks-v1\n{"cause":"The request reached its deadline during the mailbox read."}\n', "");
+    exhausted.owner.setConsole(true);
+    await exhausted.owner.setHome(exhaustedHome);
+    assert.deepEqual(exhausted.current(), { kind: "unavailable", cause: firstReadCause });
+    assert.equal(exhausted.time.pending(), retryDelay);
+    exhausted.owner.setConsole(false);
+    assert.equal(exhausted.time.pending(), 300000, "the fast delay applies while the console is open");
+    exhausted.owner.setConsole(true);
+    assert.equal(exhausted.time.pending(), retryDelay);
+    for (const delay of [retryDelay, 60000, 60000]) {
+        scheduled = exhausted.time.scheduled();
+        exhausted.time.fire();
+        assert.equal((await scheduled).ms, delay, "rescheduling preserves the two-attempt allowance");
+    }
+    control("--mode", exhaustedHome, "unavailable");
+    fs.copyFileSync(fixture, commandAt(exhaustedHome));
+    await exhausted.owner.refresh();
+    assert.equal(exhausted.current().cause, "The selected Jarvis package cannot provide asks.");
+    assert.equal(exhausted.time.pending(), 60000, "an argument refusal uses the ordinary period");
+    await exhausted.owner.close();
+
     // A failing periodic list logs once per change of cause and once when it
     // reads again; the state the user sees stays unavailable meanwhile.
-    let failure = { kind: "exited", code: 1, stdout: "", stderr: "" };
+    let failure = { kind: "exited", code: 1, stdout: "", stderr: "Unrelated child stderr\n" + threadWarning + "\n" };
     const noisy = client({ run: (file, argv, options) => failure === null ? Child.run(file, argv, options) : Promise.resolve(failure) });
     await noisy.owner.setHome(home("failing-list", 3));
-    for (let poll = 0; poll < 3; poll++) {
+    for (const stderr of [threadWarning + "\n", redactionWarning + "\n", ""]) {
+        failure = { ...failure, stderr };
         await noisy.owner.refresh(false);
         assert.equal(noisy.current().kind, "unavailable", "a failing list still reads unavailable");
     }
-    assert.deepEqual(noisy.logs, ["jarvis: owner-asks=list cause=exit-1"], "polls failing with one cause log once");
+    assert.deepEqual(noisy.logs, ["jarvis: owner-asks=list cause=exit-1"], "advisory stderr alone leaves the generic exit cause");
     failure = { kind: "exited", code: 3, stdout: "", stderr: "" };
     await noisy.owner.refresh(false); await noisy.owner.refresh(false);
     assert.deepEqual(noisy.logs.slice(1), ["jarvis: owner-asks=list cause=exit-3"], "a new cause logs once");
@@ -345,6 +405,13 @@ function client(extra = {}) {
         await noisy.owner.act({ action: "done", id: "tracker-design", requestId, expectedRevision: "1", text: "", until: null });
     assert.deepEqual(noisy.logs.slice(5), ["jarvis: owner-asks=done cause=exit-1", "jarvis: owner-asks=done cause=exit-1"],
         "each failed action the user pressed logs");
+    const beforeDiagnostic = noisy.logs.length;
+    for (const stderr of [askFailure, askFailure.replace("read timed out", "read reached its deadline"), lockFailure]) {
+        failure = { ...failure, stderr: stderr + "\n" };
+        await noisy.owner.refresh(false);
+    }
+    assert.deepEqual(noisy.logs.slice(beforeDiagnostic), [firstReadLog, "jarvis: owner-asks=list cause=exit-1 stderr=" + lockFailure],
+        "each distinct package key logs once even when its detail changes");
     await noisy.owner.close();
 
     // The package has acted before either losing its acknowledgement or
