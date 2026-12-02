@@ -152,6 +152,32 @@ function streamsToMove(inputs) {
     return out;
 }
 
+// WirePlumber's BlueZ monitor names output nodes bluez_output.<device>.<node>
+// in monitors/bluez/name-node.lua and lib/monitor-utils.lua. Several nodes
+// can represent one device, and adding a second one does not reconnect it.
+function bluetoothDevice(name) {
+    var match = /^bluez_output\.(.+)\.[^.]+$/.exec(name);
+    return match === null ? "" : match[1];
+}
+
+// The most recently added Bluetooth device's first sink. The registry
+// appends new nodes in announcement order. A removal does not ask for a
+// sink: WirePlumber rescans the remaining outputs itself.
+function newBluetoothOutput(previous, current, effective) {
+    if (previous === null) return "";
+    var seen = new Set(previous.map(bluetoothDevice));
+    var candidate = "";
+    var device = "";
+    for (var i = 0; i < current.length; i++) {
+        var key = bluetoothDevice(current[i]);
+        if (key === "" || seen.has(key)) continue;
+        seen.add(key);
+        candidate = current[i];
+        device = key;
+    }
+    return device === bluetoothDevice(effective) ? "" : candidate;
+}
+
 // The sink a volume change reaches while SINKNAME is the default output.
 // NODES are { name, stream, sink, app, linkGroup }, LINKS { source, target }
 // node names. A DSP sink, a filter chain's sink or EasyEffects', changes

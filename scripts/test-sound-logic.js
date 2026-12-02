@@ -122,6 +122,21 @@ function verify(logic) {
     assert.equal(logic.inputRouteEvent('{"on":"sink","event":"change"}'), "ignore");
     assert.equal(logic.inputRouteEvent("broken"), "unreadable");
 
+    const speaker = "alsa_output.speakers";
+    const stereo = "bluez_output.00_00_00_00_00_01.1";
+    const headset = "bluez_output.00_00_00_00_00_01.2";
+    const second = "bluez_output.00_00_00_00_00_02.1";
+    for (const [label, previous, current, effective, want] of [
+        ["starting PipeWire with Bluetooth already present", null, [speaker, stereo], speaker, ""],
+        ["a connected Bluetooth output takes over", [speaker], [speaker, stereo], speaker, stereo],
+        ["native selection of the new Bluetooth device is kept", [speaker], [speaker, stereo, headset], headset, ""],
+        ["an explicit output choice stays after the same inventory is read", [speaker, stereo], [speaker, stereo], speaker, ""],
+        ["another profile of the same device does not take over", [speaker, stereo], [speaker, headset], speaker, ""],
+        ["disconnect leaves remaining defaults to WirePlumber", [speaker, stereo], [speaker], "", ""],
+        ["a later companion node does not make its device the newest", [speaker], [speaker, stereo, second, headset], speaker, second],
+        ["adding a non-Bluetooth sink keeps the choice", [speaker], [speaker, "alsa_output.usb"], speaker, ""]
+    ]) assert.equal(logic.newBluetoothOutput(previous, current, effective), want, label);
+
     const icons = [
         ["unavailable", false, 0.5, false, "volume-off"],
         ["muted", true, 0.5, true, "volume-x"],

@@ -26,7 +26,7 @@ import "SoundLogic.js" as Logic
 // `osd.duration`. A step, mute or choice with no PipeWire answers
 // `refused: sound=unavailable`, and an unknown device `unknown: <name>`.
 //
-// A new output becomes Pipewire's preferred default sink, then, while
+// A manual output choice becomes Pipewire's preferred default sink, then, while
 // pactl is installed, every app already playing moves to it:
 // `pactl --format=json list sink-inputs`, then one `pactl
 // move-sink-input <index> <sink>` per stream SoundLogic.streamsToMove
@@ -48,8 +48,13 @@ Item {
     readonly property string focusedOutput: Hyprland.focusedMonitor === null ? "" : Hyprland.focusedMonitor.name
     // The sink the moves of the last output choice go to, "" for none.
     property string moveTo: ""
+    property bool moveNeedsList: false
     // The streams still to move there.
     property var moveQueue: []
+    // The output inventory of this PipeWire connection, null before sync.
+    property var seenOutputs: null
+    // A move already sent to Pulse must finish before the default changes.
+    property string pendingBluetoothOutput: ""
 
     // One event owner for every Audio instance. Status contains primitives;
     // each view and chooseInput resolve their own current PipeWire objects.
@@ -62,6 +67,7 @@ Item {
     onShellChanged: {
         if (shell === null || registeredWith !== null) return;
         registeredWith = shell;
+        if (audio.available) root.rememberOutputs(audio.outputNodes(Pipewire.nodes.values));
         publish();
         shell.shortcut.register("volume-up", "Raise the volume", () => root.stepVolume(1));
         shell.shortcut.register("volume-down", "Lower the volume", () => root.stepVolume(-1));
@@ -83,7 +89,11 @@ Item {
     onPactlChanged: {
         if (registeredWith === null) return;
         publish();
-        if (pactl) refreshInputs(); else stopInputs("pactl");
+        if (pactl) refreshInputs();
+        else {
+            root.cancelMoves();
+            stopInputs("pactl");
+        }
     }
 
     function publish() {
@@ -120,14 +130,54 @@ Item {
 
     function chooseOutput(name) {
         if (!audio.available) return "refused: sound=unavailable";
-        const node = audio.outputNamed(name);
-        if (node === null) return "unknown: " + name;
+        // A panel can show a new sink before this Audio's settled snapshot.
+        const outputs = audio.outputNodes(Pipewire.nodes.values);
+        const node = outputs.find(output => String(output.name) === name);
+        if (node === undefined) return "unknown: " + name;
+        // The click supersedes any hotplug already in the live inventory.
+        root.rememberOutputs(outputs);
+        root.pendingBluetoothOutput = "";
+        root.cancelMoves();
+        if (root.pactl) {
+            root.moveTo = name;
+            root.moveNeedsList = true;
+        }
         Pipewire.preferredDefaultAudioSink = node;
-        if (!root.pactl) return "ok";
-        root.moveTo = name;
-        root.moveQueue = [];
-        if (!lister.running) root.list();
+        root.list();
         return "ok";
+    }
+
+    function rememberOutputs(outputs) {
+        const previous = root.seenOutputs;
+        root.seenOutputs = outputs.map(output => String(output.name));
+        return previous;
+    }
+
+    function followNewOutput(outputs) {
+        if (!audio.available || root.registeredWith === null || root.ending) return;
+        const previous = root.rememberOutputs(outputs);
+        if (root.moveTo !== "" && !root.seenOutputs.includes(root.moveTo)) root.cancelMoves();
+        const name = Logic.newBluetoothOutput(previous, root.seenOutputs, audio.sinkName);
+        if (name !== "") {
+            root.cancelMoves();
+            root.pendingBluetoothOutput = name;
+        }
+        if (root.pendingBluetoothOutput !== "" && !root.seenOutputs.includes(root.pendingBluetoothOutput))
+            root.pendingBluetoothOutput = "";
+        root.applyBluetoothOutput();
+    }
+
+    function applyBluetoothOutput() {
+        if (root.pendingBluetoothOutput === "" || mover.running || !audio.available || root.ending) return;
+        const name = root.pendingBluetoothOutput;
+        root.pendingBluetoothOutput = "";
+        const node = audio.outputNodes(Pipewire.nodes.values).find(output => String(output.name) === name);
+        if (node === undefined || Logic.bluetoothDevice(name) === Logic.bluetoothDevice(audio.sinkName)) return;
+        // WirePlumber ranks an available configured sink above new devices.
+        // Its rescan on removal restores a remembered sink or chooses the
+        // best remaining one, and default-following streams move with it.
+        // https://pipewire.pages.freedesktop.org/wireplumber/scripting/existing_scripts/default_nodes.html
+        Pipewire.preferredDefaultAudioSink = node;
     }
 
     function chooseInput(name) {
@@ -144,15 +194,28 @@ Item {
         return "ok";
     }
 
-    // List the playing streams for the sink of the last choice.
+    function cancelMoves() {
+        root.moveTo = "";
+        root.moveNeedsList = false;
+        root.moveQueue = [];
+    }
+
+    // PipeWire Pulse clears a stream's explicit target only when a move
+    // names its effective default (pulse-server.c, do_move_stream).
     function list() {
+        if (!root.moveNeedsList || root.moveTo !== audio.sinkName || lister.running || root.ending) return;
+        root.moveNeedsList = false;
         lister.listedFor = root.moveTo;
         lister.running = true;
     }
 
     // Move the next stream of the queue, if any.
     function moveNext() {
-        if (mover.running || root.moveQueue.length === 0) return;
+        if (mover.running || lister.running || root.moveNeedsList || root.ending) return;
+        if (root.moveTo !== audio.sinkName || root.moveQueue.length === 0) {
+            root.cancelMoves();
+            return;
+        }
         const index = root.moveQueue[0];
         root.moveQueue = root.moveQueue.slice(1);
         mover.command = ["pactl", "move-sink-input", String(index), root.moveTo];
@@ -162,7 +225,21 @@ Item {
     Audio {
         id: audio
         inputMetadata: root.inputRoutes
+        onOutputsChanged: root.followNewOutput(outputs)
+        onSinkNameChanged: {
+            if (root.moveNeedsList) root.list();
+            else if (root.moveTo !== "" && root.moveTo !== sinkName) root.cancelMoves();
+        }
         onAvailableChanged: {
+            // Quickshell's ready signal follows the initial registry sync.
+            // Capture the initial set even if no settled refresh is pending.
+            // https://quickshell.org/docs/v0.3.1/types/Quickshell.Services.Pipewire/Pipewire/
+            if (available) root.rememberOutputs(outputNodes(Pipewire.nodes.values));
+            else {
+                root.seenOutputs = null;
+                root.pendingBluetoothOutput = "";
+                root.cancelMoves();
+            }
             if (root.registeredWith === null || root.ending) return;
             if (available) root.refreshInputs(); else root.stopInputs("pipewire");
         }
@@ -327,11 +404,18 @@ Item {
             if (running) return;
             const done = completion;
             completion = null;
-            if (done === null) { console.warn("sound: pactl list start-failed"); return; }
-            if (listedFor !== root.moveTo) { root.list(); return; }
-            if (done.code !== 0) { console.warn("sound: pactl list exit=" + done.code + " " + listErr.text.trim()); return; }
+            if (listedFor !== root.moveTo || root.moveNeedsList) { root.list(); return; }
+            if (done === null || done.code !== 0) {
+                root.cancelMoves();
+                console.warn("sound: pactl list " + (done === null ? "start-failed" : "exit=" + done.code + " " + listErr.text.trim()));
+                return;
+            }
             const parsed = Logic.parseSinkInputs(listed.text);
-            if (!parsed.ok) { console.warn("sound: pactl list " + parsed.error); return; }
+            if (!parsed.ok) {
+                root.cancelMoves();
+                console.warn("sound: pactl list " + parsed.error);
+                return;
+            }
             root.moveQueue = Logic.streamsToMove(parsed.inputs);
             root.moveNext();
         }
@@ -348,6 +432,7 @@ Item {
             completion = null;
             if (done === null) console.warn("sound: pactl move start-failed argv=" + JSON.stringify(command));
             else if (done.code !== 0) console.warn("sound: pactl move exit=" + done.code + " argv=" + JSON.stringify(command) + " " + moveErr.text.trim());
+            root.applyBluetoothOutput();
             root.moveNext();
         }
     }
