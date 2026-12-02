@@ -348,7 +348,9 @@ net_hotspot_exercise() {
   expect_poll "the checkbox with no saved profile opens the name field" true net_hotspot_view window TextField name activeFocus
   expect "opening the Hotspot group without credentials starts nothing" '[0, false, false, 0, true]' net_fixture hotspot-reading
   [[ $(net_hotspot_view window TextField name activeFocus) == true ]] || return 1
-  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab || return 1
+  # The Password field's info button takes the first Tab, as every Field
+  # with info does (shell/Ui/controls/Field.qml's label InfoButton).
+  type_keys 'VGS Smoke Hotspot' && type_keys -k Tab -k Tab || return 1
   expect_poll "the Hotspot password field takes focus" true net_hotspot_view window TextField password activeFocus
   expect "the Hotspot password is masked" true net_hotspot_view window TextField password password
   [[ $(net_hotspot_view window TextField password activeFocus) == true ]] || return 1
@@ -796,6 +798,10 @@ if [[ $(net_shown window) == shown ]]; then
 fi
 net_hotspot_exercise || fail "the hotspot interaction did not complete"
 expect "the hotspot flyout closes after its checks" ok ipc shell hide panel vgs.network
+# The interaction opens System Settings; an abort part way leaves it open.
+if [[ $(net_shown window) == shown ]]; then
+  expect "System closes after the hotspot checks" ok ipc shell hide window vgs.system
+fi
 net_hotspot_restore || return 1
 network_dns_restore || return 1
 net_dns_fixture_active=false

@@ -142,6 +142,9 @@ ret = __import__("json").dumps([len(profiles), bool(valid), "{HOTSPOT_ACTIVE}" i
 ''')
 
 
+# Each step checks its own state, so a row that aborts after any step of
+# hotspot-prepare or of the interaction, or a clean that stopped part way,
+# still ends in the station's disconnected world.
 def clean_hotspot(root, manager, device, bus):
     props = dbus.Interface(bus.get_object(NM, MANAGER), dbus.PROPERTIES_IFACE)
     active = props.Get(NM, "ActiveConnections")
@@ -149,9 +152,15 @@ def clean_hotspot(root, manager, device, bus):
         root.RemoveActiveConnection(HOTSPOT_DEVICE, HOTSPOT_ACTIVE)
     if HOTSPOT_STATION_ACTIVE in active:
         root.RemoveActiveConnection(DEVICE, HOTSPOT_STATION_ACTIVE)
-        device.UpdateProperties(WIFI, {"ActiveAccessPoint": dbus.ObjectPath("/")})
-        ap = dbus.Interface(bus.get_object(NM, AP), MOCK)
-        ap.UpdateProperties(NM + ".AccessPoint", {"Frequency": dbus.UInt32(2437)})
+    # dbusmock 0.38.1's UpdateProperties cannot wrap an ObjectPath for its
+    # signal (mockobject.py _wrap_in_dbus_variant); Properties.Set sets and
+    # signals it.
+    station = dbus.Interface(bus.get_object(NM, DEVICE), dbus.PROPERTIES_IFACE)
+    if station.Get(WIFI, "ActiveAccessPoint") != "/":
+        station.Set(WIFI, "ActiveAccessPoint", dbus.ObjectPath("/"))
+    access_point = dbus.Interface(bus.get_object(NM, AP), dbus.PROPERTIES_IFACE)
+    if access_point.Get(NM + ".AccessPoint", "Frequency") != 2437:
+        access_point.Set(NM + ".AccessPoint", "Frequency", dbus.UInt32(2437))
     settings = dbus.Interface(bus.get_object(NM, MANAGER + "/Settings"), SETTINGS)
     for path in settings.ListConnections():
         connection = dbus.Interface(bus.get_object(NM, path), CONNECTION)
@@ -162,7 +171,11 @@ def clean_hotspot(root, manager, device, bus):
         claimed.remove(HOTSPOT_DEVICE)
         manager.UpdateProperties(NM, {"Devices": dbus.Array(claimed, signature="o")})
         manager.EmitSignal(NM, "DeviceRemoved", "o", [dbus.ObjectPath(HOTSPOT_DEVICE)])
+    try:
         root.RemoveObject(HOTSPOT_DEVICE)
+    except dbus.DBusException as error:
+        if error.get_dbus_name() != "org.freedesktop.DBus.Mock.NameError":
+            raise
     configure(root, manager, device, bus, "normal")
     manager.AddMethod(NM, "DeactivateConnection", "o", "", "self.deactivate_connection(self, args[0])")
 
