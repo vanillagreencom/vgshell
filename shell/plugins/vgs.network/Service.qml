@@ -18,6 +18,18 @@ Item {
     property var joinFeed: null
     property var joinDone: null
     readonly property string joinHelperPath: decodeURIComponent(String(Qt.resolvedUrl("bin/join-network")).replace(/^file:\/\//, ""))
+    readonly property string hotspotHelperPath: decodeURIComponent(String(Qt.resolvedUrl("bin/hotspot")).replace(/^file:\/\//, ""))
+    property var hotspotReading: Logic.hotspotReply("")
+    property string hotspotPending: ""
+    property string hotspotOwner: ""
+    property var hotspotFeed: null
+    property bool hotspotProbeCurrent: false
+    property bool hotspotProbeReplied: false
+    property string hotspotProblem: ""
+    readonly property var hotspotStep: shell === null ? undefined : shell.system.state["wifi-hotspot"]
+    readonly property var hotspot: Logic.hotspotView(hotspotReading, hotspotStep, hotspotPending,
+        Logic.writable(state) && nmcliPresent, Networking.wifiEnabled && Networking.wifiHardwareEnabled,
+        hotspotDevice !== null && hotspotDevice.connected, hotspotProblem)
     readonly property var action: operation === null ? ({ kind: "idle" }) : ({
         kind: operation.kind === "psk" ? "connect" : operation.kind, key: operation.key, known: operation.known
     })
@@ -41,9 +53,17 @@ Item {
         NoSecrets: ConnectionFailReason.NoSecrets, WifiAuthTimeout: ConnectionFailReason.WifiAuthTimeout,
         WifiClientFailed: ConnectionFailReason.WifiClientFailed
     })
-    readonly property var devices: Networking.devices.values
+    readonly property var devices: Networking.devices.values.filter(d => d.name !== "vgs-ap0")
     readonly property var wifiDevice: devices.find(d => d.type === DeviceType.Wifi) || null
-    readonly property var wifiObjects: wifiDevice ? wifiDevice.networks.values : []
+    readonly property var hotspotDevice: {
+        const candidates = devices.filter(d => d.type === DeviceType.Wifi && d.nmManaged);
+        const linked = candidates.filter(d => d.connected);
+        return linked.length === 1 ? linked[0] : candidates.length === 1 ? candidates[0] : null;
+    }
+    readonly property bool hotspotOwnsRadio: ["single-radio", "single-radio-firewall"].includes(hotspotStep?.reason) && (
+        hotspotReading.state === "active" || hotspotReading.state === "connecting" || hotspotReading.state === "stopping" ||
+        hotspotPending === "start" || hotspotPending === "configure")
+    readonly property var wifiObjects: wifiDevice && !hotspotOwnsRadio ? wifiDevice.networks.values : []
     readonly property var wifiRows: Logic.ordered(wifiObjects.map(n => ({
         key: JSON.stringify([n.device.name, n.name]), name: n.name, interface: n.device.name,
         strength: Logic.strength(n.signalStrength), security: Logic.enumName(n.security, securityVariants),
@@ -55,10 +75,10 @@ Item {
     })))
     readonly property bool backendAvailable: Networking.backend === NetworkBackendType.NetworkManager
     readonly property bool managed: devices.length === 0 || devices.some(d => d.nmManaged)
-    readonly property bool connected: devices.some(d => d.connected && (d.type !== DeviceType.Wifi || Networking.wifiEnabled))
+    readonly property bool connected: devices.some(d => d.connected && (d.type !== DeviceType.Wifi || (Networking.wifiEnabled && !hotspotOwnsRadio)))
     // Scans do not change the connected link's identity.
     readonly property string portalConnectionKey: devices.filter(d => d.connected &&
-        (d.type === DeviceType.Wired || (d.type === DeviceType.Wifi && Networking.wifiEnabled)))
+        (d.type === DeviceType.Wired || (d.type === DeviceType.Wifi && Networking.wifiEnabled && !hotspotOwnsRadio)))
         .map(d => d.name).sort().join("\n")
     property int connectivityGeneration: 0
     property var connectivityRequest: null
@@ -115,7 +135,8 @@ Item {
         wifiHardwareEnabled: Networking.wifiHardwareEnabled, hasWifi: wifiDevice !== null,
         wifiAutoconnect: wifiDevice ? wifiDevice.autoconnect : false, wifiInterface: wifiDevice ? wifiDevice.name : "",
         writable: Logic.writable(state), portalAvailable: portalAvailable,
-        action: action, prompt: prompt, problem: problem || connectivityProblem, detail: detail, dns: dns })
+        action: action, prompt: prompt, problem: problem || connectivityProblem, detail: detail, dns: dns,
+        hotspot: hotspot, hotspotOwnsRadio: hotspotOwnsRadio })
 
     // nmcli waits for a fresh result; only its current link may publish.
     // https://networkmanager.dev/docs/api/latest/nmcli.html#networking
@@ -216,7 +237,8 @@ Item {
         const writes = [
             ["network", snapshot],
             ["connection", { tone: state === "connected" ? "ok" : Logic.writable(state) ? "info" : "warning", text: Logic.stateText(state) }],
-            ["detailsTool", { tone: nmcliPresent ? "ok" : "info", text: nmcliPresent ? "Available" : "Connection details need the details tool." }]
+            ["detailsTool", { tone: nmcliPresent ? "ok" : "info", text: nmcliPresent ? "Available" : "Connection details need the details tool." }],
+            ["hotspotSetup", { tone: "info", text: "Hotspot setup", action: hotspot.setup }]
         ];
         for (const provider of ["cloudflare", "google", "custom"]) {
             writes.push(["dns" + provider, { tone: "info", text: "DNS provider", action: dns.disabledReason === "" && (dns.provider !== provider || provider === "custom") }]);
@@ -242,6 +264,7 @@ Item {
         Qt.callLater(root.moveScanner);
     }
     onLeaseCountChanged: moveScanner()
+    onHotspotOwnsRadioChanged: moveScanner()
     onWifiObjectsChanged: {
         if (operation !== null && operation.kind !== "join" && wifiObjects.indexOf(operation.network) === -1)
             finishOperation("The network is no longer available.");
@@ -253,17 +276,18 @@ Item {
     // asks for a scan, again at most every scan interval
     // (network/nm/wireless.cpp).
     function moveScanner() {
-        const next = leaseCount > 0 ? wifiDevice : null;
+        const next = leaseCount > 0 && !hotspotOwnsRadio ? wifiDevice : null;
         if (scannerDevice !== null && scannerDevice !== next) scannerDevice.scannerEnabled = false;
         scannerDevice = next;
         if (scannerDevice !== null) scannerDevice.scannerEnabled = true;
         else if (wifiDevice !== null) wifiDevice.scannerEnabled = false;
     }
-    Component.onCompleted: Logic.attachJoin(root)
+    Component.onCompleted: Logic.attachService(root)
     Component.onDestruction: {
-        Logic.releaseJoin(root);
+        Logic.releaseService(root);
         joinFeed = null;
         joinDone = null;
+        hotspotFeed = null;
         if (scannerDevice !== null) scannerDevice.scannerEnabled = false;
     }
 
@@ -333,7 +357,7 @@ Item {
 
     function startJoin(request, feed, done) {
         if (!Logic.writable(state)) return "refused: network=" + state;
-        if (operation !== null || joinHelper.running) return "busy";
+        if (operation !== null || joinHelper.running || hotspotPending !== "") return "busy";
         if (!nmcliPresent || wifiDevice === null || request.interface !== wifiDevice.name || !Networking.wifiEnabled) return "refused: device=unavailable";
         prompt = null;
         problem = "";
@@ -389,13 +413,172 @@ Item {
         onRunningChanged: if (!running && root.operation !== null && root.operation.kind === "join") root.finishJoin({ kind: "start-failed", cleanup: "not-needed" })
     }
 
+    function refreshHotspot() {
+        if (shell === null || wifiDevice === null || !backendAvailable || hotspotProbe.running || hotspotPending !== "") return;
+        hotspotProbeCurrent = true;
+        hotspotProbeReplied = false;
+        hotspotProbe.running = true;
+    }
+
+    function startHotspot(kind, owner, feed) {
+        if (shell === null || !["configure", "start", "stop"].includes(kind)) return "unavailable";
+        if (hotspot.pending !== "" || operation !== null) return "busy";
+        if (kind === "stop") {
+            if (hotspot.state !== "active") return "unavailable";
+        } else if (hotspot.state !== "inactive" || hotspot.disabledReason !== "" || hotspotDevice === null ||
+            (kind === "start" && !hotspot.saved) || (kind === "configure" && typeof feed !== "function")) {
+            return "unavailable";
+        }
+        const request = { kind: kind, station: hotspotDevice?.name || "", mode: hotspot.mode, warned: hotspot.warning !== "" };
+        hotspotProbeCurrent = false;
+        hotspotProblem = "";
+        hotspotOwner = owner;
+        hotspotFeed = feed || null;
+        if (kind === "stop") {
+            runHotspot(request);
+        } else {
+            hotspotPending = "checking";
+            checkHotspotStep(request, true);
+        }
+        return "ok";
+    }
+
+    function checkHotspotStep(request, maySetUp) {
+        const reply = shell.system.refresh(() => {
+            if (request.kind === "configure" && root.hotspotFeed === null) {
+                root.finishHotspot("");
+                return;
+            }
+            // Use the mode the user saw before clicking. A changed reading
+            // may require a warning before they can start on one radio.
+            const current = root.hotspotStep;
+            const single = request.mode === "single-radio";
+            const expected = single ? "single-radio" : "configured";
+            if (root.hotspotDevice?.name !== request.station || !Networking.wifiEnabled ||
+                !Networking.wifiHardwareEnabled || root.hotspot.mode !== request.mode ||
+                (single && root.hotspotDevice.connected && !request.warned)) {
+                root.finishHotspot("The Wi-Fi setup changed. Check the hotspot and try again.");
+            } else if (current?.state === "ready" && current.reason === expected) {
+                root.runHotspot(request);
+            } else if (maySetUp && !single && root.hotspot.setup) {
+                root.prepareHotspot(request);
+            } else {
+                root.finishHotspot(current?.reason === "single-radio-firewall" ? ""
+                    : "The hotspot setup could not be confirmed.");
+            }
+        });
+        if (reply !== "ok") finishHotspot("The hotspot setup could not be checked.");
+    }
+
+    function prepareHotspot(request) {
+        hotspotPending = "setup";
+        const reply = shell.status.act("hotspotSetup", undefined, undefined, end => {
+            if (request.kind === "configure" && root.hotspotFeed === null) {
+                root.finishHotspot("");
+            } else if (end.code === 0) {
+                // The core starts its own probe on exit. Request an
+                // acknowledged read before trusting the refreshed step.
+                root.checkHotspotStep(request, false);
+            } else {
+                root.finishHotspot("Hotspot setup did not finish.");
+            }
+        });
+        if (!shell.status.isOk(reply) || reply !== "ok") {
+            finishHotspot(reply === "busy" ? "Another system change is in progress." : "Hotspot setup could not start.");
+        }
+    }
+
+    function runHotspot(request) {
+        const kind = request.kind;
+        hotspotPending = kind;
+        const args = kind === "stop" ? [kind] : [kind, request.station, request.mode];
+        hotspotHelper.command = ["python3", "-I", hotspotHelperPath].concat(args);
+        hotspotHelper.stdinEnabled = kind === "configure";
+        hotspotHelper.running = true;
+    }
+
+    function cancelHotspotInput(owner) {
+        if (hotspotOwner !== owner || hotspotFeed === null) return;
+        if (hotspotPending === "checking" || hotspotPending === "setup") {
+            // The terminal is independent. Let its completion clear the
+            // pending state, but never start the AP after its form closed.
+            hotspotFeed = null;
+            hotspotOwner = "";
+        } else {
+            hotspotFeed = null;
+            hotspotHelper.stdinEnabled = false;
+        }
+    }
+
+    function finishHotspot(message) {
+        hotspotFeed = null;
+        hotspotOwner = "";
+        hotspotProblem = message;
+        hotspotPending = "";
+        Qt.callLater(root.refreshHotspot);
+    }
+
+    // A lease starts the read immediately on open. A bounded repeat while a
+    // view is open sees external profile edits and state changes on the AP.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: root.leaseCount > 0
+        onTriggered: root.refreshHotspot()
+    }
+    Process {
+        id: hotspotProbe
+        objectName: "network-hotspot-probe"
+        clearEnvironment: true
+        environment: ({ PATH: null, HOME: null, DBUS_SYSTEM_BUS_ADDRESS: null })
+        command: ["python3", "-I", root.hotspotHelperPath, "status"]
+        stdout: StdioCollector { id: hotspotStatus; waitForEnd: true }
+        stderr: StdioCollector { waitForEnd: true }
+        onExited: {
+            root.hotspotProbeReplied = true;
+            if (root.hotspotProbeCurrent) root.hotspotReading = Logic.hotspotReply(hotspotStatus.text);
+        }
+        onRunningChanged: {
+            if (running) return;
+            if (!root.hotspotProbeCurrent) Qt.callLater(root.refreshHotspot);
+            else if (!root.hotspotProbeReplied) root.hotspotReading = Logic.hotspotReply("");
+        }
+    }
+    Process {
+        id: hotspotHelper
+        objectName: "network-hotspot-helper"
+        clearEnvironment: true
+        environment: ({ PATH: null, HOME: null, XDG_RUNTIME_DIR: null, DBUS_SYSTEM_BUS_ADDRESS: null, DBUS_SESSION_BUS_ADDRESS: null })
+        stdout: StdioCollector { id: hotspotOutput; waitForEnd: true }
+        stderr: StdioCollector { waitForEnd: true }
+        // Quickshell 0.3.1 Process.write needs a started child, as joinHelper does.
+        onStarted: {
+            const once = root.hotspotFeed;
+            root.hotspotFeed = null;
+            try {
+                if (once !== null) once(hotspotHelper);
+            } finally {
+                hotspotHelper.stdinEnabled = false;
+            }
+        }
+        onExited: code => {
+            const reading = Logic.hotspotReply(hotspotOutput.text);
+            const kind = root.hotspotPending;
+            root.hotspotReading = kind === "stop" && !reading.saved && reading.name === ""
+                ? Object.assign({}, reading, { saved: root.hotspotReading.saved, name: root.hotspotReading.name }) : reading;
+            root.finishHotspot(code === 0 ? "" : Logic.hotspotFailure(kind, reading.reason));
+        }
+        onRunningChanged: if (!running && ["configure", "start", "stop"].includes(root.hotspotPending))
+            root.finishHotspot("The hotspot action could not start.");
+    }
+
     function act(arg) {
         const request = JSON.parse(arg);
         if (request.kind === "sign-in") return openPortal();
         if (request.kind === "check-connectivity") { checkConnectivity(); return "ok"; }
         if (request.kind === "cancel") { prompt = null; problem = ""; return "ok"; }
         if (!Logic.writable(state)) return "refused: network=" + state;
-        if (operation !== null && operation.kind === "join") return "busy";
+        if ((operation !== null && operation.kind === "join") || hotspotPending !== "") return "busy";
         if (request.kind === "radio") {
             if (Networking.wifiEnabled) {
                 prompt = null;
@@ -454,6 +637,7 @@ Item {
     function refresh() {
         if (shell === null) return "unavailable";
         shell.system.refresh();
+        refreshHotspot();
         checkConnectivity();
         if (!serviceProbe.running && shell.requirements.missing.indexOf("systemctl") === -1) serviceProbe.running = true;
         if (!nmcliPresent) access = "unavailable";

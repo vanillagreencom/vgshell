@@ -129,6 +129,8 @@
               --replace-fail 'NOTICE_GIO_LIBRARY = "libgio-2.0.so.0"' 'NOTICE_GIO_LIBRARY = "${pkgs.glib.out}/lib/libgio-2.0.so.0"' \
               --replace-fail 'NOTICE_GOBJECT_LIBRARY = "libgobject-2.0.so.0"' 'NOTICE_GOBJECT_LIBRARY = "${pkgs.glib.out}/lib/libgobject-2.0.so.0"' \
               --replace-fail 'NOTICE_GLIB_LIBRARY = "libglib-2.0.so.0"' 'NOTICE_GLIB_LIBRARY = "${pkgs.glib.out}/lib/libglib-2.0.so.0"'
+            substituteInPlace $out/share/vgshell/shell/plugins/vgs.network/bin/hotspot \
+              --replace-fail 'GIO_LIBRARY = "libgio-2.0.so.0"' 'GIO_LIBRARY = "${pkgs.glib.out}/lib/libgio-2.0.so.0"'
             line='case :$PATH: in *:${runtimePath pkgs}:*) ;; *) PATH=${runtimePath pkgs}''${PATH:+:$PATH} ;; esac; export PATH # vgs-nix-path'
             for entry in $out/share/vgshell/bin/*; do
               [[ -f $entry && ! -L $entry ]] || continue

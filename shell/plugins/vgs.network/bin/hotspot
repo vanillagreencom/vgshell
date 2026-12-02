@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Manage Network's one private NetworkManager AP profile.
+
+configure receives its SSID and PSK on stdin. Every verb returns only
+public profile state on stdout. NetworkManager stores the PSK.
+"""
+import ctypes
+from contextlib import ExitStack
+import json
+import os
+import pwd
+import re
+import signal
+import socket
+import subprocess
+import sys
+
+
+GIO_LIBRARY = "libgio-2.0.so.0"
+NM = "org.freedesktop.NetworkManager"
+ROOT = "/org/freedesktop/NetworkManager"
+SETTINGS = NM + ".Settings"
+PROFILE = SETTINGS + ".Connection"
+DEVICE = NM + ".Device"
+ACTIVE = NM + ".Connection.Active"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+WIFI = "802-11-wireless"
+SECURITY = WIFI + "-security"
+UUID = "efaf3517-4292-44f6-9de7-6df763eca19b"
+PROFILE_ID = "VGS Hotspot"
+AP_IFACE = "vgs-ap0"
+AP_ADDRESS = "10.42.230.1"
+AP_PREFIX = 24
+COMMAND_TIMEOUT = 3
+CALL_TIMEOUT_MS = 4000
+# Bound the whole helper even if the system bus stalls during authentication.
+OPERATION_TIMEOUT = 20
+
+
+class Refusal(Exception):
+    pass
+
+
+class BusError(Exception):
+    pass
+
+
+class Bus:
+    """Use GLib's typed D-Bus variants so the PSK never enters a tool's argv."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        # A caller's optional GLib message trace would print D-Bus bodies.
+        os.environ.pop("G_DBUS_DEBUG", None)
+        os.environ.pop("G_MESSAGES_DEBUG", None)
+        self.gio = ctypes.CDLL(GIO_LIBRARY)
+        ptr, string, integer, count = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_size_t
+        for name, result, args in (
+            ("g_bus_get_sync", ptr, (integer, ptr, ptr)),
+            ("g_dbus_connection_call_sync", ptr, (ptr, string, string, string, string, ptr, string, integer, integer, ptr, ptr)),
+            ("g_dbus_error_get_remote_error", ptr, (ptr,)),
+            ("g_error_free", None, (ptr,)),
+            ("g_free", None, (ptr,)),
+            ("g_object_unref", None, (ptr,)),
+            ("g_variant_parse", ptr, (string, string, ptr, ptr, ptr)),
+            ("g_variant_unref", None, (ptr,)),
+            ("g_variant_get_child_value", ptr, (ptr, count)),
+            ("g_variant_n_children", count, (ptr,)),
+            ("g_variant_lookup_value", ptr, (ptr, string, string)),
+            ("g_variant_is_of_type", integer, (ptr, string)),
+            ("g_variant_get_string", string, (ptr, ptr)),
+            ("g_variant_get_uint32", ctypes.c_uint32, (ptr,)),
+            ("g_variant_get_uint64", ctypes.c_uint64, (ptr,)),
+            ("g_variant_get_boolean", integer, (ptr,)),
+            ("g_variant_get_fixed_array", ptr, (ptr, ctypes.POINTER(count), count)),
+            ("g_variant_get_size", count, (ptr,)),
+        ):
+            function = getattr(self.gio, name)
+            function.restype, function.argtypes = result, args
+        self.connection = self.gio.g_bus_get_sync(1, None, None)  # G_BUS_TYPE_SYSTEM
+        if self.connection is None:
+            raise Refusal("unavailable")
+        owner.callback(self.gio.g_object_unref, self.connection)
+        # An object path belongs to one NetworkManager process. A restarted
+        # daemon must not receive an operation aimed at the previous one.
+        daemon = "org.freedesktop.DBus"
+        self.destination = daemon
+        self.destination = self.string(self.call("/org/freedesktop/DBus", daemon, "GetNameOwner", "(s)",
+                                                 f"({quoted(NM)},)", "(s)"))
+
+    def keep(self, variant):
+        if variant:
+            self.owner.callback(self.gio.g_variant_unref, variant)
+        return variant
+
+    def call(self, path, interface, method, signature=None, arguments=None, reply="()"):
+        parameters = None
+        if signature:
+            parameters = self.gio.g_variant_parse(signature.encode(), arguments.encode(), None, None, None)
+            if not parameters:
+                raise Refusal("invalid-input")
+        error = ctypes.c_void_p()
+        try:
+            response = self.gio.g_dbus_connection_call_sync(
+                self.connection, self.destination.encode(), path.encode(), interface.encode(), method.encode(),
+                parameters, reply.encode(), 1, CALL_TIMEOUT_MS, None, ctypes.byref(error))
+        finally:
+            # Unlike the variant constructors, parse returns its own reference.
+            if parameters:
+                self.gio.g_variant_unref(parameters)
+        if not response:
+            key = self.gio.g_dbus_error_get_remote_error(error) if error else None
+            try:
+                # Only the stable remote error name is needed. Error prose
+                # from a secret-bearing NetworkManager method stays private.
+                raise BusError(ctypes.string_at(key).decode() if key else "")
+            finally:
+                if key:
+                    self.gio.g_free(key)
+                if error:
+                    self.gio.g_error_free(error)
+        response = self.keep(response)
+        return self.child(response, 0) if self.gio.g_variant_n_children(response) else None
+
+    def child(self, parent, index):
+        return self.keep(self.gio.g_variant_get_child_value(parent, index))
+
+    def children(self, parent):
+        return (self.child(parent, index) for index in range(self.gio.g_variant_n_children(parent))) if parent else ()
+
+    def field(self, parent, key, signature):
+        if parent:
+            return self.keep(self.gio.g_variant_lookup_value(parent, key.encode(), signature.encode()))
+        return None
+
+    def string(self, value):
+        return self.gio.g_variant_get_string(value, None).decode() if value else ""
+
+    def text(self, parent, key, signature="s"):
+        return self.string(self.field(parent, key, signature))
+
+    def number(self, parent, key):
+        value = self.field(parent, key, "u")
+        return self.gio.g_variant_get_uint32(value) if value else 0
+
+    def boolean(self, parent, key):
+        value = self.field(parent, key, "b")
+        return bool(self.gio.g_variant_get_boolean(value)) if value else False
+
+    def octets(self, value):
+        if not value:
+            return b""
+        size = ctypes.c_size_t()
+        pointer = self.gio.g_variant_get_fixed_array(value, ctypes.byref(size), 1)
+        return ctypes.string_at(pointer, size.value) if pointer else b""
+
+    def prop(self, path, interface, name, signature):
+        variant = self.call(path, PROPERTIES, "Get", "(ss)", f"({quoted(interface)}, {quoted(name)})", "(v)")
+        value = self.child(variant, 0)
+        if not self.gio.g_variant_is_of_type(value, signature.encode()):
+            raise Refusal("unavailable")
+        return value
+
+    def properties(self, path, interface):
+        return self.call(path, PROPERTIES, "GetAll", "(s)", f"({quoted(interface)},)", "(a{sv})")
+
+
+def quoted(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def valid_name(value):
+    return (isinstance(value, str) and 1 <= len(value.encode()) <= 32
+            and all(ord(char) >= 32 and not 127 <= ord(char) <= 159 for char in value))
+
+
+def configure_input():
+    # Four code units per UTF-8 scalar in escaped JSON fit well within this
+    # limit for the 32-byte SSID and 63-character passphrase.
+    raw = sys.stdin.buffer.read(1025)
+    if len(raw) > 1024:
+        raise Refusal("invalid-input")
+    try:
+        value = json.loads(raw)
+        if (not isinstance(value, dict) or set(value) != {"name", "password"} or not valid_name(value["name"])
+                or not isinstance(value["password"], str) or not re.fullmatch(r"[ -~]{8,63}", value["password"])):
+            raise Refusal("invalid-input")
+    except (UnicodeError, ValueError, RecursionError):
+        raise Refusal("invalid-input") from None
+    return value["name"], value["password"]
+
+
+def iw(interface, operation):
+    try:
+        return subprocess.run(["iw", "dev", interface, operation], check=True, capture_output=True,
+                              stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                              env={**os.environ, "LC_ALL": "C"}, timeout=COMMAND_TIMEOUT).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise Refusal("radio-changed") from None
+
+
+def radio(interface, allowed):
+    data = iw(interface, "info")
+    kind = re.search(r"^\s*type ([^\n]+)$", data, re.MULTILINE)
+    phy = re.search(r"^\s*wiphy (\d+)$", data, re.MULTILINE)
+    if not kind or kind[1] not in allowed or not phy:
+        raise Refusal("radio-changed")
+    return phy[1]
+
+
+def channel(station):
+    report = iw(station, "link")
+    if report.strip() == "Not connected.":
+        return "", 0
+    frequency = re.search(r"^\s*freq: (\d+)$", report, re.MULTILINE)
+    if not report.startswith("Connected to ") or not frequency:
+        raise Refusal("channel-unavailable")
+    mhz = int(frequency[1])
+    # NetworkManager's documented bands "bg" and "a". Keep 6 GHz and
+    # off-grid frequencies out of a WPA2 AP activation.
+    if 2412 <= mhz <= 2472 and (mhz - 2407) % 5 == 0:
+        return "bg", (mhz - 2407) // 5
+    if 5180 <= mhz <= 5885 and mhz % 5 == 0:
+        return "a", (mhz - 5000) // 5
+    raise Refusal("channel-unavailable")
+
+
+def hotspot_device(bus, station, mode):
+    station_phy = radio(station, ("managed",))
+    device = AP_IFACE if mode == "concurrent" else station
+    if mode == "concurrent" and radio(device, ("AP", "managed")) != station_phy:
+        raise Refusal("radio-changed")
+    try:
+        path = bus.string(bus.call(ROOT, NM, "GetDeviceByIpIface", "(s)", f"({quoted(device)},)", "(o)"))
+    except BusError as error:
+        if str(error).endswith(".UnknownDevice"):
+            raise Refusal("device-unavailable") from None
+        raise
+    properties = bus.properties(path, DEVICE)
+    if (bus.text(properties, "Interface") != device or bus.number(properties, "DeviceType") != 2
+            or not bus.boolean(properties, "Managed")):
+        raise Refusal("device-unavailable")
+    if mode == "concurrent" and bus.text(properties, "ActiveConnection", "o") != "/":
+        raise Refusal("device-busy")
+    band, slot = channel(station) if mode == "concurrent" else ("", 0)
+    return path, device, band, slot
+
+
+def settings(name, password, permission, device, band, slot):
+    ssid = ", ".join(f"byte {value}" for value in name.encode())
+    wifi = f'"mode": <"ap">, "ssid": <[{ssid}]>'
+    if band:
+        wifi += f', "band": <{quoted(band)}>, "channel": <uint32 {slot}>'
+    security = '"key-mgmt": <"wpa-psk">, "proto": <["rsn"]>, "psk-flags": <uint32 0>'
+    if password is not None:
+        security += f', "psk": <{quoted(password)}>'
+    sharing = '"method": <"shared">'
+    if device == AP_IFACE:
+        sharing += f', "address-data": <[{{"address": <"{AP_ADDRESS}">, "prefix": <uint32 {AP_PREFIX}>}}]>'
+    return (
+        f'{{"connection": {{"uuid": <"{UUID}">, "id": <"{PROFILE_ID}">, "type": <"{WIFI}">, '
+        f'"interface-name": <{quoted(device)}>, "autoconnect": <false>, "permissions": <[{quoted(permission)}]>}}, '
+        f'"{WIFI}": {{{wifi}}}, "{SECURITY}": {{{security}}}, "ipv4": {{{sharing}}}, '
+        '"ipv6": {"method": <"disabled">}}')
+
+
+def profile_path(bus):
+    try:
+        return bus.string(bus.call(ROOT + "/Settings", SETTINGS, "GetConnectionByUuid", "(s)", f'("{UUID}",)', "(o)"))
+    except BusError as error:
+        if str(error) == SETTINGS + ".InvalidConnection":
+            return ""
+        raise
+
+
+def inspect_profile(bus, path, permission):
+    profile = bus.call(path, PROFILE, "GetSettings", reply="(a{sa{sv}})")
+    connection = bus.field(profile, "connection", "a{sv}")
+    wifi = bus.field(profile, WIFI, "a{sv}")
+    if (bus.text(connection, "uuid") != UUID or bus.text(connection, "id") != PROFILE_ID
+            or bus.text(connection, "type") != WIFI or bus.text(wifi, "mode") != "ap"
+            or [bus.string(value) for value in bus.children(bus.field(connection, "permissions", "as"))] != [permission]):
+        raise Refusal("foreign-profile")
+    name = bus.octets(bus.field(wifi, "ssid", "ay")).decode()
+    if not valid_name(name):
+        raise Refusal("foreign-profile")
+    security = bus.field(profile, SECURITY, "a{sv}")
+    return name, bus.text(security, "key-mgmt") == "wpa-psk" and bus.number(security, "psk-flags") == 0
+
+
+def has_password(bus, path):
+    try:
+        response = bus.call(path, PROFILE, "GetSecrets", "(s)", f'("{SECURITY}",)', "(a{sa{sv}})")
+    except BusError as error:
+        if str(error).endswith(".NoSecrets"):
+            return False
+        raise
+    security = bus.field(response, SECURITY, "a{sv}")
+    password = bus.field(security, "psk", "s")
+    # Do not decode or publish the returned password.
+    return bool(password and bus.gio.g_variant_get_size(password) > 1)
+
+
+def active_connection(bus, profile):
+    paths = bus.prop(ROOT, NM, "ActiveConnections", "ao")
+    for path in bus.children(paths):
+        path = bus.string(path)
+        try:
+            properties = bus.properties(path, ACTIVE)
+        except BusError as error:
+            if str(error) == "org.freedesktop.DBus.Error.UnknownObject":
+                continue
+            raise
+        if bus.text(properties, "Connection", "o") == profile:
+            state = bus.number(properties, "State")
+            if state in (1, 2, 3):
+                return path, state
+    return "", 0
+
+
+def update_profile(bus, path, version, data):
+    # NetworkManager retains existing secrets when Update2 supplies no new
+    # secrets (src/core/settings/nm-settings-connection.c, update_auth_cb).
+    # VersionId guards concurrent edits via the same upstream interface.
+    if path:
+        arguments = f'({data}, 1, {{"version-id": <uint64 {version}>}})'
+        bus.call(path, PROFILE, "Update2", "(a{sa{sv}}ua{sv})", arguments, "(a{sv})")
+        return path
+    return bus.string(bus.call(ROOT + "/Settings", SETTINGS, "AddConnection2",
+                               "(a{sa{sv}}ua{sv})", f"({data}, 1, {{}})", "(oa{sv})"))
+
+
+def state_name(state):
+    return {1: "connecting", 2: "active", 3: "stopping"}.get(state, "inactive")
+
+
+def operation(bus, action, request, credentials, result):
+    permission = f"user:{pwd.getpwuid(os.getuid()).pw_name}:"
+    path = profile_path(bus)
+    version = 0
+    if path and action in ("configure", "start"):
+        revision = bus.prop(path, PROFILE, "VersionId", "t")
+        version = bus.gio.g_variant_get_uint64(revision)
+        if not version:
+            raise Refusal("profile-write-failed")
+    name, stored = inspect_profile(bus, path, permission) if path else ("", False)
+    active, state = active_connection(bus, path) if path else ("", 0)
+    result.update(name=name, state=state_name(state))
+    if action == "stop":
+        # Deactivate only our AP. NetworkManager owns autoconnect and can
+        # select a station profile again after a single-radio AP stops.
+        if state in (1, 2):
+            bus.call(ROOT, NM, "DeactivateConnection", "(o)", f"({quoted(active)},)")
+            result["state"] = state_name(active_connection(bus, path)[1])
+        result["saved"] = stored and has_password(bus, path)
+        return
+    if action != "configure":
+        result["saved"] = stored and has_password(bus, path)
+    if action == "configure" and state:
+        raise Refusal("device-busy")
+    if action == "status" or state:
+        return
+    if action == "start" and not result["saved"]:
+        raise Refusal("no-saved-profile")
+    target, device, band, slot = hotspot_device(bus, *request)
+    name, password = credentials if credentials is not None else (name, None)
+    try:
+        path = update_profile(bus, path, version, settings(name, password, permission, device, band, slot))
+    except BusError as error:
+        if str(error).endswith(".PermissionDenied"):
+            raise Refusal("permission-denied") from None
+        raise Refusal("profile-write-failed") from None
+    result.update(name=name, saved=True)
+    if request[1] == "concurrent" and channel(request[0]) != (band, slot):
+        raise Refusal("radio-changed")
+    active = bus.string(bus.call(ROOT, NM, "ActivateConnection", "(ooo)",
+                                 f'({quoted(path)}, {quoted(target)}, "/")', "(o)"))
+    state = bus.number(bus.properties(active, ACTIVE), "State")
+    if state not in (1, 2):
+        raise Refusal("start-failed")
+    result["state"] = state_name(state)
+
+
+def main(argv):
+    result = {"state": "unknown", "name": "", "saved": False, "reason": ""}
+    failure = "unavailable"
+    try:
+        if not argv:
+            raise Refusal("invalid-input")
+        action, *request = argv
+        if action in ("status", "stop") and not request:
+            pass
+        elif (action not in ("configure", "start") or len(request) != 2 or request[0] == AP_IFACE
+              or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", request[0])
+              or request[1] not in ("concurrent", "single-radio")):
+            raise Refusal("invalid-input")
+        signal.alarm(OPERATION_TIMEOUT)
+        credentials = configure_input() if action == "configure" else None
+        with ExitStack() as owner:
+            if action != "status":
+                lock = owner.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+                try:
+                    lock.bind(f"\0vgshell-hotspot-{os.getuid()}")
+                except OSError:
+                    raise Refusal("device-busy") from None
+            bus = Bus(owner)
+            failure = {"configure": "start-failed", "start": "start-failed", "stop": "stop-failed"}.get(action, "unavailable")
+            operation(bus, action, request, credentials, result)
+    except Refusal as error:
+        result["reason"] = str(error)
+    except BusError as error:
+        result["reason"] = "permission-denied" if str(error).endswith(".PermissionDenied") else failure
+    except (OSError, AttributeError, KeyError, UnicodeError, ValueError):
+        result["reason"] = failure
+    finally:
+        signal.alarm(0)
+    print(json.dumps(result), flush=True)
+    return 1 if result["reason"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

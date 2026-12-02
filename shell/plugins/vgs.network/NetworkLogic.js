@@ -3,15 +3,91 @@
 
 // Qt shares .pragma library state across this plugin's QML instances:
 // https://doc.qt.io/qt-6/qtqml-javascript-resources.html
-// The service clears its endpoint on destruction. Only the direct call
-// carries the one-use stdin closure; status and IPC hold public data alone.
-var joinOwner = null;
-function attachJoin(owner) { joinOwner = owner; }
-function releaseJoin(owner) { if (joinOwner === owner) joinOwner = null; }
+// The service clears its endpoint on destruction. The direct calls carry
+// one-use stdin closures; status and IPC hold public data alone.
+var networkService = null;
+function attachService(owner) { networkService = owner; }
+function releaseService(owner) { if (networkService === owner) networkService = null; }
 function submitJoin(request, feed, done) {
-    return joinOwner === null ? "unavailable" : joinOwner.startJoin(request, feed, done);
+    return networkService === null ? "unavailable" : networkService.startJoin(request, feed, done);
 }
-function closeJoin(owner) { if (joinOwner !== null) joinOwner.cancelJoin(owner); }
+function closeJoin(owner) { if (networkService !== null) networkService.cancelJoin(owner); }
+function submitHotspot(kind, owner, feed) {
+    return networkService === null ? "unavailable" : networkService.startHotspot(kind, owner, feed);
+}
+function closeHotspot(owner) { if (networkService !== null) networkService.cancelHotspotInput(owner); }
+
+function hotspotReply(text) {
+    try {
+        const reply = JSON.parse(text);
+        if (["active", "connecting", "stopping", "inactive", "unknown"].includes(reply.state) &&
+            typeof reply.saved === "boolean" && typeof reply.name === "string") {
+            const reason = typeof reply.reason === "string" && /^[a-z-]{1,40}$/.test(reply.reason) ? reply.reason : "";
+            return { state: reply.state, saved: reply.saved, name: reply.name, reason: reason };
+        }
+    } catch (_) {}
+    return { state: "unknown", saved: false, name: "", reason: "unreadable" };
+}
+
+function hotspotNameValid(name) {
+    // encodeURIComponent rejects lone surrogates. The byte count comes from
+    // the shared UTF-8 reader, so a multibyte name cannot be sent truncated.
+    if (!name || /[\u0000-\u001f\u007f-\u009f]/.test(name)) return false;
+    try { encodeURIComponent(name); } catch (_) { return false; }
+    return Commons.SettingValues.utf8Bytes(name) <= 32;
+}
+
+function hotspotInput(name, password, saved) {
+    if (password === "" && saved.saved && name === saved.name && name !== "") return "start";
+    return hotspotNameValid(name) && /^[\x20-\x7e]{8,63}$/.test(password) ? "configure" : "";
+}
+
+function hotspotFailure(kind, reason) {
+    const causes = {
+        "channel-unavailable": "The Wi-Fi channel cannot host a hotspot while the connection is active.",
+        "device-busy": "The Wi-Fi card is busy. Wait for the connection to settle and try again.",
+        "device-unavailable": "The Wi-Fi card is unavailable for the hotspot.",
+        "foreign-profile": "Another profile is using the hotspot’s identity.",
+        "invalid-input": "Check the hotspot name and password.",
+        "no-saved-profile": "Set the hotspot name and password in Network settings.",
+        "permission-denied": "NetworkManager denied the hotspot change.",
+        "profile-write-failed": "NetworkManager could not save the hotspot.",
+        "radio-changed": "The Wi-Fi card changed. Try starting the hotspot again.",
+        "single-radio-firewall": "This card needs to disconnect from Wi-Fi to start a hotspot. The firewall blocks sharing on this card."
+    };
+    return causes[reason] || (kind === "stop" ? "The hotspot could not stop." : "The hotspot could not start.");
+}
+
+function hotspotView(reading, step, pending, writable, wifiEnabled, stationConnected, problem) {
+    const inactive = reading.state === "inactive";
+    const reason = step?.reason || "";
+    const mode = step?.state === "ready" && reason === "single-radio" ? "single-radio" : "concurrent";
+    const setup = step?.state === "needed" && reason === "setup";
+    const ready = step?.state === "ready" && (reason === "configured" || reason === "single-radio");
+    const reasons = {
+        "ambiguous-radio": "Network could not choose a Wi-Fi card for the hotspot.",
+        "ap-unsupported": "This Wi-Fi card cannot run a hotspot.",
+        "interface-foreign": "Another service is using the hotspot interface.",
+        "iw-missing": "The hotspot needs a Wi-Fi tools package.",
+        "nixos-unsupported": "NixOS manages the system changes this hotspot needs.",
+        "other-account": "Another account set up the hotspot.",
+        "single-radio-firewall": hotspotFailure("start", reason)
+    };
+    const transition = reading.state === "connecting" ? "start" : reading.state === "stopping" ? "stop" : "";
+    const disabledReason = pending !== "" || transition !== "" ? ""
+        : reading.state === "active" ? ""
+        : !wifiEnabled ? "Turn on Wi-Fi to start a hotspot."
+        : !writable ? "NetworkManager is unavailable for hotspot changes."
+        : step === undefined ? "Checking the Wi-Fi card."
+        : !setup && !ready ? reasons[reason] || "Hotspot setup is unavailable."
+        : !inactive ? "NetworkManager could not report the hotspot state." : "";
+    return {
+        state: reading.state, saved: reading.saved, name: reading.name, pending: pending || transition,
+        warning: inactive && stationConnected && mode === "single-radio" ? "Starting the hotspot will disconnect Wi-Fi." : "",
+        firewallBlocked: reason === "single-radio-firewall",
+        disabledReason: disabledReason, problem: problem, setup: setup, mode: mode, needsTools: reason === "iw-missing"
+    };
+}
 
 // Pure decisions for Quickshell.Networking snapshots. Signal strength is
 // Quickshell's share from zero to one, not NetworkManager's percentage.

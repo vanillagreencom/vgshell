@@ -86,6 +86,9 @@
 #                        deletes the inet and netdev tables vgshell_kill_switch,
 #                        refusing without nft, removes each file while its
 #                        bytes hash to the record, then each directory it made
+#   wifi-hotspot         add an access-point interface alongside the station
+#                        on its radio and, when UFW is active, allow only
+#                        DHCP, DNS and forwarding from that hotspot.
 #   bandwhich-capture    grant cap_sys_ptrace, cap_dac_read_search, cap_net_raw
 #                        and cap_net_admin, effective and permitted, on the
 #                        resolved, root-owned bandwhich binary; undo removes
@@ -376,6 +379,12 @@ vpn_cache_dir="$prefix/var/lib/vgshell/kill-switch"
 sys="$prefix/sys"
 dev="$prefix/dev"
 boot_id_file="$prefix/proc/sys/kernel/random/boot_id"
+# This address and interface are also used by the NetworkManager AP profile.
+hotspot_interface=vgs-ap0
+hotspot_address=10.42.230.1
+hotspot_subnet=10.42.230.0/24
+hotspot_ufw_conf="$prefix/etc/ufw/ufw.conf"
+hotspot_ufw_rules="$prefix/etc/ufw/user.rules"
 
 # hdparm -S only sets ATA IDLE's standby timeout; hdparm -C reads the
 # current power state, not the timer. hdparm 9.65 source, process_dev's
@@ -409,7 +418,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
@@ -459,6 +468,8 @@ declare -A step_description=(
   [undo:dns-google]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:dns-custom]='Use the DNS servers you typed on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose them again.'
   [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
+  [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
+  [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
 )
 capture_caps=cap_sys_ptrace,cap_dac_read_search,cap_net_raw,cap_net_admin
 
@@ -1437,6 +1448,174 @@ probe_dns() { # STEP
   set_probe ready in-effect
 }
 
+# iw 6.17 interface.c and info.c print these netlink readings. Bound all
+# read-only calls so a missing wireless driver cannot stall status.
+hotspot_iw() { LC_ALL=C timeout --kill-after=1s 2s iw "$@" 2>/dev/null; }
+
+hotspot_select_station() {
+  local devices stations selected candidate phy index carrier
+  local -a candidates=() linked=()
+  devices="$(hotspot_iw dev)" || return 2
+  stations="$(awk '
+    /^phy#[0-9]+$/ { phy = substr($0, 5); iface = ""; next }
+    $1 == "Interface" || $1 == "Unnamed/non-netdev" { iface = $1 == "Interface" ? $2 : ""; index_ = ""; next }
+    $1 == "ifindex" { index_ = $2 }
+    $1 == "type" && $2 == "managed" && iface != "" { print iface, phy, (index_ == "" ? "?" : index_) }
+  ' <<<"$devices")" || return 2
+  while IFS=' ' read -r candidate phy index; do
+    [[ -n $candidate && $candidate != "$hotspot_interface" ]] || continue
+    [[ $candidate =~ ^($lower|$upper|$digit|[_.-]){1,15}$ && $candidate != -* && $candidate != . && $candidate != .. && $phy =~ ^$digit+$ && $index =~ ^$digit+$ ]] || return 2
+    candidates+=("$candidate $phy $index")
+    # A down netdev's carrier file returns EINVAL. Only a positive reading
+    # grants preference; a configured but unlinked adapter still counts.
+    carrier=
+    if [[ -r $sys/class/net/$candidate/carrier ]]; then
+      { IFS= read -r carrier <"$sys/class/net/$candidate/carrier"; } 2>/dev/null || :
+    fi
+    [[ $carrier != 1 ]] || linked+=("$candidate $phy $index")
+  done <<<"$stations"
+  if ((${#linked[@]} == 1)); then selected="${linked[0]}"
+  elif ((${#candidates[@]} == 1)); then selected="${candidates[0]}"
+  elif ((${#candidates[@]} > 0)); then return 3
+  else return 1
+  fi
+  read -r hotspot_station hotspot_phy hotspot_station_index <<<"$selected"
+}
+
+hotspot_capability() {
+  local info
+  info="$(hotspot_iw phy "phy$hotspot_phy" info)" || { printf 'unknown'; return; }
+  awk '
+    /^[[:space:]]*Supported interface modes:$/ { section = "modes"; modes = 1; next }
+    /^[[:space:]]*valid interface combinations:$/ { section = "combos"; next }
+    /^[[:space:]]*\* / && section == "modes" {
+      if ($0 ~ /^[[:space:]]*\* AP$/) ap_mode = 1
+      next
+    }
+    section == "combos" && /<failed to parse>/ { unreadable = 1; next }
+    section == "combos" && /#\{/ {
+      managed = ap = 0
+      limits = $0
+      while (match(limits, /#\{[^}]*\}[[:space:]]*<=[[:space:]]*[0-9]+/)) {
+        group = substr(limits, RSTART, RLENGTH)
+        limits = substr(limits, RSTART + RLENGTH)
+        max = group
+        sub(/.*<=[[:space:]]*/, "", max)
+        gsub(/[#{}[:space:]]/, "", group)
+        sub(/<=.*/, "", group)
+        group = "," group ","
+        has_managed = index(group, ",managed,") != 0
+        has_ap = index(group, ",AP,") != 0
+        if (has_managed && has_ap && max + 0 >= 2) managed = ap = 1
+        if (has_managed && !has_ap && max + 0 >= 1) managed = 1
+        if (has_ap && !has_managed && max + 0 >= 1) ap = 1
+      }
+      if (limits !~ /^[[:space:]]*,?[[:space:]]*$/) unreadable = 1
+      next
+    }
+    section == "combos" && /total <= [0-9]+, #channels <= [0-9]+/ {
+      total = $0
+      sub(/.*total <= /, "", total)
+      channels = $0
+      sub(/.*#channels <= /, "", channels)
+      if (managed && ap && total + 0 >= 2 && channels + 0 >= 1) {
+        if ($0 ~ /STA\/AP BI must match/) unreadable = 1
+        else concurrent = 1
+      }
+      next
+    }
+    { section = "" }
+    END {
+      if (!modes) printf "unknown"
+      else if (!ap_mode) printf "no-ap"
+      else if (concurrent) printf "concurrent"
+      else if (unreadable) printf "unknown"
+      else printf "single-radio"
+    }
+  ' <<<"$info"
+}
+
+hotspot_ap_info() {
+  local info
+  [[ -e $sys/class/net/$hotspot_interface ]] || return 1
+  info="$(hotspot_iw dev "$hotspot_interface" info)" || return 2
+  read -r hotspot_ap_phy hotspot_ap_index hotspot_ap_wdev hotspot_ap_type < <(
+    awk '$1 == "wiphy" { phy = $2 } $1 == "ifindex" { idx = $2 } $1 == "wdev" { wdev = $2 } $1 == "type" { type = $2 }
+      END { print phy, idx, wdev, type }' <<<"$info"
+  )
+  [[ $hotspot_ap_phy =~ ^$digit+$ && $hotspot_ap_index =~ ^$digit+$ && $hotspot_ap_wdev =~ ^0x$hex+$ && -n $hotspot_ap_type ]] || return 2
+}
+
+hotspot_ap_owned() {
+  [[ ${record[boot]-} == "$boot" && ${record[phy]-} == "$hotspot_ap_phy" &&
+    ${record[ifindex]-} == "$hotspot_ap_index" && ${record[wdev]-} == "$hotspot_ap_wdev" ]]
+}
+
+hotspot_read_ufw() {
+  hotspot_ufw=inactive
+  if [[ ! -e $hotspot_ufw_conf && ! -L $hotspot_ufw_conf ]]; then
+    ! command -v ufw >/dev/null
+    return
+  fi
+  trusted "$hotspot_ufw_conf" || return 1
+  local setting
+  setting="$(awk -F= '$1 == "ENABLED" { print $2 }' "$hotspot_ufw_conf")" || return 1
+  case "$setting" in
+    no) return 0 ;;
+    yes) command -v ufw >/dev/null || return 1; hotspot_ufw=active ;;
+    *) return 1 ;;
+  esac
+}
+
+# UFW's user.rules defaults to 0640. A receipt records the metadata of the
+# file the terminal checked, so a later administrative edit requires a new
+# check without sudo in the ordinary status probe.
+hotspot_ufw_stamp() {
+  local stamp
+  trusted "$hotspot_ufw_rules" && [[ -f $hotspot_ufw_rules ]] || return 1
+  stamp="$(LC_ALL=C stat -c '%d %i %s %y %z' -- "$hotspot_ufw_rules")" || return 1
+  stamp="$(sha256sum <<<"$stamp")" || return 1
+  printf '%s' "${stamp%% *}"
+}
+
+probe_hotspot() {
+  local -a phys=("$sys"/class/ieee80211/phy*)
+  local code=0 capability stamp
+  ((${#phys[@]} > 0)) || { set_probe absent wifi-missing; return; }
+  command -v iw >/dev/null || { set_probe absent iw-missing; return; }
+  hotspot_select_station || code=$?
+  case "$code" in
+    1) set_probe absent wifi-missing; return ;;
+    2) set_probe unknown radio-unreadable; return ;;
+    3) set_probe unknown ambiguous-radio; return ;;
+  esac
+  hotspot_read_ufw || { set_probe unknown firewall-unreadable; return; }
+  code=0
+  read_record wifi-hotspot probe || code=$?
+  if ((code == 2)); then set_probe denied other-account; return; fi
+  boot="$(<"$boot_id_file")" || { set_probe unknown radio-unreadable; return; }
+  [[ $boot =~ $uuid_pattern ]] || { set_probe unknown radio-unreadable; return; }
+  if [[ -e $sys/class/net/$hotspot_interface ]]; then
+    hotspot_ap_info && hotspot_ap_owned && [[ $hotspot_phy == "$hotspot_ap_phy" ]] || { set_probe denied interface-foreign; return; }
+    if [[ $hotspot_ufw == inactive ]]; then set_probe ready configured; return; fi
+    stamp="$(hotspot_ufw_stamp)" || { set_probe unknown firewall-unreadable; return; }
+    if [[ $stamp == "${record[ufw-stamp]-}" ]]; then set_probe ready configured; return; fi
+  fi
+  capability="$(hotspot_capability)"
+  case "$capability" in
+    no-ap) set_probe denied ap-unsupported ;;
+    unknown) set_probe unknown radio-unreadable ;;
+    single-radio)
+      if [[ $hotspot_ufw == active ]]; then set_probe denied single-radio-firewall
+      else set_probe ready single-radio
+      fi ;;
+    concurrent)
+      if detect_system && [[ $detected_system == nix ]]; then set_probe denied nixos-unsupported
+      else set_probe needed setup
+      fi ;;
+  esac
+}
+
 probe() { # STEP
   case "$1" in
     apple-displays) probe_apple_displays ;;
@@ -1455,6 +1634,7 @@ probe() { # STEP
       fi ;;
     greeter) probe_greeter ;;
     vpn-kill-switch) probe_vpn_kill_switch ;;
+    wifi-hotspot) probe_hotspot ;;
     bandwhich-capture) probe_bandwhich_capture ;;
     reboot-notice) probe_reboot_notice ;;
     voxtype-engine) probe_voxtype_engine ;;
@@ -1572,6 +1752,7 @@ read_record() { # STEP [probe]
     bandwhich-capture) allowed=' uid binary hash ' ;;
     reboot-notice) allowed=' uid link hooks-dir ' ;;
     voxtype-engine|vgs-quickshell-repository) allowed=' uid enabled ' ;;
+    wifi-hotspot) allowed=' uid boot phy ifindex wdev ufw-id ufw-stamp ' ;;
     dns) allowed=' uid provider ipv4 ipv6 dropin dropin-dir ' ;;
     power-key|lid-switch) allowed=' uid value dropin prior-dropin ' ;;
     *) refuse 1 "internal=record step=$1" ;;
@@ -1582,11 +1763,13 @@ read_record() { # STEP [probe]
     [[ ($allowed == *" $key "* || ($name == dns && ($key == profile-* || $key == prior-*) && ${key#*-} =~ $uuid_pattern)) && -z ${record[$key]+set} ]] || refuse 1 "record=malformed path=$file"
     case "$key" in
       uid) [[ $value =~ ^$digit+$ ]] ;;
-      rule|config|pam|dropin|prior-dropin|hash) [[ $value =~ ^$hex{64}$ ]] ;;
+      rule|config|pam|dropin|prior-dropin|hash|ufw-stamp) [[ $value =~ ^$hex{64}$ ]] ;;
       script|sync-unit|path-unit|socket-unit|status-unit) [[ $value =~ ^$hex{64}$ ]] ;;
       binary) [[ $value == /* && $value != *$'\r'* ]] ;;
       loaded|enabled|started|link|*-dir) [[ $value == 1 ]] ;;
-      boot|deferred) [[ $value =~ ^($hex|-){36}$ ]] ;;
+      phy|ifindex) [[ $value =~ ^$digit+$ ]] ;;
+      wdev) [[ $value =~ ^0x$hex+$ ]] ;;
+      boot|deferred|ufw-id) [[ $value =~ ^($hex|-){36}$ ]] ;;
       target) [[ $value =~ ^($lower|$digit|[@._:-])+\.target$ ]] ;;
       provider) [[ $value == cloudflare || $value == google || $value == custom ]] ;;
       value) value_valid "$name" "$value" ;;
@@ -2350,6 +2533,164 @@ undo_dns() {
   dns_read_done=""
 }
 
+# The record is written before each independent kernel change. Its initial
+# form does not claim an ifindex. An interrupted add cannot authorize the
+# removal of an interface that appeared before its identity was recorded.
+hotspot_record() { # TEXT
+  if [[ $mode == run ]]; then
+    record_put wifi-hotspot "$1"
+  else
+    local tee mv
+    program tee tee
+    program mv mv
+    cmd "$tee" -- "$record_dir/.wifi-hotspot"
+    cmd "$mv" -fT -- "$record_dir/.wifi-hotspot" "$record_dir/wifi-hotspot"
+  fi
+}
+
+hotspot_firewall_rule() { # KEY
+  local any=0.0.0.0/0
+  firewall_rule=(allow in on "$hotspot_interface")
+  firewall_from="$hotspot_subnet" firewall_to="$hotspot_address"
+  firewall_port=53 firewall_proto="$1" firewall_action=allow
+  case "$1" in
+    dhcp) firewall_from="$any"; firewall_to="$any"; firewall_port=67; firewall_proto=udp ;;
+    route)
+      firewall_rule=(route "${firewall_rule[@]}")
+      firewall_to="$any" firewall_port=any firewall_proto=any firewall_action=route:allow ;;
+  esac
+  firewall_rule+=(from "$firewall_from" to "$firewall_to")
+  [[ $firewall_port == any ]] || firewall_rule+=(port "$firewall_port" proto "$firewall_proto")
+  firewall_rule+=(comment "$firewall_comment")
+}
+
+hotspot_firewall_match() {
+  # UFW 0.36.2 backend_iptables.py writes normalized IPv4 rule tuples.
+  # Match by all fields that UFW uses to find an existing rule before it
+  # changes even a different action or comment. Do not claim similar rules.
+  awk -v chain="$firewall_action" -v src="$firewall_from" -v dst="$firewall_to" -v port="$firewall_port" \
+      -v proto="$firewall_proto" -v iface="in_$hotspot_interface" -v comment="$firewall_comment_hex" '
+    /^### tuple ### / {
+      action = $4
+      sub(/_.*/, "", action)
+      if ((index(action, "route:") == 1) != (chain == "route:allow")) next
+      if ($5 != proto || $6 != port || $7 != dst || $8 != "any" || $9 != src || $10 != iface) next
+      if (action != chain) foreign = 1
+      else if ($4 == chain && $11 == "comment=" comment && NF == 11) owned++
+      else if ((NF == 10 || (NF == 11 && $11 ~ /^comment=/))) allowed++
+    }
+    END {
+      if (foreign || owned + allowed > 1) print "conflict"
+      else if (owned) print "owned"
+      else if (allowed) print "allowed"
+      else print "missing"
+    }
+  ' <<<"$firewall_contents"
+}
+
+hotspot_firewall_read() {
+  local cat="$1" before
+  before="$(hotspot_ufw_stamp)" || refuse 1 'firewall=unreadable'
+  firewall_contents="$(sudo -- "$cat" -- "$hotspot_ufw_rules" 2>/dev/null)" || refuse 1 'firewall=unreadable'
+  [[ $firewall_contents == *'### RULES ###'* && $firewall_contents == *COMMIT* ]] || refuse 1 'firewall=unreadable'
+  firewall_stamp="$(hotspot_ufw_stamp)" || refuse 1 'firewall=unreadable'
+  [[ $before == "$firewall_stamp" ]] || refuse 1 'firewall=changed'
+}
+
+hotspot_firewall() { # apply|undo UFW_ID
+  local verb="$1" ufw cat env rule match status firewall_contents firewall_comment="vgs-hotspot-$2" firewall_comment_hex
+  local firewall_from firewall_to firewall_port firewall_proto firewall_action
+  local -a firewall_rule command
+  program ufw ufw
+  program cat cat
+  program env env
+  firewall_comment_hex="$(printf '%s' "$firewall_comment" | od -An -v -tx1 | tr -d ' \n')"
+  if [[ $verb == apply ]]; then
+    if [[ $mode == show ]]; then cmd "$env" LC_ALL=C "$ufw" status
+    else
+      status="$(sudo -- "$env" LC_ALL=C "$ufw" status 2>/dev/null)" || refuse 1 'firewall=unreadable'
+      [[ ${status%%$'\n'*} == 'Status: active' ]] || refuse 1 'firewall=changed'
+    fi
+  fi
+  if [[ $mode == show ]]; then cmd "$cat" -- "$hotspot_ufw_rules"
+  else hotspot_firewall_read "$cat"
+  fi
+  for rule in dhcp udp tcp route; do
+    hotspot_firewall_rule "$rule"
+    command=("$ufw" "${firewall_rule[@]}")
+    if [[ $verb == undo ]]; then
+      if [[ $rule == route ]]; then command=("$ufw" route delete "${firewall_rule[@]:1}")
+      else command=("$ufw" delete "${firewall_rule[@]}")
+      fi
+    fi
+    if [[ $mode == show ]]; then cmd "${command[@]}"; continue; fi
+    match="$(hotspot_firewall_match)"
+    if [[ $verb == apply ]]; then
+      case "$match" in
+        conflict) refuse 1 "firewall=conflict rule=$rule" "An existing UFW rule conflicts with the hotspot." ;;
+        allowed|owned) continue ;;
+      esac
+    elif [[ $match != owned ]]; then continue
+    fi
+    cmd "${command[@]}"
+    hotspot_firewall_read "$cat"
+  done
+  if [[ $mode == run && $verb == apply ]]; then
+    for rule in dhcp udp tcp route; do
+      hotspot_firewall_rule "$rule"
+      match="$(hotspot_firewall_match)"
+      [[ $match == allowed || $match == owned ]] || refuse 1 "firewall=changed rule=$rule"
+    done
+  fi
+}
+
+apply_hotspot() {
+  local iw add=1 text ufw_id firewall_stamp
+  probe_hotspot
+  [[ $probe_state == needed && $probe_reason == setup ]] ||
+    refuse 1 "state=$probe_state reason=$probe_reason step=wifi-hotspot"
+  program iw iw
+  text="uid=$uid"$'\n'"boot=$boot"$'\n'"phy=$hotspot_phy"
+  ufw_id="${record[ufw-id]-}"
+  [[ $hotspot_ufw != active || -n $ufw_id ]] || ufw_id="$boot"
+  [[ -z $ufw_id ]] || text+=$'\n'"ufw-id=$ufw_id"
+  if [[ -e $sys/class/net/$hotspot_interface ]]; then
+    add=0
+    text+=$'\n'"ifindex=$hotspot_ap_index"$'\n'"wdev=$hotspot_ap_wdev"
+  fi
+  if [[ $mode == show ]]; then shown+=$'\n'"$boot $hotspot_station_index $hotspot_phy $text"; fi
+  hotspot_record "$text"
+  if ((add)); then
+    cmd "$iw" dev "$hotspot_station" interface add "$hotspot_interface" type __ap
+    if [[ $mode == run ]]; then
+      hotspot_ap_info && [[ $hotspot_ap_phy == "$hotspot_phy" && $hotspot_ap_type == AP ]] || refuse 1 'interface=unverified'
+      text+=$'\n'"ifindex=$hotspot_ap_index"$'\n'"wdev=$hotspot_ap_wdev"
+    fi
+    hotspot_record "$text"
+  fi
+  if [[ $hotspot_ufw == active ]]; then
+    hotspot_firewall apply "$ufw_id"
+    hotspot_record "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
+  fi
+}
+
+undo_hotspot() {
+  local iw code=0
+  read_record wifi-hotspot || refuse 1 'record=changed step=wifi-hotspot'
+  if [[ $mode == show ]]; then shown+=$'\n'"${record[boot]-} ${record[phy]-} ${record[ifindex]-} ${record[wdev]-} ${record[ufw-id]-}"; fi
+  if [[ -e $sys/class/net/$hotspot_interface ]]; then
+    hotspot_ap_info || code=$?
+    ((code == 0)) && hotspot_ap_owned ||
+      refuse 1 'interface=foreign' "The interface has changed since VGS set it up."
+    program iw iw
+    cmd "$iw" dev "$hotspot_interface" del
+  fi
+  if [[ -n ${record[ufw-id]-} && ( -e $hotspot_ufw_rules || -L $hotspot_ufw_rules ) ]]; then
+    hotspot_firewall undo "${record[ufw-id]}"
+  fi
+  record_drop wifi-hotspot
+}
+
 # Calls VERB's plan for STEP in the current mode.
 plan() { # VERB STEP
   case "$2" in
@@ -2360,6 +2701,7 @@ plan() { # VERB STEP
     service-bluetooth|service-tailscaled|service-cups|service-sshd) "$1_service" "$2" ;;
     greeter) "$1_greeter" ;;
     vpn-kill-switch) "$1_vpn_kill_switch" ;;
+    wifi-hotspot) "${1}_hotspot" ;;
     bandwhich-capture) "$1_bandwhich_capture" ;;
     reboot-notice) "$1_reboot_notice" ;;
     voxtype-engine) "$1_voxtype_engine" ;;
@@ -2503,7 +2845,7 @@ json_status() {
 # not install it.
 nixos_grants() { # STEP
   if [[ -n ${step_values[$1]-} && $probe_state == ready ]]; then return 0; fi
-  [[ $1 != tailscale-account-add ]] || return 1
+  [[ $1 != tailscale-account-add && $1 != wifi-hotspot ]] || return 1
   [[ $probe_state != needed ]] || return 0
   case "$1 $probe_state $probe_reason" in
     "service-"*" absent unit-missing") return 0 ;;

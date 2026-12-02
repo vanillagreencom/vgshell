@@ -29,7 +29,7 @@
     "system"
   ],
   "capabilityKinds": { "system": ["service"] },
-  "systemSteps": ["dns-cloudflare", "dns-google", "dns-custom"],
+  "systemSteps": ["dns-cloudflare", "dns-google", "dns-custom", "wifi-hotspot"],
   "defaultSection": "right",
   "pane": {
     "group": "Connectivity",
@@ -39,12 +39,14 @@
     { "command": "xdg-open", "packages": { "pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils" }, "optional": true, "purpose": "Opens the browser for network sign-in" },
     { "command": "nmcli", "packages": { "pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager" }, "optional": false, "purpose": "Reads saved profiles for QR sharing, connection details and network permissions" },
     { "command": "qrencode", "packages": { "pacman": "qrencode", "apt": "qrencode", "dnf": "qrencode", "nix": "qrencode" }, "optional": false, "purpose": "Encodes a saved Wi-Fi network for sharing by QR code" },
-    { "command": "systemctl", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" }, "optional": false, "purpose": "Reads whether NetworkManager is installed and running" }
+    { "command": "systemctl", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" }, "optional": false, "purpose": "Reads whether NetworkManager is installed and running" },
+    { "command": "iw", "packages": { "pacman": "iw", "apt": "iw", "dnf": "iw", "nix": "iw" }, "optional": true, "purpose": "Checks what the Wi-Fi card supports before starting a hotspot" }
   ],
   "settings": {
     "showDisconnected": true
   },
   "status": {
+    "hotspotSetup": { "type": "state", "label": "Hotspot setup", "hidden": true, "action": { "label": "Set up hotspot", "system": "wifi-hotspot" } },
     "dnscloudflare": { "type": "state", "label": "Cloudflare DNS", "hidden": true, "action": { "label": "Use Cloudflare", "system": "dns-cloudflare" } },
     "dnsgoogle": { "type": "state", "label": "Google DNS", "hidden": true, "action": { "label": "Use Google", "system": "dns-google" } },
     "dnscustom": { "type": "state", "label": "Your own DNS servers", "hidden": true, "action": { "label": "Use your own servers", "system": "dns-custom" } },
