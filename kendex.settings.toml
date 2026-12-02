@@ -4,6 +4,7 @@
 # `.env` is never read.
 
 [env]
+GITHUB_STANDARD_BOT_REVIEW = "on"
 DECISIONS_BASE_REF = "origin/main"
 # Issue branches use the vgs Linear identifier: vgs-<n>-<slug>.
 GH_ISSUE_PATTERN = "vgs-[0-9]+"

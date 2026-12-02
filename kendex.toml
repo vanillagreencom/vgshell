@@ -227,6 +227,10 @@ enabled = true
 source = "kendex"
 enabled = true
 
+[skills.github-repository-settings]
+source = "kendex"
+enabled = true
+
 [skills.decider]
 source = "kendex"
 enabled = true
