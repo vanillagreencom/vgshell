@@ -424,7 +424,7 @@ fi
 # nested_input_check. Each runs with the host-socket
 # shell_env below.
 host_words="env -i PATH=@bin XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1"
-# loads: scripts/smoke/harness.sh scripts/smoke/rows/start.sh scripts/smoke/rows/greeter.sh scripts/smoke/rows/share-picker.sh scripts/smoke/rows/capture.sh scripts/smoke/rows/clipboard.sh scripts/smoke/rows/launcher.sh scripts/sandbox-shots.sh scripts/shader/measure-scene.sh scripts/smoke/rows/scratchpads.sh scripts/smoke/rows/lock.sh scripts/smoke/app-window.sh scripts/smoke/rows/hyprland.sh scripts/smoke/rows/traffic.sh scripts/smoke/rows/voice.sh scripts/smoke/rows/bar-controls.sh scripts/smoke/rows/placement.sh scripts/smoke/rows/notifications.sh -- the cases read each file the table lists and run what they extract
+# loads: scripts/smoke/harness.sh scripts/smoke/rows/start.sh scripts/smoke/rows/greeter.sh scripts/smoke/rows/share-picker.sh scripts/smoke/rows/capture.sh scripts/smoke/rows/clipboard.sh scripts/smoke/rows/launcher.sh scripts/shots/scenes/clipboard.sh scripts/shots/scenes/clone-voice.sh scripts/shots/scenes/dictation-setup.sh scripts/shots/scenes/greeter.sh scripts/shots/scenes/theme-previews.sh scripts/shader/measure-scene.sh scripts/smoke/rows/scratchpads.sh scripts/smoke/rows/lock.sh scripts/smoke/app-window.sh scripts/smoke/rows/hyprland.sh scripts/smoke/rows/traffic.sh scripts/smoke/rows/voice.sh scripts/smoke/rows/bar-controls.sh scripts/smoke/rows/placement.sh scripts/smoke/rows/notifications.sh -- the cases read each file the table lists and run what they extract
 helpers=(
 
   'shell runner|scripts/smoke/harness.sh|fn:start_shell|spawn_display|start_shell @sandbox @sandbox/shell.log no-bar|@sandbox/bin/vgshell|nonzero|spawn_display'
@@ -443,12 +443,12 @@ helpers=(
   'clipboard text reader|scripts/smoke/rows/clipboard.sh|fn:clip_holds|nested_input_check|clip_holds|wl-paste|nonzero|nested_input_check'
   'clipboard image reader|scripts/smoke/rows/clipboard.sh|fn:clip_holds_image|nested_input_check|clip_holds_image|wl-paste|nonzero|nested_input_check'
   'launcher clipboard reader|scripts/smoke/rows/launcher.sh|fn:clip_text|nested_input_check|clip_text|wl-paste|nonzero|nested_input_check'
-  'preview Ghostty|scripts/sandbox-shots.sh|fn:preview_terminal_start|spawn_display|preview_terminal_start|ghostty|nonzero|spawn_display'
-  'screenshot greeter|scripts/sandbox-shots.sh|statement:  spawn_display "$dir/greeter.log"|spawn_display|:|qs|nonzero|spawn_display'
+  'preview Ghostty|scripts/shots/scenes/theme-previews.sh|fn:preview_terminal_start|spawn_display|preview_terminal_start|ghostty|nonzero|spawn_display'
+  'screenshot greeter|scripts/shots/scenes/greeter.sh|statement:  spawn_display "$dir/greeter.log"|spawn_display|:|qs|nonzero|spawn_display'
   'shader scene|scripts/shader/measure-scene.sh|fn:measure_scene|spawn_display|measure_scene 1 fixture @sandbox/shader|qs|nonzero|spawn_display'
   'scratchpad application|scripts/smoke/rows/scratchpads.sh|statement:sp_app=|$sandbox/display-client|env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$BASH" -c "$sp_app" 2>"$CASE_DIR/fails"|@sandbox/toplevel|nonzero|$sandbox/display-client '
-  'clone kitty|scripts/sandbox-shots.sh|writer:    printf '\''kitty=%q config=%q presenter=%q key=%q script=|"$display_client" "$kitty"|fixture_writer @bin/kitty @bin/gum; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$tui_terminal" --app-id=smoke.clone --title=Clone -- @bin/vgshell-tui present --plugin vgs.jarvis --dir @sandbox/plugin --record vgs.jarvis/clone-voice -- tui/clone-voice.sh 2>"$CASE_DIR/fails"|@bin/kitty|nonzero|"$display_client" '
-  'dictation kitty|scripts/sandbox-shots.sh|writer:    printf '\''kitty=%q config=%q presenter=%q key=%q core=|"$display_client" "$kitty"|fixture_writer; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$tui_terminal" --app-id=smoke.dictation --title=Dictation -- @bin/vgshell-tui present --record core/dictation-setup -- @sandbox/bin/vgshell dictation setup 2>"$CASE_DIR/fails"|@bin/kitty|nonzero|"$display_client" '
+  'clone kitty|scripts/shots/scenes/clone-voice.sh|writer:    printf '\''kitty=%q config=%q presenter=%q key=%q script=|"$display_client" "$kitty"|fixture_writer @bin/kitty @bin/gum; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$tui_terminal" --app-id=smoke.clone --title=Clone -- @bin/vgshell-tui present --plugin vgs.jarvis --dir @sandbox/plugin --record vgs.jarvis/clone-voice -- tui/clone-voice.sh 2>"$CASE_DIR/fails"|@bin/kitty|nonzero|"$display_client" '
+  'dictation kitty|scripts/shots/scenes/dictation-setup.sh|writer:    printf '\''kitty=%q config=%q presenter=%q key=%q core=|"$display_client" "$kitty"|fixture_writer; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$tui_terminal" --app-id=smoke.dictation --title=Dictation -- @bin/vgshell-tui present --record core/dictation-setup -- @sandbox/bin/vgshell dictation setup 2>"$CASE_DIR/fails"|@bin/kitty|nonzero|"$display_client" '
   'display spawn boundary|scripts/smoke/harness.sh|fn:spawn_display|spawn "$log" "${shell_env[@]}"|spawn_display @sandbox/display.log "${shell_env[@]}" -- @sandbox/toplevel smoke.boundary|@sandbox/toplevel|nonzero|nested_input_check'
   'lock client|scripts/smoke/rows/lock.sh|fn:start_lock_client|spawn_display|start_lock_client probe|@sandbox/lock-client|nonzero|spawn_display'
   'application window|scripts/smoke/app-window.sh|fn:open_toplevel|spawn_display|open_toplevel @sandbox/app.log smoke.app App|@sandbox/toplevel|nonzero|spawn_display'
@@ -477,7 +477,7 @@ helpers=(
   'clip_copy_file|scripts/smoke/rows/clipboard.sh|fn:clip_copy_file|"${shell_env[@]}" wl-copy|: >@sandbox/image.png; clip_copy_file image/png @sandbox/image.png|wl-copy|nonzero'
   'clip_copy_secret|scripts/smoke/rows/clipboard.sh|fn:clip_copy_secret|"${shell_env[@]}" wl-copy|clip_copy_secret "smoke secret"|wl-copy|nonzero'
   'launcher paste block|scripts/smoke/rows/launcher.sh|block:if ! command -v wl-copy >/dev/null |"${shell_env[@]}" wl-copy|:|wl-copy|any'
-  'sandbox-shots clipboard scene|scripts/sandbox-shots.sh|case:    clipboard)|"${shell_env[@]}" wl-copy|: >@sandbox/shots-clipboard.png|wl-copy|nonzero'
+  'sandbox-shots clipboard scene|scripts/shots/scenes/clipboard.sh|fn:scene_clipboard_setup|"${shell_env[@]}" wl-copy|: >@sandbox/shots-clipboard.png; scene_clipboard_setup|wl-copy|nonzero'
 )
 
 # helper_case UNIT CALL TOOL STATUS: prints nothing when UNIT, run with

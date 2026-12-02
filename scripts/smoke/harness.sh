@@ -3332,12 +3332,14 @@ scan_landed() { # N
   [[ $now =~ ^[0-9]+$ ]] || { echo "scanRevision=$now"; return 1; }
   if ((now >= $1)); then echo landed; else echo "scan=$now"; fi
 }
-rescan() { # LABEL
+rescan() { # LABEL [--allow-plain-ok]
   local reply
   if ! reply="$(ipc shell rescanPlugins)"; then
     fail "$1: command failed: ipc shell rescanPlugins: got $reply"
     return 0
   fi
+  # Revision captures can run a product with the synchronous reply.
+  if [[ $reply == ok && ${2:-} == --allow-plain-ok ]]; then return 0; fi
   if [[ ! $reply =~ ^(ok|busy)\ scan=([0-9]+)$ ]]; then
     fail "$1: got $reply"
     return 0

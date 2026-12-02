@@ -408,7 +408,7 @@ esac
 // Run the registered Launcher bind, the actual bind row label expression
 // and Probe's window reader over one visual fixture. The shell snippet is
 // the Settings scene's real argument list, before its Keys capture.
-const shotsSource = fs.readFileSync(path.join(__dirname, "sandbox-shots.sh"), "utf8");
+const shotsSource = fs.readFileSync(path.join(__dirname, "shots", "scenes", "settings.sh"), "utf8");
 const keySource = fs.readFileSync(path.join(__dirname, "..", "shell", "Ui", "controls", "BindField.qml"), "utf8");
 const launcherSource = fs.readFileSync(path.join(dir, "..", "vgs.launcher", "Service.qml"), "utf8");
 const probeSource = fs.readFileSync(path.join(__dirname, "smoke", "Probe.qml"), "utf8");

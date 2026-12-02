@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// The googledrive scene of scripts/sandbox-shots.sh plants no status: it
+// The googledrive scene of scripts/shots/scenes/googledrive.sh plants no status: it
 // stages each Google Drive state through the plugin's own runner and waits
-// for the plugin's GoogleDriveLogic.js to read the published values as that
-// state. This check reads the scene's text, from its `# The googledrive
-// scene` comment to the end of scene_googledrive, against that code:
+// for GoogleDriveLogic.js to read the published values as that state.
+// This check reads scene_googledrive against that code:
 //   cause        a state's `cs_shots MODE STATE CAUSE [KIND]` line names a
 //                CAUSE GoogleDriveLogic.headline never returns.
 //   kind         its KIND is not an error kind the code has words for.
@@ -25,7 +24,7 @@ const path = require("node:path");
 const { load } = require("../bin/lib/qml-library.js");
 
 const root = path.join(__dirname, "..");
-const SHOTS = path.join(root, "scripts", "sandbox-shots.sh");
+const SHOTS = path.join(root, "scripts", "shots", "scenes", "googledrive.sh");
 const L = load(path.join(root, "shell", "plugins", "vgs.google-drive", "GoogleDriveLogic.js"),
     { "qs.Commons 1.0": { TextList: load(path.join(root, "shell", "Commons", "TextList.js")) } });
 const ISSUE_STATES = ["first-run", "no-keys", "no-pair", "empty-review", "paused", "syncing", "error", "review", "pairs-invalid", "migrated", "renamed"];
@@ -53,11 +52,10 @@ function publishedWords() {
 
 function sceneOf(text) {
     const lines = text.split("\n");
-    const start = lines.findIndex(l => l.startsWith("# The googledrive scene"));
     const fn = lines.findIndex(l => l.startsWith("scene_googledrive()"));
-    if (start < 0 || fn < start) return null;
+    if (fn < 0) return null;
     const end = lines.findIndex((l, i) => i > fn && l === "}");
-    return end < 0 ? null : lines.slice(start, end + 1);
+    return end < 0 ? null : lines.slice(fn, end + 1);
 }
 
 function check(text) {
@@ -89,7 +87,7 @@ function check(text) {
 const text = fs.readFileSync(SHOTS, "utf8");
 const result = check(text);
 if (!result.scene) {
-    console.log("test-google-drive-scene: scene=missing path=scripts/sandbox-shots.sh");
+    console.log("test-google-drive-scene: scene=missing path=scripts/shots/scenes/googledrive.sh");
     process.exit(2);
 }
 for (const f of result.findings) console.log("test-google-drive-scene: " + f);
