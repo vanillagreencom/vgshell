@@ -938,6 +938,50 @@ PY
   "${base_env[@]}" git -C "$dir" commit -q -m jobs-rows
 }
 
+# The world and the smoke runner are stand-ins. Only the four core smoke
+# rows are selected, so the log can name that selection without launching it.
+d="$tmp/smoke-prerequisites"
+jobs_fixture "$d" qml-smoke.sh \
+  '"unit|unit prerequisite|bash scripts/prerequisite.sh unit|"' \
+  '"qml|qml prerequisite|bash scripts/prerequisite.sh qml|"' \
+  '"qml|nested smoke|scripts/qml-smoke.sh|scripts/prerequisite.sh @alone|entry|the fixture scopes the smoke on a prerequisite edit"' \
+  '"qml|after smoke|bash scripts/prerequisite.sh after|"' <<'SH'
+#!/bin/sh
+if [ "$1" = --list-rows ]; then cat scripts/smoke/rows.list; exit; fi
+echo "smoke started $*"
+SH
+mkdir -p "$d/scripts/smoke/rows"
+for smoke_row_name in bar hyprland-consent extra start-order auth-sentinel; do
+  printf ':\n' >"$d/scripts/smoke/rows/$smoke_row_name.sh"
+  printf '%s\n' "$smoke_row_name" >>"$d/scripts/smoke/rows.list"
+done
+printf ':\n' >"$d/scripts/prerequisite.sh"
+commit "$d" prerequisites
+test_area=all test_args=(--changed HEAD)
+for spec in 'unit|1' 'qml|1' 'unit|77' 'unit|0'; do
+  IFS='|' read -r prerequisite wanted <<<"$spec"
+  printf '[ "$1" != %s ] || exit %s\n' "$prerequisite" "$wanted" >"$d/scripts/prerequisite.sh"
+  if [[ $wanted == 1 ]]; then
+    row "$prerequisite failure stops at the nested smoke barrier" "$d" 1 "" \
+      "validate: failed=$prerequisite prerequisite (exit 1)" \
+      "validate: smoke-rows=not-run rows=$smoke_core,$smoke_tail reason=prerequisite-failed" \
+      'validate: not-run reason=prerequisite-failed row=after smoke' \
+      'validate: lanes=all selection=subset' '!smoke started' '!== after smoke'
+  else
+    row_re "prerequisite exit $wanted lets nested smoke start" "$d" "$wanted" "" \
+      "%validate: secs=[0-9]+ exit=$wanted row=unit prerequisite$" \
+      '%validate: secs=[0-9]+ exit=0 row=qml prerequisite$' \
+      '%validate: secs=[0-9]+ exit=0 row=after smoke$' \
+      "smoke started --rows $smoke_core,$smoke_tail" '!reason=prerequisite-failed'
+  fi
+done
+row_re 'reused prerequisite passes let nested smoke start' "$d" 0 "" \
+  '%validate: reused secs=[0-9]+ row=unit prerequisite$' \
+  '%validate: reused secs=[0-9]+ row=qml prerequisite$' \
+  '!== unit prerequisite' '!== qml prerequisite' \
+  "smoke started --rows $smoke_core,$smoke_tail" 'validate: ok'
+test_args=()
+
 # Every row keeps the quiet-host hold, vgs-smoke-hold in the common git
 # directory, shared while it runs, as a smoke row does, so another unit's
 # timed window and the row exclude each other. A flock of the fixture's

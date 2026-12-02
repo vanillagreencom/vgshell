@@ -86,6 +86,11 @@
 #   its secs line print whole in table order; with more than one job, a
 #   row not marked `@alone` prints its stderr there on stdout: the run
 #   loop below.
+#   A failed preceding qml or unit row stops the run before nested smoke.
+#   `validate: smoke-rows=not-run rows=<row>,... reason=prerequisite-failed`
+#   appears on stderr, with `rows=all` for an unrestricted smoke run.
+#   Each selected table row after smoke prints `validate: not-run
+#   reason=prerequisite-failed row=<label>` on stderr.
 #   A diff-scoped run selects the nested smoke when its own inputs match a
 #   changed path or one reaches a smoke row, whatever table row owns it
 #   (smoke_table_reach), and passes it the rows the
@@ -151,7 +156,8 @@
 #   out no row of its area, all when the changed paths, the text-only filter or the
 #   rebased scope stood rows down or its rows were handed
 #   VGS_VALIDATE_CHANGED, and subset when --skip-unprepared left out a row
-#   as well. A reused row counts as run. A `validate: row-records=` line
+#   or a failure stopped the run before nested smoke. A reused row counts
+#   as run. A `validate: row-records=` line
 #   from the exit trap can follow it, and --record then reads that run as
 #   unreported.
 # Every end of validate bash can see stops the running rows first: an INT,
@@ -3217,7 +3223,8 @@ done
 # at one job, starts once every row before it has printed, so it writes to
 # validate's own stdout and stderr as it runs; any other row writes both to
 # its log, which prints whole once every row before it has printed. The
-# statuses fill failed and skipped in table order.
+# statuses fill failed and skipped in table order. A failed qml or unit
+# row stops the run at the nested smoke barrier once earlier rows drain.
 # The hold's lock files, created as scripts/qml-smoke.sh's driver creates
 # them, in the common git directory every worktree's units share.
 if ! row_hold_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || [[ ! -d $row_hold_dir ]]; then
@@ -3235,6 +3242,7 @@ weight_in_flight=0
 # smoke_group: the nested smoke row's process group, named by its leader,
 # from its start until the run loop collects its results.
 smoke_group=""
+smoke_blocked=false
 row_state=() row_alone=() row_locks=() row_status=() row_started=()
 for k in "${!selected[@]}"; do
   IFS='|' read -r _ _ _ inputs _ <<<"${rows[selected[k]]}"
@@ -3289,7 +3297,7 @@ start_row() { # K
   for name in ${row_locks[k]}; do held[$name]=1; done
 }
 start_rows() {
-  local k pid name
+  local k pid name later label
   for pid in "${!row_of_pid[@]}"; do
     k="${row_of_pid[$pid]}"
     [[ ${row_alone[k]} == false ]] || return 0
@@ -3297,7 +3305,17 @@ start_rows() {
   for k in "${start_order[@]}"; do
     [[ ${row_state[k]} == pending ]] || continue
     if [[ ${row_alone[k]} == true ]]; then
-      [[ ${#row_of_pid[@]} -gt 0 ]] || start_row "$k"
+      [[ ${#row_of_pid[@]} -eq 0 ]] || return 0
+      if [[ $smoke_blocked == true && ${row_command[k]} == scripts/qml-smoke.sh* ]]; then
+        run_selection=subset
+        printf 'validate: smoke-rows=not-run rows=%s reason=prerequisite-failed\n' "${smoke_only:-all}" >&2
+        for ((later = k + 1; later < ${#selected[@]}; later++)); do
+          IFS='|' read -r _ label _ <<<"${rows[selected[later]]}"
+          printf 'validate: not-run reason=prerequisite-failed row=%s\n' "$label" >&2
+        done
+        return 0
+      fi
+      start_row "$k"
       return 0
     fi
     [[ ${#row_of_pid[@]} -lt $jobs_max ]] || return 0
@@ -3418,6 +3436,10 @@ while :; do
   fi
   unset 'row_of_pid[$pid]'
   row_state[k]=ended row_status[k]=$status
+  if ((status != 0 && status != 77)); then
+    IFS='|' read -r row_area _ <<<"${rows[selected[k]]}"
+    case "$row_area" in qml|unit) smoke_blocked=true ;; esac
+  fi
   weight_in_flight=$((weight_in_flight - row_weight[selected[k]]))
   for name in ${row_locks[k]}; do unset 'held[$name]'; done
   if [[ -n $record_file ]]; then
