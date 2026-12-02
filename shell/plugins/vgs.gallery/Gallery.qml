@@ -633,7 +633,10 @@ Item {
                 Flow {
                     width: parent.width
                     spacing: Theme.stack.inline
-                    Spinner {}
+                    Spinner {
+                        id: spinnerExample
+                        animationPaused: !layout.scrollArea.contentClipIntersects(spinnerExample)
+                    }
                     Repeater {
                         model: ["accent", "neutral", "info", "success", "warning", "danger"]
                         Column {
@@ -643,7 +646,11 @@ Item {
                             ProgressBar { value: 0.6; tone: modelData }
                         }
                     }
-                    ProgressBar { indeterminate: true }
+                    ProgressBar {
+                        id: indeterminateExample
+                        indeterminate: true
+                        animationPaused: !layout.scrollArea.contentClipIntersects(indeterminateExample)
+                    }
                     Column {
                         spacing: Theme.row.lineGap
                         Label { role: "label"; text: "Gradient" }
@@ -839,7 +846,14 @@ Item {
                             Column {
                                 required property string modelData
                                 spacing: Theme.space.xs
-                                VoiceOrb { tone: parent.modelData; active: true; level: 0.6; secondaryLevel: 0.3 }
+                                VoiceOrb {
+                                    id: toneOrb
+                                    tone: parent.modelData
+                                    active: true
+                                    level: 0.6
+                                    secondaryLevel: 0.3
+                                    animationPaused: !layout.scrollArea.contentClipIntersects(toneOrb)
+                                }
                                 Label { role: "label"; text: parent.modelData }
                             }
                         }
@@ -854,12 +868,24 @@ Item {
                         }
                         Column {
                             spacing: Theme.space.xs
-                            VoiceOrb { active: true; level: 1; secondaryLevel: 1 }
+                            VoiceOrb {
+                                id: fullOrb
+                                active: true
+                                level: 1
+                                secondaryLevel: 1
+                                animationPaused: !layout.scrollArea.contentClipIntersects(fullOrb)
+                            }
                             Label { role: "label"; text: "Full levels" }
                         }
                         Column {
                             spacing: Theme.space.xs
-                            VoiceOrb { active: true; level: orbLevel.value; secondaryLevel: 1 - orbLevel.value }
+                            VoiceOrb {
+                                id: adjustableOrb
+                                active: true
+                                level: orbLevel.value
+                                secondaryLevel: 1 - orbLevel.value
+                                animationPaused: !layout.scrollArea.contentClipIntersects(adjustableOrb)
+                            }
                             Label { role: "label"; text: "Adjust levels" }
                         }
                     }

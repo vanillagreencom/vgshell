@@ -3531,6 +3531,14 @@ Scope {
             win.update();
             return entry[2].toString();
         }
+        // Read queued swaps without building the instance's views or requesting a frame.
+        function windowFrameCount(hostKey: string, id: string): string {
+            const row = (Plugins.built[hostKey] || []).find(entry => entry.id === id);
+            if (row === undefined || row.instance === null) return "absent";
+            const win = row.instance.Window.window;
+            if (win === null) return "no-window";
+            return root.windowDrawnEntry(win)[2].toString();
+        }
         // Observe the actual typed activation reference without keeping it
         // alive. A layer owner can be present without a toplevel title.
         function windowActivationState(): string {

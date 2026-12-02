@@ -15,6 +15,7 @@ T.ProgressBar {
 
     property string tone: "accent"
     property color trackColor: Theme.progress.track
+    property bool animationPaused: false
     // Stops are relative to the filled span, which changes with value.
     property Gradient fillGradient: null
 
@@ -52,6 +53,8 @@ T.ProgressBar {
             gradient: root.fillGradient
             SequentialAnimation on x {
                 running: root.indeterminate && Theme.progress.duration > 0
+                // Qt 6.12 QQuickAbstractAnimation::setPaused requires a running animation.
+                paused: running && root.animationPaused
                 loops: Animation.Infinite
                 onStopped: fill.x = Qt.binding(() => root.mirrored && !root.indeterminate ? fill.parent.width - fill.width : 0)
                 NumberAnimation { from: 0; to: fill.parent.width - fill.span; duration: Theme.progress.duration; easing.type: Theme.motion.easing.standard }
