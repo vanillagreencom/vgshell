@@ -23,12 +23,18 @@ const CLOCK = { set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeo
 // Only owner_asks.py's diagnostic() redacts dependency text before emitting it.
 function listDiagnostic(stderr) {
     const prefix = "jarvis-session: owner-asks-failure=";
-    const line = stderr.split("\n", 1)[0];
-    if (!line.startsWith(prefix) || /[\x00-\x1f\x7f-\x9f]/.test(line)) return null;
-    try {
-        const key = JSON.parse(line.slice(prefix.length))?.key;
-        return Array.isArray(key) && key.every(part => typeof part === "string") ? { key: JSON.stringify(key), line } : null;
-    } catch { return null; }
+    for (const line of stderr.split("\n")) {
+        if (!line.startsWith(prefix) || /[\x00-\x1f\x7f-\x9f]/.test(line)) continue;
+        try {
+            const key = JSON.parse(line.slice(prefix.length))?.key;
+            if (!Array.isArray(key) || (key.length !== 2 && key.length !== 3) || key.some(part => typeof part !== "string")) continue;
+            // Sources.home_threads can warn before a required source fails.
+            // diagnostic() uses the caller's operation if redaction is unavailable.
+            if (key[0] === "slack/slack" || key[0] === "owner-asks-presentation-threads") continue;
+            return { key: JSON.stringify(key), line };
+        } catch { continue; }
+    }
+    return null;
 }
 
 function create({ Protocol, environment, publish, answer, log, clock = CLOCK, run = Child.run, place = SessionCommand.place }) {
