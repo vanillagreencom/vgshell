@@ -157,8 +157,8 @@ function client(extra = {}) {
     await c.owner.refresh();
     assert.equal(c.current().kind, "ready");
     assert.deepEqual([c.current().activeCursor, c.current().snoozedCursor], [null, null]);
-    assert.deepEqual(c.current().active.map(row => row.id), ["jarvis-briefing", "ask-4", "ask-5"]);
-    assert.deepEqual(c.current().snoozed, [], "Refresh also reads the current snoozed page");
+    assert.deepEqual(plain(c.current().active.map(row => row.id)), ["jarvis-briefing", "ask-4", "ask-5"]);
+    assert.deepEqual(plain(c.current().snoozed), [], "Refresh also reads the current snoozed page");
 
     for (const mode of ["unavailable", "malformed"]) {
         control("--mode", folder, mode); await c.owner.refresh();
@@ -189,7 +189,8 @@ function client(extra = {}) {
         value => { value.activeNextCursor = value.activeCursor = "same"; },
         value => { value.active[0].link.url = "file:///private"; },
         value => { value.active[0].link = { label: value.active[0].link.label }; },
-        value => { value.active[0].actions.done = { allowed: false, reason: "" }; }
+        value => { value.active[0].actions.done = { allowed: false, reason: "" }; },
+        value => { value.active[0].futureField = { label: "Used only by the package" }; }
     ]) {
         const value = JSON.parse(JSON.stringify(accepted)); mutate(value);
         assert.throws(() => Protocol.ownerAsksSnapshot(value));
@@ -198,6 +199,12 @@ function client(extra = {}) {
     const mixed = { v: 1, homeId: "home", revision: "1", observedAt: new Date().toISOString(), activeCount: 2, snoozedCount: 0,
         rows: [linked, { ...linked, id: "unposted", link: null }], nextCursor: null, complete: true };
     assert.doesNotThrow(() => Protocol.ownerAsksPage(mixed, "active", null), "an ask never posted on a tracker has no link");
+    const checking = { ...linked, state: "checking", statusText: "The asker is reviewing your answer." };
+    const expected = { ...mixed, rows: [checking, mixed.rows[1]] };
+    const extended = { ...expected, rows: [{ ...checking, futureField: { label: "Used only by the package" } }, mixed.rows[1]] };
+    assert.deepEqual(plain(Protocol.ownerAsksPage(extended, "active", null)), expected);
+    const invalidExtended = { ...extended, rows: [{ ...extended.rows[0], id: "" }, extended.rows[1]] };
+    assert.throws(() => Protocol.ownerAsksPage(invalidExtended, "active", null), /protocol=owner-ask-row$/);
     assert.doesNotThrow(() => Protocol.ownerAsksPage({ ...mixed, observedAt: "2026-11-28T03:34:38.990240+00:00" }, "active", null),
         "the package can report an observation time with microsecond precision");
     // A synthetic bug report with the decision and Markdown example an ask can carry.
