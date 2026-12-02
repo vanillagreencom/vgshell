@@ -274,6 +274,20 @@ function verify(logic) {
         assert.equal(logic.summaryText(s), summary, "summary: " + label);
     }
     assert.equal(logic.summaryText(schedule({ frequency: "weekly", weekdays: ["fri"], start: "2026-01-05", end: { type: "count", count: 1 } })), "Once on Friday 9 January 2026 at 09:00", "Once summary names the first occurrence, not the start");
+    const hourlyTimes = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0") + ":00");
+    // listRows delivers the summary and the unmodified schedule to Automations.
+    for (const [label, s, summary] of [
+        ["24 clock times", schedule({ times: hourlyTimes }), "Every hour"],
+        ["phase offset and an end date", schedule({ times: ["01:30", "07:30", "13:30", "19:30"], end: { type: "date", date: "2026-01-04" } }), "Every 6 hours, until 4 January 2026"],
+        ["a gap across midnight", schedule({ times: ["00:00", "06:00", "12:00"] }), "Every day at 00:00, 06:00 and 12:00"],
+        ["an irregular slot", schedule({ times: ["00:00", "06:00", "13:00", "18:00"] }), "Every day at 00:00, 06:00, 13:00 and 18:00"],
+        ["a gap between days", schedule({ interval: 2, times: ["00:00", "12:00"] }), "Every 2 days at 00:00 and 12:00"]
+    ]) {
+        assert.equal(logic.scheduleError(s), "", label);
+        const row = logic.listRows({ version: 2, automations: [automation({ schedule: s })] }, [], at("2026-01-01T00:01:00Z"))[0];
+        assert.equal(row.summary, summary, label);
+        same(row.schedule, s, label + ": the summary does not rewrite the schedule");
+    }
     for (const [label, s, after, want] of NEXT)
         same(logic.nextOccurrences(s, at(after), want.length).map(iso), want, "next: " + label);
     same(logic.nextOccurrences(FIVE_TIMES, at("2026-01-19T10:00:00Z"), 3), [], "an ended rule has no next occurrence");

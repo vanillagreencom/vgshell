@@ -110,12 +110,11 @@ FocusScope {
                 width: parent.width
                 spacing: Theme.stack.row
 
-                Label {
+                EmptyState {
                     width: parent.width
-                    role: "hint"
-                    text: "No automations yet."
+                    iconName: "calendar"
+                    text: "No automations yet"
                     visible: page.rows.length === 0
-                    wrapMode: Text.Wrap
                 }
 
                 Repeater {

@@ -23,13 +23,14 @@ import qs.Ui
 // ListEntrance when it is created, unless `enters` is false, as for a view
 // that creates rows as they scroll in. Every list of clickable rows holds a
 // cursor, and no row draws a hover of its own; a row without one fills
-// only while it is `highlighted`. `lit` is whether the row draws its text,
-// icon and untoned secondary line in `listItem.selectedForeground`: while
+// only while it is `highlighted`. `lit` is whether the title and icon draw
+// in `listItem.selectedForeground`: while
 // the plate sits on it, its cursor shown, so the pointed row takes the
 // accent and a row the plate left drops it, or, without a cursor, while it
 // is `highlighted`; and while it is `active`, the page a navigation list
 // shows now, so the shown page stays marked while the plate sits on another
-// row. A row that draws its own `contentItem` reads `lit` for the same
+// row. `metadataLit` follows `lit` unless the row keeps its metadata ink.
+// A row that draws its own `contentItem` reads `lit` for the same
 // colours. Under a rounded theme the side padding, `sidePadding`, grows
 // until the content clears the drawn corner. `textStart` is where the row's
 // text starts, its padding plus its icon and icon gap, for content a caller
@@ -71,6 +72,8 @@ T.ItemDelegate {
     property string secondary: ""
     property string secondaryTone: ""
     property bool secondaryWraps: false
+    // Keep metadata subordinate whether or not the plate is on this row.
+    property bool preserveMetadataInk: false
     // Visual children in Item.data belong to the RowActions positioner.
     // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
     property alias secondaryActions: actions.data
@@ -84,6 +87,7 @@ T.ItemDelegate {
     property bool enters: cursor !== null
     property bool trailingOnTitle: false
     readonly property bool lit: active || (cursor !== null ? cursor.shown && cursor.placed === root : highlighted)
+    readonly property bool metadataLit: lit && !preserveMetadataInk
     readonly property real titleCentre: lines.y + title.y + title.height / 2
     readonly property real sidePadding: Theme.controlPadding(Theme.listItem.paddingX, Theme.listItem.radius, Math.max(secondary !== "" ? Theme.listItem.twoLineHeight : Theme.listItem.height, height), implicitContentHeight)
     readonly property real textStart: leftPadding + (iconName !== "" ? Theme.icon.size.md + Theme.listItem.iconGap : 0)
@@ -152,6 +156,7 @@ T.ItemDelegate {
             Label {
                 id: title
                 role: "item"
+                inkRole: root.preserveMetadataInk ? "bodyStrong" : role
                 textFormat: Text.PlainText
                 text: root.text
                 visible: root.info === ""
@@ -175,7 +180,9 @@ T.ItemDelegate {
                 // The height of the lines after the first, which the row grows by.
                 readonly property real addedHeight: lineCount > 1 ? contentHeight * (lineCount - 1) / lineCount : 0
                 role: "itemHint"
-                color: root.secondaryTone === "danger" ? Theme.color.danger : root.lit ? Theme.listItem.selectedForeground : Theme.text.itemHint.color
+                color: root.secondaryTone === "danger" ? Theme.color.danger
+                    : root.metadataLit ? Theme.listItem.selectedForeground
+                    : root.preserveMetadataInk ? Theme.color.textMuted : Theme.text.itemHint.color
                 textFormat: Text.PlainText
                 text: root.secondary
                 spaceWrappedText: root.secondaryWraps ? root.secondary : null

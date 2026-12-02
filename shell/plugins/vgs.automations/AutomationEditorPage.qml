@@ -155,7 +155,6 @@ FocusScope {
 
                 Section {
                     title: "Basics"
-                    description: "Name the job and the command it runs."
                     headerInset: 0
                     width: parent.width
                     visible: page.draft.sync === undefined
@@ -173,7 +172,7 @@ FocusScope {
 
                     Field {
                         label: "Command"
-                        hint: page.draft.saved ? "" : "Save the automation before a test run."
+                        hint: page.draft.saved ? "" : "Save before running a test"
                         error: page.validation.errors.command || ""
                         width: parent.width
                         TextArea {
@@ -186,16 +185,19 @@ FocusScope {
                     }
                     Row {
                         width: parent.width
-                        spacing: Theme.space.xs
+                        spacing: Theme.stack.inline
+                        visible: page.draft.saved || page.draft.command !== ""
                         Button {
-                            text: page.draft.saved ? "Test run" : "Save before test run"
+                            text: "Test run"
                             iconName: "play"
+                            size: "sm"
                             variant: "secondary"
-                            disabledReason: !page.draft.saved ? "Save this automation before a test run." : page.pending !== null ? "Cancel the waiting run before starting another." : ""
+                            visible: page.draft.saved
+                            disabledReason: page.pending !== null ? "Cancel the waiting run before starting another." : ""
                             onClicked: page.testRequested()
                         }
-                        Button { text: "Copy command"; iconName: "copy"; variant: "tertiary"; onClicked: page.copyRequested() }
-                        Button { text: "Remove"; iconName: "trash"; variant: "danger"; visible: page.draft.saved; onClicked: page.removeRequested() }
+                        Button { text: "Copy command"; iconName: "copy"; size: "sm"; variant: "tertiary"; visible: page.draft.command !== ""; onClicked: page.copyRequested() }
+                        Button { text: "Remove"; iconName: "trash"; size: "sm"; variant: "danger"; visible: page.draft.saved; onClicked: page.removeRequested() }
                     }
                     Label {
                         width: parent.width

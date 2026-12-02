@@ -131,6 +131,8 @@ FocusScope {
             width: parent.width
             label: "Automation"
             inline: true
+            info: "History and saved output expire after up to 30 days to limit disk use.\nChange the time in [Plugins](page:vgs.automations/Settings/historyDays)."
+            onInfoPageActivated: (target, tab) => page.panel.shell.surfaces.openPage(target, tab)
             Select {
                 model: page.filterOptions
                 textRole: "label"
@@ -152,18 +154,11 @@ FocusScope {
                 width: parent.width
                 spacing: Theme.stack.group
 
-                Field {
+                EmptyState {
                     width: parent.width
-                    label: "History"
-                    info: "History and saved output expire after up to 30 days to limit disk use.\nChange the time in [Plugins](page:vgs.automations/Settings/historyDays)."
-                    onInfoPageActivated: (target, tab) => page.panel.shell.surfaces.openPage(target, tab)
+                    iconName: "clock"
+                    text: "No runs to show"
                     visible: page.groups.length === 0
-                    Label {
-                        width: parent.width
-                        role: "hint"
-                        text: "No runs from the last 30 days."
-                        wrapMode: Text.Wrap
-                    }
                 }
 
                 Repeater {
