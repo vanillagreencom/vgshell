@@ -21,7 +21,8 @@ const file = path.join(__dirname, "..", "shell", "plugins", "vgs.agent-warden", 
 const manifestFile = path.join(__dirname, "..", "shell", "plugins", "vgs.agent-warden", "manifest.json");
 const fixtures = path.join(__dirname, "smoke", "fixtures", "agent-warden");
 const producer = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
-const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
+const setup = load(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 // The logic runs in its own context, whose arrays and objects are not this
 // one's; values are compared as JSON.
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message === undefined ? JSON.stringify(want) : message);
@@ -263,13 +264,14 @@ function verifyPlacement(logic, source) {
         // Setup step's alone.
         same([true, false].map(enabled => steps.detailButtons(warden, { enabled, name: "Agent Warden" }).action), [null, null],
             "the warden reading offers no action: " + label);
-        const section = steps.setupSections(producer.listedTuis(checked), status, requirements, { enabled: true, failed: false }).find(row => row.title === "Setup");
+        const lifecycle = { enabled: true, startState: "running" };
+        const section = steps.setupSections(producer.listedTuis(checked), status, requirements, lifecycle).find(row => row.title === "Setup");
         assert.notEqual(section, undefined, "Setup section exists: " + label);
-        const setup = section.items.find(item => item.key === "setup");
-        assert.notEqual(setup, undefined, "the setup step is on Setup: " + label);
+        const step = section.items.find(item => item.key === "setup");
+        assert.notEqual(step, undefined, "the setup step is on Setup: " + label);
         assert.equal(steps.detailEntries(status).some(entry => entry.key === "setup"), false, "setup is never on Details: " + label);
-        assert.equal(setup.button === null ? null : setup.button.kind, buttonKind, "setup button matches the open setup step: " + label);
-        same(steps.setupNeeds(status, requirements, true).open, needsOpen, "setupNeeds.open: " + label);
+        assert.equal(step.button === null ? null : step.button.kind, buttonKind, "setup button matches the open setup step: " + label);
+        same(setup.setupNeeds(status, requirements, lifecycle), needsOpen, "Setup needed: " + label);
     }
 }
 

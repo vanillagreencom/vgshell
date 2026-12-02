@@ -17,7 +17,9 @@ const assert = require("node:assert/strict");
 const { load } = require("../bin/lib/qml-library.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.printers/PrintersLogic.js");
 const pluginLogic = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
-const steps = load(path.join(__dirname, "../shell/plugins/vgs.settings/Steps.js"));
+const setup = load(path.join(__dirname, "../shell/Commons/SetupState.js"));
+const steps = load(path.join(__dirname, "../shell/plugins/vgs.settings/Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
+const running = { enabled: true, startState: "running" };
 const judged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file));
 assert.ok(judged.ok, `the Printers manifest is accepted: ${judged.error}`);
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -299,7 +301,7 @@ function suite(logic) {
     assert.equal(pluginLogic.statusWrite(judged.manifest, {}, "printing", notInstalled).ok, true, "not installed: the status judge admits the value");
     const printingRow = pluginLogic.statusRows(judged.manifest, { printing: notInstalled }).find(entry => entry.key === "printing");
     const cupsMissing = pluginLogic.requirementRows(judged.manifest, logic.CUPS_COMMANDS, {});
-    assert.deepEqual(plain([steps.stepReading(printingRow), (steps.stepButton(printingRow, cupsMissing) || {}).kind, steps.setupNeeds([printingRow], cupsMissing, true).open]),
+    assert.deepEqual(plain([setup.stepReading(printingRow, running, cupsMissing), (steps.stepButton(printingRow, cupsMissing) || {}).kind, setup.setupNeeds([printingRow], cupsMissing, running)]),
         ["todo", "tools", true], "not installed: To do with Review on the step's row, and Setup needed");
     // Before the core's first probe the step has no reading (""): printing
     // that is off publishes nothing, so Setup reads Checking, never the

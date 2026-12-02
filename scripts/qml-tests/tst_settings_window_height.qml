@@ -67,7 +67,8 @@ Item {
             paneHolder: "",
             binds: [],
             requirements: [],
-            errors: []
+            errors: [],
+            setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
         }, fields);
         row.fieldRows = PluginLogic.fieldRows(row.schema, {});
         return row;

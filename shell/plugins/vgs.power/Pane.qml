@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Templates as T
 import Quickshell
 import qs.Commons
 import qs.Ui
@@ -43,6 +44,9 @@ FocusScope {
     readonly property var presence: shell === null ? ({}) : shell.status.values
     readonly property var settingChoices: shell === null ? ({}) : (shell.manager.plugins.find(plugin => plugin.id === shell.manifest.id)?.settingChoices ?? ({}))
     readonly property var wakeRow: shell === null ? null : shell.status.rows.find(row => row.key === "wakeSources") || null
+    readonly property var wakeBlock: wakeRow === null ? null : SetupState.block(shell.manifest.id, [wakeRow.key],
+        [wakeRow], shell.status.requirements, shell.status.setupLifecycle)
+    readonly property var wakeBlocker: wakeBlock === null ? null : wakeBlock[0]
     readonly property var displayWake: shell === null ? { keyPress: "unreadable", pointerMovement: "unreadable" } : shell.hyprland.displayWake
     readonly property var displayWakeRows: [
         { label: "Key press wake", state: displayWake.keyPress, path: "misc.key_press_enables_dpms" },
@@ -175,10 +179,10 @@ FocusScope {
         return reply;
     }
 
-    function allowWake() {
-        const reply = shell.status.act("wakeSources");
-        problem = reply === "ok" ? "" : "VGS could not open wake source setup.";
-        if (reply !== "ok") console.warn("power pane: wake sources " + reply);
+    function openWakeSetup(page, tab) {
+        const destination = { page: page, tab: tab };
+        const showReply = result => { root.problem = Reply.line(result, undefined, undefined, destination); };
+        showReply(shell.surfaces.openPage(page, tab, showReply));
     }
 
     implicitWidth: Theme.size.window.width
@@ -436,32 +440,38 @@ FocusScope {
                 width: content.width
                 inline: true
                 label: "Wake sources"
-                hint: root.wakeRow === null ? "" : root.wakeRow.hint
+                setupBlock: root.wakeBlock
+                setupEditor: wakeReading
+                info: root.wakeRow === null ? "" : root.wakeRow.info
+                hint: root.wakeBlocker !== null && root.wakeBlocker.state === "unavailable" ? root.wakeBlocker.explanation
+                    : root.wakeBlocker === null && root.wakeRow !== null ? root.wakeRow.hint : ""
+                onSetupActivated: (page, tab) => root.openWakeSetup(page, tab)
 
-                Row {
-                    spacing: Theme.stack.inline
-                    Badge {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.wakeRow === null || root.wakeRow.value === null ? "Checking" : root.wakeRow.value.text
-                        tone: root.wakeRow === null || root.wakeRow.tone === "" ? "info" : root.wakeRow.tone
+                // This reading has no editor. It can receive returned focus
+                // without becoming a tab stop of its own.
+                T.Control {
+                    id: wakeReading
+                    focusPolicy: Qt.NoFocus
+                    implicitWidth: implicitContentWidth
+                    implicitHeight: implicitContentHeight
+                    contentItem: Label {
+                        role: "value"
+                        text: root.wakeBlocker === null ? root.wakeRow === null ? SetupState.CHECKING_LINE : "Ready"
+                            : ({ checking: SetupState.CHECKING_LINE, todo: "Setup needed", unavailable: "Not available" })[root.wakeBlocker.state]
                     }
-                    RowAction {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: root.wakeRow !== null && root.wakeRow.action !== null && root.wakeRow.action.offered
-                        text: root.wakeRow === null || root.wakeRow.action === null ? "Allow" : root.wakeRow.action.label
-                        onClicked: root.allowWake()
-                    }
+                    FocusRing { target: wakeReading; outside: true }
                 }
             }
         }
 
-        Label {
+        LinkText {
             visible: root.problem !== ""
             width: parent.width
             role: "hint"
             color: Theme.color.danger
             text: root.problem
             wrapMode: Text.Wrap
+            onPageActivated: (page, tab) => root.openWakeSetup(page, tab)
         }
     }
 }

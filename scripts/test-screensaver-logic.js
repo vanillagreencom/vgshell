@@ -93,7 +93,8 @@ function runCase(name, file) {
 runCase("screensaver logic", LOGIC);
 
 const producer = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
-const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
+const setup = load(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const pluginDir = path.dirname(LOGIC);
 const manifest = producer.validateManifest(JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8")), pluginDir).manifest;
 const requirements = producer.requirementRows(manifest, ["ttfx"], {});

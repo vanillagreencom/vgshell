@@ -44,6 +44,7 @@ Column {
     property string problem: ""
     property string label: spec.label !== undefined ? String(spec.label) : ""
     property bool referenced: false
+    property var setupBlock: null
     property string hint: spec.description !== undefined ? String(spec.description) : ""
     property string info: spec.info !== undefined ? String(spec.info) : ""
     property string tooltip: spec.tooltip !== undefined ? String(spec.tooltip) : ""
@@ -79,6 +80,7 @@ Column {
     signal wrote()
     signal hintLinkActivated()
     signal pageActivated(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
 
     width: parent === null ? implicitWidth : parent.width
     spacing: Theme.field.gap
@@ -197,6 +199,8 @@ Column {
         id: primary
         width: root.width
         label: root.label
+        setupBlock: root.setupBlock
+        setupEditor: loader.sliding && loader.item !== null ? loader.item.rail : loader.item
         referenced: root.referenced
         info: root.info
         labelTooltip: root.tooltip
@@ -208,6 +212,7 @@ Column {
         onHintLinkActivated: root.hintLinkActivated()
         onHintPageActivated: (page, tab) => root.pageActivated(page, tab)
         onInfoPageActivated: (page, tab) => root.pageActivated(page, tab)
+        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
 
         Loader {
             id: loader
@@ -303,6 +308,7 @@ Column {
         id: slider
         Item {
             id: sliderRow
+            readonly property alias rail: bar
             // This composite owns the rail and reading inside the row's allocation.
             readonly property real minimumWidth: Theme.field.minWidth
             readonly property real maximumWidth: Theme.control.maxWidth

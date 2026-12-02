@@ -855,6 +855,7 @@ Scope {
     // How often the manager listing every plugin shares has changed, which
     // statusWriteReach reads around one status write.
     property int managerListingChanges: 0
+    property string setupNavigationResult: ""
     // Config commits user once per successful write. The chooser row arms
     // this observer only around Add, so a place-then-move pair counts twice.
     property bool chooserCounting: false
@@ -3928,6 +3929,18 @@ Scope {
             const entry = row === undefined ? undefined : row.status.find(shown => shown.key === key);
             return root.json([reply, changes, entry === undefined ? null : entry.value]);
         }
+        function setupLifecycleRead(id: string): string {
+            const row = Registry.managerListing.find(plugin => plugin.id === id);
+            if (row === undefined) return "absent";
+            const owner = root.instance("window", id) ?? root.instance("service", id);
+            const scoped = owner === null || owner.shell === null ? null : owner.shell.status.setupLifecycle;
+            return root.json({ manager: row.setupLifecycle, scoped: scoped, catalogChanges: root.managerListingChanges });
+        }
+        function setupNavigation(page: string, key: string): string {
+            root.setupNavigationResult = "";
+            return Plugins.openReference(page, "Setup/" + key, result => { root.setupNavigationResult = result; });
+        }
+        function setupNavigationReply(): string { return root.setupNavigationResult; }
         // The `sudo` capability of an instance: a grant of DURATION with no
         // `done`, answering its reply, or `absent` while the instance holds
         // no `sudo`.
@@ -4008,6 +4021,31 @@ Scope {
             if (paragraph === null) return "absent";
             if (typeof paragraph === "string") return paragraph;
             return paragraph[property] === undefined ? "error: help-paragraph-property=" + property : root.json(paragraph[property]);
+        }
+        function setupWarningModal(hostKey: string, id: string, label: string): string {
+            const item = root.instance(hostKey, id);
+            if (item === null) return "absent";
+            const owner = root.descendants(item).find(child => child instanceof Ui.SetupWarning && child.label === label && child.opened);
+            if (owner === undefined) return "absent";
+            const modal = root.descendants(owner).find(child => child instanceof Ui.ModalDialog);
+            const card = modal === undefined ? null : root.modalCard(modal);
+            if (card === null) return "absent";
+            const links = root.descendants(card).filter(child => child instanceof Ui.LinkText && child.linked && child.visible).map(link => {
+                const box = link.linkBox;
+                const outer = root.windowBox(link);
+                return [outer[0] + box.x, outer[1] + box.y, box.width, box.height];
+            });
+            return root.json({ refused: owner.refusal !== "", links: links });
+        }
+        function setupWarningDestination(id: string, key: string): string {
+            const item = root.instance("window", id);
+            if (item === null) return "absent";
+            const rows = root.descendants(item).filter(child => child instanceof Loader && child.statusKey === key
+                && child.item !== null && child.item.setup === true && root.visibleInTree(child));
+            if (rows.length !== 1) return root.json({ rows: rows.length });
+            const labels = root.descendants(rows[0].item).filter(child => child instanceof Ui.InfoButton
+                && child.title === rows[0].item.label && root.visibleInTree(child));
+            return root.json({ key: rows[0].statusKey, referenced: labels.length === 1 && labels[0].referenced });
         }
         // The focused item inside an instance's open overlay as [type,
         // text, visualFocus], "no-focus" when an overlay is open and none

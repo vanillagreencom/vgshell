@@ -1397,6 +1397,65 @@ rescan "the fixture restores its optional requirement"
 # retained values.
 settings_tab_click Settings || fail "the click back to the status fixture's Settings failed"
 expect_poll "the status fixture's page shows Settings for its editor" 0 settings_tab
+
+# The fixture publishes status only. The warning opens a real modal and
+# follows a page reference without ever activating the Setup action.
+setup_warning_modal() { ipc smoke setupWarningModal window vgs.settings Device; }
+setup_warning_read() {
+  setup_warning_modal | py_reply 'import json,sys; v=sys.stdin.read().strip(); print(v if v=="absent" else ("refused" if json.loads(v)["refused"] else "linked" if any(r[2]>0 and r[3]>0 for r in json.loads(v)["links"]) else "open"))'
+}
+setup_warning_focus() {
+  ipc smoke activeFocusItem window vgs.settings | py_reply 'import json,sys; print(json.load(sys.stdin) == ["IconButton", "Setup needed for Device"])'
+}
+setup_warning_destination() {
+  ipc smoke setupWarningDestination vgs.settings check | py_reply 'import json,sys; print(json.load(sys.stdin) == {"key":"check","referenced":True})'
+}
+setup_warning_follow() {
+  local rect point x y
+  rect="$(setup_warning_modal | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["links"][0]))')" || return 1
+  point="$(at_centre vgs:dialog "$rect")" || return 1
+  read -r x y <<<"$point"
+  click "$x" "$y"
+}
+expect "the fixture publishes unfinished setup" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+setup_listing() { ipc smoke setupLifecycleRead acme.status; }
+setup_listing_count() { setup_listing | jq -r .catalogChanges; }
+setup_lifecycle_agrees() { setup_listing | jq -c '.manager == .scoped and .manager.startState == "running"'; }
+expect_poll "the scoped and catalog lifecycles agree for the built service" true setup_lifecycle_agrees
+setup_catalog_before="$(setup_listing_count)"
+expect "the fixture panel can open independently of the service" ok ipc shell summon panel acme.status '{}'
+expect "the fixture panel can close independently of the service" ok ipc shell hide panel acme.status
+expect "panel open and close do not republish the manager catalog" "$setup_catalog_before" setup_listing_count
+settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not be clicked"
+expect_poll "pointer opens a native warning with an exact setup link" linked setup_warning_read
+expect "the Plugins summon can replace the field page with its list" ok ipc shell summon window vgs.settings '{}'
+expect_poll "leaving the owning field page unmaps the warning without Escape" absent setup_warning_read
+settings_page_open acme.status
+settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not reopen"
+expect_poll "the field warning reopens on its visible row" linked setup_warning_read
+type_keys -k Escape || fail "Escape did not reach the warning"
+expect_poll "Escape unmaps the warning modal" absent setup_warning_read
+expect_poll "Escape returns to the available warning icon" True setup_warning_focus
+type_keys -k Return || fail "Return did not reach the warning icon"
+expect_poll "Return opens the same warning" linked setup_warning_read
+expect "the fixture completes while the warning is open" ok ipc acme.status invoke set 'check={"tone":"ok","text":"Ready"}'
+expect_poll "completion hides the icon without closing its modal" false ipc smoke readMatchingDescendant window vgs.settings IconButton objectName setupWarningIcon:Device visible
+setup_warning_follow || fail "the stale warning link could not be clicked"
+expect_poll "the stale link refuses in the still-mapped modal" refused setup_warning_read
+type_keys -k Escape || fail "Escape did not reach the stale warning"
+expect_poll "Escape closes that modal too" absent setup_warning_read
+expect_poll "Escape returns to the editor after the icon disappears" true ipc smoke activeFocusWithin window vgs.settings Select
+expect "the fixture publishes unfinished setup again" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+type_keys -M shift -k Tab -m shift || fail "the preceding warning could not be focused"
+expect_poll "the warning is in the editor's keyboard path" True setup_warning_focus
+type_keys -k space || fail "Space did not reach the warning icon"
+expect_poll "Space opens the same warning" linked setup_warning_read
+setup_warning_follow || fail "the current warning link could not be clicked"
+expect_poll "following the link unmaps the modal" absent setup_warning_read
+expect_poll "the link opens the fixture's Setup tab" '"acme.status/Setup"' settings_shown
+expect_poll "the visible Check row is marked by the reveal" True setup_warning_destination
+settings_tab_click Settings || fail "the click back to the Device editor failed"
+
 device_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"acme.status","key":"device"}'; }
 device_state() { device_field | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([d["index"],d["text"],d["value"],d["enabled"]]))'; }
 device_model() { device_field | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["model"]))'; }
@@ -1453,6 +1512,13 @@ expect "choosing the Device's Custom… writes no configuration" "$device_change
 expect_poll "the Device's custom editor opens on the unset value" '[true, ""]' device_custom
 expect "a custom device is typed into the editor" edited edit_device_custom "hw:2"
 expect "a typed custom device is not written before Enter" "$device_changes" config_changes
+expect "the real summon host accepts an unsaved Setup navigation with bare ok" ok \
+  ipc smoke setupNavigation acme.bare required-tools
+expect "a pending summon has not completed" '' ipc smoke setupNavigationReply
+expect "cancelling the prompt takes no immediate reply" '' \
+  ipc smoke invokeInstance window vgs.settings answer cancel
+expect_poll "the original Setup caller receives cancellation" 'refused: page-open=cancelled' ipc smoke setupNavigationReply
+expect "the editor stays on the source Settings page" '"acme.status/Settings"' settings_shown
 type_keys -k Return || fail "sending Return to the custom device failed"
 expect_poll "the typed custom device saves" '"hw:2"' user_device
 expect_poll "the saved custom device reads as Custom… with its text in the editor" '[[2, "Custom\u2026", "hw:2", true], [true, "hw:2"]]' device_custom_state

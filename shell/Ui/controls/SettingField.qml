@@ -40,6 +40,7 @@ Column {
     property string pluginId: ""
     property string key: ""
     property bool referenced: false
+    property var setupBlock: null
     property var spec: ({})
     property var value
     property var choices: []
@@ -83,6 +84,7 @@ Column {
     signal apply(var value)
     signal openLink(var link)
     signal openPage(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
     // The select of a status-fed string opened: the page asks the plugin
     // to read its choices again.
     signal choicesWanted()
@@ -219,6 +221,7 @@ Column {
         sourceComponent: NumberSettingField {
             width: numberLoader.width
             referenced: root.referenced
+            setupBlock: root.setupBlock
             spec: root.spec
             value: root.value
             editable: root.editable
@@ -227,6 +230,7 @@ Column {
             onWrote: if (root.edits !== null) root.edits.wrote()
             onHintLinkActivated: root.openDescriptionLink()
             onPageActivated: (page, tab) => root.openDescriptionPage(page, tab)
+            onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
         }
     }
 
@@ -235,6 +239,8 @@ Column {
         visible: !root.numeric
         width: root.width
         label: root.labelText
+        setupBlock: root.numeric ? null : root.setupBlock
+        setupEditor: loader.item
         referenced: root.referenced
         info: root.infoText
         labelTooltip: root.tooltipText
@@ -245,6 +251,7 @@ Column {
         onHintLinkActivated: root.openDescriptionLink()
         onHintPageActivated: (page, tab) => root.openDescriptionPage(page, tab)
         onInfoPageActivated: (page, tab) => root.openDescriptionPage(page, tab)
+        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
 
         Loader {
             id: loader

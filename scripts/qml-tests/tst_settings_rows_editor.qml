@@ -34,7 +34,8 @@ Item {
         const row = { id: "acme.keys", name: "Keys", version: "1", description: "", author: "VGS", license: "", icon: "package", source: "bundled",
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [], schema: manifest.schema, settings: { target: "" }, settingChoices: {},
             status: PluginLogic.statusRows(manifest, { keys: keys, kinds: kinds }), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "",
-            paneHolder: "", binds: [], requirements: [], errors: [], withheldFields: [], fieldProblems: {} };
+            paneHolder: "", binds: [], requirements: [], errors: [], withheldFields: [], fieldProblems: {},
+            setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" } };
         row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
         return row;
     }

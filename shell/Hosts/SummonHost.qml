@@ -31,8 +31,8 @@ Scope {
     property var reopeners: ({})
     // id -> function() that reads whether an anchored popup is closing.
     property var closingReaders: ({})
-    // id -> the error open() threw, read by summon.
-    property var openErrors: ({})
+    // Non-default first-open results, read and consumed by summon.
+    property var openResults: ({})
 
     // `id` is being dropped and its state is still whole: a layer surface
     // takes itself off the screen here.
@@ -44,6 +44,7 @@ Scope {
     // an IPC summon, { anchor, screen } from a plugin, or Open's
     // { presentation }. The anchor's window owns a popup.
     function summon(id, payloadJson, origin) {
+        const done = origin ? origin.openDone : undefined;
         const presentation = origin ? origin.presentation : undefined;
         const anchored = !!(origin && origin.anchor);
         if (PluginLogic.hasOwn(instances, id)
@@ -61,10 +62,11 @@ Scope {
             requests = next;
             const wasClosing = PluginLogic.hasOwn(closingReaders, id) && closingReaders[id]();
             if (wasClosing && PluginLogic.hasOwn(reopeners, id)) reopeners[id]();
-            const error = callOpen(id, instances[id], payloadJson);
-            if (error === "") {
+            const reply = callOpen(id, instances[id], payloadJson, done);
+            if (reply !== null) {
+                // A reused window can defer completion behind its edit prompt.
                 focusOpen(id);
-                return "ok";
+                return reply;
             }
             drop(id);
             return "refused: open-failed=" + id;
@@ -87,11 +89,17 @@ Scope {
             drop(id);
             return "refused: build-failed=" + id;
         }
-        if (PluginLogic.hasOwn(openErrors, id)) {
+        const reply = PluginLogic.hasOwn(openResults, id) ? openResults[id] : "ok";
+        if (reply === null) {
             drop(id);
             return "refused: open-failed=" + id;
         }
-        return "ok";
+        if (reply !== "ok") {
+            const results = Object.assign({}, openResults);
+            delete results[id];
+            openResults = results;
+        } else if (done !== undefined) done(reply);
+        return reply;
     }
 
     function hide(id) {
@@ -118,13 +126,13 @@ Scope {
         }
     }
 
-    function callOpen(id, instance, payloadJson) {
+    function callOpen(id, instance, payloadJson, done) {
         try {
-            instance.open(payloadJson);
-            return "";
+            const reply = done === undefined ? instance.open(payloadJson) : instance.open(payloadJson, done);
+            return typeof reply === "string" ? reply : "ok";
         } catch (e) {
             console.error("summon host: " + id + " open() failed: " + e.message);
-            return e.message;
+            return null;
         }
     }
 
@@ -181,11 +189,12 @@ Scope {
         const next = Object.assign({}, instances);
         next[id] = instance;
         instances = next;
-        const error = callOpen(id, instance, requests[id].payloadJson);
-        if (error === "") return true;
-        const errors = Object.assign({}, openErrors);
-        errors[id] = error;
-        openErrors = errors;
+        const reply = callOpen(id, instance, requests[id].payloadJson);
+        if (reply === "ok") return true;
+        const results = Object.assign({}, openResults);
+        results[id] = reply;
+        openResults = results;
+        if (reply !== null) return true;
         Qt.callLater(() => {
             if (host.instances[id] === instance) host.drop(id);
         });
@@ -241,9 +250,11 @@ Scope {
         const nextClosingReaders = Object.assign({}, closingReaders);
         delete nextClosingReaders[id];
         closingReaders = nextClosingReaders;
-        const nextErrors = Object.assign({}, openErrors);
-        delete nextErrors[id];
-        openErrors = nextErrors;
+        if (PluginLogic.hasOwn(openResults, id)) {
+            const results = Object.assign({}, openResults);
+            delete results[id];
+            openResults = results;
+        }
         openIds = openIds.filter(o => o !== id);
         const nextRequests = Object.assign({}, requests);
         delete nextRequests[id];

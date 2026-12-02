@@ -54,6 +54,10 @@ Column {
     id: root
 
     property string label: ""
+    property var setupBlock: null
+    property Item setupEditor: null
+    property Item stackedSetup: null
+    property bool setupOwnerReady: false
     property bool referenced: false
     property string hint: ""
     property string info: ""
@@ -88,6 +92,7 @@ Column {
     signal hintLinkActivated()
     signal hintPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
 
     Binding {
         target: root.reasonTarget
@@ -100,7 +105,30 @@ Column {
             console.error("Field: disabledReason=" + JSON.stringify(disabledReason) + " no control takes it, label=" + JSON.stringify(label));
     }
     onDisabledReasonChanged: judgeReason()
-    Component.onCompleted: judgeReason()
+    Component.onCompleted: {
+        judgeReason();
+        setupOwnerReady = true;
+        mountStackedSetup();
+    }
+    Component.onDestruction: setupOwnerReady = false
+
+    function mountStackedSetup() {
+        if (!setupOwnerReady || stackedSetup !== null || inline || setupBlock === null) return;
+        const component = Qt.createComponent("SetupWarning.qml");
+        const mark = component.createObject(labelLine, {
+            label: Qt.binding(() => root.label),
+            setupBlock: Qt.binding(() => root.inline ? null : root.setupBlock),
+            editor: Qt.binding(() => root.setupEditor),
+            screenOwner: root,
+            x: Qt.binding(() => Math.min(fieldLabel.implicitWidth, fieldLabel.width))
+        });
+        if (mark === null) throw new Error(component.errorString());
+        mark.y = Qt.binding(() => -fieldLabel.topForCapCenter(mark.height));
+        mark.setupActivated.connect(root.setupActivated);
+        stackedSetup = mark;
+    }
+    onSetupBlockChanged: mountStackedSetup()
+    onInlineChanged: mountStackedSetup()
 
     // The space above a key/value row, which its row measures (FormRow
     // `inkTop`), so a Field and a bare FormRow stand by one rule.
@@ -150,16 +178,19 @@ Column {
             referenced: root.referenced && labelLine.visible
             title: root.label
             info: root.labelTooltip === "" ? root.info : root.info === "" ? root.labelTooltip : root.labelTooltip + "\n" + root.info
-            width: parent.width
+            width: Math.max(0, parent.width - (root.stackedSetup === null ? 0 : root.stackedSetup.width))
             wrapMode: Text.Wrap
             onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
         }
+
     }
 
     FormRow {
         id: controlRow
         width: root.bodyWidth
         label: root.label
+        setupBlock: root.setupBlock
+        setupEditor: root.setupEditor
         referenced: root.referenced
         info: root.info
         labelTooltip: root.labelTooltip
@@ -167,6 +198,7 @@ Column {
         standsWithoutLabel: root.standsWithoutLabel
         placed: root
         Component.onCompleted: infoPageActivated.connect(root.infoPageActivated)
+        onSetupActivated: (page, tab, reason) => root.setupActivated(page, tab, reason)
     }
 
     Item {

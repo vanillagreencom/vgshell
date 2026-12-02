@@ -67,7 +67,8 @@ Item {
         paneHolder: "",
         binds: [{ shortcut: "tap", key: "code:108", keys: ["code:108", "code:105"], default: ["code:108", "code:105"], description: "Tap" }],
         requirements: [],
-        errors: []
+        errors: [],
+        setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
     })
 
     EditSet { id: unsaved }
@@ -204,7 +205,8 @@ Item {
     // core judges them with the manifest (PluginLogic.fieldRows), the ones
     // ROW holds, else from its schema alone, for a row that attaches no
     // entry to a field.
-    function withFields(row) { return Object.assign({}, row, { fieldRows: row.fieldRows !== undefined ? row.fieldRows : PluginLogic.fieldRows(row.schema, {}) }); }
+    function withFields(row) { return Object.assign({}, row, { setupLifecycle: { enabled: row.enabled, startState: "running", failureExplanation: "" },
+        fieldRows: row.fieldRows !== undefined ? row.fieldRows : PluginLogic.fieldRows(row.schema, {}) }); }
 
     UnitCase {
         name: "settingsEdits"

@@ -19,7 +19,9 @@ const { load } = require("../bin/lib/qml-library.js");
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.bluetooth", "BluetoothLogic.js");
 const manifestFile = path.join(__dirname, "..", "shell", "plugins", "vgs.bluetooth", "manifest.json");
 const producer = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
-const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
+const setup = load(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
+const running = { enabled: true, name: "Bluetooth", startState: "running" };
 const utf8Bytes = load(path.join(__dirname, "..", "shell", "Commons", "SettingValues.js")).utf8Bytes;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "test-bluetooth-logic-"));
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -133,13 +135,13 @@ function verifyServiceRow(logic) {
         ["system-undetected is not available for good", "unknown", "system-undetected", 0, "unavailable", "none", "lasting", false, true],
         ["an adapter wins over a stopped step", "needed", "inactive", 2, "done", "none", "declared", false, true],
     ];
-    const plugin = { enabled: true, name: "Bluetooth", error: "", failed: false };
+    const plugin = running;
     for (const [label, step, reason, adapters, reading, action, hint, needsOpen, reported] of rows) {
         const written = producer.statusWrite(checked, {}, "service", logic.serviceRow(step === null ? null : { state: step, reason: reason }, adapters));
         assert.equal(written.ok, true, "service row: " + label + " is admitted: " + (written.error || ""));
         const status = producer.statusRows(checked, written.values);
         const entry = status.find(row => row.key === "service");
-        assert.equal(steps.stepReading(entry, plugin), reading, "service row: " + label);
+        assert.equal(setup.stepReading(entry, plugin, []), reading, "service row: " + label);
         const view = steps.stepView(entry, () => "", plugin);
         assert.equal(view.tone, TONES[reading], "service row: " + label + " chip tone");
         assert.equal(entry.report === "reported", reported, "service row: " + label + " reported");
@@ -152,7 +154,7 @@ function verifyServiceRow(logic) {
         same(section.items.map(item => item.key), ["service", "required-tools"], "service row: " + label + " order");
         const item = section.items.find(row => row.key === "service");
         assert.equal(item.button === null ? "none" : item.button.kind, action, "service row: " + label + " action");
-        assert.equal(steps.setupNeeds(status, requirements, true).open, needsOpen, "service row: " + label + " Setup needed");
+        assert.equal(setup.setupNeeds(status, requirements, plugin), needsOpen, "service row: " + label + " Setup needed");
     }
     assert.throws(() => logic.serviceRow({ state: "future", reason: "" }, 0), /service step/, "an unknown service step is refused");
     assert.throws(() => logic.serviceRow({ state: "unknown", reason: "future" }, 0), /unknown reason/, "an unlisted unknown reason is refused");
@@ -809,7 +811,7 @@ function verifyPlacement(logic, source) {
         assert.notEqual(service, undefined, "the service step is on Setup: " + label);
         assert.equal(steps.detailEntries(status).some(entry => entry.key === "service"), false, "service is never on Details: " + label);
         assert.equal(service.button !== null, buttonOpen, "service button matches the open service step: " + label);
-        same(steps.setupNeeds(status, [], true).open, needsOpen, "setupNeeds.open: " + label);
+        same(setup.setupNeeds(status, [], running), needsOpen, "Setup needed: " + label);
     }
 }
 

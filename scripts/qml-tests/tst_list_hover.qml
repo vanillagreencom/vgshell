@@ -40,7 +40,8 @@ Item {
         property string notice: ""
         readonly property var plugins: ["Bar", "Bluetooth", "Capture", "Clipboard", "Displays"].map((name, index) => ({
             id: "vgs.p" + index, name: name, description: "", version: "0.1.0", source: "bundled", icon: "blocks",
-            errors: [], alwaysOn: false, enabled: true, status: [], requirements: []
+            errors: [], alwaysOn: false, enabled: true, status: [], requirements: [],
+            setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
         }))
         function openRow(id, reason) {}
         function setEnabled(id, enabled) {}
@@ -129,7 +130,7 @@ Item {
         function test_a_plugin_row_takes_the_plate_and_leaves_the_selection() {
             pluginsPage.focusSearch();
             tryVerify(() => pluginsPage.initialFocus.activeFocus, 1000, "the search field holds the keys");
-            const rows = descendants(pluginsPage).filter(child => child.modelData !== undefined && child.needs !== undefined)
+            const rows = descendants(pluginsPage).filter(child => child.modelData !== undefined && child.needsSetup !== undefined)
                 .sort((a, b) => a.y - b.y);
             compare(rows.length, 5, "a row per plugin");
             compare(pluginsPage.current, 0);

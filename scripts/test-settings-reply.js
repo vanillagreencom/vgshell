@@ -65,6 +65,9 @@ const CASES = [
     ["refused: preview=voice reason=none", /cannot play a preview now/],
     ["refused: add-choice=voiceAccount reason=undeclared", /no longer offers that entry/],
     ["build failed: service: file:///fixture/Service.qml:12: No such type", /plugin could not start/],
+    ["refused: restart=owed", /Restart VGS/],
+    ["refused: page-open=cancelled", /cancelled/],
+    ["refused: page-open=unsaved", /could not be saved/],
     ["hyprland: appearance declaration ignored for acme.example: already owned by acme.other", /Another plugin controls the window appearance/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: already set by acme.other:speed", /Another plugin controls this setting/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: want=at-most:2", /saved setting is invalid/],
@@ -301,7 +304,8 @@ function verifyPageRoutes(logic, source) {
     ctx.rowOf = id => id === "vgs.sounds" ? { kinds: ["pane"] } : id === "acme.setup" ? { kinds: ["service"] } : null;
     for (const [id, tab, route, reply] of [
         ["vgs.sounds", "", "pane", "ok"],
-        ["vgs.sounds", "Setup", "pane", "refused: disabled=vgs.sounds"],
+        ["vgs.sounds", "Setup", "settings", "ok"],
+        ["vgs.sounds", "Setup/wakeSources", "settings", "ok"],
         ["acme.setup", "", "settings", "ok"],
         ["acme.setup", "Details", "settings", "ok"],
         ["vgs.nosuch", "", "settings", "unknown: vgs.nosuch"]
@@ -459,10 +463,11 @@ fs.mkdirSync(path.join(temp, "Commons"));
 fs.symlinkSync(path.join(path.dirname(file), "SettingValues.js"), path.join(temp, "Commons", "SettingValues.js"));
 let controls = 0;
 try {
-    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && tab !== "Settings/Keys") return openPane(id);\n';
+    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);\n';
     assert.equal(windowSource.split(paneRoute).length, 2);
     assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, "")));
-    controls++;
+    assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, paneRoute.replace(' && PageReference.place(tab).tab !== "Setup"', ""))));
+    controls += 2;
     const patterns = source.match(/^    \[\/.*$/gm);
     assert.ok(patterns.length >= 30, "extractor: mapper pattern table incomplete");
     for (const row of patterns) {

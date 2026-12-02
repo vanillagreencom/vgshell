@@ -87,6 +87,10 @@ Item {
     id: root
 
     property string label: ""
+    property var setupBlock: null
+    property Item setupEditor: null
+    property Item setupMark: null
+    property bool setupOwnerReady: false
     property bool referenced: false
     property string warning: ""
     property var warningLink: ""
@@ -235,6 +239,7 @@ Item {
     signal warningLinkActivated(string words)
     signal warningPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
+    signal setupActivated(string page, string tab, int reason)
 
     // Whether ITEM is the row's control or inside it, not its label, its
     // message or its action.
@@ -336,13 +341,42 @@ Item {
         referenced: root.referenced && visible
         info: root.dialogText
         visible: root.labelColumn
-        width: root.stacked ? root.valueWidth : Theme.field.labelWidth
+        width: Math.max(0, (root.stacked ? root.valueWidth : Theme.field.labelWidth) - (root.setupMark === null ? 0 : root.setupMark.width))
         // Wrap prefers word boundaries and keeps an overlong word inside
         // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
         y: root.shift + root.labelTop
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
     }
+
+    // The row owns the mark once it exists: completion can hide its icon
+    // while the modal or its deferred focus return still needs the owner.
+    // A row that never needs it has no Loader or dormant modal tree.
+    function mountSetupMark() {
+        if (!setupOwnerReady || setupMark !== null || !labelColumn || setupBlock === null) return;
+        const component = Qt.createComponent("SetupWarning.qml");
+        // Keep the icon in the label's subtree, before the editor in Tab order.
+        const mark = component.createObject(labelText, {
+            label: Qt.binding(() => root.label),
+            setupBlock: Qt.binding(() => root.labelColumn ? root.setupBlock : null),
+            editor: Qt.binding(() => root.setupEditor),
+            screenOwner: root,
+            x: Qt.binding(() => Math.min(labelText.implicitWidth, labelText.width))
+        });
+        if (mark === null) throw new Error(component.errorString());
+        mark.y = Qt.binding(() => -labelText.topForCapCenter(mark.height));
+        mark.setupActivated.connect(root.setupActivated);
+        setupMark = mark;
+    }
+    // Create in the row's live QML context. Navigation can retire the
+    // context before a deferred callback's QObject is destroyed.
+    onSetupBlockChanged: mountSetupMark()
+    onLabelColumnChanged: mountSetupMark()
+    Component.onCompleted: {
+        setupOwnerReady = true;
+        mountSetupMark();
+    }
+    Component.onDestruction: setupOwnerReady = false
 
     Item {
         id: slot

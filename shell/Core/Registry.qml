@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "PluginLogic.js" as Logic
+import "../Commons/Reply.js" as Reply
 
 // What is installed and what may be built. Discovers plugin directories
 // through bin/vgshell-scan, validates every manifest through PluginLogic.js,
@@ -583,6 +584,31 @@ Singleton {
         return Logic.requirementRows(Logic.requirementOwner(scan.manifests[id], scan.requirementDrivers[id]), Logic.hasOwn(missingCommands, id) ? missingCommands[id] : [], commandVersions, Notices.requirementManagers);
     }
 
+    function setupLifecycleOf(id, refusal = buildRefusal(id)) {
+        const manifest = manifests[id];
+        const enabled = isEnabled(id);
+        const waiting = { enabled: enabled, startState: "starting", failureExplanation: "" };
+        if (!enabled || manifest === undefined) return waiting;
+        if (refusal.startsWith("refused: scan=") || refusal.startsWith("refused: config=")) return waiting;
+        const running = { enabled: true, startState: "running", failureExplanation: "" };
+        const failed = line => ({ enabled: true, startState: "failed", failureExplanation: Reply.line(line) });
+        if (refusal !== "") return failed(refusal);
+        // Lazy panes and windows are not status-service build evidence.
+        if (manifest.kinds.indexOf("service") === -1) return running;
+        const hostKey = "service"; // ServiceHost's slot address.
+        const failure = Plugins.failedBuilds[JSON.stringify([hostKey, "service", id])];
+        if (failure !== undefined && failure.revision === manifest.__revision)
+            return failed("build failed: service: " + failure.error);
+        // The catalog can bind before the Plugins singleton initializes
+        // its service slot. No publication is not proof of a running service.
+        const services = Plugins.builtServices;
+        if (services === undefined) return waiting;
+        if (services.some(row => row.id === id && row.revision === manifest.__revision))
+            return running;
+        const restart = Plugins.restartRefusal(id, "service");
+        return restart === "" ? waiting : failed(restart);
+    }
+
     // Where a plugin was found: `bundled` under the shell's own plugins
     // directory, `installed` under the user's.
     function sourceOf(manifest) {
@@ -671,6 +697,7 @@ Singleton {
                 opens: Logic.openKind(m),
                 paneHolder: m.kinds.indexOf("pane") === -1 ? "" : holder,
                 requirements: requirementsOf(id),
+                setupLifecycle: setupLifecycleOf(id, refusal),
                 errors: errors
             };
         });

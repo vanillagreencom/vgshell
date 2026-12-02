@@ -645,9 +645,9 @@ function bluetoothWakeReading(code, text) {
 }
 
 function wakeSourcesValue(step, bluetooth) {
-    if (!step) return null;
+    if (!step) return { tone: "info", text: "Checking", pending: true };
     if (step.state === "needed" || step.state === "nixos")
-        return { tone: "info", text: "Setup needed", action: true };
+        return { tone: "info", text: "Setup needed", action: true, hint: "Allow wake source changes before VGS can apply these settings." };
     if (step.state !== "ready") return { tone: "info", text: "Not available", available: false,
         hint: step.state === "absent" ? "No connected USB device supports wake from sleep"
             : step.state === "denied" ? "USB wake setup is not permitted on this computer"
@@ -656,7 +656,7 @@ function wakeSourcesValue(step, bluetooth) {
         hint: bluetooth.reason === "permission-denied" ? "The Bluetooth service denied permission to change wake sources."
             : bluetooth.reason === "write-failed" ? "The Bluetooth service could not change wake permission."
             : "VGS could not read Bluetooth wake permission." };
-    return { tone: bluetooth.state === "ready" ? "ok" : "info", text: bluetooth.state === "ready" ? "Ready" : "Checking" };
+    return bluetooth.state === "ready" ? { tone: "ok", text: "Ready" } : { tone: "info", text: "Checking", pending: true };
 }
 
 function bluetoothWakeFailure(reason, stderr) {

@@ -364,6 +364,7 @@ Item {
                 settingChoices: ({}), status: [], withheldFields: PluginLogic.withheldFields(m, {}, settings),
                 secretLabel: "", tuis: [], opens: "", paneHolder: "",
                 binds: [], requirements: [], errors: [], fieldRows: normal.fieldRows,
+                setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" },
                 idleFields: normal.fieldRows.filter(field => field.idleStage !== "").map(field => idle[field.idleStage])
             };
         }

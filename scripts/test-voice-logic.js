@@ -14,7 +14,9 @@ const dictationModelFile = path.join(repo, "shell", "Core", "DictationModel.js")
 const widgetSource = fs.readFileSync(path.join(path.dirname(file), "Widget.qml"), "utf8");
 const pluginLogic = load(path.join(repo, "shell", "Core", "PluginLogic.js"));
 const pageReference = load(path.join(repo, "shell", "Commons", "PageReference.js"));
-const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"));
+const setup = load(path.join(repo, "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
+const running = { enabled: true, startState: "running" };
 const voiceJudged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file));
 assert.ok(voiceJudged.ok, `the Voice manifest is accepted: ${voiceJudged.error}`);
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message);
@@ -306,7 +308,7 @@ function verify(logic) {
     assert.equal(pluginLogic.hintFits(value.hint), true, label + ": the hint keeps the copy rule");
     assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", value).ok, true, label + ": the status judge admits the value");
     const row = pluginLogic.statusRows(voiceJudged.manifest, { setup: value }).find(entry => entry.key === "setup");
-    assert.equal(steps.stepReading(row), "todo", label + ": the step reads To do");
+    assert.equal(setup.stepReading(row, running, []), "todo", label + ": the step reads To do");
     same((steps.stepButton(row, voxtypeMissing) || {}).kind, "tools", label + ": the step's row offers Review");
   }
   // Another voxtype in the daemon's place: the step reads Not available,
@@ -317,7 +319,7 @@ function verify(logic) {
   same([stop.available, stop.action], [false, false], "setupPublished: another voxtype offers no Setup action");
   assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", stop).ok, true, "setupPublished: another voxtype: the status judge admits the value");
   const stopRow = pluginLogic.statusRows(voiceJudged.manifest, { setup: stop }).find(entry => entry.key === "setup");
-  same([steps.stepReading(stopRow), steps.setupNeeds([stopRow], [], true).open], ["unavailable", false], "setupPublished: another voxtype: the step reads Not available");
+  same([setup.stepReading(stopRow, running, []), setup.setupNeeds([stopRow], [], running)], ["unavailable", false], "setupPublished: another voxtype: the step reads Not available");
   const otherService = voiceJudged.manifest.status.otherService;
   same([otherService.setup, stop.hint.includes(otherService.label)], [true, true], "setupPublished: another voxtype's hint names the Setup step that stops it");
   for (const [name, reads, daemon, action] of [["a missing model offers Set up", readsMissing, "ready", true], ["ready offers nothing", readsReady, "ready", false]]) {

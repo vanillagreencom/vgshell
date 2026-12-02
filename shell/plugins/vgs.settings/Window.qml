@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
-import "Steps.js" as Steps
 
 // The Plugins window: every plugin the manager lists, and one page per
 // plugin, drawn from its manager row alone. The window host builds it as a
@@ -40,7 +39,7 @@ import "Steps.js" as Steps
 // on that tab, or on Settings when the page has no such tab, and an id no
 // plugin has opens the list with a notice naming it. A row of the list
 // opens its plugin's page on Setup while the plugin asks for a setup step
-// (Steps.setupNeeds), else on Settings, and the row's warning icon opens it
+// (SetupState.setupNeeds), else on Settings, and the row's warning icon opens it
 // on Setup. Any other key,
 // a tab without a plugin, or a payload that is no object, throws out of
 // open(), which refuses the summon. A plugin that leaves the manager's rows
@@ -232,7 +231,7 @@ FocusScope {
         if (page === "" || rowOf(page) !== null) return;
         const gone = page;
         // Its fields went with its row, so nothing is left to ask about.
-        pending = null;
+        cancelLeave();
         askedFrom = null;
         showList();
         notice = gone + " is no longer listed.";
@@ -240,9 +239,10 @@ FocusScope {
 
     // Run `then`, which leaves the shown plugin page: now when the page
     // holds no unsaved edit, else once the prompt is answered Save or
-    // Discard. Answers whether it ran now.
-    function leave(then) {
+    // Discard. A waiting summon can report why its continuation did not run.
+    function leave(then, cancelled) {
         if (!detail.dirty) {
+            cancelLeave();
             then();
             return true;
         }
@@ -250,13 +250,22 @@ FocusScope {
             askedFrom = root.Window.activeFocusItem;
             askedReason = askedFrom !== null && askedFrom.focusReason !== undefined ? askedFrom.focusReason : Qt.OtherFocusReason;
         }
-        pending = then;
+        const previous = pending;
+        pending = { run: then, cancel: cancelled };
+        if (previous !== null && previous.cancel !== undefined) previous.cancel("cancelled");
         return false;
+    }
+
+    function cancelLeave() {
+        const previous = pending;
+        pending = null;
+        if (previous !== null && previous.cancel !== undefined) previous.cancel("cancelled");
     }
 
     // The prompt's answer: `save`, `discard` or `cancel`.
     function answer(choice) {
         const then = pending;
+        if (then === null) return;
         const left = choice === "save" ? detail.save() : choice === "discard";
         if (choice === "discard") detail.discard();
         // A refused key takes the keyboard to its field; else it returns
@@ -265,7 +274,8 @@ FocusScope {
         pending = null;
         if (held && askedFrom !== null) askedFrom.forceActiveFocus(askedReason);
         askedFrom = null;
-        if (left) then();
+        if (left) then.run();
+        else if (then.cancel !== undefined) then.cancel(choice === "save" ? "unsaved" : "cancelled");
     }
 
     // Open ROW, a user line a Keys row cites, at its line in the user's
@@ -348,7 +358,7 @@ FocusScope {
         return reply;
     }
 
-    function open(payloadJson) {
+    function open(payloadJson, done) {
         const payload = JSON.parse(payloadJson === "" ? "{}" : payloadJson);
         if (payload === null || typeof payload !== "object" || Array.isArray(payload))
             throw new Error("payload must be a JSON object, got " + payloadJson);
@@ -361,13 +371,8 @@ FocusScope {
         // Each open reads the system again: a scan asked for while one runs
         // starts when it ends, so `ok` and `busy` both mean a fresh one.
         shell.manager.rescan();
-        // A summon of the page already shown leaves nothing; it shows the
-        // tab the summon names.
-        if (page !== "" && payload.plugin === page) {
-            show(page, Qt.OtherFocusReason, payload.tab);
-            return;
-        }
-        leave(() => {
+        const setup = payload.tab !== undefined && PageReference.place(payload.tab).tab === "Setup";
+        const place = () => {
             sliding = false;
             notice = "";
             if (payload.plugin === undefined) showList(Qt.OtherFocusReason);
@@ -376,10 +381,25 @@ FocusScope {
                 notice = "No plugin named " + payload.plugin + " is available.";
             } else show(payload.plugin, Qt.OtherFocusReason, payload.tab);
             Qt.callLater(() => { root.sliding = true; });
-        });
+        };
+        // A summon of the page already shown leaves nothing.
+        if (page !== "" && payload.plugin === page) {
+            cancelLeave();
+            place();
+            if (done !== undefined) done("ok");
+            return "ok";
+        }
+        leave(() => {
+            const missing = payload.plugin !== undefined && rowOf(payload.plugin) === null;
+            place();
+            if (setup && done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
+        }, !setup || done === undefined ? undefined : reason => done("refused: page-open=" + reason));
+        if (!setup && done !== undefined) done("ok");
+        return "ok";
     }
 
     function close() {
+        cancelLeave();
         closed = true;
         shell.manager.viewPage("", "");
     }
@@ -416,7 +436,7 @@ FocusScope {
     function openRow(id, reason) {
         const row = rowOf(id);
         if (row === null) return "unknown: " + id;
-        return openPlugin(id, reason, Steps.setupNeeds(row.status, row.requirements, row.enabled, Steps.startFailed(row.errors)).open ? "Setup" : "Settings");
+        return openPlugin(id, reason, SetupState.setupNeeds(row.status, row.requirements, row.setupLifecycle) ? "Setup" : "Settings");
     }
 
     // Pop the plugin page to the list; answers `ok`, or `refused:
@@ -562,10 +582,10 @@ FocusScope {
     // reference's path (PageReference.file) through the core edit route,
     // `shell.tui.edit`, else plugin `id`'s page on `tab`, Settings for "",
     // as openPlugin does; answers its reply. A pane plugin opens in the
-    // panes holder unless the reference names its Settings/Keys editor.
+    // panes holder unless the reference explicitly names Setup or Settings/Keys.
     // A reference to a plugin that is not
     // listed opens nothing.
-    function openPage(id, tab) {
+    function openPage(id, tab, reason = Qt.OtherFocusReason) {
         const file = PageReference.file(id);
         if (file !== "") {
             const answer = shell.tui.edit(file);
@@ -573,8 +593,8 @@ FocusScope {
             return answer;
         }
         const row = rowOf(id);
-        if (row !== null && row.kinds.indexOf("pane") !== -1 && tab !== "Settings/Keys") return openPane(id);
-        const reply = openPlugin(id, Qt.OtherFocusReason, tab === "" ? undefined : tab);
+        if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);
+        const reply = openPlugin(id, reason, tab === "" ? undefined : tab);
         if (reply.startsWith("unknown: ")) console.warn("settings: page link " + reply);
         return reply;
     }

@@ -116,6 +116,7 @@ Item {
             status: PluginLogic.statusRows(manifest, values), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "", paneHolder: "", binds: [],
             requirements: PluginLogic.requirementRows(manifest, missing, {}), errors: [] }, fields);
         row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
+        row.setupLifecycle = fields.setupLifecycle ?? { enabled: row.enabled, startState: "running", failureExplanation: "" };
         return row;
     }
     // Thirty Setup steps and thirty Details facts, each published ready,
@@ -146,14 +147,16 @@ Item {
             pluginRow("acme.home", stepped, homeOnly, [], {}),
             pluginRow("acme.unknown", stepped, {}, [], {}),
             pluginRow("acme.neutral", stepped, homeUnavailable, [], {}),
-            pluginRow("acme.failed", stepped, {}, [], { errors: ["build failed: service: file:///fixture/Service.qml:12: No such type"] }),
-            pluginRow("acme.refused", stepped, {}, [], { errors: ["refused: capability=acme.audio held-by=acme.other"] }),
+            pluginRow("acme.failed", stepped, {}, [], { errors: ["build failed: service: file:///fixture/Service.qml:12: No such type"],
+                setupLifecycle: { enabled: true, startState: "failed", failureExplanation: Reply.line("build failed: service: fixture") } }),
+            pluginRow("acme.refused", stepped, {}, [], { errors: ["refused: capability=acme.audio held-by=acme.other"],
+                setupLifecycle: { enabled: true, startState: "failed", failureExplanation: Reply.line("refused: capability=acme.audio held-by=acme.other") } }),
             pluginRow("acme.toolstep", toolStepped, homeBlocked, ["required-a"], {}),
             pluginRow("acme.optstep", optionalStepped, { extra: root.extraOpen, model: ready }, [], {}),
             pluginRow("acme.optreq", optionalStepped, { extra: root.extraOpen, model: { tone: "warning", text: "Account missing", action: true } }, [], {}),
             pluginRow("acme.off", stepped, todo, [], { enabled: false }),
             pluginRow("acme.optional", optional, { featureState: { tone: "warning", text: "Not configured", action: true }, health: ready }, ["optional-tool"],
-                { schema: { feature: { type: "boolean", label: "Feature" } }, settings: { feature: false } }),
+                { kinds: ["service", "pane"], schema: { feature: { type: "boolean", label: "Feature", blockedBySetup: ["optional-tools"] } }, settings: { feature: false } }),
             pluginRow("acme.required", requiredTools, {}, ["required-a", "required-b"], {}),
             pluginRow("acme.architecture", requiredTools, {}, ["required-a"], {
                 requirements: PluginLogic.requirementRows({ requirements: PluginLogic.normalRequirements([
@@ -441,7 +444,9 @@ Item {
         // While the plugin is off, a Details fact that declares an action
         // offers Turn on in its place.
         function test_an_off_plugin_details_fact_offers_turn_on() {
-            fakeManager.plugins = root.rows().map(row => row.id === "acme.optional" ? Object.assign({}, row, { enabled: false, status: PluginLogic.statusRows(root.optional, {}) }) : row);
+            fakeManager.plugins = root.rows().map(row => row.id === "acme.optional" ? Object.assign({}, row, { enabled: false,
+                setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" },
+                status: PluginLogic.statusRows(root.optional, {}) }) : row);
             const window = opened(); window.openPlugin("acme.optional", Qt.OtherFocusReason, "Details");
             const fact = onTab(window, StatusRow).find(row => row.entry.key === "featureState");
             verify(fact !== undefined);
@@ -714,6 +719,34 @@ Item {
             list.current = list.shown.findIndex(plugin => plugin.id === "acme.home"); list.openCurrent(Qt.TabFocusReason);
             compare(pageOf(window).tab, "Setup");
         }
+        function test_setup_summon_waits_for_the_edit_decision_data() {
+            return [{ tag: "cancel", choice: "cancel", reply: "refused: page-open=cancelled", destination: "acme.optional/Settings" },
+                { tag: "discard", choice: "discard", reply: "ok", destination: "acme.todo/Setup" }];
+        }
+        function test_setup_summon_waits_for_the_edit_decision(data) {
+            fakeManager.plugins = root.rows().map(row => row.id !== "acme.optional" ? row : Object.assign({}, row, {
+                schema: { count: { type: "number", label: "Count" } }, settings: { count: 10 },
+                fieldRows: PluginLogic.fieldRows({ count: { type: "number", label: "Count" } }, {})
+            }));
+            const window = opened();
+            window.openPlugin("acme.optional", Qt.OtherFocusReason);
+            const edit = onTab(window, TextField).find(item => item.visible);
+            verify(edit !== undefined);
+            edit.text = "20";
+            tryCompare(pageOf(window), "dirty", true);
+            const answers = [];
+            compare(window.open('{"plugin":"acme.todo","tab":"Setup/model"}', reply => answers.push(reply)), "ok");
+            compare(answers, []);
+            compare(window.shownPage, "acme.optional/Settings");
+            window.answer(data.choice);
+            compare(answers, [data.reply]);
+            compare(window.shownPage, data.destination);
+            if (data.choice === "discard") {
+                tryVerify(() => pageOf(window).revealedRow !== null);
+                compare(pageOf(window).revealedRow.statusKey, "model");
+                tryCompare(window, "sliding", true);
+            }
+        }
         function test_requested_tab_and_row_readiness_data() {
             return [
                 { tag: "required row", id: "acme.todo", row: true, asked: "", tab: "Setup" },
@@ -780,6 +813,19 @@ Item {
         }
         function referencedLabels(window) {
             return onTab(window, InfoButton).filter(item => item.referenced);
+        }
+        function test_setup_references_from_a_warning_reveal_the_drawn_row_data() {
+            return [
+                { tag: "status", id: "acme.todo", key: "model" },
+                { tag: "required tools", id: "acme.required", key: "required-tools" },
+                { tag: "optional tools from a pane plugin", id: "acme.optional", key: "optional-tools" }
+            ];
+        }
+        function test_setup_references_from_a_warning_reveal_the_drawn_row(data) {
+            const window = opened();
+            compare(window.openPage(data.id, "Setup/" + data.key, Qt.TabFocusReason), "ok");
+            tryVerify(() => pageOf(window).revealedRow !== null);
+            compare(pageOf(window).revealedRow.statusKey, data.key);
         }
         // The reveal scrolls to the row and marks only its label until the
         // user scrolls. Compare the row and label before and after clearing.

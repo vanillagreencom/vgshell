@@ -133,7 +133,11 @@ function verify(logic) {
         { state: "supported", current: false, allowed: false }, "Bluetooth wake: device name cannot supply a field");
     same(logic.bluetoothWakeReading(0, "({'ServiceData': <{'Class': <uint32 1344>, 'WakeAllowed': <true>}>, 'Class': <uint32 1288>, 'WakeAllowed': <false>},)"),
         { state: "supported", current: false, allowed: false }, "Bluetooth wake: nested service data cannot supply a field");
-    assert.equal(logic.wakeSourcesValue(null, { state: "checking" }), null, "Wake sources waits for the system probe");
+    for (const step of [null, { state: "ready" }]) {
+        const checking = logic.wakeSourcesValue(step, { state: "checking" });
+        assert.deepEqual([checking.pending, checking.action, checking.available], [true, undefined, undefined],
+            "Wake sources publishes progress without offering setup while a probe is pending");
+    }
     for (const state of ["needed", "nixos"])
         assert.equal(logic.wakeSourcesValue({ state, reason: "wake-mismatch" }, { state: "ready" }).action, true, "Wake setup offers the declared action: " + state);
     for (const state of ["absent", "denied", "unknown"])

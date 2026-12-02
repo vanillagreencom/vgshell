@@ -245,8 +245,8 @@ def prepare(tree):
             mark("returned", "id", "host.kind"),
             "return reply;",
         )), "id", "host", "id, payloadJson, origin"),
-        *observed_call(SUMMON, "Scope", "host", "callOpen", "instance.open",
-                       mark("open", "id", "host.kind"), mark("opened", "id", "host.kind"), nested=True),
+        Initializer(SUMMON, "Scope", "callOpen", "reply", mark("open", "id", "host.kind"), nested=True, before=True),
+        Initializer(SUMMON, "Scope", "callOpen", "reply", mark("opened", "id", "host.kind"), nested=True, after=True),
         FunctionName(PANES, "Scope", "mount", "openSplitMount", "host"),
         AddMethod(PANES, "Scope", "mount", "\n".join((
             mark("mount", "id", PANE),

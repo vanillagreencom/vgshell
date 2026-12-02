@@ -34,6 +34,8 @@ Singleton {
     // capability providers made for it, and `lifetime` owns its pending
     // releases.
     property var built: Object.create(null)
+    // The catalog's service slot. Non-service records do not publish here.
+    property var builtServices: []
     // Per bar instance, the widgets the core mounted in each of its
     // sections, keyed by the bar's host key: { row, sections: { <section>:
     // { entries, placed } } }, `entries` one { revision, locator, origin,
@@ -374,7 +376,7 @@ Singleton {
             openPage: (page, tab, done) => {
                 const widget = { get active() { return Logic.hasOwn(built, hostKey) && rowFor(hostKey, item) !== undefined; } };
                 const reply = root.openReference(page, tab, Capabilities.tuis.guarded(widget, done, "frame=openPage"));
-                if (reply !== "ok") console.warn("plugins: " + id + " openPage " + reply);
+                if (!Reply.isOk(reply)) console.warn("plugins: " + id + " openPage " + reply);
                 return reply;
             },
             openReadme: () => {
@@ -683,6 +685,7 @@ Singleton {
         const next = Object.assign(Object.create(null), built);
         next[hostKey] = (next[hostKey] || []).concat([row]);
         built = next;
+        if (hostKey === "service") builtServices = next[hostKey];
     }
 
     // Record a widget a plugin draws itself (a bar's clock) under the
@@ -709,6 +712,7 @@ Singleton {
         next[hostKey] = next[hostKey].filter(row => row.instance !== instance);
         if (next[hostKey].length === 0) delete next[hostKey];
         built = next;
+        if (hostKey === "service") builtServices = next[hostKey] || [];
     }
 
     // The section containers a bar declares: `leftSection`, `centerSection`
@@ -978,12 +982,12 @@ Singleton {
     // no plugin has, or `refused: manager=none` while no manager window is
     // enabled. The panes' gear, a bar widget's Settings entry and capability
     // `surfaces`' openPage all open a page here.
-    function openSettingsPage(page, tab) {
+    function openSettingsPage(page, tab, done) {
         if (!Registry.has(page)) return "unknown: " + page;
         if (!Registry.isEnabled(Registry.managerId)) return "refused: manager=none";
         const payload = { plugin: page };
         if (tab) payload.tab = tab;
-        return route("summon", "window", Registry.managerId, JSON.stringify(payload), null);
+        return route("summon", "window", Registry.managerId, JSON.stringify(payload), done === undefined ? null : { openDone: done });
     }
 
     // Open what an activated reference names (PageReference.parse), its
@@ -992,15 +996,12 @@ Singleton {
     // openSettingsPage opens it. A bar widget's openPage and capability
     // `surfaces`' openPage open a reference here. Answers the route's reply;
     // DONE, when given, receives the answer the open ends in once the reply
-    // is `ok`, as TuiRunner.edit hands it a file's or folder's, and at once
-    // for a Settings page, whose reply is its end. A refused reply ends no
-    // DONE.
+    // is accepted. A Settings summon may ask about unsaved edits first.
+    // An immediate refusal ends no DONE.
     function openReference(page, tab, done) {
         const file = PageReference.file(page);
         if (file !== "") return Capabilities.tuis.edit(file, undefined, done);
-        const reply = openSettingsPage(page, tab);
-        if (reply === "ok" && done !== undefined) done(reply);
-        return reply;
+        return openSettingsPage(page, tab, done);
     }
 
     function navigateOverlay(direction) {

@@ -35,7 +35,8 @@ Item {
         }
         function shell(battery) {
             return {
-                status: { values: { power: { battery: battery, profile: { available: true, active: "balanced", choices: ["power-saver", "balanced", "performance"] } } }, rows: [] },
+                status: { values: { power: { battery: battery, profile: { available: true, active: "balanced", choices: ["power-saver", "balanced", "performance"] } } }, rows: [],
+                    requirements: [], setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" } },
                 idle: { stages: [] }, idleSettings: { fields: [] }, manifest: { id: "vgs.power", schema: {} },
                 manager: { plugins: [] }, requirements: { missing: [] },
                 hyprland: { displayWake: { keyPress: "enabled", pointerMovement: "enabled" } }
@@ -43,6 +44,47 @@ Item {
         }
         function battery(state) {
             return { present: true, level: 64, charging: state === "charging", state: state, secondsToEmpty: 7200, secondsToFull: 3600 };
+        }
+        function test_wake_status_while_the_pane_survives_data() {
+            return [
+                { tag: "service waiting", startState: "starting", cause: "", value: null, reading: "checking" },
+                { tag: "service failed", startState: "failed", cause: "Service fixture failure", value: null, reading: "unavailable" },
+                { tag: "probe pending", startState: "running", cause: "", value: { text: "Working", pending: true }, reading: "checking" }
+            ];
+        }
+        function test_wake_status_while_the_pane_survives(data) {
+            const scope = shell(battery("discharging"));
+            scope.status.setupLifecycle = { enabled: true, startState: data.startState, failureExplanation: data.cause };
+            scope.status.rows = [{ key: "wakeSources", label: "Wake sources", type: "state", placement: "setup", setup: "required",
+                report: data.value === null ? "unreported" : "reported", tone: "", value: data.value, info: "", hint: "" }];
+            const view = createTemporaryObject(section, root, { shell: scope });
+            verify(view !== null && renderedFrame(view));
+            const warning = descendants(view).find(item => item instanceof SetupWarning && item.label === "Wake sources" && item.setupBlock !== null);
+            verify(warning !== undefined);
+            compare(warning.setupBlock[0].state, data.reading);
+            compare(warning.setupBlock[0].pageReference, null);
+            if (data.cause !== "") compare(warning.setupBlock[0].explanation, data.cause);
+        }
+        function test_wake_retry_names_the_exact_setup_step() {
+            const scope = shell(battery("discharging"));
+            let finish;
+            const requests = [];
+            scope.surfaces = { openPage: (page, tab, done) => {
+                requests.push([page, tab]);
+                finish = done;
+                return "ok";
+            } };
+            const view = createTemporaryObject(section, root, { shell: scope });
+            verify(view !== null);
+            view.openWakeSetup("vgs.power", "Setup/wakeSources");
+            finish("refused: page-open=cancelled");
+            const retry = descendants(view).find(item => item instanceof LinkText && item.visible && item.references.links.length > 0
+                && item.text === view.problem);
+            verify(retry !== undefined);
+            const target = retry.references.links[0];
+            compare([target.page, target.tab], ["vgs.power", "Setup/wakeSources"]);
+            retry.pageActivated(target.page, target.tab);
+            compare(requests, [["vgs.power", "Setup/wakeSources"], ["vgs.power", "Setup/wakeSources"]]);
         }
         function test_field_height_in_both_surfaces_data() {
             return [

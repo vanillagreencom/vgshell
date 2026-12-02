@@ -57,6 +57,8 @@ var MESSAGES = [
     [/^refused: preview=\S+ reason=none$/, "This plugin cannot play a preview now. Turn it on and try again."],
     [/^refused: add-choice=\S+ reason=undeclared$/, "This list no longer offers that entry. Close Plugins and open it again."],
     [/^build failed: [^:]+: /, "This plugin could not start. Check for an update."],
+    [/^refused: restart=owed$/, "Restart VGS to start this plugin."],
+    [/^refused: page-open=(cancelled|unsaved)$/, pageOpenProblem],
     [/^hyprland: (.+) for (\S+):\S+ skipped: already bound by ([^:\s]+)(?::\S+)?$/, shortcutProblem],
     [/^hyprland: appearance declaration ignored for \S+: already owned by .+$/, "Another plugin controls the window appearance. Turn off that plugin to use this one."],
     [/^hyprland: .+ for \S+:\S+ skipped: already set by .+$/, "Another plugin controls this setting. Turn off that plugin to use this one."],
@@ -88,12 +90,19 @@ function idleOwnerOff(match, plugins) {
     return "Turn on " + (owner === undefined ? "the plugin that " + SettingValues.IDLE_STAGE_TEXT[match[1]].owner : owner.name) + " to change this time.";
 }
 
-function line(reply, plugins, shortcutText) {
+function pageOpenProblem(match, plugins, shortcutText, destination) {
+    const page = destination === undefined ? "this page"
+        : "[the Setup page](page:" + destination.page + "/" + destination.tab + ")";
+    return match[1] === "cancelled" ? "Opening " + page + " was cancelled."
+        : "VGS did not open " + page + " because your changes could not be saved.";
+}
+
+function line(reply, plugins, shortcutText, destination) {
     if (isOk(reply)) return "";
     const text = String(reply);
     for (const row of MESSAGES) {
         const match = row[0].exec(text);
-        if (match !== null) return typeof row[1] === "function" ? row[1](match, plugins, shortcutText) : row[1];
+        if (match !== null) return typeof row[1] === "function" ? row[1](match, plugins, shortcutText, destination) : row[1];
     }
     return "VGS could not complete this action. Close Plugins and open it again to retry.";
 }

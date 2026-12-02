@@ -40,7 +40,8 @@ Item {
             enabled: enabled, alwaysOn: false, placed: true, kinds: ["service", "bar-widget"], capabilities: [],
             schema: schema, settings: settings, settingChoices: { home: enabled ? [{ label: "None", value: "none" }] : [] },
             fieldRows: PluginLogic.fieldRows(schema, {}), withheldFields: [], fieldProblems: {}, status: [], secretLabel: "", guide: null,
-            tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: []
+            tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: [],
+            setupLifecycle: { enabled: enabled, startState: "running", failureExplanation: "" }
         };
         fixtures[fixtureKey] = result;
         return result;
