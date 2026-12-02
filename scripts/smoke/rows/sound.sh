@@ -12,6 +12,8 @@
 # stand-in, read with the others. The row reads every volume,
 # mute, default and link from the private PipeWire itself through
 # devices_audio, never only from the plugin, and reads:
+# - a Bluetooth-labelled null output added while the flyout is open:
+#   clicking it changes WirePlumber's default and the list's check mark;
 # - an app that starts while the pane is open getting its row;
 # - the widget following a volume set by a click on the pane's output
 #   slider, and the wheel and a middle click on the widget changing the
@@ -75,6 +77,8 @@ snd_saved="$sandbox/shell-before-sound.json"
 snd_copy="$home/.config/vgshell/plugins/vgs.sound"
 snd_control_module=
 snd_settings_control_source=
+snd_hotplug_name=bluez_output.vgs-smoke
+snd_hotplug_present=false
 snd_system_copy="$home/.config/vgshell/plugins/vgs.system"
 snd_spawns="$sandbox/sound-spawns.calls"
 snd_recorded=(wpctl pw-cli pw-cat pw-metadata pamixer amixer)
@@ -354,6 +358,11 @@ snd_release_control() {
   release_plugin_control vgs.sound "$snd_control_module" || return
   snd_control_module=
 }
+snd_hotplug_remove() {
+  [[ $snd_hotplug_present == true ]] || return 0
+  "${shell_env[@]}" pw-cli destroy "$snd_hotplug_name" || return
+  snd_hotplug_present=false
+}
 snd_abandon() {
   local status=0
   if [[ -n $snd_settings_control_source ]]; then
@@ -362,6 +371,7 @@ snd_abandon() {
   if [[ -n $snd_control_module ]]; then
     if snd_release_control; then rescan "rescan drops the abandoned Sound copy"; else status=1; fi
   fi
+  snd_hotplug_remove || status=1
   snd_remove_recorders || status=1
   user_config_restore "$snd_saved" || status=1
   return "$status"
@@ -398,6 +408,54 @@ expect "enabling Sound is allowed" ok ipc shell setPluginEnabled vgs.sound true
 snd_page_open
 snd_page_check
 snd_page_close
+
+# Open the actual flyout picker and read the same mark that its MenuItem
+# draws. The current label locates the picker even if the choice is stale.
+snd_output_property() { ipc smoke readDescendant panel vgs.sound Select "$1"; }
+snd_output_open() {
+  local label
+  label="$(snd_output_property currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
+  click_in vgs:panel panel vgs.sound Select "$label" || return
+  expect_poll "the flyout opens its output choices" true snd_output_property listOpen
+}
+snd_output_checked() { ipc smoke popupItemRead panel vgs.sound "" "" MenuItem "$1" checked; }
+snd_hotplug_offered() {
+  snd_output_property model | py_reply 'import json,sys; print(str(any(r["name"] == sys.argv[1] for r in json.load(sys.stdin))).lower())' "$snd_hotplug_name"
+}
+expect "Sound opens before the Bluetooth sink connects" ok ipc shell summon panel vgs.sound '{}'
+expect_poll "the open flyout starts on the speakers" '"Smoke Speakers"' snd_output_property currentText
+expect "the Bluetooth sink is absent before it connects" false snd_hotplug_offered
+# The private PipeWire uses the same null adapter as the speaker fixture.
+# PipeWire's pw-cli and pipewire-props manuals describe create-node and
+# object.linger. The Bluetooth properties label the node without a radio.
+snd_hotplug_present=true
+"${shell_env[@]}" pw-cli create-node adapter "{
+  factory.name = support.null-audio-sink
+  node.name = $snd_hotplug_name
+  node.description = \"Smoke Bluetooth\"
+  media.class = Audio/Sink
+  device.api = bluez5
+  audio.position = [ FL FR ]
+  priority.session = 200
+  object.linger = true
+}" || { fail "the Bluetooth sink could not connect"; return 1; }
+device_reply pactl 0 "" move-sink-input 42 "$snd_hotplug_name"
+expect_poll "the flyout offers the Bluetooth sink connected after opening" true snd_hotplug_offered
+snd_output_open || { fail "the output choices did not open for the speaker"; return 1; }
+click_item popup:panel vgs.sound "" "" MenuItem "Smoke Speakers" || { fail "the speaker choice could not be clicked"; return 1; }
+expect_poll "the speaker selection is effective before the Bluetooth click" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
+expect_poll "the flyout shows the speaker before the Bluetooth click" '"Smoke Speakers"' snd_output_property currentText
+snd_output_open || { fail "the output choices did not open for the Bluetooth sink"; return 1; }
+click_item popup:panel vgs.sound "" "" MenuItem "Smoke Bluetooth" || { fail "the Bluetooth choice could not be clicked"; return 1; }
+expect_poll "the Bluetooth click sets WirePlumber's effective default" "\"$snd_hotplug_name\"" snd_audio '["defaults"]["sink"]'
+snd_output_open || { fail "the output choices did not reopen after the Bluetooth click"; return 1; }
+expect_poll "the flyout ticks the Bluetooth output after the click" true snd_output_checked "Smoke Bluetooth"
+expect "the flyout clears the speaker's tick after the click" false snd_output_checked "Smoke Speakers"
+expect "the flyout closes after its Bluetooth check" ok ipc shell hide panel vgs.sound
+snd_hotplug_remove || { fail "the Bluetooth sink could not disconnect"; return 1; }
+expect_poll "the private graph drops the Bluetooth sink" false snd_audio "[\"nodes\"].__contains__(\"$snd_hotplug_name\")"
+expect "the speakers become the default for the rest of the row" ok ipc vgs.sound invoke output vgs-smoke-speakers
+expect_poll "the speakers are effective again" '"vgs-smoke-speakers"' snd_audio '["defaults"]["sink"]'
 
 # Count real source-to-reader links, not just the QML enabled flag.
 snd_input_readers() { devices_audio | py_reply 'import json,sys; d=json.load(sys.stdin); print(len([link for link in d["links"] if link[0] == d["defaults"]["source"]]))'; }
