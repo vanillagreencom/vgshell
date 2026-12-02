@@ -224,11 +224,14 @@ Item {
     }
 
     function answered() {
+        // Status can read a failure left in a satellite's saved session.
+        // Actions can only have been issued while this computer was main.
+        const logFailure = current.verb !== "status" || Gate.role(reachFor(current.home)) === "main";
         let answer;
         try { answer = JSON.parse(output); }
         catch (error) {
             // The helper's keyed line goes to the log; the row says it failed.
-            warn("control=no-answer verb=" + current.verb + " exit=" + exitCode + " cause=" + errors.split("\n")[0].slice(0, 180));
+            if (logFailure) warn("control=no-answer verb=" + current.verb + " exit=" + exitCode + " cause=" + errors.split("\n")[0].slice(0, 180));
             answer = { kind: "failed" };
         }
         // A block to fix or a failure keeps its keyed cause in the log, as
@@ -236,8 +239,8 @@ Item {
         // A choice blocking an enabled boot start needs the same diagnosis.
         const bootBlocked = current.verb === "build" && wanted && answer.kind === "answer" && answer.state === "blocked";
         const block = answer.kind === "blocked" ? answer.block : bootBlocked ? answer.reason : null;
-        if ((block !== null && ((current.verb === "build" && wanted) || Gate.SESSION_CHOICES.indexOf(block) === -1)) || answer.kind === "failed"
-                || (answer.kind === "answer" && answer.state === "failed"))
+        const failed = answer.kind === "failed" || (answer.kind === "answer" && answer.state === "failed");
+        if (logFailure && (failed || (block !== null && ((current.verb === "build" && wanted) || Gate.SESSION_CHOICES.indexOf(block) === -1))))
             warn(current.verb + "=" + (block !== null ? "blocked block=" + block : answer.kind === "failed" ? "failed" : "failed reason=" + answer.reason)
                 + (errors === "" ? "" : " cause=" + errors.split("\n")[0].slice(0, 180)));
         const attempt = !canStart(current.home) ? null : answer.startAttempt === true && !current.superseded ? current

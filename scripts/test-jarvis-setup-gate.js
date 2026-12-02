@@ -4143,7 +4143,7 @@ function verifySessionAnswers(gate, source) {
         const context = { output: "", errors: "", exitCode: 0, current: null, wanted,
             shell: { settings: { home: "~/Jarvis", brain: "", startAtBoot: wanted } }, unapplied: "", result: null, startFailure: null, following: null, role: "main",
             repairEndedAt: "2026-11-08T00:00:00Z", judged: "selection", sessionHome: "~/Jarvis",
-            Gate: gate, canStart: () => true, console: { warn: text => logs.push(text) }, publish: () => {}, takeNext: () => {}, call: (...args) => calls.push(args) };
+            Gate: gate, reachFor: () => ({ kind: "main" }), canStart: () => true, console: { warn: text => logs.push(text) }, publish: () => {}, takeNext: () => {}, call: (...args) => calls.push(args) };
         context.warn = sessionWarning(source, logs);
         const handle = vm.runInNewContext("(" + answered[0] + ")", context);
         return { context, logs, calls, drive(verb, value) {
@@ -4238,7 +4238,7 @@ function verifySessionRetry(gate, source) {
             },
             answer(value) {
                 helper.running = false;
-                context.output = JSON.stringify(value);
+                context.output = JSON.stringify(value) ?? "";
                 answered();
             } };
     };
@@ -4249,6 +4249,7 @@ function verifySessionRetry(gate, source) {
         run.context.roleReading = role === "unknown" ? null : { home: "~/Jarvis", reach: { kind: role } };
         run.answer({ kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null, startAttempt: true });
         assert.equal(run.helper.running, false, role + ": a failed start is not tried again");
+        assert.deepEqual(run.logs, ["jarvis-session: start=failed reason=launch-failed"], role + ": the issued start keeps its diagnosis");
     }
     const running = { kind: "answer", state: "running", reason: "existing", detail: "", names: null };
     const stopped = { ...running, state: "stopped", reason: "ended" };
@@ -4326,10 +4327,40 @@ function verifySessionRetry(gate, source) {
         assert.equal(run.helper.running, false, JSON.stringify(answer) + ": no automatic retry");
         assert.equal(run.context.following, null, JSON.stringify(answer) + ": the terminal answer ends any follow");
     }
-    const status = create();
-    status.context.call("status", "~/Jarvis", ["~/Jarvis"]);
-    status.answer({ kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null });
-    assert.equal(status.helper.running, false, "reading a failed session starts nothing");
+    // The package's status can read a saved launch failure even though this
+    // shell issued no start. Only the main computer owns that diagnosis.
+    const savedFailure = { kind: "answer", state: "failed", reason: "launch-failed", detail: "fixture", names: null };
+    for (const [label, reading] of [
+        ["role unread", null],
+        ["satellite", { home: "~/Jarvis", reach: { kind: "satellite" } }],
+        ["main", { home: "~/Jarvis", reach: { kind: "main" } }]
+    ]) {
+        const run = create();
+        run.context.roleReading = reading;
+        run.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+        run.answer(savedFailure);
+        assert.equal(run.helper.running, false, label + ": reading a failed session starts nothing");
+        assert.deepEqual(run.logs, label === "main" ? ["jarvis-session: status=failed reason=launch-failed"] : [],
+            label + ": saved session failure logs only on Jarvis main");
+        if (label === "main") {
+            const row = run.published.at(-1);
+            assert.equal(row.tone, "danger");
+            assert.equal(row.action, "retry");
+        }
+    }
+    const switched = create();
+    switched.context.roleReading = { home: "~/Jarvis", reach: { kind: "satellite" } };
+    switched.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+    switched.context.shell.settings.home = "~/Other";
+    switched.context.roleReading = { home: "~/Other", reach: { kind: "main" } };
+    switched.answer(savedFailure);
+    assert.deepEqual(switched.logs, [], "a main role for another home does not own a stale status failure");
+
+    const noAnswer = create();
+    noAnswer.context.roleReading = { home: "~/Jarvis", reach: { kind: "satellite" } };
+    noAnswer.context.call("status", "~/Jarvis", ["~/Jarvis"]);
+    noAnswer.answer(undefined);
+    assert.deepEqual(noAnswer.logs, [], "no helper answer on a satellite writes no failure line");
     for (const verb of ["build", "change"]) {
         const run = create();
         const args = verb === "build" ? ["~/Jarvis", "resume", "off"] : ["~/Old", "~/Jarvis", "resume"];
