@@ -158,6 +158,12 @@ printf '%s\n' "\$*" >>"$tmp/systemctl.log"
 u="$tmp/units"
 case "\$1 \$2" in
   "is-active --quiet") [ -e "\$u/\$3.active" ] ;;
+  "is-active --")
+    if [ -e "\$u/\$3.unreadable" ]; then exit 1
+    elif [ -e "\$u/\$3.active" ]; then echo active
+    elif [ -e "\$u/\$3.failed" ]; then echo failed; exit 3
+    else echo inactive; exit 3
+    fi ;;
   "is-enabled --quiet") [ -e "\$u/\$3.enabled" ] ;;
   "is-failed --quiet") [ -e "\$u/\$3.failed" ] ;;
   "show --property=LoadState")
@@ -2912,12 +2918,12 @@ def command(fields):
     route = action.startswith("route:")
     action, _, logtype = action.removeprefix("route:").partition("_")
     iface = direction[3:] if direction.startswith("in_") else ""
-    if dst == src == "0.0.0.0/0" and sport == "any" and not iface and dport != "any":
+    if dst == src and dst in ("0.0.0.0/0", "::/0") and sport == "any" and not iface and dport != "any":
         out = action + (" " + logtype if logtype else "") + " " + dport + ("/" + proto if proto != "any" else "")
     else:
         out = action + (" in on " + iface if iface else "") + (" " + logtype if logtype else "")
         for word, loc, port in (("from", src, sport), ("to", dst, dport)):
-            loc = "any" if loc == "0.0.0.0/0" else loc
+            loc = "any" if loc in ("0.0.0.0/0", "::/0") else loc
             if loc != "any" or port != "any":
                 out += f" {word} {loc}" + (f" port {port}" if port != "any" else "")
         out += f" proto {proto}" if proto != "any" else ""
@@ -2970,18 +2976,28 @@ hotspot_fixture() { # CAPABILITY
   [[ $1 != concurrent ]] || total=3
   printf 'Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n\t\t * monitor\n\tvalid interface combinations:\n\t\t * #{ managed } <= 1, #{ AP } <= 1,\n\t\t   total <= %s, #channels <= 1\n\tDevice supports TX status socket option.\n' "$total" >"$tmp/iw-phy"
 }
-# ENABLED yes or no, with the user's own SSH rule and an uncommented copy
-# of the hotspot's DHCP rule already in user.rules.
+# ENABLED yes or no, with the user's own SSH rule already in user.rules.
 ufw_fixture() { # ENABLED
   cp -- "$tmp/ufw-standin" "$bin/ufw"
   mkdir -p "$root/etc/ufw"; chmod 0755 "$root/etc/ufw"
   printf 'ENABLED=%s\nLOGLEVEL=low\n' "$1" >"$root/etc/ufw/ufw.conf"
-  printf '*filter\n### RULES ###\n\n### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0\n\n### END RULES ###\nCOMMIT\n' >"$hotspot_rules"
+  printf '*filter\n### RULES ###\n\n### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n\n### END RULES ###\nCOMMIT\n' >"$hotspot_rules"
   chmod 0644 "$root/etc/ufw/ufw.conf"; chmod 0640 "$hotspot_rules"
   [[ $1 != yes ]] || touch "$tmp/units/ufw.service.active"
 }
 owned_rules() { grep -c " comment=$(printf 'vgs-hotspot-%s' "$boot_a" | od -An -v -tx1 | tr -d ' \n')\$" "$hotspot_rules" || true; }
-user_rules_kept() { grep -qx '### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in' "$hotspot_rules" && grep -qx '### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0' "$hotspot_rules"; }
+user_rules_kept() { grep -qx '### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in' "$hotspot_rules"; }
+ufw_user_rule() { # TUPLE: a rule of the user's, before the rules' end
+  python3 - "$hotspot_rules" "$1" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+assert text.count("### END RULES ###") == 1
+path.write_text(text.replace("### END RULES ###", sys.argv[2] + "\n### END RULES ###"))
+PY
+}
+# UFW stores a comment as hex; this one is the user's.
+user_comment="comment=$(printf 'mine' | od -An -v -tx1 | tr -d ' \n')"
 place "$source_file"; fresh
 mkdir -p "$root/sys/class/ieee80211/phy0"
 check "a radio without iw reads absent" test "$(step_state wifi-hotspot)" == "absent iw-missing"
@@ -3005,7 +3021,7 @@ check "inactive UFW gets no rule" cmp -s -- "$tmp/rules-before" "$hotspot_rules"
 check "inactive UFW is never called" test ! -e "$tmp/ufw.log"
 fresh; hotspot_fixture concurrent; ufw_fixture yes
 run_tty "apply with UFW active adds the hotspot rules" 0 apply wifi-hotspot
-check "UFW gains only the three rules the user had not added" test "$(owned_rules)" == 3
+check "UFW gains the four hotspot rules" test "$(owned_rules)" == 4
 check "the hotspot rules apply only on vgs-ap0" test "$(grep -c '^### tuple ###' "$hotspot_rules")" == 5
 check "the user's rules stay after apply" user_rules_kept
 check "the recorded UFW state reads ready" test "$(step_state wifi-hotspot)" == "ready configured"
@@ -3021,31 +3037,43 @@ run "undo refuses an interface VGS did not add" 1 "vgs-system: refused: interfac
 check "the foreign interface stays" test -e "$root/sys/class/net/vgs-ap0"
 check "the refused undo never deletes an interface" test "$(grep -c ' del$' "$tmp/iw.log" || true)" == 0
 check "the refused undo keeps the record" test -e "$records/wifi-hotspot"
-# UFW is live only while ufw.service runs; ENABLED is its boot flag.
+# ENABLED is UFW's boot flag, and `ufw enable` starts the chains without
+# ufw.service, so only an active unit confirms the live state.
 fresh; hotspot_fixture single-radio; ufw_fixture yes; rm -f -- "${tmp:?}/units/ufw.service.active"
-check "a stopped ufw.service leaves a single-radio card ready" test "$(step_state wifi-hotspot)" == "ready single-radio"
-touch "$tmp/units/ufw.service.failed"
-check "a failed ufw.service reads the firewall unreadable" test "$(step_state wifi-hotspot)" == "unknown firewall-unreadable"
+check "enabled UFW without an active unit reads unreadable" test "$(step_state wifi-hotspot)" == "unknown firewall-unreadable"
 fresh; hotspot_fixture concurrent; touch "$tmp/units/firewalld.service.active"
 check "running firewalld refuses the hotspot" test "$(step_state wifi-hotspot)" == "denied firewalld-active"
+fresh; hotspot_fixture single-radio; touch "$tmp/units/firewalld.service.unreadable"
+check "an unanswered firewalld query reads unreadable" test "$(step_state wifi-hotspot)" == "unknown firewall-unreadable"
 # The UFW report decides before any change.
 fresh; hotspot_fixture concurrent; ufw_fixture yes; printf 'Regeln:\n' >"$tmp/ufw-show-header"
 run_tty "apply refuses an unreadable UFW report" 1 apply wifi-hotspot
 check "the unreadable report refuses as unreadable" out_has 'vgs-system: refused: firewall=unreadable'
 check "the unreadable report changes no UFW rule" test "$(grep -cv -e '^status$' -e '^show added$' "$tmp/ufw.log" || true)" == 0
 check "the unreadable report adds no interface" test ! -e "$root/sys/class/net/vgs-ap0"
+# A user's rule with an owned rule's selector conflicts before any change,
+# whatever its action or address family: `show added` prints IPv4 and IPv6
+# wildcards alike.
+for user_rule in '### tuple ### deny udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0' "### tuple ### allow udp 67 ::/0 any ::/0 in_vgs-ap0 $user_comment"; do
+  fresh; hotspot_fixture concurrent; ufw_fixture yes; ufw_user_rule "$user_rule"
+  run_tty "apply refuses a user's rule on the DHCP selector: ${user_rule:14:24}" 1 apply wifi-hotspot
+  check "the conflict names the DHCP rule: ${user_rule:14:24}" out_has 'vgs-system: refused: firewall=conflict rule=dhcp'
+  check "the conflict changes no UFW rule or interface: ${user_rule:14:24}" test "$(grep -cv -e '^status$' -e '^show added$' "$tmp/ufw.log" || true) $(test -e "$root/sys/class/net/vgs-ap0" && echo added)" == "0 "
+  check "the user's rule stays: ${user_rule:14:24}" grep -qxF -- "$user_rule" "$hotspot_rules"
+done
 fresh; hotspot_fixture concurrent; ufw_fixture yes
-sed -i 's|^### tuple ### allow udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0$|### tuple ### deny udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0|' "$hotspot_rules"
-run_tty "apply refuses a deny rule on the hotspot's DHCP rule" 1 apply wifi-hotspot
-check "the conflict names the DHCP rule" out_has 'vgs-system: refused: firewall=conflict rule=dhcp'
-check "the user's deny rule stays" grep -qx '### tuple ### deny udp 67 0.0.0.0/0 any 0.0.0.0/0 in_vgs-ap0' "$hotspot_rules"
+run_tty "apply before an IPv6 rule shares the DHCP selector" 0 apply wifi-hotspot
+ufw_user_rule "### tuple ### allow udp 67 ::/0 any ::/0 in_vgs-ap0 $user_comment"
+run_tty "undo refuses an ambiguous DHCP selector" 1 undo wifi-hotspot
+check "the ambiguous undo names the DHCP rule" out_has 'vgs-system: refused: firewall=conflict rule=dhcp'
+check "the ambiguous undo keeps the record and every owned rule" test "$(test -e "$records/wifi-hotspot" && echo kept) $(owned_rules)" == "kept 4"
 # Undo keeps the record until the owned rules are confirmed gone.
 fresh; hotspot_fixture concurrent; ufw_fixture yes
 run_tty "apply before UFW's report becomes unreadable" 0 apply wifi-hotspot
 printf 'Regeln:\n' >"$tmp/ufw-show-header"
 run_tty "undo refuses an unreadable UFW report" 1 undo wifi-hotspot
 check "the unconfirmed cleanup keeps the record" test -e "$records/wifi-hotspot"
-check "the unconfirmed cleanup keeps the owned rules" test "$(owned_rules)" == 3
+check "the unconfirmed cleanup keeps the owned rules" test "$(owned_rules)" == 4
 # An unreadable identity is not a foreign interface.
 fresh; hotspot_fixture concurrent
 run_tty "apply before iw stops answering" 0 apply wifi-hotspot
@@ -3053,9 +3081,11 @@ touch "$tmp/iw-info-fail"
 check "an unreadable interface identity reads unknown" test "$(step_state wifi-hotspot)" == "unknown radio-unreadable"
 run "undo refuses an unreadable interface identity" 1 "vgs-system: refused: interface=unreadable" undo wifi-hotspot
 check "the unreadable undo keeps the interface and the record" test -e "$root/sys/class/net/vgs-ap0" -a -e "$records/wifi-hotspot"
-fresh; hotspot_fixture concurrent; touch "$tmp/iw-info-fail"
+fresh; hotspot_fixture concurrent; ufw_fixture yes; touch "$tmp/iw-info-fail"
 run_tty "apply refuses an added interface it cannot identify" 1 apply wifi-hotspot
+check "the plan shown before consent holds the rollback" grep -qxF -- "sudo $(p iw) dev vgs-ap0 del" <(shown_commands)
 check "the unidentified interface is removed in the same apply" test ! -e "$root/sys/class/net/vgs-ap0"
+check "the rollback comes before any UFW change" test "$(grep -cv -e '^status$' -e '^show added$' "$tmp/ufw.log" || true)" == 0
 check "the record claims no unidentified interface" test "$(grep -c '^ifindex=' "$records/wifi-hotspot" || true)" == 0
 
 # This stand-in reads synthetic JSON and changes only its fixture file.

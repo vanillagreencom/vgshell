@@ -1557,11 +1557,21 @@ hotspot_ap_owned() {
     ${record[ifindex]-} == "$hotspot_ap_index" && ${record[wdev]-} == "$hotspot_ap_wdev" ]]
 }
 
-# Sets hotspot_ufw to absent, inactive or active; an unanswerable reading
-# returns 1. ENABLED is the start-on-boot flag: UFW 0.36.2's ufw-init stop,
-# the systemd unit's ExecStop (doc/systemd.example), removes the live chains
-# and leaves it set, so the firewall is active only while ufw.service also
-# is.
+# Prints UNIT's ActiveState as systemctl is-active reports it, or nothing
+# when systemctl cannot answer.
+hotspot_unit_state() { # UNIT
+  local state
+  command -v systemctl >/dev/null || return 0
+  state="$(systemctl is-active -- "$1" 2>/dev/null)" || :
+  printf '%s' "${state%%$'\n'*}"
+}
+
+# Sets hotspot_ufw to absent, inactive or active; an unconfirmed reading
+# returns 1. ENABLED is the start-on-boot flag. UFW 0.36.2's ufw-init stop,
+# the unit's ExecStop (doc/systemd.example), clears the live chains and
+# leaves it set, and `ufw enable` (frontend.py set_enabled) runs ufw-init
+# start without the unit. So ENABLED=yes is active only while ufw.service
+# is; otherwise the live state needs root to read and the step refuses.
 hotspot_read_ufw() {
   hotspot_ufw=absent
   if [[ ! -e $hotspot_ufw_conf && ! -L $hotspot_ufw_conf ]]; then
@@ -1574,20 +1584,22 @@ hotspot_read_ufw() {
   hotspot_ufw=inactive
   case "$setting" in
     no) return 0 ;;
-    yes) command -v ufw >/dev/null && command -v systemctl >/dev/null || return 1 ;;
+    yes) command -v ufw >/dev/null && [[ $(hotspot_unit_state ufw.service) == active ]] || return 1 ;;
     *) return 1 ;;
   esac
-  if systemctl is-active --quiet ufw.service; then hotspot_ufw=active
-  elif systemctl is-failed --quiet ufw.service; then return 1
-  fi
+  hotspot_ufw=active
 }
 
 # NetworkManager puts a shared profile with no zone in firewalld's nm-shared
 # zone, whose upstream data/nm-shared.xml admits ssh. VGS leaves firewalld
-# zones to their owner and refuses the hotspot instead.
-hotspot_firewalld_active() {
-  command -v systemctl >/dev/null || return 2
-  systemctl is-active --quiet firewalld.service
+# zones to their owner and refuses the hotspot instead. Sets
+# hotspot_firewalld to active or inactive; an unanswered query returns 1.
+hotspot_read_firewalld() {
+  case "$(hotspot_unit_state firewalld.service)" in
+    active|activating|reloading|refreshing) hotspot_firewalld=active ;;
+    inactive|failed) hotspot_firewalld=inactive ;;
+    *) return 1 ;;
+  esac
 }
 
 # UFW's user.rules defaults to 0640. A receipt records the metadata of the
@@ -1613,12 +1625,8 @@ probe_hotspot() {
     3) set_probe unknown ambiguous-radio; return ;;
   esac
   hotspot_read_ufw || { set_probe unknown firewall-unreadable; return; }
-  code=0
-  hotspot_firewalld_active || code=$?
-  case "$code" in
-    0) set_probe denied firewalld-active; return ;;
-    2) set_probe unknown firewall-unreadable; return ;;
-  esac
+  hotspot_read_firewalld || { set_probe unknown firewall-unreadable; return; }
+  if [[ $hotspot_firewalld == active ]]; then set_probe denied firewalld-active; return; fi
   code=0
   read_record wifi-hotspot probe || code=$?
   if ((code == 2)); then set_probe denied other-account; return; fi
@@ -1630,6 +1638,9 @@ probe_hotspot() {
     ((code != 2)) || { set_probe unknown radio-unreadable; return; }
     ((code == 0)) && hotspot_ap_owned && [[ $hotspot_phy == "$hotspot_ap_phy" ]] || { set_probe denied interface-foreign; return; }
     if [[ $hotspot_ufw != active ]]; then set_probe ready configured; return; fi
+    # Loaded rules need root to read. Apply checks them through the
+    # privileged report, and the stamp catches a later edit to the saved
+    # rules; without root this probe can prove no more.
     stamp="$(hotspot_ufw_stamp)" || { set_probe unknown firewall-unreadable; return; }
     if [[ $stamp == "${record[ufw-stamp]-}" ]]; then set_probe ready configured; return; fi
   fi
@@ -2606,7 +2617,10 @@ hotspot_firewall_rule() { # KEY
 # the user rules UFW holds (man ufw, REPORTS), in UFW's normalized command
 # form with each comment. UFW finds an existing rule by everything but its
 # action, log type and comment and then replaces it (backend_iptables.py
-# set_rule), so the same rule with another action or a log type conflicts.
+# set_rule). The report prints 0.0.0.0/0 and ::/0 alike as any, and
+# get_show_added merges equal lines, so a row VGS does not own with the
+# same selector may be another family's rule: it conflicts, and is never
+# taken as this rule or as its absence.
 hotspot_firewall_match() {
   awk -v want="$firewall_added" -v comment="$firewall_comment" -v iface="$hotspot_interface" '
     function split_rule(line, parts) {
@@ -2628,14 +2642,12 @@ hotspot_firewall_match() {
       }
       split_rule(line, seen)
       if (seen["route"] != wanted["route"] || seen["rest"] != wanted["rest"]) next
-      if (seen["action"] != "allow" || seen["logged"]) foreign = 1
-      else if (note == comment) owned++
-      else allowed++
+      if (seen["action"] == "allow" && !seen["logged"] && note == comment) owned++
+      else foreign = 1
     }
     END {
-      if (foreign || owned + allowed > 1) print "conflict"
+      if (foreign || owned > 1) print "conflict"
       else if (owned) print "owned"
-      else if (allowed) print "allowed"
       else print "missing"
     }
   ' <<<"$firewall_contents"
@@ -2659,12 +2671,15 @@ hotspot_firewall_read() {
   [[ $before == "$firewall_stamp" ]] || refuse 1 'firewall=changed'
 }
 
-hotspot_firewall() { # apply|undo UFW_ID
-  local verb="$1" ufw env rule match status firewall_contents firewall_comment="vgs-hotspot-$2" firewall_added
+# check reads UFW and refuses a conflict; apply adds the missing rules and
+# undo deletes the owned ones, each confirmed by a fresh report. A conflict
+# refuses before any change, so the record stays for a later undo.
+hotspot_firewall() { # check|apply|undo UFW_ID
+  local verb="$1" ufw env rule match status firewall_contents firewall_comment="vgs-hotspot-$2" firewall_added want
   local -a firewall_rule command
   program ufw ufw
   program env env
-  if [[ $verb == apply ]]; then
+  if [[ $verb == check ]]; then
     if [[ $mode == show ]]; then cmd "$env" LC_ALL=C "$ufw" status
     else
       status="$(sudo -- "$env" LC_ALL=C "$ufw" status 2>/dev/null)" || refuse 1 'firewall=unreadable'
@@ -2674,6 +2689,14 @@ hotspot_firewall() { # apply|undo UFW_ID
   if [[ $mode == show ]]; then cmd "$env" LC_ALL=C "$ufw" show added
   else hotspot_firewall_read
   fi
+  if [[ $mode == run ]]; then
+    for rule in dhcp udp tcp route; do
+      hotspot_firewall_rule "$rule"
+      [[ $(hotspot_firewall_match) != conflict ]] ||
+        refuse 1 "firewall=conflict rule=$rule" "Another UFW rule on the hotspot interface matches the one VGS needs. Nothing changed in UFW."
+    done
+  fi
+  [[ $verb != check ]] || return 0
   for rule in dhcp udp tcp route; do
     hotspot_firewall_rule "$rule"
     command=("$ufw" "${firewall_rule[@]}")
@@ -2684,35 +2707,35 @@ hotspot_firewall() { # apply|undo UFW_ID
     fi
     if [[ $mode == show ]]; then cmd "${command[@]}"; continue; fi
     match="$(hotspot_firewall_match)"
-    if [[ $verb == apply ]]; then
-      case "$match" in
-        conflict) refuse 1 "firewall=conflict rule=$rule" "An existing UFW rule conflicts with the hotspot." ;;
-        allowed|owned) continue ;;
-      esac
-    elif [[ $match != owned ]]; then continue
+    if [[ $verb == apply && $match == missing ]] || [[ $verb == undo && $match == owned ]]; then
+      cmd "${command[@]}"
+      hotspot_firewall_read
     fi
-    cmd "${command[@]}"
-    hotspot_firewall_read
   done
   [[ $mode == run ]] || return 0
-  # The record outlives a cleanup whose result is not confirmed.
+  # Only a fresh report that shows every rule owned, or every rule absent,
+  # completes the step; the record outlives any other answer.
+  want=owned
+  [[ $verb == apply ]] || want=missing
   for rule in dhcp udp tcp route; do
     hotspot_firewall_rule "$rule"
     match="$(hotspot_firewall_match)"
-    if [[ $verb == apply ]]; then
-      [[ $match == allowed || $match == owned ]] || refuse 1 "firewall=changed rule=$rule"
-    else
-      [[ $match != owned ]] || refuse 1 "firewall=unverified rule=$rule"
-    fi
+    [[ $match == "$want" ]] || refuse 1 "firewall=unverified rule=$rule"
   done
 }
 
 # Reads the identity of the interface this apply just added, under the
 # record lock. A read that keeps failing removes that interface at once and
-# refuses: the record holds no identity for it, and a later run must never
-# adopt an interface by its name.
+# refuses before any firewall change: the record holds no identity for it,
+# and a later run must never adopt an interface by its name. The plan shows
+# that removal and when it runs.
 hotspot_verify_added() {
   local tries=0 code
+  if [[ $mode == show ]]; then
+    cmd "$iw" dev "$hotspot_interface" del
+    step_note="VGS runs the iw del command only if it cannot identify the interface it adds. It then stops before any firewall change."
+    return 0
+  fi
   while :; do
     code=0
     hotspot_ap_info || code=$?
@@ -2723,7 +2746,7 @@ hotspot_verify_added() {
   done
   ((code == 0)) && [[ $hotspot_ap_phy == "$hotspot_phy" && $hotspot_ap_type == AP ]] && return 0
   [[ ! -e $sys/class/net/$hotspot_interface ]] || cmd "$iw" dev "$hotspot_interface" del
-  refuse 1 'interface=unverified' "VGS removed the interface it could not identify. Nothing else changed."
+  refuse 1 'interface=unverified' "VGS removed the interface it could not identify. No firewall rule changed."
 }
 
 apply_hotspot() {
@@ -2742,18 +2765,19 @@ apply_hotspot() {
   fi
   if [[ $mode == show ]]; then shown+=$'\n'"$boot $hotspot_station_index $hotspot_phy $text"; fi
   hotspot_record "$text"
-  # The rules go in first: an unreadable or conflicting UFW report refuses
-  # before the radio changes. UFW rules may name an absent interface.
-  if [[ $hotspot_ufw == active ]]; then hotspot_firewall apply "$ufw_id"; fi
+  # An unreadable or conflicting UFW report refuses before the radio
+  # changes, and a failed interface check rolls back before any rule does.
+  if [[ $hotspot_ufw == active ]]; then hotspot_firewall check "$ufw_id"; fi
   if ((add)); then
     cmd "$iw" dev "$hotspot_station" interface add "$hotspot_interface" type __ap
-    if [[ $mode == run ]]; then
-      hotspot_verify_added
-      text+=$'\n'"ifindex=$hotspot_ap_index"$'\n'"wdev=$hotspot_ap_wdev"
-    fi
+    hotspot_verify_added
+    [[ $mode != run ]] || text+=$'\n'"ifindex=$hotspot_ap_index"$'\n'"wdev=$hotspot_ap_wdev"
+    hotspot_record "$text"
   fi
-  [[ $hotspot_ufw != active ]] || text+=$'\n'"ufw-stamp=${firewall_stamp-}"
-  hotspot_record "$text"
+  if [[ $hotspot_ufw == active ]]; then
+    hotspot_firewall apply "$ufw_id"
+    hotspot_record "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
+  fi
 }
 
 undo_hotspot() {

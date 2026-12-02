@@ -50,8 +50,9 @@ FocusScope {
     })
     readonly property bool hotspotActive: ["active", "connecting", "stopping"].includes(hotspot.state)
     readonly property bool hotspotNeedsTools: hotspot.tools.length > 0
-    // The flyout explains a reason only when it disables the checkbox.
-    readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || !canToggleHotspot ? hotspot.disabledReason : ""]
+    // The flyout explains a reason when it disables the checkbox, and a
+    // confirmed refusal even while the checkbox can open Settings.
+    readonly property string hotspotNotice: [hotspot.warning, hotspot.problem, expanded || !canToggleHotspot || hotspot.refused ? hotspot.disabledReason : ""]
         .filter(text => text !== "").join("\n")
     readonly property string hotspotInput: expanded ? Logic.hotspotInput(hotspotName.text, hotspotPassword.text, hotspot) : ""
     readonly property bool hotspotIdle: hotspot.pending === "" && !busy
@@ -510,6 +511,7 @@ FocusScope {
             Button {
                 objectName: "network-hotspot-action"
                 text: root.hotspot.pending === "setup" ? "Setting up…" : root.hotspot.pending === "stop" ? "Stopping…"
+                    : root.hotspot.pending === "reconcile" ? "Checking…"
                     : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop" : root.hotspotNeedsTools ? "Install Wi-Fi tools" : "Start"
                 enabled: root.hotspotIdle && (root.hotspotActive || root.hotspotNeedsTools ||
                     (root.hotspot.state === "inactive" && root.hotspot.disabledReason === "" && root.hotspotInput !== ""))

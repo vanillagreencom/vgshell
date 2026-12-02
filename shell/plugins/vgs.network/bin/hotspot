@@ -53,6 +53,17 @@ class BusError(Exception):
     pass
 
 
+# A local GIO error, not a D-Bus name: the call's reply never came, so
+# NetworkManager may or may not have acted on it.
+NO_REPLY = "no-reply"
+# gioenums.h GIOErrorEnum: G_IO_ERROR_CLOSED and G_IO_ERROR_TIMED_OUT.
+IO_ERROR_NO_REPLY = (18, 24)
+
+
+class GError(ctypes.Structure):
+    _fields_ = [("domain", ctypes.c_uint32), ("code", ctypes.c_int), ("message", ctypes.c_char_p)]
+
+
 class Bus:
     """Use GLib's typed D-Bus variants so the PSK never enters a tool's argv."""
 
@@ -68,6 +79,7 @@ class Bus:
             ("g_dbus_connection_call_sync", ptr, (ptr, string, string, string, string, ptr, string, integer, integer, ptr, ptr)),
             ("g_dbus_error_get_remote_error", ptr, (ptr,)),
             ("g_error_free", None, (ptr,)),
+            ("g_io_error_quark", ctypes.c_uint32, ()),
             ("g_free", None, (ptr,)),
             ("g_object_unref", None, (ptr,)),
             ("g_variant_parse", ptr, (string, string, ptr, ptr, ptr)),
@@ -121,7 +133,11 @@ class Bus:
             try:
                 # Only the stable remote error name is needed. Error prose
                 # from a secret-bearing NetworkManager method stays private.
-                raise BusError(ctypes.string_at(key).decode() if key else "")
+                if key:
+                    raise BusError(ctypes.string_at(key).decode())
+                local = ctypes.cast(error, ctypes.POINTER(GError)).contents if error else None
+                no_reply = local is not None and local.domain == self.gio.g_io_error_quark() and local.code in IO_ERROR_NO_REPLY
+                raise BusError(NO_REPLY if no_reply else "")
             finally:
                 if key:
                     self.gio.g_free(key)
@@ -366,12 +382,10 @@ def state_name(state):
 def operation(bus, action, request, credentials, result):
     permission = f"user:{pwd.getpwuid(os.getuid()).pw_name}:"
     path = profile_path(bus)
-    version = 0
-    if path and action in ("configure", "start"):
-        revision = bus.prop(path, PROFILE, "VersionId", "t")
-        version = bus.gio.g_variant_get_uint64(revision)
-        if not version:
-            raise Refusal("profile-write-failed")
+    version = bus.gio.g_variant_get_uint64(bus.prop(path, PROFILE, "VersionId", "t")) if path else 0
+    result["version"] = version
+    if path and action in ("configure", "start") and not version:
+        raise Refusal("profile-write-failed")
     # NetworkManager keeps the PSK; saved reads only its non-secret flags.
     name, saved = inspect_profile(bus, path, permission) if path else ("", False)
     active, state, device = active_connection(bus, path) if path else ("", 0, "")
@@ -383,7 +397,7 @@ def operation(bus, action, request, credentials, result):
             try:
                 bus.call(ROOT, NM, "DeactivateConnection", "(o)", f"({quoted(active)},)")
             except BusError as error:
-                raise Refusal("permission-denied" if str(error).endswith(".PermissionDenied") else "stop-failed") from None
+                raise Refusal(mutation_failure(error, "stop-failed")) from None
             result["state"] = "stopping"
             if settle(bus, active, lambda current: current == 4) is None:
                 raise Refusal("timeout")
@@ -400,17 +414,17 @@ def operation(bus, action, request, credentials, result):
     try:
         path = update_profile(bus, path, version, settings(name, password, permission, device, band, slot))
     except BusError as error:
-        if str(error).endswith(".PermissionDenied"):
-            raise Refusal("permission-denied") from None
-        raise Refusal("profile-write-failed") from None
-    result.update(name=name, saved=True)
+        raise Refusal(mutation_failure(error, "profile-write-failed")) from None
+    # Only a confirmed write makes these the saved settings.
+    result.update(name=name, saved=True, written=True)
+    result["version"] = bus.gio.g_variant_get_uint64(bus.prop(path, PROFILE, "VersionId", "t"))
     if request[1] == "concurrent" and channel(request[0]) != (band, slot):
         raise Refusal("radio-changed")
     try:
         active = bus.string(bus.call(ROOT, NM, "ActivateConnection", "(ooo)",
                                      f'({quoted(path)}, {quoted(target)}, "/")', "(o)"))
     except BusError as error:
-        raise Refusal("no-secrets" if str(error).endswith(".NoSecrets") else "activation-refused") from None
+        raise Refusal("no-secrets" if str(error).endswith(".NoSecrets") else mutation_failure(error, "activation-refused")) from None
     result.update(state="connecting", device=device)
     state = settle(bus, active, lambda current: current in (2, 4))
     if state is None:
@@ -421,12 +435,19 @@ def operation(bus, action, request, credentials, result):
     result["state"] = "active"
 
 
+def mutation_failure(error, refused):
+    """A lost reply is not a refusal: the caller reads the state again."""
+    if str(error) == NO_REPLY:
+        return NO_REPLY
+    return "permission-denied" if str(error).endswith(".PermissionDenied") else refused
+
+
 def on_alarm(signum, frame):
     raise Refusal("timeout")
 
 
 def main(argv):
-    result = {"state": "unknown", "name": "", "saved": False, "device": "", "reason": ""}
+    result = {"state": "unknown", "name": "", "saved": False, "written": False, "version": 0, "device": "", "reason": ""}
     failure = "unavailable"
     try:
         if not argv:
@@ -456,7 +477,7 @@ def main(argv):
     except Refusal as error:
         result["reason"] = str(error)
     except BusError as error:
-        result["reason"] = "permission-denied" if str(error).endswith(".PermissionDenied") else failure
+        result["reason"] = NO_REPLY if str(error) == NO_REPLY else "permission-denied" if str(error).endswith(".PermissionDenied") else failure
     except (OSError, AttributeError, KeyError, UnicodeError, ValueError):
         result["reason"] = failure
     finally:

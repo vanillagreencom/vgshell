@@ -21,26 +21,37 @@ function hotspotReply(text) {
     try {
         const reply = JSON.parse(text);
         if (["active", "connecting", "stopping", "inactive", "unknown"].includes(reply.state) &&
-            typeof reply.saved === "boolean" && typeof reply.name === "string" &&
+            typeof reply.saved === "boolean" && typeof reply.written === "boolean" && typeof reply.name === "string" &&
+            Number.isSafeInteger(reply.version) && reply.version >= 0 &&
             typeof reply.device === "string" && /^[A-Za-z0-9_.-]{0,15}$/.test(reply.device)) {
             const reason = typeof reply.reason === "string" && /^[a-z-]{1,40}$/.test(reply.reason) ? reply.reason : "";
-            return { state: reply.state, saved: reply.saved, name: reply.name, device: reply.device, reason: reason };
+            return { state: reply.state, saved: reply.saved, written: reply.written, version: reply.version,
+                name: reply.name, device: reply.device, reason: reason };
         }
     } catch (_) {}
-    return { state: "unknown", saved: false, name: "", device: "", reason: "unreadable" };
+    return { state: "unknown", saved: false, written: false, version: 0, name: "", device: "", reason: "unreadable" };
 }
 
 // A reading no longer refreshed: its profile fields stay, its live state
 // does not.
 function hotspotStale(reading) {
-    return { state: "unknown", saved: reading.saved, name: reading.name, device: "", reason: "stale" };
+    return { state: "unknown", saved: reading.saved, written: false, version: reading.version, name: reading.name, device: "", reason: "stale" };
 }
 
-// The device the live hotspot occupies, from NetworkManager's activation.
-// An unknown reading keeps the previous device.
-function hotspotDeviceOf(reading, previous) {
-    if (["active", "connecting", "stopping"].includes(reading.state)) return reading.device;
-    return reading.state === "unknown" ? previous : "";
+// Which device the live hotspot occupies, from NetworkManager's activation,
+// after a completed status read. Any completed read resolves ownership: an
+// unknown reading keeps the previous device, none on a cold start, so a
+// helper that cannot answer never hides the client list.
+function hotspotOwnership(previous, reading) {
+    const device = ["active", "connecting", "stopping"].includes(reading.state) ? reading.device
+        : reading.state === "unknown" ? previous.device : "";
+    return { resolved: true, device: device };
+}
+
+// Client scanning and controls wait while the first read is in flight, and
+// while the hotspot occupies the station device or a single-radio start is.
+function hotspotRadioHeld(ownership, station, singleStart) {
+    return station !== "" && (!ownership.resolved || ownership.device === station || singleStart);
 }
 
 function hotspotNameValid(name) {
@@ -56,8 +67,9 @@ function hotspotInput(name, password, saved) {
     return hotspotNameValid(name) && /^[\x20-\x7e]{8,63}$/.test(password) ? "configure" : "";
 }
 
-function hotspotFailure(kind, reason, saved) {
-    const kept = kind === "configure" && saved ? " The name and password are saved." : "";
+// WRITTEN: NetworkManager confirmed this action's new name and password.
+function hotspotFailure(kind, reason, written) {
+    const kept = kind === "configure" && written ? " The name and password are saved." : "";
     const causes = {
         "activation-failed": "NetworkManager could not start the hotspot." + kept,
         "activation-refused": "NetworkManager refused to start the hotspot." + kept,
@@ -67,6 +79,7 @@ function hotspotFailure(kind, reason, saved) {
         "foreign-profile": "Another profile is using the hotspot’s identity.",
         "invalid-input": "Check the hotspot name and password.",
         "networkmanager-unreadable": "NetworkManager did not answer. Try again.",
+        "no-reply": "NetworkManager did not answer in time. Checking the hotspot again.",
         "no-saved-profile": "Set the hotspot name and password in Network settings.",
         "no-secrets": "NetworkManager has no saved password for the hotspot. Enter it in Network settings.",
         "permission-denied": "NetworkManager denied the hotspot change.",
@@ -80,7 +93,9 @@ function hotspotFailure(kind, reason, saved) {
     return causes[reason] || (kind === "stop" ? "The hotspot could not stop." : "The hotspot could not start.");
 }
 
-function hotspotView(reading, step, pending, writable, wifiEnabled, stationConnected, problem, tools) {
+// MISSINGSECRET: NetworkManager reported no password for this revision of
+// the profile, so it counts as unsaved until a configure writes one.
+function hotspotView(reading, step, pending, writable, wifiEnabled, stationConnected, problem, tools, missingSecret) {
     const inactive = reading.state === "inactive";
     const reason = step?.reason || "";
     const mode = step?.state === "ready" && reason === "single-radio" ? "single-radio" : "concurrent";
@@ -110,7 +125,10 @@ function hotspotView(reading, step, pending, writable, wifiEnabled, stationConne
         : !setup && !ready ? reasons[reason] || "Hotspot setup is unavailable."
         : !inactive ? "NetworkManager could not report the hotspot state." : "";
     return {
-        state: reading.state, saved: reading.saved, name: reading.name, pending: pending || transition,
+        state: reading.state, saved: reading.saved && !missingSecret, name: reading.name, pending: pending || transition,
+        // A confirmed refusal shows in the flyout even while its checkbox
+        // can open Settings.
+        refused: ["single-radio-firewall", "firewalld-active"].includes(reason),
         warning: inactive && stationConnected && mode === "single-radio" ? "Starting the hotspot will disconnect Wi-Fi." : "",
         disabledReason: disabledReason, problem: problem, setup: setup, mode: mode, tools: tools
     };
