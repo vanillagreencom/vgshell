@@ -21,12 +21,13 @@
 # prerequisites, XDG_RUNTIME_DIR included, plus grim.
 #
 # Use --help to list the named scenes. Without scene arguments the runner
-# captures the default scenes that the selected tree ships. --rev keeps
-# this checkout's scripts and runs the revision's product tree.
+# captures the default scenes that the selected tree ships. --rev uses this
+# checkout's runner and scenes with the revision's product and plugin fixtures.
 #
 # --pages LIST selects plugin IDs and optional :settings, :setup or
 # :details tabs in the plugin-pages scene. --info LIST selects ID:KEY
-# explainer dialogs, and --click PANE follows the explainer's page link.
+# explainer dialogs. --click PANE follows the explainer's page link in its
+# light pass. Include light in --modes for this check with --rev.
 #
 # --modes is a comma list of dark,
 # light and rounded, dark by default with --rev and dark and light
@@ -86,8 +87,8 @@
 # A scene with a missing tool names itself not measured and leaves the
 # other scenes running. Exit 0 when every shot was taken. Exit 77 when a
 # prerequisite is missing. Exit 1 when any step or shot failed.
-# The baseline pair binds this script and its dispatched scene files; --rev changes only
-# the product tree. See docs/architecture/validation.md#screenshot-baselines.
+# The baseline pair binds this script and the scene files used on both sides.
+# See docs/architecture/validation.md#screenshot-baselines.
 set -euo pipefail
 
 desktop_pair_check() { # BEFORE_DIR AFTER_DIR
@@ -216,9 +217,14 @@ shots_baseline_source_args() {
   done
 }
 
-shots_baseline_exit() { # STATUS
-  if (( $1 != 0 )) && [[ ${shots_baseline_sealed:-false} != true ]]; then
+# Teardown invokes this after ordinary and signal exits. The startup EXIT
+# trap reports failures that happen before the harness installs teardown.
+smoke_cleanup_notice() { # STATUS
+  [[ $baseline_side == before && $1 -ne 0 && ${shots_baseline_sealed:-false} != true ]] || return 0
+  if [[ -n ${shots_baseline_fd:-} ]]; then
     printf 'sandbox-shots: baseline=unsealed ledger=%s (cannot serve as a baseline)\n' "$baseline_ledger" >&2
+  else
+    printf 'sandbox-shots: baseline=not-acquired (cannot serve as a baseline)\n' >&2
   fi
 }
 
@@ -229,9 +235,7 @@ shots_baseline_start() {
   # Keep verdict.sh as the tally owner, including failures from readers and
   # operations. The private delegate is its actual function, not a twin.
   : >"$sandbox/shots-verdict.sh"
-  local delegates=(fail expect expect_poll)
-  if [[ $baseline_side == before ]]; then delegates+=(cleanup); fi
-  for name in "${delegates[@]}"; do
+  for name in fail expect expect_poll; do
     definition="$(declare -f "$name")" || return
     [[ $definition == "$name ()"* ]] || return 1
     printf '%s\n' "${definition/#$name /shots_normal_$name }" >>"$sandbox/shots-verdict.sh"
@@ -244,12 +248,7 @@ shots_baseline_start() {
     set -C
     exec {shots_baseline_fd}>"$baseline_ledger" || { set +C; return 1; }
     set +C
-    # Both the normal EXIT and the smoke signal traps invoke cleanup.
-    # Keep the smoke teardown first, including its signal and pipe guards.
-    cleanup() {
-      shots_normal_cleanup "$1"
-      shots_baseline_exit "$1"
-    }
+
   else
     records="$(shots_baseline_io load "$baseline_ledger" "$self" "" "${shots_source_args[@]}")" || return
     while IFS= read -r key; do
@@ -353,7 +352,16 @@ scene_hook() { # SCENE HOOK
   if declare -F "$hook" >/dev/null; then "$hook"; fi
 }
 
-scene_ships() { [[ -n ${known_scenes[$1]+known} ]] && scene_hook "$1" ships; }
+scene_ships() {
+  [[ -n ${known_scenes[$1]+known} ]] || return 1
+  if [[ ${scene_collect_inputs:-false} == true ]]; then scene_use "$1"; fi
+  scene_hook "$1" ships
+}
+
+scene_selected() {
+  local scene_collect_inputs=true
+  scene_ships "$1"
+}
 
 scene_use() { # SCENE...
   local name
@@ -377,7 +385,7 @@ need_setup() { # SCENE...
 }
 
 scene_plan() {
-  local name hook
+  local name hook scene_collect_inputs=true
   for name in "${scenes[@]}"; do
     scene_use "$name"
     hook="scene_${name}_plan"
@@ -385,22 +393,28 @@ scene_plan() {
   done
 }
 
-scene_defaults() {
+scene_default_ranks() {
   local name rank
-  while read -r rank name; do
-    scenes+=("$name")
-  done < <(
-    for name in "${scene_names[@]}"; do
-      if [[ -n $rev ]]; then
-        rank="$(scene_hook "$name" revision_order)"
-      elif scene_ships "$name"; then
-        rank="$(scene_hook "$name" order)"
-      else
-        continue
-      fi
-      if [[ -n $rank ]]; then printf '%s %s\n' "$rank" "$name"; fi
-    done | sort -n
-  )
+  for name in "${scene_names[@]}"; do
+    if [[ -n $rev ]]; then
+      rank="$(scene_hook "$name" revision_order)" || return
+    else
+      rank="$(scene_hook "$name" order)" || return
+      [[ -n $rank ]] && scene_ships "$name" || continue
+    fi
+    if [[ -n $rank ]]; then printf '%s %s\n' "$rank" "$name" || return; fi
+  done
+}
+
+scene_defaults() {
+  local ranked rank name
+  ranked="$(scene_default_ranks | sort -n)" || {
+    printf 'sandbox-shots: refused: default-scene-selection\n' >&2
+    return 1
+  }
+  if [[ -n $ranked ]]; then
+    while read -r rank name; do scenes+=("$name"); done <<<"$ranked"
+  fi
 }
 
 argv=("$@")
@@ -467,6 +481,7 @@ if [[ -n $baseline_side || -n $baseline_ledger ]]; then
   [[ ( $baseline_side == before || $baseline_side == after ) && -n $baseline_ledger ]] ||
     { printf 'sandbox-shots: refused: baseline-arguments\n' >&2; exit 2; }
 fi
+if [[ $baseline_side == before ]]; then trap 'smoke_cleanup_notice "$?"' EXIT; fi
 [[ -n $modes ]] || { if [[ -n $rev ]]; then modes=dark; else modes=dark,light; fi; }
 IFS=, read -r -a mode_list <<<"$modes"
 for mode in "${mode_list[@]}"; do
@@ -542,29 +557,17 @@ fi
 # Which plugin manager the tree ships picks the manager's scene.
 tree="${source_tree:-$checkout}"
 # What the tree draws decides how a scene reaches it, so a --rev tree from
-# before a control existed is still captured: the bar's gear and the
-# launcher's bar entry are BarItems or older items, and the Settings list
-# may have no Clear search.
+# before a control existed is still captured. The gear may be a BarItem
+# or its older control.
 tree_has() { grep -qF -- "$2" "$tree/$1" 2>/dev/null; }
 gear_type=IconButton
 [[ -f $tree/shell/Ui/controls/BarItem.qml ]] && gear_type=BarItem
-launcher_entry_item=false
-tree_has shell/plugins/vgs.launcher/Widget.qml "BarItem {" && launcher_entry_item=true
-has_clear_search=false
-tree_has shell/plugins/vgs.settings/ListPage.qml '"Clear search"' && has_clear_search=true
 # The Plugins list's rows are NavigationRows, or ListItems in an older tree.
 list_row=ListItem
 tree_has shell/plugins/vgs.settings/ListPage.qml "NavigationRow {" && list_row=NavigationRow
 # A Disclosure's row is a NavigationRow, or a ListItem in an older tree.
 disclosure_row=ListItem
 tree_has shell/Ui/layout/Disclosure.qml "NavigationRow {" && disclosure_row=NavigationRow
-# The Tailscale flyout's Exit node row is a NavigationRow, or a ListItem in an older tree.
-exit_row=ListItem
-tree_has shell/plugins/vgs.tailscale/TailscaleBody.qml "NavigationRow {" && exit_row=NavigationRow
-# The System sidebar's Shell & Plugins row is a ContentRow, or a ListItem in
-# an older tree.
-footer_row=ListItem
-tree_has shell/plugins/vgs.system/Sidebar.qml "ContentRow {" && footer_row=ContentRow
 # Google Drive's notes line is a ContentRow, or a ListItem in an older tree.
 notes_row=ListItem
 tree_has shell/plugins/vgs.google-drive/Panel.qml "ContentRow {" && notes_row=ContentRow
@@ -607,25 +610,15 @@ page_status() { # ID KEY
     *) printf 'sandbox-shots: refused: status-page=%s/%s value=%s\n' "$1" "$2" "$tab" >&2; return 1 ;;
   esac
 }
-page_keys() { page_status vgs.notifications slackTokens; }
 # A tree whose plugin page holds a save bar keeps a typed value until it is
 # saved and asks before a page with one is left.
 has_save_bar=false
 tree_has shell/plugins/vgs.settings/PluginPage.qml "SaveBar {" && has_save_bar=true
 card_hover_state=false
 tree_has shell/Ui/layout/AngledCard.qml "property bool hovered" && card_hover_state=true
-# Select the scan protocol from the product IPC reply. The code that
-# exposes scanRevision can move away from the product's entry file.
-tree_rescan() { # LABEL
-  local reply
-  if ! reply="$(ipc shell rescanPlugins)"; then
-    fail "$1: command failed: ipc shell rescanPlugins: got $reply"
-  elif [[ $reply =~ ^(ok|busy)\ scan=([0-9]+)$ ]]; then
-    shots_baseline_safety expect_poll "$1" landed scan_landed "${BASH_REMATCH[2]}"
-  elif [[ $reply != ok ]]; then
-    fail "$1: got $reply"
-  fi
-}
+# Revision captures can run a product with the synchronous rescan reply.
+tree_rescan() { shots_baseline_safety rescan "$1" --allow-plain-ok; }
+
 tooltip_widgets=()
 for widget in "$tree"/shell/plugins/vgs.*/Widget.qml; do
   [[ -f $widget ]] && tooltip_widgets+=("$(basename -- "$(dirname -- "$widget")")")
@@ -637,7 +630,7 @@ fi
 
 if [[ ${#scenes[@]} -eq 0 ]]; then scene_defaults; fi
 for scene in "${scenes[@]}"; do
-  if ! scene_ships "$scene"; then
+  if ! scene_selected "$scene"; then
     printf 'sandbox-shots: refused: scene=%s tree=%s\n' "$scene" "${rev:-checkout}" >&2
     exit 2
   fi
@@ -723,28 +716,6 @@ if [[ $manager_scene == settings ]]; then
   settings_name="$(summoned_name vgs.settings)" || fail "the Settings name is unreadable"
 fi
 settings_surface="$(summoned_surface "$settings_kind" "$settings_name")"
-has_agent_warden=false
-has_bar_plugin=false
-has_automations=false
-has_jarvis=false
-has_scratchpads=false
-has_webapps=false
-has_setup_steps=false
-has_voice=false
-has_ai_usage=false
-has_tray=false
-has_sudo=false
-[[ -f $tree/shell/plugins/vgs.settings/Steps.js ]] && has_setup_steps=true
-[[ -f $tree/shell/plugins/vgs.agent-warden/manifest.json ]] && has_agent_warden=true
-[[ -f $tree/shell/plugins/vgs.automations/manifest.json ]] && has_automations=true
-[[ -f $tree/shell/plugins/vgs.jarvis/manifest.json ]] && has_jarvis=true
-[[ -f $tree/shell/plugins/vgs.scratchpads/manifest.json ]] && has_scratchpads=true
-[[ -f $tree/shell/plugins/vgs.webapps/manifest.json ]] && has_webapps=true
-[[ -f $tree/shell/plugins/vgs.bar/manifest.json ]] && has_bar_plugin=true
-[[ -f $tree/shell/plugins/vgs.voice/manifest.json ]] && has_voice=true
-[[ -f $tree/shell/plugins/vgs.ai-usage/manifest.json ]] && has_ai_usage=true
-[[ -f $tree/shell/plugins/vgs.tray/manifest.json ]] && has_tray=true
-[[ -f $tree/shell/plugins/vgs.sudo/manifest.json ]] && has_sudo=true
 settings_count() { surface_count "$settings_surface"; }
 
 SHOT_RUNTIME_DIR="$rt_dir"
@@ -838,23 +809,6 @@ print("%s\t%d\t%d\t%d\t%d" % (sys.argv[1], left, top, math.ceil((x + w) * s) - l
   else
     fail "shot $1: its item box is unreadable: $2"
   fi
-}
-# The crop of items fully inside their own scroll viewport, in output
-# coordinates. The probe reports all input boxes in window coordinates.
-shot_scroll_crop() { # SURFACE VIEW_JSON WINDOW_BOX...
-  local origin
-  origin="$(surface_box "$1")" || return
-  shift
-  python3 -c 'import json,sys
-origin, view, *items = map(json.loads, sys.argv[1:])
-vx,vy,vw,vh = view["box"]
-left = min(x for x,y,w,h in items)
-top = min(y for x,y,w,h in items)
-right = max(x+w for x,y,w,h in items)
-bottom = max(y+h for x,y,w,h in items)
-if any(w <= 0 or h <= 0 for x,y,w,h in items) or not (left >= vx-.5 and top >= vy-.5 and right <= vx+vw+.5 and bottom <= vy+vh+.5):
-    sys.exit("item boxes outside the measured viewport: " + json.dumps({"view":view["box"],"items":items}))
-print(json.dumps([origin[0]+left,origin[1]+top,right-left,bottom-top]))' "$origin" "$@"
 }
 centre_of() { python3 -c 'import json,sys; t=sys.argv[1]; r=json.loads(t) if t.startswith("[") else None; print("%d %d" % (r[0] + r[2] / 2, r[1] + r[3] / 2) if r else "none")' "$1"; }
 # hover_on LABEL HOST ID TYPE TEXT [SURFACE]: the pointer on the centre of

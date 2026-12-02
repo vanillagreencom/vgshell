@@ -1684,7 +1684,7 @@ scene_continuation_case() {
   dir="$(mktemp -d "$tmp/scene-continuation.XXXXXX")" || return 1
   mkdir -p "$dir/bin" "$dir/shots"
   for tool in wc awk tr; do ln -s "$(command -v "$tool")" "$dir/bin/$tool"; done
-  python3 - "$script" "$dir/runner.sh" "$repo/scripts/smoke/devices.sh" "$scenes_dir" <<'PY'
+  python3 - "$script" "$dir/runner.sh" "$repo/scripts/smoke/devices.sh" "$scenes_dir" "${4:-$scenes_dir/screensaver.sh}" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 from pathlib import Path
@@ -1692,7 +1692,7 @@ directory = Path(sys.argv[4])
 def function(name, source):
     body, = re.findall(r'^' + name + r'\(\) \{.*?^\}', source, re.M | re.S)
     return body
-blocks = [function("scene_screensaver", (directory / "screensaver.sh").read_text()),
+blocks = [function("scene_screensaver", Path(sys.argv[5]).read_text()),
           function("scene_power", (directory / "power.sh").read_text()),
           function("devices_ready", Path(sys.argv[3]).read_text()),
           function("shots_scene_run", text),
@@ -1746,10 +1746,10 @@ PY
   esac
   return 0
 }
-scene_continuation_cases() { # SCRIPT
+scene_continuation_cases() { # SCRIPT [SCREENSAVER_SOURCE]
   local scenario expected
   while read -r scenario expected; do
-    scene_continuation_case "$1" "$scenario" "$expected" || return 1
+    scene_continuation_case "$1" "$scenario" "$expected" "${2:-}" || return 1
   done <<'CONTINUATION_CASES'
 clean 0
 screensaver 77
@@ -1774,9 +1774,12 @@ continuation_controls=(
 for (( i = 0; i < ${#continuation_controls[@]}; i += 3 )); do
   label="${continuation_controls[i]}"; needle="${continuation_controls[i + 1]}"; replacement="${continuation_controls[i + 2]}"
   continuation_mutant="$tmp/continuation-mutant.sh"
+  runner="$repo/scripts/sandbox-shots.sh"
+  saver="$scenes_dir/screensaver.sh"
+  if [[ $needle == '    return 0' ]]; then target="$saver"; else target="$runner"; fi
   # Limit the return mutation to the missing-tool branch, leaving other
   # scenes and every statement after that branch unchanged.
-  python3 - "$repo/scripts/sandbox-shots.sh" "$continuation_mutant" "$needle" "$replacement" <<'PY'
+  python3 - "$target" "$continuation_mutant" "$needle" "$replacement" <<'PY'
 import sys
 source, destination, needle, replacement = sys.argv[1:]
 text = open(source).read()
@@ -1791,7 +1794,8 @@ changed = block.replace(needle, replacement)
 assert changed != block
 open(destination, 'w').write(text[:start] + changed + text[end:])
 PY
-  if scene_continuation_cases "$continuation_mutant"; then fail "control: $label stayed green"; else ok "control: $label"; fi
+  if [[ $target == "$saver" ]]; then saver="$continuation_mutant"; else runner="$continuation_mutant"; fi
+  if scene_continuation_cases "$runner" "$saver"; then fail "control: $label stayed green"; else ok "control: $label"; fi
 done
 
 # Drive the real scene_tailscale-section, its shots and its take through
@@ -2314,10 +2318,62 @@ if scene_case "$repo/scripts/sandbox-shots.sh" "a new scene is discovered" 77 "q
 else
   fail "scene file discovery or unknown-scene diagnostic"
 fi
-if scene_case "$repo/scripts/sandbox-shots.sh" "ledger in tmp itself" 2    "shot: refused: reason=out-dir-outside-tmp value=$shots_repo/tmp"    --baseline-side before --baseline-ledger "$shots_repo/tmp/ledger.jsonl" settings; then
+discovery_mutant="$tmp/discovery-mutant.sh"
+if mutate "$repo/scripts/sandbox-shots.sh" '    known_scenes[$name]=1' \
+   '    [[ $name != fixture-discovered ]] || continue; known_scenes[$name]=1' "$discovery_mutant" &&
+   scene_case "$discovery_mutant" "control: a new scene is ignored" 2 \
+     "sandbox-shots: refused: scene=fixture-discovered reason=unknown" fixture-discovered; then
+  ok "control: ignoring new files refuses the fixture scene"
+else
+  fail "control: ignoring new files survived discovery"
+fi
+
+# The producer failing must refuse before the fake harness takes over.
+fixture_discovered="$shots_repo/scripts/shots/scenes/fixture-discovered.sh"
+printf '%s\n' 'scene_fixture-discovered_order() { return 23; }' >>"$fixture_discovered"
+default_mutant="$tmp/default-ranks-mutant.sh"
+if scene_case "$repo/scripts/sandbox-shots.sh" "default rank reader" 1 \
+     "sandbox-shots: refused: default-scene-selection" &&
+   mutate "$repo/scripts/sandbox-shots.sh" '  ranked="$(scene_default_ranks | sort -n)" || {' \
+     '  ranked="$(scene_default_ranks | sort -n)" || { return 0;' "$default_mutant" &&
+   scene_case "$default_mutant" "control: a failed default rank is ignored" 77 \
+     "qml-smoke: status=not-measured"; then
+  ok "a failed rank refuses default selection and the control reaches the harness"
+else
+  fail "default-scene selection producer status"
+fi
+printf '%s\n' 'scene_fixture-discovered() { :; }' >"$fixture_discovered"
+
+ledger_path="$shots_repo/tmp/ledger.jsonl"
+if scene_case "$repo/scripts/sandbox-shots.sh" "ledger in tmp itself" 2 \
+     "shot: refused: reason=out-dir-outside-tmp value=$shots_repo/tmp" \
+     --baseline-side before --baseline-ledger "$ledger_path" settings; then
   ok "a ledger directly in tmp refuses on stderr before starting a sandbox"
 else
   fail "ledger containment diagnostic"
+fi
+ledger_mutant="$tmp/ledger-stderr-mutant.sh"
+if mutate "$repo/scripts/sandbox-shots.sh" \
+     '  baseline_parent="$(shot_dir_under "$checkout" "$(dirname -- "$baseline_ledger")")" || exit 2' \
+     '  baseline_parent="$(shot_dir_under "$checkout" "$(dirname -- "$baseline_ledger")" 2>/dev/null)" || exit 2' \
+     "$ledger_mutant" &&
+   scene_case "$ledger_mutant" "control: the ledger path's stderr is lost" 2 \
+     "sandbox-shots: baseline=not-acquired (cannot serve as a baseline)" \
+     --baseline-side before --baseline-ledger "$ledger_path" settings &&
+   ! grep -q 'out-dir-outside-tmp' "$tmp/scene.err"; then
+  ok "control: discarding containment stderr hides its keyed diagnostic"
+else
+  fail "control: losing ledger containment stderr was detected"
+fi
+
+startup_ledger="$shots_repo/tmp/baselines/startup.jsonl"
+if scene_case "$repo/scripts/sandbox-shots.sh" "an unavailable sandbox leaves no baseline" 77 \
+     "qml-smoke: status=not-measured" --baseline-side before --baseline-ledger "$startup_ledger" settings &&
+   grep -qx 'sandbox-shots: baseline=not-acquired (cannot serve as a baseline)' "$tmp/scene.err" &&
+   [[ ! -e $startup_ledger ]]; then
+  ok "a before run reports an unavailable baseline after a startup failure"
+else
+  fail "startup failure baseline verdict"
 fi
 
 # Drive the production assertion boundary and closing verdict without
@@ -2344,6 +2400,10 @@ def function(name, text=harness):
     start = text.index("\n" + name + "()") + 1
     return text[start:text.index("\n}\n", start) + 3]
 
+teardown_source = (repo / "scripts/smoke/teardown.sh").read_text()
+teardown = root / "teardown.sh"
+teardown.write_text(function("cleanup", teardown_source) + "\n" +
+                    "\n".join(line for line in teardown_source.splitlines() if line.startswith("trap '")) + "\n")
 assertions = root / "assertions.sh"
 assertions.write_text("\n".join(function(name) for name in ("reader_stderr", "expect", "expect_poll", "smoke_poll_tries", "py_reply")) + "\n" +
                       "\n".join(next(line for line in harness.splitlines() if line.startswith(name + "() {"))
@@ -2373,9 +2433,30 @@ source "${13}"
 source "${15}"
 source "${16}"
 unmeasured=0 smoke_poll_scope=0 smoke_poll_bound_ms=200
-cleanup() { printf 'fixture cleanup status=%s\n' "$1" >&2; }
-trap 'cleanup "$?"' EXIT
-trap 'trap - EXIT; cleanup 143; exit 143' TERM
+if [[ $kind == interrupted ]]; then
+  pgids=() display_record_pid=fixture
+  display_record_close() { [[ $* == '143 cleanup' ]]; }
+  display_record_finish() { printf 'fixture recorder closed status=%s\n' "$1" >&2; }
+  sleep() { :; }
+  source "${22}"
+else
+  cleanup() {
+    printf 'fixture cleanup status=%s\n' "$1" >&2
+    smoke_cleanup_notice "$1"
+  }
+  trap 'cleanup "$?"' EXIT
+fi
+if [[ -n ${20} ]]; then
+  scene_dir=${20}
+  scenes=("${21}")
+  scene_names=() setups=()
+  declare -A known_scenes=() scene_hashes=() scene_inputs=() setup_seen=()
+  ships_plugin() { :; }
+  scene_load
+  scene_selected "${scenes[0]}"
+  scene_plan
+  shots_baseline_source_args
+fi
 shots_baseline_start
 reading() {
   case "$kind" in
@@ -2455,7 +2536,9 @@ def prepare(text, name):
     script.write_text(text)
     boundary = root / (name + "-boundary.sh")
     start = text.index("# Ledger records are JSON tuples")
-    boundary.write_text(text[start:text.index("if [[ ${1:-} == --check-desktop-pair", start)])
+    loader = text.index("# Scene files contain definitions.")
+    boundary.write_text(text[start:text.index("if [[ ${1:-} == --check-desktop-pair", start)] +
+                        text[loader:text.index("\nargv=(", loader)])
     readers = root / (name + "-readers.sh")
     names = ("settings_empty", "outdated_notice_back", "preview_drawn",
              "displays_output_taken", "displays_outputs_applied")
@@ -2499,7 +2582,8 @@ def prepare(text, name):
     return script, boundary, readers, operations
 
 def run(pair, side, ledger, kind="assertion", scene="gallery", mode="dark",
-        label="fixture-value", got="old", want="expected", dependency="none", scene_source=None):
+        label="fixture-value", got="old", want="expected", dependency="none", scene_source=None,
+        scene_directory="", planned_scene=""):
     import hashlib
     scene_source = scene_source or repo / "scripts/shots/scenes/gallery.sh"
     scene_hash = hashlib.sha256(scene_source.read_bytes()).hexdigest()
@@ -2513,7 +2597,8 @@ def run(pair, side, ledger, kind="assertion", scene="gallery", mode="dark",
     return subprocess.run([bash, str(driver), str(pair[0]), side, str(ledger), kind,
                            scene, mode, label, paths(got), paths(want), str(sandbox),
                            str(repo / "scripts/smoke/verdict.sh"), str(assertions), str(pair[1]), str(tail),
-                           str(pair[2]), str(pair[3]), dependency, str(scene_source), scene_hash],
+                           str(pair[2]), str(pair[3]), dependency, str(scene_source), scene_hash,
+                           str(scene_directory), planned_scene, str(teardown)],
                           env={"PATH": os.environ["PATH"], "HOME": str(world), "LC_ALL": "C",
                                "VGSHELL_WORLD_ROOT": str(world)},
                           capture_output=True, text=True, timeout=10)
@@ -2575,7 +2660,8 @@ def suite(text, name):
             if side == "before":
                 assert (len(target.read_text().splitlines()) == 1 if status == 0 else target.read_text() == ""), (
                     "restart-prerequisite-seal", ready, error, result)
-    assert run(pair, "before", ledger).returncode == 1, "exclusive-acquisition"
+    collision = run(pair, "before", ledger)
+    assert collision.returncode == 1 and "baseline=not-acquired" in collision.stderr, ("exclusive-acquisition", collision)
     assert ledger.read_text().splitlines() == records, "existing-ledger-preserved"
     for token in ("@HOME@/white.png", "@REPO@/themes/vgs/backgrounds/black.png",
                   "@SANDBOX@/file", "@RUNTIME@/lock", "@WORLD@/scratch/file"):
@@ -2660,7 +2746,8 @@ def suite(text, name):
     assert "cause=unsealed" in run(pair, "after", failed).stderr, "empty-unsealed"
     interrupted = root / (name + "-interrupted-before.jsonl")
     result = run(pair, "before", interrupted, kind="interrupted")
-    assert result.returncode == 143 and "fixture cleanup status=143\n" in result.stderr and "baseline=unsealed" in result.stderr, (
+    recorder = "fixture recorder closed status=143\n"
+    assert result.returncode == 143 and recorder + "sandbox-shots: baseline=unsealed" in result.stderr, (
         "interrupted-before-cleanup", result)
     changed_scene = root / (name + "-changed-gallery.sh")
     changed_scene.write_text((repo / "scripts/shots/scenes/gallery.sh").read_text() + "\n# changed scene\n")
@@ -2674,6 +2761,44 @@ def suite(text, name):
     fifo = root / (name + "-fifo.jsonl")
     os.mkfifo(fifo)
     assert run(pair, "after", fifo).returncode == 1, "special-ledger"
+
+def planner_case(text, name, requested, dependency):
+    directory = root / (name + "-scenes")
+    directory.mkdir()
+    contents = {}
+    for item in (requested, dependency, "gallery"):
+        contents[item] = (repo / f"scripts/shots/scenes/{item}.sh").read_text()
+        (directory / f"{item}.sh").write_text(contents[item])
+    pair = prepare(text, name)
+    ledger = root / (name + ".jsonl")
+    config = dict(scene_directory=directory, planned_scene=requested)
+    result = run(pair, "before", ledger, **config)
+    assert result.returncode == 0, (name, "planner-before", result)
+    result = run(pair, "after", ledger, **config)
+    assert result.returncode == 0, (name, "planner-same", result)
+    for changed, status in (("gallery", 0), (requested, 1), (dependency, 1)):
+        file = directory / (changed + ".sh")
+        file.write_text(contents[changed] + "\n# changed scene bytes\n")
+        result = run(pair, "after", ledger, got="expected", **config)
+        file.write_text(contents[changed])
+        assert result.returncode == status and (not status or "cause=seal-mismatch" in result.stderr), (
+            name, "planner-binding", changed, result)
+
+planner_case(source, "eligibility-binding", "tooltip-link", "bar")
+planner_case(source, "setup-binding", "focus", "settings")
+for marker, replacement, requested, dependency in (
+    ('if [[ ${scene_collect_inputs:-false} == true ]]; then scene_use "$1"; fi',
+     'if false; then scene_use "$1"; fi', "tooltip-link", "bar"),
+    ('  scene_use "$@" || return', '  :', "focus", "settings"),
+):
+    assert source.count(marker) == 1, marker
+    try:
+        planner_case(source.replace(marker, replacement), "omitted-" + dependency, requested, dependency)
+    except AssertionError as error:
+        assert "planner-binding" in str(error) and dependency in str(error), error
+        print("baseline control: missing %s dependency detected" % dependency)
+    else:
+        raise AssertionError("omitted scene dependency survived: " + dependency)
 
 suite(source, "production")
 print("baseline: recorded continuation, exact pair, empty seal, integrity and ordinary failures pass")
@@ -2823,14 +2948,22 @@ tree_has() { return 1; }
 protocol="$1" landed="$2"
 tree_rescan 'Jarvis fixture scan'
 """
+def scan_case(wrapper, reply, revision):
+    return subprocess.run([bash, "-c", wrapper + "\n" +
+        function("scan_landed", harness) + "\n" + function("rescan", harness) + "\n" +
+        fixture, "_", reply, str(revision)], capture_output=True, text=True, timeout=10)
+wrapper = next(line for line in runner.splitlines() if line.startswith("tree_rescan()"))
 for reply, revision, status, output in (
     ("ok", 0, 0, ""), ("ok scan=2", 2, 0, "landed\n"), ("busy scan=3", 4, 0, "landed\n"),
     ("ok scan=3", 2, 1, ""), ("refused", 0, 1, ""),
 ):
-    result = subprocess.run([bash, "-c", function("tree_rescan", runner) + "\n" +
-        function("scan_landed", harness) + "\n" + fixture, "_", reply, str(revision)],
-        capture_output=True, text=True, timeout=10)
+    result = scan_case(wrapper, reply, revision)
     assert (result.returncode, result.stdout) == (status, output), (reply, result)
+old = ('tree_rescan() { if tree_has shell/shell.qml "function scanRevision("; '
+       'then rescan "$1"; else expect "$1" ok ipc shell rescanPlugins; fi; }')
+result = scan_case(old, "ok scan=2", 2)
+assert result.returncode == 1 and "got ok scan=2 want ok" in result.stderr, result
+print("scan control: wrapper-entry detection rejects a landed numbered scan")
 PYSCAN
 then
   ok "scene scans use the live reply and require numbered scans to land"
@@ -2845,7 +2978,7 @@ fi
 # them, or fails for another reason, leaves the control red.
 shots_controls=(
   "an unshipped scene is not refused"
-  "  if ! scene_ships \"\$scene\"; then" "  if false; then"
+  "  if ! scene_selected \"\$scene\"; then" "  if false; then"
   "a checkout with the Settings plugin refuses the manager scene"
   "the manager's scene is not read"
   'scene_manager_ships() { [[ $manager_scene == manager ]]; }' 'scene_manager_ships() { true; }'

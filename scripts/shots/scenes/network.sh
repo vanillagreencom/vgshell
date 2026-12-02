@@ -54,6 +54,24 @@ network_shot_dns_pending() { # MODE LABEL
   return "$status"
 }
 
+# The crop of items fully inside their own scroll viewport, in output
+# coordinates. The probe reports all input boxes in window coordinates.
+shot_scroll_crop() { # SURFACE VIEW_JSON WINDOW_BOX...
+  local origin
+  origin="$(surface_box "$1")" || return
+  shift
+  python3 -c 'import json,sys
+origin, view, *items = map(json.loads, sys.argv[1:])
+vx,vy,vw,vh = view["box"]
+left = min(x for x,y,w,h in items)
+top = min(y for x,y,w,h in items)
+right = max(x+w for x,y,w,h in items)
+bottom = max(y+h for x,y,w,h in items)
+if any(w <= 0 or h <= 0 for x,y,w,h in items) or not (left >= vx-.5 and top >= vy-.5 and right <= vx+vw+.5 and bottom <= vy+vh+.5):
+    sys.exit("item boxes outside the measured viewport: " + json.dumps({"view":view["box"],"items":items}))
+print(json.dumps([origin[0]+left,origin[1]+top,right-left,bottom-top]))' "$origin" "$@"
+}
+
 scene_network() { # MODE
   devices_ready network-shot || return 0
   source "$checkout/scripts/smoke/network-dns.sh"

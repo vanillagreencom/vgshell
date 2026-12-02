@@ -58,6 +58,7 @@ cleanup() {
     fi
   fi
   printf 'qml-smoke: fixed-us phase=teardown us=%s\n' "$(( ${EPOCHREALTIME/./} - teardown_started_us ))"
+  if declare -F smoke_cleanup_notice >/dev/null; then smoke_cleanup_notice "$original_status"; fi
 }
 # A unit's stop hands this shell two stops: the unit's own TERM and the copy
 # gpu-fence.sh's forward hands CMD's process group. Untrapped, the first

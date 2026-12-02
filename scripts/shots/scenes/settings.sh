@@ -1,5 +1,33 @@
 # Sourced by scripts/sandbox-shots.sh.
 
+scene_settings_init() {
+  has_agent_warden=false
+  has_bar_plugin=false
+  has_automations=false
+  has_jarvis=false
+  has_scratchpads=false
+  has_webapps=false
+  has_setup_steps=false
+  has_voice=false
+  has_ai_usage=false
+  has_tray=false
+  has_sudo=false
+  [[ -f $tree/shell/plugins/vgs.settings/Steps.js ]] && has_setup_steps=true
+  [[ -f $tree/shell/plugins/vgs.agent-warden/manifest.json ]] && has_agent_warden=true
+  [[ -f $tree/shell/plugins/vgs.automations/manifest.json ]] && has_automations=true
+  [[ -f $tree/shell/plugins/vgs.jarvis/manifest.json ]] && has_jarvis=true
+  [[ -f $tree/shell/plugins/vgs.scratchpads/manifest.json ]] && has_scratchpads=true
+  [[ -f $tree/shell/plugins/vgs.webapps/manifest.json ]] && has_webapps=true
+  [[ -f $tree/shell/plugins/vgs.bar/manifest.json ]] && has_bar_plugin=true
+  [[ -f $tree/shell/plugins/vgs.voice/manifest.json ]] && has_voice=true
+  [[ -f $tree/shell/plugins/vgs.ai-usage/manifest.json ]] && has_ai_usage=true
+  [[ -f $tree/shell/plugins/vgs.tray/manifest.json ]] && has_tray=true
+  [[ -f $tree/shell/plugins/vgs.sudo/manifest.json ]] && has_sudo=true
+  has_clear_search=false
+  tree_has shell/plugins/vgs.settings/ListPage.qml '"Clear search"' && has_clear_search=true
+  return 0
+}
+
 scene_settings_ships() { [[ $manager_scene == settings ]]; }
 
 scene_settings_order() { echo 2; }
@@ -302,6 +330,8 @@ settings_empty() {
   box="$(ipc smoke itemGeometry "$settings_kind" vgs.settings Label 'No plugin matches "zzqxv"')" || return
   [[ $box == \[* ]] && echo shown || echo hidden
 }
+
+page_keys() { page_status vgs.notifications slackTokens; }
 
 scene_settings() { # MODE
   # A section shot keeps its heading margin px below the area's top edge.

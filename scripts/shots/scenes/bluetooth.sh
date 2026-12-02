@@ -21,6 +21,10 @@ scene_bluetooth_setup() {
 }
 
 scene_bluetooth_init() {
+  # The System sidebar's Shell & Plugins row is a ContentRow, or a ListItem in
+  # an older tree.
+  footer_row=ListItem
+  tree_has shell/plugins/vgs.system/Sidebar.qml "ContentRow {" && footer_row=ContentRow
   # The System window's Bluetooth section over the device fakes: the
   # planted adapter, its connected headphones and a nearby keyboard the
   # setup adds. The service holds `system`, so the core's step probes run in

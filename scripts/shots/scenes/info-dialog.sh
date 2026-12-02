@@ -47,7 +47,7 @@ scene_info-dialog() { # MODE
   for pair in "${info_entries[@]}"; do
     id="${pair%:*}" key="${pair##*:}"
     entry="$(info_entry "$id" "$key")" || { fail "the $pair info entry is unreadable"; continue; }
-    IFS=$'\t' read -r section label <<<"$entry"
+    IFS=$'\t' read -r section label _ <<<"$entry"
     expect "Settings opens $pair" ok ipc shell summon "$settings_kind" vgs.settings "{\"plugin\":\"$id\"}"
     expect_poll "Settings shows $pair" "\"$id\"" settings_page
     if [[ $pair == vgs.updates:rebootNotice ]]; then

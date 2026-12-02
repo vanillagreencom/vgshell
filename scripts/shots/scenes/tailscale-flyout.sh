@@ -1,5 +1,12 @@
 # Sourced by scripts/sandbox-shots.sh.
 
+scene_tailscale-flyout_init() {
+  # The Tailscale flyout's Exit node row is a NavigationRow, or a ListItem in an older tree.
+  exit_row=ListItem
+  tree_has shell/plugins/vgs.tailscale/TailscaleBody.qml "NavigationRow {" && exit_row=NavigationRow
+  return 0
+}
+
 scene_tailscale-flyout_ships() { ships_plugin vgs.tailscale && [[ -f $tree/shell/plugins/vgs.tailscale/ExitNodes.qml ]]; }
 
 # tailscale_flyout_status STATE [EXIT]: the design's tailnet with

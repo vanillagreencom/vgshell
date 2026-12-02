@@ -1,5 +1,11 @@
 # Sourced by scripts/sandbox-shots.sh.
 
+scene_bar_init() {
+  launcher_entry_item=false
+  tree_has shell/plugins/vgs.launcher/Widget.qml "BarItem {" && launcher_entry_item=true
+  return 0
+}
+
 scene_bar_ships() { ships_plugin vgs.bar vgs.launcher vgs.agent-warden vgs.updates vgs.themes; }
 
 scene_bar_order() { echo 6; }

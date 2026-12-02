@@ -5,6 +5,7 @@ scene_theme-browser_ships() { ships_plugin vgs.themes; }
 scene_theme-browser_check() {
   [[ -f $tree/themes/catalog/$theme_card/theme.json ]] || {
     printf 'sandbox-shots: refused: theme-card=%s tree=%s\n' "$theme_card" "${rev:-checkout}" >&2
+    return 2
   }
 }
 
