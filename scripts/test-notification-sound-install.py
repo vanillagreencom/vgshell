@@ -9,6 +9,7 @@ No PipeWire, service manager or audio device is contacted by this test.
 """
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import tempfile
@@ -129,22 +130,19 @@ def verify(source, root):
             for unit in ("pipewire.service", "wireplumber.service"):
                 (home / ("manager-reply." + unit)).unlink()
             # The managed helper can be terminated while rename is pending.
-            # The acknowledgement proves that it acquired/wrote the temp;
-            # signal only the session this test starts and still holds.
+            # Wait for the acknowledgement bytes on the pipe before
+            # signalling the session that owns the temporary file.
             old_conf.write_text(WP.splitlines()[0] + "\nchanged fragment\n")
-            barrier = home / "rename-ready"
             mover = programs / "mv"
-            mover.write_text('#!/bin/bash\nprintf "ready\\n" >"$RENAME_BARRIER"\nexec /usr/bin/sleep 30\n')
+            mover.write_text('#!/bin/bash\nprintf "ready\\n"\nexec /usr/bin/sleep 30\n')
             mover.chmod(0o755)
-            interrupted_env = dict(env, RENAME_BARRIER=str(barrier))
             interrupted = subprocess.Popen(["/bin/bash", str(helper), "install", *base,
-                                            str(SCRIPT), VERSION, WP, PW], env=interrupted_env,
+                                            str(SCRIPT), VERSION, WP, PW], env=env,
                                            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
-                until = time.monotonic() + 5
-                while not barrier.exists() and interrupted.poll() is None and time.monotonic() < until:
-                    time.sleep(0.01)
-                assert barrier.read_text() == "ready\n", "rename acknowledges acquired temporary"
+                ready, _, _ = select.select([interrupted.stdout], [], [], 5)
+                assert ready and os.read(interrupted.stdout.fileno(), 6) == b"ready\n", \
+                    "rename acknowledges acquired temporary"
                 os.killpg(interrupted.pid, signal.SIGTERM)
                 interrupted.wait(timeout=5)
                 assert interrupted.returncode != 0, "interrupted install preserves failure status"

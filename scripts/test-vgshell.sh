@@ -14,15 +14,57 @@ fi
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/vgshell-rows.sh"
 
 started_pids=()
+: >"$tmp/dispatched-runners"
+base_env+=(STUB_RUNNER_LEDGER="$tmp/dispatched-runners")
 cleanup_started_pids() {
   local pid
   for pid in "${started_pids[@]}"; do
-    [[ $pid =~ ^[0-9]+$ ]] || continue
-    kill -TERM "$pid" 2>/dev/null || true
+    if [[ $'\n'$(jobs -pr)$'\n' == *$'\n'"$pid"$'\n'* ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
     wait "$pid" 2>/dev/null || true
   done
+  started_pids=()
+  # Dispatched runners are outside Bash's jobs. Signal the supervisor
+  # that owns the fixture writes and wait for its exit through a pidfd.
+  "${base_env[@]}" python3 - "$tmp/dispatched-runners" <<'PY'
+import os
+from pathlib import Path
+import selectors
+import signal
+import sys
+import time
+
+with selectors.DefaultSelector() as runners:
+    for launch in Path(sys.argv[1]).read_text().splitlines():
+        pid, start = map(int, launch.split())
+        try:
+            fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            if int(stat.rsplit(") ", 1)[1].split()[19]) == start:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                runners.register(fd, selectors.EVENT_READ, pid)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        finally:
+            if fd not in runners.get_map():
+                os.close(fd)
+
+    deadline = time.monotonic() + 5
+    while runners.get_map():
+        exited = runners.select(max(0, deadline - time.monotonic()))
+        if not exited:
+            active = ", ".join(str(key.data) for key in runners.get_map().values())
+            sys.exit(f"test-vgshell: runner-cleanup=timeout pids={active}")
+        for key, _ in exited:
+            runners.unregister(key.fd)
+            os.close(key.fd)
+PY
 }
-trap 'cleanup_started_pids; rows_cleanup' EXIT
+trap 'cleanup_started_pids || exit 1; rows_cleanup' EXIT
 # A name no host's system bus lists: the bus rows below find it only on
 # the suite's own.
 bus_canary=org.vgs.test.SuiteBus
@@ -108,10 +150,19 @@ fi
 if [[ ${1:-} == dispatch ]]; then
   printf '%s\n' "${2:-}" >>"${STUB_HYPR_DISPATCH:?}"
   reply="${STUB_HYPR_REPLY:-ok}"
-  printf '%s\n' "$reply"
   if [[ $reply == ok ]]; then
-    setsid "${STUB_HYPR_LAUNCH:?}" run </dev/null >/dev/null 2>&1 &
+    # Register the supervisor before acknowledging dispatch, even when
+    # the calling CLI subsequently fails or never sees a guarded shell.
+    launch="$(setsid "$BASH" -c '
+      read -r stat </proc/self/stat || exit 1
+      read -r -a fields <<<"${stat##*) }"
+      printf "%s %s\n" "$BASHPID" "${fields[19]}"
+      exec "$1" run >/dev/null 2>&1
+    ' runner "${STUB_HYPR_LAUNCH:?}" </dev/null 2>/dev/null &)"
+    [[ -n $launch ]] || exit 1
+    printf '%s\n' "$launch" >>"${STUB_RUNNER_LEDGER:?}" || exit 1
   fi
+  printf '%s\n' "$reply"
   exit 0
 fi
 printf 'unexpected hyprctl args: %s\n' "$*" >&2
@@ -841,7 +892,7 @@ start_capture() { # RUNTIME_DIR RECORD DISPATCH [ENV...]
 rt_start="$tmp/rt-start"; dispatch="$tmp/dispatch-start"
 mkdir -p "$rt_start"
 start_capture "$rt_start" "$tmp/record-start" "$dispatch"
-if [[ $start_status == 0 && $start_out =~ ^ok\ pid=([0-9]+)$ ]]; then start_pid="${BASH_REMATCH[1]}"; started_pids+=("$start_pid"); ok "start prints the launched pid"; else start_pid=""; fail "start: exit=$start_status out=[$start_out] stderr=[$start_err]"; fi
+if [[ $start_status == 0 && $start_out =~ ^ok\ pid=([0-9]+)$ ]]; then start_pid="${BASH_REMATCH[1]}"; ok "start prints the launched pid"; else start_pid=""; fail "start: exit=$start_status out=[$start_out] stderr=[$start_err]"; fi
 if [[ -n $start_pid && -d /proc/$start_pid ]]; then ok "start leaves the launched shell running"; else fail "start launched no live shell"; fi
 if [[ -n $start_pid && $(cat "$rt_start/vgshell.lock") == "$start_pid" ]]; then ok "start records the launched shell in the lock"; else fail "start lock: $(cat "$rt_start/vgshell.lock" 2>/dev/null || echo absent)"; fi
 if [[ -f $tmp/home/.local/state/vgshell/run.log ]]; then ok "start creates the run log before dispatch"; else fail "start created no run log"; fi
@@ -937,8 +988,13 @@ dispatch="$rt_restart_engine/dispatch-match"
 run_restart_capture "$rt_restart_engine" "$rt_restart_engine/record-match" "$dispatch" false \
   STUB_ENGINE_QT=match STUB_ENGINE_EXECUTABLE="$tmp/arch-engine/bin/quickshell"
 if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ && -n $old_pid && ! -d /proc/$old_pid && -s $dispatch ]]; then
-  started_pids+=("${BASH_REMATCH[1]}")
   ok "a compatible engine permits replacing the old shell"
+  if ! flock -n "$rt_restart_engine/vgshell.lock" true && cleanup_started_pids &&
+     flock -n "$rt_restart_engine/vgshell.lock" true; then
+    ok "cleanup releases the replacement runner lock before removing fixtures"
+  else
+    fail "cleanup did not release the replacement runner lock"
+  fi
 else
   fail "compatible restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"
 fi
@@ -949,7 +1005,7 @@ old_pid="$fake_pid"
 run_restart_capture "$rt_restart_lua" "$tmp/record-lua-new" "$dispatch" false STUB_ARGS="$tmp/args-lua" HYPRLAND_INSTANCE_SIGNATURE= STUB_REQUIRE_SIGNATURE=1 STUB_HYPR_CALLS="$tmp/restart-discovery"
 wait "$fake_runner" 2>/dev/null || true
 if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then
-  new_pid="${BASH_REMATCH[1]}"; started_pids+=("$new_pid"); ok "restart prints the relaunched pid"
+  new_pid="${BASH_REMATCH[1]}"; ok "restart prints the relaunched pid"
 else
   new_pid=""
   fail "lua restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"
@@ -971,7 +1027,7 @@ RESTART_VERB=reset run_restart_capture "$rt_reset_outside" "$tmp/record-reset-ne
   HYPRLAND_INSTANCE_SIGNATURE= STUB_REQUIRE_SIGNATURE=1 STUB_HYPR_CALLS="$tmp/reset-discovery"
 wait "$reset_runner" 2>/dev/null || true
 if [[ $restart_status == 0 && $restart_out =~ ok\ pid=([0-9]+) ]]; then
-  reset_new_pid="${BASH_REMATCH[1]}"; started_pids+=("$reset_new_pid")
+  reset_new_pid="${BASH_REMATCH[1]}"
   if [[ ! -d /proc/$reset_old_pid && -d /proc/$reset_new_pid ]] && grep -qxF 'instances -j' "$tmp/reset-discovery"; then ok "reset discovers the desktop and replaces its shell from an outside terminal"; else fail "outside reset did not replace the discovered desktop shell"; fi
 else fail "outside reset: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 
@@ -998,7 +1054,7 @@ start_fake_shell "restart guarded-retry fixture starts a shell" "$rt_restart_gua
 old_pid="$fake_pid"
 run_restart_capture "$rt_restart_guarded_retry" "$tmp/record-guarded-retry-new" "$dispatch" false STUB_GUARDED_FALSE_CALLS=2 STUB_GUARDED_COUNT="$guarded_count"
 wait "$fake_runner" 2>/dev/null || true
-if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then guarded_retry_pid="${BASH_REMATCH[1]}"; started_pids+=("$guarded_retry_pid"); ok "restart waits through guarded=false replies"; else guarded_retry_pid=""; fail "guarded retry restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
+if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then ok "restart waits through guarded=false replies"; else fail "guarded retry restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 guarded_calls=0; [[ -r $guarded_count ]] && IFS= read -r guarded_calls <"$guarded_count"
 if (( guarded_calls >= 3 )); then ok "restart retries until guarded answers true"; else fail "guarded retry count: $guarded_calls"; fi
 
@@ -1007,7 +1063,7 @@ start_fake_shell "restart classic fixture starts a shell" "$rt_restart_classic" 
 old_pid="$fake_pid"
 run_restart_capture "$rt_restart_classic" "$tmp/record-classic-new" "$dispatch" false 'STUB_HYPR_STATUS={"configProvider":"hyprlang"}' STUB_ARGS="$tmp/args-classic"
 wait "$fake_runner" 2>/dev/null || true
-if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then classic_pid="${BASH_REMATCH[1]}"; started_pids+=("$classic_pid"); ok "restart succeeds with the classic Hyprland dialect"; else classic_pid=""; fail "classic restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
+if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then classic_pid="${BASH_REMATCH[1]}"; ok "restart succeeds with the classic Hyprland dialect"; else classic_pid=""; fail "classic restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 if [[ "$(cat "$dispatch")" == "$classic_request" ]]; then ok "restart uses the classic Hyprland exec dialect"; else fail "classic dispatch: $(cat "$dispatch")"; fi
 if [[ -n $classic_pid && "$(cat "$tmp/args-classic")" == "ipc --pid $classic_pid call shell guarded" ]]; then ok "classic restart waits for the new guarded shell"; else fail "classic guarded check: $(cat "$tmp/args-classic" 2>/dev/null || echo absent)"; fi
 
@@ -1114,7 +1170,6 @@ if held_copy="$(pre_copy '&& flock -n "$lock" true; then' '&& true; then')"; the
   RESTART_BIN="$held_copy" run_restart_capture "$rt_held_ctl" "$rt_held_ctl/record-new" "$rt_held_ctl/dispatch" false STUB_GUARDED_FALSE_CALLS=2 STUB_GUARDED_COUNT="$rt_held_ctl/guarded-count"
   wait "$fake_runner" 2>/dev/null || true
   if [[ $restart_status != 0 ]]; then ok "control: a restart that ignores the held lock refuses a live run: $restart_err"; else fail "control: the held-lock copy still restarts"; fi
-  [[ -r $rt_held_ctl/vgshell.lock ]] && IFS= read -r held_pid <"$rt_held_ctl/vgshell.lock" && [[ $held_pid =~ ^[0-9]+$ ]] && started_pids+=("$(awk '$1 == "PPid:" { print $2 }' "/proc/$held_pid/status" 2>/dev/null)") || :
 else
   fail "the held-lock control could not edit its copy"
 fi

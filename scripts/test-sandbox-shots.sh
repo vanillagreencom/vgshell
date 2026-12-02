@@ -2243,13 +2243,10 @@ mkdir -p "$shots_repo/themes/catalog/demo"
 printf '{ "schemaVersion": 1, "name": "demo", "tokens": {} }\n' >"$shots_repo/themes/catalog/demo/theme.json"
 # scene_case SCRIPT LABEL STATUS LINE ARG...: SCRIPT run from the scratch
 # repository gives STATUS and LINE on stderr, or with STATUS 77 a stdout
-# line starting LINE. On a host with an amdgpu node the run enters
-# scripts/smoke/gpu-fence.sh, whose cleanup, proof and ceiling lines come
-# first on stderr and are not the script's; scene_skip matches them. Where the fence
-# could not make or prove its namespace no scene case measured anything:
-# the suite prints `test-sandbox-shots: status=not-measured` with the
-# fence's own line and exits 77.
-scene_skip='^gpu-fence: \(\(absent\|present\) path\|cleanup\|ceiling\)='
+# line starting LINE. A fresh test world can print fence setup records
+# before the scene result. An absent service path needs no mask. If the
+# fence cannot make or prove its namespace, keep its not-measured verdict.
+scene_skip='^gpu-fence: \(\(absent\|present\) path\|cleanup\|ceiling\|service-masks skipped\)='
 scene_case() {
   local script="$1" label="$2" want_status="$3" want_line="$4" status=0 out err
   shift 4
@@ -3055,6 +3052,13 @@ if cleanup_first '^gpu-fence: \(absent\|present\) path='; then
   fail "control: a skip that keeps cleanup lines still found the fence's not-measured line"
 else
   ok "control: a skip that keeps cleanup lines misses the fence's not-measured line"
+fi
+scene_refusal="sandbox-shots: refused: scene=manager tree=checkout"
+printf '%s\n' 'echo "gpu-fence: service-masks skipped=/run/dbus,/run/tailscale" >&2' "echo '$scene_refusal' >&2" 'exit 2' >"$fence_stand_in"
+if scene_case "$fence_stand_in" "scene refusal after fence setup" 2 "$scene_refusal"; then
+  ok "the scene refusal follows the fence's absent service paths"
+else
+  fail "the scene refusal follows the fence's absent service paths"
 fi
 
 # The Gallery title comes from the tree in the sandbox. Read the same
