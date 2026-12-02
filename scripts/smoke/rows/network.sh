@@ -1761,7 +1761,9 @@ expect "System opens the focus controls" ok ipc shell summon window vgs.system '
 expect_poll "the focus controls' pane is mounted" shown net_shown window
 net_reprompt "Focus controls in System" || return 1
 expect_poll "the focus controls' System dialog shows" true net_dialog window
-click_in 'window:System Settings' window vgs.network TextField "" || fail "the click on the focus controls' field failed"
+# The prompt Dialog draws its title; the Hotspot group's empty fields come
+# first on the page.
+click_scoped_in 'window:System Settings' window vgs.network Dialog 'Wi-Fi password' TextField "" || fail "the click on the focus controls' field failed"
 type_keys partial
 expect_poll "the focus controls' field takes the typed text" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField window
 net_search_click || fail "the click on the focus controls' System search failed"
