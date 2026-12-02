@@ -94,12 +94,21 @@ function instant(value) {
         && Number.isFinite(Date.parse(value.replace(/(\.\d{3})\d+/, "$1")));
 }
 
-function ownerAskRows(rows, view) {
+function ownerAskRows(rows, view, wire) {
     if (!Array.isArray(rows) || rows.length > OWNER_ASK_ROWS) fail("owner-ask-rows");
     var ids = Object.create(null);
-    for (var row of rows) {
+    var accepted = [];
+    for (var input of rows) {
+        if (!object(input)) fail("shape-owner-ask-row");
         var fields = ["id", "revision", "kind", "what", "askedBy", "askedAt", "link", "threadRef", "state", "snoozedUntil", "actions"];
-        if (object(row) && row.statusText !== undefined) fields.push("statusText");
+        if (input.statusText !== undefined) fields.push("statusText");
+        // Package rows can gain metadata. Keep it out of the daemon's wire snapshot.
+        var row = input;
+        if (!wire) {
+            row = {};
+            for (var field of fields)
+                if (Object.prototype.hasOwnProperty.call(input, field)) row[field] = input[field];
+        }
         keys(row, fields, "owner-ask-row");
         // The package supplies the complete request. The page byte limit
         // bounds it, and LF is allowed so the action dialog retains its lines.
@@ -128,12 +137,13 @@ function ownerAskRows(rows, view) {
             if (typeof offer.allowed !== "boolean" || !printable(offer.reason, offer.allowed ? 0 : 1, 200)
                     || offer.allowed && offer.reason !== "") fail("owner-ask-offer");
         }
+        accepted.push(row);
     }
-    return rows;
+    return accepted;
 }
 
 // Both the package reader and the two wire endpoints use these judges.
-function ownerAsksPage(page, view, cursor) {
+function ownerAsksPage(page, view, cursor, wire) {
     keys(page, ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"], "owner-asks-page");
     if (page.v !== 1 || !printable(page.homeId, 1, 128) || !printable(page.revision, 1, 128)
             || !instant(page.observedAt) || !Number.isSafeInteger(page.activeCount) || page.activeCount < 0
@@ -142,11 +152,11 @@ function ownerAsksPage(page, view, cursor) {
             || typeof page.complete !== "boolean" || page.complete !== (page.nextCursor === null)
             || page.nextCursor !== null && page.nextCursor === cursor
             || bytes(JSON.stringify(page)) > OWNER_ASK_BYTES) fail("owner-asks-page");
-    ownerAskRows(page.rows, view);
+    var rows = ownerAskRows(page.rows, view, wire);
     var count = view === "active" ? page.activeCount : page.snoozedCount;
     if (page.rows.length > count || !page.complete && page.rows.length === 0
             || cursor === null && page.complete && count !== page.rows.length) fail("owner-asks-count");
-    return page;
+    return wire ? page : Object.assign({}, page, { rows: rows });
 }
 
 function ownerAskAction(value) {
@@ -185,7 +195,7 @@ function ownerAsksSnapshot(value) {
             if (!(value[view + "Cursor"] === null || printable(value[view + "Cursor"], 1, 200))) fail("owner-asks-cursor");
             ownerAsksPage({ v: 1, homeId: value.homeId, revision: value.revision, observedAt: value.observedAt,
                 activeCount: value.activeCount, snoozedCount: value.snoozedCount, rows: value[view],
-                nextCursor: value[view + "NextCursor"], complete: value[view + "NextCursor"] === null }, view, value[view + "Cursor"]);
+                nextCursor: value[view + "NextCursor"], complete: value[view + "NextCursor"] === null }, view, value[view + "Cursor"], true);
         }
         if (bytes(JSON.stringify(value)) > 2 * OWNER_ASK_BYTES
                 || value.active.some(function (active) { return value.snoozed.some(function (snoozed) { return active.id === snoozed.id; }); }))
