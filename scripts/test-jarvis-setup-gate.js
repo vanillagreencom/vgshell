@@ -2787,52 +2787,43 @@ function verifyBrowserRow() {
     assert.equal(/act as you/.test(raw), false, "no manifest text says the browser acts as you");
 }
 
-// The Replies rows on Details: Technical and Style as the Jarvis package
-// reports them for the home the daemon judges (Replies.js), read-only,
-// and on a satellite set on Jarvis main. [label, the reading, Jarvis
-// main's name or null, the two rows' states, whether they say where they
-// are set].
-const REPLY_ROWS = [
-    ["no home", { kind: "none" }, null, [undefined, undefined], false],
-    ["before the package answers", { kind: "reading" }, null, ["Checking", "Checking"], false],
-    ["a package that does not answer", { kind: "unread" }, null, ["Cannot be read", "Cannot be read"], false],
-    ["the defaults on Jarvis main", { kind: "read", technical: "off", style: "concise" }, null, ["Off", "Concise"], false],
-    ["other choices on Jarvis main", { kind: "read", technical: "on", style: "fun" }, null, ["On", "Fun"], false],
-    ["a friendly style", { kind: "read", technical: "off", style: "friendly" }, null, ["Off", "Friendly"], false],
-    ["a satellite", { kind: "read", technical: "on", style: "friendly" }, "jarvis", ["On", "Friendly"], true]
-];
+// Replies show the selected home's effective choices and the last write's outcome.
 function verifyRepliesRows(gate, serviceSource) {
-    for (const key of ["technical", "style"]) {
-        assert.equal(manifest.status[key].group, "Replies", key + ": a Replies row");
-        assert.equal(judge.statusRows(manifest, {}).find(entry => entry.key === key).placement, "details", key + ": a reading on Details, which the user does not change here");
+    const entry = judge.statusRows(manifest, {}).find(row => row.key === "replyChoices");
+    assert.equal(entry.label, "Replies");
+    assert.equal(entry.tab, "Settings");
+    const reading = { kind: "read", technical: "on", style: "friendly" };
+    const rowsFor = (reading, copy, writable, write = null) => {
+        assert.equal(protocol.replies(reading), true, reading.kind + ": a reading the wire carries");
+        const rows = plain(gate.replyRows(reading, copy, writable, write));
+        assert.equal(judge.statusWrite(manifest, {}, entry.key, rows).ok, true);
+        return rows;
+    };
+    for (const [kind, text] of [["reading", "Checking"], ["unread", "Cannot be read"]])
+        assert.deepEqual(rowsFor({ kind }, null, true).map(row => [row.state.text, row.actions]), [[text, []], [text, []]]);
+    const main = rowsFor(reading, null, true);
+    assert.deepEqual(main.map(row => [row.label, row.state.text, row.actions]),
+        [["Technical", "On", ["off"]], ["Style", "Friendly", ["concise", "fun"]]]);
+    for (const [row, action] of [["technical", "off"], ["style", "fun"]]) {
+        const offered = judge.statusActionRequest(manifest, "vgs.jarvis", true, { replyChoices: main }, entry.key, row, action);
+        assert.deepEqual(plain(offered), { ok: true, kind: "handler", key: entry.key, action, row });
     }
-    for (const [label, reading, copy, states, setThere] of REPLY_ROWS) {
-        assert.equal(protocol.replies(reading), true, label + ": a reading the wire carries");
-        const rows = plain(gate.replyRows(reading, copy));
-        for (const [index, key] of ["technical", "style"].entries()) {
-            assert.equal(judge.statusWrite(manifest, {}, key, rows[key]).ok, true, label + ": the judge accepts " + key);
-            assert.equal(rows[key].hidden === true ? undefined : rows[key].text, states[index], label + ": " + key);
-            assert.equal(rows[key].hint === "Set on Jarvis main", setThere, label + ": " + key + " says it is set on Jarvis main");
-            assert.equal(rows[key].action, undefined, label + ": " + key + " offers no change");
-        }
-    }
-    assert.deepEqual(plain(gate.replyRows(null, null)), { technical: { hidden: true }, style: { hidden: true } }, "before a message: no rows");
-    assert.throws(() => gate.replyRows({ kind: "read", technical: "loud", style: "fun" }, null), /^Error: jarvis-setup: replies=/);
-    // The shipped service shows a reading only for the home the daemon
-    // judges now.
-    const message = folder => ({ v: 1, type: "replies", gen: 0, revision: 1, home: folder, replies: { kind: "read", technical: "on", style: "fun" } });
-    for (const [label, folder, current, reach, want] of [
-        ["the judged home", "~/Fixture", "~/Fixture", { kind: "main" }, gate.replyRows(message("").replies, null)],
-        ["a late result for an old home", "~/Old", "~/Fixture", { kind: "main" }, gate.replyRows(null, null)],
-        ["a satellite", "~/Fixture", "~/Fixture", { kind: "satellite", host: "jarvis", reachable: true, cause: "", checkedAt: null }, gate.replyRows(message("").replies, "jarvis")]]) {
+    const satellite = rowsFor(reading, "jarvis", false);
+    assert.deepEqual(satellite.map(row => [row.secondary, row.actions]), [["Set on Jarvis main", []], ["Set on Jarvis main", []]],
+        "a satellite: the reply choices say where they are set");
+    const saving = rowsFor(reading, null, true, { kind: "saving", key: "style" });
+    assert.deepEqual(saving.map(row => row.actions), [[], []]);
+    assert.equal(saving[1].secondary, "Saving");
+    const layered = rowsFor(reading, null, true, { kind: "saved", key: "style", written: "fun", value: "friendly", layer: "private-file" });
+    assert.deepEqual([layered[1].state.text, layered[1].secondary], ["Friendly", "Saved Fun. Private settings keep Friendly."]);
+    const refused = rowsFor(reading, null, true, { kind: "refused", key: "technical", cause: "not-allowed" });
+    assert.deepEqual([refused[0].state.text, refused[0].secondary], ["On", "Could not save. The Jarvis package does not allow this choice."]);
+    for (const [folder, want] of [["~/Fixture", main], ["~/Old", []]]) {
         const values = {};
-        const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
-            assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, label + ": accepted " + key);
-            values[key] = value;
-            return "ok";
-        } } };
-        serviceCall(serviceSource, "publishReplies", { shell, repliesShown: message(folder), homeMessage: { homes: [], current }, mainReach: reach }, gate);
-        assert.deepEqual(plain({ technical: values.technical, style: values.style }), plain(want), label + ": the service's Replies rows");
+        const shell = { status: { values, isOk: judge.statusReplyOk, set: (key, value) => { values[key] = value; return "ok"; } } };
+        serviceCall(serviceSource, "publishReplies", { shell, repliesShown: { home: folder, replies: reading },
+            homeMessage: { current: "~/Fixture" }, mainReach: { kind: "main" }, replyWritesReady: true }, gate);
+        assert.deepEqual(plain(values.replyChoices), want, folder + ": the result belongs to the selected home");
     }
 }
 
@@ -3252,7 +3243,7 @@ const CONTROLS = [
     ["behind offers no Update", 'hint: "A package in this home folder has an update", action: true },', 'hint: "A package in this home folder has an update" },', "behind: the action the row offers"],
     ["a missing kendex reads as current", '    "kendex-missing": { tone: "warning", text: COULD_NOT_CHECK,', '    "kendex-missing": { tone: "ok", text: "Up to date",', "kendex-missing: the row's reading"],
     ["a missing kendex links no tools", '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: TOOLS_HINT,', '"kendex-missing": { tone: "warning", text: COULD_NOT_CHECK, hint: SOURCE_REFRESH,', "kendex-missing: the row links the required tools"],
-    ["a satellite reply row hides where it is set", '{ tone: "info", text: text, hint: "Set on Jarvis main" }', '{ tone: "info", text: text }', "a satellite: technical says it is set on Jarvis main"],
+    ["a satellite reply row hides where it is set", '        if (copy !== null) row.secondary = "Set on Jarvis main";\n', "", "a satellite: the reply choices say where they are set"],
     ["a satellite package row offers Update", "    if (copy === null) return value;\n    value.action = false;\n", "    if (copy === null) return value;\n", "on a satellite: the action the row offers"],
     ["the instructions drop the file's first line", "lines: shown.more ? shown.lines.concat([INSTRUCTIONS_MORE]) : shown.lines.slice() }", "lines: shown.lines.slice(1) }", "the whole file"],
     ["an empty file offers no Edit", 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }', 'text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", available: false }', "an empty file"],

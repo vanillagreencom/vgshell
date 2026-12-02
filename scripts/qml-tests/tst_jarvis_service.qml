@@ -27,6 +27,14 @@ Item {
         property var audio: null
     }
 
+    Component {
+        id: editorFactory
+        KeyEditor {
+            accounts: Item { property var keyList: undefined }
+            keys: Item {}
+        }
+    }
+
     TestCase {
         name: "jarvisService"
 
@@ -81,6 +89,29 @@ Item {
                 expected[name] = "env:" + name;
             const sorted = value => Object.keys(value).sort().map(name => name + "=" + value[name]).join("\n");
             compare(sorted(process.environment), sorted(expected));
+        }
+
+        function test_reply_action_uses_the_registered_service_handler() {
+            let handler;
+            const presses = [];
+            const editor = createTemporaryObject(editorFactory, null, {
+                replyChoice: press => { presses.push(press); return "ok"; },
+                shell: {
+                    settings: {},
+                    status: {
+                        handleActions: callback => { handler = callback; return "ok"; },
+                        set: () => "ok",
+                        isOk: reply => reply === "ok"
+                    }
+                }
+            });
+            verify(editor !== null);
+            verify(typeof handler === "function");
+            const technical = { key: "replyChoices", row: "technical", action: "on" };
+            const style = { key: "replyChoices", row: "style", action: "fun" };
+            compare(handler(technical), "ok");
+            compare(handler(style), "ok");
+            compare(presses, [technical, style]);
         }
     }
 }

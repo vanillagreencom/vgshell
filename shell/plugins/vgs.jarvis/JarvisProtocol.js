@@ -577,12 +577,28 @@ function mainReach(value) {
 // (backend/Replies.js): none while no home is read, reading while the
 // package's answer is awaited, the two choices it read, or unread when
 // the package did not answer with them.
+function replyChoice(key, value) {
+    return key === "technical" ? REPLY_TECHNICAL.indexOf(value) !== -1 : key === "style" && REPLY_STYLES.indexOf(value) !== -1;
+}
+
 function replies(value) {
     if (!object(value)) return false;
     if (value.kind === "read")
         return Object.keys(value).sort().join(",") === "kind,style,technical"
             && REPLY_TECHNICAL.indexOf(value.technical) !== -1 && REPLY_STYLES.indexOf(value.style) !== -1;
     return Object.keys(value).length === 1 && ["none", "reading", "unread"].indexOf(value.kind) !== -1;
+}
+
+function replyWrite(value) {
+    if (!object(value) || ["technical", "style"].indexOf(value.key) === -1) return false;
+    var fields = Object.keys(value).sort().join(",");
+    if (value.kind === "saving") return fields === "key,kind";
+    if (value.kind === "saved") return fields === "key,kind,layer,value,written"
+        && replyChoice(value.key, value.written) && replyChoice(value.key, value.value)
+        && ["private-file", "nested-settings", "root-settings", "template-default"].indexOf(value.layer) !== -1;
+    return value.kind === "refused" && fields === "cause,key,kind"
+        && ["not-declared", "not-allowed", "credential", "contested", "unread", "write", "unread-after-write",
+            "unknown", "unavailable", "locked", "main-only"].indexOf(value.cause) !== -1;
 }
 
 // The `instructions` message's text for TEXT, the whole home AGENTS.md: each
@@ -694,6 +710,9 @@ function accept(line, direction) {
         } else if (message.intent === "memory-confirm" || message.intent === "memory-discard") {
             keys(message, fields.concat(["id", "hash"]), "memory-intent");
             if (!memoryInboxId(message.id) || !hash(message.hash)) fail("memory-intent");
+        } else if (message.intent === "reply-set") {
+            keys(message, fields.concat(["home", "key", "value"]), "reply-set");
+            if (!homeIdentity(message.home) || message.home === "" || !replyChoice(message.key, message.value)) fail("reply-set");
         } else if (message.intent === "task-respond") {
             keys(message, fields.concat(["task", "prompt", "answer"]), "task-respond");
             if (!taskId(message.task) || !approvalId(message.prompt)) fail("task-prompt-id");
@@ -1016,9 +1035,12 @@ function accept(line, direction) {
         // The reply choices of HOME, the selected home as ~/path, or ""
         // for none, which the service binds to its own home as home-drift.
         if (direction !== "daemon") fail("direction-replies");
-        keys(message, ["v", "type", "gen", "revision", "home", "replies"], "replies");
+        var replyFields = ["v", "type", "gen", "revision", "home", "replies"];
+        keys(message, message.write === undefined ? replyFields : replyFields.concat(["write"]), "replies");
         if (!homeIdentity(message.home)) fail("replies-home");
         if (!replies(message.replies)) fail("replies");
+        if (message.write !== undefined && (!replyWrite(message.write) || message.home === "" || message.replies.kind !== "read"
+                || (message.write.kind === "saved" && message.write.value !== message.replies[message.write.key]))) fail("reply-write");
         break;
     case "start-text":
         if (direction !== "daemon") fail("direction-start-text");

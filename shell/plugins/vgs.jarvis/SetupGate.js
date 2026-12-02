@@ -1286,25 +1286,41 @@ function checkFailure(kind, entry) {
         hint: sentence(failure.reason) + " Press " + setup.label + " to set it up and check it again.", action: true };
 }
 
-// The Replies rows on Details (the manifest's technical and style) from
-// READING, the daemon's last replies message for the selected home
-// (JarvisProtocol.replies), null before one, and COPY, Jarvis main's name
-// on a satellite, else null (copyOf). Each row reads the home's choice as
-// the Jarvis package reports it; VGS writes neither (the package has no
-// writer for them yet), and a satellite's are the values Jarvis main
-// lands, so its rows say where they are set.
-var TECHNICAL_WORDS = { off: "Off", on: "On" };
-var STYLE_WORDS = { concise: "Concise", friendly: "Friendly", fun: "Fun" };
-var REPLIES_UNREAD = { tone: "warning", text: "Cannot be read", hint: "The Jarvis package in your Home folder did not report this choice" };
-function replyRows(reading, copy) {
-    if (reading === null || reading.kind === "none") return { technical: { hidden: true }, style: { hidden: true } };
-    if (reading.kind === "reading") return { technical: CHECKING_SUMMARY, style: CHECKING_SUMMARY };
-    if (reading.kind === "unread") return { technical: REPLIES_UNREAD, style: REPLIES_UNREAD };
-    if (reading.kind !== "read" || !Object.prototype.hasOwnProperty.call(TECHNICAL_WORDS, reading.technical)
-            || !Object.prototype.hasOwnProperty.call(STYLE_WORDS, reading.style))
-        throw new Error("jarvis-setup: replies=" + JSON.stringify(reading) + " unexpected");
-    var row = function (text) { return copy === null ? { tone: "info", text: text } : { tone: "info", text: text, hint: "Set on Jarvis main" }; };
-    return { technical: row(TECHNICAL_WORDS[reading.technical]), style: row(STYLE_WORDS[reading.style]) };
+var REPLY_LABELS = { technical: "Technical", style: "Style" };
+var REPLY_WORDS = { technical: { off: "Off", on: "On" }, style: { concise: "Concise", friendly: "Friendly", fun: "Fun" } };
+var REPLY_LAYERS = { "private-file": "Private settings", "nested-settings": "Settings in the agent folder",
+    "root-settings": "Home settings", "template-default": "Package defaults" };
+var REPLY_REFUSALS = {
+    "not-declared": "The Jarvis package does not declare this choice.",
+    "not-allowed": "The Jarvis package does not allow this choice.",
+    credential: "The package treats this setting as a credential.",
+    contested: "More than one package declares this choice.",
+    unread: "Kendex could not read the settings.",
+    write: "Kendex could not write the settings.",
+    unavailable: "The settings command could not start.",
+    locked: "Unlock your session to change this choice.",
+    "main-only": "Change this choice on Jarvis main."
+};
+
+// Keep the package's effective choice visible through a save or refusal.
+function replyRows(reading, copy, writable, write) {
+    if (reading === null || reading.kind === "none") return [];
+    return Object.keys(REPLY_LABELS).map(function (key) {
+        var words = REPLY_WORDS[key], value = reading[key];
+        var row = { id: key, label: REPLY_LABELS[key], state: reading.kind === "read" ? { tone: "info", text: words[value] }
+            : reading.kind === "reading" ? CHECKING_SUMMARY : { tone: "warning", text: "Cannot be read" }, actions: [] };
+        if (reading.kind !== "read") return row;
+        if (copy !== null) row.secondary = "Set on Jarvis main";
+        if (writable && (write === null || write.kind !== "saving")) row.actions = Object.keys(words).filter(function (choice) { return choice !== value; });
+        if (write === null || write.key !== key) return row;
+        if (write.kind === "saving") row.secondary = "Saving";
+        if (write.kind === "saved" && write.written !== write.value)
+            row.secondary = "Saved " + words[write.written] + ". " + REPLY_LAYERS[write.layer] + " keep " + words[write.value] + ".";
+        if (write.kind === "refused")
+            row.secondary = write.cause === "unread-after-write" ? "Saved the choice. Could not read it back."
+                : write.cause === "unknown" ? "Could not confirm the save." : "Could not save. " + REPLY_REFUSALS[write.cause];
+        return row;
+    });
 }
 
 // The Local voice setting (`localTier`) and its downloads. WANTED is the

@@ -65,11 +65,11 @@ function writeSettings(folder, settings, privateEnv = null) {
 // An owner over RUN, recording what it publishes and logs. ENVIRONMENT is
 // the daemon's: it carries choices of its own, which must not reach the
 // package.
-function owner(logic, run) {
+function owner(logic, run, kendex = null) {
     const published = [], logs = [];
     const environment = { ...process.env, COMMUNICATION_TECHNICAL: "on", JARVIS_STYLE: "fun", OPENAI_API_KEY: "synthetic-key" };
-    const replies = logic.create({ run, environment, accept: Protocol.replies,
-        publish: (home, reading) => published.push([home, reading]), log: line => logs.push(line) });
+    const replies = logic.create({ run, environment, accept: Protocol.replies, kendex: () => kendex, acceptWrite: Protocol.replyWrite,
+        publish: (home, reading, write) => published.push(write == null ? [home, reading] : [home, reading, write]), log: line => logs.push(line) });
     return { replies, published, logs };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -112,6 +112,47 @@ async function packageAnswers(logic) {
     assert.equal(t.replies.current(), null, "the engine reads no choices from an unread home");
     assert.deepEqual(t.logs, ["jarvis: replies=unread cause=exit=1 key=dependency=mailbox-missing"], "the refusal is logged by the package's key");
     t.replies.close();
+}
+
+async function packageWrites(logic) {
+    const home = jarvisHome(fs.mkdtempSync(path.join(process.env.HOME, "write home-")), tree);
+    const kendex = path.join(home, "kendex");
+    const initial = { kind: "read", technical: "off", style: "concise" };
+    fs.writeFileSync(kendex, `#!${process.execPath}
+const assert = require("node:assert/strict");
+const args = process.argv.slice(2);
+const [project, settings, set, key, value, flag, target] = args;
+assert.deepEqual(args, ["project", "settings", "set", key, value, "--project-path", process.cwd()]);
+assert.equal(process.env.COMMUNICATION_TECHNICAL, undefined);
+assert.equal(process.env.OPENAI_API_KEY, undefined);
+if (key === "COMMUNICATION_TECHNICAL" && value === "on") {
+    console.log(JSON.stringify({ key, written: value, read: { value: "on", layer: "root-settings" } }));
+} else if (key === "JARVIS_STYLE" && value === "fun") {
+    console.log(JSON.stringify({ key, written: value, read: { value: "friendly", layer: "private-file" } }));
+} else {
+    console.error("Error: settings-set: refused=unread key=" + key + "; private detail must never reach VGS");
+    process.exitCode = 1;
+}
+`, { mode: 0o700 });
+    const t = owner(logic, Child.run, kendex);
+    t.replies.select(home);
+    await until(() => t.published.length === 2, "the home is read before editing");
+    assert.deepEqual(t.published.at(-1), [home, initial]);
+    const rows = [
+        ["technical", "on", { ...initial, technical: "on" }, { kind: "saved", key: "technical", written: "on", value: "on", layer: "root-settings" }],
+        ["style", "fun", { ...initial, technical: "on", style: "friendly" }, { kind: "saved", key: "style", written: "fun", value: "friendly", layer: "private-file" }],
+        ["technical", "off", { ...initial, technical: "on", style: "friendly" }, { kind: "refused", key: "technical", cause: "unread" }]
+    ];
+    for (const [key, value, reading, outcome] of rows) {
+        const before = t.published.at(-1)[1];
+        const count = t.published.length;
+        t.replies.set(key, value);
+        assert.deepEqual(t.published.at(-1), [home, before, { kind: "saving", key }]);
+        await until(() => t.published.length === count + 2, "the settings command answers");
+        assert.deepEqual(t.published.at(-1), [home, reading, outcome]);
+        assert.deepEqual(t.replies.current(), { technical: reading.technical, style: reading.style });
+    }
+    await t.replies.close();
 }
 
 // The owner's lifetime over a fake run: [home] a home with the package's
@@ -169,18 +210,57 @@ async function lifetime(logic) {
     assert.equal(t.published.length, count, "a closed owner publishes no late reading");
 }
 
+async function writeLifetime(logic) {
+    const first = jarvisHome(fs.mkdtempSync(path.join(process.env.HOME, "first-")), tree);
+    const second = jarvisHome(fs.mkdtempSync(path.join(process.env.HOME, "second-")), tree);
+    const calls = [];
+    const t = owner(logic, (file, argv, options) => new Promise(resolve => calls.push({ options, resolve })), "/standin/kendex");
+    const reading = exited(0, config({ COMMUNICATION_TECHNICAL: "off", JARVIS_STYLE: "concise" }));
+    const saved = exited(0, JSON.stringify({ key: "JARVIS_STYLE", written: "fun", read: { value: "fun", layer: "root-settings" } }));
+    t.replies.select(first);
+    calls[0].resolve(reading);
+    await settle();
+    t.replies.request();
+    t.replies.set("style", "fun");
+    assert.equal(calls[1].options.signal.aborted, true, "the old read cannot overwrite a write");
+    calls[1].resolve(reading);
+    await settle();
+    assert.deepEqual(t.published.at(-1)[2], { kind: "saving", key: "style" }, "a late read cannot clear the pending result");
+    t.replies.set("technical", "on");
+    t.replies.request();
+    assert.equal(calls.length, 3, "reads and writes cannot overlap a write");
+    t.replies.select(second);
+    assert.equal(calls[2].options.signal.aborted, true, "a new home cancels the old write");
+    calls[2].resolve(saved);
+    await settle();
+    assert.deepEqual(t.published.at(-1), [second, { kind: "reading" }], "the old write's result never reaches either home");
+    calls[3].resolve(reading);
+    await settle();
+    t.replies.set("style", "fun");
+    const closed = t.replies.close();
+    assert.equal(calls[4].options.signal.aborted, true, "closing cancels the write");
+    const count = t.published.length;
+    calls[4].resolve(saved);
+    await closed;
+    assert.equal(t.published.length, count, "closing reaps the writer without publishing");
+}
+
 world(async () => {
     readings(Replies);
     await lifetime(Replies);
     await packageAnswers(Replies);
+    await packageWrites(Replies);
+    await writeLifetime(Replies);
     let controls = 0;
     const fails = async check => {
         await mutant(file, check.name, check.needle, check.replacement, logic => check.run(logic));
         controls++;
     };
     await fails({ name: "value-unjudged", needle: 'return accept(reading) ? reading : { kind: "unread", cause: "value" };', replacement: "return reading;", run: readings });
-    await fails({ name: "late-result", needle: "if (closed || own.selection !== selection) return;", replacement: "if (closed) return;", run: lifetime });
-    await fails({ name: "inherited-choice", needle: 'const env = { LANG: "C.UTF-8" };', replacement: 'const env = { ...environment, LANG: "C.UTF-8" };', run: packageAnswers });
+    await fails({ name: "late-result", needle: "if (closed || own.selection !== selection || own.controller.signal.aborted) return;",
+        replacement: "if (closed) return;", run: lifetime });
+    await fails({ name: "inherited-choice", needle: 'const env = { LANG: "C.UTF-8", ...extraEnv };', replacement: 'const env = { ...environment, LANG: "C.UTF-8", ...extraEnv };', run: packageAnswers });
+    await fails({ name: "read-back-discarded", needle: "[key]: answer.value", replacement: "[key]: answer.written", run: packageWrites });
     await fails({ name: "unread-logged-each-read", needle: ' && (last === null || last.kind !== "unread")', replacement: "", run: lifetime });
     await fails({ name: "read-once", needle: "        request() { read(); },\n", replacement: "        request() {},\n", run: packageAnswers });
     console.log("jarvis-replies: readings=" + READINGS.length + " controls=" + controls);
