@@ -66,6 +66,8 @@ const CASES = [
     ["refused: add-choice=voiceAccount reason=undeclared", /no longer offers that entry/],
     ["build failed: service: file:///fixture/Service.qml:12: No such type", /plugin could not start/],
     ["refused: restart=owed", /Restart VGS/],
+    ["refused: page-open=cancelled", /cancelled/],
+    ["refused: page-open=unsaved", /could not be saved/],
     ["hyprland: appearance declaration ignored for acme.example: already owned by acme.other", /Another plugin controls the window appearance/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: already set by acme.other:speed", /Another plugin controls this setting/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: want=at-most:2", /saved setting is invalid/],

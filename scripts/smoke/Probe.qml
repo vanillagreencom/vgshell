@@ -855,6 +855,7 @@ Scope {
     // How often the manager listing every plugin shares has changed, which
     // statusWriteReach reads around one status write.
     property int managerListingChanges: 0
+    property string setupNavigationResult: ""
     // Config commits user once per successful write. The chooser row arms
     // this observer only around Add, so a place-then-move pair counts twice.
     property bool chooserCounting: false
@@ -3928,6 +3929,18 @@ Scope {
             const entry = row === undefined ? undefined : row.status.find(shown => shown.key === key);
             return root.json([reply, changes, entry === undefined ? null : entry.value]);
         }
+        function setupLifecycleRead(id: string): string {
+            const row = Registry.managerListing.find(plugin => plugin.id === id);
+            if (row === undefined) return "absent";
+            const service = root.instance("service", id);
+            const scoped = service === null || service.shell === null ? null : service.shell.status.setupLifecycle;
+            return root.json({ manager: row.setupLifecycle, scoped: scoped, catalogChanges: root.managerListingChanges });
+        }
+        function setupNavigation(page: string, key: string): string {
+            root.setupNavigationResult = "";
+            return Plugins.openReference(page, "Setup/" + key, result => { root.setupNavigationResult = result; });
+        }
+        function setupNavigationReply(): string { return root.setupNavigationResult; }
         // The `sudo` capability of an instance: a grant of DURATION with no
         // `done`, answering its reply, or `absent` while the instance holds
         // no `sudo`.

@@ -545,6 +545,9 @@ Item {
                 warning.follow("step", true);
                 compare(warning.opened, true);
                 verify(warning.refusal !== "");
+                editor.visible = false;
+                compare(warning.opened, false, "hiding the row unmaps the modal without waiting for dismissal");
+                compare(warning.returning, false);
             } finally { editor.destroy(); }
         }
         name: "settingfield"

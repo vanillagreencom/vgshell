@@ -180,9 +180,8 @@ FocusScope {
     }
 
     function openWakeSetup(page, tab) {
-        const reply = shell.surfaces.openPage(page, tab);
-        problem = reply === "ok" ? "" : "VGS could not open wake source setup.";
-        if (reply !== "ok") console.warn("power pane: wake sources " + reply);
+        const reply = shell.surfaces.openPage(page, tab, result => { root.problem = Reply.line(result); });
+        problem = Reply.line(reply);
     }
 
     implicitWidth: Theme.size.window.width

@@ -75,6 +75,14 @@ Item {
         function onVisibleChanged() { if (!root.openerWindow.visible) root.returning = false; }
     }
     onOpenerWindowChanged: returning = false
+    Connections {
+        target: root.screenOwner
+        function onVisibleChanged() {
+            if (root.screenOwner.visible) return;
+            root.returning = false;
+            modal.shown = false;
+        }
+    }
 
     IconButton {
         id: mark

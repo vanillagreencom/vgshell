@@ -1471,20 +1471,34 @@ for (const [label, needle, replacement] of [
 // openReference runs as Plugins.qml holds it, against stand-ins for the
 // core edit route and the Settings page.
 const PLUGINS = fs.readFileSync(path.join(CORE, "Plugins.qml"), "utf8");
-function referenceSuite(source, check) {
+function referenceSuite(source, hostSource, check) {
     const pageReference = load(path.join(__dirname, "..", "shell", "Commons", "PageReference.js"));
-    const functions = runnerFunction(source, "openReference(page, tab, done)");
+    const functions = [runnerFunction(source, "openReference(page, tab, done)"),
+        runnerFunction(source, "openSettingsPage(page, tab, done)"),
+        runnerFunction(hostSource, "summon(id, payloadJson, origin)"),
+        runnerFunction(hostSource, "callOpen(id, instance, payloadJson, done)")].join("\n");
     const gone = "refused: file=\"/home/me/a.pdf\" reason=missing";
     const busy = "refused: tui=core/edit reason=busy-other";
-    // STEP runs against a route that answers EDIT to the edit and PAGE to
-    // the Settings page; ENDS is the answers the file route then ends in.
+    // EDIT answers the edit route, PAGE answers the reused Settings window,
+    // and ENDS are replies the accepted operation delivers later.
     const scenario = (call, edit, page, ends) => {
         const seen = { edits: [], pages: [], done: [], atCall: null };
         let route = null;
         const sandbox = vm.createContext({
             PageReference: pageReference,
+            PluginLogic: load(LOGIC),
             Capabilities: { tuis: { edit: (file, line, done) => { seen.edits.push([file, line, typeof done]); route = done; return edit; } } },
-            openSettingsPage: (name, tab) => { seen.pages.push([name, tab]); return page; },
+            Registry: { has: () => true, isEnabled: () => true, managerId: "vgs.settings" },
+            kind: "window", requests: { "vgs.settings": {} }, closingReaders: {}, reopeners: {},
+            instances: { "vgs.settings": { open: (json, done) => {
+                const payload = JSON.parse(json);
+                seen.pages.push([payload.plugin, payload.tab || ""]);
+                route = done;
+                return page;
+            } } },
+            route: (verb, kind, id, json, origin) => sandbox[verb](id, json, origin),
+            focusOpen: () => {},
+            drop: () => { throw new Error("recoverable page result dropped the window"); },
             finished: answer => seen.done.push(answer),
         });
         vm.runInContext(functions, sandbox);
@@ -1505,8 +1519,11 @@ function referenceSuite(source, check) {
             { reply: "refused: edit=a/../x reason=parent", edits: [["/home/me/a.pdf", undefined, "function"]], pages: [], atCall: [], done: [] }],
         ["a file with no done hands the route none", "openReference(\"" + file + "\", \"\")", "ok", "ok", [],
             { reply: "ok", edits: [["/home/me/a.pdf", undefined, "undefined"]], pages: [], atCall: [], done: [] }],
-        ["a Settings page's ok is its end, so its done is called at once", "openReference(\"acme.models\", \"Setup\", finished)", "ok", "ok", [],
+        ["an immediate Settings open completes once", "openReference(\"acme.models\", \"Setup\", finished)", "ok", "ok", [],
             { reply: "ok", edits: [], pages: [["acme.models", "Setup"]], atCall: ["ok"], done: ["ok"] }],
+        ...["ok", "refused: page-open=cancelled"].map(outcome =>
+            ["a pending Settings open completes later: " + outcome, "openReference(\"acme.models\", \"Setup/model\", finished)", "ok", "ok pending=unsaved", [outcome],
+                { reply: "ok pending=unsaved", edits: [], pages: [["acme.models", "Setup/model"]], atCall: [], done: [outcome] }]),
         ["a Settings page that is refused ends no done", "openReference(\"acme.models\", \"\", finished)", "ok", "unknown: acme.models", [],
             { reply: "unknown: acme.models", edits: [], pages: [["acme.models", ""]], atCall: [], done: [] }],
         ["a Settings page with no done answers its reply", "openReference(\"acme.models\", \"\")", "ok", "ok", [],
@@ -1515,18 +1532,19 @@ function referenceSuite(source, check) {
     for (const [name, call, edit, page, ends, expected] of rows)
         check("Plugins openReference: " + name, scenario(call, edit, page, ends), expected);
 }
-referenceSuite(PLUGINS, report);
-// Each control drops one hand-over from a copy of Plugins: a file's open
-// that is handed no done, and a Settings page that ends no done.
-for (const [label, needle, replacement] of [
-    ["a file's open is handed no done", "return Capabilities.tuis.edit(file, undefined, done);", "return Capabilities.tuis.edit(file);"],
-    ["a Settings page ends no done", "if (reply === \"ok\" && done !== undefined) done(reply);", ""],
-    ["a refused Settings page still ends its done", "if (reply === \"ok\" && done !== undefined) done(reply);", "if (done !== undefined) done(reply);"],
+referenceSuite(PLUGINS, SUMMON_HOST, report);
+for (const [layer, label, needle, replacement] of [
+    ["plugins", "a file's open is handed no done", "return Capabilities.tuis.edit(file, undefined, done);", "return Capabilities.tuis.edit(file);"],
+    ["plugins", "the Settings caller's done is dropped", "return openSettingsPage(page, tab, done);", "return openSettingsPage(page, tab);"],
+    ["host", "a pending or refused Settings page ends its done at once", "if (reply === \"ok\" && done !== undefined) done(reply);", "if (done !== undefined) done(reply);"],
 ]) {
-    report("control: " + label + ": the text to replace occurs once", PLUGINS.split(needle).length - 1, 1);
+    const source = layer === "host" ? SUMMON_HOST : PLUGINS;
+    report("control: " + label + ": the text to replace occurs once", source.split(needle).length - 1, 1);
+    const changed = source.replace(needle, () => replacement);
     let red = 0;
     try {
-        referenceSuite(PLUGINS.replace(needle, () => replacement), (name, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) red += 1; });
+        referenceSuite(layer === "plugins" ? changed : PLUGINS, layer === "host" ? changed : SUMMON_HOST,
+            (name, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) red += 1; });
     } catch (e) {
         red += 1;
     }
@@ -1550,7 +1568,7 @@ function frameSuite(plugins, runner, check) {
         let route;
         const widget = {};
         const sandbox = vm.createContext({
-            Logic: load(LOGIC), Error: Error, item: widget,
+            Logic: load(LOGIC), Reply: SSH_REPLY, Error: Error, item: widget,
             built: { "bar:DP-1": [{ instance: {} }, { instance: widget }] },
             console: { warn: () => {} },
             finished: answer => seen.done.push(answer),

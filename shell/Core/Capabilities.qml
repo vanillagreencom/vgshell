@@ -241,7 +241,7 @@ Singleton {
             toggle: (kind, payloadJson, anchor) => root.surfaceRoute(ctx, "toggle", kind, payloadJson, anchor),
             openPage: (page, tab, done) => {
                 const reply = Plugins.openReference(page, tab, tuis.guarded(ctx, done, "surfaces=openPage"));
-                if (reply !== "ok") console.warn("surfaces: openPage " + reply);
+                if (!Reply.isOk(reply)) console.warn("surfaces: openPage " + reply);
                 return reply;
             }
         }),

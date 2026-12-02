@@ -719,6 +719,34 @@ Item {
             list.current = list.shown.findIndex(plugin => plugin.id === "acme.home"); list.openCurrent(Qt.TabFocusReason);
             compare(pageOf(window).tab, "Setup");
         }
+        function test_setup_summon_waits_for_the_edit_decision_data() {
+            return [{ tag: "cancel", choice: "cancel", reply: "refused: page-open=cancelled", destination: "acme.optional/Settings" },
+                { tag: "discard", choice: "discard", reply: "ok", destination: "acme.todo/Setup" }];
+        }
+        function test_setup_summon_waits_for_the_edit_decision(data) {
+            fakeManager.plugins = root.rows().map(row => row.id !== "acme.optional" ? row : Object.assign({}, row, {
+                schema: { count: { type: "number", label: "Count" } }, settings: { count: 10 },
+                fieldRows: PluginLogic.fieldRows({ count: { type: "number", label: "Count" } }, {})
+            }));
+            const window = opened();
+            window.openPlugin("acme.optional", Qt.OtherFocusReason);
+            const edit = onTab(window, TextField).find(item => item.visible);
+            verify(edit !== undefined);
+            edit.text = "20";
+            tryCompare(pageOf(window), "dirty", true);
+            const answers = [];
+            compare(window.open('{"plugin":"acme.todo","tab":"Setup/model"}', reply => answers.push(reply)), "ok pending=unsaved");
+            compare(answers, []);
+            compare(window.shownPage, "acme.optional/Settings");
+            window.answer(data.choice);
+            compare(answers, [data.reply]);
+            compare(window.shownPage, data.destination);
+            if (data.choice === "discard") {
+                tryVerify(() => pageOf(window).revealedRow !== null);
+                compare(pageOf(window).revealedRow.statusKey, "model");
+                tryCompare(window, "sliding", true);
+            }
+        }
         function test_requested_tab_and_row_readiness_data() {
             return [
                 { tag: "required row", id: "acme.todo", row: true, asked: "", tab: "Setup" },

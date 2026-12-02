@@ -1418,8 +1418,21 @@ setup_warning_follow() {
   click "$x" "$y"
 }
 expect "the fixture publishes unfinished setup" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+setup_listing() { ipc smoke setupLifecycleRead acme.status; }
+setup_listing_count() { setup_listing | jq -r .catalogChanges; }
+setup_lifecycle_agrees() { setup_listing | jq -c '.manager == .scoped and .manager.startState == "running"'; }
+expect_poll "the scoped and catalog lifecycles agree for the built service" true setup_lifecycle_agrees
+setup_catalog_before="$(setup_listing_count)"
+expect "the fixture panel can open independently of the service" ok ipc shell summon panel acme.status '{}'
+expect "the fixture panel can close independently of the service" ok ipc shell hide panel acme.status
+expect "panel open and close do not republish the manager catalog" "$setup_catalog_before" setup_listing_count
 settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not be clicked"
 expect_poll "pointer opens a native warning with an exact setup link" linked setup_warning_read
+expect "the Plugins summon can replace the field page with its list" ok ipc shell summon window vgs.settings '{}'
+expect_poll "leaving the owning field page unmaps the warning without Escape" absent setup_warning_read
+settings_page_open acme.status
+settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not reopen"
+expect_poll "the field warning reopens on its visible row" linked setup_warning_read
 type_keys -k Escape || fail "Escape did not reach the warning"
 expect_poll "Escape unmaps the warning modal" absent setup_warning_read
 expect_poll "Escape returns to the available warning icon" True setup_warning_focus
@@ -1499,6 +1512,13 @@ expect "choosing the Device's Custom… writes no configuration" "$device_change
 expect_poll "the Device's custom editor opens on the unset value" '[true, ""]' device_custom
 expect "a custom device is typed into the editor" edited edit_device_custom "hw:2"
 expect "a typed custom device is not written before Enter" "$device_changes" config_changes
+expect "the real summon host reports an unsaved Setup navigation as pending" 'ok pending=unsaved' \
+  ipc smoke setupNavigation acme.bare required-tools
+expect "a pending summon has not completed" '' ipc smoke setupNavigationReply
+expect "cancelling the prompt takes no immediate reply" '' \
+  ipc smoke invokeInstance window vgs.settings answer cancel
+expect_poll "the original Setup caller receives cancellation" 'refused: page-open=cancelled' ipc smoke setupNavigationReply
+expect "the editor stays on the source Settings page" '"acme.status/Settings"' settings_shown
 type_keys -k Return || fail "sending Return to the custom device failed"
 expect_poll "the typed custom device saves" '"hw:2"' user_device
 expect_poll "the saved custom device reads as Custom… with its text in the editor" '[[2, "Custom\u2026", "hw:2", true], [true, "hw:2"]]' device_custom_state

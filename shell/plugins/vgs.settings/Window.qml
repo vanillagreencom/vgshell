@@ -231,7 +231,7 @@ FocusScope {
         if (page === "" || rowOf(page) !== null) return;
         const gone = page;
         // Its fields went with its row, so nothing is left to ask about.
-        pending = null;
+        cancelLeave();
         askedFrom = null;
         showList();
         notice = gone + " is no longer listed.";
@@ -239,9 +239,10 @@ FocusScope {
 
     // Run `then`, which leaves the shown plugin page: now when the page
     // holds no unsaved edit, else once the prompt is answered Save or
-    // Discard. Answers whether it ran now.
-    function leave(then) {
+    // Discard. A waiting summon can report why its continuation did not run.
+    function leave(then, cancelled) {
         if (!detail.dirty) {
+            cancelLeave();
             then();
             return true;
         }
@@ -249,13 +250,22 @@ FocusScope {
             askedFrom = root.Window.activeFocusItem;
             askedReason = askedFrom !== null && askedFrom.focusReason !== undefined ? askedFrom.focusReason : Qt.OtherFocusReason;
         }
-        pending = then;
+        const previous = pending;
+        pending = { run: then, cancel: cancelled };
+        if (previous !== null && previous.cancel !== undefined) previous.cancel("cancelled");
         return false;
+    }
+
+    function cancelLeave() {
+        const previous = pending;
+        pending = null;
+        if (previous !== null && previous.cancel !== undefined) previous.cancel("cancelled");
     }
 
     // The prompt's answer: `save`, `discard` or `cancel`.
     function answer(choice) {
         const then = pending;
+        if (then === null) return;
         const left = choice === "save" ? detail.save() : choice === "discard";
         if (choice === "discard") detail.discard();
         // A refused key takes the keyboard to its field; else it returns
@@ -264,7 +274,8 @@ FocusScope {
         pending = null;
         if (held && askedFrom !== null) askedFrom.forceActiveFocus(askedReason);
         askedFrom = null;
-        if (left) then();
+        if (left) then.run();
+        else if (then.cancel !== undefined) then.cancel(choice === "save" ? "unsaved" : "cancelled");
     }
 
     // Open ROW, a user line a Keys row cites, at its line in the user's
@@ -347,7 +358,7 @@ FocusScope {
         return reply;
     }
 
-    function open(payloadJson) {
+    function open(payloadJson, done) {
         const payload = JSON.parse(payloadJson === "" ? "{}" : payloadJson);
         if (payload === null || typeof payload !== "object" || Array.isArray(payload))
             throw new Error("payload must be a JSON object, got " + payloadJson);
@@ -360,15 +371,8 @@ FocusScope {
         // Each open reads the system again: a scan asked for while one runs
         // starts when it ends, so `ok` and `busy` both mean a fresh one.
         shell.manager.rescan();
-        if (payload.tab !== undefined && PageReference.place(payload.tab).tab === "Setup" && rowOf(payload.plugin) !== null)
-            return openPlugin(payload.plugin, Qt.OtherFocusReason, payload.tab);
-        // A summon of the page already shown leaves nothing; it shows the
-        // tab the summon names.
-        if (page !== "" && payload.plugin === page) {
-            show(page, Qt.OtherFocusReason, payload.tab);
-            return;
-        }
-        leave(() => {
+        const setup = payload.tab !== undefined && PageReference.place(payload.tab).tab === "Setup";
+        const place = () => {
             sliding = false;
             notice = "";
             if (payload.plugin === undefined) showList(Qt.OtherFocusReason);
@@ -377,10 +381,25 @@ FocusScope {
                 notice = "No plugin named " + payload.plugin + " is available.";
             } else show(payload.plugin, Qt.OtherFocusReason, payload.tab);
             Qt.callLater(() => { root.sliding = true; });
-        });
+        };
+        // A summon of the page already shown leaves nothing.
+        if (page !== "" && payload.plugin === page) {
+            cancelLeave();
+            place();
+            return "ok";
+        }
+        let deferred = false;
+        const opened = leave(() => {
+            const missing = payload.plugin !== undefined && rowOf(payload.plugin) === null;
+            place();
+            if (setup && deferred && done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
+        }, !setup || done === undefined ? undefined : reason => done("refused: page-open=" + reason));
+        deferred = !opened;
+        return opened || !setup ? "ok" : "ok pending=unsaved";
     }
 
     function close() {
+        cancelLeave();
         closed = true;
         shell.manager.viewPage("", "");
     }
