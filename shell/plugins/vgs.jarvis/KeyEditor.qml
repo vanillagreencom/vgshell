@@ -25,6 +25,7 @@ Item {
     id: root
 
     property var shell: null
+    property var replyChoice: null
     required property Item accounts
     required property Item keys
 
@@ -126,6 +127,7 @@ Item {
     }
 
     function handle(press, done) {
+        if (press.key === "replyChoices" && replyChoice !== null) return replyChoice(press);
         if (press.action === "save") return save(press, done);
         if (press.action === "cancel") return cancel(press);
         // Any other open starts no Provider choice, so its Cancel puts

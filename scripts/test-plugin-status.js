@@ -299,7 +299,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     Conversation: load(path.join(JARVIS, "Conversation.js")), conversationLog: [], conversationStarted: 0,
                     outputTail: "", cause: "", childSerial: 1,
                     lifetime: { kind: "starting" }, sessionState: protocol.Session.initial(),
-                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, repliesShown: null,
+                    setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, repliesShown: null, replyWritesReady: false,
                     localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null }, mainReach: null,
                     voiceProvider: world.shell.settings.voiceProvider, accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } }, audioHealth: { kind: "reading" },
                     echoCancel: null, echoRefreshPending: false,

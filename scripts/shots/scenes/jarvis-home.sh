@@ -19,14 +19,15 @@ scene_jarvis-home_ships() { [[ $manager_scene == settings && $has_tab_pages == t
 # a satellite of jarvis-main: an update, an AGENTS.md over its budget and
 # the instructions, as the tree words them. A tree with the Replies rows
 # reads the home's Technical and Style from its kendex.settings.toml
-# through the package's own jarvis-env.sh config, then shows them as a
-# satellite's.
+# through the package's own jarvis-env.sh config. Writable Replies draw
+# on Settings in both planted roles. Older trees draw them on Details.
 scene_jarvis-home() { # MODE
   local config="$home/.config/vgshell/shell.json" folder="$home/jarvis-instructions" label rows key value kind role
-  local instructions=false package=false replies=false
+  local instructions=false package=false replies=false reply_choices=false
   grep -q '^function instructionsRow' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && instructions=true
   grep -q '^function packageStep' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && package=true
   grep -q '^function replyRows' "$repo/shell/plugins/vgs.jarvis/SetupGate.js" && replies=true
+  tree_has shell/plugins/vgs.jarvis/manifest.json '"replyChoices":' && reply_choices=true
   rm -rf -- "${folder:?}"
   if "$instructions"; then
     "$node_bin" -e 'require(process.argv[1]).jarvisHome(process.argv[2], process.argv[3], { lock: false })' \
@@ -66,8 +67,11 @@ AGENTS
   expect_poll "the Jarvis page is shown" '"vgs.jarvis"' settings_page
   page_details
   expect_poll "the Jarvis page shows its daemon ready" True jarvis_page_ready
-  if "$replies"; then
-    # The daemon's own read of the home's choices, on Jarvis main.
+  # Read the daemon's own values before planting the two roles below.
+  if "$reply_choices"; then
+    expect_poll "Technical reads the home's choice" On jarvis_home_reply_text technical
+    expect_poll "Style reads the home's choice" Friendly jarvis_home_reply_text style
+  elif "$replies"; then
     expect_poll "Technical reads the home's choice" On jarvis_status_text technical
     expect_poll "Style reads the home's choice" Friendly jarvis_status_text style
     jarvis_label_shot "jarvis-home-$1-replies-main" "$(jarvis_status_label technical)" 96
@@ -117,15 +121,18 @@ JSDRIFT
       jarvis_label_shot "jarvis-home-$1-drift-$kind" "$(jarvis_status_label "$key")" 96
     done
     for role in main satellite; do
-      rows="$(jarvis_home_setup_rows "$folder" "$role")" || { fail "the Setup rows as $role are unreadable"; continue; }
+      rows="$(jarvis_home_setup_rows "$folder" "$role" "$reply_choices")" || { fail "the Setup rows as $role are unreadable"; continue; }
       while IFS=$'\t' read -r key value; do
-        expect "the Setup $key row as $role publishes" ok ipc smoke heldStatusSet "$key" "$value"
+        expect "the Setup $key row as $role publishes" ok held_status_set "$key" "$value"
       done <<<"$rows"
       # The first screen of Setup, then the Home folder step, which sorts
       # after the open and optional rows once it reads Done.
       jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Setup
       jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label setupHome)" 96
-      if [[ $role == satellite ]] && "$replies"; then
+      if "$reply_choices"; then
+        jarvis_home_reply_shot "jarvis-home-$1-replies-$role"
+        page_setup
+      elif [[ $role == satellite ]] && "$replies"; then
         page_details
         jarvis_label_shot "jarvis-home-$1-replies-satellite" "$(jarvis_status_label technical)" 96
         page_setup
@@ -151,10 +158,10 @@ JSDRIFT
 # FOLDER, KEY TAB JSON a line, shaped by the tree's own SetupGate: a
 # package update, an AGENTS.md over its budget and the instructions, with
 # the role row; a tree with the Replies rows adds them as that role's.
-jarvis_home_setup_rows() { # FOLDER ROLE
-  "$node_bin" - "$repo" "$1" "$2" <<'JSSETUPROLE'
+jarvis_home_setup_rows() { # FOLDER ROLE REPLY_CHOICES
+  "$node_bin" - "$repo" "$1" "$2" "$3" <<'JSSETUPROLE'
 const path = require("node:path");
-const [tree, folder, role] = process.argv.slice(2);
+const [tree, folder, role, replyChoices] = process.argv.slice(2);
 const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
 const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
 const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
@@ -171,8 +178,11 @@ if (typeof gate.packageStep === "function") {
     const values = gate.readiness({ kind: "answered", causes }, home, undefined, copy);
     Object.assign(rows, { setup: values.setup, setupHome: values.setupHome, setupPackage: gate.packageStep("behind", true, copy),
         startText: gate.startTextStep(size, causes, home, copy), instructions: gate.instructionsRow(shown, causes, home, copy) });
-    if (typeof gate.replyRows === "function")
-        Object.assign(rows, gate.replyRows({ kind: "read", technical: "on", style: "friendly" }, copy));
+    if (typeof gate.replyRows === "function") {
+        const reading = { kind: "read", technical: "on", style: "friendly" };
+        if (replyChoices === "true") rows.replyChoices = gate.replyRows(reading, copy, role === "main", null);
+        else Object.assign(rows, gate.replyRows(reading, copy));
+    }
 } else {
     // The Home folder step as the older Service.qml composed it: the
     // budget caution and the update on the one required step.
@@ -182,6 +192,29 @@ if (typeof gate.packageStep === "function") {
 }
 for (const [key, value] of Object.entries(rows)) console.log(key + "\t" + JSON.stringify(value));
 JSSETUPROLE
+}
+
+# The effective reading of one row in the live Replies list.
+jarvis_home_reply_text() { # ID
+  ipc smoke jarvisProcess | py_reply 'import json,sys
+rows=json.load(sys.stdin)["status"].get("replyChoices", [])
+row=next((row for row in rows if row["id"] == sys.argv[1]), {})
+print(row.get("state", {}).get("text", "pending"))' "$1"
+}
+jarvis_home_reply_drawn() {
+  local box
+  box="$(ipc smoke windowGeometry "$settings_kind" vgs.settings DisplayedText Technical)" || return
+  if [[ $box == \[* ]]; then echo drawn; else printf '%s\n' "$box"; fi
+}
+jarvis_home_reply_shot() { # NAME
+  local before="$failures"
+  settings_tab_click Settings || { fail "the click on the Jarvis Settings tab failed"; return 1; }
+  shots_baseline_safety expect_poll "the Jarvis Settings tab is shown for Replies" Settings settings_tab_text
+  # The Settings view builds the rows below the fold after its first frame.
+  shots_baseline_safety expect_poll "the Jarvis Replies rows are drawn" drawn jarvis_home_reply_drawn
+  if [[ $failures == "$before" ]]; then
+    jarvis_label_shot "$1" Technical 96
+  fi
 }
 
 # "lines" once the Home folder step draws a reading's line.

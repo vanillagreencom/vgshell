@@ -1159,4 +1159,23 @@ try {
         }
     }
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
+
+// Replies accepts only the setting's choices and binds an effective value
+// to the reading it accompanies. Neither command output nor paths cross.
+{
+    const press = { ...intent, intent: "reply-set", home: replies.home };
+    for (const [key, choices] of [["technical", ["off", "on"]], ["style", ["concise", "friendly", "fun"]]])
+        for (const value of choices)
+            assert.equal(Protocol.accept(changed(press, { key, value }), "shell").value, value);
+    for (const fields of [{ key: "technical", value: "fun" }, { key: "style", value: "on" },
+        { key: "PATH", value: "off" }, { key: "technical", value: "on", home: "" }])
+        assert.throws(() => Protocol.accept(changed(press, fields), "shell"), /protocol=reply-set/);
+
+    const saved = { kind: "saved", key: "style", written: "fun", value: "concise", layer: "private-file" };
+    for (const write of [saved, { kind: "saving", key: "technical" }, { kind: "refused", key: "style", cause: "unread-after-write" }])
+        assert.deepEqual(JSON.parse(JSON.stringify(Protocol.accept(changed(replies, { write }), "daemon").write)), write);
+    for (const write of [{ ...saved, layer: "environment" }, { ...saved, value: "friendly" }, { ...saved, written: "on" },
+        { ...saved, file: "private-path" }, { kind: "refused", key: "style", cause: "private-path" }])
+        assert.throws(() => Protocol.accept(changed(replies, { write }), "daemon"), /protocol=reply-write/);
+}
 console.log("test-jarvis-protocol: ok cases=" + cases.length + " controls=" + controls);

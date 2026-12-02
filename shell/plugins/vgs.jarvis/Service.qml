@@ -149,6 +149,9 @@ Item {
     // The daemon's last replies message, null before one: its rows show it
     // only while it ran for the home the daemon judges now.
     property var repliesShown: null
+    readonly property bool replyWritesReady: shell !== null && !locked && lifetime.kind === "ready" && cause === "" && child.running
+        && mainReach !== null && mainReach.kind === "main"
+    onReplyWritesReadyChanged: if (shell !== null && !destroying) publishReplies()
     // The Voice step's last published value, which shapes the Local voice
     // row (SetupGate.localVoiceStep).
     property var voiceStep: Gate.readiness({ kind: "checking" }).setupVoice
@@ -607,7 +610,7 @@ Item {
         taskResponse = null;
         const idle = StatusPublication.write(shell.status, "tasks", 0);
         if (!shell.status.isOk(idle)) throw new Error("jarvis: " + idle);
-        for (const key of ["instructions", "startText", "technical", "style"]) {
+        for (const key of ["instructions", "startText"]) {
             const unread = StatusPublication.write(shell.status, key, { hidden: true });
             if (!shell.status.isOk(unread)) throw new Error("jarvis: " + unread);
         }
@@ -1146,13 +1149,17 @@ Item {
     // home the daemon judges now (homeMessage.current).
     function publishReplies() {
         const reading = repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null;
-        const rows = Gate.replyRows(reading, Gate.copyOf(mainReach));
-        for (const key of ["technical", "style"]) {
-            const reply = StatusPublication.write(shell.status, key, rows[key]);
-            if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
-            if (reply !== "ok") return false;
-        }
-        return true;
+        const rows = Gate.replyRows(reading, Gate.copyOf(mainReach), replyWritesReady, reading === null ? null : repliesShown.write || null);
+        const reply = StatusPublication.write(shell.status, "replyChoices", rows);
+        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+        return reply === "ok";
+    }
+
+    function replyChoice(press) {
+        if (!replyWritesReady || repliesShown === null || repliesShown.home !== homeMessage.current)
+            return "refused: action=replyChoices reason=not-offered";
+        send({ type: "intent", intent: "reply-set", home: homeMessage.current, key: press.row, value: press.action });
+        return "ok";
     }
 
     function ownerAskOperation() {
@@ -1983,6 +1990,7 @@ Item {
     Jarvis.KeyEditor {
         id: keyEditor
         shell: root.shell
+        replyChoice: press => root.replyChoice(press)
         accounts: accountReader
         keys: keyReader
         // A replaced or removed key that a conversation uses ends it, so no

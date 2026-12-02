@@ -218,7 +218,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
 
     function teardown(reason) {
         if (drift !== null) drift.close();
-        if (replies !== null) replies.close();
+        const repliesClosed = replies?.close();
         if (ownerAsks !== null) ownerAsksClosed = ownerAsks.close();
         if (satellite !== null) satelliteClosed = satellite.close();
         if (voice !== null) voice.close();
@@ -244,7 +244,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         const released = audio.close(reason);
         if (audit !== null) audit.close();
         if (tasks !== null) tasks.close();
-        return released;
+        return Promise.all([released, repliesClosed]);
     }
 
     function fatal(error) {
@@ -472,10 +472,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
 
     // The reply choices of the home they were read in, bound by the
     // service to its own Home folder setting as the drift reading is.
-    function publishReplies(folder, reading) {
+    function publishReplies(folder, reading, result = null) {
         if (ending || context === null) return;
         write({ v: 1, type: "replies", gen: runner.state.gen, revision: context.revision,
-            home: folder === null ? "" : Home.relativeHome(folder, process.env.HOME), replies: reading });
+            home: folder === null ? "" : Home.relativeHome(folder, process.env.HOME), replies: reading,
+            ...(result === null ? {} : { write: result }) });
     }
 
     // The wall time of the last finished drift reading, which spaces the
@@ -653,6 +654,12 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     drift.request();
                     continue;
                 }
+                if (message.type === "intent" && message.intent === "reply-set") {
+                    intentIdentity(message);
+                    if (homeFolder.state.kind === "ready" && message.home === Home.relativeHome(homeFolder.state.path, process.env.HOME))
+                        replies.set(message.key, message.value, context.locked ? "locked" : satellite.main() ? null : "main-only");
+                    continue;
+                }
                 if (message.type === "intent" && message.intent === "task-open") {
                     intentIdentity(message);
                     void (context.locked ? Promise.resolve("session-locked") : tasks.open(message.task)).then(answer => {
@@ -812,7 +819,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         store: at => storeRecord("home-drift", "home-drift.json", { checkedAt: at }),
                         publish: publishDrift, log: diagnostic });
                     replies = Replies.create({ run: Child.run, environment: process.env, accept: Protocol.replies,
-                        publish: publishReplies, log: diagnostic });
+                        publish: publishReplies, log: diagnostic, kendex: () => commandFile("kendex"), acceptWrite: Protocol.replyWrite });
                     const auditFailures = rows => {
                         if (!ending) write({ v: 1, type: "audit-failures", gen: runner.state.gen,
                             revision: context.revision, rows });
