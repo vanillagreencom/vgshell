@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # loads: scripts/nested-slot.sh -- the controls read the slot script beside them
+# loads: scripts/run-unit.sh -- the launcher controls copy the starter into their fixture
 """Drive the production gate with private kernel readings and FIFO barriers.
 
 No host load is generated or real slot taken. The copied wrapper keeps its
 admission logic. Its children wait on explicit release messages from the test.
 """
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import select
@@ -315,3 +317,173 @@ except AssertionError as error:
     print("  ok    control: first-come first-served without exclusivity fails admission")
 else:
     raise AssertionError("first-come first-served without exclusivity passed admission")
+
+ITEM = "VGS-2831"
+REFUSED = "requires-other-row"
+ACCEPTED = "example,other-example"
+
+STAND_IN = """\
+#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+
+tool = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with Path(os.environ['FIXTURE_EVENTS']).open('a') as events:
+    print(json.dumps([tool, os.getcwd(), args]), file=events)
+if tool == 'qml-smoke.sh':
+    sys.exit(0 if args == ['--rows', 'example,other-example', '--list-rows'] else 2)
+"""
+
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = root
+        self.lanes = root / "lanes"
+        self.tree = self.lanes / ITEM.lower()
+        self.tmp = self.tree / "tmp"
+        self.tmp.mkdir(parents=True)
+        self.starter = root / "commands/run-unit.sh"
+        self.starter.parent.mkdir()
+        self.slot = self.starter.with_name("nested-slot.sh")
+        self.slot.touch()
+        self.events = root / "events.jsonl"
+        tools = root / "bin"
+        tools.mkdir()
+        # Keep real service tools out of PATH even if a launch command changes.
+        for tool in ("date", "git", "mkdir", "realpath"):
+            (tools / tool).symlink_to(Path("/usr/bin") / tool)
+        self.smoke = self.tree / "scripts/qml-smoke.sh"
+        setup = self.tree / ".agents/skills/orch/scripts/setup"
+        self.runtime = setup.with_name("orch-runtime")
+        for stand_in in (tools / "systemd-run", self.smoke, setup, self.runtime):
+            stand_in.parent.mkdir(parents=True, exist_ok=True)
+            stand_in.write_text(STAND_IN)
+            stand_in.chmod(0o755)
+        self.env = {
+            "PATH": str(tools),
+            "HOME": str(root),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_STATE_HOME": str(root / "state"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "VGS_TEST_RUN": "1",
+            "FIXTURE_EVENTS": str(self.events),
+        }
+        self.git("init", "-q", "--template=")
+        self.source = replace_once(
+            (SCRIPTS / "run-unit.sh").read_text(),
+            "base_root=/home/method/dev/.worktrees/vgshell",
+            "base_root=" + shlex.quote(str(self.lanes)),
+        )
+
+    def git(self, *args):
+        return subprocess.run(
+            ["/usr/bin/git", *args], cwd=self.tree, env=self.env,
+            check=True, capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+
+    def commit(self, subject):
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def run(self, kind, tree, *args, source=None, **flags):
+        self.starter.write_text(self.source if source is None else source)
+        self.events.write_text("")
+        result = subprocess.run(
+            ["/usr/bin/bash", self.starter, kind, ITEM, tree, *args],
+            cwd=self.root, env=self.env | flags, capture_output=True, text=True, timeout=10,
+        )
+        return result, [json.loads(line) for line in self.events.read_text().splitlines()]
+
+    def assert_service(self, result, event, *args):
+        assert result.returncode == 0, result.stderr
+        tool, _, argv = event
+        assert tool == "systemd-run", event
+        command_start = argv.index("/usr/bin/bash")
+        options = argv[:command_start]
+        assert {
+            "--user", "--slice=agents.slice", "--collect", "--expand-environment=no",
+            "--setenv=NESTED_SLOTS=4", "--setenv=NESTED_SLOT_HELD=0",
+            f"--working-directory={self.tree}",
+        }.issubset(options), options
+        unit = options[options.index("--unit") + 1]
+        assert unit.startswith(f"{ITEM}-"), unit
+        assert result.stdout.strip() == f"unit={unit}", result.stdout
+        assert argv[command_start:] == ["/usr/bin/bash", str(self.slot), "--item", ITEM, *args], argv
+
+
+def assert_rows_refused(result, events, tree, out):
+    assert result.returncode == 2, "run accepted a refused row selection"
+    assert events == [["qml-smoke.sh", str(tree), ["--rows", REFUSED, "--list-rows"]]], events
+    assert not out.exists(), out
+
+
+def check_rows(world):
+    out = world.tmp / "row log"
+    result, events = world.run("rows", world.tree, ACCEPTED, out,
+                               RUN_UNIT_EXCLUSIVE="1", RUN_UNIT_OWNER_FAULT="1")
+    preflight, service = events
+    assert preflight == ["qml-smoke.sh", str(world.tree), ["--rows", ACCEPTED, "--list-rows"]], preflight
+    world.assert_service(result, service, "--tests", f"rows:{ACCEPTED}", "--exclusive", "--owner-fault",
+                         "--", str(world.smoke), "--rows", ACCEPTED, "--log-dir", str(out))
+
+    out = world.tmp / "refused"
+    result, events = world.run("rows", world.tree, REFUSED, out)
+    assert_rows_refused(result, events, world.tree, out)
+
+    # Preserve the real preflight and ignore only its failure on the copy.
+    check = 'scripts/qml-smoke.sh --rows "$rows" --list-rows >/dev/null)'
+    mutant = replace_once(world.source, check, check + " || true")
+    result, events = world.run("rows", world.tree, REFUSED, out, source=mutant)
+    assert result.returncode == 0 and events[-1][0] == "systemd-run", (result, events)
+    try:
+        assert_rows_refused(result, events, world.tree, out)
+    except AssertionError as error:
+        assert str(error) == "run accepted a refused row selection", error
+        print("  ok    control: ignoring row refusal fails the Home starter check")
+    else:
+        raise AssertionError("ignoring row refusal passed the Home starter check")
+
+
+def check_tree_and_output(world):
+    outside = world.root / "outside"
+    outside.mkdir()
+    escape = world.tmp / "escape"
+    escape.symlink_to(outside, target_is_directory=True)
+    result, events = world.run("rows", world.tree, ACCEPTED, escape / "out")
+    assert result.returncode == 2 and not events, (result, events)
+    assert not (outside / "out").exists()
+
+    # Keep both the expected lane name and a real checkout behind the alias.
+    outside_tree = outside / world.tree.name
+    world.tree.rename(outside_tree)
+    world.tree.symlink_to(outside_tree, target_is_directory=True)
+    try:
+        result, events = world.run("rows", world.tree, ACCEPTED, world.tmp / "out")
+        assert result.returncode == 2 and not events, (result, events)
+        assert not (outside_tree / "tmp/out").exists()
+    finally:
+        world.tree.unlink()
+        outside_tree.rename(world.tree)
+
+
+def check_validate(world):
+    base = world.commit("base")
+    changed = world.commit("changed")
+    result, events = world.run("validate", world.tree, base, "run-id=fixture:1", f"changed={changed}", "local-voice")
+    setup, service = events
+    assert setup[0] == "setup", setup
+    world.assert_service(result, service, "--", str(world.runtime), "validate", "entry", "--foreground",
+                         "--worktree", str(world.tree), "--validate-mode", "range", "--base", changed,
+                         "--run-id", "fixture:1")
+
+
+with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
+    world = Fixture(Path(directory).resolve())
+    for case in (check_rows, check_tree_and_output, check_validate):
+        case(world)
+        print(f"  ok    Home starter {case.__name__}")
