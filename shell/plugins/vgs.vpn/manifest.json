@@ -183,6 +183,7 @@
   ],
   "status": {
     "nordState": { "type": "data", "label": "NordVPN locations" },
+    "nordProfile": { "type": "data", "label": "NordVPN profile" },
     "nordProfiles": { "type": "choices", "label": "NordVPN profiles", "hidden": true },
     "connection": {
       "type": "state",

@@ -34,7 +34,7 @@ Item {
         DBUS_SESSION_BUS_ADDRESS: Quickshell.env("DBUS_SESSION_BUS_ADDRESS") || null, XDG_RUNTIME_DIR: Quickshell.env("XDG_RUNTIME_DIR") })
     readonly property bool profilesMissing: shell === null || shell.requirements.missing.indexOf("nmcli") !== -1
     property var listing: Logic.emptyProfiles("reading")
-    // Per uuid: { service, server } from the one detail read, or null
+    // Per uuid: { service, server, nordHost? } from the one detail read, or null
     // after a failed read with no previous metadata. An absent entry
     // has not answered yet. This is separate from a read's empty service.
     // The other maps hold the address while activated and the failure the
@@ -54,6 +54,18 @@ Item {
     property var profileProblem: null
     readonly property var nordState: nord.value
     readonly property bool nordWantsStatus: nord.wantsStatus
+    property var nordInventory: null
+    property bool nordInventoryAttempted: false
+    readonly property var nordProfile: Logic.nordProfile(profiles,
+        detailsRead === Logic.detailsKey(listing) ? detailMap : {}, shell === null ? "" : shell.settings.nordProfile, nordInventory)
+    onNordProfileChanged: report("nordProfile", nordProfile)
+    onLeaseCountChanged: {
+        if (leaseCount === 0) {
+            nordInventory = null;
+            nordInventoryAttempted = false;
+            if (nordInventoryReader.running) nordInventoryReader.signal(9);
+        } else readNordInventory();
+    }
     NordLocation {
         id: nord
         controller: root
@@ -201,7 +213,7 @@ Item {
         }
     }
     onConnectionChanged: publish()
-    onProfilesChanged: { publish(); publishNordProfiles(); }
+    onProfilesChanged: { publish(); publishNordProfiles(); readNordInventory(); }
     function publishNordProfiles() {
         report("nordProfiles", [{ label: "None", value: "off" }].concat(profiles.rows.filter(row => row.type === "wireguard").map(row => ({ label: Logic.choiceLabel(row.name, "WireGuard"), value: row.uuid }))));
     }
@@ -249,6 +261,7 @@ Item {
         publish();
         publishAuto();
         report("nordState", nordState);
+        report("nordProfile", nordProfile);
         publishNordProfiles();
     }
     onScansChanged: refresh()
@@ -287,6 +300,32 @@ Item {
             readKillSwitch();
         }
         return "ok";
+    }
+
+    // Read one bounded public inventory while a VPN view is open. No
+    // local endpoint, profile name or key is sent to Nord.
+    function readNordInventory() {
+        if (!registered || leaseCount === 0 || nordInventoryAttempted || nordInventoryReader.running
+            || shell === null || shell.requirements.missing.indexOf("curl") !== -1
+            || !profiles.rows.some(row => row.type === "wireguard")) return;
+        nordInventoryAttempted = true;
+        nordInventoryReader.completion = null;
+        nordInventoryReader.running = true;
+    }
+    Process {
+        id: nordInventoryReader
+        property var completion: null
+        command: Logic.nordInventoryArgv()
+        clearEnvironment: true
+        environment: ({ PATH: Quickshell.env("PATH"), LC_ALL: "C" })
+        stdout: StdioCollector { id: nordInventoryText; waitForEnd: true }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            if (root.leaseCount > 0 && root.nordInventoryAttempted)
+                root.nordInventory = Logic.nordInventory(root.codeOf(completion), nordInventoryText.text);
+            else root.readNordInventory();
+        }
     }
 
     // The exit code of a run that ended on its own, -1 for one a signal

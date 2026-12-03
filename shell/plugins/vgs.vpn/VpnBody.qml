@@ -442,7 +442,8 @@ FocusScope {
         NordSection {
             id: nordSection
             width: parent.width
-            visible: root.expanded && root.listed
+            visible: root.listed && (root.expanded || nordSection.profile.uuid !== "")
+            showProfile: root.expanded
             shell: root.shell
             requestProblem: root.localProblem
             overlayHost: root.promptHost
