@@ -188,7 +188,8 @@ function verifyUserBindLifecycle() {
     const logic = load(logicFile);
     const calls = [];
     const context = vm.createContext({
-        active: true, keymapRevision: 0, foreignKeys: ["SUPER+SHIFT+S"],
+        active: true, keymapRevision: 0, foreignKeys: ["SUPER+SHIFT+S"], configErrors: null,
+        layerGlassOperation: { phase: "idle" },
         clearReload: null, clearReloadSerial: 0, clearErrorsRevision: -1, diagnosticsSerial: 0, diagnosticsPending: 0,
         written: [], appearanceWritten: [],
         foreignBindRows: [{ key: "SUPER+SHIFT+S", description: "Old bind" }], userBindRows: [],
@@ -196,12 +197,14 @@ function verifyUserBindLifecycle() {
         bindsReader: { read: (...args) => calls.push(["binds", ...args]) },
         userBindsReader: { read: (...args) => calls.push(["user", ...args]) },
         configurationReloaded: () => {}, readDevices: () => {}, readOptions: () => {},
+        layerGlassVerificationRequested: (...args) => calls.push(["verification", ...args]),
         userValuesReader: { read: (...args) => calls.push(["userValues", ...args]) },
         userPermissionsReader: { read: (...args) => calls.push(["permissions", ...args]) },
         readWorkspaceRules: () => calls.push(["workspaceRules"]),
         configErrorsReader: { read: (...args) => calls.push(["errors", ...args]) }, finishLayerGlassRead: () => {}
     });
     context.root = context;
+    Object.defineProperty(context, "configErrorsState", { get: () => state.configErrorState(context.configErrors) });
     vm.runInContext(["same", "readBinds", "readConfigErrors", "finishConfigErrors", "currentDiagnostic",
         "beginClearReload", "finishClearReload"].map(name => method(stateSource, name)).join("\n"), context);
     const reload = stateSource.match(/function onRawEvent\(event\) \{([\s\S]*?)\n        \}\n    \}/);
@@ -218,11 +221,19 @@ function verifyUserBindLifecycle() {
     same(calls, nonMutating, "an earlier clean read starts no Lua diagnostics");
     context.finishConfigErrors(diagnosticRead, '["syntax error"]', "");
     same(calls, nonMutating, "Lua diagnostics cannot clear the failed reload");
-    context.finishConfigErrors(diagnosticRead, '[""]', "");
-    const diagnostic = { serial: 1, revision: 1 };
-    same(calls.slice(nonMutating.length), [["userValues", state.USER_VALUES_REQUEST, { written: [], ...diagnostic }],
-        ["user", state.USER_BINDS_REQUEST, diagnostic], ["permissions", state.USER_PERMISSIONS_REQUEST, diagnostic]],
-        "a clean reload allows Lua diagnostics");
+    assert.equal(context.userBindsPending, false, "a failed reload settles the user binds");
+    assert.equal(context.userBindRows, null, "a failed reload withholds stale user binds");
+    assert.equal(context.userPermissions.ok, false, "a failed reload withholds user permissions");
+    vm.runInContext("(function(event) {" + reload[1] + "})({name:'configreloaded'})", context);
+    const freshRead = { revision: 2, reload: 0 };
+    same(calls.slice(nonMutating.length), [["binds", state.BINDS_REQUEST, null], ["workspaceRules"],
+        ["errors", state.LAYER_GLASS_REQUESTS.errors, freshRead]], "a new reload reads the errors again");
+    const beforeDiagnostics = calls.length;
+    context.finishConfigErrors(freshRead, '[""]', "");
+    const diagnostic = { serial: 1, revision: 2 };
+    same(calls.slice(beforeDiagnostics), [["userValues", state.USER_VALUES_REQUEST, { written: [], ...diagnostic }],
+        ["user", state.USER_BINDS_REQUEST, diagnostic], ["permissions", state.USER_PERMISSIONS_REQUEST, diagnostic],
+        ["verification", true, false]], "a clean external reload allows diagnostics and asks for fenced verification");
     assert.equal(context.beginClearReload(), 0, "an outstanding eval prevents proof at reload dispatch");
     for (let i = 0; i < 3; i++) context.currentDiagnostic(diagnostic);
     assert.equal(context.clearErrorsRevision, -1, "old eval replies cannot confer proof after dispatch");
@@ -232,13 +243,13 @@ function verifyUserBindLifecycle() {
     context.finishClearReload(owned, true);
     assert.equal(calls.length, beforeOwned, "the writer reply does not authorize a read before a new observed reload");
     vm.runInContext("(function(event) {" + reload[1] + "})({name:'configreloaded'})", context);
-    const ownedRead = { revision: 2, reload: owned };
+    const ownedRead = { revision: 3, reload: owned };
     same(calls.slice(beforeOwned), [["binds", state.BINDS_REQUEST, null], ["workspaceRules"],
         ["errors", state.LAYER_GLASS_REQUESTS.errors, ownedRead]], "the fresh reload obtains its own errors before any eval starts");
-    context.finishConfigErrors({ revision: 2, reload: 0 }, '[""]', "");
+    context.finishConfigErrors({ revision: 3, reload: 0 }, '[""]', "");
     assert.equal(context.clearErrorsRevision, -1, "an unrelated errors reply cannot replace the fenced read");
     context.finishConfigErrors(ownedRead, '[""]', "");
-    assert.equal(context.clearErrorsRevision, 2, "the exact fenced reply proves the current reload");
+    assert.equal(context.clearErrorsRevision, 3, "the exact fenced reply proves the current reload");
     const callback = stateSource.match(/id: bindsReader[\s\S]*?onReadDone: \(request, text, failure\) => \{([\s\S]*?)\n        \}\n    \}/);
     assert.ok(callback, "production binds callback is available");
     const bind = { submap: "", key: "S", keycode: 0, modmask: 65, description: "Move window down" };
@@ -2252,7 +2263,7 @@ function verifyStatusAppearance(source, layer = load(layerFile)) {
         published.appearanceState = themeJudge.published(tokens, result, "").appearance;
         published.themeGlass = glassOf(result.values);
         published.glassStyle = themeJudge.glassStyle(published.appearanceState.values, result.values.scheme.mode);
-        const appearance = vm.runInNewContext(bindings[0][1], { root: APPEARANCE_ROOT, Theme: published, terminalCell: TERMINAL_CELL, Capabilities: APPEARANCE_CAPABILITIES });
+        const appearance = vm.runInNewContext(bindings[0][1], { root: APPEARANCE_ROOT, Theme: published, terminalCell: TERMINAL_CELL, Capabilities: APPEARANCE_CAPABILITIES, Paths: { configHome: "/fixture/config" } });
         same(appearance.tuiCell, { width: 10, height: 22 }, `${entry.name}: the floating TUIs' cell is whole pixels`);
         const lines = layer.borderLines(appearance, entry.name, true).join("\n");
         assert.match(lines, /^\s+gradients = true,$/m);
@@ -2354,7 +2365,7 @@ function verifyAppearanceLayer(layer) {
             glow: Object.assign({}, glow, { color: toColor(glow.color), colorEnd: toColor(glow.colorEnd), inactive: toColor(glow.inactive) })
         });
         const gaps = { id: "vgs.themes", version: "0.1.0", binds: [], layerRules: [], appearance: { noGaps: { setting: "noWindowGaps", enabled: false } }, options: [], monitors: null, permissions: null, pads: null, padRefusals: [], unknownKeys: [] };
-        return layer.render([gaps], vm.runInNewContext(binding, { root: APPEARANCE_ROOT, Theme: published, terminalCell: TERMINAL_CELL, Capabilities: APPEARANCE_CAPABILITIES }), "vgs", scale === undefined ? 1.5 : scale, null, "", "");
+        return layer.render([gaps], vm.runInNewContext(binding, { root: APPEARANCE_ROOT, Theme: published, terminalCell: TERMINAL_CELL, Capabilities: APPEARANCE_CAPABILITIES, Paths: { configHome: "/fixture/config" } }), "vgs", scale === undefined ? 1.5 : scale, null, "", "");
     };
     const block = out => {
         const all = out.text.split("\n");
@@ -2636,7 +2647,7 @@ const CONTROLS = [
     [layerFile, "layer glass requires the running config", 'files.activeConfig === "default" && activeDefaultConfig === true', 'files.activeConfig === "default"', verifyGlassNamespaces],
     [layerFile, "layer glass refuses an exclusion", 'if (!files.sourcesClear) return "sources";', 'if (false) return "sources";', verifyGlassNamespaces],
     [layerFile, "layer glass can confirm healthy files", 'if (files.wiring !== "wired") return "probe";', 'if (true) return "probe";', verifyGlassNamespaces],
-    [layerFile, "layer glass verifies the outer main source", 'if info.what ~= "C" then mainSource = info.what == "main" and info.source or nil end', 'if info.what == "main" and mainSource == nil then mainSource = info.source end', verifyClearMainSource],
+    [layerFile, "layer glass verifies the outer main source", String.raw`if info.what ~= \"C\" then mainSource = info.what == \"main\" and info.source or nil end`, String.raw`if info.what == \"main\" and mainSource == nil then mainSource = info.source end`, verifyClearMainSource],
     [layerFile, "layer glass keeps windows globally disabled", "hg.config({ enabled = false, layers = { enabled = true } })", "hg.config({ enabled = true, layers = { enabled = true } })", verifyLayerGlass],
     [logicFile, "HDR no-capable veto", 'value = value === true && (outputs || []).some(function (output) { return output.hdrCandidate; }) ? 1 : 0;', 'value = value === true ? 1 : 0;'],
     [logicFile, "HDR core off before first choice", 'if (!set && optionRow.hdr !== true) return;', 'if (!set) return;'],
@@ -2813,7 +2824,7 @@ const CONTROLS = [
     [layerFile, "the screen freeze's layer rule written", "    lines = lines.concat([\"\"], freezeLines());\n", ""],
     [layerFile, "the screen freeze maps with no animation", " }, no_anim = true })\"", " })\""],
     [layerFile, "session lock restore written", "keyPassthroughLines(), [\"\"], sessionLockLines());", "keyPassthroughLines());"],
-    [layerFile, "user binds' recorder written", "[\"\"], userBindLines(), [\"\"], overlayCaptureLines(plan)", "[\"\"], overlayCaptureLines(plan)"],
+    [layerFile, "user binds' recorder written", "[\"\"], userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [\"\"], overlayCaptureLines(plan)", "[\"\"], overlayCaptureLines(plan)"],
     [layerFile, "user binds' recorder records the user's call sites", "binds.rows[#binds.rows + 1] = { file = ", "local _ = { file = "],
     [layerFile, "user binds' recorder calls hl.bind at the user's call site", "local bind = call(binds.bind, ...)", "local bind = binds.bind(...)"],
     [layerFile, "monitor rules rendered", "return [\"-- \" + section.id + \" \" + commentText(section.version) + \": monitor rules from its settings\"].concat(rendered.lines);", "return [];"],
@@ -2843,7 +2854,7 @@ const CONTROLS = [
     [shellFile, "shell.qml sets the shell's app-id", "//@ pragma AppId org.vgs.shell\n", ""],
     [shellFile, "shell.qml's app-id is the layer's", "//@ pragma AppId org.vgs.shell\n", "//@ pragma AppId org.vgs.other\n"],
     [shellFile, "the app-id pragma comes before the imports", "//@ pragma AppId org.vgs.shell\nimport QtQuick\n", "import QtQuick\n//@ pragma AppId org.vgs.shell\n"],
-    [layerFile, "overlay capture section written", "userBindLines(), [\"\"], overlayCaptureLines(plan), [\"\"], keyPassthroughLines(),", "userBindLines(), [\"\"], keyPassthroughLines(),"],
+    [layerFile, "overlay capture section written", "userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [\"\"], overlayCaptureLines(plan), [\"\"], keyPassthroughLines(),", "userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [\"\"], keyPassthroughLines(),"],
     [layerFile, "capture binds enabled plugin shortcuts", "].concat(overlayCapturePluginBindLines(plan), [", "].concat([], ["],
     [layerFile, "capture wraps focus dispatchers", "hl.dsp.focus = function(opts)", "hl.dsp.focus = capture.focus --"],
     [layerFile, "capture wraps binds", "hl.bind = function(keys, dispatcher, opts)", "hl.bind = capture.bind --"],

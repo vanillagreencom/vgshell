@@ -232,11 +232,10 @@ Item {
     // The held request's column laid out whole inside the layer: it draws
     // every line it acknowledges, a payload past the room the layer leaves
     // in its scrolled region, which the pointer reaches.
-    readonly property rect approvalBox: Qt.rect(overlay.x + approvalText.x, overlay.y + approvalText.y, approvalText.width, approvalText.height)
     readonly property bool approvalWhole: hold !== null && approvalText.text === hold.text
         && approvalText.height >= approvalText.implicitHeight
-        && approvalBox.x >= 0 && approvalBox.x + approvalBox.width <= width
-        && approvalBox.y >= 0 && approvalBox.y + approvalBox.height <= height
+        && overlay.x + approvalText.x >= 0 && overlay.x + approvalText.x + approvalText.width <= width
+        && overlay.y + approvalText.y >= 0 && overlay.y + approvalText.y + approvalText.height <= height
         // A cropped plate window can still have its previous size at
         // polish. A clipped frame cannot acknowledge the held request.
         && (plateHost === null || plateHost.viewportReady !== false)

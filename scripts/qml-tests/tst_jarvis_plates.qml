@@ -508,6 +508,13 @@ Item {
                     tryCompare(plate, "visible", true);
                     verify(plate.drawn, name + " draws glass");
                 }
+                // IconButton can still be settling an earlier colour
+                // transition. Compare the pixels of the settled glyphs,
+                // including the checked icon, over the matching glass.
+                const buttons = all(bubble.plateLayer, []).filter(item => item.entry !== undefined && item.visible);
+                verify(buttons.length > 0);
+                for (const button of buttons)
+                    tryCompare(button.contentItem, "color", Qt.color(button.checked ? root.look.icon.on : root.look.icon.rest));
                 verify(renderedFrame(root), "the settled plates draw");
                 return { image: grabImage(root), plates: plates() };
             };
