@@ -1,90 +1,118 @@
 #!/usr/bin/env bash
-# Fleet slot for one nested sandbox run.
-#   bash /home/method/dev/vgshell/scripts/nested-slot.sh <command that starts the nested sandbox...>
-# Waits for one of NESTED_SLOTS (8 since gen 55: 9 live waiters, 20 min waits at load 11 on 32 cores, cpu pressure 0.5%; 7 since gen 26: 9-ticket queue, 12-14 min waits at load 9.7, cpu pressure 1%; 6 at gen 25; 5 before)
-# flock slots, then runs the command with the slot held until it exits. A waiter
-# the owner hold refuses marks its ticket .wait and lets later waiters pass it.
-# Admission requires load1 below 8 (VGS-2627, owner safety boundary after a
-# validation fork storm made home unreachable). This protects the desktop;
-# each timing row still judges its own world's CPU pressure.
-# This script holds the lock and waits; the command runs with the lock's file
-# descriptor closed, so no child inherits it. Exit status is the command's. TERM, INT and
-# HUP sent to this wrapper are forwarded to the command as TERM.
-# Waiters take slots in arrival order: each one writes a ticket under
-# queue/ and tries the slots only while its ticket is the oldest live one,
-# so a run that arrives late cannot pass one that waited longer (gen 49:
-# polling alone let waits run 2 min for one lane and 91 min for another).
+# Fleet slot for one foreground nested sandbox run.
+# Usage: nested-slot.sh [--item ID] [--tests KEY] [--exclusive] [--owner-fault] -- COMMAND [ARG ...]
+# An ordinary caller can also pass COMMAND directly. The Home run-unit route
+# supplies the item, a stable key for the selected tests (when known), and
+# NESTED_SLOTS for the shared width. Only a fault the owner currently meets
+# gets --owner-fault. Queue time and failed or interrupted runs do not train
+# the duration estimate. The gate forwards TERM, INT and HUP as TERM and
+# returns the foreground command's status.
 set -u
+shopt -s nullglob
+
 # Every test run stays in agents.slice (CPUWeight 25), below the owner's
-# desktop in session.slice (owner, Slack 1794013926; Jarvis note 1794013972).
-# A unit started without --slice=agents.slice lands in app.slice at the
-# desktop's weight, so this wrapper refuses to run there.
+# desktop in session.slice.
 if ! grep -q '/agents\.slice/' /proc/self/cgroup; then
   printf 'nested-slot: refused cause=outside-agents-slice cgroup=%s fix=start the unit with systemd-run --user --slice=agents.slice\n' "$(cut -d: -f3 /proc/self/cgroup)" >&2
   exit 2
 fi
-dir=/home/method/dev/vgshell/tmp/nested-slots
-mkdir -p "$dir"
-n=${NESTED_SLOTS:-8}
-# A run naming no --rows (a full or range validation) also takes the one
-# full-run lock (gen 276: such runs peak near 77 GB of the 123 GB host; three
-# at once on 2026-11-09 18:00Z drove user-slice memory pressure to 89% and
-# systemd-oomd killed every lane, the overseer and three validation units).
-# Gen 280: off by default after VGS-2196, the last lane on a base before
-# 3671c4331 (VGS-2424), landed; NESTED_FULL_LOCK=1 takes it again.
-full=0
-for ((a = 1; a <= $#; a++)); do
-  if [ "${!a}" = --rows ]; then
-    full=0
-  fi
+
+item= tests= kind=ordinary
+while (( $# )); do
+  case "$1" in
+    --item|--tests)
+      if [[ -z ${2:-} || $2 == --* ]]; then
+        printf 'nested-slot: missing value for %s\n' "$1" >&2
+        exit 2
+      fi
+      if [[ $1 == --item ]]; then item=$2; else tests=$2; fi
+      shift 2
+      ;;
+    --exclusive) kind=exclusive; shift ;;
+    --owner-fault) [[ $kind == exclusive ]] || kind=owner-fault; shift ;;
+    --) shift; break ;;
+    --*) printf 'nested-slot: unknown option %s\n' "$1" >&2; exit 2 ;;
+    *) break ;;
+  esac
 done
-# A caller whose selection preview shows no `Jarvis audio owner` row (the ~75 GB
-# row until VGS-2424 lands; other full runs peak at 16 GB or less) sets
-# NESTED_FULL_LOCK=0 to skip the full-run lock (gen 276).
-if [ "${NESTED_FULL_LOCK:-}" = 0 ]; then full=0; fi
-if [ "${NESTED_FULL_LOCK:-}" = 1 ]; then full=1; fi
-[ $# -gt 0 ] || { echo "nested-slot: no command" >&2; exit 2; }
-# A command already running under a held slot (an outer nested-slot.sh call,
-# such as a lane's named unit around `orch-runtime validate entry`, whose
-# configured command calls this script again) runs at once: one run holds
-# one slot.
-if [ "${NESTED_SLOT_HELD:-}" = 1 ]; then exec "$@"; fi
-start=$(date +%s)
-# Run-time warning (gen 290, VGS-2465, Jarvis 1794460659/1794461043): past the
-# expected time the run logs one warning line and goes on; no fixed-time stop.
-# Temporary until kendex's warning ships (KEN-5083); the expected time is
-# DEV_VALIDATE_EXPECTED_SECS, read where the run starts.
+(( $# )) || { echo "nested-slot: no command" >&2; exit 2; }
+# An outer run-unit gate already owns the slot for a nested validate caller.
+if [[ ${NESTED_SLOT_HELD:-} == 1 ]]; then exec "$@"; fi
+
+dir=/home/method/dev/vgshell/tmp/nested-slots
+q="$dir/queue"
+durations="$dir/durations"
+mkdir -p "$q" "$durations" || exit 2
+n=${NESTED_SLOTS:-8}
+if [[ ! $n =~ ^[1-9][0-9]{0,8}$ ]]; then
+  printf 'nested-slot: invalid NESTED_SLOTS=%s\n' "$n" >&2
+  exit 2
+fi
+# The caller enables this additional lock for runs with high memory needs.
+full=0
+if [[ ${NESTED_FULL_LOCK:-} == 1 ]]; then full=1; fi
+
+# Keys omit the run ID and log destination, which vary between runs of the
+# same tests. Only the digest is written to the shared directory.
+digest=
+if [[ -n $tests ]]; then
+  digest=$(printf '%s' "$tests" | sha256sum) || exit 2
+  digest=${digest%% *}
+fi
+
+# Use the kernel's clock since boot so a wall-clock adjustment cannot
+# change the elapsed duration or move a forecast.
+clock() {
+  local rest
+  read -r uptime rest < /proc/uptime && [[ $uptime =~ ^[0-9]+[.][0-9]{2}$ ]] || {
+    printf 'nested-slot: refused cause=clock-unread\n' >&2
+    exit 2
+  }
+  now=${uptime%%.*}
+}
+
+clock
+start=$now
+exec {gate}>"$dir/admission.lock" || exit 2
+flock "$gate" || exit 2
+# Allocate the next sequence number under the same lock that grants starts.
+tickets=("$q/"ticket-*)
+next=1
+if (( ${#tickets[@]} )); then
+  last=${tickets[-1]##*-}
+  next=$(( 10#$last + 1 ))
+fi
+printf -v ticket '%s/ticket-%012d' "$q" "$next"
 warn=
-expected=$(.agents/skills/orch/scripts/orch-env DEV_VALIDATE_EXPECTED_SECS "" 2>/dev/null)
+cleanup() {
+  if [[ -n $warn ]]; then kill "$warn" 2>/dev/null; fi
+  if flock "$gate"; then
+    if [[ -n ${fd:-} ]]; then exec {fd}>&-; fi
+    if [[ -n ${ffd:-} ]]; then exec {ffd}>&-; fi
+    rm -f -- "$ticket"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
+exec {lease}>"$ticket" || exit 2
+flock "$lease" || exit 2
+printf '%s\0' "$item" "$kind" "$full" "$digest" "$PWD" >&"$lease" || exit 2
+flock -u "$gate" || exit 2
+
+# A warning measures waiting plus execution and never imposes a time limit.
+expected=$(.agents/skills/orch/scripts/orch-env DEV_VALIDATE_EXPECTED_SECS "" 2>/dev/null) || expected=
 if [[ $expected =~ ^[1-9][0-9]*$ ]]; then
-  ( trap 'kill "$s" 2>/dev/null; exit 0' TERM
+  (
+    trap 'kill "$s" 2>/dev/null; exit 0' TERM
     sleep "$expected" </dev/null >/dev/null 2>&1 & s=$!
     wait "$s" || exit 0
+    clock
     printf 'nested-slot: warning run-time=over elapsed-secs=%s expected-secs=%s note="a time is a reading; do not drop or weaken a needed check to meet it"\n' \
-      "$(( $(date +%s) - start ))" "$expected" >&2 ) &
+      "$(( now - start ))" "$expected" >&2
+  ) {gate}>&- {lease}>&- &
   warn=$!
 fi
-q="$dir/queue"; mkdir -p "$q"
-ticket="$q/$(date +%s%N)-$$"
-: > "$ticket"
-trap 'rm -f -- "${ticket:?}" "${ticket:?}.wait" "${ticket:?}.fullwait"; [ -n "$warn" ] && kill "$warn" 2>/dev/null' EXIT
-trap 'exit 143' TERM INT HUP
-head_of_queue() {
-  local t pid
-  for t in $(ls "$q" 2>/dev/null | grep -v -e '[.]wait$' -e '[.]fullwait$' | sort -n); do
-    pid=${t#*-}
-    if [ "$q/$t" = "$ticket" ]; then return 0; fi
-    # A waiter the owner hold refuses steps aside, so admitted runs pass it.
-    if [ -e "$q/$t.wait" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    # A full run waiting for full.lock keeps its place among full runs, so a
-    # later full run cannot pass it, but a run that needs no full lock still
-    # passes it (VGS-2328 run 4 was passed by VGS-2424's later ticket, gen 277).
-    if [ -e "$q/$t.fullwait" ] && [ "$full" != 1 ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    if kill -0 "$pid" 2>/dev/null && grep -qa nested-slot "/proc/$pid/cmdline" 2>/dev/null; then return 1; fi
-    rm -f -- "${q:?}/$t"
-  done
-  return 1
-}
+
 load_ready() {
   local load rest
   if ! read -r load rest < /proc/loadavg || [[ ! $load =~ ^[0-9]+[.][0-9]+$ ]]; then
@@ -97,53 +125,164 @@ load_ready() {
   fi
   return 0
 }
-while :; do
-  # An owner hold (the overseer writes $dir/hold, gen 223, Jarvis 1793657330)
-  # queues every new run until the file is removed at resume; a run already
-  # holding a slot is not affected. A hold file whose first line names a
-  # worktree admits only runs from that worktree (gen 284, Jarvis 1794366368:
-  # VGS-2387 quiet-host timing measurement).
-  if [ -e "$dir/hold" ]; then
-    # gen 290: every line that starts with / names an admitted worktree.
-    admitted=0
-    while IFS= read -r allow; do
-      case "$allow" in /*) case "$PWD/" in "$allow"/*) admitted=1 ;; esac ;; esac
-    done < "$dir/hold"
-    if [ "$admitted" != 1 ]; then : > "${ticket:?}.wait"; sleep 15; continue; fi
-  fi
-  rm -f -- "${ticket:?}.wait"
-  if ! head_of_queue; then sleep 5; continue; fi
-  if ! load_ready; then sleep 15; continue; fi
-  exec {ffd}>/dev/null
-  if [ "$full" = 1 ]; then
-    exec {ffd}>"$dir/full.lock"
-    if ! flock -n "$ffd"; then exec {ffd}>&-; : > "${ticket:?}.fullwait"; sleep 15; continue; fi
-  fi
-  for i in $(seq 1 "$n"); do
-    exec {fd}>"$dir/slot-$i.lock"
-    if flock -n "$fd"; then
-      # Load can rise while the locks are acquired. Release before waiting.
-      if ! load_ready; then exec {fd}>&-; break; fi
-      rm -f -- "${ticket:?}" "${ticket:?}.wait" "${ticket:?}.fullwait"; trap - EXIT
-      got=$(date +%s); now=$got
-      echo "nested-slot: slot=$i full=$full waited=$(( now - start ))s slot_wait=$(( got - start ))s load=$(cut -d' ' -f1 /proc/loadavg) at=$(date -u +%FT%TZ) pid=$$ cwd=$PWD" | tee -a "$dir/log" >&2
-      # The command runs as a child so a TERM, INT or HUP sent to this
-      # wrapper reaches it (the GPU fence then cleans up its sandbox);
-      # without forwarding, ending the wrapper orphaned the run (VGS-987).
-      # A background command in a script starts with INT and QUIT ignored;
-      # env puts them back so the command (the GPU fence) can handle them.
-      env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" "$@" {fd}>&- {ffd}>&- <&0 &
-      child=$!
-      trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
-      wait "$child"; rc=$?
-      while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
-      [ -n "$warn" ] && kill "$warn" 2>/dev/null
-      trap - TERM INT HUP
-      echo "nested-slot: slot=$i released rc=$rc secs=$(( $(date +%s) - now )) at=$(date -u +%FT%TZ) pid=$$" >> "$dir/log"
-      exit "$rc"
+
+duration_for() {
+  duration=0
+  local key=$1 reading
+  if [[ -n $key && -f $durations/$key ]]; then
+    if read -r reading < "$durations/$key" && [[ $reading =~ ^[1-9][0-9]{0,9}$ ]]; then
+      duration=$reading
+    else
+      printf 'nested-slot: estimate=unavailable key=%s\n' "$key" >&2
     fi
-    exec {fd}>&-
+  fi
+}
+
+# Determine the first runnable ticket with the grant lock held. A ticket's
+# lifetime lock distinguishes a dead wrapper even when its PID is reused.
+select_ticket() {
+  short_before=0
+  local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
+  local active=0 active_full=0 longest_end=0 held=0 path allowed
+  local -a record paths=() waiting=()
+  local -A busy=()
+  if [[ -e $dir/hold ]]; then
+    held=1
+    mapfile -t paths < "$dir/hold" || exit 2
+  fi
+
+  for candidate in "$q/"ticket-*; do
+    exec {probe}<"$candidate" || exit 2
+    if flock -n -E 75 "$probe"; then
+      rm -f -- "$candidate" || exit 2
+      exec {probe}>&-
+      continue
+    else
+      status=$?
+    fi
+    exec {probe}>&-
+    (( status == 75 )) || exit 2
+
+    mapfile -d '' -t record < "$candidate" || exit 2
+    record_item=${record[0]}
+    record_kind=${record[1]}
+    record_full=${record[2]}
+    cwd=${record[4]}
+    if (( ${#record[@]} == 6 )); then
+      (( active += 1 ))
+      end=${record[5]}
+      if [[ -n $record_item ]]; then busy["$record_item"]=1; fi
+      if [[ $record_kind == exclusive ]]; then return 1; fi
+      if (( record_full )); then active_full=1; fi
+      if (( end > longest_end )); then longest_end=$end; fi
+      continue
+    fi
+
+    if (( held )); then
+      allowed=0
+      for path in "${paths[@]}"; do
+        if [[ $path == /* && $cwd/ == "$path"/* ]]; then allowed=1; break; fi
+      done
+      (( allowed )) || continue
+    fi
+    if [[ $record_kind == exclusive && -z $first_exclusive ]]; then first_exclusive=$candidate; fi
+    waiting+=("$candidate")
   done
-  exec {ffd}>&-
-  sleep 5
+
+  (( active < n )) || return 1
+  if [[ -n $first_exclusive ]] && (( active == 0 )); then
+    [[ $ticket == "$first_exclusive" ]]
+    return
+  fi
+  clock
+  for candidate in "${waiting[@]}"; do
+    mapfile -d '' -t record < "$candidate" || exit 2
+    record_item=${record[0]} record_kind=${record[1]} record_full=${record[2]} record_key=${record[3]}
+    [[ $record_kind != exclusive ]] || continue
+    if [[ -n $record_item && ${busy["$record_item"]:-0} == 1 ]]; then continue; fi
+    if (( record_full && active_full )); then continue; fi
+    if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then
+      duration_for "$record_key"
+      (( duration > 0 && now + duration < longest_end )) || continue
+      short_before=$longest_end
+    fi
+    [[ $ticket == "$candidate" ]]
+    return
+  done
+  return 1
+}
+
+while :; do
+  flock "$gate" || exit 2
+  if ! select_ticket; then
+    delay=5
+  elif ! load_ready; then
+    delay=15
+  else
+    delay=5
+    exec {ffd}>/dev/null || exit 2
+    if (( full )); then
+      exec {ffd}>&-
+      exec {ffd}>"$dir/full.lock" || exit 2
+      if ! flock -n "$ffd"; then
+        exec {ffd}>&-
+        flock -u "$gate" || exit 2
+        sleep 5 {gate}>&- {lease}>&-
+        continue
+      fi
+    fi
+    for (( i = 1; i <= n; i++ )); do
+      exec {fd}>"$dir/slot-$i.lock" || exit 2
+      if flock -n "$fd"; then
+        # Load can rise while the slot is being obtained.
+        if ! load_ready; then exec {fd}>&-; break; fi
+        clock
+        got=$now
+        duration_for "$digest"
+        # Acquiring the slot can move a short run across its deadline.
+        if (( short_before && got + duration >= short_before )); then
+          exec {fd}>&-
+          break
+        fi
+        end=0
+        if (( duration )); then end=$(( got + duration )); fi
+        printf '%s\0' "$end" >&"$lease" || exit 2
+        break 2
+      fi
+      exec {fd}>&-
+    done
+    exec {ffd}>&-
+  fi
+  flock -u "$gate" || exit 2
+  sleep "$delay" {gate}>&- {lease}>&-
 done
+flock -u "$gate" || exit 2
+
+printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss load=%s at=%s pid=%s cwd=%s\n' \
+  "$i" "$full" "$(( got - start ))" "$(( got - start ))" "$(cut -d' ' -f1 /proc/loadavg)" "$(date -u +%FT%TZ)" "$$" "$PWD" |
+  tee -a "$dir/log" >&2
+
+# Close all locks in the child. The foreground wrapper owns teardown and
+# keeps the slot until its command finishes, including after a stop signal.
+stopped=0 child=
+trap 'stopped=1; if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null; fi' TERM INT HUP
+env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+  "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
+child=$!
+if (( stopped )); then kill -TERM "$child" 2>/dev/null; fi
+wait "$child"; rc=$?
+while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
+child=
+clock
+elapsed=$(( now - got ))
+if (( elapsed < 1 )); then elapsed=1; fi
+
+flock "$gate" || exit 2
+if (( rc == 0 && ! stopped )) && [[ -n $digest ]]; then
+  if ! printf '%s\n' "$elapsed" > "$durations/sample" || ! mv -f -- "$durations/sample" "$durations/$digest"; then
+    rm -f -- "$durations/sample"
+    printf 'nested-slot: estimate=write-failed key=%s\n' "$digest" >&2
+  fi
+fi
+echo "nested-slot: slot=$i released rc=$rc secs=$(( now - got )) at=$(date -u +%FT%TZ) pid=$$" >> "$dir/log"
+exit "$rc"
