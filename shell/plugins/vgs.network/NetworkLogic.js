@@ -226,13 +226,20 @@ function checkedConnectivity(text, code) {
 
 // Quickshell publishes devices and active Wi-Fi rows separately at startup.
 // https://github.com/quickshell-mirror/quickshell/tree/2b4501a282689792b62e94f3fb30d8f512324fe6/src/network/nm
+function portalObservation(devices) {
+    const key = devices.filter(([, networks]) => networks !== null)
+        .map(link => JSON.stringify(link)).sort().join("\n");
+    return { devices, key };
+}
+
 function portalLinksRetained(previous, current) {
-    if (previous === "" || current === "") return false;
-    const links = current.split("\n");
-    return previous.split("\n").every(key => {
-        if (links.includes(key)) return true;
-        const [device, networks] = JSON.parse(key);
-        return networks.length === 0 && links.some(link => JSON.parse(link)[0] === device);
+    if (previous.key === "" || current.key === "") return false;
+    return previous.devices.every(([name, networks]) => {
+        const next = current.devices.find(link => link[0] === name)?.[1];
+        const active = next !== undefined && next !== null;
+        if (networks === null) return !active;
+        return active && (networks.length === 0 ||
+            (networks.length === next.length && networks.every((network, index) => network === next[index])));
     });
 }
 
