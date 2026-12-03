@@ -540,7 +540,7 @@ function nordAllowanceSuite(logic) {
 // SOURCE's readonly property NAME as a getter on OWNER, its binding read
 // over OWNER's fields at each read, as QML keeps it current.
 function bindProperty(source, owner, name) {
-    const found = new RegExp("readonly property \\w+ " + name + ": (.+)\\n").exec(source);
+    const found = new RegExp("readonly property \\w+ " + name + ": (.+(?:\\n {8}[^\\n]+)*)\\n").exec(source);
     assert.ok(found, name);
     const read = new Function("owner", "with (owner) { return (" + found[1] + "); }");
     Object.defineProperty(owner, name, { get: () => read(owner), configurable: true });
@@ -1130,7 +1130,7 @@ function suite(logic, service = serviceSource) {
         runRescan(rescanned);
         assert.deepEqual(Object.keys(plain(rescanned.failures)).sort(), [OFFICE, TRAVEL, CAMPUS].sort());
         assert.equal(rescanned.profileProblem === null, !kept, "a rescan's problem line for " + kind + " " + byUuid(uuid).name);
-        assert.deepEqual([rescanned.detailsRead, rescanned.detailReads, rescanned.refreshed, rescanned.probes], ["", 1, 1, 0], "a scan's own probe covers the step");
+        assert.deepEqual([rescanned.detailReads, rescanned.refreshed, rescanned.probes], [1, 1, 0], "a scan's own probe covers the step");
     }
     assert.deepEqual(plain(recorded)[BRANCH].kind, "sign-in", "the rescan leaves the old map unchanged");
     // An editor save changes the facts for one published UUID, including
@@ -1198,7 +1198,7 @@ function suite(logic, service = serviceSource) {
         assert.equal(leased.lease(JSON.stringify({ id: "view", open: true })), "ok");
         assert.deepEqual(plain(leased.leases), { view: true });
         assert.deepEqual(plain(leased.failures), { [BRANCH]: { kind, service: "vpnc" } });
-        assert.deepEqual([leased.refreshed, leased.starts, leased.protectionReads, leased.probes, leased.detailsRead], [1, 1, 1, 1, ""]);
+        assert.deepEqual([leased.refreshed, leased.starts, leased.protectionReads, leased.probes], [1, 1, 1, 1]);
         assert.equal(leased.lease(JSON.stringify({ id: "view", open: true })), "ok");
         assert.deepEqual([leased.refreshed, leased.starts, leased.protectionReads], [1, 1, 1]);
         assert.equal(leased.lease(JSON.stringify({ id: "view", open: false })), "ok");
@@ -1207,6 +1207,35 @@ function suite(logic, service = serviceSource) {
     }
     const finishDetails = new Function("root", "Logic", "detailsText", "detailsDeadline", "console", "reader",
         "with (reader) {" + bodyOf("detailsReader", "details") + "}");
+    // The view's refresh must not unpublish the known Automatic target
+    // before the forced read finishes. The picker still runs write checks.
+    {
+        const owner = detailOwner();
+        const recordedServer = JSON.parse(text("nord-recommendation-phoenix.json"))[0];
+        Object.assign(owner, {
+            Logic: logic, profiles: listing, shell: { settings: { nordProfile: logic.NORD_AUTOMATIC } },
+            nordInventory: logic.nordInventory(0, JSON.stringify({
+                servers: [{ station: recordedServer.station, hostname: recordedServer.hostname, ipv6_station: "2001:db8::1",
+                    location_ids: recordedServer.locations.map(row => row.id) }], locations: recordedServer.locations
+            }))
+        });
+        bindProperty(service, owner, "nordProfile");
+        assert.equal(owner.nordProfile.uuid, LAB);
+        owner.refresh("");
+        assert.equal(owner.detailsReader.running, true);
+        assert.equal(owner.nordProfile.uuid, LAB, "Automatic profile stays published during refresh");
+        const { owner: picker } = nordHandlers(logic);
+        picker.target = { uuid: LAB, saved: logic.NORD_AUTOMATIC };
+        picker.controller.shell.settings.nordProfile = logic.NORD_AUTOMATIC;
+        picker.controller.nordProfile = owner.nordProfile;
+        picker.controller.profiles = listing;
+        assert.equal(picker.request({ kind: "city", countryId: 228, subdivisionId: 44, cityId: 8741960 }), "ok");
+        assert.equal(picker.value.phase, "changing");
+        owner.detailsReader.running = false;
+        owner.detailsReader.completion = { code: 10, status: 0 };
+        finishDetails(owner, logic, { text: "" }, owner.detailsDeadline, logs(), owner.detailsReader);
+        assert.equal(owner.nordProfile.kind, "unavailable", "a completed read failure is not retained as a match");
+    }
     const edited = detailOwner(true);
     assert.equal(edited.refresh(), "ok");
     assert.deepEqual([edited.detailsReader.again, edited.starts, edited.refreshed], [true, 0, 1]);
@@ -2179,13 +2208,22 @@ function editorSuite(logic, body = bodySource) {
     const openBody = /function open\(\) \{([\s\S]*?)\n    \}/.exec(body);
     assert.ok(openBody);
     const calls = [];
-    const recreated = { leaseId: "replacement", leased: false, expanded: true, dialogTarget: null,
-        shell: { ipc: { call(verb, arg) { calls.push([verb, arg]); return "ok"; } } }, answered(reply) { return reply; } };
     const reopen = new Function("owner", "with (owner) {" + openBody[1] + "}");
-    for (const expanded of [true, false]) {
+    for (const [expanded, active] of [[true, true], [true, false], [false, false]]) {
         calls.length = 0;
-        reopen({ ...recreated, expanded });
+        const savedServer = () => logic.details(0, metadata, OFFICE)[OFFICE].server;
+        let metadata = "connection.uuid:" + OFFICE + "\nvpn.service-type:org.freedesktop.NetworkManager.openvpn\nvpn.data:remote = before.example\n";
+        const recreated = { leaseId: "replacement", leased: false, expanded, refreshOnReturn: false, Window: { active }, dialogTarget: null,
+            shell: { ipc: { call(verb, arg) { calls.push([verb, arg]); recreated.server = savedServer(); return "ok"; } } },
+            answered(reply) { return reply; } };
+        reopen(recreated);
         assert.deepEqual(calls, [["lease", JSON.stringify({ id: "replacement", open: true })]]);
+        assert.equal(recreated.server, "before.example");
+        metadata = metadata.replace("before.example", "after.example");
+        recreated.Window.active = true;
+        activate(recreated);
+        assert.equal(recreated.server, expanded && !active ? "after.example" : "before.example", "an inactive Settings lease reads the same UUID again on activation");
+        assert.equal(calls.length, expanded && !active ? 2 : 1);
     }
     assert.equal(manifest.requirements.find(row => row.command === "nm-connection-editor").optional, true);
     for (const kind of manifest.kinds)

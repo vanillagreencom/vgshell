@@ -283,7 +283,8 @@ Item {
         if (editedUuid === "") probeSystem();
         failures = Logic.afterRescan(failures, editedUuid);
         profileProblem = Logic.problemAfter(profileProblem, listing.rows, failures);
-        detailsRead = "";
+        // Keep the last complete metadata for the same UUID set until
+        // this forced read answers. Automatic writes recheck independently.
         readDetails();
         readProfiles();
         readKillSwitch();

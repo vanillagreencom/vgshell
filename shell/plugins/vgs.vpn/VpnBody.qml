@@ -95,8 +95,10 @@ FocusScope {
     }
     function open() {
         if (leaseId === "") leaseId = String(root);
-        if (shell !== null && !leased)
+        if (shell !== null && !leased) {
             leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPN profiles.") === "ok";
+            refreshOnReturn = leased && expanded && !Window.active;
+        }
     }
     function close() {
         nordSection.close(false);
