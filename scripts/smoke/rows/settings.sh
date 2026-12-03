@@ -1407,6 +1407,9 @@ setup_warning_read() {
 setup_warning_focus() {
   ipc smoke activeFocusItem window vgs.settings | py_reply 'import json,sys; print(json.load(sys.stdin) == ["IconButton", "Setup needed for Device"])'
 }
+setup_warning_has_keyboard() {
+  ipc smoke keyboardFocus | jq -c 'any(.windows[]; startswith("OverlaySurface:vgs:dialog:"))'
+}
 setup_warning_destination() {
   ipc smoke setupWarningDestination vgs.settings check | py_reply 'import json,sys; print(json.load(sys.stdin) == {"key":"check","referenced":True})'
 }
@@ -1430,9 +1433,13 @@ settings_press --type IconButton "Setup needed for Device" SettingField Device |
 expect_poll "pointer opens a native warning with an exact setup link" linked setup_warning_read
 expect "the Plugins summon can replace the field page with its list" ok ipc shell summon window vgs.settings '{}'
 expect_poll "leaving the owning field page unmaps the warning without Escape" absent setup_warning_read
-settings_page_open acme.status
+# Reopen inside the focused window. A second summon queues another native
+# activation of Plugins, which can overlap the warning's keyboard handoff.
+expect "the Plugins window reopens the fixture page" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.status
+expect_poll "the fixture's Settings page is shown again" '"acme.status/Settings"' settings_shown
 settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the field warning could not reopen"
 expect_poll "the field warning reopens on its visible row" linked setup_warning_read
+expect_poll "the warning takes the keyboard before Escape" true setup_warning_has_keyboard
 type_keys -k Escape || fail "Escape did not reach the warning"
 expect_poll "Escape unmaps the warning modal" absent setup_warning_read
 expect_poll "Escape returns to the available warning icon" True setup_warning_focus
@@ -1442,6 +1449,7 @@ expect "the fixture completes while the warning is open" ok ipc acme.status invo
 expect_poll "completion hides the icon without closing its modal" false ipc smoke readMatchingDescendant window vgs.settings IconButton objectName setupWarningIcon:Device visible
 setup_warning_follow || fail "the stale warning link could not be clicked"
 expect_poll "the stale link refuses in the still-mapped modal" refused setup_warning_read
+expect_poll "the stale warning holds the keyboard before Escape" true setup_warning_has_keyboard
 type_keys -k Escape || fail "Escape did not reach the stale warning"
 expect_poll "Escape closes that modal too" absent setup_warning_read
 expect_poll "Escape returns to the editor after the icon disappears" true ipc smoke activeFocusWithin window vgs.settings Select
