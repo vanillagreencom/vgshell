@@ -378,6 +378,14 @@ function client(extra = {}) {
     assert.equal(exhausted.time.pending(), 60000, "an argument refusal uses the ordinary period");
     await exhausted.owner.close();
 
+    const unsupported = client(), unsupportedHome = home("unsupported-list", 3);
+    failList(unsupportedHome, 2, "", "jarvis-session: arguments=invalid\n");
+    unsupported.owner.setConsole(true);
+    await unsupported.owner.setHome(unsupportedHome);
+    assert.deepEqual(unsupported.current(), { kind: "unsupported" });
+    assert.equal(unsupported.time.pending(), 60000, "a missing command skips the startup retries");
+    await unsupported.owner.close();
+
     // A failing periodic list logs once per change of cause and once when it
     // reads again; the state the user sees stays unavailable meanwhile.
     let failure = { kind: "exited", code: 1, stdout: "", stderr: "Unrelated child stderr\n" + threadWarning + "\n" };

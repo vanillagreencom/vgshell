@@ -1105,6 +1105,7 @@ FocusScope {
                 width: asksBody.width
                 spacing: Theme.stack.group
                 Item {
+                    visible: root.asksState.kind !== "unsupported"
                     width: parent.width
                     height: Math.max(askCount.implicitHeight, askControls.height)
                     Label {
@@ -1139,6 +1140,12 @@ FocusScope {
                             onClicked: root.refreshAsks()
                         }
                     }
+                }
+                Callout {
+                    visible: root.asksState.kind === "unsupported"
+                    level: "raised"
+                    plain: true
+                    text: "Read and answer your questions in your Jarvis Slack channel."
                 }
                 Callout {
                     visible: root.asksState.kind === "unavailable"

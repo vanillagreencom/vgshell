@@ -139,10 +139,10 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         }
         if (!live(token)) return { kind: "stale" };
         if (result.kind !== "exited" || result.code !== 0) {
-            // An older package has no owner-asks command and answers its
-            // ordinary argument refusal. That is unavailable, not a fault
-            // in the otherwise usable voice session.
-            if (verb === "list" && result.kind === "exited" && result.code === 2) return { kind: "package-refused" };
+            if (verb === "list" && result.kind === "exited" && result.code === 2) {
+                // Older packages reject owner-asks as an unknown command.
+                return { kind: result.stderr.trim() === "jarvis-session: arguments=invalid" ? "unsupported" : "package-refused" };
+            }
             const diagnostic = verb === "list" && result.kind === "exited" && result.code === 1 ? listDiagnostic(result.stderr) : null;
             report(token, verb, result.kind === "exited" ? "exit-" + result.code : result.reason, diagnostic);
             return { kind: verb === "list" ? "unavailable" : "unknown" };
@@ -162,6 +162,11 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             const result = await command(token, "list", ["--view", view, ...(cursor === null ? [] : ["--cursor", cursor])]);
             if (!live(token)) return;
             if (result.kind !== "value") {
+                if (result.kind === "unsupported" && view === "active" && cursor === null) {
+                    firstReadRetries = 0;
+                    show({ kind: "unsupported" });
+                    return;
+                }
                 if (result.kind === "package-refused") {
                     firstReadRetries = 0;
                     show({ kind: "unavailable", cause: "The selected Jarvis package cannot provide asks." });
