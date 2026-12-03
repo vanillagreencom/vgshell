@@ -748,6 +748,8 @@ function accept(line, direction) {
             // button; the engine plays it only if its voice offers it.
             keys(message, fields.concat(["voice"]), "preview");
             if (!printable(message.voice, 1, 128)) fail("preview-voice");
+        } else if (message.intent === "talk-cancel") {
+            keys(message, fields, "talk-cancel");
         } else {
             keys(message, fields, "intent");
             if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");

@@ -183,12 +183,28 @@ Scope {
             property var releaseHandler: null
             property var companion: null
             property var stroke: ({ kind: "idle" })
+            readonly property var loggedPressDrops: ({})
             readonly property var effectiveKey: Layer.shortcutKeys(Registry.hyprlandSections, appid, Registry.hyprlandBindPlan)[name]
+            readonly property Timer holdDeadline: Timer {
+                // Bound a missing release to the shipped voxtype recording limit.
+                interval: 210000
+                onTriggered: {
+                    shortcut.logHoldEvent("release-timeout");
+                    shortcut.finish("idle", true);
+                }
+            }
 
-            function finish(nextKind) {
+            function logHoldEvent(reason) {
+                if (loggedPressDrops[reason]) return;
+                loggedPressDrops[reason] = true;
+                console.info("shortcuts: global=" + appid + ":" + name + " hold=" + reason);
+            }
+
+            function finish(nextKind, expired = false) {
                 const held = stroke.kind === "held";
+                holdDeadline.stop();
                 stroke = { kind: nextKind };
-                if (held) releaseHandler();
+                if (held) releaseHandler(expired);
             }
 
             onEffectiveKeyChanged: {
@@ -197,17 +213,21 @@ Scope {
             }
 
             onPressed: {
-                if (stroke.kind === "disposed") return;
+                if (stroke.kind === "disposed") { logHoldEvent("disposed"); return; }
                 if (releaseHandler === null) { handler(); return; }
-                if (stroke.kind === "held") return;
+                if (stroke.kind === "held") { logHoldEvent("duplicate-press"); return; }
                 // Registry can change before Hyprland replaces its old binds.
                 const key = Layer.shortcutKeys(Registry.hyprlandSections, appid, Registry.hyprlandBindPlan)[name];
-                if (key === null || key === undefined) return;
+                if (key === null || key === undefined) {
+                    logHoldEvent(Registry.hyprlandBindPlan === null ? "bind-plan-pending" : "no-effective-key");
+                    return;
+                }
                 stroke = { kind: "held", key: key };
+                holdDeadline.start();
                 handler();
             }
-            // Lua global dispatch can lose this object's native release
-            // when the modifier mask changes. The companion owns that edge.
+            // The companion owns the physical release edge. A native release
+            // can also arrive when Hyprland clears its binds during reload.
         }
     }
 

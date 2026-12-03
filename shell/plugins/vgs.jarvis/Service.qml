@@ -366,7 +366,7 @@ Item {
         if (lifetime.kind === "new") {
             // ShortcutRegistry holds each physical press through its matching release.
             shell.shortcut.register("talk", "Talk to Jarvis",
-                () => intent("talk-down"), () => intent("talk-up"));
+                () => intent("talk-down"), expired => intent(expired ? "talk-cancel" : "talk-up"));
             shell.shortcut.register("voice-mute", "Mute Jarvis's voice", () => intent("voice-mute"));
             shell.shortcut.register("stop", "Stop Jarvis", () => callControl("stop", true));
             shell.shortcut.register("close", "Close Jarvis", () => callControl("close"));

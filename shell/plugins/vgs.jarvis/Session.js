@@ -28,7 +28,7 @@ var TRANSCRIPT_CHARS = 4096;
 // plain words (WidgetView.FAULT_WORDS).
 var FAULT_CATEGORIES = ["connection", "reply-cut", "service", "app-stopped", "account", "model", "setup", "other", "voice", "audio", "slow", "dictation"];
 var EVENTS = [
-    "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "close", "voice-mute", "voice-mute-toggle",
+    "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "talk-cancel", "close", "voice-mute", "voice-mute-toggle",
     "stop", "cancel", "interrupt", "capture-opened", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
@@ -762,6 +762,13 @@ function reduce(state, e, restartFor) {
             s.input = { kind: "released" };
             closeCapture(s, effects);
         }
+        break;
+    case "talk-cancel":
+        if (s.input.kind !== "held") break;
+        // Closing capture can finalize the native audio buffer. Retire its
+        // speech connection first so an expired hold submits no turn.
+        closeSpeech(s, effects, "abort");
+        closeCall(s, effects, e.at, "hold-expired");
         break;
     case "close":
         closeCall(s, effects, e.at, "close");

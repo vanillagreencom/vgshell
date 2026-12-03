@@ -202,6 +202,56 @@ jarvis_key_commit_control() {
    jarvis_key_commit >"$sandbox/jarvis-key-release-control.log"
    echo "$failures")
 }
+jarvis_key_expiry_assertion() {
+  expect_poll "the missing release retires the conversation" ended jarvis_key_state conversation
+}
+jarvis_key_expiry_control() {
+  (failures=0 behaviour_failures=0
+   jarvis_key_expiry_assertion >"$sandbox/jarvis-key-expiry-control.log"
+   echo "$failures")
+}
+jarvis_key_dispatch() {
+  jarvis_key_initial_opens="$(jarvis_key_effects capture-open)"
+  expect "Hyprland accepts a bare Talk dispatch" ok hypr dispatch 'hl.dsp.global("vgs.jarvis:talk")'
+  expect_poll "a bare Talk dispatch opens one scripted capture" "$((jarvis_key_initial_opens + 1))" jarvis_key_effects capture-open
+}
+jarvis_key_expiry_effects() { # START_INDEX
+  python3 - "$jarvis_key_gates/effects.jsonl" "$1" <<'PY'
+import json,sys
+from pathlib import Path
+rows=[json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()[int(sys.argv[2]):]]
+print(" ".join(row["kind"]+":"+row["mode"] if row["kind"]=="speech-close" else row["kind"]
+               for row in rows if row["kind"] in ("speech-close", "capture-close", "brain-send")))
+PY
+}
+jarvis_key_bind_counts() {
+  hypr -j binds | py_reply '
+import collections,json,sys
+counts=collections.Counter(row.get("description") for row in json.load(sys.stdin))
+print(" ".join(f"{name}={counts[name]}" for name in ("vgs.jarvis:talk", "vgs.jarvis:talk.release")))
+'
+}
+jarvis_key_request_restart() { # TREE
+  local reply
+  if ! reply="$("${shell_env[@]}" "$1/bin/vgshell" restart)" ||
+    [[ ! $reply =~ ^ok\ pid=([0-9]+)$ || ${BASH_REMATCH[1]} == "$shell_qs_pid" ]]; then
+    fail "vgshell restart did not return a replacement shell: $reply"
+    return 1
+  fi
+  jarvis_key_restarted_qs="${BASH_REMATCH[1]}"
+}
+jarvis_key_adopt_restart() { # TREE
+  local runner
+  runner="$(awk '$1 == "PPid:" { print $2 }' "/proc/$jarvis_key_restarted_qs/status")"
+  if [[ ! $runner =~ ^[0-9]+$ || $(in_harness_tree "$runner" "$compositor_pid") != yes ]]; then
+    fail "the restarted shell's runner does not belong to the nested compositor"
+    return 1
+  fi
+  wait "$shell_pid" || :
+  shell_pid="$runner"
+  shell_log="$home/.local/state/vgshell/run.log"
+  shell_answers "$1" "$shell_log"
+}
 jarvis_shortcuts() {
   hypr globalshortcuts | python3 -c 'import json,re,sys; print(json.dumps(sorted(set(re.findall(r"vgs\.jarvis:[A-Za-z0-9_.-]+", sys.stdin.read())))))'
 }
@@ -423,12 +473,21 @@ row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
 stop_shell
 start_shell "$jarvis_key_resume_tree" "$smoke_log_dir/jarvis-keys-resumed.log" bar PATH="$jarvis_key_resume_shim:$shim:$shell_host_path"
 jarvis_enable
+jarvis_key_hold true
+jarvis_key_before_binds="$(jarvis_key_bind_counts)"
+printf 'jarvis-keys: before fixture restart %s\n' "$jarvis_key_before_binds"
+row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
+jarvis_key_request_restart "$jarvis_key_resume_tree"
+jarvis_key_adopt_restart "$jarvis_key_resume_tree"
+expect_poll "the restarted scripted Jarvis daemon answers hello" ready jarvis_wait_ready
 jarvis_restore_requirements "$jarvis_fixture_shim"
 jarvis_key_requirement_dir=""
 jarvis_key_resume_marker
 jarvis_key_initial_opens="$(jarvis_key_effects capture-open)"
 jarvis_key_talk_down
 expect_poll "the physical talk key starts listening" listening jarvis_key_state phase
+jarvis_key_after_binds="$(jarvis_key_bind_counts)"
+printf 'jarvis-keys: after fixture restart %s\n' "$jarvis_key_after_binds"
 expect "one key press opens one scripted capture" "$((jarvis_key_initial_opens + 1))" jarvis_key_effects capture-open
 jarvis_key_received_before="$(jarvis_key_received count)"
 hold_send "down 44" "down 44"
@@ -541,6 +600,37 @@ hold_barrier
 expect "dropping release delivery breaks the real phase assertion" 1 jarvis_key_commit_control
 jarvis_disable
 rescan "the release control is disabled without another source edit"
+
+# Use private duplex ports to check connection teardown before audio close.
+# Only this disposable copy shortens the missing-release deadline.
+jarvis_fixture_copy jarvis-keys-deadline "$repo" "$sandbox/tree-jarvis-keys-input.commands"
+"$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" \
+  "$sandbox/tree-jarvis-keys-deadline/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_key_gates" --mapped-indicator --duplex
+edit_tree jarvis-keys-deadline shell/Core/ShortcutRegistry.qml 'interval: 210000' 'interval: 3000'
+jarvis_fixture_copy jarvis-keys-no-deadline "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
+edit_tree jarvis-keys-no-deadline shell/Core/ShortcutRegistry.qml 'holdDeadline.start();' 'holdDeadline.stop();'
+jarvis_fixture_begin "$sandbox/tree-jarvis-keys-no-deadline" "$sandbox/tree-jarvis-keys-no-deadline.commands"
+jarvis_enable
+jarvis_key_hold true
+jarvis_key_dispatch
+expect "an unarmed deadline fails the expiry assertion" 1 jarvis_key_expiry_control
+jarvis_disable
+
+jarvis_fixture_begin "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
+jarvis_key_resume_marker
+jarvis_enable
+jarvis_key_hold true
+jarvis_key_effect_start="$(wc -l <"$jarvis_key_gates/effects.jsonl")"
+jarvis_key_dispatch
+jarvis_key_expiry_assertion
+expect_poll "the missing release closes capture" closed jarvis_key_state capture
+expect "duplex abort precedes capture close" 'speech-close:abort capture-close' jarvis_key_expiry_effects "$jarvis_key_effect_start"
+jarvis_key_gate silent-capture
+jarvis_key_talk_down
+expect_poll "physical Talk after a missing release opens one new capture" "$((jarvis_key_initial_opens + 2))" jarvis_key_effects capture-open
+jarvis_key_talk_up
+expect_poll "physical Talk closes the new capture on release" ended jarvis_key_state conversation
+jarvis_disable
 expect_poll "disable unregisters every Jarvis key" 0 hold_native vgs.jarvis:
 hold_barrier
 hold_stop_keyboard
@@ -557,25 +647,9 @@ jarvis_enable
 expect_poll "the restored stock daemon remains unconfigured" session jarvis_session unconfigured
 expect "Jarvis starts the restart with its console closed" 0 window_count Jarvis
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
-jarvis_key_previous_runner="$shell_pid"
-jarvis_key_restart=""
-if ! jarvis_key_restart="$("${shell_env[@]}" "$repo/bin/vgshell" restart)" ||
-  [[ ! $jarvis_key_restart =~ ^ok\ pid=([0-9]+)$ || ${BASH_REMATCH[1]} == "$shell_qs_pid" ]]; then
-  fail "vgshell restart did not return a replacement shell: $jarvis_key_restart"
-  return 1
-fi
-jarvis_key_restarted_qs="${BASH_REMATCH[1]}"
+jarvis_key_request_restart "$repo"
 expect "Hyprland accepts the Jarvis console dispatch as soon as restart returns" ok hypr dispatch 'hl.dsp.global("vgs.jarvis:console")'
-jarvis_key_restarted_runner="$(awk '$1 == "PPid:" { print $2 }' "/proc/$jarvis_key_restarted_qs/status")"
-if [[ ! $jarvis_key_restarted_runner =~ ^[0-9]+$ ||
-      $(in_harness_tree "$jarvis_key_restarted_runner" "$compositor_pid") != yes ]]; then
-  fail "the restarted shell's runner does not belong to the nested compositor"
-  return 1
-fi
-wait "$jarvis_key_previous_runner" || :
-shell_pid="$jarvis_key_restarted_runner"
-shell_log="$home/.local/state/vgshell/run.log"
-shell_answers "$repo" "$shell_log" || return 1
+jarvis_key_adopt_restart "$repo"
 jarvis_shortcut_assertion
 expect_poll "the dispatched global opens the Jarvis console after restart" 1 window_count Jarvis
 expect "close the console opened by the global" ok ipc shell hide window vgs.jarvis

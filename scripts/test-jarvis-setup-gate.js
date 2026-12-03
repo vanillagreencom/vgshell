@@ -2989,7 +2989,8 @@ function verifyShortcutRegistration(serviceSource) {
     root.lifetime = { kind: "ready" };
     shortcuts.talk.press();
     assert.equal(typeof shortcuts.talk.release, "function", "Talk registers its release companion");
-    shortcuts.talk.release();
+    shortcuts.talk.release(false);
+    shortcuts.talk.release(true);
     shortcuts["voice-mute"].press();
     shortcuts.stop.press();
     shortcuts.close.press();
@@ -2997,7 +2998,7 @@ function verifyShortcutRegistration(serviceSource) {
     ipc.close();
     shortcuts.deny.press();
     shortcuts.confirm.press();
-    assert.deepEqual(intents, ["talk-down", "talk-up", "voice-mute", ["stop", true], ["close", false], ["stop", false], ["close", false]]);
+    assert.deepEqual(intents, ["talk-down", "talk-up", "talk-cancel", "voice-mute", ["stop", true], ["close", false], ["stop", false], ["close", false]]);
     assert.deepEqual(sent, [{ type: "intent", intent: "cancel", gen: hold.gen, id: hold.id }], "Deny sends the displayed request identity");
     assert.deepEqual(confirmed, [[hold, "key"]]);
     assert.equal(Object.hasOwn(shortcuts, "mute"), false, "privacy mute has no registration");
@@ -3015,7 +3016,8 @@ verifySetupStart(registeredSource);
 }
 verifyShortcutRegistration(registeredSource);
 for (const [label, needle, replacement] of [
-    ["Talk release", '() => intent("talk-down"), () => intent("talk-up")', '() => intent("talk-down"), () => intent("talk-down")'],
+    ["Talk release", 'expired => intent(expired ? "talk-cancel" : "talk-up")', 'expired => intent(expired ? "talk-cancel" : "talk-down")'],
+    ["Talk expiry", 'expired => intent(expired ? "talk-cancel" : "talk-up")', '() => intent("talk-up")'],
     ["Deny identity", '() => cancelApproval(displayedApproval())', '() => cancelApproval(null)']
 ]) {
     assert.equal(registeredSource.split(needle).length, 2, label + ": one control target");

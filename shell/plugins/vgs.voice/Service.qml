@@ -17,6 +17,7 @@ Item {
     // phase, `idle` during another holder's.
     property string dictation: "idle"
     property bool ownDictation: false
+    property bool talkRecording: false
     // A refused busy start waits for the core's fresh engine read. If
     // that read fails, the existing Setup page gives the correction.
     property bool recoveryRequested: false
@@ -73,7 +74,15 @@ Item {
             shell.shortcut.register("toggle", "Start or stop dictation", root.toggle);
             shell.shortcut.register("tap", "Tap a key to dictate", root.toggle);
             shell.ipc.handle("toggle", root.toggle);
-            shell.shortcut.register("talk", "Dictate while held", root.start, root.stop);
+            shell.shortcut.register("talk", "Dictate while held", () => {
+                const answer = root.start();
+                root.talkRecording = answer === "ok";
+                return answer;
+            }, expired => {
+                if (!root.talkRecording) return;
+                root.talkRecording = false;
+                return expired ? shell.dictation.cancel() : root.stop();
+            });
             shell.layers.show(osdLayer);
             const held = shell.sounds.hold("feedback", { read: () => root.readFeedback(), choose: value => root.chooseFeedback(value) });
             if (held !== "ok") console.error("voice: sounds " + held);
@@ -87,7 +96,10 @@ Item {
         if (voxtypePresent && daemon === "failed") restartDaemon();
         refreshSetup();
     }
-    onDictationStateChanged: applyDictation()
+    onDictationStateChanged: {
+        if (dictationState === null || dictationState.holder !== VoiceLogic.HOLDER) talkRecording = false;
+        applyDictation();
+    }
     // Also the first read of Set up's state, when the shell arrives. A
     // daemon that starts again, as after the core's dictation setup, may
     // find a model that setup downloaded.
