@@ -122,6 +122,42 @@ function verify(logic) {
     assert.equal(logic.inputRouteEvent('{"on":"sink","event":"change"}'), "ignore");
     assert.equal(logic.inputRouteEvent("broken"), "unreadable");
 
+    const speaker = "alsa_output.speakers";
+    const stereo = "bluez_output.00_00_00_00_00_01.1";
+    const headset = "bluez_output.00_00_00_00_00_01.2";
+    const second = "bluez_output.00_00_00_00_00_02.1";
+    const dock = "alsa_output.usb-dock";
+    assert.equal(logic.offersOutput("vgs-notification-mute-hold"), false, "the notification hold sink cannot be selected");
+    assert.equal(logic.offersOutput("vgs-smoke-equalizer"), true, "a virtual output stays selectable");
+    for (const [label, previous, current, effective, want] of [
+        ["starting PipeWire with Bluetooth already present", null, [speaker, stereo], speaker, ""],
+        ["a connected Bluetooth output takes over", [speaker], [speaker, stereo], speaker, stereo],
+        ["native selection of the new Bluetooth device is kept", [speaker], [speaker, stereo, headset], headset, headset],
+        ["an explicit output choice stays after the same inventory is read", [speaker, stereo], [speaker, stereo], speaker, ""],
+        ["another profile of the same device does not take over", [speaker, stereo], [speaker, headset], speaker, ""],
+        ["disconnect leaves remaining defaults to WirePlumber", [speaker, stereo], [speaker], "", ""],
+        ["a later companion node does not make its device the newest", [speaker], [speaker, stereo, second, headset], speaker, second],
+        ["adding a non-Bluetooth sink keeps the choice", [speaker], [speaker, "alsa_output.usb"], speaker, ""]
+    ]) assert.equal(logic.newBluetoothOutput(previous, current, effective), want, label);
+
+    const takeover = logic.bluetoothOutputChange([speaker], [speaker, stereo], [], speaker, stereo);
+    same(takeover.request, { kind: "connect", name: stereo, prior: speaker }, "native takeover captures the displaced output");
+    const history = logic.rememberTakeover(takeover.history, [speaker, stereo], takeover.request.prior, stereo);
+    same(history, [speaker, stereo], "the applied automatic choice keeps one live return path");
+    for (const [label, previous, current, path, effective, wantHistory, request] of [
+        ["a higher-priority dock does not replace the displaced speaker", [speaker, stereo, dock], [speaker, dock], history, dock,
+            [], { kind: "restore", name: speaker }],
+        ["the remaining Bluetooth override is restored first", [speaker, stereo, second], [speaker, stereo], [speaker, stereo, second], speaker,
+            [speaker, stereo], { kind: "restore", name: stereo }],
+        ["a missing intermediate override is skipped", [speaker, stereo, second], [speaker, second], [speaker, stereo, second], second,
+            [speaker, second], null],
+        ["a disconnected prior speaker is dropped", [speaker, stereo, dock], [stereo, dock], history, stereo, ["", stereo], null],
+        ["with no prior output WirePlumber owns fallback", [stereo, dock], [dock], ["", stereo], dock, [], null],
+        ["a replacement profile keeps the same Bluetooth takeover", [speaker, stereo], [speaker, headset], history, headset,
+            [speaker, headset], { kind: "restore", name: headset }],
+        ["clearing history on an explicit choice allows native fallback", [speaker, stereo, dock], [speaker, dock], [], dock, [], null]
+    ]) same(logic.bluetoothOutputChange(previous, current, path, effective, effective), { history: wantHistory, request }, label);
+
     const icons = [
         ["unavailable", false, 0.5, false, "volume-off"],
         ["muted", true, 0.5, true, "volume-x"],
@@ -285,6 +321,7 @@ const CONTROLS = [
     ["disconnect rejects old completions", '!ending && connected &&', '!ending &&'],
     ["teardown rejects old completions", '!ending && connected &&', 'connected &&'],
     ["card changes refresh metadata", '["source", "card", "server"].indexOf(event.on)', '["source", "server"].indexOf(event.on)'],
+    ["a new Bluetooth output is considered", 'if (key === "" || seen.has(key)) continue;', 'continue;'],
 
     ["unavailable draws volume-off", "if (!available) return \"volume-off\";", "if (false) return \"volume-off\";"],
     ["muted draws volume-x", "if (muted) return \"volume-x\";", "if (false) return \"volume-x\";"],

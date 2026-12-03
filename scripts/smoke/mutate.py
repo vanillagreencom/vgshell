@@ -1608,9 +1608,8 @@ MUTATIONS = {
             "shell/plugins/vgs.sound/Widget.qml", "BarWidget", "mute",
             'Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]); return "ok";', "widget",
         ),
-        IfBody(
-            "shell/plugins/vgs.sound/Service.qml", "Item", "chooseOutput", "lister.running", "", "root",
-            whole_statement=True,
+        FunctionBody(
+            "shell/plugins/vgs.sound/Service.qml", "Item", "list", "return;", "root",
         ),
         CallArgument(
             "shell/plugins/vgs.sound/Service.qml", "Item", "onShellChanged", "shell.shortcut.register",

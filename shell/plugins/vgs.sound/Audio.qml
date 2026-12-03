@@ -102,12 +102,16 @@ Item {
         return { name: String(node.name), label: root.label(node), node: node };
     }
 
+    function outputNodes(nodes) {
+        return nodes.filter(n => n !== null && n.audio !== null && !n.isStream && n.isSink && Logic.offersOutput(n.name));
+    }
+
     function refresh() {
         const all = Pipewire.nodes.values.filter(n => n !== null && n.audio !== null);
         root.nodes = all;
         root.links = Pipewire.linkGroups.values.filter(g => g !== null && g.source !== null && g.target !== null)
             .map(g => ({ source: String(g.source.name), target: String(g.target.name) }));
-        root.outputs = all.filter(n => !n.isStream && n.isSink).map(root.row);
+        root.outputs = root.outputNodes(all).map(root.row);
         root.inputNodes = all.filter(n => !n.isStream && !n.isSink).map(root.row);
     }
 

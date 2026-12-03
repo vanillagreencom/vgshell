@@ -361,10 +361,34 @@ devices_audio_play() {
   spawn "$devices_dir/player.log" "${shell_env[@]}" pw-cat --playback --raw -P '{ application.name = "Smoke Player" node.name = "smoke-player" }' /dev/zero
   devices_player_pid="$spawn_pid"
 }
+# The late Bluetooth output is another null adapter in the private graph.
+# The production-shaped WirePlumber name marks it as a BlueZ sink. No
+# Bluetooth monitor or radio is involved. pw-cli create-node and destroy
+# own this fixture, and object.linger keeps it after the creating CLI exits.
+devices_bluetooth_sink=bluez_output.00_00_00_00_00_01.1
+devices_bluetooth_sink_present=false
+devices_bluetooth_sink_add() {
+  "${shell_env[@]}" pw-cli create-node adapter "{
+    factory.name = support.null-audio-sink
+    node.name = $devices_bluetooth_sink
+    node.description = \"Smoke Bluetooth\"
+    media.class = Audio/Sink
+    device.api = bluez5
+    audio.position = [ FL FR ]
+    priority.session = 200
+    object.linger = true
+  }" || return
+  devices_bluetooth_sink_present=true
+}
+devices_bluetooth_sink_remove() {
+  [[ $devices_bluetooth_sink_present == true ]] || return 0
+  "${shell_env[@]}" pw-cli destroy "$devices_bluetooth_sink" || return
+  devices_bluetooth_sink_present=false
+}
 # devices_audio: the private PipeWire as `pw-dump` reads it in the
 # sandbox's environment alone, as one JSON object: `defaults`, the default
-# sink's and source's names from WirePlumber's `default` metadata, null
-# for none; `nodes`, each node that carries a volume, by name, as [volume,
+# sink's and source's names from WirePlumber's `default` metadata, plus
+# the configured sink's name, each null for none; `nodes`, each node that carries a volume, by name, as [volume,
 # muted], the volume the cube root of its first channel's, as Quickshell
 # reads it, to two places; and `links`, each link as [output node, input
 # node] by name, sorted. A failed dump fails.
@@ -372,7 +396,7 @@ devices_audio() {
   "${shell_env[@]}" pw-dump | python3 -c '
 import json, sys
 objects = json.load(sys.stdin)
-names, nodes, links, defaults = {}, {}, set(), {"sink": None, "source": None}
+names, nodes, links, defaults = {}, {}, set(), {"sink": None, "source": None, "configuredSink": None}
 for o in objects:
     if o.get("type") != "PipeWire:Interface:Node": continue
     info = o.get("info") or {}
@@ -387,7 +411,8 @@ for o in objects:
         links.add((names.get(info.get("output-node-id")), names.get(info.get("input-node-id"))))
     if o.get("type") == "PipeWire:Interface:Metadata" and (o.get("props") or {}).get("metadata.name") == "default":
         for entry in o.get("metadata") or []:
-            key = {"default.audio.sink": "sink", "default.audio.source": "source"}.get(entry.get("key"))
+            key = {"default.audio.sink": "sink", "default.audio.source": "source",
+                   "default.configured.audio.sink": "configuredSink"}.get(entry.get("key"))
             if key is not None and isinstance(entry.get("value"), dict): defaults[key] = entry["value"].get("name")
 print(json.dumps({"defaults": defaults, "nodes": nodes, "links": sorted([list(l) for l in links])}, sort_keys=True))
 '
