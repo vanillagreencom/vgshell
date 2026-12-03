@@ -1369,9 +1369,7 @@ warden_panel_lines() {
 }
 
 updates_window() {
-  local rows
-  rows="$(ipc smoke readInstance window vgs.updates rows)" || return
-  [[ $rows != absent ]] && echo open || echo closed
+  ipc_visibility open closed smoke readInstance window vgs.updates rows
 }
 
 updates_pending() { ipc vgs.updates invoke status '' | py_reply 'import json,sys; print(json.load(sys.stdin).get("pending"))'; }
@@ -1811,9 +1809,7 @@ capture_terminal_ready() {
 # other Hardware shots, so the sidebar shows the group as a user with
 # several sections sees it.
 system_shown() {
-  local box
-  box="$(ipc smoke instanceGeometry window vgs.system)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry window vgs.system
 }
 
 displays_listed() { ipc smoke readInstance service vgs.displays values | py_reply 'import json,sys; print(len(json.load(sys.stdin)["displays"]["items"]))'; }
@@ -1930,9 +1926,7 @@ tailscale_shot_finish() {
 tailscale_shot_end() { ipc smoke revealText window vgs.system Field "Check every" | py_reply 'import sys; s=sys.stdin.read().strip(); print("scrolled" if s.replace(".", "", 1).isdigit() else s)'; }
 
 tailscale_shot_panel() {
-  local geometry
-  geometry="$(ipc smoke instanceGeometry panel vgs.tailscale)" || return $?
-  [[ $geometry != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.tailscale
 }
 
 tailscale_shot_read() { ipc smoke readDescendant window vgs.tailscale TailscaleBody tailscale | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v["state"], len(v["accounts"])]))'; }
@@ -1984,15 +1978,7 @@ tailscale_flyout_tab_to() { # WANT
 vpn_shot_scanner() {
   mkdir -p -- "$vpn_shot_plugins/lib" "$vpn_shot_plugins/etc" || return
   cp -p -- "$repo/bin/vgshell-scan" "$vpn_shot_scan_kept" || return
-  python3 - "$repo/bin/vgshell-scan" "$vpn_shot_plugins" <<'PYVPNDIRS' || return
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-source = path.read_text()
-old = 'NM_VPN_DIRECTORIES = ("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")'
-assert source.count(old) == 1, old
-root = pathlib.Path(sys.argv[2])
-path.write_text(source.replace(old, "NM_VPN_DIRECTORIES = " + repr((str(root / "lib"), str(root / "etc")))))
-PYVPNDIRS
+  python3 -B "$checkout/scripts/smoke/mutate.py" --vpn-scanner-directories "$sandbox" vpn-shot-plugins || return
   printf '[VPN Connection]\nname=openvpn\nservice=org.freedesktop.NetworkManager.openvpn\nprogram=/usr/lib/nm-openvpn-service\n' \
     >"$vpn_shot_plugins/lib/nm-openvpn-service.name"
 }
@@ -2176,23 +2162,17 @@ vpn_locked_wait() { # LOCKED LABEL WANT CMD...
 }
 
 vpn_locked_panel() {
-  local geometry
-  geometry="$(ipc smoke instanceGeometry panel "$locked_id")" || return $?
-  [[ $geometry != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel "$locked_id"
 }
 
 network_shot_shown() {
-  local box
-  box="$(ipc smoke instanceGeometry window vgs.network)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry window vgs.network
 }
 
 network_shot_other_reveal() { ipc smoke revealText window vgs.system Button 'Other Network…' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 
 network_shot_panel() {
-  local box
-  box="$(ipc smoke instanceGeometry panel vgs.network)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.network
 }
 
 network_shot_names() { ipc smoke readDescendant window vgs.network NetworkBody rows | py_reply 'import json,sys; print(json.dumps([[r["name"],r["security"],r["known"]] for r in json.load(sys.stdin)]))'; }
@@ -2241,9 +2221,7 @@ console.log(fields.map(f => String(read[f])).join(" "));' "$tree/bin/lib/qml-lib
 # `hidden`. cs_notes_line: the line the popover's notes fold into, "" with
 # none.
 cs_panel_shown() {
-  local box
-  box="$(ipc smoke instanceGeometry panel vgs.google-drive)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.google-drive
 }
 
 cs_notes_line() { ipc smoke readInstance panel vgs.google-drive review | python3 -c 'import json,sys; print(json.load(sys.stdin)["notesLine"])'; }
@@ -2264,7 +2242,8 @@ cs_gone_row() {
     read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x+w/2), int(y+h/2))' "$rect")
     hover "$((x + 1))" "$y" && click "$x" "$y" || fail "the click on the gone file's name failed ($s)"
     for n in $(seq 1 30); do
-      [[ $(cs_panel_shown) == hidden || $(ipc smoke readInstance panel vgs.google-drive goneFiles 2>/dev/null) == \[\"* ]] && break
+      if box="$(cs_panel_shown)" && [[ $box == hidden ]]; then break; fi
+      if box="$(ipc smoke readInstance panel vgs.google-drive goneFiles 2>/dev/null)" && [[ $box == \[\"* ]]; then break; fi
       sleep 0.2
     done
     # The row's new line grows the body below the fold the scroll left.
@@ -2277,7 +2256,9 @@ cs_gone_row() {
     fail "the gone file's name is not drawn ($s): $rect"
   fi
   mv -- "$file.away" "$file"
-  if [[ $(cs_panel_shown) == hidden ]]; then
+  if ! box="$(cs_panel_shown)"; then
+    fail "the Google Drive popover state is unreadable after the gone file ($s)"
+  elif [[ $box == hidden ]]; then
     click_centre "$(bar_key)" vgs.google-drive || fail "the click on Google Drive's icon failed after the gone file ($s)"
     expect_poll "the popover opens again after the gone file ($s)" shown cs_panel_shown
   fi

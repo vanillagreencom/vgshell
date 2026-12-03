@@ -1115,20 +1115,15 @@ expect_poll "the row names the file its apply dropped" '[["smoke", "installed", 
 # `last`; the restored panel names it again.
 panel_qml="$themes_bundled_dir/ThemesPanel.qml"
 panel_checkpoint="$sandbox/ThemesPanel.qml.real"
-panel_mutant="$sandbox/ThemesPanel.qml.mutant"
+panel_mutant="$sandbox/tree-themes-dropless/shell/plugins/vgs.themes/ThemesPanel.qml"
 cp -p -- "$panel_qml" "$panel_checkpoint"
-drop_read='target.dropped === undefined ? [] : target.dropped'
-if [[ $(grep -c -F -- "$drop_read" "$panel_qml") == 1 ]]; then
-  if python3 -c 'import sys; p, q, old = sys.argv[1:]; open(q, "w").write(open(p).read().replace(old, "[]"))' "$panel_checkpoint" "$panel_mutant" "$drop_read"; then
-    panel_source "the dropless control" "$themes_bundled_dir" publish_theme_source "$panel_qml" "$panel_checkpoint" "$panel_mutant" || return 1
-    expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
-    panel_source "the restored panel" "$themes_bundled_dir" restore_theme_source || return 1
-    expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
-  else
-    fail "the dropless control could not be written"
-  fi
+if copy_tree themes-dropless && python3 -B "$repo/scripts/smoke/mutate.py" themes-dropless "$sandbox"; then
+  panel_source "the dropless control" "$themes_bundled_dir" publish_theme_source "$panel_qml" "$panel_checkpoint" "$panel_mutant" || return 1
+  expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+  panel_source "the restored panel" "$themes_bundled_dir" restore_theme_source || return 1
+  expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
 else
-  fail "the dropless control's text occurs once in $panel_qml"
+  fail "the dropless control could not be prepared"
 fi
 rm -r -- "$fixture_targets/smoke-drop" "$installed/smoke/targets"
 click_row smoke || fail "the click applying the smoke row with nothing dropped failed"
@@ -1766,20 +1761,16 @@ expect_poll "the faint user theme remains applied" '"faint-user"' theme_member c
 notes_first_card "the theme readability notice"
 notes_clear "theme readability"
 
-stand_in_vgshell ''
-theme_notice_next="$(mktemp "$repo/bin/vgshell.notice.XXXXXX")"
-python3 - "$theme_runner_backup" "$theme_notice_next" <<'PY'
-import pathlib, sys
-source, target = map(pathlib.Path, sys.argv[1:])
-text = source.read_text()
-needle = '(ipc_call "$pid" shell themeCompleted "$1" "$2") >/dev/null 2>&1 || :'
-assert text.count(needle) == 1
-changed = text.replace(needle, ': # The control suppresses completion delivery.')
-assert changed != text
-target.write_text(changed)
-target.chmod(source.stat().st_mode)
-PY
-mv -T -- "$theme_notice_next" "$repo/bin/vgshell"
+# Keep the real theme apply and withhold only its completion call to this shell.
+printf -v theme_notice_no_delivery 'qs() {
+  if [[ $# -eq 8 && $1 == ipc && $2 == --pid && $3 == %q && $4 == call &&
+        $5 == shell && $6 == themeCompleted && $7 == apply ]]; then
+    return 1
+  fi
+  command qs "$@"
+}
+export -f qs\n' "$shell_qs_pid"
+stand_in_vgshell "$theme_notice_no_delivery" || { fail "the theme completion control was not installed"; return 1; }
 expect "the suppressed-notice apply still runs" ok probe theme-apply faint-user
 expect_poll "the suppressed-notice apply completes" 2 applies
 expect "the suppressed notice leaves no send running" 0 ipc smoke themeNoticeRuns

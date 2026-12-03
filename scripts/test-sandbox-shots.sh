@@ -480,50 +480,59 @@ pathlib.Path(sys.argv[2]).write_text(text.replace(needle, 'print("ready")'))
 PY
 if bar_reveal_case "$bar_mutant" right 80 bar-zone-right-start; then fail "control: a clipped widget is accepted without scrolling"; else ok "control: a clipped widget is rejected without scrolling"; fi
 
-# These readiness readers consume instanceGeometry's machine replies. A
-# failed ipc_via operation prints ipc-failed and exits 1, not shown.
+# A failed read prints the negative visibility word with a failed status.
 panel_helper="$tmp/panel-helper.sh"
-python3 - "$repo/scripts/sandbox-shots.sh" "$panel_helper" <<'PY'
+visibility_readers=(updates_window system_shown tailscale_shot_panel vpn_locked_panel
+  network_shot_shown network_shot_panel cs_panel_shown)
+python3 - "$repo/scripts/sandbox-shots.sh" "$repo/scripts/smoke/harness.sh" "$panel_helper" "${visibility_readers[@]}" <<'PY'
 import pathlib, sys
-source = pathlib.Path(sys.argv[1]).read_text()
+driver, harness, output = map(pathlib.Path, sys.argv[1:4])
+readers = driver.read_text()
+functions = [(harness.read_text(), "ipc_visibility"), *((readers, name) for name in sys.argv[4:])]
 parts = []
-for name in ("tailscale_shot_panel", "vpn_locked_panel"):
-    needle = name + "() {\n"
+for source, name in functions:
+    needle = name + "() {"
     assert source.count(needle) == 1
     start = source.index(needle)
     end = source.index("\n}\n", start) + 3
     parts.append(source[start:end])
-pathlib.Path(sys.argv[2]).write_text("\n".join(parts))
+output.write_text("\n".join(parts))
 PY
 panel_case() { # HELPER
-  local helper="$1" reader response expected_status expected_state status state
-  for reader in tailscale_shot_panel vpn_locked_panel; do
-    while IFS='|' read -r response expected_status expected_state; do
+  local helper="$1" reader drawn shown hidden ipc_status response expected_status expected state status
+  for reader in "${visibility_readers[@]}"; do
+    drawn='[100,0,32,28]' shown=shown hidden=hidden
+    if [[ $reader == updates_window ]]; then drawn='[{}]' shown=open hidden=closed; fi
+    while IFS='|' read -r ipc_status response expected_status expected; do
       status=0
-      state="$(env -i PATH="$PATH" REPLY="$response" STATUS="$expected_status" "$BASH" -c '
+      state="$(env -i PATH="$PATH" REPLY="$response" IPC_STATUS="$ipc_status" "$BASH" -c '
 set -euo pipefail
 # loads: scripts/sandbox-shots.sh scripts/shots/scenes/*.sh scripts/smoke/*.sh -- the case sources functions it extracts from the shot runner and the harness
 source "$1"
 locked_id=vgs.tailscale
-ipc() { printf "%s\n" "$REPLY"; return "$STATUS"; }
-"$2"
+ipc() { printf "%s\n" "$REPLY"; return "$IPC_STATUS"; }
+"$2" 2>/dev/null
 ' _ "$helper" "$reader")" || status=$?
-      [[ $status -eq $expected_status && $state == "$expected_state" ]] || return 1
-    done <<'PANELCASES'
-[100,0,32,28]|0|shown
-absent|0|hidden
-ipc-failed|1|
-PANELCASES
+      [[ $status == "$expected_status" && $state == "$expected" ]] || return 1
+    done <<VISIBILITY_CASES
+0|$drawn|0|$shown
+0|absent|0|$hidden
+0||1|$hidden
+0|refused: value unavailable|1|$hidden
+1|ipc-failed|1|$hidden
+23|absent|23|$hidden
+23|$drawn|23|$hidden
+VISIBILITY_CASES
   done
 }
-if panel_case "$panel_helper"; then ok "backend panel readers distinguish shown, absent and failed IPC"; else fail "backend panel reader accepts unavailable geometry"; fi
+if panel_case "$panel_helper"; then ok "readiness readers distinguish present, absent, empty and refused IPC replies"; else fail "a readiness reader misreads visibility"; fi
 panel_mutant="$tmp/panel-mutant.sh"
 python3 - "$panel_helper" "$panel_mutant" <<'PY'
 import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
-needle = ' || return $?'
-assert source.count(needle) == 2
-changed = source.replace(needle, ' || :')
+needle = 'return "$status"'
+assert source.count(needle) == 1
+changed = source.replace(needle, 'return 0')
 assert changed != source
 pathlib.Path(sys.argv[2]).write_text(changed)
 PY

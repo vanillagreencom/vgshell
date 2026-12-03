@@ -132,7 +132,15 @@ keyboard_restore() {
   return "$status"
 }
 keyboard_transport_contract() {
-  python3 -c 'import pathlib,sys; source=pathlib.Path(sys.argv[1]).read_text(); print("ok" if "hyprctl" not in source and "shell.hyprland.switchKeyboardLayout(\"next\")" in source else "direct")' "$1/Widget.qml"
+  python3 -B - "$source_repo/scripts" "$1/Widget.qml" <<'PY'
+import pathlib, re, sys
+sys.path.insert(0, sys.argv[1])
+from qml_source import blank_comments
+
+source = blank_comments(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+capability = r"""\bshell\s*\.\s*hyprland\s*\.\s*switchKeyboardLayout\s*\(\s*["']next["']\s*\)"""
+print("ok" if "hyprctl" not in source and re.search(capability, source) else "direct")
+PY
 }
 keyboard_set_sources() {
   python3 - "$keyboard_file" "$1" "$2" <<'PY'

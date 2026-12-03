@@ -857,22 +857,21 @@ python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-bubble-routes \
 jarvis_bubble_reply='scripted reply adventurous conservationists photograph multicolored hummingbirds alongside endangered butterflies '
 jarvis_bubble_reply+='while documenting speckled caterpillars transparent dragonflies and iridescent damselflies near windswept headlands '
 jarvis_bubble_reply+='overlooking sheltered waterways between mountainous archipelagos before thunderstorms gather overhead'
-# The scripted preparer emitted this private sibling module beside the
-# daemon. Give its chained driver the bubble's expected reply and enrich
-# its capture receipt with the state at the actual open.
-python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" "$jarvis_bubble_reply" <<'PY'
+# The private scripted module reads these inputs when its daemon starts.
+jarvis_bubble_scenario() { # [APPROVAL_CONTROL]
+  python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend" "$jarvis_bubble_reply" "${1:-}" <<'PY'
+import json, os, sys, tempfile
 from pathlib import Path
-import json, sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-s=p.read_text(); needle='record("capture-open", e);'
-assert s.count(needle)==1
-changed=s.replace(needle, 'record("capture-open", { ...e, visibility: state().visibility, barIndicator: state().barIndicator, indicator: state().indicator });')
-reply_needle='const REPLY = ["scripted reply"].concat(ALPHABET, ALPHABET.slice().reverse()).join(" ");'
-assert s.count(reply_needle)==1
-changed=changed.replace(reply_needle, 'const REPLY = ' + json.dumps(sys.argv[2]) + ';')
-assert changed!=s
-p.write_text(changed)
+backend, reply, approval = sys.argv[1:]
+with tempfile.NamedTemporaryFile(mode="w", dir=backend, prefix="scripted-fixture.", delete=False) as stage:
+    json.dump({"reply": reply, "traceCapture": True, "approval": approval}, stage)
+try:
+    os.replace(stage.name, Path(backend) / "scripted-fixture.json")
+finally:
+    Path(stage.name).unlink(missing_ok=True)
 PY
+}
+jarvis_bubble_scenario
 jarvis_fixture_copy jarvis-bubble-input "$jarvis_fixture_tree" "$jarvis_fixture_shim"
 jarvis_bubble_select() {
   jarvis_key_talk_up
@@ -1593,19 +1592,7 @@ for jarvis_bubble_mutant in geometry console console-drag focus words role lines
   jarvis_bubble_select
   case "$jarvis_bubble_mutant" in
     approval-kind|approval-path)
-      # Change only the request emitted by the generated scripted port.
-      python3 - "$jarvis_fixture_tree/shell/plugins/vgs.jarvis/backend/scripted-fixture.js" "$jarvis_bubble_mutant" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); assert not p.is_symlink()
-needle,replacement={
-    "approval-kind": ('id: "files.delete", args:', 'id: "files.read", args:'),
-    "approval-path": ('path: "/home/fixture/draft.txt"', 'path: "/home/fixture/other.txt"'),
-}[sys.argv[2]]
-s=p.read_text(); assert s.count(needle)==1
-changed=s.replace(needle,replacement); assert changed!=s
-p.write_text(changed)
-PY
+      jarvis_bubble_scenario "$jarvis_bubble_mutant"
       ;;
     *) jarvis_bubble_control "$jarvis_bubble_mutant" ;;
   esac

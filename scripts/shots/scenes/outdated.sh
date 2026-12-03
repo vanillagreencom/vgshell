@@ -85,7 +85,7 @@ outdated_notice_back() {
   calls="$(recorded)" || return
   idle="$(key_idle core/requirements-update)" || return
   layers="$(layer_count vgs:notice)" || return
-  [[ $calls != absent && $idle == idle && $layers == 1 ]] || { echo waiting; return 0; }
+  [[ -n $calls && $calls != absent && $idle == idle && $layers == 1 ]] || { echo waiting; return 0; }
   ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["notices"]["shown"]; print("back" if s is not None and not s["installing"] else "waiting")'
 }
 

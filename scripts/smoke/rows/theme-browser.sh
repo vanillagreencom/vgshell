@@ -7,8 +7,8 @@
 # search field; a copy of each view with one is its control. The rows page,
 # filter, install and apply a catalog
 # entry, and answer the wallpaper offer both ways. Holding SUPER+D, the
-# user's focus bind, steps the rail as holding Right does; a layer whose
-# captured focus bind does not repeat is its control. akane's card draws its
+# user's focus bind, steps the rail as holding Right does; a private
+# non-repeating capture bind is its control. akane's card draws its
 # package preview. A typed filter, in either view, takes its hint's place
 # on one line of one height, and a failed apply shows its line under the
 # pane; neither moves the rail. A copy of the theme view whose line takes
@@ -347,7 +347,6 @@ cp -p -- "$index" "$sandbox/catalog-index.json"
 browser_catalog_owned=true
 browser_cli_owned=false
 browser_lua_owned=false
-browser_layer_owned=false
 browser_control_source=""
 browser_manifest="$repo/shell/plugins/vgs.themes/manifest.json"
 browser_manifest_backup=""
@@ -379,11 +378,6 @@ browser_restore_lua() {
   cp -p -- "$sandbox/hyprland-before-browser.lua" "$hypr_lua.next" && mv -T -- "$hypr_lua.next" "$hypr_lua" || return
   browser_lua_owned=false
 }
-browser_restore_layer() {
-  [[ $browser_layer_owned == true ]] || return 0
-  cp -p -- "$sandbox/vgs-layer-before-hold.lua" "$hypr_layer.next" && mv -T -- "$hypr_layer.next" "$hypr_layer" || return
-  browser_layer_owned=false
-}
 browser_abandon() {
   local status=0
   if [[ $browser_cli_owned == true || -n $browser_control_source || -n $browser_manifest_backup ]]; then
@@ -392,7 +386,6 @@ browser_abandon() {
     if stop_shell; then browser_restore_cli || status=1; else status=1; fi
   fi
   browser_restore_manifest || status=1
-  browser_restore_layer || status=1
   browser_restore_lua || status=1
   browser_restore_catalog || status=1
   return "$status"
@@ -448,13 +441,14 @@ expect_poll "the compositor lists the themes shortcut" 1 themes_global
 # for these rows, as rows/hyprland.sh does for its own, and the file is
 # put back after them.
 hypr_lua="$home/.config/hypr/hyprland.lua"
-cp -p -- "$hypr_lua" "$sandbox/hyprland-before-browser.lua"
+cp -p -- "$hypr_lua" "$sandbox/hyprland-before-browser.lua" ||
+  { fail "theme browser: the private Hyprland configuration could not be saved"; return 1; }
 browser_lua_owned=true
 {
   printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })'
   printf '%s\n' 'hl.bind("SUPER + A", hl.dsp.focus({ direction = "left" }), { description = "Smoke focus left" })'
   printf '%s\n' 'hl.bind("SUPER + D", hl.dsp.focus({ direction = "right" }), { description = "Smoke focus right" })'
-} >>"$hypr_lua"
+} >>"$hypr_lua" || { fail "theme browser: the private focus binds could not be written"; return 1; }
 expect "the nested instance reloads with binds resolved by keysym and smoke focus keys" ok hypr reload config-only
 expect "no browser shows before SUPER+SHIFT+T" 0 layer_count vgs:overlay
 # The old keys open nothing: each goes just before the new key of the same
@@ -556,8 +550,8 @@ expect_poll "the user's focus-left bind moves the carousel inside the browser" "
 # A 2 s hold of Right and of SUPER+D, each from the first card, steps the
 # rail as far, within the timing of two holds: Hyprland repeats the
 # captured focus bind at the keyboard's repeat rate and delay, which Qt
-# repeats Right at. Control: the layer with that bind's repeat removed,
-# reloaded, steps once for the hold.
+# repeats Right at. The private control binds the same overlay action
+# without repeating, so a hold steps once.
 rail_index() { ipc smoke readDescendant overlay vgs.themes CardCarousel currentIndex; }
 # held_steps WTYPE_ARGS...: from the first card, the index one hold the
 # wtype arguments type leaves selected, read once two readings 0.2 s
@@ -581,25 +575,31 @@ arrow_steps="$(held_steps -P Right -s 2000 -p Right)" || fail "the held Right fa
 super_steps="$(held_steps -M logo -P d -s 2000 -p d -m logo)" || fail "the held SUPER+D failed"
 echo "theme-browser: held-steps arrow=${arrow_steps:-none} super=${super_steps:-none}"
 expect "holding SUPER+D steps the rail as holding Right does" match steps_match "${arrow_steps:-0}" "${super_steps:-0}"
-cp -p -- "$hypr_layer" "$sandbox/vgs-layer-before-hold.lua"
-browser_layer_owned=true
-python3 - "$hypr_layer" <<'PY' || fail "control: the layer copy without repeat is made"
-import os, sys
-path = sys.argv[1]
-text = open(path).read()
-old = "{ description = capture.globals[direction], repeating = true }"
-assert text.count(old) == 1, "repeat binds=%d" % text.count(old)
-with open(path + ".next", "w") as f:
-    f.write(text.replace(old, "{ description = capture.globals[direction] }"))
-os.replace(path + ".next", path)
-PY
-expect "control: the nested instance reloads the layer without repeat" ok hypr reload config-only
+browser_capture_right_bind() { hypr -j binds | py_reply '
+import json, sys
+binds = [b for b in json.load(sys.stdin) if b["submap"] == "vgs:capture" and b["modmask"] == 64 and b["key"] == "D"]
+print(json.dumps([[b["description"], b["dispatcher"], b["repeat"]] for b in binds]))'; }
+hypr_lua_save browser-hold || { fail "control: the browser focus binds could not be saved"; return 1; }
+# Hyprland unbinds a chord across submaps. The row owns SUPER+D, and the
+# browser holds the capture submap during the control. Restore both binds
+# from the saved user configuration when the hold finishes.
+cat >>"$hypr_lua" <<'LUABROWSERHOLD' || { fail "control: the private capture bind could not be written"; return 1; }
+hl.unbind("SUPER + D")
+hl.define_submap("vgs:capture", function()
+    hl.bind("SUPER + D", hl.dsp.global("vgs:overlay-right"), { description = "vgs:overlay-right" })
+end)
+LUABROWSERHOLD
+browser_hold_failures=$failures
+expect "control: the nested configuration loads the private capture bind" '[]' hypr_reload_errors
+expect_poll "control: exactly one SUPER+D capture bind acts without repeating" '[["vgs:overlay-right", "HL.Dispatcher(global)", false]]' browser_capture_right_bind
+(( failures == browser_hold_failures )) || return 1
 control_steps="$(held_steps -M logo -P d -s 2000 -p d -m logo)" || fail "control: the held SUPER+D failed"
 echo "theme-browser: held-steps control=${control_steps:-none}"
 expect "control: a focus bind without repeat steps once for the hold" 1 printf '%s\n' "${control_steps:-none}"
 expect "control: a focus bind without repeat fails the hold check" "differs arrow=${arrow_steps:-0} super=1" steps_match "${arrow_steps:-0}" "${control_steps:-0}"
-browser_restore_layer || { fail "putting the layer back after the hold control failed"; return 1; }
-expect "the nested instance reloads the layer with repeat" ok hypr reload config-only
+hypr_lua_restore browser-hold || { fail "putting the focus binds back after the hold control failed"; return 1; }
+expect "the nested instance reloads the restored focus binds" '[]' hypr_reload_errors
+expect_poll "the restored SUPER+D capture bind repeats" '[["vgs:overlay-right", "HL.Dispatcher(global)", true]]' browser_capture_right_bind
 press_themes || fail "closing the browser after the focus bind check failed"
 expect_poll "the browser closes after the focus bind check" 0 layer_count vgs:overlay
 press_themes || fail "reopening the browser after the focus bind check failed"

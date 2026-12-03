@@ -3,7 +3,7 @@
  * compositor maps a window of that class: the helper connects to the
  * socket it is given and to nothing else.
  *
- *   toplevel [--maximized] APP_ID [TITLE]
+ *   toplevel [--maximized|--unobserved-buttons|--quadrants|--alternate-color] APP_ID [TITLE]
  *
  * Maps a toplevel whose app-id is APP_ID and whose title is TITLE, APP_ID
  * when it is absent, and answers every
@@ -12,6 +12,9 @@
  * whatever size the compositor asks. It answers the compositor's ping,
  * prints `mapped APP_ID` once its first buffer is committed, and exits 0
  * when the compositor closes the toplevel or on SIGTERM, SIGINT or SIGHUP.
+ * --unobserved-buttons changes the button log label while keys still log.
+ * --quadrants marks frame orientation, and --alternate-color distinguishes
+ * a second source from the stock blue surface.
  * With --maximized, once that first buffer is committed it sends
  * xdg_toplevel.set_maximized once, as kitty 0.49.2 does when it restores
  * a remembered maximized window, waits a roundtrip so the compositor has
@@ -57,6 +60,8 @@ static struct wl_pointer *pointer = NULL;
 static struct wl_surface *surface = NULL;
 static const char *app_id = NULL;
 static const char *title = NULL;
+static const char *button_event = "button";
+static enum { PAINT_STOCK, PAINT_ALTERNATE, PAINT_QUADRANTS } paint = PAINT_STOCK;
 /* The size the last toplevel configure asked, 0 for the client's choice. */
 static int32_t asked_width = 0, asked_height = 0;
 static int closed = 0, mapped = 0, buffer_failed = 0;
@@ -119,7 +124,18 @@ static struct wl_buffer *buffer_of(int32_t width, int32_t height) {
         errno = saved;
         return NULL;
     }
-    for (size_t i = 0; i < size / 4; i++) pixels[i] = 0xff336699;
+    if (paint == PAINT_QUADRANTS) {
+        const uint32_t colors[] = { 0xffff0000u, 0xff00ff00u, 0xff0000ffu, 0xffffff00u };
+        for (int32_t y = 0; y < height; y++) {
+            for (int32_t x = 0; x < width; x++) {
+                int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
+                pixels[(size_t)y * (size_t)width + (size_t)x] = colors[quadrant];
+            }
+        }
+    } else {
+        uint32_t color = paint == PAINT_ALTERNATE ? 0xff993366u : 0xff336699u;
+        for (size_t i = 0; i < size / 4; i++) pixels[i] = color;
+    }
     munmap(pixels, size);
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
     struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888);
@@ -266,7 +282,7 @@ static void on_pointer_button(void *data, struct wl_pointer *p, uint32_t serial,
     (void)p;
     (void)serial;
     (void)time;
-    printf("button %u %s\n", button, state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
+    printf("%s %u %s\n", button_event, button, state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
     fflush(stdout);
 }
 
@@ -316,10 +332,19 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--maximized") == 0) {
         maximize = MAXIMIZE_WANTED;
         first = 2;
+    } else if (argc > 1 && strcmp(argv[1], "--unobserved-buttons") == 0) {
+        button_event = "unobserved-button";
+        first = 2;
+    } else if (argc > 1 && strcmp(argv[1], "--quadrants") == 0) {
+        paint = PAINT_QUADRANTS;
+        first = 2;
+    } else if (argc > 1 && strcmp(argv[1], "--alternate-color") == 0) {
+        paint = PAINT_ALTERNATE;
+        first = 2;
     }
     int given = argc - first;
     if (given < 1 || given > 2 || argv[first][0] == '\0' || (given == 2 && argv[first + 1][0] == '\0')) {
-        fprintf(stderr, "toplevel: refused: usage=[--maximized] APP_ID [TITLE]\n");
+        fprintf(stderr, "toplevel: refused: usage=[--maximized|--unobserved-buttons|--quadrants|--alternate-color] APP_ID [TITLE]\n");
         return 2;
     }
     app_id = argv[first];

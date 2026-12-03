@@ -264,8 +264,11 @@ step_shot() {
   # and every other as a RowAction (Steps.markPrimary), and reveals only a
   # shown one, so the step's action is whichever of the two is revealed.
   for control in Button RowAction; do
-    shown="$(ipc smoke revealText "$settings_kind" vgs.settings "$control" "$4")" || shown=unread
-    [[ $shown != absent ]] && break
+    if shown="$(ipc smoke revealText "$settings_kind" vgs.settings "$control" "$4")" &&
+      [[ -n $shown && $shown != absent ]]; then
+      break
+    fi
+    shown=""
   done
   [[ $shown =~ ^[0-9.]+$ ]] || { fail "the $4 button was not revealed: $shown"; return 0; }
   park_pointer

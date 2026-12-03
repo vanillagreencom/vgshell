@@ -241,17 +241,6 @@ expect_poll "the restored host binding passes the shared input assertion" ok lay
 # maps; it cannot catch a click a mutant wrongly lets through.
 expect "the original registration is released before mask controls" ok layered undraw
 expect_poll "the original layer is gone before mask controls" 0 layer_count vgs:layer
-python3 - "$repo/scripts/smoke/toplevel/toplevel.c" "$sandbox/toplevel-silent.c" <<'PY'
-from pathlib import Path
-import sys
-helper, silent = map(Path, sys.argv[1:])
-text = helper.read_text()
-old = 'printf("button %u %s\\n", button, state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");'
-assert text.count(old) == 1, "button observer mutation must match once"
-changed = text.replace(old, old.replace('"button ', '"unobserved-button '))
-assert changed != text
-silent.write_text(changed)
-PY
 for control in "NoLeft left $left_x client" "NoRight right $right_x client" "NoMask client $gap_x layer"; do
   read -r name wanted x actual <<<"$control"
   expect "control: the fixture registers content for $name" ok layered draw
@@ -291,20 +280,17 @@ expect "the pads return to their neutral positions" ok layered offset 0
 expect "the fixture restores its ordinary layer" ok layered draw
 expect_poll "the restored layer maps after the ancestor control" "$monitors" layer_count vgs:layer
 
-# The receiver is also controlled: a copy that hides button events cannot
+# The receiver is also controlled: a client that hides button events cannot
 # pass the same client assertion. A key round trip proves the client has
 # processed input before testing its absent button record.
 close_other "the pointer-observing client exits after the mask controls"
-cp "$sandbox/toplevel" "$sandbox/toplevel-observing"
-build_helper toplevel toplevel "$sandbox/toplevel-silent.c" "$repo/scripts/smoke/toplevel/xdg-shell.xml"
-if ! open_other "$sandbox/toplevel-layers-silent.log"; then fail "the silent client maps"; exit 1; fi
+if ! open_other "$sandbox/toplevel-layers-silent.log" --unobserved-buttons; then fail "the silent client maps"; exit 1; fi
 expect_poll "the silent client has keyboard focus" "$client_focused" active_window
 layer_input_begin client "$gap_x" "$pad_y" || { fail "the silent receiver control could not click"; exit 1; }
 type_keys x || { fail "the silent receiver control could not type its marker"; exit 1; }
 expect_poll "control: the silent client processes the key after the gap click" 1 other_events '^key [0-9]+ released$'
 expect "control: a receiver with no button record breaks the shared input assertion" violation layer_input_result
 close_other "the silent receiver exits after its control"
-mv "$sandbox/toplevel-observing" "$sandbox/toplevel"
 
 # A screen that comes gains the layer; one that goes takes it along.
 layer_output=SMOKE-LAYER

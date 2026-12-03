@@ -334,6 +334,13 @@ seed="$commands/.jarvis-world-home"
 private_standins="$commands/.jarvis-world-standins"
 standins="$2"
 seed_name=""
+voices_preload="$(dirname -- "$0")/elevenlabs-preload.js"
+if [[ -e $voices_preload || -L $voices_preload ]]; then
+    [[ -f $voices_preload && ! -L $voices_preload && -O $voices_preload ]] ||
+        { echo "jarvis-lease: elevenlabs-voices=unsafe" >&2; exit 2; }
+else
+    voices_preload=""
+fi
 if [[ -e $commands || -L $commands ]]; then
     [[ -d $commands && ! -L $commands && -O $commands ]] || { echo "jarvis-lease: commands=unsafe" >&2; exit 2; }
 fi
@@ -356,8 +363,11 @@ exec bash "$1" "$standins" -- bash -c '
             "$2/scripts/fixtures/jarvis/home.js" "$2" "$1"
     fi
     shift 2
+    voices_preload="$1"
+    shift
+    if [[ -n $voices_preload ]]; then set -- --require "$voices_preload" "$@"; fi
     exec node "$@" <&3 3<&-
-' jarvis-lease "$seed_name" "$tree" "$3" --tree "$4"
+' jarvis-lease "$seed_name" "$tree" "$voices_preload" "$3" --tree "$4"
 `, { mode: 0o700 });
     const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
     const mutator = path.join(sourceTree, "scripts/smoke/startup-controls.py");

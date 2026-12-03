@@ -796,8 +796,6 @@ rows=(
   "tools|Jarvis self-test host-side controls|scripts/test-jarvis-selftest.sh|scripts/jarvis-selftest-cases/* shell/plugins/vgs.jarvis/* bin/lib/anchored.js bin/lib/account-folders.js shell/Commons/AccountDirectories.js bin/lib/qml-library.js .agents/skills/orch/scripts/* .agents/skills/agent-runtime/scripts/* .agents/skills/agent-runtime/runtime/* .agents/skills/orch/runtime/* .agents/skills/mailbox/scripts/* config/voxtype/*||the suite builds a disposable Jarvis fixture tree and runs the backend from it"
   "tools|QML source comment reader controls|python3 scripts/test-qml-source.py|"
   "tools|smoke mutation controls|python3 scripts/test-smoke-mutate.py|"
-  "tools|smoke edit needles|python3 scripts/check-smoke-needles.py|scripts/smoke/rows/*||computed path - the shell reader enumerates the smoke row sources before checking edit sites"
-  "tools|smoke edit needle controls|python3 scripts/test-check-smoke-needles.py|scripts/smoke/tree.sh shell/* bin/vgshell-scan bin/lib/dbus_wire.py||the control runs the smoke helper with the copied harness and fixtures"
   "tools|JavaScript the engine lacks|python3 scripts/check-js-engine.py|shell/*.qml shell/*.js shell/*/qmldir scripts/*.qml scripts/*/qmldir scripts/qml-tests/*.js scripts/smoke/*.js scripts/shader/*.js scripts/fixtures/keyboard-ui/*.js||computed path - read_tree enumerates QML sources and qmldir entries for each root"
   "tools|JavaScript the engine lacks controls|python3 scripts/test-check-js-engine.py|scripts/qml_source.py bin/vgshell-scan bin/lib/dbus_wire.py||the control runs its helper against the shipped inputs and fixtures"
   "repo|whitespace errors against the base|whitespace_check|"
@@ -2523,44 +2521,9 @@ path_reach() { # PATH
   path_hit[$path]="$hits"
 }
 
-comment_dependencies=unread
-comment_inputs=""
-comment_coverage() { # PATH
-  local kind dependency row reach_read=false
-  if [[ $comment_dependencies == unread ]]; then
-    if comment_inputs="$(python3 -B scripts/check-smoke-needles.py --unresolved-inputs)"; then
-      comment_dependencies=read
-    else
-      comment_dependencies=failed
-    fi
-  fi
-  [[ $comment_dependencies == read ]] || return 1
-  while IFS=$'\t' read -r kind dependency; do
-    case "$kind" in
-      '') ;;
-      target) [[ $1 != "$dependency" ]] || return 1 ;;
-      producer)
-        if [[ $reach_read == false ]]; then
-          smoke_rows_read
-          [[ -z $smoke_read_fault ]] || return 1
-          smoke_path_reach "$change_base" "$1"
-          reach_read=true
-        fi
-        case "$smoke_reach" in harness|untraced*) return 1 ;; esac
-        if [[ $dependency == scripts/smoke/rows/* ]]; then
-          row=${dependency##*/}; row=${row%.sh}
-          [[ " $smoke_reach " != *" $row "* ]] || return 1
-        else
-          [[ -z $smoke_reach ]] || return 1
-        fi ;;
-      *) return 1 ;;
-    esac
-  done <<<"$comment_inputs"
-}
-
-# D124 grants source comments only after equality and needle coverage agree.
+# D124 requires the source to match after removing only ordinary comments.
 comment_only() { # BASE PATH
-  python3 -I -B - "$1" "$2" <<'PY_COMMENT' || return 1
+  python3 -I -B - "$1" "$2" <<'PY_COMMENT'
 import pathlib, re, subprocess, sys
 sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
 from qml_source import blank_comments
@@ -2602,7 +2565,6 @@ try:
 except (OSError, UnicodeError, subprocess.CalledProcessError):
     sys.exit(1)
 PY_COMMENT
-  comment_coverage "$2"
 }
 
 # The tree a passing run records is read before the diff that selects its
@@ -3122,7 +3084,7 @@ for i in "${!rows[@]}"; do
     case "$command" in
       whitespace_check|md_refs_check|python3\ scripts/check-user-commands.py) ;;
       doc_limits_check) [[ ${affected[i]} == true ]] || row_reached=false ;;
-      python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py|python3\ scripts/check-smoke-needles.py)
+      python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py)
         [[ $comment_text == true ]] || row_reached=false ;;
       *) [[ $comment_text == true ]] && comment_offline_reached "$i" "$row_area" "$owner" || row_reached=false ;;
     esac

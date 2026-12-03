@@ -458,6 +458,37 @@ expect "enabling the enabled fixture raises the notice for the rows after" ok ip
 expect_poll "the notice is back for the rows after" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], false]" notice_shown
 expect_poll "the notice holds the keyboard again" true ipc smoke noticeFocused
 
+notice_fixture_manifest() ( # MANIFEST ID COMMAND [FLOOR]
+  local manifest="$1" staged
+  [[ -f $manifest && ! -L $manifest ]] || return 1
+  staged="$(mktemp "$manifest.XXXXXX")" || return
+  trap 'rm -f -- "$staged"' EXIT
+  python3 - "$@" >"$staged" <<'PY' || return
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+plugin_id, command = sys.argv[2:4]
+manifest = json.loads(path.read_text(encoding="utf-8"))
+if manifest["id"] != "acme.needs":
+    sys.exit(f"{path}: expected the acme.needs fixture")
+requirements = [entry for entry in manifest["requirements"] if entry.get("command") == "vgs-smoke-needs"]
+if len(requirements) != 1:
+    sys.exit(f"{path}: expected one vgs-smoke-needs requirement")
+
+manifest["id"] = plugin_id
+requirement = requirements[0]
+requirement["command"] = command
+if len(sys.argv) == 5:
+    requirement["floor"] = sys.argv[4]
+    requirement["packages"].update(pacman="vgs-smoke-old-pkg", aur="vgs-smoke-old-aur")
+print(json.dumps(manifest))
+PY
+  chmod --reference="$manifest" -- "$staged" || return
+  mv -T -- "$staged" "$manifest"
+)
+
 # A second plugin's notice waits behind the install. The installed
 # command appears and a scan runs while the install's terminal is still
 # open, as `vgshell pkg run` asks for one when its steps end: the installing
@@ -466,16 +497,11 @@ expect_poll "the notice holds the keyboard again" true ipc smoke noticeFocused
 other_dir="$home/.config/vgshell/plugins/acme.other"
 mkdir -p -- "$other_dir"
 cp -R -- "$repo/scripts/smoke/fixtures/plugins/acme.needs/." "$other_dir/"
-if python3 -c '
-import sys
-path = sys.argv[1]
-text = open(path).read()
-edits = [("\"id\": \"acme.needs\"", "\"id\": \"acme.other\""), ("\"command\": \"vgs-smoke-needs\"", "\"command\": \"vgs-smoke-other\"")]
-for old, new in edits:
-    if text.count(old) != 1:
-        sys.exit("%s occurs %d times" % (old, text.count(old)))
-    text = text.replace(old, new)
-open(path, "w").write(text)' "$other_dir/manifest.json"; then ok "acme.other is acme.needs under another id and command"; else fail "acme.other's manifest could not be derived from acme.needs"; fi
+if notice_fixture_manifest "$other_dir/manifest.json" acme.other vgs-smoke-other; then
+  ok "acme.other is acme.needs under another id and command"
+else
+  fail "acme.other's manifest could not be derived from acme.needs"
+fi
 rescan "a rescan after adding acme.other starts"
 expect_poll "acme.other is discovered" True plugin_known acme.other
 expect "enabling acme.other is allowed" ok ipc shell setPluginEnabled acme.other true
@@ -526,17 +552,11 @@ expect_poll "the capability lists the removed command again" '["vgs-smoke-needs"
 floor_dir="$home/.config/vgshell/plugins/acme.floor"
 mkdir -p -- "$floor_dir"
 cp -R -- "$repo/scripts/smoke/fixtures/plugins/acme.needs/." "$floor_dir/"
-if python3 -c '
-import sys
-path = sys.argv[1]
-text = open(path).read()
-edits = [("\"id\": \"acme.needs\"", "\"id\": \"acme.floor\""),
-         ("{ \"command\": \"vgs-smoke-needs\", \"packages\": { \"pacman\": \"vgs-smoke-needs-pkg\" }, ", "{ \"command\": \"vgs-smoke-old\", \"packages\": { \"pacman\": \"vgs-smoke-old-pkg\", \"aur\": \"vgs-smoke-old-aur\" }, \"floor\": \"2.0.0\", ")]
-for old, new in edits:
-    if text.count(old) != 1:
-        sys.exit("%s occurs %d times" % (old, text.count(old)))
-    text = text.replace(old, new)
-open(path, "w").write(text)' "$floor_dir/manifest.json"; then ok "acme.floor is acme.needs under another id, with a floor on its command"; else fail "acme.floor's manifest could not be derived from acme.needs"; fi
+if notice_fixture_manifest "$floor_dir/manifest.json" acme.floor vgs-smoke-old 2.0.0; then
+  ok "acme.floor is acme.needs under another id, with a floor on its command"
+else
+  fail "acme.floor's manifest could not be derived from acme.needs"
+fi
 cp -R -- "$floor_dir" "$sandbox/notice-floor-fixture"
 old_version() { # VERSION
   printf '#!/bin/sh\necho "vgs-smoke-old %s"\n' "$1" >"$shim/vgs-smoke-old.next" && chmod 755 "$shim/vgs-smoke-old.next" && mv -T -- "$shim/vgs-smoke-old.next" "$shim/vgs-smoke-old"

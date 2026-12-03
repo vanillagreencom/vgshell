@@ -161,25 +161,6 @@ import json, sys
 cs = [c for c in json.load(sys.stdin) if c["pid"] == int(sys.argv[1])]
 if len(cs) != 1: print("clients=%d" % len(cs))
 else: print("%s fullscreen=%d" % (cs[0]["class"], cs[0]["fullscreen"]))' "$1"; }
-# The written layer's vgs:tui rule renamed vgs-smoke:tui-control, matching
-# org.vgs.tui.control, with its suppressed maximize removed; it prints why
-# and exits 1 when the layer is unreadable, holds not one vgs:tui rule or
-# lacks a text to replace once.
-tui_control_rule() { python3 -c '
-import sys
-def refuse(reason):
-    print("tui_control_rule: " + reason); sys.exit(1)
-try:
-    with open(sys.argv[1]) as written: lines = written.read().split("\n")
-except OSError:
-    refuse("layer=unreadable")
-rules = [line for line in lines if line.startswith("hl.window_rule({ name = \"vgs:tui\", ")]
-if len(rules) != 1: refuse("rules=%d name=vgs:tui" % len(rules))
-rule = rules[0]
-for old, new in (("name = \"vgs:tui\", ", "name = \"vgs-smoke:tui-control\", "), ("class = \"^org\\\\.vgs\\\\.tui$\" }", "class = \"^org\\\\.vgs\\\\.tui\\\\.control$\" }"), ("suppress_event = \"maximize\", ", "")):
-    if rule.count(old) != 1: refuse("text=absent value=%s" % old)
-    rule = rule.replace(old, new)
-print(rule)' "$hypr_layer"; }
 # tui_area TARGET CLASS [MODE]: how a floating TUI of app-id CLASS sits on
 # a monitor's work area: its logical box less the reserved space, [left,
 # top, right, bottom], and less general:float_gaps, CSS order, where
@@ -474,25 +455,23 @@ for tui_open in 1 2 3; do
     fail "open $tui_open: the toplevel helper maps an org.vgs.tui window that asks to be maximized"
   fi
 done
-# Control: the same rule without its suppressed maximize, for its own
-# class, grants the request by the same read.
-if tui_control="$(tui_control_rule)"; then
-  printf '%s\n' "$tui_control" >>"$hypr_lua"
-  expect "the nested instance reloads with the control TUI rule without configuration errors" '[]' hypr_reload_errors
-  tui_control_opened=false
+# A separate floating class lets the same client prove that Hyprland acts
+# on its maximize request when no rule suppresses it.
+tui_control_failures=$failures
+printf '%s\n' 'hl.window_rule({ name = "vgs-smoke:tui-control", match = { class = "^org\\.vgs\\.tui\\.control$" }, float = true })' >>"$hypr_lua" ||
+  { fail "control: the private floating TUI rule could not be written"; return 1; }
+expect "the nested instance reloads with the control TUI rule without configuration errors" '[]' hypr_reload_errors
+if (( failures == tui_control_failures )); then
   if open_tui org.vgs.tui.control maximized; then
-    tui_control_opened=true
-    expect "control: a window under the rule without its suppressed maximize is maximized" "org.vgs.tui.control fullscreen=1" tui_fullscreen "$tui_pid"
+    expect "control: a floating window with no maximize suppression is maximized" "org.vgs.tui.control fullscreen=1" tui_fullscreen "$tui_pid"
     close_tui "control: the maximized org.vgs.tui.control helper exits 0 on SIGTERM"
+    expect_poll "control: the org.vgs.tui.control window is gone" clients=0 tui_floating "$tui_pid"
   else
     fail "control: the toplevel helper maps an org.vgs.tui.control window that asks to be maximized"
   fi
-  restore_hypr_lua || fail "hyprland.lua is put back after the maximize control"
-  expect "the nested instance reloads the consent-wired hyprland.lua after the maximize control" ok hypr reload config-only
-  [[ $tui_control_opened == false ]] || expect_poll "control: the org.vgs.tui.control window is gone" clients=0 tui_floating "$tui_pid"
-else
-  fail "control: the layer's vgs:tui rule yields a rule without its suppressed maximize: $tui_control"
 fi
+restore_hypr_lua || { fail "hyprland.lua is put back after the maximize control"; return 1; }
+expect "the nested instance reloads the consent-wired hyprland.lua after the maximize control" ok hypr reload config-only
 tui_monitor="$(first_name)" || fail "the first monitor's name is unreadable"
 tui_base_mode="$(first_mode)" || fail "the first monitor's mode is unreadable"
 hold_mode "the nested compositor holds $tui_monitor at 3008x1692 for the floating TUIs" "$tui_monitor" 3008x1692

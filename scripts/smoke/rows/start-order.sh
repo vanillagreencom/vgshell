@@ -48,7 +48,7 @@
 # loads: scripts/smoke/rows/device-fakes.sh -- state another row leaves
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: shell/shell.qml shell/Core/ServiceGate.qml shell/Hosts/ServiceHost.qml shell/Hosts/BackgroundHost.qml shell/Hosts/BarHost.qml shell/plugins/* -- a startup file the row observes
-# loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
+# loads: scripts/qml_controls.py scripts/qml_source.py scripts/shell_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
 start_order_saved="$(mktemp -d "$sandbox/start-order-saved.XXXXXX")"
 start_order_paths=(
@@ -98,16 +98,16 @@ for fixture in acme.locker acme.contention; do
   cp -R -- "$repo/scripts/smoke/fixtures/plugins/$fixture/." "$home/.config/vgshell/plugins/$fixture/"
 done
 
-# restart_over TREE LOG [DISABLED_JSON BAR]: the running shell stopped
+# restart_over TREE LOG [DISABLED_JSON BAR [NAME=VALUE...]]: the running shell stopped
 # and TREE's runner started over the default set and the two fixtures,
 # with the plugins DISABLED_JSON lists disabled and no compiled QML cache;
-# start_shell's readings follow, BAR passed on. Returns 1 when the stop
+# start_shell's readings follow, BAR and environment passed on. Returns 1 when the stop
 # or the start failed.
-restart_over() { # TREE LOG [DISABLED_JSON BAR]
+restart_over() { # TREE LOG [DISABLED_JSON BAR [NAME=VALUE...]]
   stop_shell || return 1
   default_set_prepare '["acme.locker", "acme.contention"]' "${3:-[]}"
   rm -rf -- "$home/.cache/quickshell/qmlcache"
-  start_shell "$1" "$2" "${4:-bar}"
+  start_shell "$1" "$2" "${4:-bar}" "${@:5}"
 }
 
 # The probe's start order, judged. services_order: `bars-first` when every
@@ -346,25 +346,28 @@ print(str(any(s.get("instance",{}).get("pid")==pid and s["instance"].get("instan
   fi
 }
 # A restart whose engine probe prints no version fails once and leaves the
-# shell running. Installed Nix runners prepend their own PATH or managed
-# engine, so the disposable copy names its probe explicitly.
+# shell running. The runner can prepend a managed engine path, so bind
+# the probe in Bash before the runner resolves its command array.
 refused_restart_log="$sandbox/refused-restart-control.log"
-no_version_engine="$sandbox/no-version-engine"
-mkdir -p -- "$no_version_engine"
-printf '#!/bin/sh\nexit 0\n' >"$no_version_engine/vgs-smoke-no-version-qs"
-chmod +x -- "$no_version_engine/vgs-smoke-no-version-qs"
+no_version_env="$sandbox/start-order-no-version.bash"
 refused_restart_control() {
   local counted
+  nested_input_check "$repo/bin/vgshell" "${shell_env[@]}" "BASH_ENV=$no_version_env" || return 1
   counted="$(
     failures=0 behaviour_failures=0
-    restart_live "$sandbox/tree-no-version-engine/bin/vgshell" PATH="$no_version_engine:$PATH" >"$refused_restart_log"
+    restart_live "$repo/bin/vgshell" "BASH_ENV=$no_version_env" >"$refused_restart_log"
     echo "$failures"
   )" || return
   printf '%s %s\n' "$counted" "$(pid_state "$shell_qs_pid")"
 }
-if no_version_probe="$(grep '^quickshell ' "$repo/bin/vgshell")" && [[ $no_version_probe == *'qs --version' ]] \
-  && copy_tree no-version-engine \
-  && edit_tree no-version-engine bin/vgshell "$no_version_probe" "${no_version_probe%qs --version}vgs-smoke-no-version-qs --version"; then
+if cat >"$no_version_env" <<'BASH'
+unset BASH_ENV
+qs() {
+  if [[ $# == 1 && $1 == --version ]]; then return 0; fi
+  command qs "$@"
+}
+BASH
+then
   plant restart
   expect "control: a restart the engine check refuses fails once and leaves the shell running" "1 running" refused_restart_control
   expect "control: the refused restart's failure names the engine check" 1 grep -c -F -- "preflight=quickshell have=unknown" "$refused_restart_log"
@@ -379,21 +382,6 @@ restart_live "$repo/bin/vgshell"
 # shell starts holds the lock. start_inherited stops the running shell
 # and starts the copy through start_shell, whose runner's pid is its
 # shell's.
-IFS= read -r -d '' runner_now <<'VGSHELL' || :
-  (
-    printf '%s\n' "$BASHPID" >&9
-    exec 9>&-
-    export VGSHELL_STARTED_AT
-    VGSHELL_STARTED_AT="$(date +%s%3N)"
-    VGSHELL_RUNNER_PID=$BASHPID QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 exec setpriv --pdeathsig TERM -- qs -p "$shell_dir"
-  ) &
-VGSHELL
-IFS= read -r -d '' runner_inherited <<'VGSHELL' || :
-  printf '%s\n' "$$" >&9
-  export VGSHELL_STARTED_AT
-  VGSHELL_STARTED_AT="$(date +%s%3N)"
-  VGSHELL_RUNNER_PID=$$ QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 exec qs -p "$shell_dir"
-VGSHELL
 inherited_bin="$sandbox/tree-inherited/bin/vgshell"
 start_inherited() { stop_shell && start_shell "$sandbox/tree-inherited" "$1"; } # LOG
 restart_refusal() { printf '%s %s\n' "$restart_status" "$(head -n 1 -- "$restart_err")"; }
@@ -410,7 +398,7 @@ run_status() { # BIN LOG
   kill -TERM "$pid" 2>/dev/null || :
   echo running
 }
-if copy_tree inherited && edit_tree inherited bin/vgshell "$runner_now" "$runner_inherited"; then
+if copy_tree inherited && python3 -B "$repo/scripts/smoke/mutate.py" inherited "$sandbox"; then
   # The copy's restart during a live child stops the shell, then times out
   # on the lock the planted process keeps and starts none.
   if start_inherited "$sandbox/start-order-inherited-qs.log"; then
@@ -431,6 +419,8 @@ if copy_tree inherited && edit_tree inherited bin/vgshell "$runner_now" "$runner
       run_status "$inherited_bin" "$sandbox/start-order-inherited-run.log"
     : >"$gate"
   fi
+else
+  fail "the inherited-lock control could not prepare its copy"
 fi
 
 # A crash with a live child: SIGKILL to the shell's qs, by pid. The same
@@ -494,7 +484,7 @@ fi
 
 # A process outside the runner's tree that holds one of the stopped
 # shell's connection ends, as a fork of qs that never reaches exec does.
-# The copy's launch connects to the nested compositor's socket without
+# The stand-in connects to the nested compositor's socket without
 # close-on-exec before it execs qs, so qs and a sleeper that setsid
 # detaches, and whose parent exits, share that end; the pid file names the
 # sleeper before qs starts. stop_shell fails once, naming the sleeper as a
@@ -524,9 +514,27 @@ os.execvp(shell[0], shell)
 PY
 survivor_record="$sandbox/start-order-survivor.pid"
 survivor_log="$sandbox/stop-survivor-control.log"
-survivor_launch='exec setpriv --pdeathsig TERM -- qs -p "$shell_dir"'
-printf -v survivor_planted 'exec python3 -c %q %q %q %q setpriv --pdeathsig TERM -- qs -p "$shell_dir"' \
-  "$survivor_program" "$rt_dir/$nested_socket" "$survivor_record" "$((2 * stop_holder_bound_s))"
+survivor_env="$sandbox/start-order-survivor.bash"
+survivor_setpriv="$sandbox/start-order-survivor-setpriv"
+prepare_survivor_launch() {
+  # A Bash function cannot be the operand of exec. The trailing space in
+  # the exec alias binds only the named executable without replacing exec.
+  printf 'unset BASH_ENV\nshopt -s expand_aliases\nalias exec=%q\nalias setpriv=%q\n' \
+    'exec ' "$(printf '%q' "$survivor_setpriv")" >"$survivor_env" || return 1
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf 'shell_dir=%q\nprogram=%q\nsocket=%q\nrecord=%q\nseconds=%q\n' \
+      "$repo/shell" "$survivor_program" "$rt_dir/$nested_socket" "$survivor_record" \
+      "$((2 * stop_holder_bound_s))"
+    cat <<'BASH'
+if [[ $# == 6 && $1 == --pdeathsig && $2 == TERM && $3 == -- && $4 == qs &&
+      $5 == -p && $6 == "$shell_dir" ]]; then
+  exec python3 -c "$program" "$socket" "$record" "$seconds" setpriv "$@"
+fi
+exec setpriv "$@"
+BASH
+  } >"$survivor_setpriv" && chmod 700 -- "$survivor_setpriv"
+}
 survivor_control() {
   (
     failures=0 behaviour_failures=0
@@ -535,8 +543,8 @@ survivor_control() {
   )
 }
 rm -f -- "$survivor_record"
-if copy_tree survivor && edit_tree survivor bin/vgshell "$survivor_launch" "$survivor_planted" \
-  && restart_over "$sandbox/tree-survivor" "$sandbox/start-order-survivor-qs.log" '[]' no-bar; then
+if prepare_survivor_launch \
+  && restart_over "$repo" "$sandbox/start-order-survivor-qs.log" '[]' no-bar "BASH_ENV=$survivor_env"; then
   if IFS= read -r survivor_pid <"$survivor_record" && [[ $survivor_pid =~ ^[1-9][0-9]*$ ]]; then
     expect "control: the planted sleeper runs before the stop" running pid_state "$survivor_pid"
     # expect's subshell takes the stop's memory note with it.
@@ -545,8 +553,10 @@ if copy_tree survivor && edit_tree survivor bin/vgshell "$survivor_launch" "$sur
     expect "control: the failed stop names the planted sleeper as a survivor" 1 grep -c -F -- " survivor pid=$survivor_pid " "$survivor_log"
     expect "control: the stop leaves the planted sleeper ended" ended pid_state "$survivor_pid"
   else
-    fail "control: the survivor copy recorded no sleeper: [$(head -c 200 -- "$survivor_record" 2>&1)]"
+    fail "control: the survivor launch recorded no sleeper: [$(head -c 200 -- "$survivor_record" 2>&1)]"
   fi
+else
+  fail "the survivor launch could not be prepared or started"
 fi
 
 start_order_restore

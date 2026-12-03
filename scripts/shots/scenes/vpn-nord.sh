@@ -68,7 +68,7 @@ vpn_nord_shot_press() { # NAME
 vpn_nord_shot_choose() { # MODE FIELD ID LIST_SHOT
   local name="vpn-nord-$2" choice index label key keys=(-k Home)
   choice="$(vpn_shot_read window Select "$name" model | py_reply 'import json,sys; rows=json.load(sys.stdin); found=[(i,r["name"]) for i,r in enumerate(rows) if r["id"]==int(sys.argv[1])]; print(str(found[0][0])+"\n"+json.dumps(found[0][1]) if len(found)==1 else "absent")' "$3")" || return 1
-  [[ $choice != absent ]] || { fail "Nord's $2 fixture choice is absent"; return 1; }
+  [[ -n $choice && $choice != absent ]] || { fail "Nord's $2 fixture choice is absent"; return 1; }
   index="${choice%%$'\n'*}" label="${choice#*$'\n'}"
   vpn_nord_shot_press "$name" || { fail "Nord's $2 field could not be pressed"; return 1; }
   expect_poll "Nord's $2 list opens" true vpn_shot_read window Select "$name" listOpen

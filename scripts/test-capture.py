@@ -500,7 +500,7 @@ console.log(JSON.stringify([replies, written, setFromRequest(JSON.stringify({ ke
     assert written(service.replace(before, "")) != wanted, "control did not fail: delay-unchecked"
 
 
-def plant(root, config, log=None):
+def plant(root, config, log=None, *, worker_routes=False):
     """Put stand-ins first on PATH; each reads the same fixture world. With
     LOG, the hyprctl stand-in appends its call and exit records there."""
     root.mkdir(parents=True, exist_ok=True)
@@ -510,6 +510,65 @@ def plant(root, config, log=None):
     for tool in TOOLS:
         path = root / "bin" / tool
         path.write_text(f"#!{sys.executable}\nimport os, runpy\nos.environ['VGS_CAPTURE_FIXTURE'] = {str(root)!r}\nos.environ['VGS_CAPTURE_TOOL'] = {tool!r}\n{logged}runpy.run_path({str(FIXTURE)!r}, run_name='__main__')\n")
+        path.chmod(0o755)
+    if worker_routes:
+        path = root / "bin/python3"
+        path.write_text(f"#!{sys.executable}\n" + r"""import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+state = Path(__file__).resolve().parent.parent
+args = sys.argv[1:]
+try:
+    helper, variant = json.loads((state / "helper-route.json").read_text())
+except FileNotFoundError:
+    helper, variant = None, None
+
+def python(argv):
+    os.execv(sys.executable, [sys.executable, *argv])
+
+if len(args) != 2 or args[0] != helper or (args[1] == "--notify") != (variant == "one-shot"):
+    python(args)
+if variant != "sequence":
+    if re.fullmatch("[a-z-]+", variant) is None:
+        sys.exit("capture: invalid private worker variant")
+    copy = state.parent / f"tree-capture-worker-{variant}/shell/plugins/vgs.capture/helper/capture.py"
+    python([str(copy), args[1]])
+if json.loads(args[1])["action"] not in ("screenshot", "screenshot-area", "record"):
+    python(args)
+
+# A proxy process would break the worker's exec into wl-copy and change
+# the PID the clipboard reader observes. Call the real worker here.
+sys.argv = args
+sys.path[0] = str(Path(helper).parent)
+spec = importlib.util.spec_from_file_location("capture_sequence_worker", helper)
+worker = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = worker
+spec.loader.exec_module(worker)
+emit, read_control = worker.emit, worker.Capture.read_control
+
+def record(event, **fields):
+    with (state / "sequence-timing.jsonl").open("a") as output:
+        output.write(json.dumps(dict(at=time.monotonic(), pid=os.getpid(), event=event, **fields)) + "\n")
+
+def observed_emit(event, **fields):
+    record(event, **fields)
+    return emit(event, **fields)
+
+def observed_control(self, timeout=0):
+    line = read_control(self, timeout)
+    if line == "countdown-hidden":
+        record(line)
+    return line
+
+worker.emit = observed_emit
+worker.Capture.read_control = observed_control
+sys.exit(worker.main())
+""")
         path.chmod(0o755)
 
 

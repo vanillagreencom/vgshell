@@ -22,16 +22,22 @@ mutate.py --jarvis-bubble-routes FILE OLD_GATES NEW_GATES moves the two
 emitted Keys input paths to the owned Bubble gates directory.
 mutate.py --jarvis-key-records FILE installs the two Keys receipt writers
 in the row's own daemon copy.
+mutate.py --jarvis-elevenlabs-origin SANDBOX PORT binds the owned provider
+copy to the ElevenLabs scene's private loopback server.
 mutate.py --network-control CONTROL SANDBOX applies one named control to
 the Network row's private plugin override. The popup-close-first control
 publishes a derived host beside its original and prints its file identity.
 mutate.py --notifications-audio-body SITE reads the named shipped QML
 audio method body from its source on stdin without evaluating it.
+mutate.py --notifications-hold-rule-control CONTROL SANDBOX edits the
+native hold control in the sandbox's installed rule.
 mutate.py --ai-usage-control CONTROL SANDBOX edits an owned AI Usage copy.
 mutate.py --ai-usage-origin PROVIDER SANDBOX PORT uses the private loopback
 stand-in for the chosen vendor in that copy.
 mutate.py --updates-control CONTROL SANDBOX edits an owned Updates copy.
 mutate.py --power-control CONTROL SANDBOX prepares an owned Power control.
+mutate.py --vpn-scanner-directories SANDBOX FIXTURE prepares the owned VPN
+scanner to read the row's or screenshot's private plugin directories.
 """
 
 import argparse
@@ -50,15 +56,15 @@ from mutation_core import (
     AddBinding, AddChild, AddImport, AddMethod, AddSignal, AppendLoopStatement,
     AssignmentStatement, Binding, BindingFunction, BLOCK_BINDING_HEAD,
     CallArgument, CallStatement, DECLARATION_TOKENS, ELSE_BLOCK, FunctionBody,
-    FunctionName, GlobalInitializer, IfBody, IfCondition, Initializer, MoveChild,
-    ObjectType, PrependStatement, PropertyType, Refused, RelativeImport,
+    FunctionName, GlobalInitializer, IfBody, IfCondition, Initializer, LUA_HOLD_RULE_SITES, MoveChild,
+    ObjectType, PrependStatement, PropertyType, PythonAssignment, PythonExpression, Refused, RelativeImport,
     RemoveChild, RemoveGlobalArrayElement, RemoveIfDisjunct, ReturnStatement,
-    ReturnedArrayElement, ReturnedObjectProperty, SwitchCaseStatement, TRY_BLOCK,
+    ReturnedArrayElement, ReturnedObjectProperty, ShellInheritedLaunch, ShellStartGuard, SwitchCaseStatement, TRY_BLOCK,
     apply_edits, apply_tree_edits, braced_controls, canonical_parts,
     comma_separated_spans, delimiter_end, depth_tokens, direct_functions, direct_return,
     direct_tokens, dotted_name, function_block, global_initializer, identity, javascript_declarations,
     matching_if, mutate_file, mutate_named_tree, object_member, owned, replace_assignment_statement, replace_value,
-    replace_located_if_body, statement_blocks, statement_starts, statement_value_end,
+    replace_located_if_body, replace_lua_hold_rule, statement_blocks, statement_starts, statement_value_end,
     string_spellings, unique, value_span,
 )
 from qml_controls import blocks
@@ -309,10 +315,76 @@ SHORT_IDLE_REPORT = (
 )
 TOOLTIP = "shell/Ui/overlay/Tooltip.qml"
 
+CLIPBOARD_PRIVACY_CONTROL = (
+    PythonExpression("shell/plugins/vgs.clipboard/helper/clipboard.py", ("capture",),
+                     'state != "data"', 'state not in ("data", "sensitive")'),
+    PythonExpression("shell/plugins/vgs.clipboard/helper/clipboard.py", ("capture",),
+                     "SECRET_TYPE in types", "False"),
+)
+IDLE_INHIBITOR = "bin/vgshell-idle-inhibit"
+
+CAPTURE_WORKER = "shell/plugins/vgs.capture/helper/capture.py"
+CAPTURE_WORKER_EDITS = {
+    "smart": ("choose", 'rectangle_geometry(target), tuple(str(target[k]) for k in ("x", "y", "width", "height"))',
+              "picked"),
+    "all": ("screenshot", '["grim", "-g", f"{left},{top} {right - left}x{bottom - top}"]', '["grim", "-o", ""]'),
+    "delay": ("screenshot", "not self.countdown(delay)", "False"),
+    "cancel-delay": ("countdown", "self.cancelled(max(0, deadline - time.monotonic()))",
+                     'self.read_control(max(0, deadline - time.monotonic())) == ""'),
+    "cursor": ("deliver", 'args + (["-c"] if request.get("cursor", False) else [])', "args"),
+    "shifted-crop": ("crop", '{"x": x, "y": y, "width": width, "height": height}',
+                     '{"x": x + 40, "y": y, "width": width, "height": height}'),
+    "live-grab": ("screenshot", "self.deliver(request, picked=picked)", 'self.deliver(request, ["grim", "-g", picked[0]])'),
+    "no-crop-cursor": ("screenshot", 'self.selection(request=request, cursor=request.get("cursor", False))',
+                       "self.selection(request=request, cursor=False)"),
+    "copy-only": ("deliver", 'processing == "copy"', "False"),
+    "save-only": ("deliver", 'processing != "save"', "True"),
+    "timeout": ("run", "self.wait(child, timeout=timeout)", "self.wait(child)"),
+    "output-match": ("record", 'next((r["name"] for r in request["outputs"] if '
+                               '(r["x"], r["y"], r["width"], r["height"]) == (x, y, width, height)), None)',
+                     "None"),
+    "options": ("record", '["gpu-screen-recorder", "-w", target, *(["-region", region] if region else []), '
+                          '*options, *audio, "-o", str(path)]',
+                '["gpu-screen-recorder", "-w", target, *(["-region", region] if region else []), *audio, "-o", str(path)]'),
+    "choices": ("devices", 'audio.append((label, "device:" + name))', "None"),
+    "ocr-failures": ("text", "OCR_FAILURES", "()"),
+    "missing-check": ("probe", '[code for code in dict.fromkeys(languages.split("+")) if code not in installed]', "[]"),
+}
+
 MUTATIONS = {
-    "clipboard-control": CLIPBOARD_CONTROL,
+    **{f"capture-worker-{name}": PythonExpression(CAPTURE_WORKER, ("Capture", method), original, replacement)
+       for name, (method, original, replacement) in CAPTURE_WORKER_EDITS.items()},
+    "capture-worker-window": PythonExpression(CAPTURE_WORKER, ("Capture", "targets"),
+                                              "windows", "outputs", assigned_to="boxes"),
+    "capture-worker-display": PythonExpression(
+        CAPTURE_WORKER, ("Capture", "targets"), "outputs",
+        '[dict(r, x=r["x"] + 1, y=r["y"] + 1, width=r["width"] - 2, height=r["height"] - 2) for r in outputs]',
+        assigned_to="boxes",
+    ),
+    "capture-worker-focus": PythonExpression(CAPTURE_WORKER, ("Capture", "selection"), 'emit("selection-ended")', "None", count=2),
+    "capture-worker-one-shot": PythonExpression(CAPTURE_WORKER, ("CaptureNotice", "notification_signal"),
+                                               'self.event("action", id=action)', '(self.event("action", id=action), self.close())'),
+    "share-picker-no-remember": PythonExpression("bin/vgshell-share-picker", ("serialize_choice",),
+                                                 '"r" if choice["remember"] else ""', '""'),
+    "themes-dropless": AppendLoopStatement(
+        "shell/plugins/vgs.themes/ThemesPanel.qml", "Item", "resultLines", "result.targets",
+        "if (target.dropped !== undefined && target.dropped.length > 0) lines.splice(-target.dropped.length);",
+        "root",
+    ),
+    "idle-inhibit-orphan": PythonExpression(
+        IDLE_INHIBITOR, ("Answerer", "signal"), 'new == "" and name.startswith(":")', "False",
+    ),
+    "idle-inhibit-kept": PythonExpression(
+        IDLE_INHIBITOR, ("Answerer", "call"), "self.cookies.get(cookie) == sender", "False",
+    ),
+    "idle-inhibit-replace": PythonExpression(
+        IDLE_INHIBITOR, ("main",), 'wire.pack_body("su", [NAME, DO_NOT_QUEUE])',
+        'wire.pack_body("su", [NAME, DO_NOT_QUEUE | 2])',
+    ),
+    "clipboard-control": (*CLIPBOARD_CONTROL, *CLIPBOARD_PRIVACY_CONTROL),
     "clipboard-control-watchless": (
         *CLIPBOARD_CONTROL,
+        *CLIPBOARD_PRIVACY_CONTROL,
         Binding(
             "shell/plugins/vgs.clipboard/Service.qml", "SplitParser", "onRead", "line => {}",
             parent_id="watcher", bound_to="stdout",
@@ -597,10 +669,12 @@ MUTATIONS = {
         Binding("shell/Core/ServiceGate.qml", "Timer", "onTriggered", 'console.info("smoke: service-gate-deadline-fired")',
                 "deadline"),
     ),
-    "skip-running": FunctionBody(
-        "shell/SmokeProduct.qml", "IpcHandler", "version", 'return "0.0.0";',
-        parent_id="root", method="version",
+    "skip-running": (
+        FunctionBody("shell/SmokeProduct.qml", "IpcHandler", "version", 'return "0.0.0";',
+                     parent_id="root", method="version"),
+        ShellStartGuard("bin/vgshell"),
     ),
+    "inherited": ShellInheritedLaunch("bin/vgshell"),
     "startup-migrations": Binding(
         "shell/Core/Plugins.qml", "Timer", "interval",
         'root.migration !== null && root.migration.id === "acme.migrate-c-timeout" ? 1 : (1220 + 30) * 1000',
@@ -1497,6 +1571,13 @@ MUTATIONS = {
         "shell/plugins/vgs.notifications/Service.qml", "Item", "panelEntries", "silencedRefs",
         "false && Logic.hasOwn(silencedRefs, entry.key)", "root",
     ),
+    "notifications-native-hold-deadline": (
+        Binding(
+            "shell/plugins/vgs.notifications/Service.qml", "AppSounds", "ruleHeldSerials", "[]",
+            binding_reference=("ruleHeldSerials", "soundRule.held"),
+        ),
+        GlobalInitializer("shell/plugins/vgs.notifications/NotificationLogic.js", "APP_SOUND_HOLD", "1000", "var"),
+    ),
     "notifications-keys-on-details": (
         *SETTINGS_KEYS_ON_DETAILS,
         Binding("shell/plugins/vgs.settings/StatusLine.qml", "RowAction", "onClicked", "line.entering = false", "replaceKey"),
@@ -1984,6 +2065,27 @@ NETWORK_CONTROLS = {
 }
 
 
+VPN_SCANNER_FIXTURES = ("vpn-plugins", "vpn-shot-plugins")
+
+
+def prepare_vpn_scanner_directories(sandbox, fixture_name):
+    protected_depth, parts = control_sandbox(sandbox, "vpn-scanner")
+    root = Path(sandbox) / fixture_name
+    directories = root / "lib", root / "etc"
+    for directory in (root, *directories):
+        info = directory.lstat()
+        if directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode) or not owned(info):
+            raise Refused("unsafe-path=vpn-scanner-fixture")
+    # Validation § Test isolation keeps these absolute NetworkManager
+    # paths as the scanner-copy exception. This preparer owns that edit
+    # for both the smoke row and screenshot driver.
+    edit = PythonAssignment(
+        "bin/vgshell-scan", "NM_VPN_DIRECTORIES", repr(("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")),
+        repr(tuple(map(str, directories))),
+    )
+    apply_tree_edits(protected_depth, (*parts, "repo"), (edit,))
+
+
 def control_sandbox(sandbox, operation):
     world = canonical_parts(os.environ.get("VGSHELL_WORLD_ROOT", ""))
     parts = canonical_parts(sandbox)
@@ -2094,7 +2196,7 @@ def prepare_power_control(name, sandbox):
     mutate_file(depth, tree, "manifest.json", partial(power_manifest, name))
 
 
-UPDATES_CONTROLS = ("package-timeout", "widget-hidden")
+UPDATES_CONTROLS = ("package-timeout", "widget-hidden", "package-log")
 
 
 def updates_timeout(text):
@@ -2138,6 +2240,14 @@ def prepare_updates_control(name, sandbox):
     state = (*parts, "home", ".local", "state", "vgshell", "updates-smoke")
     if name == "package-timeout":
         mutate_file(depth, (*state, "pkg-short-timeout"), "shell/Core/PackageManagers.js", updates_timeout)
+    elif name == "package-log":
+        package_log = Path("/", *state, "pacman.log")
+        info = package_log.lstat()
+        if package_log.resolve(strict=True) != package_log or not stat.S_ISREG(info.st_mode) or not owned(info):
+            raise Refused("unsafe-path=updates-package-log")
+        module = (*parts, "home", ".config", "vgshell", "plugins", "vgs.updates")
+        edit = Binding("Service.qml", "Item", "packageLogPath", json.dumps(str(package_log)), "root")
+        apply_tree_edits(depth, module, (edit,))
     else:
         edit = ReturnedObjectProperty("UpdatesLogic.js", None, "widgetView", "hidden",
                                       'hideWhenCurrent === true && state !== "checking"')
@@ -2374,6 +2484,34 @@ def prepare_jarvis_row_control(name, tree):
         raise Refused("unsafe-path=jarvis-row-control-layout")
     edits = mutation if isinstance(mutation, tuple) else (mutation,)
     apply_tree_edits(len(world), parts, edits)
+
+
+def elevenlabs_origin(origin, text):
+    code = blank_comments(text, literals=False)
+    location = "JavaScript.ROWS.elevenlabs.base"
+    start, stop = global_initializer(code, "const", "ROWS", location)
+    frozen = re.compile(rf"{dotted_name('Object.freeze')}\s*\(\s*\{{").match(code, start, stop)
+    if frozen is None:
+        raise Refused(f"locator={location} expected-frozen-rows")
+    opening = frozen.end() - 1
+    closing = delimiter_end(code, opening, stop, location)
+    if re.fullmatch(r"\s*\)\s*", code[closing + 1:stop]) is None:
+        raise Refused(f"locator={location} expected-frozen-rows")
+    start, stop, keyed = object_member(code, opening, closing, "elevenlabs", location)
+    if not keyed or code[start] != "{" or delimiter_end(code, start, stop, location) != stop - 1:
+        raise Refused(f"locator={location} expected-provider-row")
+    start, stop, _ = object_member(code, start, stop - 1, "base", location, keyed_only=True)
+    if text[start:stop] not in string_spellings("https://api.elevenlabs.io"):
+        raise Refused(f"locator={location} expected-stock-origin")
+    return replace_value(text, code, start, stop, json.dumps(origin), location)
+
+
+def prepare_jarvis_elevenlabs_origin(sandbox, port):
+    depth, parts = control_sandbox(sandbox, "jarvis-elevenlabs-origin")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise Refused("jarvis-elevenlabs-origin=invalid-port")
+    mutate_file(depth, (*parts, "repo"), JARVIS_PLUGIN + "backend/Providers.js",
+                partial(elevenlabs_origin, f"http://127.0.0.1:{port}"))
 
 
 JARVIS_STRICT = re.compile(r"""(?:\#![^\r\n]*(?:\r\n|\n))?\s*(?P<quote>['"])use strict(?P=quote)\s*;""")
@@ -2931,6 +3069,14 @@ def notifications_audio_body(site, text):
     return text[method.open_at + 1:method.close_at]
 
 
+def prepare_notifications_hold_rule_control(site, sandbox):
+    protected_depth, parts = control_sandbox(sandbox, "notifications-hold-rule")
+    # The preinstall publishes the stock rule and version first. Only the
+    # private installed Lua changes, so the restart still proves that version.
+    installed = ".local/share/wireplumber/scripts/vgs-notification-sounds.lua"
+    mutate_file(protected_depth, (*parts, "home"), installed, partial(replace_lua_hold_rule, site))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     jarvis = parser.add_mutually_exclusive_group()
@@ -2941,16 +3087,21 @@ def main():
     jarvis.add_argument("--jarvis-console-data", metavar="FILE")
     jarvis.add_argument("--jarvis-row-control", nargs=2, metavar=("CONTROL", "TREE"))
     jarvis.add_argument("--jarvis-key-records", metavar="FILE")
+    jarvis.add_argument("--jarvis-elevenlabs-origin", nargs=2, metavar=("SANDBOX", "PORT"))
     jarvis.add_argument("--jarvis-bubble-routes", nargs=3, metavar=("FILE", "OLD_GATES", "NEW_GATES"))
     jarvis.add_argument("--network-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     jarvis.add_argument("--notifications-audio-body", choices=NOTIFICATIONS_AUDIO_METHODS, metavar="SITE")
+    jarvis.add_argument("--notifications-hold-rule-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     jarvis.add_argument("--ai-usage-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     jarvis.add_argument("--ai-usage-origin", nargs=3, metavar=("PROVIDER", "SANDBOX", "PORT"))
     jarvis.add_argument("--updates-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
     jarvis.add_argument("--power-control", nargs=2, metavar=("CONTROL", "SANDBOX"))
+    jarvis.add_argument("--vpn-scanner-directories", nargs=2, metavar=("SANDBOX", "FIXTURE"))
     parser.add_argument("name", nargs="?", choices=MUTATIONS)
     parser.add_argument("sandbox", nargs="?")
     args = parser.parse_args()
+    if args.notifications_hold_rule_control is not None and args.notifications_hold_rule_control[0] not in LUA_HOLD_RULE_SITES:
+        parser.error("--notifications-hold-rule-control requires a named native hold control")
     if args.ai_usage_control is not None and args.ai_usage_control[0] not in AI_USAGE_CONTROLS:
         parser.error("--ai-usage-control requires a named AI Usage control")
     if args.ai_usage_origin is not None and args.ai_usage_origin[0] not in AI_USAGE_ORIGINS:
@@ -2959,12 +3110,16 @@ def main():
         parser.error("--updates-control requires a named Updates control")
     if args.power_control is not None and args.power_control[0] not in POWER_CONTROLS:
         parser.error("--power-control requires a named Power control")
+    if args.vpn_scanner_directories is not None and args.vpn_scanner_directories[1] not in VPN_SCANNER_FIXTURES:
+        parser.error("--vpn-scanner-directories requires a named VPN fixture")
     fixture = any(value is not None for value in
                   (args.jarvis_gate_daemon,
                    args.jarvis_scripted_engine, args.jarvis_held_approvals, args.jarvis_instrument,
-                   args.jarvis_console_data, args.jarvis_row_control, args.jarvis_key_records,
+                   args.jarvis_console_data, args.jarvis_row_control, args.jarvis_key_records, args.jarvis_elevenlabs_origin,
                    args.jarvis_bubble_routes, args.network_control, args.notifications_audio_body,
-                   args.ai_usage_control, args.ai_usage_origin, args.updates_control, args.power_control))
+                   args.notifications_hold_rule_control,
+                   args.ai_usage_control, args.ai_usage_origin, args.updates_control, args.power_control,
+                   args.vpn_scanner_directories))
     if fixture and (args.name is not None or args.sandbox is not None):
         parser.error("fixture mode takes no mutation name or sandbox")
     if not fixture and (args.name is None or args.sandbox is None):
@@ -2984,6 +3139,8 @@ def main():
             prepare_jarvis_row_control(*args.jarvis_row_control)
         elif args.jarvis_key_records is not None:
             prepare_key_records(args.jarvis_key_records)
+        elif args.jarvis_elevenlabs_origin is not None:
+            prepare_jarvis_elevenlabs_origin(*args.jarvis_elevenlabs_origin)
         elif args.jarvis_bubble_routes is not None:
             prepare_bubble_routes(*args.jarvis_bubble_routes)
         elif args.network_control is not None:
@@ -2991,6 +3148,8 @@ def main():
         elif args.notifications_audio_body is not None:
             source = sys.stdin.buffer.read().decode("utf-8")
             sys.stdout.write(notifications_audio_body(args.notifications_audio_body, source))
+        elif args.notifications_hold_rule_control is not None:
+            prepare_notifications_hold_rule_control(*args.notifications_hold_rule_control)
         elif args.ai_usage_control is not None:
             prepare_ai_usage_control(*args.ai_usage_control)
         elif args.ai_usage_origin is not None:
@@ -2999,6 +3158,8 @@ def main():
             prepare_updates_control(*args.updates_control)
         elif args.power_control is not None:
             prepare_power_control(*args.power_control)
+        elif args.vpn_scanner_directories is not None:
+            prepare_vpn_scanner_directories(*args.vpn_scanner_directories)
         else:
             mutate_named_tree(os.environ.get("VGSHELL_WORLD_ROOT", ""), args.sandbox,
                               args.name, MUTATIONS[args.name])
@@ -3017,12 +3178,16 @@ def main():
             name = args.jarvis_row_control[0]
         elif args.jarvis_key_records is not None:
             name = "jarvis-key-records"
+        elif args.jarvis_elevenlabs_origin is not None:
+            name = "jarvis-elevenlabs-origin"
         elif args.jarvis_bubble_routes is not None:
             name = "jarvis-bubble-routes"
         elif args.network_control is not None:
             name = args.network_control[0]
         elif args.notifications_audio_body is not None:
             name = args.notifications_audio_body
+        elif args.notifications_hold_rule_control is not None:
+            name = args.notifications_hold_rule_control[0]
         elif args.ai_usage_control is not None:
             name = args.ai_usage_control[0]
         elif args.ai_usage_origin is not None:
@@ -3031,6 +3196,8 @@ def main():
             name = args.updates_control[0]
         elif args.power_control is not None:
             name = args.power_control[0]
+        elif args.vpn_scanner_directories is not None:
+            name = "vpn-scanner-directories"
         else:
             name = args.name
         print(f"smoke-mutation: refused name={name} {error}", file=sys.stderr)

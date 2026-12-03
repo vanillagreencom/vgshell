@@ -99,7 +99,7 @@ pm_restore() {
   ipc shell hide overlay vgs.power >/dev/null || true
   ipc shell setPluginEnabled vgs.launcher false >/dev/null || true
   ipc shell setPluginEnabled vgs.power false >/dev/null || true
-  power_logind_stop || true
+  power_logind_stop || status=1
   if [[ -n $power_notify_stood ]] && power_restore_stand notify-send "$power_notify_stood"; then
     power_notify_stood=""
   fi
@@ -129,8 +129,8 @@ pm_main() {
   pm_log_from="$(stat -c %s -- "$instance_log")"
   cp -- "$pm_config" "$sandbox/power-menu-config.json"
   pm_vgshell_state="$(mktemp -d -- "$sandbox/power-menu-vgshell.XXXXXX")"
-  power_logind_start
   smoke_row_abandon=(pm_restore)
+  power_logind_start
   printf 'yes\n' >"$power_sleep_replies/CanReboot"
   printf 'yes\n' >"$power_sleep_replies/CanPowerOff"
   printf '2\n' >"$power_sleep_replies/Display"

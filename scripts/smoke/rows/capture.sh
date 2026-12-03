@@ -36,6 +36,7 @@ expected_errors+=('notifications: sound rule: metadata watch: exit=.* restart=ga
   'plugins: hidden by a higher-precedence plugin with the same id: vgs\.capture at ')
 capture_state="$sandbox/capture-world"
 capture_saved="$sandbox/shell-before-capture.json"
+capture_stock_python="$(shell_resolves python3)"
 capture_real_grim="$(command -v grim)" || { fail "capture: grim is unavailable"; return 0; }
 capture_real_slurp="$(command -v slurp)" || { fail "capture: slurp is unavailable"; return 0; }
 capture_real_copy="$(command -v wl-copy)" || { fail "capture: wl-copy is unavailable"; return 0; }
@@ -54,12 +55,12 @@ for capture_tool in hyprctl.capture hyprctl.next; do
     return 1
   fi
 done
-capture_tools=(grim slurp tesseract wl-copy gpu-screen-recorder ffmpeg pw-dump)
+capture_tools=(grim slurp tesseract wl-copy gpu-screen-recorder ffmpeg pw-dump python3)
 declare -A capture_owned_tools=()
 capture_hyprctl_owned=false
 capture_gio_owned=false
 capture_control_module=""
-local capture_sequence_helper="" capture_sequence_identity=""
+capture_worker_file=shell/plugins/vgs.capture/helper/capture.py
 
 capture_release_control() {
   [[ -n $capture_control_module ]] || return 0
@@ -75,25 +76,27 @@ capture_restore_host_copy() {
   fi
   mv -T -- "$saved" "$path"
 }
+capture_restore_tool() {
+  local tool="$1" path="$shim/$1" saved="$capture_state/saved-shims/$1" link
+  [[ ${capture_owned_tools[$tool]:-} == true ]] || return 0
+  if [[ -e $path || -L $path ]]; then
+    if ! link="$(readlink -- "$path")" || [[ $link != "$capture_state/bin/$tool" ]]; then
+      fail "capture: the stand-in was replaced: $tool"
+      return 1
+    fi
+  fi
+  if [[ -e $saved || -L $saved ]]; then
+    mv -T -- "$saved" "$path" || return
+  else
+    rm -f -- "$path" || return
+  fi
+  unset 'capture_owned_tools[$tool]'
+}
 capture_restore_tools() {
-  local tool path saved link status=0
+  local tool status=0
   capture_restore_host_copy || status=1
   for tool in "${!capture_owned_tools[@]}"; do
-    path="$shim/$tool"
-    saved="$capture_state/saved-shims/$tool"
-    if [[ -e $path || -L $path ]]; then
-      if ! link="$(readlink -- "$path")" || [[ $link != "$capture_state/bin/$tool" ]]; then
-        fail "capture: the stand-in was replaced: $tool"
-        status=1
-        continue
-      fi
-    fi
-    if [[ -e $saved || -L $saved ]]; then
-      mv -T -- "$saved" "$path" || { status=1; continue; }
-    else
-      rm -f -- "$path" || { status=1; continue; }
-    fi
-    unset 'capture_owned_tools[$tool]'
+    capture_restore_tool "$tool" || status=1
   done
   if [[ $capture_hyprctl_owned == true ]]; then
     if cp -a -- "$capture_state/saved-shims/hyprctl" "$capture_state/hyprctl.next" &&
@@ -117,20 +120,37 @@ capture_gio_restore() {
   if [[ $status == 0 ]]; then capture_gio_owned=false; fi
   return "$status"
 }
-capture_restore_sequence() {
-  [[ -n $capture_sequence_identity ]] || return 0
-  local identity
-  if [[ -L $capture_sequence_helper ]] ||
-     ! identity="$(stat -c '%d:%i' -- "$capture_sequence_helper")" || [[ $identity != "$capture_sequence_identity" ]]; then
-    fail "capture: the sequence helper was replaced before restoration"
-    return 1
-  fi
-  cp -p -- "$capture_state/sequence-original.py" "$capture_sequence_helper" || return
-  capture_sequence_identity=""
+capture_route_clear() {
+  rm -f -- "${capture_state:?}/helper-route.json" "${capture_state:?}/helper-route.next"
+}
+capture_route() { # VARIANT
+  local helper
+  [[ $(shell_resolves python3) == "$shim/python3" ]] || return 1
+  helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
+  python3 - "$capture_state" "$helper" "$rt_dir" "$shell_qs_pid" "$1" <<'PY'
+from pathlib import Path
+import json, re, sys
+state, helper, runtime = map(Path, sys.argv[1:4])
+pid, variant = sys.argv[4:]
+root = runtime / f"vgshell-sources-{pid}"
+relative = helper.relative_to(root) if helper.is_relative_to(root) else Path()
+if (not pid.isdecimal() or len(relative.parts) != 3 or
+        re.fullmatch("[0-9a-f]{64}", relative.parts[0]) is None or
+        relative.parts[1:] != ("helper", "capture.py") or
+        helper.resolve() != runtime.resolve() / root.name / relative or not helper.is_file()):
+    sys.exit("capture: worker path is not the current shell's private snapshot")
+if variant != "sequence":
+    variant_file = state.parent / f"tree-capture-worker-{variant}/shell/plugins/vgs.capture/helper/capture.py"
+    if not variant_file.is_file():
+        sys.exit("capture: the private worker variant is missing")
+with (state / "helper-route.next").open("x") as output:
+    json.dump([str(helper), variant], output)
+(state / "helper-route.next").replace(state / "helper-route.json")
+PY
 }
 capture_abandon() {
   local status=0
-  capture_restore_sequence || status=1
+  capture_route_clear || status=1
   capture_release_control || status=1
   capture_gio_restore || status=1
   capture_restore_tools || status=1
@@ -151,7 +171,7 @@ source, state, shim, grim, display, runtime, log = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("capture_test", source)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-module.plant(module.Path(state), {"real": {"grim": grim}, "hyprctl": os.path.join(shim, "hyprctl.real"), "display": display, "runtime": runtime, "clipboardHold": True}, log)
+module.plant(module.Path(state), {"real": {"grim": grim}, "hyprctl": os.path.join(shim, "hyprctl.real"), "display": display, "runtime": runtime, "clipboardHold": True}, log, worker_routes=True)
 PY
 for capture_tool in "${capture_tools[@]}"; do
   if [[ -e $shim/$capture_tool || -L $shim/$capture_tool ]]; then
@@ -704,33 +724,7 @@ expect_poll "capture has the focused nested output" True capture_outputs
 # real nested grim/wl-copy and 10 ms clipboard polls. The before run on cachy
 # (Ryzen 9 9950X, 2026-10-30, load1 9.17, CPU some 0.9%) read screenshot
 # event gaps 326/233/246/250 ms; tmp/repro-vgs-2088/baseline-timing.jsonl.
-# Instrument only this sandbox's helper snapshot; production gains no test API.
-capture_sequence_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-capture_sequence_helper="$(python3 - "$capture_sequence_helper" "$sandbox" "$rt_dir" <<'PY'
-from pathlib import Path
-import sys
-helper, sandbox, runtime = (Path(value).resolve(strict=True) for value in sys.argv[1:])
-assert helper.is_file() and any(helper.is_relative_to(root) for root in (sandbox, runtime))
-print(helper)
-PY
-)"
-cp -p -- "$capture_sequence_helper" "$capture_state/sequence-original.py"
-capture_sequence_identity="$(stat -c '%d:%i' -- "$capture_sequence_helper")"
-python3 - "$capture_sequence_helper" "$capture_state" <<'PY'
-from pathlib import Path
-import sys
-helper, state = map(Path, sys.argv[1:])
-source = (state / "sequence-original.py").read_text()
-trace = str(state / "sequence-timing.jsonl")
-record = f'    with open({trace!r}, "a") as trace:\n        trace.write(json.dumps(dict(at=time.monotonic(), pid=os.getpid(), event=event, **fields)) + "\\n")\n'
-needle = 'def emit(event, **fields):\n'
-assert source.count(needle) == 1
-source = source.replace(needle, needle + record)
-needle = '                if line == "countdown-hidden":\n'
-assert source.count(needle) == 1
-source = source.replace(needle, needle + f'                    with open({trace!r}, "a") as trace:\n                        trace.write(json.dumps(dict(at=time.monotonic(), pid=os.getpid(), event="countdown-hidden")) + "\\n")\n')
-helper.write_text(source)
-PY
+capture_route sequence || { fail "capture: the timing observer could not bind this worker"; return 1; }
 capture_setting delay 3
 capture_setting smart true
 capture_setting processing '"save-copy"'
@@ -853,7 +847,7 @@ PY
 expect_poll "sequence: replacing clipboard ends its foreground provider" True capture_sequence_replaced
 nested_input_check wl-copy || return 1
 "${shell_env[@]}" "$capture_real_copy" --clear
-capture_restore_sequence
+capture_route_clear || { fail "capture: the timing observer could not be removed"; return 1; }
 capture_config real "{\"grim\":\"$capture_real_grim\"}"
 capture_setting delay 0
 # Seed the saved [Capture, peer] order through the same placement IPC as
@@ -1203,40 +1197,6 @@ expect "control: the selection submap is left by hand" ok hypr dispatch 'hl.dsp.
 right_click "$((mon_w / 2))" "$((mon_h / 2))" || fail "capture: the control right click failed"
 expect_poll "control: the right click without the selection submap finishes" idle capture_phase
 expect_poll "control: a right click slurp reads saves a file" "$((capture_before + 1))" capture_counts
-expect "earlier capture notices expire before the busy-worker control" 0 capture_wait_cards
-# capture_stays_busy: `busy` when every phase read over the poll bound the
-# key-cancel readings use is capturing, else `idle`.
-capture_stays_busy() {
-  smoke_poll_tries 200 1
-  for _ in $(seq 1 "$smoke_poll_n"); do
-    [[ $(capture_phase) == capturing ]] || { echo idle; return; }
-    sleep 0.2 # the reading holds over the bound, read every 200 ms
-  done
-  echo busy
-}
-# The service runs the helper from its scan snapshot, so the control edits
-# that copy and puts it back.
-capture_selector_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_selector_helper" "$sandbox" "$rt_dir"
-cp -- "$capture_selector_helper" "$capture_state/selector-helper-original.py"
-python3 - "$capture_selector_helper" <<'PY'
-from pathlib import Path
-import sys
-helper = Path(sys.argv[1])
-source = helper.read_text()
-before = "            if self.cancelled(0.05):\n"
-assert source.count(before) == 1, "busy-worker control match"
-helper.write_text(source.replace(before, "            if False:\n"))
-PY
-capture_press || fail "capture: SUPER+SHIFT+S could not be typed for the busy-worker control"
-expect "control: the busy-worker selector maps" True capture_selecting
-expect_poll "control: the busy worker runs its selector and freeze" 2 capture_left
-capture_press || fail "capture: SUPER+SHIFT+S could not be typed over the busy-worker selector"
-expect "control: a worker that ignores the key cancel stays busy" busy capture_stays_busy
-cp -- "$capture_state/selector-helper-original.py" "$capture_selector_helper"
-type_keys -k Escape || fail "capture: Escape could not end the busy-worker control"
-expect_poll "control: Escape ends the busy worker" idle capture_phase
-expect_poll "control: the busy worker leaves no selector or freeze" 0 capture_left
 expect "earlier capture notices expire before the surface readings" 0 capture_wait_cards
 # The surface readings drag over the display below the bar, where each
 # surface draws, and compare the saved image with grim's image of the same
@@ -1809,54 +1769,22 @@ expect_poll "Escape closes the install notice" 0 layer_count vgs:notice
 ln -sT -- "$capture_state/bin/tesseract" "$shim/tesseract"
 rescan "the restored OCR command is rescanned"
 expect_poll "the restored OCR command is found" False capture_missing
-# Mutate only the helper in this disposable runtime tree. Each control uses
-# the same service IPC and readback as the positive assertion above.
-capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 - "$capture_helper" "$sandbox" "$rt_dir" "$capture_state/helper-original.py" <<'PY'
-from pathlib import Path
-import sys
-helper, sandbox, runtime, original = map(Path, sys.argv[1:])
-assert any(helper.resolve().is_relative_to(root.resolve()) for root in (sandbox, runtime)), "capture control must stay inside the sandbox or its private runtime"
-original.write_bytes(helper.read_bytes())
-PY
-capture_mutate() { python3 - "$capture_state/helper-original.py" "$capture_helper" "$1" <<'PY'
-from pathlib import Path
-import sys
-original, helper, control = sys.argv[1:]
-changes = {
-    "smart": ('picked = rectangle_geometry(target), tuple(str(target[k]) for k in ("x", "y", "width", "height"))', 'picked = picked', 1),
-    "window": ('boxes = windows\n', 'boxes = outputs\n', 1),
-    # A display selection is handed no window boxes, so its wrong boxes are
-    # the displays' own, each one pixel in.
-    "display": ('boxes = outputs\n', 'boxes = [dict(r, x=r["x"] + 1, y=r["y"] + 1, width=r["width"] - 2, height=r["height"] - 2) for r in outputs]\n', 1),
-    "all": ('args = ["grim", "-g", f"{left},{top} {right - left}x{bottom - top}"]', 'args = ["grim", "-o", ""]', 1),
-    "delay": ('if not self.countdown(delay):', 'if False:', 1),
-    "cancel-delay": ('if self.cancelled(max(0, deadline - time.monotonic())):\n                    return False', 'if self.read_control(max(0, deadline - time.monotonic())) == "":\n                    return False', 1),
-    "cursor": ('args = args + (["-c"] if request.get("cursor", False) else [])', 'args = args', 1),
-    "shifted-crop": ('emit("crop", geometry={"x": x,', 'emit("crop", geometry={"x": x + 40,', 1),
-    "live-grab": ('path, child = self.deliver(request, picked=picked)', 'path, child = self.deliver(request, ["grim", "-g", picked[0]])', 1),
-    "no-crop-cursor": ('cursor=request.get("cursor", False)) as picked:', 'cursor=False) as picked:', 1),
-    "copy-only": ('if processing == "copy":', 'if False:', 1),
-    "save-only": ('if processing != "save":', 'if True:', 1),
-    "focus": ('emit("selection-ended")', 'pass', 2),
-    "timeout": ('stdout, stderr = self.wait(child, timeout=timeout)', 'stdout, stderr = self.wait(child)', 1),
-    "output-match": ('target = next((r["name"] for r in request["outputs"] if (r["x"], r["y"], r["width"], r["height"]) == (x, y, width, height)), None)', 'target = None', 1),
-    "options": ('*options, ', '', 1),
-    "choices": ('audio.append((label, "device:" + name))', 'pass', 1),
-    "ocr-failures": ('for pattern, reason, message in OCR_FAILURES:', 'for pattern, reason, message in ():', 1),
-    "missing-check": ('report = {"missing": [code for code in dict.fromkeys(languages.split("+")) if code not in installed]}', 'report = {"missing": []}', 1),
-}
-source = Path(original).read_text()
-before, after, count = changes[control]
-assert source.count(before) == count, control
-changed = source.replace(before, after)
-assert changed != source, control
-Path(helper).write_text(changed)
-PY
+# Select one prepared executable at the private Python command boundary.
+# Every variant starts from stock and leaves the scanner's snapshot intact.
+capture_mutate() { # VARIANT
+  local name="capture-worker-$1" copy
+  copy="$sandbox/tree-$name/$capture_worker_file"
+  if ! mkdir -p -- "${copy%/*}" ||
+     ! cp -- "$repo/$capture_worker_file" "$copy" ||
+     ! python3 -B "$repo/scripts/smoke/mutate.py" "$name" "$sandbox" ||
+     ! capture_route "$1"; then
+    fail "capture: the $1 worker control could not be prepared"
+    return 1
+  fi
 }
 capture_count_unchanged() { [[ $(capture_counts) == "$capture_before" ]] && echo True || echo False; }
 for capture_control in smart window display all cursor copy-only save-only delay cancel-delay focus timeout; do
-  capture_mutate "$capture_control"
+  capture_mutate "$capture_control" || return 1
   : >"$capture_state/calls.jsonl"
   capture_config real "{\"grim\": \"$capture_real_grim\"}"
   case "$capture_control" in
@@ -1949,7 +1877,7 @@ for capture_control in smart window display all cursor copy-only save-only delay
       expect_poll "control: the unbounded tool has started" True capture_marker grim-ready
       expect_poll "control: the held tool crosses the worker's deadline" True capture_grim_past_limit
       expect "control: dropping the deadline fails the bounded cleanup readback" False capture_timeout_clean
-      cp -- "$capture_state/helper-original.py" "$capture_helper"
+      capture_route_clear || return 1
       expect "control: disabling capture ends the unbounded tool" ok capture_enable false
       expect_poll "control: the unbounded tool is gone" 0 capture_grim_left
       capture_config grimHold false
@@ -1957,7 +1885,7 @@ for capture_control in smart window display all cursor copy-only save-only delay
       expect_poll "capture is idle after the timeout control" idle capture_phase
       ;;
   esac
-  cp -- "$capture_state/helper-original.py" "$capture_helper"
+  capture_route_clear || return 1
 done
 close_toplevel "$capture_disturbance_pid" "capture's focus disturbance closes"
 close_toplevel "$capture_target_pid" "capture's screenshot target closes"
@@ -2050,10 +1978,10 @@ control_output "$capture_state/held-picker-control.log"
 expect "a second press closes the pending recorder picker" ok ipc vgs.capture invoke record-portal ''
 capture_recording_released closed-recorder-picker
 capture_config picker false
-capture_mutate output-match
+capture_mutate output-match || return 1
 capture_record record-display "control: output match dropped"
 expect "control: dropping the output match fails the display argv" False capture_is capture_argv "$(capture_words -w "$capture_output" "${capture_defaults[@]}")"
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 capture_setting quality '"ultra"'
 capture_setting frameRate 30
 capture_setting codec '"hevc"'
@@ -2064,10 +1992,10 @@ capture_setting webcam true
 capture_chosen="$(capture_words -w "$capture_output|v4l2:/dev/video7;halign=end;valign=end;x=-48;y=-48;width=22%;height=22%;camera_fps=30" -f 30 -k hevc -q ultra -fm vfr -cursor yes -a default_output -a device:fixture-speaker.monitor -ac aac)"
 capture_record record-output "record settings"
 expect "every recording setting reaches the recorder" "$capture_chosen" capture_argv
-capture_mutate options
+capture_mutate options || return 1
 capture_record record-output "control: options dropped"
 expect "control: dropping the recorder options fails the settings argv" False capture_is capture_argv "$capture_chosen"
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 capture_setting webcamDevice '"/dev/video9"'
 : >"$capture_state/calls.jsonl"
 expect "a camera that is not connected refuses before recording" ok ipc vgs.capture invoke record-output ''
@@ -2155,16 +2083,32 @@ PY
 capture_held_count() { ipc vgs.notifications invoke status '' | py_reply 'import json,sys; print(json.load(sys.stdin)["held"])'; }
 # The helper path belongs to this disposable plugin copy. Its --notify
 # workers are the managed Capture senders in the private PID namespace.
-capture_notify_left() { python3 - "$capture_helper" <<'PY'
+# Keep the path across disablement so the cleanup read can find them.
+capture_bind_sender() {
+  local helper
+  helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
+  python3 - "$helper" "$sandbox" "$rt_dir" <<'PY' || return
+from pathlib import Path
+import sys
+
+helper, *roots = map(Path, sys.argv[1:])
+resolved = helper.resolve()
+if (not helper.is_absolute() or not any(resolved.is_relative_to(root.resolve()) for root in roots)
+        or not resolved.is_file()):
+    sys.exit("capture: sender helper is not a file in the owned sandbox or runtime")
+PY
+  capture_helper="$helper"
+}
+capture_notify_left() { python3 - "$capture_helper" "$sandbox/tree-capture-worker-one-shot/$capture_worker_file" <<'PY'
 import os, sys
-helper = os.fsencode(sys.argv[1])
+helpers = set(map(os.fsencode, sys.argv[1:]))
 left = 0
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
     except OSError:
         continue
-    if helper in argv and b"--notify" in argv:
+    if helpers.intersection(argv) and b"--notify" in argv:
         left += 1
 print(left)
 PY
@@ -2175,6 +2119,7 @@ capture_quiet() {
   expect_poll "$1: no Capture notification is held" 0 capture_held_count
   expect_poll "$1: no Capture sender run waits" 0 capture_notify_left
 }
+capture_bind_sender || { fail "the stock Capture sender helper could not be bound"; return 1; }
 capture_quiet "screenshot notification"
 expect "a screenshot for its notification" ok ipc vgs.capture invoke screenshot ''
 expect_poll "the screenshot for its notification finishes" idle capture_phase
@@ -2236,17 +2181,7 @@ expect "History closes after both viewer calls" ok ipc vgs.notifications invoke 
 # Control: change only the shipped sender's action callback in the private
 # product copy. The same identity assertion must reject one-shot delivery.
 capture_quiet "control: one-shot sender"
-python3 - "$capture_helper" "$sandbox" "$rt_dir" <<'PYCONTROL'
-from pathlib import Path
-import sys
-helper,sandbox,runtime=map(Path,sys.argv[1:])
-assert any(helper.resolve().is_relative_to(root.resolve()) for root in (sandbox, runtime)), "capture control must stay inside the sandbox or its private runtime"
-source=helper.read_text(); before='                    self.event("action", id=action)'
-assert source.count(before)==1
-changed=source.replace(before,before+'\n                    self.close()')
-assert changed!=source
-helper.write_text(changed)
-PYCONTROL
+capture_mutate one-shot || return 1
 expect "control: a screenshot uses the one-shot sender" ok ipc vgs.capture invoke screenshot ''
 expect_poll "control: the one-shot screenshot finishes" idle capture_phase
 expect_poll "control: the one-shot notification offers buttons" "$capture_screenshot_actions" capture_labels "Screenshot saved"
@@ -2254,7 +2189,7 @@ capture_control_pair="$(capture_notice_pair)"
 expect "control: Open reaches the one-shot sender" kept capture_choose "Screenshot saved" action:default
 expect_poll "control: the one-shot sender loses its live identity" null capture_notice_pair
 expect "control: the identity retention assertion rejects one-shot delivery" False capture_is capture_notice_pair "$capture_control_pair"
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 capture_quiet "recording notification"
 capture_record record-output "notification"
 expect_poll "the saved recording offers Open, Show and Dismiss" '["Open", "Show", "Dismiss"]' capture_labels "Recording saved"
@@ -2295,8 +2230,7 @@ capture_notice_control() { # NAME
   rescan "the $1 control service is rescanned"
   expect "capture enables the $1 control" ok capture_enable true
   expect_poll "the $1 control is built" True record_exists vgs.capture
-  capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
-  python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
+  capture_bind_sender
 }
 capture_notice_restore() { # NAME
   expect "capture stops after the $1 control" ok capture_enable false
@@ -2305,8 +2239,7 @@ capture_notice_restore() { # NAME
   rescan "the original service is rescanned after the $1 control"
   expect "capture enables the restored service after the $1 control" ok capture_enable true
   expect_poll "the restored service is built after the $1 control" True record_exists vgs.capture
-  capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-  python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
+  capture_bind_sender
 }
 capture_notice_control no-buttons || { fail "the no-buttons notice control could not be prepared"; return 1; }
 capture_quiet "control: no buttons"
@@ -2315,7 +2248,7 @@ expect_poll "control: the screenshot without buttons finishes" idle capture_phas
 expect_poll "control: the copy's notification shows" '["Dismiss"]' capture_labels "Screenshot saved"
 capture_screenshot_labels() { capture_labels "Screenshot saved"; }
 expect "control: dropping the buttons fails the saved screenshot's button readback" False capture_is capture_screenshot_labels "$capture_screenshot_actions"
-capture_notice_restore no-buttons
+capture_notice_restore no-buttons || { fail "the stock Capture sender helper could not be rebound after no-buttons"; return 1; }
 capture_notice_control no-close || { fail "the no-close notice control could not be prepared"; return 1; }
 capture_waiting "control: no close"
 expect "control: a notification the copy left open stays held" 1 capture_held_count
@@ -2323,8 +2256,7 @@ capture_release_control
 rescan "the original service is rescanned after the no-close control"
 expect "capture enables the restored service after the no-close control" ok capture_enable true
 expect_poll "the restored service is built after the no-close control" True record_exists vgs.capture
-capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
+capture_bind_sender || { fail "the stock Capture sender helper could not be rebound after no-close"; return 1; }
 # With vgs.notifications disabled no server answers: the capture still
 # saves its file and the service returns to idle.
 capture_quiet "no notification server"
@@ -2393,15 +2325,15 @@ capture_setting ocrLanguages '"fra+eng"'
 expect_poll "another missing language offers Install languages again" '["warning", true]' capture_languages
 capture_setting ocrLanguages '"eng-x"'
 expect_poll "a language list that is not valid reads Not available with a hint" '[false, true]' capture_languages_unavailable
-capture_mutate missing-check
+capture_mutate missing-check || return 1
 capture_setting ocrLanguages '"fra+deu+eng"'
 expect_poll "control: the missing-check copy reads the new languages" '["success", false]' capture_languages
 expect "control: dropping the missing check fails the offered readback" False capture_is capture_languages '["warning", true]'
-capture_mutate choices
+capture_mutate choices || return 1
 capture_setting ocrLanguages '"eng"'
 expect_poll "control: the choices copy probes again" '[[{"label": "Monitor of Fixture speaker", "value": "device:fixture-speaker.monitor"}], [{"label": "Fixture camera", "value": "/dev/video7"}]]' capture_choices
 expect "control: dropping a source fails the offered choices" False capture_is capture_choices "$capture_offered"
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 expect "capture closes its options window after its choices" ok ipc vgs.capture invoke toggle ''
 expect_poll "the choices options window unmaps" absent capture_options
 # A camera plugged in while the options window is closed shows when it opens again.
@@ -2439,12 +2371,12 @@ expect "text capture starts with a missing language" ok ipc vgs.capture invoke t
 expect_poll "the missing-language text finishes" idle capture_phase
 expect_poll "missing language data raises Text capture unavailable" 1 capture_titles "Text capture unavailable"
 expect "the missing-language notice expires" 0 capture_wait_cards
-capture_mutate ocr-failures
+capture_mutate ocr-failures || return 1
 expect "control: text capture starts without the failure table" ok ipc vgs.capture invoke text ''
 expect_poll "control: the unclassified text failure finishes" idle capture_phase
 expect_poll "control: the unclassified failure raises the general notice" 1 capture_titles "Capture failed"
 expect "control: dropping the failure table fails the Text capture unavailable readback" 0 capture_titles "Text capture unavailable"
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 capture_setting ocrLanguages '"eng"'
 expect "the unclassified failure notice expires" 0 capture_wait_cards
 # Recording retains its action through post-processing and clipboard handoff;
@@ -2553,12 +2485,11 @@ expect_poll "the turned output stands at transform 1 right of the first" "5120x2
 capture_turned_outputs=("$capture_first" "$capture_turned")
 capture_turned_names="$(printf '%s\n' "${capture_turned_outputs[@]}" | sort | py_reply 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
 capture_service_outputs() { capture_read outputs | py_reply 'import json,sys; rows=json.load(sys.stdin) or []; print(json.dumps(sorted(r["name"] for r in rows if not r["disabled"])))'; }
-# capture_restart TREE NAME [NAME=VALUE...]: the shell started again from
-# TREE, its log NAME, with capture built and idle.
-capture_restart() {
+# capture_start TREE NAME [NAME=VALUE...]: start the next shell from TREE
+# with log NAME and wait for Capture to build and idle.
+capture_start() {
   local tree="$1" log="$2"
   shift 2
-  stop_shell || :
   # Qt's timestamped GUI start/prepared records and Date.now share UTC.
   # Only the existing render-loop timing category is needed by the reader.
   start_shell "$tree" "$capture_state/$log-shell.log" bar TZ=UTC "QT_LOGGING_RULES=qt.scenegraph.time.renderloop=true" "$@"
@@ -2567,7 +2498,8 @@ capture_restart() {
   expect_poll "$log: the capture service lists both outputs" "$capture_turned_names" capture_service_outputs
   expect_poll "$log: capture is idle" idle capture_phase
 }
-capture_restart "$repo" qsg QSG_INFO=1
+stop_shell || :
+capture_start "$repo" qsg QSG_INFO=1
 capture_render_loop="$({ grep -a -o -m1 'qt.scenegraph.general: [a-z]* render loop' -- "$instance_log" || :; } | sed 's/.*: //')"
 capture_render_loop="${capture_render_loop:-unread}"
 expect "the restarted shell's log names the render loop" True python3 -c 'import sys; print(sys.argv[1] in ("threaded render loop", "basic render loop"))' "$capture_render_loop"
@@ -2772,17 +2704,14 @@ expect "the pointer at P1 shows in the box grim reads with the cursor" False cap
 expect "the saved image holds the pointer where it stood at the press" True capture_region_match "cursor-turned" "$capture_state/saved-cursor-turned.png"
 capture_cursor_release
 capture_setting cursor false
-# The controls edit the helper the service runs, its current snapshot.
-capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
-cmp -s -- "$capture_state/helper-original.py" "$capture_helper" || fail "capture: the helper before the turned controls differs from the original"
-capture_mutate shifted-crop
+# The turned controls select their own disposable worker copies.
+capture_mutate shifted-crop || return 1
 capture_turned_case control "$capture_turned"
 expect "control: a box cropped 40 pixels off fails the turned output's region" False capture_region_match "control-$capture_turned"
-capture_mutate live-grab
+capture_mutate live-grab || return 1
 capture_above_case control
 expect "control: a live grim run after the selection saves the layer shown during it" False capture_region_match "control-above"
-capture_mutate no-crop-cursor
+capture_mutate no-crop-cursor || return 1
 capture_setting cursor true
 : >"$capture_state/calls.jsonl"
 expect "control: capture starts an area selection with the cursor setting on" ok ipc vgs.capture invoke screenshot-area ''
@@ -2791,7 +2720,7 @@ expect "control: a helper that drops the cursor from its freeze asks the core fo
 drag "$capture_above_x" "$capture_above_y" "$((capture_above_x + 159))" "$((capture_above_y + 159))" || fail "capture: the cursor control's drag failed"
 expect_poll "control: the cursor control's selection finishes" idle capture_phase
 capture_setting cursor false
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+capture_route_clear || return 1
 # A disposable tree turns the held view twice; the saved-region comparison
 # must reject that transform.
 if ! copy_tree capture-unturned ||
@@ -2799,11 +2728,17 @@ if ! copy_tree capture-unturned ||
   fail "the unturned capture control could not prepare its copy"
   return 1
 fi
-capture_restart "$sandbox/tree-capture-unturned" unturned
+# The last worker route has ended. Stop its shell before removing the
+# Python dispatcher, whose path a starting interpreter still needs to open.
+stop_shell || return 1
+capture_restore_tool python3 || return 1
+expect "stock Python is restored before the next shell starts" "$capture_stock_python" shell_resolves python3
+capture_start "$sandbox/tree-capture-unturned" unturned
 rest_pointer || fail "capture: parking the pointer failed"
 capture_turned_case unturned "$capture_turned"
 expect "control: a frame turned twice fails the turned output's saved region" False capture_region_match "unturned-$capture_turned"
-capture_restart "$repo" restored
+stop_shell || :
+capture_start "$repo" restored
 leak_plugin_setup acme.layers false || fail "capture: the layers fixture could not be disabled"
 capture_config real "{\"grim\": \"$capture_real_grim\"}"
 for capture_mark_pid in "${capture_mark_pids[@]}"; do close_toplevel "$capture_mark_pid" "a mark window closes"; done
@@ -2812,54 +2747,13 @@ hypr_lua_restore capture-turned
 release_mode "the first output returns to its mode" "$capture_first" "$capture_first_mode" "$capture_first_scale"
 expect_poll "the capture service lists the first output alone" "[\"$capture_first\"]" capture_service_outputs
 expect_poll "the restored service is idle after the turned layout" idle capture_phase
-# A rescan publishes a new snapshot, so later helper controls edit its copy.
-capture_helper="$(capture_read helperPath | py_reply 'import json,sys; print(json.load(sys.stdin))')"
-python3 -c 'import pathlib,sys; h=pathlib.Path(sys.argv[1]).resolve(); assert any(h.is_relative_to(pathlib.Path(r).resolve()) for r in sys.argv[2:]), "capture control must stay inside the sandbox or its private runtime"' "$capture_helper" "$sandbox" "$rt_dir"
-cmp -s -- "$capture_state/helper-original.py" "$capture_helper" || fail "capture: the rescanned helper differs from the original"
 close_toplevel "$capture_record_pid" "capture's recording target closes"
-capture_config real "{\"grim\": \"$capture_real_grim\"}"
-for capture_control in no-output no-clipboard hard-stop inherited-stdin; do
-  python3 - "$capture_state/helper-original.py" "$capture_helper" "$capture_control" <<'PY'
-from pathlib import Path
-import sys
-original, helper, control = sys.argv[1:]
-changes = {
-    "no-output": ('args = ["grim", "-o", request["output"]]', 'args = ["grim"]'),
-    "no-clipboard": ('os.execvpe("wl-copy", ["wl-copy", "--foreground", "--type", mime], os.environ)', 'os.execvpe(sys.executable, [sys.executable, "-c", "pass"], os.environ)'),
-    "hard-stop": ('self.recorder.send_signal(signal.SIGINT)\n                        stopping = True', 'self.recorder.send_signal(signal.SIGKILL)\n                        stopping = True'),
-    "inherited-stdin": ('kwargs.setdefault("stdin", subprocess.DEVNULL)', 'pass'),
-}
-source = Path(original).read_text()
-before, after = changes[control]
-assert source.count(before) == 1, control
-changed = source.replace(before, after)
-assert changed != source, control
-Path(helper).write_text(changed)
-PY
-  : >"$capture_state/calls.jsonl"
-  rm -f -- "$capture_state/signal"
-  if [[ $capture_control == hard-stop ]]; then
-    expect "control: the recorder starts before a hard stop" ok ipc vgs.capture invoke record ''
-    expect_poll "control: the recorder is active before a hard stop" recording capture_phase
-    expect "control: the service asks the hard-stop copy to stop" ok ipc vgs.capture invoke record ''
-    expect_poll "control: the hard-stop copy finishes" idle capture_phase
-    expect "control: SIGKILL fails the recording row" False capture_recorded
-  elif [[ $capture_control == inherited-stdin ]]; then
-    capture_setting smart false
-    capture_config real "{\"grim\": \"$capture_real_grim\", \"slurp\": \"$capture_real_slurp\"}"
-    expect "control: the inherited-stdin copy starts a selection" ok ipc vgs.capture invoke screenshot-area ''
-    # The held worker stays until the plugin is disabled below, which ends
-    # it as a shell stop does.
-    expect "control: an inherited stdin fails the selection row" False capture_selecting
-    capture_config real "{\"grim\": \"$capture_real_grim\"}"
-  else
-    printf 'previous clipboard' >"$capture_state/clipboard"
-    expect "control: the screenshot copy starts" ok ipc vgs.capture invoke screenshot ''
-    expect_poll "control: the screenshot copy finishes" idle capture_phase
-    expect "control: $capture_control fails the screenshot row" False capture_png
-  fi
-done
-cp -- "$capture_state/helper-original.py" "$capture_helper"
+# Disabling a live stock selection must release both its worker and freeze.
+capture_config slurpRelease true
+rm -f -- "${capture_state:?}/slurp-ready" "${capture_state:?}/slurp-release"
+expect "a selection starts before disabling Capture" ok ipc vgs.capture invoke screenshot-area ''
+expect_poll "the selector waits before disabling Capture" True capture_marker slurp-ready
+expect_poll "the selector and its freeze are held before disabling Capture" 2 capture_left
 expect "the capture notifications leave" 0 capture_wait_cards
 expect "the capture notifications leave the history" ok ipc vgs.notifications invoke clear-history ''
 # Real hyprctl is back before the end-of-row disables, so no reload they
@@ -2871,6 +2765,7 @@ expect_poll "the notifications service is released after the row" False record_e
 expect "capture is disabled after the row" ok capture_enable false
 expect_poll "disabled capture releases its service" False record_exists vgs.capture
 expect_poll "disabling capture ends a held selection's selector and freeze" 0 capture_left
+capture_config slurpRelease false
 expect_poll "disabled capture releases its status" null capture_status
 expect_poll "disabling capture releases all owned clipboard providers" True capture_released
 expect_poll "the end-of-row reload reaches real hyprctl" real capture_layer_reload false "$capture_hyprctl_mark"

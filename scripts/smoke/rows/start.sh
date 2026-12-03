@@ -3,13 +3,13 @@
 # `vgshell start` launches the runner through nested Hyprland, not through
 # the row's process tree, waits for the guarded shell, writes run.log and
 # shows the first-start welcome. A second start sees the guarded shell and
-# dispatches nothing. Controls use copies of the tree: one runs the runner
-# in the foreground and does not return inside the ceiling; one skips the
-# running-shell check and does not answer `ok running` on the second start.
+# dispatches nothing. A private dispatch stand-in runs the runner in the
+# foreground past the ceiling. A copy without the running-shell check
+# does not answer `ok running` on the second start.
 # The version contract reads the startup log and IPC answer. Its control
 # changes only the IPC value in the existing skip-running copy.
 # loads: shell/shell.qml -- a startup file the row observes
-# loads: scripts/qml_controls.py scripts/qml_source.py -- loads past the mutation process the row runs
+# loads: scripts/qml_controls.py scripts/qml_source.py scripts/shell_source.py -- loads past the mutation process the row runs
 set -euo pipefail
 
 # Ceiling on latency_start_ms, the wall time from `vgshell start` to its
@@ -136,24 +136,62 @@ second="$(running_start "$repo")"
 if [[ $second == "ok running pid=$shell_qs_pid" ]]; then ok "a second start returns the running shell"; else fail "a second start answered $second"; fi
 expect "the second start dispatches no second runner" 1 runner_count
 
-if copy_tree foreground && edit_tree foreground bin/vgshell \
-    'dispatch_reply="$(hyprctl dispatch "$request" 2>&1)"' \
-    'dispatch_reply="$("$self" run 2>&1)"'; then
-  stop_shell || :
-  nested_input_check "$sandbox/tree-foreground/bin/vgshell" "${start_env[@]}" || return 1
-  set +e
-  control_out="$(timeout "$(( (start_budget_ms + 999) / 1000 ))" "${start_env[@]}" "$sandbox/tree-foreground/bin/vgshell" start 2>&1)"
-  control_status=$?
-  set -e
-  if [[ $control_status == 124 ]]; then ok "control: a foreground start misses the return ceiling"; else fail "control: foreground start returned exit=$control_status out=$control_out"; fi
-  if start_restore; then
-    expect "control: a start that missed the ceiling leaves an answering shell" ok ipc shell ping
+start_foreground_env="$sandbox/start-foreground.bash"
+start_foreground_ready="$(mktemp -- "$sandbox/start-foreground.ready.XXXXXX")" || return
+if {
+  printf 'fixture_runner=%q\nfixture_signature=%q\nfixture_ready=%q\n' \
+    "$repo/bin/vgshell" "$signature" "$start_foreground_ready"
+  declare -f parent_of
+  cat <<'BASH'
+unset BASH_ENV
+hyprctl() {
+  if [[ $# == 2 && $1 == dispatch && ${HYPRLAND_INSTANCE_SIGNATURE:-} == "$fixture_signature" &&
+        ( $2 == 'hl.dsp.exec_cmd('* || $2 == 'exec '* ) ]]; then
+    # This dispatch subshell becomes the runner. Its observer shares the
+    # timeout and accepts only the runner's own lock-listed qs child.
+    local runner="$BASHPID" pid reply
+    (
+      observer="$BASHPID"
+      while [[ $(parent_of "$observer") == "$runner" ]]; do
+        if pid="$("$fixture_runner" pid)" &&
+            [[ $(parent_of "$pid") == "$runner" ]] &&
+            reply="$(qs ipc --pid "$pid" call shell guarded)" &&
+            vgs_ipc_last_line_into "$reply" &&
+            [[ $vgs_ipc_last_line == true && $("$fixture_runner" pid) == "$pid" &&
+               $(parent_of "$pid") == "$runner" ]]; then
+          printf '%s\n' "$pid" >"$fixture_ready"
+          break
+        fi
+        sleep 0.02
+      done
+    ) >/dev/null 2>&1 &
+    exec "$fixture_runner" run
+  else
+    command hyprctl "$@"
   fi
+}
+BASH
+} >"$start_foreground_env"; then
+  stop_shell || :
+  start_foreground_words=("${start_env[@]}" "BASH_ENV=$start_foreground_env")
+  nested_input_check "$repo/bin/vgshell" "${start_foreground_words[@]}" || return 1
+  control_status=0
+  control_out="$(timeout "$(( (start_budget_ms + 999) / 1000 ))" \
+    "${start_foreground_words[@]}" "$repo/bin/vgshell" start 2>&1)" || control_status=$?
+  if [[ $control_status == 124 && -s $start_foreground_ready ]] &&
+      read -r control_pid <"$start_foreground_ready" && [[ $control_pid =~ ^[0-9]+$ ]]; then
+    ok "control: the foreground runner's guarded shell answered before its start exceeded the return ceiling"
+  else
+    fail "control: foreground start needs a guarded reply before its timeout: exit=$control_status out=$control_out"
+  fi
+  if start_restore; then
+    expect "control: the restored stock shell answers after the foreground timeout" ok ipc shell ping
+  fi
+else
+  fail "the foreground dispatch stand-in could not be prepared"
 fi
 
-if copy_tree skip-running && edit_tree skip-running bin/vgshell \
-    'if pid="$(shell_pid 2>/dev/null)"; then' \
-    'if false && pid="$(shell_pid 2>/dev/null)"; then' \
+if copy_tree skip-running \
   && python3 -B "$repo/scripts/smoke/mutate.py" skip-running "$sandbox"; then
   stop_shell || :
   start_and_check "control setup starts the skip-running copy" "$sandbox/tree-skip-running"

@@ -4,7 +4,9 @@ scene_manager_ships() { [[ $manager_scene == manager ]]; }
 
 scene_manager_revision_order() { if scene_manager_ships; then echo 2; fi; }
 
-manager_mapped() { [[ $(ipc smoke instanceGeometry panel vgs.bar) != absent ]] && echo mapped || echo absent; }
+manager_mapped() {
+  ipc_visibility mapped absent smoke instanceGeometry panel vgs.bar
+}
 
 manager_listed() { ipc smoke readInstance panel vgs.bar plugins | python3 -c 'import json,sys; t=sys.stdin.read(); print(t.startswith("[") and len(json.loads(t)) > 0)'; }
 

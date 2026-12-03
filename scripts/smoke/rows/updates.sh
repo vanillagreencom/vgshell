@@ -1,11 +1,8 @@
-# vgs.updates, the service that owns every update probe, its bar widget
-# and its window. A copy of the plugin in the user directory, which wins
-# the id over the shipped one, runs the shipped Service.qml, Widget.qml,
-# Window.qml and bin/check against the shipped bin/vgshell, with two changes
-# only: one fixture `tui` script beside the declared update TUIs,
-# scripts/smoke/fixtures/tui/vgs.updates/tui/finish.sh, a run of which the
-# row holds open until it opens a gate, listed with an entry so `openTui`
-# reaches it; and the vgshell it runs, a wrapper that confines each verb:
+# A user-directory copy of vgs.updates exercises the service, bar widget,
+# window and stock bin/check. Its service reads a private package log.
+# A fixture TUI, scripts/smoke/fixtures/tui/vgs.updates/tui/finish.sh,
+# runs through `openTui` and waits until the row opens its gate.
+# A launcher passes the stock checker a private vgshell wrapper:
 #
 # - `pkg` runs the shipped `vgshell pkg` in an unprivileged mount namespace
 #   whose /etc/os-release names the identity this row picks, `arch` or
@@ -193,7 +190,7 @@ updates_identity none opensuse-tumbleweed
 use_identity() { printf '%s\n' "$1" >"$updates_state/identity"; }
 use_identity arch
 
-# The wrapper the service copy runs as its vgshell. NormalizeCheck.js finds
+# The vgshell wrapper the private check launcher names. NormalizeCheck.js finds
 # the loader, file judge and group owner beside the vgshell it is given.
 updates_vgshell="$updates_state/vgshell-bin/vgshell"
 mkdir -p "$updates_state/vgshell-bin/lib" "$updates_state/shell/Commons"
@@ -219,28 +216,37 @@ exec env PATH="$updates_state/git-bin:\$PATH" UPDATES_SMOKE_CHECKOUTS="$repo:$up
 EOF
 chmod 755 "$updates_vgshell"
 
+# The service resolves bin/check beside its own copied module. Keep the
+# stock checker in the same directory so its library resolution stays real.
+updates_check="$updates_dir/bin/check"
+[[ -f $updates_check && ! -L $updates_check && -x $updates_check ]] || {
+  fail "updates: the copied check command is not an executable file"; return 1;
+}
+mv -T -- "$updates_check" "$updates_check.stock" || return
+{
+  printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+  # The per-widget control already passes the fixture path.
+  printf '[[ ${1:-} == --vgshell && ( ${2:-} == %q || ${2:-} == %q ) ]] || { echo "updates-check: refused: unexpected vgshell argument" >&2; exit 2; }\n' \
+    "$repo/shell/../bin/vgshell" "$updates_vgshell"
+  printf '%s\n' 'stock="$(readlink -f -- "${BASH_SOURCE[0]}")".stock' 'shift 2'
+  printf 'exec "$stock" --vgshell %q "$@"\n' "$updates_vgshell"
+} >"$updates_check" || return
+chmod 755 "$updates_check" || return
+
 # This row tests refresh with no completed package-log transactions. Use a
 # fixture log so the restart judge never reads the host's update history.
 updates_package_log="$updates_state/pacman.log"
-: >"$updates_package_log"
-python3 - "$updates_dir" "$updates_vgshell" "$updates_package_log" <<'PY'
+: >"$updates_package_log" || return
+python3 -B "$source_repo/scripts/smoke/mutate.py" --updates-control package-log "$sandbox" || return
+python3 - "$updates_dir" <<'PY'
 import json, pathlib, sys
-plugin, vgshell, package_log = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+plugin = pathlib.Path(sys.argv[1])
 manifest = plugin / "manifest.json"
 doc = json.loads(manifest.read_text())
 assert "finish" not in doc["tui"], doc["tui"]
 doc["tui"]["finish"] = {"script": "tui/finish.sh", "title": "Updates smoke", "size": "default", "presentation": "plain", "entry": {"label": "Updates smoke", "icon": "terminal", "group": "Smoke"}}
 manifest.write_text(json.dumps(doc))
 assert sorted(doc["tui"]) == ["finish", "log", "update", "update-source"], sorted(doc["tui"])
-service = plugin / "Service.qml"
-text = service.read_text()
-lines = text.splitlines()
-for key, value in (("vgshellPath", vgshell), ("packageLogPath", package_log)):
-    member = f"    readonly property string {key}:"
-    hits = [i for i, line in enumerate(lines) if line.startswith(member)]
-    assert len(hits) == 1, (key, hits)
-    lines[hits[0]] = member + " " + json.dumps(value)
-service.write_text("\n".join(lines) + "\n")
 PY
 mkdir -p "$updates_dir/tui"
 cp -- "$repo/scripts/smoke/fixtures/tui/vgs.updates/tui/finish.sh" "$updates_dir/tui/finish.sh"

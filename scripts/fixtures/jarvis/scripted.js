@@ -21,6 +21,9 @@ const crypto = require("node:crypto");
 const ALPHABET = ["alfa", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliett", "kilo", "lima",
     "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey", "xray", "yankee", "zulu"];
 const REPLY = ["scripted reply"].concat(ALPHABET, ALPHABET.slice().reverse()).join(" ");
+// Bubble's inputs live beside its private copy of this module.
+const scenarioFile = path.join(__dirname, "scripted-fixture.json");
+const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenarioFile, "utf8")) : {};
 // One gate table per daemon; the chained driver waits on the same gates.
 let gates = null;
 let gatesRoot = null;
@@ -84,7 +87,12 @@ function ports(root, engine, state, input = () => {}) {
     return {
         capture: {
             open: (e, done, failed) => {
-                record("capture-open", e);
+                if (scenario.traceCapture) {
+                    const { visibility, barIndicator, indicator } = state();
+                    record("capture-open", { ...e, visibility, barIndicator, indicator });
+                } else {
+                    record("capture-open", e);
+                }
                 captureMode = e.mode;
                 if (fs.existsSync(path.join(root, "device-gone"))) wait("device-back", done);
                 else { capture = failed; opened = e; done(); }
@@ -116,7 +124,9 @@ function ports(root, engine, state, input = () => {}) {
                 record("brain-send", e);
                 for (const purpose of ["action", "release"]) gates.wait("approve-" + purpose, () => {
                     const id = crypto.randomUUID();
-                    const call = purpose === "action" ? require("./Tools.js").refine({ id: "files.delete", args: { path: "/home/fixture/draft.txt" } }).call : null;
+                    const idOfTool = scenario.approval === "approval-kind" ? "files.read" : "files.delete";
+                    const fileOfTool = scenario.approval === "approval-path" ? "/home/fixture/other.txt" : "/home/fixture/draft.txt";
+                    const call = purpose === "action" ? require("./Tools.js").refine({ id: idOfTool, args: { path: fileOfTool } }).call : null;
                     // Execute the existing summary and canonical owners in this private fixture.
                     const file = path.join(__dirname, "ToolRouter.js");
                     const owner = require("node:vm").runInNewContext(fs.readFileSync(file, "utf8") + "\n({sentence, canonical})",
@@ -318,7 +328,7 @@ const driver = { create() {
                     { gate: "reply" },
                     { kind: "text", text: "The balance is ready." },
                     { kind: "done", reason: "stop" }]
-                : [{ gate: "reply" }, { kind: "text", text: REPLY }, { kind: "done", reason: "stop" }];
+                : [{ gate: "reply" }, { kind: "text", text: scenario.reply ?? REPLY }, { kind: "done", reason: "stop" }];
             const events = { [Symbol.asyncIterator]() { return { next() {
                 if (steps.length === 0) return Promise.resolve({ value: undefined, done: true });
                 const step = steps.shift();

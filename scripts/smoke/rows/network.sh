@@ -304,7 +304,9 @@ net_action() { net_snapshot | py_reply 'import json,sys; print(json.load(sys.std
 net_changing() { net_snapshot | py_reply 'import json,sys; print(any(r["changing"] for r in json.load(sys.stdin)["network"]["wifi"]))'; }
 net_problem() { ipc smoke readInstance service vgs.network problem; }
 net_radio() { net_snapshot | py_reply 'import json,sys; print(json.load(sys.stdin)["network"]["wifiEnabled"])'; }
-net_shown() { [[ $(ipc smoke instanceGeometry "$1" vgs.network) != absent ]] && echo shown || echo hidden; }
+net_shown() {
+  ipc_visibility shown hidden smoke instanceGeometry "$1" vgs.network
+}
 net_rows() { ipc smoke readDescendant "$1" vgs.network NetworkBody rows | py_reply 'import json,sys; print(json.dumps([[r["name"],r["strength"],r["known"],r["connected"]] for r in json.load(sys.stdin)]))'; }
 net_header() { ipc smoke paneHeader panel vgs.network | py_reply 'import json,sys
 h=json.load(sys.stdin)

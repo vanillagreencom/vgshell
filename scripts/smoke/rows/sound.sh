@@ -880,13 +880,13 @@ expect "the private PipeWire starts again" started cat "$sandbox/sound-audio.out
 expect "the restarted PipeWire's process group is in the teardown's list" kept snd_pgid_kept
 expect_poll "after a lost connection the widget reads the speakers again" true snd_tooltip_names 'Smoke Speakers'
 
-# A shell that starts while PipeWire is stopped connects once it starts,
-# and a runner copy without the reconnect variable never does.
+# A shell that starts while PipeWire is stopped connects once it starts.
+# The private launch control strips the reconnect variable before starting Quickshell.
 snd_cold() { # LABEL TREE WANT
   devices_audio_stop >"$sandbox/sound-audio.out"
   expect "$1: the private PipeWire stops" stopped cat "$sandbox/sound-audio.out"
   stop_shell || fail "$1: the shell stops"
-  start_shell "$2" "$sandbox/qs-sound-$3.log" || fail "$1: the shell starts with PipeWire stopped"
+  start_shell "$2" "$sandbox/qs-sound-$3.log" bar "${@:4}" || fail "$1: the shell starts with PipeWire stopped"
   expect_poll "$1: the widget starts unavailable" '"volume-off"' snd_widget iconName
   devices_audio_start >"$sandbox/sound-audio.out"
   expect "$1: the private PipeWire starts" started cat "$sandbox/sound-audio.out"
@@ -894,12 +894,26 @@ snd_cold() { # LABEL TREE WANT
 }
 snd_cold "a cold start" "$repo" cold
 expect_poll "a shell started without PipeWire reads the speakers once it starts" true snd_tooltip_names 'Smoke Speakers'
-if copy_tree sound-reconnect && edit_tree sound-reconnect bin/vgshell '  export QS_PIPEWIRE_IMMEDIATE_RECONNECT=1
-' ''; then
-  snd_cold "control" "$sandbox/tree-sound-reconnect" control
+snd_reconnect_env="$sandbox/sound-no-reconnect.bash"
+snd_reconnect_setpriv="$sandbox/sound-no-reconnect-setpriv"
+if printf 'unset BASH_ENV\nshopt -s expand_aliases\nalias exec=%q\nalias setpriv=%q\n' \
+    'exec ' "$(printf '%q' "$snd_reconnect_setpriv")" >"$snd_reconnect_env" && {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf 'shell_dir=%q\n' "$repo/shell"
+    cat <<'BASH'
+if [[ $# == 6 && $1 == --pdeathsig && $2 == TERM && $3 == -- && $4 == qs &&
+      $5 == -p && $6 == "$shell_dir" ]]; then
+  unset QS_PIPEWIRE_IMMEDIATE_RECONNECT
+fi
+exec setpriv "$@"
+BASH
+  } >"$snd_reconnect_setpriv" && chmod 700 -- "$snd_reconnect_setpriv"; then
+  snd_cold "control" "$repo" control "BASH_ENV=$snd_reconnect_env"
   expect "control: a runner without the reconnect variable leaves the widget unavailable" stayed snd_stays '"volume-off"' snd_widget iconName
   stop_shell || fail "the control shell stops"
   start_shell "$repo" "$sandbox/qs-sound-restored.log" || fail "the shell starts again after the reconnect control"
+else
+  fail "the reconnect launch stand-in could not be prepared"
 fi
 expect_poll "the restored shell reads the speakers" true snd_tooltip_names 'Smoke Speakers'
 

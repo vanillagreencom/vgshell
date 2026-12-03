@@ -282,7 +282,8 @@ power_hide_gdbus() {
   }
   real_gdbus="$(command -v gdbus)" || return
   power_gdbus_saved="$(mktemp -d "$sandbox/power-gdbus.XXXXXX")" || return
-  python3 - "$sandbox" "$shell_host_path" "$power_gdbus_saved" "$real_gdbus" <<'PY_GDBUS_HIDE'
+  local status=0
+  python3 - "$sandbox" "$shell_host_path" "$power_gdbus_saved" "$real_gdbus" <<'PY_GDBUS_HIDE' || status=$?
 import os, pathlib, sys
 root, host, saved, expected = map(pathlib.Path, sys.argv[1:])
 if root.resolve(strict=True) != root or host != root / "host-path" or host.resolve(strict=True) != host or saved.parent != root or saved.resolve(strict=True) != saved:
@@ -293,6 +294,11 @@ if not link.is_symlink() or os.readlink(link) != str(expected):
 (saved / "target").write_text(os.readlink(link))
 os.rename(link, saved / "gdbus")
 PY_GDBUS_HIDE
+  if ((status != 0)) && [[ ! -L $power_gdbus_saved/gdbus ]]; then
+    # A failed acquisition left only scratch. Do not restore over the link.
+    power_gdbus_saved=""
+  fi
+  return "$status"
 }
 
 power_restore_gdbus_path() {
@@ -326,7 +332,14 @@ power_sleep_transport_ready() {
 
 
 power_logind_start() {
-  local real_gdbus
+  local real_gdbus saved
+  saved="$(sentinel_saved "$shim/gdbus")" || return
+  if [[ -n $power_gdbus_saved || -e $saved || -L $saved ||
+        -e $shim/gdbus.next || -L $shim/gdbus.next ]]; then
+    echo 'power: sleep-transport=already-owned' >&2
+    return 1
+  fi
+  power_gdbus_stood=""
   power_hide_gdbus || return
   real_gdbus="$(readlink -- "$power_gdbus_saved/gdbus")" || return
   : >"$power_gdbus_calls" || return
@@ -398,7 +411,19 @@ EOF_STAND
 
 power_logind_stop() {
   [[ -n $power_gdbus_saved ]] || return 0
-  power_restore_stand gdbus "$power_gdbus_stood" || return
+  local saved status=0
+  case "$power_gdbus_stood" in
+    yes)
+      saved="$(sentinel_saved "$shim/gdbus")" || return
+      if [[ -e $saved ]]; then sentinel_restore "$shim/gdbus" || status=1; fi
+      power_unlink "$shim/gdbus.next" || status=1
+      ;;
+    no)
+      power_unlink "$shim/gdbus" || status=1
+      ;;
+  esac
+  ((status == 0)) || return "$status"
+  power_gdbus_stood=""
   power_restore_gdbus_path
 }
 

@@ -403,30 +403,10 @@ clip_release_control() {
   release_plugin_control vgs.clipboard "$clip_control_source" || return
   clip_control_source=
 }
-# The two composite controls use the same helper variant with its
-# sensitive-data exclusions removed, on this row's private clipboard.
-clip_private_control() {
-  python3 - "$1/helper/clipboard.py" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-assert not path.is_symlink(), path
-text = path.read_text()
-changes = [
-    ('    if state != "data":\n        return\n', '    if state not in ("data", "sensitive"):\n        return\n'),
-    ("    if SECRET_TYPE in types:\n        return\n", "    if False:\n        return\n"),
-]
-for before, after in changes:
-    assert text.count(before) == 1, before
-    text = text.replace(before, after)
-path.write_text(text)
-PY
-}
 clip_composite_control() { # MUTATION
   local module="$sandbox/tree-$1/shell/plugins/vgs.clipboard"
   copy_tree "$1" &&
     python3 -B "$repo/scripts/smoke/mutate.py" "$1" "$sandbox" &&
-    clip_private_control "$module" &&
     clip_release_control &&
     ln -sT -- "$module" "$home/.config/vgshell/plugins/vgs.clipboard" || return
   clip_control_source="$module"

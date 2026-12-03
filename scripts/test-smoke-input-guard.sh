@@ -139,7 +139,7 @@ extract "$repo/scripts/smoke/rows/start.sh" statement:start_env= 'WAYLAND_DISPLA
 make_world() {
   local dir="$1" tool
   mkdir -p -- "$dir/bin" "$dir/sandbox" "$dir/rt" "$dir/host" || return 1
-  for tool in bin/wtype bin/wl-copy bin/wl-paste bin/qs bin/grim bin/bwrap bin/ghostty bin/kitty sandbox/backend-client sandbox/click sandbox/keyboard sandbox/keyboard-silent sandbox/toplevel sandbox/lock-client sandbox/other; do
+  for tool in bin/wtype bin/wl-copy bin/wl-paste bin/qs bin/grim bin/bwrap bin/ghostty bin/kitty sandbox/backend-client sandbox/click sandbox/keyboard sandbox/keyboard-silent sandbox/toplevel sandbox/lock-client; do
     printf '#!%s\nprintf %q "${0##*/}" "$*" "${WAYLAND_DISPLAY:-}" "${XDG_RUNTIME_DIR:-}" >>%q\n' \
       "$BASH" 'tool=%s args=%s display=%s runtime=%s\n' "$dir/calls" >"$dir/$tool" || return 1
     printf 'printf "%%s\n" "${VGS_TEST_RUN:-}" >%q\n' "$dir/test-run" >>"$dir/$tool" || return 1
@@ -432,7 +432,7 @@ helpers=(
   'shell runner trailing display override|scripts/smoke/harness.sh|fn:start_shell|spawn_display|shell_env=("${sandbox_env[@]}" WAYLAND_DISPLAY=wayland-1); start_shell @sandbox @sandbox/shell.log no-bar XDG_RUNTIME_DIR=@host|@sandbox/bin/vgshell|nonzero|spawn_display'
   'start runtime override|scripts/smoke/rows/start.sh|fn:vgshell_start_no_signature|nested_input_check|shell_start_words+=(XDG_RUNTIME_DIR=@host); source "$UNITS/start-env.sh"; vgshell_start_no_signature @sandbox|@sandbox/bin/vgshell|nonzero|nested_input_check'
   'start signature override|scripts/smoke/rows/start.sh|fn:vgshell_start_no_signature|nested_input_check|shell_start_words+=(HYPRLAND_INSTANCE_SIGNATURE=host-instance); source "$UNITS/start-env.sh"; vgshell_start_no_signature @sandbox|@sandbox/bin/vgshell|nonzero|nested_input_check'
-  'start foreground control|scripts/smoke/rows/start.sh|span:  nested_input_check "$sandbox/tree-foreground/bin/vgshell"|control_out="$(timeout|start_env+=(XDG_RUNTIME_DIR=@host); mkdir -p "$sandbox/tree-foreground/bin"; cp "$sandbox/bin/vgshell" "$sandbox/tree-foreground/bin/vgshell"::CALL:::|@sandbox/tree-foreground/bin/vgshell|nonzero|nested_input_check'
+  'start foreground control|scripts/smoke/rows/start.sh|span:  start_foreground_words=|"$repo/bin/vgshell" start 2>&1)"|start_env+=(XDG_RUNTIME_DIR=@host); start_foreground_env="$sandbox/start-foreground.bash"; : >"$start_foreground_env"::CALL:::|@sandbox/repo/bin/vgshell|nonzero|nested_input_check'
   'greeter host|scripts/smoke/rows/greeter.sh|statement:spawn_display "$greeter_log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'
   'greeter fake greetd|scripts/smoke/rows/greeter.sh|statement:spawn_display "$greeter_again_log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'
   'greeter refused view|scripts/smoke/rows/greeter.sh|statement:spawn_display "$sandbox/greeter-outside.log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'
@@ -454,7 +454,7 @@ helpers=(
   'application window|scripts/smoke/app-window.sh|fn:open_toplevel|spawn_display|open_toplevel @sandbox/app.log smoke.app App|@sandbox/toplevel|nonzero|spawn_display'
   'Hyprland window|scripts/smoke/rows/hyprland.sh|fn:open_tui|spawn_display|open_tui smoke.hyprland|@sandbox/toplevel|nonzero|spawn_display'
   'traffic window|scripts/smoke/rows/traffic.sh|line:spawn_display "$traffic_dir/other.log" "${shell_env[@]}" -- "$sandbox/toplevel" org.example.traffic Traffic-other|spawn_display|:|@sandbox/toplevel|nonzero|spawn_display'
-  'share target|scripts/smoke/rows/share-picker.sh|line:spawn_display "$share_world/other.log" "${shell_env[@]}" -- "$share_world/other" smoke.share-other "Other share target"|spawn_display|:|@sandbox/other|nonzero|spawn_display'
+  'share target|scripts/smoke/rows/share-picker.sh|line:spawn_display "$share_world/other.log" "${shell_env[@]}" -- "$sandbox/toplevel" --alternate-color smoke.share-other "Other share target"|spawn_display|:|@sandbox/toplevel|nonzero|spawn_display'
   'inherited display boundary|scripts/smoke/harness.sh|fn:write_display_client|exec "${shell_env[@]}" "$@"|write_display_client; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$sandbox/display-client" "$sandbox/toplevel" 2>"$CASE_DIR/fails"|@sandbox/toplevel|nonzero|nested_input_check "$1"'
   'terminal window|scripts/smoke/harness.sh|fn:terminal_stand_in|"$display_client" "$toplevel"|terminal_stand_in; env XDG_RUNTIME_DIR=@host WAYLAND_DISPLAY=wayland-1 "$tui_terminal" --app-id=smoke.terminal --title=Terminal -- @bin/vgshell-tui present -- true 2>"$CASE_DIR/fails"|@sandbox/toplevel|nonzero|"$display_client" '
   'type_keys|scripts/smoke/harness.sh|fn:type_keys|"${shell_env[@]}" wtype|type_keys -k Escape|wtype|nonzero'

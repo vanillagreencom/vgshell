@@ -218,7 +218,7 @@ ADNEEDS
   notes_clear "the Agent Debug toasts"
   expect "the Agent Debug history clears" ok notes clear-history
   record="$(agent_debug_record)" || record=absent
-  [[ $record != absent ]] || fail "the failed install's ended record is not lent"
+  [[ -n $record && $record != absent ]] || fail "the failed install's ended record is not lent"
   terminal_shot "$world" "agent-debug-$mode-diagnose" org.vgs.tui.wide "VGS · Diagnose" \
     "$repo/bin/vgshell-tui" present --presentation plain --plugin vgs.agent-debug --dir "$repo/shell/plugins/vgs.agent-debug" -- \
     tui/diagnose.sh claude crash code 48213 SIGSEGV "$(date -d @1793742000 +%Y-%m-%dT%H:%M:%S%:z)" /usr/lib/code/code

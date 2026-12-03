@@ -14,9 +14,7 @@ scene_devtools_setup() {
 # The Dev Tools window: its top, the pointer on an Install button, and one
 # shot per page down its list, at most four.
 devtools_shown() {
-  local box
-  box="$(ipc smoke instanceGeometry window vgs.devtools)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry window vgs.devtools
 }
 
 devtools_sections() { ipc smoke itemTexts window vgs.devtools SectionHeader | py_reply 'import json,sys; print(len(json.load(sys.stdin)) > 1)'; }

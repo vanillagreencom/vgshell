@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# loads: scripts/smoke/mutate.py scripts/smoke/startup-controls.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- the test invokes the mutation CLIs and their shared readers
+# loads: scripts/smoke/mutate.py scripts/smoke/startup-controls.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py scripts/shell_source.py bin/vgshell-scan -- the test invokes the mutation CLIs and their shared readers
 # loads: scripts/fixtures/jarvis/scripted.js -- the instrumentation proof reads the adjacent module's original bytes
 """Exercise the production mutation CLI without running the smoke world."""
 
@@ -269,6 +269,43 @@ class Mutation(unittest.TestCase):
         self.assertEqual(host.read_text(), invalid)
         self.assertFalse(derived.exists())
 
+    def test_notifications_native_deadline_edits_only_its_plugin_copy(self):
+        name = "notifications-native-hold-deadline"
+        relative = Path("shell/plugins/vgs.notifications")
+        stock = self.sandbox / "repo" / relative
+        target = self.sandbox / f"tree-{name}" / relative
+        service = """Item {
+    // ruleHeldSerials: soundRule.held
+    Loader {
+        sourceComponent: Component {
+            AppSounds {
+                ruleHeldSerials:
+                    soundRule /* published serials */ . held
+                kept: store.live
+            }
+        }
+    }
+}
+"""
+        logic = """// var APP_SOUND_HOLD = 15000;
+var /* production hold */ APP_SOUND_HOLD =
+    15000;
+function decoy() { var APP_SOUND_HOLD = 15000; }
+"""
+        for plugin in (stock, target):
+            plugin.mkdir(parents=True)
+            (plugin / "Service.qml").write_text(service)
+            (plugin / "NotificationLogic.js").write_text(logic)
+
+        prepared = self.invoke(name=name)
+
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertRegex((target / "Service.qml").read_text(), r"ruleHeldSerials:\s+\[\]\s+kept: store\.live")
+        self.assertIn("// ruleHeldSerials: soundRule.held", (target / "Service.qml").read_text())
+        self.assertEqual((target / "NotificationLogic.js").read_text(), logic.replace("    15000;", "    1000;"))
+        self.assertEqual((stock / "Service.qml").read_text(), service)
+        self.assertEqual((stock / "NotificationLogic.js").read_text(), logic)
+
     def test_notifications_audio_method_reads_its_qml_root_scope(self):
         api = runpy.run_path(str(MUTATOR))
         source = """Item {
@@ -288,6 +325,71 @@ class Mutation(unittest.TestCase):
         ambiguous = source.replace("    function dumpLine /* root */", "    function dumpLine(text) {}\n    function dumpLine /* root */")
         with self.assertRaisesRegex(api["Refused"], r"Item.dumpLine matches=2"):
             api["notifications_audio_body"]("dump-line", ambiguous)
+
+    def test_notifications_native_rule_control_edits_only_its_installed_rule(self):
+        source = """-- local function holder_present(pid) for client in clients:iterate() do
+--[=[ end read_hold(store ~= nil and store:find(0, "hold") or nil)
+    finish_readiness("ready") end ]=]
+local decoy = 'if entry.origin == "rule" then local source = event:get_source() entry.deadline = Core.timeout_add('
+local other = [[local function holder_present(pid) for client in clients:iterate() do]]
+local function holder_present --[[ lease check ]] (pid)
+  for client in clients:iterate() do return true end
+  return false
+end
+local function start()
+  if not metadata_ready then return end
+  read_hold (
+    store ~= nil and store : find(0, "hold") or nil
+  )
+  finish_readiness("ready")
+end
+local function admit(event)
+  if -- the route is already selected
+    entry . origin == "rule"
+  then
+    local source = event : get_source ()
+    entry.deadline = Core . timeout_add(hold.deadlineMs, function() end)
+  end
+end
+"""
+        installed = self.sandbox / "home/.local/share/wireplumber/scripts/vgs-notification-sounds.lua"
+        stock = self.sandbox / "repo/shell/plugins/vgs.notifications/wireplumber/vgs-notification-sounds.lua"
+        installed.parent.mkdir(parents=True)
+        stock.parent.mkdir(parents=True)
+        stock.write_text(source, encoding="utf-8")
+        cases = (
+            ("restart", 'read_hold (\n    store ~= nil and store : find(0, "hold") or nil\n  )',
+             'if false then read_hold (\n    store ~= nil and store : find(0, "hold") or nil\n  ) end'),
+            ("lease", "local function holder_present --[[ lease check ]] (pid)",
+             "local function holder_present --[[ lease check ]] (pid)\n  if true then return true end"),
+            ("deadline", "if -- the route is already selected", "if false and -- the route is already selected"),
+        )
+        env = {"VGSHELL_WORLD_ROOT": str(self.world)}
+        for control, target, changed in cases:
+            with self.subTest(control=control):
+                installed.write_text(source, encoding="utf-8")
+                reply = self.scripted(env, "--notifications-hold-rule-control", control, self.sandbox)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertEqual(installed.read_text(encoding="utf-8"), source.replace(target, changed))
+                self.assertEqual(stock.read_text(encoding="utf-8"), source)
+
+    def test_notifications_native_rule_control_refuses_unreadable_or_ambiguous_sites(self):
+        installed = self.sandbox / "home/.local/share/wireplumber/scripts/vgs-notification-sounds.lua"
+        installed.parent.mkdir(parents=True)
+        lease = "local function holder_present(pid) for client in clients:iterate() do return true end end\n"
+        env = {"VGSHELL_WORLD_ROOT": str(self.world)}
+        for source, reason in (
+            ("-- " + lease, "matches=0"),
+            (lease * 2, "matches=2"),
+            (lease + "--[=[", "unterminated-lua-long-bracket"),
+            (lease + 'local broken = "', "unterminated-lua-string"),
+        ):
+            with self.subTest(reason=reason):
+                installed.write_text(source, encoding="utf-8")
+                reply = self.scripted(env, "--notifications-hold-rule-control", "lease", self.sandbox)
+                self.assertEqual(reply.returncode, 2, reply.stderr)
+                self.assertIn(f"Lua.notifications-hold-rule.lease {reason}", reply.stderr)
+                self.assertEqual(installed.read_text(encoding="utf-8"), source)
 
     def test_voice_literal_term_selectors_preserve_adjacent_terms(self):
         api = runpy.run_path(str(MUTATOR))
@@ -456,6 +558,42 @@ async function main() {
         reply = self.scripted(env, *args)
         self.assertEqual(reply.returncode, 2, reply.stderr)
         self.assertIn(".statement-shell.shortcut.register matches=0", reply.stderr)
+
+    def test_jarvis_elevenlabs_origin_selects_only_the_owned_provider_row(self):
+        target = self.sandbox / "repo/shell/plugins/vgs.jarvis/backend/Providers.js"
+        target.parent.mkdir(parents=True)
+        source = """const ROWS = Object /* registry */ .freeze(
+    {
+        "openai-realtime": { base: "https://api.elevenlabs.io" },
+        // elevenlabs: { base: "https://api.elevenlabs.io" },
+        elevenlabs /* voice */ : {
+            driver: 'elevenlabs',
+            base /* endpoint */ :
+                'https://api.elevenlabs.io',
+            retention: { text: "Words with commas, colons: and brackets { }" }
+        },
+    }
+);
+"""
+        target.write_text(source, encoding="utf-8")
+        env = {"VGSHELL_WORLD_ROOT": str(self.world)}
+        args = ("--jarvis-elevenlabs-origin", self.sandbox)
+        invalid = self.scripted(env, *args, "65536")
+        self.assertEqual(invalid.returncode, 2, invalid.stderr)
+        self.assertIn("invalid-port", invalid.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"), source)
+
+        reply = self.scripted(env, *args, "45127")
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"),
+                         source.replace("'https://api.elevenlabs.io'", '"http://127.0.0.1:45127"'))
+
+        ambiguous = source.replace("driver: 'elevenlabs',", "base: 'https://api.elevenlabs.io',")
+        target.write_text(ambiguous, encoding="utf-8")
+        refused = self.scripted(env, *args, "45127")
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn("JavaScript.ROWS.elevenlabs.base matches=2", refused.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"), ambiguous)
 
     def test_timing_return_after_a_try_chain_stays_out_of_handlers(self):
         api = runpy.run_path(str(MUTATION_CORE))
@@ -2101,6 +2239,31 @@ PopupWindow {
         name = "skip-running"
         target = self.sandbox / f"tree-{name}/shell/SmokeProduct.qml"
         target.parent.mkdir(parents=True)
+        runner = self.sandbox / f"tree-{name}/bin/vgshell"
+        runner.parent.mkdir()
+        start = r'''help_text() {
+    case "$cmd" in
+        start) : ;;
+        run) : ;;
+    esac
+}
+case "${cmd}" in
+    start )
+        # if pid="$(shell_pid 2>/dev/null)"; then
+        if \
+            pid="$(
+                shell_pid \
+                    2>/dev/null
+            )"; then
+            :
+        fi
+    ;;
+    run )
+        if pid="$(shell_pid 2>/dev/null)"; then :; fi
+    ;;
+esac
+'''
+        runner.write_text(start, encoding="utf-8")
         source = """ShellRoot {
     id: root
     IpcHandler {
@@ -2135,6 +2298,44 @@ PopupWindow {
         self.assertEqual(reply.returncode, 0, reply.stderr)
         expected = source.replace("return root.startedVersion;", 'return "0.0.0";')
         self.assertEqual(target.read_text(encoding="utf-8"), expected)
+        self.assertEqual(runner.read_text(encoding="utf-8"), start.replace('            pid="', '            false && pid="'))
+
+    def test_inherited_lock_changes_only_the_owned_shell_launch_group(self):
+        name = "inherited"
+        runner = self.sandbox / f"tree-{name}/bin/vgshell"
+        runner.parent.mkdir(parents=True)
+        source = r'''other() { exec 9>&-; }
+shell_launch() {
+    export VGSHELL_VERSION="$loaded" # an example of ) & in a comment
+    ( printf '%s\n' "${BASHPID}" >&9
+      # Closing this descriptor prevents the shell from passing it on.
+      exec \
+          9>&-
+      export VGSHELL_STARTED_AT="$(date +%s%3N)"
+      VGSHELL_RUNNER_PID=$BASHPID exec setpriv \
+          --pdeathsig TERM -- qs -p "$shell_dir"
+    ) &
+    shell_child=$!
+}
+'''
+        variants = (
+            (source.replace('    ) &', '    )'), 'changed-launch-group'),
+            (source.replace('          9>&-', '          8>&-'), 'matches=0'),
+            (source.replace('    shell_child=$!', '    shell_child=$!\n    shell_child=$!'), 'matches=2'),
+        )
+        for invalid, evidence in variants:
+            with self.subTest(evidence=evidence):
+                runner.write_text(invalid, encoding="utf-8")
+                self.assertIn(evidence, self.refused(name=name))
+                self.assertEqual(runner.read_text(encoding="utf-8"), invalid)
+
+        runner.write_text(source, encoding="utf-8")
+        reply = self.invoke(name=name)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        expected = (source.replace("    ( printf", "     printf")
+                    .replace("      exec \\\n          9>&-", "      :")
+                    .replace("    ) &\n", "    \n \n"))
+        self.assertEqual(runner.read_text(encoding="utf-8"), expected)
 
     def test_inserts_child_before_unique_direct_declaration(self):
         name = "theme-browser-rail-band"
@@ -2215,6 +2416,169 @@ PopupWindow {
                 self.target.write_bytes(source)
                 self.assertIn(evidence, self.refused())
                 self.assertEqual(self.target.read_bytes(), source)
+
+    def test_python_control_uses_its_named_scope_and_utf8_offsets(self):
+        name = "idle-inhibit-replace"
+        target = self.sandbox / f"tree-{name}/bin/vgshell-idle-inhibit"
+        target.parent.mkdir(parents=True)
+        source = """def other():
+    return wire.pack_body("su", [NAME, DO_NOT_QUEUE])
+
+def main():
+    return ("clé", wire.pack_body(
+        # The formatting of this call is independent of the control.
+        'su', [NAME, DO_NOT_QUEUE],
+    ))  # keep this source comment
+"""
+        target.write_text(source, encoding="utf-8")
+        reply = self.invoke(name=name)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"), """def other():
+    return wire.pack_body("su", [NAME, DO_NOT_QUEUE])
+
+def main():
+    return ("clé", (wire.pack_body("su", [NAME, DO_NOT_QUEUE | 2])))  # keep this source comment
+""")
+
+    def test_python_control_refuses_unreadable_missing_and_ambiguous_targets(self):
+        name = "idle-inhibit-replace"
+        target = self.sandbox / f"tree-{name}/bin/vgshell-idle-inhibit"
+        target.parent.mkdir(parents=True)
+        expression = 'wire.pack_body("su", [NAME, DO_NOT_QUEUE])'
+        for source, evidence in (
+            ("def main():\n    return (\n", "syntax line="),
+            ("def main():\n    return 0\n", "matches=0"),
+            (f"def main():\n    return {expression}, {expression}\n", "matches=2"),
+        ):
+            with self.subTest(evidence=evidence):
+                target.write_text(source, encoding="utf-8")
+                self.assertIn(evidence, self.refused(name=name))
+                self.assertEqual(target.read_text(encoding="utf-8"), source)
+
+    def test_capture_worker_controls_match_expected_count_and_named_assignment(self):
+        cases = (
+            ("focus", """class Capture:
+    def selection(self):
+        emit(
+            'selection-ended',  # before yielding
+        )
+        emit("selection-ended")
+
+    def unrelated(self):
+        emit("selection-ended")
+""", """class Capture:
+    def selection(self):
+        (None)
+        (None)
+
+    def unrelated(self):
+        emit("selection-ended")
+"""),
+            ("window", """class Capture:
+    def targets(self):
+        boxes = (  # the choice's input
+            windows
+        )
+        return boxes, windows
+""", """class Capture:
+    def targets(self):
+        boxes = (  # the choice's input
+            (outputs)
+        )
+        return boxes, windows
+"""),
+        )
+        for variant, source, changed in cases:
+            with self.subTest(variant=variant):
+                name = f"capture-worker-{variant}"
+                target = self.sandbox / f"tree-{name}/shell/plugins/vgs.capture/helper/capture.py"
+                target.parent.mkdir(parents=True)
+                target.write_text(source, encoding="utf-8")
+                reply = self.invoke(name=name)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertEqual(target.read_text(encoding="utf-8"), changed)
+
+                extra = '        emit("selection-ended")\n' if variant == "focus" else "        boxes = windows\n"
+                insertion = source.index("\n", source.index("    def ")) + 1
+                ambiguous = source[:insertion] + extra + source[insertion:]
+                target.write_text(ambiguous, encoding="utf-8")
+                self.assertIn("matches=3" if variant == "focus" else "matches=2", self.refused(name=name))
+                self.assertEqual(target.read_text(encoding="utf-8"), ambiguous)
+
+    def test_vpn_scanner_rewrites_only_the_owned_named_assignment(self):
+        target = self.sandbox / "repo/bin/vgshell-scan"
+        target.parent.mkdir()
+        env = {"VGSHELL_WORLD_ROOT": str(self.world)}
+        original = """UNRELATED = ("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")
+NM_VPN_DIRECTORIES = (
+    "/usr/lib/NetworkManager/VPN",  # installed paths
+    '/etc/NetworkManager/VPN',
+)  # config boundary
+"""
+        for fixture_name in ("vpn-plugins", "vpn-shot-plugins"):
+            with self.subTest(fixture=fixture_name):
+                fixture = self.sandbox / fixture_name
+                (fixture / "lib").mkdir(parents=True)
+                (fixture / "etc").mkdir()
+                target.write_text(original, encoding="utf-8")
+                target.chmod(0o755)
+                result = self.scripted(env, "--vpn-scanner-directories", self.sandbox, fixture_name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                changed = target.read_text(encoding="utf-8")
+                self.assertIn(original.splitlines()[0], changed)
+                self.assertIn(repr((str(fixture / "lib"), str(fixture / "etc"))), changed)
+                self.assertIn("# config boundary", changed)
+                self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+                result = self.scripted(env, "--vpn-scanner-directories", self.sandbox, fixture_name)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("unchanged", result.stderr)
+                self.assertEqual(target.read_text(encoding="utf-8"), changed)
+
+                target.write_text(original, encoding="utf-8")
+                (fixture / "etc").rmdir()
+                (fixture / "etc").symlink_to(self.world, target_is_directory=True)
+                result = self.scripted(env, "--vpn-scanner-directories", self.sandbox, fixture_name)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("unsafe-path=vpn-scanner-fixture", result.stderr)
+                self.assertEqual(target.read_text(encoding="utf-8"), original)
+
+    def test_updates_package_log_binding_is_owned_and_accepts_reflow(self):
+        home = self.sandbox / "home"
+        package_log = home / ".local/state/vgshell/updates-smoke/pacman.log"
+        package_log.parent.mkdir(parents=True)
+        package_log.touch()
+        relative = "shell/plugins/vgs.updates/Service.qml"
+        stock = self.sandbox / "repo" / relative
+        target = home / ".config/vgshell/plugins/vgs.updates/Service.qml"
+        source = """Item {
+    id: root
+    // The package log is read by two different file watchers.
+    readonly property string packageLogPath:
+        '/var/log/pacman.log'
+    Item {
+        property string packageLogPath: "/unrelated"
+    }
+}
+"""
+        for path in (stock, target):
+            path.parent.mkdir(parents=True)
+            path.write_text(source, encoding="utf-8")
+        env = {"VGSHELL_WORLD_ROOT": str(self.world)}
+        args = ("--updates-control", "package-log", self.sandbox)
+        result = self.scripted(env, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"),
+                         source.replace("'/var/log/pacman.log'", json.dumps(str(package_log))))
+        self.assertEqual(stock.read_text(encoding="utf-8"), source)
+
+        target.write_text(source, encoding="utf-8")
+        package_log.unlink()
+        package_log.symlink_to(stock)
+        result = self.scripted(env, *args)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unsafe-path=updates-package-log", result.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"), source)
 
     def test_refuses_sandbox_outside_world_tmp(self):
         outside = self.world / "elsewhere" / self.sandbox.name

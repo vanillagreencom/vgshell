@@ -4,7 +4,7 @@
 # `activewindow -j`, a pixel of its output and the toplevel helper's
 # keyboard log.
 
-# open_toplevel LOG APP_ID TITLE: the toplevel helper mapped as a window
+# open_toplevel LOG APP_ID TITLE [MODE]: the toplevel helper mapped as a window
 # of class APP_ID, its pid left in toplevel_pid; 1, with its log on
 # stderr, when it does not map within 5 s. Its log holds `mapped`, then
 # each keyboard event it receives. close_toplevel PID LABEL [cleanup]: that helper
@@ -26,9 +26,9 @@ acquire_toplevel() { # PID LOG: also used by custom native fixture launches
   fi
   toplevel_owners[$pid]="$token"
 }
-open_toplevel() { # LOG APP_ID TITLE
+open_toplevel() { # LOG APP_ID TITLE [MODE]
   toplevel_pid=""
-  spawn_display "$1" "${shell_env[@]}" -- "$sandbox/toplevel" "$2" "$3" || return 1
+  spawn_display "$1" "${shell_env[@]}" -- "$sandbox/toplevel" "${@:4}" "$2" "$3" || return 1
   toplevel_pid="$spawn_pid"
   if ! acquire_toplevel "$toplevel_pid" "$1"; then toplevel_pid=""; return 1; fi
   for _ in $(seq 1 25); do
@@ -67,10 +67,10 @@ close_toplevel() { # PID LABEL [cleanup]
 # tiles under the floating window.
 other_pid=""
 other_log=""
-open_other() { # LOG
+open_other() { # LOG [MODE]
   other_pid=""
   other_log="$1"
-  open_toplevel "$other_log" smoke.other "Other window" || return 1
+  open_toplevel "$other_log" smoke.other "Other window" "${@:2}" || return 1
   other_pid="$toplevel_pid"
 }
 close_other() { close_toplevel "$other_pid" "$1"; } # LABEL

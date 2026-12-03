@@ -121,8 +121,9 @@ share_exit() { python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); prin
 share_stdout() { cat -- "$share_world/$1.out"; }
 share_cancelled() { python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); e=p.with_suffix(".exit"); o=p.with_suffix(".out"); print(e.exists() and e.read_text() not in ("0","124") and o.exists() and o.read_bytes()==b"")' "$share_world/$1"; }
 share_launch() { # NAME [--allow-token]
+  local executable="${share_executable:-$repo/bin/vgshell-share-picker}"
   share_previous="$(share_request_id)"
-  spawn "$share_world/$1.log" "${shell_env[@]}" PATH="$shell_start_path" XDPH_WINDOW_SHARING_LIST="$share_window_list" python3 "$share_fixture/run-picker.py" "$share_world/$1" "$repo/bin/vgshell-share-picker" "${@:2}"
+  spawn "$share_world/$1.log" "${shell_env[@]}" PATH="$shell_start_path" XDPH_WINDOW_SHARING_LIST="$share_window_list" python3 "$share_fixture/run-picker.py" "$share_world/$1" "$executable" "${@:2}"
   expect_poll "$1: the executable opens a new VGS request" True share_new_request "$share_previous" fixture
 }
 share_set_region() {
@@ -278,16 +279,8 @@ share_target_geometry() { hypr -j clients | py_reply 'import json,sys; d=next(c 
 expect_poll "the target frame is distinct from the whole output" True share_target_geometry
 share_target_decimal="$(python3 -c 'import sys; print(int(sys.argv[1],16))' "$share_target_address")"
 share_window_list="73[HC>]smoke.share-target[HT>]Share target[HE>]${share_target_decimal}[HA>]"
-# Keep the shared toplevel fixture neutral; this second source has its own
-# independently known colour and dimensions in the disposable sandbox.
-python3 - "$repo/scripts/smoke/toplevel/toplevel.c" "$share_world/other.c" <<'PY'
-import pathlib,sys
-text=pathlib.Path(sys.argv[1]).read_text(); old='pixels[i] = 0xff336699;'
-assert text.count(old)==1
-pathlib.Path(sys.argv[2]).write_text(text.replace(old,'pixels[i] = 0xff993366;',1))
-PY
-cc -Wall -Wextra -Werror "$share_world/other.c" "$sandbox/xdg-shell-protocol.c" -I"$sandbox" -o "$share_world/other" $(pkg-config --cflags --libs wayland-client)
-spawn_display "$share_world/other.log" "${shell_env[@]}" -- "$share_world/other" smoke.share-other "Other share target"
+# The shared toplevel uses a different color for this second source.
+spawn_display "$share_world/other.log" "${shell_env[@]}" -- "$sandbox/toplevel" --alternate-color smoke.share-other "Other share target"
 share_other_pid="$spawn_pid"
 acquire_toplevel "$share_other_pid" "$share_world/other.log"
 share_other_mapped() { hypr -j clients | py_reply 'import json,sys; print(any(c["class"]=="smoke.share-other" and c["mapped"] for c in json.load(sys.stdin)))'; }
@@ -581,18 +574,18 @@ expect_poll "a concurrent request receives no selection" True share_cancelled bu
 expect "the first request stays open" True share_mapped
 share_click Button Cancel
 expect_poll "the first caller can cancel" True share_cancelled pending
-# The disposable executable drops Remember. The same result assertion rejects it.
-cp -- "$repo/bin/vgshell-share-picker" "$share_world/picker.saved"
-python3 - "$repo/bin/vgshell-share-picker" <<'PY'
-import pathlib,sys
-p=pathlib.Path(sys.argv[1]); s=p.read_text(); a='("r" if choice["remember"] else "")'; assert s.count(a)==1; p.write_text(s.replace(a,'""',1))
-PY
-share_launch control-remember --allow-token
+# The disposable picker keeps the runner and owned-group helper it resolves
+# relative to itself. Its serialized result drops Remember.
+if ! copy_tree share-picker-no-remember ||
+   ! python3 -B "$repo/scripts/smoke/mutate.py" share-picker-no-remember "$sandbox"; then
+  fail "share-picker: the Remember control could not be prepared"
+  return 1
+fi
+share_executable="$sandbox/tree-share-picker-no-remember/bin/vgshell-share-picker" share_launch control-remember --allow-token
 share_click Button Share
 expect_poll "the control executable returns" 0 share_exit control-remember
 share_matches() { [[ $(share_stdout "$1") == "$2" ]] && echo True || echo False; }
 expect "control: dropping Remember fails the xdph assertion" False share_matches control-remember "[SELECTION]r/screen:$share_output"
-cp -- "$share_world/picker.saved" "$repo/bin/vgshell-share-picker"
 # The original picker needs private /tmp for upstream's fixed QSettings path,
 # with the world's nested display runtime restored inside that private mount,
 # and /dev dev-bound because bwrap's ro-bind is nodev and the picker's EGL

@@ -202,9 +202,8 @@ async function main() {
     // The shipped entry point sends Claude's request to Claude Code's own
     // endpoint, its default path included: run with an unexpired planted
     // token, its requests reach no network (scripts/fixtures/ai-usage/
-    // no-network.js) and are recorded. The smoke row's copy, whose constant
-    // scripts/smoke/fixtures/ai-usage/edit.py edits, and a copy whose read()
-    // defaults to another origin both fail.
+    // no-network.js) and are recorded. A changed endpoint constant or
+    // a read() default that points elsewhere both fail this assertion.
     const shippedHome = path.join(root, "shipped-home");
     claudeAccount(path.join(shippedHome, ".claude"), HOUR, Date.now());
     const shipped = folder => {

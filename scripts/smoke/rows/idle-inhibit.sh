@@ -436,8 +436,7 @@ stop_shell || :
 ii_end "$ii_owner" TERM
 
 # Control: a helper that ignores NameOwnerChanged.
-copy_tree idle-inhibit-orphan
-if edit_tree idle-inhibit-orphan bin/vgshell-idle-inhibit '            if new == "" and name.startswith(":"):' '            if False:'; then
+if copy_tree idle-inhibit-orphan && python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-orphan "$sandbox"; then
   start_shell "$sandbox/tree-idle-inhibit-orphan" "$sandbox/idle-inhibit-orphan.log"
   expect_poll "control: the orphan copy takes the name" "$ii_free" ii_pause
   ii_start "$ii_bus" "$sandbox/idle-inhibit-orphan-hold.log" hold >/dev/null || fail "control: the orphan copy's caller did not start"
@@ -446,11 +445,12 @@ if edit_tree idle-inhibit-orphan bin/vgshell-idle-inhibit '            if new ==
   ii_end "$ii_orphan" KILL
   ii_must_fail "a helper that ignores NameOwnerChanged keeps the pause after its caller is killed" "a caller killed with SIGKILL ends the pause" ii_release_check
   stop_shell || :
+else
+  fail "the idle-inhibit-orphan control could not be prepared"
 fi
 
 # Control: a helper whose UnInhibit keeps the cookie live.
-copy_tree idle-inhibit-kept
-if edit_tree idle-inhibit-kept bin/vgshell-idle-inhibit '            if self.cookies.get(cookie) == sender:' '            if False:'; then
+if copy_tree idle-inhibit-kept && python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-kept "$sandbox"; then
   start_shell "$sandbox/tree-idle-inhibit-kept" "$sandbox/idle-inhibit-kept.log"
   expect_poll "control: the kept-cookie copy takes the name" "$ii_free" ii_pause
   ii_start "$ii_bus" "$sandbox/idle-inhibit-kept-hold.log" hold >/dev/null || fail "control: the kept-cookie copy's caller did not start"
@@ -461,17 +461,20 @@ if edit_tree idle-inhibit-kept bin/vgshell-idle-inhibit '            if self.coo
   ii_must_fail "a helper whose UnInhibit keeps the cookie keeps the pause" "UnInhibit ends the pause" ii_uninhibit_check
   ii_end "$ii_kept" TERM
   stop_shell || :
+else
+  fail "the idle-inhibit-kept control could not be prepared"
 fi
 
 # Control: a helper that asks REPLACE_EXISTING.
-copy_tree idle-inhibit-replace
-if edit_tree idle-inhibit-replace bin/vgshell-idle-inhibit 'wire.pack_body("su", [NAME, DO_NOT_QUEUE])' 'wire.pack_body("su", [NAME, DO_NOT_QUEUE | 2])'; then
+if copy_tree idle-inhibit-replace && python3 -B "$repo/scripts/smoke/mutate.py" idle-inhibit-replace "$sandbox"; then
   ii_owner_start "$sandbox/idle-inhibit-replace-owner.log"
   start_shell "$sandbox/tree-idle-inhibit-replace" "$sandbox/idle-inhibit-replace.log"
   expect_poll "control: the replacing copy takes the name" "$ii_free" ii_pause
   ii_must_fail "a helper that asks REPLACE_EXISTING displaces the stand-in" "the stand-in still owns the name" ii_stand_in_check "$ii_owner"
   stop_shell || :
   ii_end "$ii_owner" TERM
+else
+  fail "the idle-inhibit-replace control could not be prepared"
 fi
 
 # Control: a core whose monitors ignore the pause.

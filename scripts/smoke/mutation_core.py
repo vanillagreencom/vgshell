@@ -1,6 +1,7 @@
 """Locate structural smoke edits and publish them to owned disposable files."""
 
 from contextlib import ExitStack
+import ast
 from dataclasses import dataclass
 from functools import partial
 import json
@@ -1749,6 +1750,270 @@ def replace_returned_array_element(text, mutation):
     return text[:start] + text[stop:]
 
 
+@dataclass(frozen=True)
+class ShellStartGuard:
+    file: str
+
+
+@dataclass(frozen=True)
+class ShellInheritedLaunch:
+    file: str
+
+
+SHELL_GAP = re.compile(r"\\\n|#[^\n]*|\s+|(.)")
+
+
+def shell_operators(text, start, end):
+    # In gaps between scanned words, only delimiters, redirections and
+    # comments remain. Keep the position of each actual operator.
+    return [(token[1], token.start()) for token in SHELL_GAP.finditer(text, start, end)
+            if token[1] is not None]
+
+
+def shell_scan(text, location):
+    from shell_source import Scan
+
+    scan = Scan(text)
+    if scan.broken or scan.partition_broken:
+        raise Refused(f"locator={location} unreadable-bash")
+    return scan
+
+
+def shell_words(command):
+    return tuple(word[2].replace("\\\n", "") for word in command)
+
+
+def suppress_shell_start_guard(text, _mutation):
+    location = "Bash.command.start.running-guard"
+    scan = shell_scan(text, location)
+    top = [command for command in scan.commands
+           if not any(first <= command[0][3] < last for _, first, last in scan.spans)]
+    case = unique([command for command in top
+                   if len(command) == 3 and command[0][1] == "case" and command[-1][1] == "in"
+                   and shell_words(command)[1] in ('$cmd', '"$cmd"', '${cmd}', '"${cmd}"')], location)
+    arms = [(command[0][1], command[0][3], command[0][4]) for command in top if len(command) == 1
+            and case[-1][4] < command[0][3] and re.match(r"(?:[ \t]|\\\n)*\)", text[command[0][4]:])]
+    start = unique([end for name, _, end in arms if name == "start"], location)
+    run = unique([first for name, first, _ in arms if name == "run" and start < first], location)
+    matches = []
+    for command in top:
+        if len(command) != 1 or command[0][0] != "pid=":
+            continue
+        left, right = command[0][3:5]
+        if not start < left < right < run:
+            continue
+        if not any(start < at < end <= left and word == "if" and not shell_operators(text, end, left)
+                   for at, end, word in scan.words):
+            continue
+        inner = [nested for nested in scan.commands if left < nested[0][3] < nested[-1][4] < right]
+        if len(inner) != 1 or shell_words(inner[0]) != ("shell_pid", "2", "/dev/null"):
+            continue
+        call, descriptor, path = inner[0]
+        opening = tuple(op for op, _ in shell_operators(text, left + len("pid="), call[3]))
+        redirect = tuple(op for op, _ in shell_operators(text, descriptor[4], path[3]))
+        closing = tuple(op for op, _ in shell_operators(text, path[4], right))
+        if redirect == (">",) and (opening, closing) in ((("$", "("), (")",)),
+                                                        (('"', "$", "("), (")", '"'))):
+            matches.append(left)
+    at = unique(matches, location)
+    return text[:at] + "false && " + text[at:]
+
+
+def inherit_shell_launch_lock(text, _mutation):
+    from shell_source import head as shell_command_head
+
+    location = "Bash.shell_launch.child-lock"
+    scan = shell_scan(text, location)
+    start, end = unique([(first, last) for name, first, last in scan.spans if name == "shell_launch"], location)
+    body = [command for command in scan.commands if start < command[0][3] < command[-1][4] < end]
+    version_export = unique([command for command in body if len(command) == 2
+                             and command[0][1] == "export" and command[1][0] == "VGSHELL_VERSION="], location)
+    pid_write = unique([command for command in body if len(command) == 3 and command[0][1] == "printf"
+                        and shell_words(command)[2] in ('"$BASHPID"', '"${BASHPID}"')], location)
+    close = unique([command for command in body if shell_words(command) == ("exec", "9")], location)
+    launch = unique([command for command in body if command[0][0] == "VGSHELL_RUNNER_PID=" and
+                     shell_words(command)[shell_command_head(command):] ==
+                     ("exec", "setpriv", "--pdeathsig", "TERM", "--", "qs", "-p", '"$shell_dir"')], location)
+    child = unique([command[0][3] for command in body if shell_words(command) == ("shell_child=$!",)], location)
+    open_group = shell_operators(text, version_export[-1][4], pid_write[0][3])
+    close_group = shell_operators(text, launch[-1][4], child)
+    if [op for op, _ in open_group] == [";", "("]:
+        open_group = open_group[1:]
+    if [op for op, _ in close_group] == [";", ")", "&"]:
+        close_group = close_group[1:]
+    if ([op for op, _ in open_group] != ["("] or [op for op, _ in close_group] != [")", "&"] or
+            not pid_write[-1][4] < close[0][3] < launch[0][3] < child):
+        raise Refused(f"locator={location} changed-launch-group")
+    unique([first for first, _, word in scan.words if word == "9" and pid_write[-1][4] <= first < close[0][3]
+            and [op for op, _ in shell_operators(text, pid_write[-1][4], first)] == [">", "&"]], location)
+    close_end = unique([last for first, last, word in scan.words if word == "-" and close[-1][4] <= first < launch[0][3]
+                        and [op for op, _ in shell_operators(text, close[-1][4], first)] == [">", "&"]], location)
+    # Run the launch in the lock owner's process. The remaining assignment
+    # is unreachable after exec; leave the stock launch arguments intact.
+    group_open = open_group[0][1]
+    group_close, background = (at for _, at in close_group)
+    return (text[:group_open] + text[group_open + 1:close[0][3]] + ":" + text[close_end:group_close]
+            + "\n" + text[group_close + 1:background] + text[background + 1:])
+
+
+LUA_HOLD_RULE_SITES = {
+    "restart": (
+        ("end", 'read_hold ( store ~= nil and store : find ( 0 , "hold" ) or nil )',
+         'finish_readiness ( "ready" ) end'),
+        "if false then ", " end",
+    ),
+    "lease": (
+        ("", "local function holder_present ( pid )", "for client in clients : iterate ( ) do"),
+        "", "\n  if true then return true end",
+    ),
+    "deadline": (
+        ("", "if",
+         'entry . origin == "rule" then local source = event : get_source ( ) entry . deadline = Core . timeout_add ('),
+        "", " false and",
+    ),
+}
+LUA_RULE_TOKEN = re.compile(
+    r"(?P<long>(?P<comment>--)?\[(?P<equals>=*)\[)"
+    r"|(?P<ignore>\s+|--[^\r\n]*)|(?P<quote>['\"])|\w+|[~=<>]=|\.{2,3}|.",
+    re.ASCII,
+)
+LUA_RULE_QUOTED = re.compile(
+    r"""(?P<quote>['"])(?:\\(?:z\s*(?!\s)|\r\n?|\n\r?|[^z\r\n])|(?!(?P=quote))[^\\\r\n])*(?P=quote)""",
+    re.ASCII,
+)
+
+
+def lua_hold_rule_tokens(text, location):
+    # Keep source spans so edits leave whitespace, comments and literal bytes
+    # intact. Long comments and strings end at their opener's bracket level.
+    offset = 0
+    while offset < len(text):
+        token = LUA_RULE_TOKEN.match(text, offset)
+        start, offset = offset, token.end()
+        if token.group("long") is not None:
+            closing = "]" + token.group("equals") + "]"
+            end = text.find(closing, offset)
+            if end < 0:
+                raise Refused(f"locator={location} unterminated-lua-long-bracket")
+            offset = end + len(closing)
+            if token.group("comment") is not None:
+                continue
+        elif token.group("ignore") is not None:
+            continue
+        elif token.group("quote") is not None:
+            quoted = LUA_RULE_QUOTED.match(text, start)
+            if quoted is None:
+                raise Refused(f"locator={location} unterminated-lua-string")
+            offset = quoted.end()
+        yield text[start:offset], start, offset
+
+
+def replace_lua_hold_rule(site, text):
+    location = f"Lua.notifications-hold-rule.{site}"
+    anchor, prefix, suffix = LUA_HOLD_RULE_SITES[site]
+    before, target, after = (part.split() for part in anchor)
+    pattern = before + target + after
+    tokens = list(lua_hold_rule_tokens(text, location))
+    values = [token for token, _, _ in tokens]
+    size = len(pattern)
+    index = unique([i for i in range(len(tokens) - size + 1) if values[i:i + size] == pattern], location)
+    start = tokens[index + len(before)][1]
+    stop = tokens[index + len(before) + len(target) - 1][2]
+    return text[:start] + prefix + text[start:stop] + suffix + text[stop:]
+
+
+@dataclass(frozen=True)
+class PythonExpression:
+    file: str
+    scope: tuple[str, ...]
+    original: str
+    replacement: str
+    count: int = 1
+    assigned_to: str | None = None
+
+
+@dataclass(frozen=True)
+class PythonAssignment:
+    file: str
+    name: str
+    original: str
+    replacement: str
+
+
+def python_scope_expressions(scope, assigned_to):
+    pending = list(scope.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if assigned_to is None and isinstance(node, ast.expr):
+            yield node
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == assigned_to for target in node.targets
+        ):
+            yield node.value
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def replace_python_expression(text, mutation):
+    location = "Python." + ".".join(mutation.scope)
+    try:
+        scope = ast.parse(text)
+        original = ast.parse(mutation.original, mode="eval").body
+        replacement = ast.parse(mutation.replacement, mode="eval").body
+    except SyntaxError as error:
+        raise Refused(f"locator={location} syntax line={error.lineno}") from error
+    for name in mutation.scope:
+        scope = unique([node for node in scope.body if
+                        isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and
+                        node.name == name], location)
+    expected = ast.dump(original)
+    if ast.dump(replacement) == expected:
+        raise Refused(f"locator={location} unchanged")
+    matches = [node for node in python_scope_expressions(scope, mutation.assigned_to)
+               if type(node) is type(original) and ast.dump(node) == expected]
+    if len(matches) != mutation.count:
+        raise Refused(f"locator={location} matches={len(matches)}")
+    for expression in sorted(matches, key=lambda node: (node.lineno, node.col_offset), reverse=True):
+        text = splice_python_expression(text, expression, mutation.replacement)
+    return text
+
+
+def replace_python_assignment(text, mutation):
+    location = f"Python.{mutation.name}"
+    try:
+        source = ast.parse(text)
+        original = ast.parse(mutation.original, mode="eval").body
+        replacement = ast.parse(mutation.replacement, mode="eval").body
+    except SyntaxError as error:
+        raise Refused(f"locator={location} syntax line={error.lineno}") from error
+    matches = [node for node in source.body if isinstance(node, ast.Assign) and
+               len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and
+               node.targets[0].id == mutation.name]
+    assignment = unique(matches, location)
+    actual = ast.dump(assignment.value)
+    if actual == ast.dump(replacement):
+        raise Refused(f"locator={location} unchanged")
+    if actual != ast.dump(original):
+        raise Refused(f"locator={location} value-unexpected")
+    return splice_python_expression(text, assignment.value, mutation.replacement)
+
+
+def splice_python_expression(text, expression, replacement):
+    # Python's AST columns count UTF-8 bytes. Keep the surrounding source as
+    # bytes through the splice so earlier non-ASCII text cannot shift a target.
+    raw = text.encode("utf-8")
+    starts = [0]
+    for line in raw.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    start = starts[expression.lineno - 1] + expression.col_offset
+    stop = starts[expression.end_lineno - 1] + expression.end_col_offset
+    # An original whose parentheses spanned lines can have its opening
+    # delimiter outside the span. A parenthesized replacement fits either form.
+    changed = raw[:start] + f"({replacement})".encode() + raw[stop:]
+    return changed.decode("utf-8")
+
+
 REWRITE = {
     Initializer: replace_initializer,
     GlobalInitializer: replace_global_initializer,
@@ -1779,6 +2044,10 @@ REWRITE = {
     ReturnedArrayElement: replace_returned_array_element,
     ReturnedObjectProperty: replace_returned_object_property,
     ReturnStatement: replace_return_statement,
+    ShellStartGuard: suppress_shell_start_guard,
+    ShellInheritedLaunch: inherit_shell_launch_lock,
+    PythonExpression: replace_python_expression,
+    PythonAssignment: replace_python_assignment,
 }
 
 

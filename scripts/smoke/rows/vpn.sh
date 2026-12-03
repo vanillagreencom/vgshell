@@ -290,6 +290,7 @@ vpn_dropdown_open() { # LABEL
 # password carries a leading and a trailing space and a backslash, which
 # nmcli would strip or unescape unless VGS escapes them.
 vpn_connect_dir="$sandbox/vpn-connect"
+vpn_connect_owned=false
 vpn_planted=' vpn-smoke-planted\secret '
 # vpn_connect_world failed|ok hold|run: the double's world; `hold` keeps
 # the connect at the double, after its record, until a world without it.
@@ -311,10 +312,18 @@ os.replace(path + ".next", path)
 PYVPNWORLD
 }
 vpn_connect_stand_over() {
-  mkdir -p -- "$vpn_connect_dir"
+  local command="$shim/nmcli" saved
+  saved="$(sentinel_saved "$command")" || return
+  if [[ $vpn_connect_owned == true || -e $saved || -L $saved ||
+        -e $command.next || -L $command.next ]]; then
+    fail "vpn: the nmcli stand-in is already owned"
+    return 1
+  fi
+  mkdir -p -- "$vpn_connect_dir" || return
+  vpn_connect_owned=true
   printf '#!/usr/bin/env bash\nif [[ " $* " == *" passwd-file "* ]]; then exec python3 %q %q %q %q "$@"; fi\nexec %q "$@"\n' \
     "$repo/scripts/smoke/fixtures/devices/network-join-nmcli.py" "$vpn_connect_dir/world.json" "$vpn_connect_dir/calls" "$vpn_connect_dir/ready" \
-    "$(sentinel_saved "$shim/nmcli")" | sentinel_stand_over "$shim/nmcli"
+    "$saved" | sentinel_stand_over "$command"
 }
 vpn_connect_count() { python3 - "$vpn_connect_dir/calls" <<'PYVPNCOUNT'
 import pathlib, sys
@@ -564,12 +573,17 @@ vpn_restore_editor() {
 }
 
 vpn_restore_nmcli() {
+  local saved status=0
   if [[ -e $sandbox/vpn-nmcli-hidden || -L $sandbox/vpn-nmcli-hidden ]]; then
-    mv -T -- "$sandbox/vpn-nmcli-hidden" "$shim/nmcli" || return
+    mv -T -- "$sandbox/vpn-nmcli-hidden" "$shim/nmcli" || status=1
   fi
-  if [[ -e $(sentinel_saved "$shim/nmcli") ]]; then
-    sentinel_restore "$shim/nmcli" || return
+  if [[ $vpn_connect_owned == true ]]; then
+    saved="$(sentinel_saved "$shim/nmcli")" || return
+    if [[ -e $saved ]]; then sentinel_restore "$shim/nmcli" || status=1; fi
+    rm -f -- "${shim:?}/nmcli.next" || status=1
+    if ((status == 0)); then vpn_connect_owned=false; fi
   fi
+  return "$status"
 }
 
 vpn_restore_nord_curl() {
@@ -655,15 +669,7 @@ vpn_plugins="$sandbox/vpn-plugins"
 mkdir -p -- "$vpn_plugins/lib" "$vpn_plugins/etc"
 cp -p -- "$repo/bin/vgshell-scan" "$vpn_scan_kept.next"
 mv -T -- "$vpn_scan_kept.next" "$vpn_scan_kept"
-python3 - "$repo/bin/vgshell-scan" "$vpn_plugins" <<'PYVPNDIRS'
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-source = path.read_text()
-old = 'NM_VPN_DIRECTORIES = ("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")'
-assert source.count(old) == 1, old
-root = pathlib.Path(sys.argv[2])
-path.write_text(source.replace(old, "NM_VPN_DIRECTORIES = " + repr((str(root / "lib"), str(root / "etc")))))
-PYVPNDIRS
+python3 -B "$source_repo/scripts/smoke/mutate.py" --vpn-scanner-directories "$sandbox" vpn-plugins
 rescan "rescan discovers the recording connection editor"
 expect "an empty VPN plugin directory reads OpenVPN missing" missing vpn_openvpn_requirement
 expect "VPN enables over its stand-in" ok ipc shell setPluginEnabled vgs.vpn true
@@ -944,7 +950,7 @@ expect "the double saw the two password connects alone" 2 vpn_connect_count
 expect "the switch never handed the stand-in nmcli a plain up" '[]' vpn_changes "$vpn_before"
 expect "the planted password is absent from status, configuration, the log and every recorded argv" clean vpn_planted_absent
 expect "the password dropdown closes" ok ipc shell hide panel vgs.vpn
-sentinel_restore "$shim/nmcli"
+vpn_restore_nmcli
 
 # NetworkManager absent: not running, then nmcli missing.
 device_reply nmcli 8 "" "${vpn_list_argv[@]}"
@@ -1602,7 +1608,7 @@ expect_poll "control: the double records the connect" 3 vpn_connect_count
 expect_poll "control: the connect ends" null vpn_profiles action
 expect "control: a password on nmcli's argv reads as a leak" leaked vpn_planted_absent
 expect "control: the dropdown closes" ok ipc shell hide panel vgs.vpn
-sentinel_restore "$shim/nmcli"
+vpn_restore_nmcli
 rm -rf -- "${sandbox:?}/vpn-connect"
 # Reconnect needs VGS's autoconnect write: a copy whose VpnLogic writes
 # none leaves Lab tunnel down after the drop.

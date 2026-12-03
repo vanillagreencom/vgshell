@@ -2435,6 +2435,26 @@ ipc_via() {
 # qs can print log lines before a reply; ipc_via returns one whole reply,
 # reassembles pages and answers ipc-failed for client failure lines.
 ipc() { ipc_via "$repo/bin/vgshell" "$@"; }
+# The probe's literal absent is an observation. A failed or empty read
+# still prints the caller's negative answer, with a failed status.
+ipc_visibility() { # PRESENT ABSENT TARGET FUNCTION [ARG...]
+  local present="$1" absent="$2" reply status=0
+  shift 2
+  if reply="$(ipc "$@")"; then
+    case "$reply" in
+      absent) printf '%s\n' "$absent"; return ;;
+      ''|ipc-failed|refused:*)
+        printf 'ipc-visibility: target=%s function=%s reply=%s\n' "$1" "$2" "${reply:-empty}" >&2
+        status=1 ;;
+      *) printf '%s\n' "$present"; return ;;
+    esac
+  else
+    status=$?
+  fi
+  printf '%s\n' "$absent"
+  return "$status"
+}
+
 # ipc_at PID TARGET FUNCTION [ARG...]: ipc_via addressed to the qs
 # instance PID in place of the runner's shell, for a row that starts a
 # second instance: a stand-in vgshell that execs `qs ipc --pid PID`.
@@ -3014,29 +3034,6 @@ PY
   fixed_builtin_layout "$repo/config/shell.json" >"$tree/config/shell.json"
 }
 
-# edit_tree NAME FILE OLD NEW: replace OLD in FILE inside the named copy.
-# Fail the row unless OLD occurs once and the file changes.
-edit_tree() { # NAME FILE OLD NEW
-  local path="$sandbox/tree-$1/$2"
-  # The canonical source path still names the product for validation. The
-  # copied startup directives in the generated entry are read by qs itself.
-  if [[ $2 == shell/shell.qml && $3 != '//@ pragma '* ]]; then
-    path="$sandbox/tree-$1/shell/SmokeProduct.qml"
-  fi
-  cp -- "$path" "$path.orig"
-  if python3 -c '
-import sys
-path, old, new = sys.argv[1:]
-text = open(path).read()
-if text.count(old) != 1:
-    sys.exit("occurs %d times" % text.count(old))
-open(path, "w").write(text.replace(old, new))' "$path" "$3" "$4" && ! cmp -s -- "$path" "$path.orig"; then
-    ok "the $1 copy's edit applies once to $2"
-  else
-    fail "the $1 copy could not edit $2"
-    return 1
-  fi
-}
 # The resident size of every shell the run starts. shell_memory_note reads
 # VmRSS and VmHWM of the shell shell_qs_pid names from /proc/<pid>/status
 # into rss_kib and hwm_kib and prints them with the pid and the row that

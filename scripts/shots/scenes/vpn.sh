@@ -741,13 +741,9 @@ vpn_shot_top() { ipc smoke revealText window vgs.system SectionHeader "Profiles"
 vpn_shot_end() { ipc smoke revealText window vgs.system Field "Check every" | py_reply 'import json,sys; value=json.load(sys.stdin); print(("moved" if value > 0 else "fits") if type(value) in (int,float) else value)'; }
 
 vpn_shot_panel() {
-  local box
-  box="$(ipc smoke instanceGeometry panel vgs.vpn)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.vpn
 }
 
 vpn_shot_shown() {
-  local box
-  box="$(ipc smoke instanceGeometry window vgs.vpn)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry window vgs.vpn
 }

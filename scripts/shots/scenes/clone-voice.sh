@@ -136,7 +136,7 @@ print("absent" if f is None or f["section"]=="" else f["section"])' "$1" "$2"
 # Voice in a later one.
 clone_settings_shot() {
   local section
-  section="$(field_section vgs.jarvis localTier)" && [[ $section != absent ]] ||
+  section="$(field_section vgs.jarvis localTier)" && [[ -n $section && $section != absent ]] ||
     { fail "the Local voice model field's section is unreadable: $section"; return; }
   clone_anchor_shot "$1" SectionHeader "$section"
 }

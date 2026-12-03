@@ -368,9 +368,7 @@ power_shot_install() {
 }
 
 power_shot_panel() {
-  local box
-  box="$(ipc smoke instanceGeometry panel vgs.power)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.power
 }
 
 power_shot_level() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.load(sys.stdin)["power"]["battery"]["level"])'; }

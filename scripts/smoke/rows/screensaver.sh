@@ -391,39 +391,37 @@ expect "disabling screensaver for transcode process controls is allowed" ok ipc 
 transcode_control_dir="$sandbox/screensaver-transcode-control"
 rm -rf -- "$transcode_control_dir"
 mkdir -p -- "$transcode_control_dir"
-python3 - "$repo/shell/plugins/vgs.screensaver/bin/transcode-ascii" "$transcode_control_dir/transcode-no-held" <<'PYCONTROL'
-from pathlib import Path
-import sys
-source, target = map(Path, sys.argv[1:])
-text = source.read_text()
-replacements = [
-    ('"${held_quiet[@]}" magick', 'magick', 1),
-    ('"${held[@]}" magick', 'magick', 1),
-    ('"${held[@]}" awk', 'awk', 2),
-]
-for old, new, count in replacements:
-    actual = text.count(old)
-    if actual != count:
-        raise SystemExit(f'{old}: count={actual} want={count}')
-    text = text.replace(old, new)
-target.write_text(text)
-target.chmod(0o755)
-PYCONTROL
+# Keep the helper's parent check and actual child command. Drop the
+# death signal only for the transcode's own launches in the control.
+transcode_setpriv="$(PATH="$shim:$PATH" type -P setpriv)" || { fail "the transcode control cannot resolve setpriv"; return 1; }
+{
+  cat <<'SET_PRIV_CONTROL'
+#!/usr/bin/env bash
+if [[ $# -ge 9 && $1 == --pdeathsig && $2 == KILL && $3 == -- &&
+      $4 == bash && $5 == -c && $7 == held && $8 == "$PPID" &&
+      ( $9 == magick || $9 == awk ) ]]; then
+  shift 3
+  exec "$@"
+fi
+SET_PRIV_CONTROL
+  printf 'exec %q "$@"\n' "$transcode_setpriv"
+} >"$transcode_control_dir/setpriv"
+chmod 755 -- "$transcode_control_dir/setpriv"
 run_transcode_kill() {
-  local script="$1" label="$2" pid
+  local label="$1" private_path="${2:-}" pid
   local out="$transcode_control_dir/$label.out"
-  PATH="$shim:$PATH" "$script" "$fixture" "$out" --width 2 --height 1 >/dev/null 2>&1 &
+  PATH="${private_path:+$private_path:}$shim:$PATH" "$repo/shell/plugins/vgs.screensaver/bin/transcode-ascii" "$fixture" "$out" --width 2 --height 1 >/dev/null 2>&1 &
   pid=$!
   case "$pid" in (*[!0-9]*) fail "$label transcode pid is not numeric: $pid"; return ;; esac
   expect_poll "$label starts the slow magick stand-in" yes slow_magick_alive
   kill -KILL "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
-run_transcode_kill "$transcode_control_dir/transcode-no-held" control-no-held
+run_transcode_kill control-no-held "$transcode_control_dir"
 expect "control: a conversion without the parent-death signal leaves magick running" yes slow_magick_alive
 kill_slow_magick
 expect_poll "control cleanup ends the unheld magick" no slow_magick_alive
-run_transcode_kill "$repo/shell/plugins/vgs.screensaver/bin/transcode-ascii" control-held
+run_transcode_kill control-held
 expect_poll "the real transcode script ends magick with the parent-death signal" no slow_magick_alive
 rm -rf -- "${transcode_control_dir:?}"
 ss_remove_magick

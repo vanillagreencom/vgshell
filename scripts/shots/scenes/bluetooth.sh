@@ -75,9 +75,7 @@ scene_bluetooth() { # MODE
 }
 
 bluetooth_shot_panel() {
-  local box
-  box="$(ipc smoke instanceGeometry panel vgs.bluetooth)" || return
-  [[ $box != absent ]] && echo shown || echo hidden
+  ipc_visibility shown hidden smoke instanceGeometry panel vgs.bluetooth
 }
 
 # The rows the section's Nearby list draws for the keyboard the setup adds.

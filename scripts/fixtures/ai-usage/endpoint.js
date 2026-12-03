@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // endpoint.js PORT_FILE MODE_FILE LOG_FILE: a stand-in for the Claude and
-// Copilot usage endpoints on 127.0.0.1, for scripts/test-ai-usage.js and
-// scripts/smoke/rows/ai-usage.sh. It writes the port it listens on to
+// Copilot usage endpoints on 127.0.0.1. The logic test, smoke row and AI
+// Usage screenshot scene share it. It writes the port it listens on to
 // PORT_FILE. GET /api/oauth/usage answers by MODE_FILE for Claude: ok,
 // relative, weekly-only, credits, missing, null, malformed, refused, error,
 // hang, throttled or limited. weekly-only answers claude-usage-weekly-only.json,
@@ -17,7 +17,9 @@
 // and opens a new one. GET
 // /copilot_internal/user answers by MODE_FILE for Copilot: copilot,
 // copilot-zero, copilot-unlimited, copilot-refused, copilot-malformed or
-// error. The Claude replies are written by hand from the recorded shape:
+// error. Mode shots serves all three providers. The two synthetic Claude
+// accounts named claude-full and claude-limited receive a full weekly
+// window and a 429 respectively. The Claude replies use the recorded shape:
 // five_hour, seven_day, limits[] and seven_day_breakdown. Each request
 // appends a line to LOG_FILE with a hash of its authorization value and the
 // user-agent, so tests can verify headers without storing tokens.
@@ -59,9 +61,13 @@ function relativeClaude(file) {
 }
 function gatewayBody(mode) {
     if (mode === "gateway-string") return { balance: "10.50", total_used: "5.25" };
+    if (mode === "shots") return { balance: 36, total_used: 64 };
     return { balance: 10.50, total_used: 5.25 };
 }
 function copilotBody(mode) {
+    if (mode === "shots") return { token_based_billing: true,
+        quota_reset_date_utc: new Date(Date.now() + 1101600000).toISOString(),
+        quota_snapshots: { premium_interactions: { entitlement: 1000000, remaining: 172000, credits_used: 828000 } } };
     const base = { token_based_billing: true, copilot_plan: "enterprise", quota_reset_date_utc: "2026-11-01T00:00:00.000Z",
         quota_snapshots: { premium_interactions: { entitlement: 1000000, remaining: 954775, credits_used: 362327,
             token_based_billing: true } } };
@@ -90,16 +96,24 @@ function start(portFile, modeFile, logFile) {
         if (request.url === "/api/oauth/usage") {
             if (request.method !== "GET") { response.writeHead(404); response.end(); return; }
             if (mode === "hang") return;
-            if (mode === "throttled" || (mode === "limited" && limited(line.token))) {
+            const shotLimited = mode === "shots" && line.token === hash("stand-in-claude-limited");
+            if (mode === "throttled" || (mode === "limited" && limited(line.token)) || shotLimited) {
                 response.writeHead(429, { "content-type": "application/json", "retry-after": "60" });
                 response.end("{}");
                 return;
             }
-            const relative = { relative: "claude-usage.json", limited: "claude-usage.json",
+            const relative = { relative: "claude-usage.json", limited: "claude-usage.json", shots: "claude-usage.json",
                 "weekly-only": "claude-usage-weekly-only.json", credits: "claude-usage-credits.json" }[mode];
             if (relative !== undefined) {
                 response.writeHead(200, { "content-type": "application/json" });
-                response.end(JSON.stringify(relativeClaude(relative)));
+                const reply = relativeClaude(relative);
+                if (mode === "shots" && line.token === hash("stand-in-claude-full")) {
+                    const { five_hour, seven_day, limits } = reply;
+                    response.end(JSON.stringify({ five_hour, seven_day: { ...seven_day, utilization: 100 },
+                        limits: limits.filter(entry => entry.kind === "weekly_scoped") }));
+                } else {
+                    response.end(JSON.stringify(reply));
+                }
                 return;
             }
             const reply = { ok: [200, "claude-usage.json"], missing: [200, "claude-usage-missing.json"], null: [200, null],
@@ -123,7 +137,7 @@ function start(portFile, modeFile, logFile) {
             if (request.method !== "GET") { response.writeHead(404); response.end(); return; }
             if (mode === "copilot-refused") { response.writeHead(401, { "content-type": "application/json" }); response.end("{}"); return; }
             if (mode === "copilot-malformed") { response.writeHead(200, { "content-type": "application/json" }); response.end("{"); return; }
-            if (["copilot", "copilot-zero", "copilot-unlimited"].includes(mode)) {
+            if (["copilot", "copilot-zero", "copilot-unlimited", "shots"].includes(mode)) {
                 response.writeHead(200, { "content-type": "application/json" });
                 response.end(JSON.stringify(copilotBody(mode)));
                 return;

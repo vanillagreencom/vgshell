@@ -182,6 +182,17 @@ notifications_restore_standins() {
   fi
   return "$status"
 }
+note_image_hold=""
+notifications_restore_image_gate() {
+  [[ -n $note_image_hold ]] || return 0
+  local status=0
+  : >"$note_image_hold/released" || status=1
+  if [[ -L $shim/timeout && $(readlink -- "$shim/timeout") == "$note_image_hold/timeout" ]]; then
+    rm -- "$shim/timeout" || status=1
+  fi
+  if ((status == 0)); then note_image_hold=""; fi
+  return "$status"
+}
 notifications_restore_rebuild_readme() {
   [[ -n $note_rebuild_readme ]] || return 0
   cp -p -- "$note_rebuild_readme_backup" "$note_rebuild_readme" || return 1
@@ -204,6 +215,7 @@ notifications_restore_keys_control() {
 }
 notifications_abandon() {
   local status=0 reply
+  notifications_restore_image_gate || status=1
   notifications_restore_control || status=1
   notifications_restore_keys_control || status=1
   notifications_restore_standins || status=1
@@ -2968,20 +2980,24 @@ expect_poll "a silenced notification joins the open inbox" True has_row panel "Q
 # Hold the real image helper before its copy. historyChanged must not
 # expose the pending path to an open panel, even if it refreshes again.
 # The control removes only that guard in the sandbox's service copy.
-image_helper="$repo/shell/plugins/vgs.notifications/images.sh"
-cp -- "$image_helper" "$sandbox/images.sh.kept"
-image_gate="$sandbox/notification-image-gate"
-image_entered="$sandbox/notification-image-entered"
-mkfifo -- "$image_gate"
-python3 - "$image_helper" "$image_gate" "$image_entered" <<'PY_IMAGE_GATE'
-import shlex, sys
-path, gate, entered = sys.argv[1:]
-text = open(path).read()
-needle = '      timeout --foreground 5 head -c'
-assert text.count(needle) == 1, "the image copy occurs once"
-replacement = '      printf started >' + shlex.quote(entered) + '\n      read -r release <' + shlex.quote(gate) + '\n' + needle
-open(path, 'w').write(text.replace(needle, replacement))
-PY_IMAGE_GATE
+if [[ -e $shim/timeout || -L $shim/timeout ]]; then
+  fail "the image hold cannot acquire the timeout stand-in"
+  return 1
+fi
+image_timeout="$(PATH="$shell_start_path" type -P timeout)" || { fail "the image hold cannot resolve timeout"; return 1; }
+note_image_hold="$(mktemp -d "$sandbox/notification-image.XXXXXX")"
+image_entered="$note_image_hold/entered"
+image_released="$note_image_hold/released"
+# Hold only the fixture image read, outside the real timeout's copy budget.
+printf '#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -eq 7 && $1 == --foreground && $3 == head && $4 == -c && $6 == -- && $7 == %q ]]; then
+  : >%q
+  until [[ -f %q ]]; do sleep 0.05; done
+fi
+exec %q "$@"\n' "$home/avatar.png" "$image_entered" "$image_released" "$image_timeout" >"$note_image_hold/timeout"
+chmod 755 -- "$note_image_hold/timeout"
+ln -sT -- "$note_image_hold/timeout" "$shim/timeout"
 publish_plugin_control notifications-expose-pending-image vgs.notifications note_control_module ||
   { fail "could not publish the notifications-expose-pending-image control"; return 1; }
 rescan "the pending-image control service is built"
@@ -3025,15 +3041,12 @@ pending_key_control() { (failures=0; behaviour_failures=0; step=0; pending_image
 expect "control: a summary with no history entry fails at the key wait and yields no key" "1 1 []" pending_key_control
 pending_image_case() { # SUMMARY CONTROL
   local summary="$1" control="$2" key pattern
-  rm -f -- "${image_entered:?}"
+  rm -f -- "${image_entered:?}" "${image_released:?}"
   expect "$summary: Silence stays on" on notes silence on
   expect "$summary: the inbox opens before the copy" ok notes panel
   notify smoke-chat 0 "$summary" "" '[]' "{\"image-path\": <\"$home/avatar.png\">}" 0 >/dev/null
   expect_poll "$summary: the helper reaches the copy barrier" True test_file "$image_entered"
-  if ! pending_image_key "$summary"; then
-    if [[ -e $image_entered ]]; then printf 'release\n' >"$image_gate"; fi
-    return
-  fi
+  [[ -f $image_entered ]] && pending_image_key "$summary" || return 1
   key="$pending_key"
   expect "$summary: the saved image does not exist at the barrier" False test_file "$note_images/$key-image"
   expect "$summary: the inbox refreshes while the copy waits" ok notes panel
@@ -3047,13 +3060,9 @@ pending_image_case() { # SUMMARY CONTROL
   else
     expect "$summary: the pending image stays out of the refreshed inbox" False has_row panel "$summary"
   fi
-  if [[ -e $image_entered ]]; then
-    printf 'release\n' >"$image_gate"
-  else
-    fail "$summary: the image helper did not enter its barrier"
-    return
-  fi
+  : >"$image_released"
   expect_poll "$summary: the copy exists before its card appears" True test_file "$note_images/$key-image"
+  [[ -f $note_images/$key-image ]] || return 1
   expect_poll "$summary: the completed image joins the open inbox" True has_row panel "$summary"
   if [[ $control == no ]]; then
     expect "$summary: the completed card logs no MediaSlot warning" 0 log_lines "$pattern"
@@ -3066,10 +3075,7 @@ notifications_restore_control
 rescan "the pending-image guard is restored"
 expect_poll "the service with the restored pending-image guard is ready" True record_exists vgs.notifications
 pending_image_case "Pending image fixed" no
-cp -- "$sandbox/images.sh.kept" "$image_helper"
-rm -f -- "${image_gate:?}" "${image_entered:?}"
-rescan "the image helper is restored"
-expect_poll "the service with the restored image helper is ready" True record_exists vgs.notifications
+notifications_restore_image_gate || { fail "the image copy gate could not be released"; return 1; }
 expect "the inbox reopens under Silence after the image control" ok notes panel
 notify smoke-chat 0 "Quiet pictured" "" '[]' "{\"image-path\": <\"$home/avatar.png\">}" 0 >/dev/null
 expect_poll "a silenced notification with an image joins the open inbox" True has_row panel "Quiet pictured"

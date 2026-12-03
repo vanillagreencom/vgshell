@@ -1,9 +1,8 @@
 // A loopback stand-in of ElevenLabs's voice list, GET /v2/voices, for the
 // sandbox's sheet scene (scripts/sandbox-shots.sh elevenlabs-voices). The
-// scene's backend copy starts it inside the Jarvis daemon, so it listens in
-// the daemon's private network namespace (scripts/lib/jarvis-env.sh), and
-// points the elevenlabs row's base at it. The route, the xi-api-key header
-// and the paging fields follow the reading of ElevenLabs's API reference on
+// scene's preload starts it inside the daemon's private network namespace
+// (scripts/lib/jarvis-env.sh). The scene's provider copy names that origin.
+// The route, the xi-api-key header and the paging fields follow the reading of ElevenLabs's API reference on
 // VGS-1202 (2026-10-12), as scripts/test-jarvis-elevenlabs.js serves them.
 // The voices are synthetic.
 "use strict";

@@ -1,13 +1,19 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_elevenlabs-voices_ships() { [[ $manager_scene == settings && $has_tab_pages == true ]] && tree_has shell/plugins/vgs.jarvis/backend/ElevenLabs.js 'async function voices(' && ships_plugin vgs.jarvis; }
+scene_elevenlabs-voices_ships() {
+  [[ $manager_scene == settings && $has_tab_pages == true ]] && ships_plugin vgs.jarvis &&
+    python3 - "$tree/shell/plugins/vgs.jarvis/manifest.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    sys.exit("elevenLabs" not in json.load(source).get("status", {}))
+PY
+}
 
 scene_elevenlabs-voices_init() {
   # The ElevenLabs voices (VGS-1202) read from a stored key, as a user with
-  # network reads them: the daemon runs on the sandbox's backend copy, whose
-  # elevenlabs row names the loopback stand-in
-  # scripts/fixtures/jarvis/elevenlabs-voices.js, which that copy starts
-  # inside the daemon's private network namespace. One stored ElevenLabs key
+  # network reads them: the test lease preloads the loopback stand-in inside
+  # the daemon's private network namespace. The owned provider copy and the
+  # fixture key share the stand-in's origin. One stored ElevenLabs key
   # is planted for the daemon and for the account reader's world, the
   # keyring stand-ins answer it present, and Jarvis picks it as the sole key.
   # Hearing is the ready local voice of jarvis_voice_states with the
@@ -47,21 +53,23 @@ scene_elevenlabs-voices() { # MODE
   local origin="http://127.0.0.1:$elevenlabs_port" first="My voice (cloned)" field x y
   local saved="$sandbox/elevenlabs-voices-before"
   mkdir -p -- "$saved" "$state" "$data/local/venv/bin"
-  cp -- "$backend/Providers.js" "$backend/jarvisd.js" "$config" "$saved/" || fail "the ElevenLabs scene's files are not saved"
+  cp -- "$backend/Providers.js" "$config" "$saved/" || { fail "the ElevenLabs scene's files are not saved"; return 1; }
   [[ ! -e $state/keys.json ]] || cp -- "$state/keys.json" "$saved/keys.json"
-  python3 - "$backend" "$checkout/scripts/fixtures/jarvis/elevenlabs-voices.js" "$elevenlabs_port" "$world/elevenlabs-mode" "$origin" "$state/keys.json" "$world/keys.json" "$config" <<'PY' || fail "the ElevenLabs stand-in is not planted"
+  # loads: scripts/smoke/mutate.py scripts/fixtures/jarvis/elevenlabs-voices.js -- the scene prepares the private provider and installs its lease preload
+  python3 -B "$checkout/scripts/smoke/mutate.py" --jarvis-elevenlabs-origin "$sandbox" "$elevenlabs_port" || {
+    fail "the ElevenLabs provider copy could not be prepared"; return 1;
+  }
+  python3 - "$checkout/scripts/fixtures/jarvis/elevenlabs-voices.js" "$elevenlabs_port" "$world" \
+    "$origin" "$state/keys.json" "$config" <<'PY' || { fail "the ElevenLabs stand-in is not planted"; return 1; }
 import json, os, sys
-backend, standin, port, mode, origin, keys, world_keys, config = sys.argv[1:]
-providers = os.path.join(backend, "Providers.js")
-text = open(providers).read()
-needle = 'base: "https://api.elevenlabs.io",'
-assert text.count(needle) == 1, "the elevenlabs row's base matches once"
-open(providers, "w").write(text.replace(needle, 'base: "%s",' % origin))
-with open(os.path.join(backend, "jarvisd.js"), "a") as daemon:
-    daemon.write("\nrequire(%s).serve(%s, %s);\n" % (json.dumps(standin), port, json.dumps(mode)))
+standin, port, world, origin, keys, config = sys.argv[1:]
+with open(os.path.join(world, "elevenlabs-preload.js"), "x", encoding="utf-8") as preload:
+    mode = json.dumps(os.path.join(world, "elevenlabs-mode"))
+    preload.write('if (!process.env.JARVIS_TEST_ROOT) throw new Error("elevenlabs-voices: outside-jarvis-world");\n')
+    preload.write(f"require({json.dumps(standin)}).serve({int(port)}, {mode});\n")
 reference = {"provider": "elevenlabs", "account": "personal", "origin": origin,
              "attributes": {"service": "vgs-jarvis", "provider": "elevenlabs", "account": "personal", "origin": origin}}
-for path in (keys, world_keys):
+for path in (keys, os.path.join(world, "keys.json")):
     open(path, "w").write(json.dumps([reference]))
 value = json.load(open(config))
 row = next((r for r in value.setdefault("plugins", []) if r["id"] == "vgs.jarvis"), None)
@@ -114,10 +122,11 @@ open(os.path.join(sys.argv[2],"scenario.json"),"w").write(json.dumps({"start": "
   park_pointer
   elevenlabs_off
   voice_stand_ins_removed
-  cp -- "$saved/Providers.js" "$saved/jarvisd.js" "$backend/"
+  rm -f -- "${world:?}/elevenlabs-preload.js" "$world/elevenlabs-mode"
+  cp -- "$saved/Providers.js" "$backend/"
   cp -- "$saved/shell.json" "$config"
   expect "deliver the settings from before the ElevenLabs voices" ok ipc shell reloadConfig
-  rm -f -- "${state:?}/keys.json" "${state:?}/local-ready.json" "${data:?}/local/scenario.json" "${world:?}/keys.json" "${world:?}/elevenlabs-mode"
+  rm -f -- "${state:?}/keys.json" "${state:?}/local-ready.json" "${data:?}/local/scenario.json" "${world:?}/keys.json"
   [[ ! -e $saved/keys.json ]] || cp -- "$saved/keys.json" "$state/keys.json"
   cp -- "$saved/local-mode" "$world/local-mode"
   rm -rf -- "${saved:?}"

@@ -315,21 +315,23 @@ print(json.dumps([run for run in map(json.loads, sys.stdin) if any(word in metho
 }
 launcher_sleep_rows() { launcher_rows | py_reply 'import json,sys; print(json.dumps([r[1] for r in json.load(sys.stdin) if r[0] == "plugin"]))'; }
 launcher_sleep_restore() {
+  local status=0
   if [[ -n $power_gdbus_saved && -e $power_gdbus_saved/override ]]; then
-    mv -T -- "$power_gdbus_saved/override" "$shim/gdbus"
+    mv -T -- "$power_gdbus_saved/override" "$shim/gdbus" || status=1
   fi
   expect "the sleep menu hides before restoration" ok ipc shell hide overlay vgs.launcher
   expect "Power disables before its transport is restored" ok ipc shell setPluginEnabled vgs.power false
   expect_poll "Power releases its service before transport restoration" False record_exists vgs.power
-  power_logind_stop
-  launcher_restore_shell_config sleep "session sleep"
+  power_logind_stop || status=1
+  launcher_restore_shell_config sleep "session sleep" || status=1
+  return "$status"
 }
 launcher_sleep_menu() {
   local suspend hibernate wanted
   source "$repo/scripts/smoke/power-fakes.sh"
   launcher_save_shell_config sleep
-  power_logind_start
   smoke_row_abandon=(launcher_sleep_restore)
+  power_logind_start
   expect "the session sleep checks own the inert transport" ready power_sleep_transport_ready
   cp -- "$power_gdbus_calls" "$sandbox/launcher-sleep-before-control"
   mv -T -- "$shim/gdbus" "$power_gdbus_saved/override"

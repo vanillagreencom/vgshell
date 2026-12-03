@@ -37,16 +37,6 @@ ps_output=VGS-2242-OUT
 cp -- "$home/.config/vgshell/shell.json" "$ps_world/shell.saved"
 # The mark paints its quadrants red, green, blue and yellow from the top
 # left, so any turn or mirror of a frame moves them.
-python3 - "$repo/scripts/smoke/toplevel/toplevel.c" "$ps_world/mark.c" <<'PY'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-old = 'for (size_t i = 0; i < size / 4; i++) pixels[i] = 0xff336699;'
-assert text.count(old) == 1
-new = ('for (int32_t y = 0; y < height; y++) for (int32_t x = 0; x < width; x++) pixels[(size_t)y * (size_t)width + (size_t)x] = '
-       'y < height / 2 ? (x < width / 2 ? 0xffff0000u : 0xff00ff00u) : (x < width / 2 ? 0xff0000ffu : 0xffffff00u);')
-pathlib.Path(sys.argv[2]).write_text(text.replace(old, new, 1))
-PY
-cc -Wall -Wextra -Werror "$ps_world/mark.c" "$sandbox/xdg-shell-protocol.c" -I"$sandbox" -o "$ps_world/mark" $(pkg-config --cflags --libs wayland-client) || { fail "picked-screen: mark build failed"; return 0; }
 cc -Wall -Wextra -Werror "$ps_fixture/consume.c" -o "$ps_world/consume" $(pkg-config --cflags --libs libpipewire-0.3) || { fail "picked-screen: consumer build failed"; return 0; }
 ps_state="$(mktemp -d "$ps_world/state.XXXXXX")"
 ps_portal_dir="$home/.config/xdg-desktop-portal"
@@ -229,7 +219,7 @@ m = next(m for m in json.load(sys.stdin) if m["name"] == sys.argv[1])
 w, h = (m["height"], m["width"]) if m["transform"] % 2 else (m["width"], m["height"])
 print(round(m["x"] + w / m["scale"] / 2), round(m["y"] + h / m["scale"] / 2))' "$ps_output")
 expect "picked-screen: the cursor moves onto the output" ok hypr eval "hl.dispatch(hl.dsp.cursor.move({ x = $ps_cx, y = $ps_cy }))"
-spawn_display "$ps_out/mark.log" "${shell_env[@]}" -- "$ps_world/mark" smoke.picked-screen-mark "Picked screen mark"
+spawn_display "$ps_out/mark.log" "${shell_env[@]}" -- "$sandbox/toplevel" --quadrants smoke.picked-screen-mark "Picked screen mark"
 ps_mark_pid="$spawn_pid"
 acquire_toplevel "$ps_mark_pid" "$ps_out/mark.log"
 ps_mark_on() { hypr -j clients | py_reply 'import json,sys; print(any(c["class"]=="smoke.picked-screen-mark" and c["mapped"] for c in json.load(sys.stdin)))'; }

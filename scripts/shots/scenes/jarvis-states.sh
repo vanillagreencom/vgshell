@@ -3,41 +3,18 @@
 scene_jarvis-states_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.jarvis vgs.settings vgs.bar; }
 
 # Production views, with the same private Session ports as jarvis-console.
-# State transitions use Service.intent and the shipped say/stop IPC. Only
-# the disposable microphone fact below replaces a UI input; no microphone,
-# playback, provider, account or confirmation action runs.
+# State transitions use Service.intent and the shipped say/stop IPC. The
+# microphone status comes from the private audio server.
 scene_jarvis-states() { # MODE
   local plugin="$repo/shell/plugins/vgs.jarvis" saved="$sandbox/jarvis-states-$1"
-  local gates="$sandbox/jarvis-states-$1-gates" system_mute=false hide_show=false x y box
+  local gates="$sandbox/jarvis-states-$1-gates" hide_show=false x y box
   tree_has shell/plugins/vgs.jarvis/WidgetView.js '"Hide Jarvis"' && hide_show=true
   mkdir -- "$saved"
   cp -- "$plugin/backend/jarvisd.js" "$saved/daemon"
   cp -- "$plugin/backend/ChainedEngine.js" "$saved/engine"
-  cp -- "$plugin/Service.qml" "$saved/service"
   cp -- "$home/.config/vgshell/shell.json" "$saved/config"
   if [[ -f $home/.local/state/vgshell/jarvis/hidden.json ]]; then
     cp -p -- "$home/.local/state/vgshell/jarvis/hidden.json" "$saved/hidden"
-  fi
-  if tree_has shell/plugins/vgs.jarvis/Service.qml 'readonly property var microphoneMute:'; then
-    system_mute=true
-    python3 - "$plugin/Service.qml" <<'PYMIC'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-assert not p.is_symlink()
-s = p.read_text()
-old = '''readonly property var microphoneMute: !Pipewire.ready || microphoneSource === null || !microphoneSource.ready || microphoneSource.audio === null
-        ? { kind: "unavailable" } : { kind: "ready", muted: microphoneSource.audio.muted }'''
-new = '''property var microphoneMute: ({ kind: "ready", muted: false })
-    function captureFixtureMicrophone(value) {
-        microphoneMute = { kind: "ready", muted: value === "true" };
-        return "ok";
-    }'''
-assert s.count(old) == 1
-changed = s.replace(old, new)
-assert changed != s
-p.write_text(changed)
-PYMIC
   fi
   jarvis_setup_requirements
   jarvis_asks_fixture "$checkout"
@@ -78,7 +55,45 @@ else: print(d["state"][sys.argv[1]]["kind"])' "$1"
 rows=[r[2] for r in json.load(sys.stdin) if r[2]["active"]]
 print(rows[0]["phase"] if len(rows)==1 else "absent")'
   }
-  jarvis_capture_microphone() { ipc smoke readInstance service vgs.jarvis microphoneMute | py_reply 'import json,sys; v=json.load(sys.stdin); print(str(v["kind"]=="ready" and v["muted"]).lower())'; }
+  jarvis_capture_microphone() {
+    local reading
+    reading="$(ipc smoke readInstance service vgs.jarvis microphoneMute)" || return
+    if [[ $reading == undefined ]]; then printf 'unsupported\n'; return; fi
+    py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v["muted"]) if v["kind"]=="ready" else v["kind"])' <<<"$reading"
+  }
+  jarvis_capture_microphone_ready() {
+    local reading
+    reading="$(jarvis_capture_microphone)" || return
+    case "$reading" in
+      true|false) printf 'ready\n' ;;
+      *) printf '%s\n' "$reading" ;;
+    esac
+  }
+  jarvis_capture_muted_tip() { # MODE
+    local incoming reply before="$failures" status=0
+    incoming="$(jarvis_capture_microphone)" || return
+    [[ $incoming != unsupported ]] || return 0
+    devices_ready jarvis-states-shot || return 0
+    expect_poll "the private microphone is ready" ready jarvis_capture_microphone_ready || return
+    ((failures == before)) || return 1
+    incoming="$(jarvis_capture_microphone)" || return
+    [[ $incoming == true || $incoming == false ]] || return 1
+    if [[ $incoming == false ]]; then
+      reply="$(ipc vgs.jarvis invoke microphone-mute '')" && [[ $reply == ok ]] || status=1
+    fi
+    if ((status == 0 && failures == before)); then
+      expect_poll "the real service reads the private microphone muted" true jarvis_capture_microphone || status=1
+      expect_poll "the orb reads the muted microphone" 1 ipc smoke layerItemsWith vgs.jarvis Bubble micMuted true || status=1
+    fi
+    if ((status == 0 && failures == before)); then
+      jarvis_capture_tip "$1-microphone-muted" || status=1
+    fi
+    if [[ $incoming == false ]]; then
+      "${shell_env[@]}" wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 || status=1
+      expect_poll "the private microphone's incoming mute is restored" false jarvis_capture_microphone || status=1
+    fi
+    return "$status"
+  }
   jarvis_capture_tip() { # NAME
     hover_widget "Jarvis's state tooltip is reached" vgs.jarvis || return 1
     expect_poll "Jarvis's state tooltip opens" true tooltip_opened vgs.jarvis
@@ -195,13 +210,7 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
     expect_poll "Show restores the listening orb" listening jarvis_capture_look
     take "jarvis-states-$1-shown"
   fi
-  if [[ $system_mute == true ]]; then
-    expect "the private microphone fact becomes muted" ok ipc smoke invokeInstance service vgs.jarvis captureFixtureMicrophone true
-    expect_poll "the real service consumes the muted fact" true jarvis_capture_microphone
-    expect_poll "the real overlay consumes the muted fact" 1 ipc smoke layerItemsWith vgs.jarvis Bubble micMuted true
-    jarvis_capture_tip "$1-microphone-muted"
-    expect "the private microphone fact becomes unmuted" ok ipc smoke invokeInstance service vgs.jarvis captureFixtureMicrophone false
-  fi
+  jarvis_capture_muted_tip "$1" || fail "the private microphone state could not be captured or restored"
   jarvis_capture_stop
   # Older trees unmap the idle conversation. Capture that actual absence,
   # not a replacement orb, beside the branch's persistent idle orb.
@@ -268,7 +277,6 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
   jarvis_asks_restore
   cp -- "$saved/daemon" "$plugin/backend/jarvisd.js"
   cp -- "$saved/engine" "$plugin/backend/ChainedEngine.js"
-  cp -- "$saved/service" "$plugin/Service.qml"
   rm -f -- "$plugin/backend/scripted-fixture.js" "$home/.local/state/vgshell/jarvis/voice-mute.json"
   if [[ $hide_show == true ]]; then
     if [[ -f $saved/hidden ]]; then

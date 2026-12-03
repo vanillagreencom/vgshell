@@ -100,7 +100,7 @@ template() {
   cp -R -- "$repo/.agents/skills/commit-guards/scripts" "$dir/.agents/skills/commit-guards/"
   printf '# kendex-guard-dialect: legacy-glob\n.agents/*\tcopies of checkers, whose citations name their own repository\n' >"$dir/tools/md-excludes"
   printf 'docs/architecture/validation.md\tborrowed citation target, whose links name the full repository\n' >>"$dir/tools/md-excludes"
-  cp -- "$repo/scripts/row_loads.py" "$repo/scripts/qml_controls.py" "$repo/scripts/qml_source.py" "$repo/scripts/shell_source.py" "$repo/scripts/check-smoke-needles.py" "$dir/scripts/"
+  cp -- "$repo/scripts/row_loads.py" "$repo/scripts/qml_controls.py" "$repo/scripts/qml_source.py" "$repo/scripts/shell_source.py" "$dir/scripts/"
   cp -- "$repo/bin/vgshell-scan" "$dir/bin/vgshell-scan"
   cp -- "$repo/bin/lib/dbus_wire.py" "$dir/bin/lib/dbus_wire.py"
   printf '%s\tborrowed reader, whose citations name the full repository\n' bin/vgshell-scan bin/lib/dbus_wire.py 'scripts/qml_*.py' >>"$dir/tools/md-excludes"
@@ -255,9 +255,9 @@ row "product boot selects smoke without harness controls" "$d" 0 "" \
 
 "${base_env[@]}" git -C "$d" restore --worktree -- "$product_panel"
 plant "$d/$product_panel" '// An ordinary comment.' $'/* An ordinary comment\n       on two lines. */'
-row "unreached source comments keep text checks and the needle guard" "$d" 0 "" \
-  whitespace_check md_refs_check 'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' \
-  'python3 scripts/check-smoke-needles.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh' \
+row "unreached source comments select text, keyboard and pointer checks" "$d" 0 "" \
+  whitespace_check md_refs_check 'python3 scripts/check-user-commands.py' \
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh' \
   '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' '!node scripts/check-comment-library.js'
 test_area=qml
 row "explicit QML keeps ordinary source comment reach" "$d" 0 "" 'scripts/qml-smoke.sh'

@@ -3,20 +3,10 @@
 scene_updates-flyout_ships() { ships_plugin vgs.updates; }
 
 scene_updates-flyout_setup() {
-      # Keep refresh admission and every external package tool out of this
-      # visual fixture; the service still owns the published status provider.
-      python3 - "$repo/shell/plugins/vgs.updates/Window.qml" <<'PYOPEN'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); assert not p.is_symlink()
-s = p.read_text(); old = "        refresh();"
-assert s.count(old) == 1
-p.write_text(s.replace(old, ""))
-PYOPEN
       # Each requirement command the shell does not find is stood in, as
       # scene_updates does, so the window is the one a machine with its
-      # tools draws. No step runs one: the window's refresh is removed
-      # above and the service reads the planted snapshot.
+      # tools draws. The fresh cache keeps the startup check from running.
+      local commands command
       commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
         fail "the Updates requirements are unreadable"
       while IFS= read -r command; do
@@ -30,14 +20,65 @@ PYOPEN
       close_notices
 }
 
-# The production flyout over status fixtures, with its open-time refresh
-# removed only in the disposable capture tree, then the window and the
-# terminal plan before an Update that adds the system step. No check or
-# update runs.
+updates_flyout_connectivity() {
+  "${shell_env[@]}" busctl --system call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.DBus.Mock UpdateProperties 'sa{sv}' org.freedesktop.NetworkManager 1 Connectivity u "$1"
+}
+
+updates_flyout_refresh_stamp() { ipc smoke readInstance service vgs.updates failedAt; }
+
+updates_flyout_admission() {
+  local stamp
+  stamp="$(updates_flyout_refresh_stamp)" || return
+  # A previous mode can already have published offline and idle.
+  if [[ ! $stamp =~ ^[0-9]+$ || $stamp == "$1" ]]; then echo pending; return; fi
+  ipc vgs.updates invoke status '' | py_reply 'import json,sys; v=json.load(sys.stdin); print("offline-idle" if v.get("admission")=="offline" and v.get("checking") is False else "pending")'
+}
+
+updates_flyout_open_offline() {
+  local connectivity stamp before="$failures" result=0
+  connectivity="$("${shell_env[@]}" busctl --system --json=short get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Connectivity | py_reply 'import json,sys; v=json.load(sys.stdin); print(v["data"] if v.get("type")=="u" else "unreadable")')" &&
+    [[ $connectivity =~ ^[0-4]$ ]] || { fail "the Updates NetworkManager fixture's Connectivity is unreadable"; return 1; }
+  stamp="$(updates_flyout_refresh_stamp)" &&
+    [[ $stamp =~ ^(-1|[0-9]+)$ ]] || { fail "the Updates refresh stamp is unreadable"; return 1; }
+
+  if updates_flyout_connectivity 1; then
+    if ! expect "Updates opens for its flyout pictures" ok ipc shell summon window vgs.updates '{}' ||
+        ((failures != before)) ||
+        ! expect_poll "the flyout refresh finishes offline before any package check" offline-idle updates_flyout_admission "$stamp" ||
+        ((failures != before)); then
+      # If the stop cannot be proved, keep the mock offline until the
+      # enclosing screenshot world tears it down.
+      stop_shell || return 1
+      result=1
+    fi
+  else
+    fail "the Updates NetworkManager fixture did not become offline"
+    result=1
+  fi
+  updates_flyout_connectivity "$connectivity" || { fail "the Updates NetworkManager fixture's Connectivity could not be restored"; return 1; }
+  return "$result"
+}
+
+updates_flyout_snapshot() {
+  local current reply
+  # The probe wraps the arguments in an object for qs IPC. Archived
+  # services expose acceptText with an extra cached flag.
+  current="$(py_reply 'import json,sys; print(json.dumps({"args": json.load(sys.stdin)["args"][:1]}))' <<<"$1")" || return
+  reply="$(ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$current")" || return
+  if [[ $reply == no-function ]]; then
+    ipc smoke invokeInstanceArgs service vgs.updates acceptText "$1"
+  else
+    printf '%s\n' "$reply"
+  fi
+}
+
+# Capture the production flyout over status fixtures, then the window and
+# terminal plan before an Update that adds the system step.
 scene_updates-flyout() { # MODE
   local mode="$1" state values key value
+  devices_ready updates-flyout || return 0
   expect "the Updates provider is held for flyout pictures" held ipc smoke holdStatus service vgs.updates
-  expect "Updates opens for its flyout pictures" ok ipc shell summon window vgs.updates '{}'
+  shots_baseline_safety updates_flyout_open_offline || return 1
   expect_poll "the Updates flyout maps" open updates_window
   for state in checking available current failed; do
     values="$(python3 - "$checkout/scripts/smoke/fixtures/updates-status.json" "$state" <<'PYSTATE'
@@ -59,10 +100,7 @@ PYSTATE
 )" || { fail "the flyout status fixture is unreadable"; return; }
     while IFS=$'\t' read -r key value; do
       if [[ $key == snapshot ]]; then
-        # invokeInstanceArgs wraps the argument list in an object: qs IPC
-        # strips the brackets of an argument that opens with `[`, as its
-        # Probe.qml header records. The production snapshot judge owns rows.
-        expect "the $state flyout fixture reads its snapshot" true ipc smoke invokeInstanceArgs service vgs.updates acceptText "$value"
+        expect "the $state flyout fixture reads its snapshot" true updates_flyout_snapshot "$value"
       else
         expect "the $state flyout fixture writes $key" ok ipc smoke heldStatusSet "$key" "$value"
       fi
@@ -109,7 +147,7 @@ PYSYSTEMFIRST
 )" || { fail "the system-first status fixture is unreadable"; return; }
     while IFS=$'\t' read -r key value; do
       if [[ $key == snapshot ]]; then
-        expect "the $state system-first fixture reads its snapshot" true ipc smoke invokeInstanceArgs service vgs.updates acceptText "$value"
+        expect "the $state system-first fixture reads its snapshot" true updates_flyout_snapshot "$value"
       else
         expect "the $state system-first fixture writes $key" ok ipc smoke heldStatusSet "$key" "$value"
       fi

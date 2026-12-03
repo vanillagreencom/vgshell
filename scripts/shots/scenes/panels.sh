@@ -79,9 +79,7 @@ scene_panels() { # MODE
 themes_panel_listed() { ipc smoke readInstance panel vgs.themes catalogEntries | py_reply 'import json,sys; t=sys.stdin.read(); print(t.startswith("[") and len(json.loads(t)) > 0)'; }
 
 themes_panel_shown() {
-  local packages
-  packages="$(ipc smoke readInstance panel vgs.themes packages)" || return
-  [[ $packages != absent ]] && echo open || echo closed
+  ipc_visibility open closed smoke readInstance panel vgs.themes packages
 }
 
 themes_panel_last() { ipc smoke readInstance panel vgs.themes last | py_reply 'import json,sys; l=json.load(sys.stdin); print("applying" if l["applying"] else "result" if l["result"] else "none")'; }
