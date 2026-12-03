@@ -202,6 +202,8 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
     jarvis_capture_tip "$1-microphone-muted"
     expect "the private microphone fact becomes unmuted" ok ipc smoke invokeInstance service vgs.jarvis captureFixtureMicrophone false
   fi
+  : >"$gates/final"
+  expect_poll "the scripted turn thinks before Stop" thinking jarvis_capture_state phase
   jarvis_capture_stop
   # Older trees unmap the idle conversation. Capture that actual absence,
   # not a replacement orb, beside the branch's persistent idle orb.
