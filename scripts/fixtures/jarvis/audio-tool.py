@@ -101,15 +101,14 @@ if name == "pw-record":
         written = 0
         while not (home / "capture-ends").exists():
             # capture-speech shapes the level as words with gaps: 40 ms of
-            # digital silence in each 250 ms, the first from 20 ms. A gate
-            # that reads speech as a level above the room's floor hears it;
-            # the constant level without it is a room that never goes quiet.
+            # quiet in each 250 ms, the first from 20 ms. Without gaps, the
+            # stand-in represents a steady room that never goes quiet.
             gap = (home / "capture-speech").exists() and 2 <= written % 25 < 6
-            # capture-room fills every quiet stretch with a steady level
-            # above the cloud gate's quiet-room level: a room that is never
-            # silent, under the words and after them.
-            quiet = b"\0\x08" if (home / "capture-room").exists() else b"\0\0"
-            os.write(1, (quiet if gap or (home / "capture-silent").exists() else b"\0\x40") * 240)
+            # Signed little-endian samples with three of each polarity, so
+            # both the room and speech survive DC removal and 3:2 resampling.
+            quiet = b"\0\x08" * 3 + b"\0\xf8" * 3 if (home / "capture-room").exists() else b"\0\0" * 6
+            voice = b"\0\x40" * 3 + b"\0\xc0" * 3
+            os.write(1, (quiet if gap or (home / "capture-silent").exists() else voice) * 40)
             written += 1
             time.sleep(0.01)  # Synthetic PCM clock, never a real audio device.
     except BrokenPipeError:

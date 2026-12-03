@@ -2777,7 +2777,8 @@ world(async () => {
                 fs.writeFileSync(captureSilence, "", { flag: "wx" });
                 captureSilenceOwned = true;
                 const tail = P.sent(conn).length;
-                const roomTail = Buffer.alloc(PCM_RATE * 2 * P.rate, Buffer.from([0, 8]));
+                const roomPeriod = Buffer.concat([8, 0xf8].map(high => Buffer.alloc(6 * P.rate, Buffer.from([0, high]))));
+                const roomTail = Buffer.alloc(PCM_RATE * 2 * P.rate, roomPeriod);
                 const receivedTail = () => {
                     const pcm = P.sent(conn);
                     return pcm.length >= tail + roomTail.length && pcm.subarray(-roomTail.length).equals(roomTail);

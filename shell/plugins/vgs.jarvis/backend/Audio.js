@@ -63,6 +63,21 @@ function peak(pcm) {
     return most;
 }
 
+// A microphone can add a constant bias to every sample. Measure the peak
+// around the frame's mean so that bias does not raise the gate's room floor.
+// The extrema and the mean need just one scan, and the forwarded PCM is raw.
+function cloudLevel(pcm) {
+    let low = Infinity, high = -Infinity, sum = 0;
+    for (let i = 0; i < pcm.length; i += 2) {
+        const sample = pcm.readInt16LE(i);
+        low = Math.min(low, sample);
+        high = Math.max(high, sample);
+        sum += sample;
+    }
+    const mean = sum / (pcm.length / 2);
+    return Math.max(high - mean, mean - low);
+}
+
 // What a monitor knows before a store names a default, and after the store
 // is removed or replaced. UNSETTLED lists the groups a delta may have removed.
 function noDefaults(id) {
@@ -143,7 +158,7 @@ class Audio {
                         if (capture.gate.tail.length && capture.gate.opening === null) {
                             const bytes = capture.gate.tail;
                             const tail = bytes.subarray(0, bytes.length - bytes.length % 2);
-                            if (tail.length) this.cloudFrame(capture, feed, tail, peak(tail), Math.min(...capture.gate.peaks), capture.gate.origin);
+                            if (tail.length) this.cloudFrame(capture, feed, tail, cloudLevel(tail), Math.min(...capture.gate.peaks), capture.gate.origin);
                         }
                         this.finishCloudInput(capture, feed);
                         result = { speech: capture.gate.committed };
@@ -709,7 +724,7 @@ class Audio {
             if (this.capture !== capture) return false;
             const frame = bytes.subarray(offset, offset + CLOUD_FRAME_BYTES);
             const frameOrigin = offset === 0 ? firstOrigin : origin;
-            const level = peak(frame);
+            const level = cloudLevel(frame);
             gate.peaks[gate.next] = level;
             gate.next = (gate.next + 1) % (CLOUD_FLOOR_FRAMES * 2 / CLOUD_FRAME_BYTES);
             const floor = Math.min(...gate.peaks);
@@ -751,8 +766,8 @@ class Audio {
             ready = feed.writeCaptured ? feed.writeCaptured(frame, origin) : feed.write(frame);
             if (gate.remaining === 0) this.finishCloudInput(capture, feed);
         }
-        // A floor whose required speech peak is beyond signed PCM range
-        // leaves the microphone waiting just as an uninterrupted turn does.
+        // A floor that requires a speech peak above nominal full scale
+        // signals an overloaded room even if the gate never opens.
         gate.open = gate.active || speech > 32768 ? gate.open + samples : 0;
         if (gate.unbroken && gate.open === 0) {
             gate.unbroken = false;

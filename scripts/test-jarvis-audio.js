@@ -246,7 +246,12 @@ function cloudRig(Implementation, mode = "conversation") {
     void closed.then(() => audio.children.delete(child));
     const pcm = value => {
         const bytes = Buffer.alloc(960);
-        for (let at = 0; at < bytes.length; at += 2) bytes.writeInt16LE(value, at);
+        // Alternate the polarity so a level represents sound. The positive
+        // counterpart of the signed minimum saturates at the signed maximum.
+        for (let at = 0; at < bytes.length; at += 4) {
+            bytes.writeInt16LE(value, at);
+            bytes.writeInt16LE(Math.min(-value, 32767), at + 2);
+        }
         return bytes;
     };
     // COUNT 20 ms frames of one level, or the recorder's own read of BYTES.
@@ -303,36 +308,33 @@ async function cloudInput(Implementation = Audio) {
     } finally { finish(); await audio.close("test-end"); }
 }
 
-// Generated stand-in audio, never a recording: a room whose 20 ms peaks
-// vary between 1500 and 2200 of 32768, every one above the quiet-room level,
-// then ten 160 ms voiced bursts with 60 ms gaps over that room, then the
-// room alone. A seeded generator gives every run the same samples. speech is
-// the first voiced sample and the one after the last.
-function roomSpeech() {
+// Generated stand-in audio: ten 160 ms voiced bursts with 60 ms gaps between
+// stretches of room noise. The last stretch ends with a short recorder frame.
+// A seeded generator gives every run the same samples. speech bounds the turn.
+function roomSpeech({ offset = 0, roomMin = 1500, roomRange = 700, voice = 12000 } = {}) {
     const FRAME = PCM_RATE / 50, lead = 60, bursts = 10, tail = 100;
     let seed = 0x2654;
     const random = () => {
         seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
         return (seed >>> 0) / 0x100000000;
     };
-    const samples = new Int16Array((lead + bursts * 11 + tail) * FRAME);
+    const samples = new Int16Array((lead + bursts * 11 + tail) * FRAME + FRAME / 6);
     let room = 0;
     for (let i = 0; i < samples.length; i++) {
         const at = Math.floor(i / FRAME) - lead;
-        if (i % FRAME === 0) room = 1500 + 700 * random();
+        if (i % FRAME === 0) room = roomMin + roomRange * random();
         const voiced = at >= 0 && at < bursts * 11 && at % 11 < 8;
-        samples[i] = Math.round(room * (2 * random() - 1) + (voiced ? 12000 * Math.sin(2 * Math.PI * 150 * i / PCM_RATE) : 0));
+        samples[i] = offset + Math.round(room * (2 * random() - 1) + (voiced ? voice * Math.sin(2 * Math.PI * 150 * i / PCM_RATE) : 0));
     }
     return { pcm: Buffer.from(samples.buffer), speech: [lead * FRAME, (lead + bursts * 11 - 3) * FRAME] };
 }
 
-// A turn spoken over steady room noise louder than the quiet-room level
-// (VGS-2654): the room alone leaves nothing, and the turn ends within a
-// second of the last word. The recorder's reads vary in size and break
-// frames, as a pipe's do.
-async function noisyInput(Implementation = Audio) {
+// A room above the quiet-room level (VGS-2654) or a biased microphone over
+// a quiet room (VGS-2667) still lets the turn through and ends it on a pause.
+// The recorder's reads vary in size and break frames, as a pipe's do.
+async function noisyInput(Implementation = Audio, signal) {
     const { audio, writes, ends, failures, captures, finish, read, open, sent, close } = cloudRig(Implementation);
-    const { pcm, speech } = roomSpeech();
+    const { pcm, speech } = roomSpeech(signal);
     const sizes = [482, 480, 250, 730, 1000];
     let reads = 0;
     const feedTo = (from, to) => {
@@ -345,7 +347,7 @@ async function noisyInput(Implementation = Audio) {
     try {
         await open();
         feedTo(0, speech[0]);
-        assert.equal(writes.length, 0, "a room louder than the quiet-room level stays on this computer");
+        assert.equal(writes.length, 0, "the room before speech stays on this computer");
         feedTo(speech[0], speech[1]);
         assert.equal(ends.length, 0, "the gaps between words end no input");
         const spoken = sent();
@@ -357,6 +359,9 @@ async function noisyInput(Implementation = Audio) {
         feedTo(speech[1] + PCM_RATE, pcm.length / 2);
         assert.equal(ends.length, 1, "the remaining room opens no new turn");
         assert.deepEqual(await close(), { speech: true }, "the ended turn's audio was queued for the provider");
+        assert.equal(ends.length, 1, "a short final room frame opens no new turn at close");
+        assert.ok(Buffer.concat(writes).equals(pcm.subarray(speech[0] * 2, (speech[0] + sent()) * 2)),
+            "speech and its hangover reach the provider as captured");
         assert.deepEqual(captures.map(({ peak, ...facts }) => facts), [{ gen: 3, op: 7, frames: pcm.length / 2, forwarded: sent() }],
             "the room before and after the turn was recorded and never forwarded");
         assert.deepEqual(failures, []);
@@ -501,6 +506,7 @@ async function inside() {
     }
     await cloudInput();
     await noisyInput();
+    await noisyInput(Audio, { offset: -5500, roomMin: 150, roomRange: 100, voice: 4000 });
     await openingSpeech();
     await openingOrigin();
     await unbrokenInput();
