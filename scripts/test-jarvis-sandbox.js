@@ -326,6 +326,21 @@ async function main() {
     // mutation can remove it. This reads the kernel bit and starts no auth.
     const session = js(`process.exit(require("node:fs").readFileSync("/proc/self/stat","utf8").split(" ")[5]===${quoted(fs.readFileSync("/proc/self/stat", "utf8").split(" ")[5])}?0:42)`);
     exited(await run(session), 42);
+    // Check the startup group before bwrap forks and starts the inner session.
+    const sessionProbe = path.join(w.project, "session-probe");
+    fs.writeFileSync(sessionProbe, `#!/usr/bin/python3 -I
+import os, sys
+if os.getsid(0) != os.getpid() or os.getpgrp() != os.getpid():
+    sys.exit(42)
+os.execv(sys.argv[1], sys.argv[1:])
+`, { mode: 0o700 });
+    const probeSession = ["Child.run(binary, args,", `Child.run(${quoted(sessionProbe)}, [binary, ...args],`];
+    const privateSession = async sandbox => exited(await sandbox.run(request(["/usr/bin/true"], w.project), w.roots), 0);
+    await moduleCopy(sourceFile, [probeSession], privateSession);
+    await moduleCopy(sourceFile, [probeSession, ["group: true,", "group: false,"]], async sandbox => {
+        await assert.rejects(() => privateSession(sandbox), assert.AssertionError, "startup-session must turn red");
+        console.log("control=startup-session detected");
+    });
     const device = js('process.exit(require("node:fs").existsSync("/dev/uinput") || require("node:fs").existsSync("/dev/dri") || require("node:fs").existsSync("/dev/snd") ? 0 : 42)');
     exited(await run(device), 42);
     const clean = js('process.exit(["DBUS_SESSION_BUS_ADDRESS","WAYLAND_DISPLAY","HYPRLAND_INSTANCE_SIGNATURE","PULSE_SERVER","VGSHELL_RUNNER_PID","JARVIS_TEST_ROOT"].some(k=>Object.hasOwn(process.env,k))?0:42)');

@@ -146,9 +146,11 @@ function mounts(args, masks, home, cwd) {
  * output and lifetime. Only bwrap's separate status descriptor can establish
  * successful exec. A command cannot hide launch errors with stdout, stderr or
  * its exit code. The outside monitor closes that descriptor before the sandbox
- * child runs. bwrap's die-with-parent ends PID 1, then the kernel ends every
- * descendant, including children which called setsid themselves, so Child
- * ends bwrap alone rather than a process group.
+ * child runs. In Bubblewrap 0.13.1 the namespace init waits for the monitor
+ * before it starts the inner session. Give both a private group at spawn so
+ * cancellation during that wait reaches both. Once running, die-with-parent
+ * ends PID 1 and the kernel cleans up the namespace, including descendants
+ * that created their own sessions.
  */
 async function launch(binary, args, { signal, clock } = {}) {
     let filter;
@@ -157,7 +159,7 @@ async function launch(binary, args, { signal, clock } = {}) {
     let status = "";
     const result = await Child.run(binary, args, {
         env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, limit: LIMIT, deadline: DEADLINE,
-        group: false, extra: 2, signal, clock, attach: (child, end) => {
+        group: true, extra: 2, signal, clock, attach: (child, end) => {
             child.stdio[3].on("data", chunk => {
                 status += chunk.toString("utf8");
                 if (status.length > 8192) end("status-limit");
