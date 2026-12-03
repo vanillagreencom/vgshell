@@ -967,13 +967,21 @@ function echoCancellation(provider, reading) {
     return { setup: setup, route: route };
 }
 
-// The Agent fleet reading (backend/fleet-setup.js status) for HOME, the
-// home folder the setting names or null, and TOOL, the kendex mail tool
-// Home.mailTool finds there or null: hidden while no home is chosen, which
-// the home row covers, done once the tool is found, else wanting the
-// home's setup, whose Jarvis bundle holds the mail tool (fleetRoute).
-function fleetStep(home, tool) {
+var FLEET_WATCH = {
+    running: { tone: "ok", text: "Watch running" },
+    stopped: { tone: "warning", text: "Watch stopped", action: "repairWatch" },
+    absent: { tone: "warning", text: "Watch not installed", action: "repairWatch" },
+    unavailable: { tone: "warning", text: "Cannot check watch", action: "repairWatch" }
+};
+// The package's read-back supplies WATCH only for a satellite home. The
+// other homes keep the mail tool's setup route.
+function fleetStep(home, tool, watch) {
     if (home === null) return { hidden: true };
+    if (watch !== null && watch !== undefined) {
+        if (!Object.prototype.hasOwnProperty.call(FLEET_WATCH, watch))
+            throw new Error("jarvis-setup: fleet-watch=" + watch);
+        return FLEET_WATCH[watch];
+    }
     if (tool !== null) return DONE;
     return { tone: "info", text: "Optional", action: true };
 }
@@ -986,6 +994,7 @@ function fleetStep(home, tool) {
 // behind the requirement notice while one of its tools is missing.
 var FLEET_HOME_FIRST = "Set up this home folder first in [Home folder](page:vgs.jarvis/Setup/setupHome)";
 function fleetRoute(value, homeReady, main) {
+    if (value.action === "repairWatch") return value;
     if (value.hidden === true || value.action !== true) return noAction(value);
     if (!homeReady) return { tone: "info", text: "Needs a Jarvis home", available: false, hint: FLEET_HOME_FIRST };
     return Object.assign({}, value, { action: homeSetupRoute(main) });

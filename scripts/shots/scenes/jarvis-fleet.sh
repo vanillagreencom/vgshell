@@ -39,19 +39,34 @@ const [tree, folder] = process.argv.slice(2);
 const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
 const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
 const gate = load(path.join(tree, "shell/plugins/vgs.jarvis/SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
-// A tree without the step's clone route has no such state to plant.
-if (typeof gate.homeSetupStep === "function")
-    // A tree with the Jarvis package row names the main computer
-    // (SetupGate.copyOf); an older one takes whether there is one.
-    console.log("setupHome\t" + JSON.stringify(gate.readiness({ kind: "answered", causes: ["home=not-set-up"] }, { kind: "ready", path: folder }, undefined,
-        typeof gate.copyOf === "function" ? "jarvis-main" : true).setupHome));
+if (typeof gate.homeSetupStep !== "function") process.exit(0);
+const copy = typeof gate.copyOf === "function" ? "jarvis-main" : true;
+const home = causes => gate.readiness({ kind: "answered", causes }, { kind: "ready", path: folder }, undefined, copy).setupHome;
+console.log("setupHome\t" + JSON.stringify(home(["home=not-set-up"])));
+if (typeof gate.fleetStep === "function") {
+    // Both revisions frame a ready copy with its mail tool. The selected
+    // revision decides whether that row also shows the stopped watch.
+    const tool = path.join(folder, ".agents/skills/mailbox/scripts/lane-mail");
+    console.log("setupHome\t" + JSON.stringify(home([])));
+    console.log("setupFleet\t" + JSON.stringify(gate.fleetRoute(gate.fleetStep(folder, tool, "stopped"), true, true)));
+}
 JSCLONE
-)" || fail "the main computer's Home folder step is unreadable"
-  while IFS=$'\t' read -r key value; do
-    [[ -n $key ]] || continue
+)" || fail "the Jarvis fleet fixture is unreadable"
+  IFS=$'\t' read -r key value <<<"${rows%%$'\n'*}"
+  if [[ -n $key ]]; then
     expect "the main computer's Home folder step publishes" ok ipc smoke heldStatusSet "$key" "$value"
-  done <<<"$rows"
+  fi
   jarvis_label_shot "jarvis-fleet-$1-main" "$(jarvis_status_label setupHome)" 96
+  if [[ $rows == *$'\n'* ]]; then
+    local before="$failures" label
+    while IFS=$'\t' read -r key value; do
+      expect "the satellite watch view publishes $key" ok ipc smoke heldStatusSet "$key" "$value"
+    done <<<"${rows#*$'\n'}"
+    label="$(jarvis_status_label setupFleet)" || fail "the Agent fleet label is unreadable"
+    if [[ $failures == "$before" ]]; then
+      jarvis_label_shot "jarvis-fleet-$1-watch-stopped" "$label" 96
+    fi
+  fi
   settings_close
   expect "the Jarvis console opens on the folder" ok ipc shell summon window vgs.jarvis '{}'
   expect_poll "the Jarvis console maps on the folder" 1 window_count Jarvis

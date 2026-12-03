@@ -17,6 +17,7 @@ const { once } = require("node:events");
 
 const SESSION = ".agents/skills/jarvis/scripts/jarvis-session";
 const MAIL = ".agents/skills/mailbox/scripts/lane-mail";
+const WATCH = ".agents/skills/jarvis/scripts/watch-loop";
 // The git probes judge a folder and change nothing; the steps are what
 // changed it.
 const PROBES = ["rev-parse", "ls-files", "log"];
@@ -75,13 +76,21 @@ if(a[0]==='main-host'&&a[1]==='--get'){if(fault(home,'get-fails')){process.stder
  console.log(JSON.stringify({JARVIS_MAIN_HOST:line?line[1]:''}));process.exit(0);}
 process.exit(2);
 `;
+    const watch = `#!${process.execPath}
+${log}
+const args=process.argv.slice(2), home=args[2];
+log(['${WATCH}',...args]);
+if(args.length!==3||args[0]!=='install'||args[1]!=='--home'||home!==process.cwd())process.exit(2);
+if(fault(home,'fail-watch'))process.exit(43);
+`;
     program("kendex", `${log}
 const a=process.argv.slice(2), home=process.cwd();
 log(['kendex',...a]);
 if(a[0]==='add'){
  if(fault(home,'fail-add'))process.exit(43);
  for(const [file,text,mode] of [['.agents/skills/jarvis/SKILL.md','---\\nname: jarvis\\ndescription: The Jarvis package\\n---\\n',0o644],
-  ['.agents/skills/jarvis/persona.md','# Jarvis persona\\n',0o644],['${SESSION}',${JSON.stringify(session)},0o755],['${MAIL}','#!/bin/sh\\nexit 0\\n',0o755]]){
+  ['.agents/skills/jarvis/persona.md','# Jarvis persona\\n',0o644],['${SESSION}',${JSON.stringify(session)},0o755],['${MAIL}','#!/bin/sh\\nexit 0\\n',0o755],
+  ['${WATCH}',${JSON.stringify(watch)},0o755]]){
   fs.mkdirSync(path.dirname(path.join(home,file)),{recursive:true});fs.writeFileSync(path.join(home,file),text,{mode});}
  fs.writeFileSync(path.join(home,'.kendex-lock.json'),JSON.stringify({version:12,entries:{'skill:jarvis':{kind:'skill',name:'jarvis'}}}));
  process.exit(0);}
@@ -237,7 +246,8 @@ const CASES = {
         w.refused(w.run("setup", lying), "still-missing cause=home=not-set-up", "an init that exits 0 without the starting files fails Setup");
     },
     // The clone: the history alone, then the checkout, its guards armed,
-    // init's state folder, the main-host setting and its read-back.
+    // init's state folder, the main-host setting and its read-back, then
+    // the package's standing watch.
     clone(w) {
         const main = w.main();
         const clone = w.fresh();
@@ -245,9 +255,11 @@ const CASES = {
         w.ok(cloned, "a clone of the main home is set up");
         const set = ["jarvis-session", "main-host", "--set", "main-pc", "--home", clone];
         assert.deepEqual(cloned.steps, [["git", "clone", "--no-checkout", "--", main, clone], ["git", "-C", clone, "reset", "--hard", "--quiet", "HEAD"],
-            ["kendex", "guard", "install"], ["jarvis-session", "init", "--home", clone], set, ["jarvis-session", "main-host", "--get", "--home", clone]],
+            ["kendex", "guard", "install"], ["jarvis-session", "init", "--home", clone], set,
+            ["jarvis-session", "main-host", "--get", "--home", clone], [WATCH, "install", "--home", clone]],
             "the clone runs its steps in D126's order");
-        assert.deepEqual(planned(w, clone, "clone", main, "main-pc"), cloned.steps.slice(0, -1), "the TUI shows the steps the clone runs");
+        assert.deepEqual(planned(w, clone, "clone", main, "main-pc"), [...cloned.steps.slice(0, -2), cloned.steps.at(-1)],
+            "the TUI shows the steps the clone runs");
         assert.equal(fs.existsSync(path.join(clone, ".git", "guards-armed")), true, "its commit guards are armed");
         assert.equal(fs.readFileSync(path.join(clone, ".env.local"), "utf8"), "JARVIS_MAIN_HOST=main-pc\n", "and its main host set");
         assert.doesNotThrow(() => w.Home.judge(clone));
@@ -335,7 +347,8 @@ const CASES = {
         const resumed = w.run("clone", clone, main, "main-pc");
         w.ok(resumed, "the clone resumes");
         assert.deepEqual(resumed.steps, [["kendex", "guard", "install"], ["jarvis-session", "init", "--home", clone],
-            ["jarvis-session", "main-host", "--set", "main-pc", "--home", clone], ["jarvis-session", "main-host", "--get", "--home", clone]],
+            ["jarvis-session", "main-host", "--set", "main-pc", "--home", clone],
+            ["jarvis-session", "main-host", "--get", "--home", clone], [WATCH, "install", "--home", clone]],
             "from the guards, without a second clone");
         for (const fault of ["history-env", "tracked-env"]) {
             const leaked = w.fresh();
@@ -355,10 +368,36 @@ const CASES = {
         const main = w.main();
         const clone = w.fresh();
         w.fault(clone, "set-lost");
-        w.refused(w.run("clone", clone, main, "main-pc"), "main-host-unset cause=read-back", "a main host the package did not keep fails the clone");
+        const lost = w.run("clone", clone, main, "main-pc");
+        w.refused(lost, "main-host-unset cause=read-back", "a main host the package did not keep fails the clone");
+        assert.equal(lost.steps.some(step => step[0] === WATCH), false, "the watch is untouched when the role was not kept");
         const unread = w.fresh();
         w.fault(unread, "get-fails");
-        w.refused(w.run("clone", unread, main, "main-pc"), "main-host-read cause=exit=1", "a failed read-back fails the clone with its exit");
+        const refused = w.run("clone", unread, main, "main-pc");
+        w.refused(refused, "main-host-read cause=exit=1", "a failed read-back fails the clone with its exit");
+        assert.equal(refused.steps.some(step => step[0] === WATCH), false, "the watch is untouched when the role cannot be read");
+    },
+    "clone-watch-repair"(w) {
+        const main = w.main();
+        const clone = w.fresh();
+        const mainHost = "main-pc:/home/you/Jarvis";
+        const install = [WATCH, "install", "--home", clone];
+        w.fault(clone, "fail-watch");
+        const partial = w.run("clone", clone, main, mainHost);
+        assert.equal(partial.code, 4, "Setup can distinguish a failed watch from a failed copy");
+        assert.deepEqual(partial.steps.at(-1), install, "the package refused the watch after the clone");
+        assert.doesNotThrow(() => w.Home.judge(clone), "the copy remains ready after a watch failure");
+
+        w.clear(clone, "fail-watch");
+        assert.deepEqual(planned(w, clone, "watch"), [install], "the repair confirmation shows the same install");
+        const repaired = w.run("repair-watch", clone);
+        w.ok(repaired, "the watch repair keeps the existing copy");
+        assert.deepEqual(repaired.steps, [["jarvis-session", "main-host", "--get", "--home", clone], install],
+            "repair checks the saved role and installs the watch without cloning again");
+
+        const onMain = w.run("repair-watch", main);
+        assert.notEqual(onMain.code, 0, "repair is unavailable on Jarvis main");
+        assert.equal(onMain.steps.some(step => step[0] === WATCH), false, "repair leaves the watch untouched on main");
     }
 };
 

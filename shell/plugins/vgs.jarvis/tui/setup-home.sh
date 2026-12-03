@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The Home folder step's two setup choices, opened from the plugin's
-# published snapshot once gum, node, git, python3 and kendex are found:
+# The Home folder step's setup choices and the Agent fleet step's repair,
+# opened from the plugin's published snapshot:
 #
 #   setup-home.sh new    asks whether Jarvis already runs on another
 #                        computer. If not, it makes the folder the Home
@@ -11,8 +11,10 @@
 #   setup-home.sh clone  makes that folder a private clone of the main
 #                        computer's home. The user types the main computer
 #                        and its home's path, which the Jarvis package keeps
-#                        as this computer's main (main-host --set); VGS
-#                        keeps no copy of it
+#                        as this computer's main (main-host --set), then
+#                        installs the background watch.
+#   setup-home.sh watch  reinstalls and starts the selected satellite
+#                        home's background watch.
 #
 # backend/fleet-setup.js prints the steps (its plan verb), which the screen
 # shows before the user confirms, then runs each in this terminal: git and
@@ -25,7 +27,7 @@ set -euo pipefail
 source "$VGS_TUI_LIB"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/jarvis/setup.log"
 mode="${1:-}"
-[[ $# == 1 && ( $mode == new || $mode == clone ) ]] ||
+[[ $# == 1 && ( $mode == new || $mode == clone || $mode == watch ) ]] ||
   vgs_tui_refuse "$log" 2 "jarvis: fleet-setup=arguments" \
     "Open Set up from the Home folder step on the Jarvis page in Settings." || exit
 lib="$VGS_TUI_LIB"
@@ -73,6 +75,20 @@ show_plan() { # ARG...
   vgs_tui_commands "${steps[@]}"
 }
 
+watch_help="The watch retries requests and collects replies from Jarvis main. It starts when this computer boots and keeps running after you sign out."
+if [[ $mode == watch ]]; then
+  vgs_tui_header "Repair the Jarvis watch" "$watch_help"
+  show_plan watch || exit
+  vgs_tui_confirm "Install and start the watch for $shown?" || exit 130
+  run repair-watch "$home" || {
+    vgs_tui_failed "$log" "The watch repair did not finish. The reason is above." \
+      "Fix the reason and try Repair watch again."
+    exit 1
+  }
+  vgs_tui_success "The Jarvis watch is running."
+  exit 0
+fi
+
 new_home="Set up a new Jarvis home on this computer"
 copy_home="Copy the Jarvis home from the computer where Jarvis runs"
 if [[ $mode == new ]]; then
@@ -104,7 +120,7 @@ fi
 
 vgs_tui_header "Use your Jarvis home from another computer" \
   "Jarvis copies your main computer's home here. Your main Jarvis alone writes memory notes; this copy gets them when it pulls the main home." \
-  "This computer then hands your requests to your main Jarvis."
+  "$watch_help"
 main="$(vgs_tui_input --header "The computer where Jarvis runs, and the path of its Jarvis home there" \
   --placeholder "for example jarvis:$folder")" || exit 130
 [[ -n $main ]] || exit 130
@@ -112,13 +128,18 @@ source_place="$(vgs_tui_input --header "Where to copy the home from, as git clon
 [[ -n $source_place ]] || exit 130
 vgs_tui_text "Jarvis copies the home at $source_place into $shown, which must be a new or empty folder."
 show_plan clone "$source_place" "$main" || exit
-vgs_tui_confirm "Copy your Jarvis home into $shown?" || exit 130
+vgs_tui_confirm "Copy your Jarvis home into $shown and install the background watch?" || exit 130
 status=0
 run clone "$home" "$source_place" "$main" || status=$?
-# fleet-setup.js exits 3 for credentials-committed, once it removed the copy.
+# The backend distinguishes a removed copy from a ready home whose watch
+# failed so the user can retry the step that still needs work.
 if (( status == 3 )); then
   vgs_tui_failed "$log" "Your main Jarvis home's Git history holds its private env file, .env.local, with your keys and passwords." \
     "VGS kept nothing of it on this computer. Remove the file from the main home's history, then try again."
+  exit 1
+elif (( status == 4 )); then
+  vgs_tui_failed "$log" "Your Jarvis home is ready. The background watch setup did not finish." \
+    "Use Repair watch under Agent fleet on the Jarvis Setup tab."
   exit 1
 elif (( status != 0 )); then
   vgs_tui_failed "$log" "VGS did not copy your Jarvis home. The reason is above." \
