@@ -149,7 +149,10 @@ idle_work_gallery() {
   expect_poll "the entire Feedback section with the spinner and indeterminate bar is clipped" True idle_work_gallery_clipped Feedback
   expect_poll "the entire Voice levels section with the orbs is clipped" True idle_work_gallery_clipped "Voice levels"
   expect_poll "the Gallery scrollbar finishes its fade at the top" "$scrollbar_idle" idle_work_gallery_scrollbar
-  expect "the Gallery queues no frames with its animations clipped" 0 idle_work_quiet 0.5 idle_work_gallery_count
+  # The scrollbar's opacity can settle before Qt queues its final frame.
+  before="$(idle_work_counter ipc smoke windowFrames window vgs.gallery)" || return
+  expect_poll "the Gallery queues its post-fade frame" advanced idle_work_advanced "$before" idle_work_gallery_count
+  expect "the Gallery queues no frames with its animations clipped" 0 idle_work_quiet 2 idle_work_gallery_count
 
   ipc smoke revealVoiceOrb window vgs.gallery 0 >/dev/null
   expect_poll "the first voice orb fits in the Gallery clip" True gallery_orb_in_view 0
