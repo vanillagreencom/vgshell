@@ -96,10 +96,12 @@ Item {
     readonly property bool backendAvailable: Networking.backend === NetworkBackendType.NetworkManager
     readonly property bool managed: devices.length === 0 || devices.some(d => d.nmManaged)
     readonly property bool connected: devices.some(d => d.connected && (d.type !== DeviceType.Wifi || (Networking.wifiEnabled && !hotspotOwnsRadio)))
-    // Scans do not change the connected link's identity.
+    // Quickshell's Network.connected follows the active connection on each
+    // device, so switching Wi-Fi on the same adapter clears the memory.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Networking/Network/
     readonly property string portalConnectionKey: devices.filter(d => d.connected &&
         (d.type === DeviceType.Wired || (d.type === DeviceType.Wifi && Networking.wifiEnabled && !hotspotOwnsRadio)))
-        .map(d => d.name).sort().join("\n")
+        .map(d => JSON.stringify([d.name, d.networks.values.filter(n => n.connected).map(n => n.name).sort()])).sort().join("\n")
     property int connectivityGeneration: 0
     property var connectivityRequest: null
     // Quickshell reports the last NetworkManager result before a new check.
@@ -109,12 +111,13 @@ Item {
         Limited: NetworkConnectivity.Limited, Portal: NetworkConnectivity.Portal, Full: NetworkConnectivity.Full
     }))
     property string checkedConnectivity: nativeConnectivity
+    property bool portalRemembered: false
     property string connectivityProblem: ""
     readonly property string state: Logic.state(serviceState, backendAvailable, managed, access,
         connected, checkedConnectivity, Networking.connectivityCheckEnabled,
         Networking.wifiEnabled, wifiDevice !== null)
     readonly property int leaseCount: Object.keys(leases).length
-    readonly property bool portalAvailable: portalConnectionKey !== "" && state === "portal"
+    readonly property bool portalAvailable: portalConnectionKey !== "" && (state === "portal" || (state === "limited" && portalRemembered))
     readonly property bool nmcliPresent: shell !== null && shell.requirements.missing.indexOf("nmcli") === -1
     readonly property var dnsSteps: shell === null ? ({}) : shell.system.state
     readonly property var dns: dnsReading()
@@ -183,7 +186,16 @@ Item {
             return;
         }
         checkedConnectivity = value;
+        rememberPortal();
         connectivityProblem = "";
+    }
+    // Limited means this check detected no portal. Keep an earlier Portal
+    // for the same connected link until NetworkManager reports Full or None.
+    // https://networkmanager.dev/docs/api/latest/nm-dbus-types.html#NMConnectivityState
+    function rememberPortal() {
+        if (!Networking.connectivityCheckEnabled || portalConnectionKey === "" || ["Full", "None"].includes(checkedConnectivity))
+            portalRemembered = false;
+        else if (checkedConnectivity === "Portal") portalRemembered = true;
     }
     Process {
         id: connectivityProbe
@@ -201,6 +213,7 @@ Item {
         function onConnectivityCheckEnabledChanged() {
             root.connectivityGeneration++;
             root.checkedConnectivity = root.nativeConnectivity;
+            root.portalRemembered = false;
             root.connectivityProblem = "";
             Qt.callLater(root.checkConnectivity);
         }
@@ -228,12 +241,14 @@ Item {
     onPortalConnectionKeyChanged: {
         connectivityGeneration++;
         checkedConnectivity = nativeConnectivity;
+        portalRemembered = false;
         connectivityProblem = "";
         Qt.callLater(root.checkConnectivity);
     }
     onNativeConnectivityChanged: {
         connectivityGeneration++;
         checkedConnectivity = nativeConnectivity;
+        rememberPortal();
         connectivityProblem = "";
         Qt.callLater(root.checkConnectivity);
     }
@@ -311,7 +326,10 @@ Item {
         if (scannerDevice !== null) scannerDevice.scannerEnabled = true;
         else if (wifiDevice !== null) wifiDevice.scannerEnabled = false;
     }
-    Component.onCompleted: Logic.attachService(root)
+    Component.onCompleted: {
+        rememberPortal();
+        Logic.attachService(root);
+    }
     Component.onDestruction: {
         Logic.releaseService(root);
         joinFeed = null;

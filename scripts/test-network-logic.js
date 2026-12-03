@@ -34,11 +34,12 @@ function portalSuite(source) {
     const open = source.match(/function openPortal\(\) \{[\s\S]*?\n    \}/);
     const check = source.match(/function checkConnectivity\(\) \{[\s\S]*?\n    \}/);
     const finish = source.match(/function finishConnectivity\(text, code\) \{[\s\S]*?\n    \}/);
+    const remember = source.match(/function rememberPortal\(\) \{[\s\S]*?\n    \}/)?.[0] || "";
     const offered = source.match(/readonly property bool portalAvailable: (.*)/);
     assert.ok(open && check && finish && offered);
-    const offer = new Function("portalConnectionKey", "state", "return " + offered[1]);
+    const offer = new Function("portalConnectionKey", "state", "portalRemembered", "return " + offered[1]);
     for (const [key, state, expected] of [["wlan0", "portal", true], ["wlan0", "limited", false],
-        ["wlan0", "connected", false], ["", "portal", false]]) assert.equal(offer(key, state), expected);
+        ["wlan0", "connected", false], ["", "portal", false]]) assert.equal(offer(key, state, false), expected);
     for (const [available, missing, launchReply, expected] of [
         [false, [], "ok", "refused: portal=unavailable"],
         [true, ["xdg-open"], "ok", "refused: portal=missing-tool"],
@@ -104,22 +105,23 @@ function portalSuite(source) {
     ]) {
         let retries = 0;
         const context = { portalConnectionKey: key, connectivityGeneration: generation, connectivityRequest: request,
-            checkedConnectivity: "Unknown", connectivityProblem: "", Logic: logic, checkConnectivity() {}, console: { warn() {} },
+            checkedConnectivity: "Unknown", portalRemembered: false, connectivityProblem: "", Logic: logic,
+            Networking: { connectivityCheckEnabled: true }, checkConnectivity() {}, console: { warn() {} },
             Qt: { callLater() { retries++; } } };
         context.root = context;
         vm.createContext(context);
-        vm.runInContext(finish[0], context);
+        vm.runInContext(remember + "\n" + finish[0], context);
         context.finishConnectivity(text, code);
         assert.equal(context.checkedConnectivity, expected);
         assert.equal(context.connectivityRequest, null);
         assert.equal(retries, Number(retry));
     }
     const recovery = { portalConnectionKey: "wlan0", connectivityGeneration: 3,
-        connectivityRequest: null, checkedConnectivity: "Portal", connectivityProblem: "",
-        Logic: logic, console: { warn() {} }, Qt: { callLater() {} } };
+        connectivityRequest: null, checkedConnectivity: "Portal", portalRemembered: true, connectivityProblem: "",
+        Logic: logic, Networking: { connectivityCheckEnabled: true }, console: { warn() {} }, Qt: { callLater() {} } };
     recovery.root = recovery;
     vm.createContext(recovery);
-    vm.runInContext(finish[0], recovery);
+    vm.runInContext(remember + "\n" + finish[0], recovery);
     for (const [text, code, expected, failed] of [["", 1, "Portal", true], ["full", 0, "Full", false]]) {
         recovery.connectivityRequest = { key: "wlan0", generation: 3 };
         recovery.finishConnectivity(text, code);
@@ -154,20 +156,67 @@ function portalSuite(source) {
     const seed = source.match(/property string checkedConnectivity: ([^\n]*)/);
     const follow = source.match(/onNativeConnectivityChanged: \{([^]*?)\n    \}/);
     const appears = source.match(/onNmcliPresentChanged: \{([^]*?)\n    \}/);
-    assert.ok(seed && follow && appears);
+    const link = source.match(/readonly property string portalConnectionKey: ([^]*?)\n    property int connectivityGeneration:/);
+    const change = source.match(/onPortalConnectionKeyChanged: \{([^]*?)\n    \}/);
+    const enable = source.match(/function onConnectivityCheckEnabledChanged\(\) \{([^]*?)\n        \}/);
+    assert.ok(seed && follow && appears && link && change && enable);
     assert.equal(new Function("nativeConnectivity", "return " + seed[1])("Portal"), "Portal");
-    const context = { nativeConnectivity: "Portal", checkedConnectivity: "Unknown", connectivityGeneration: 0,
+    const context = { nativeConnectivity: "Unknown", checkedConnectivity: "Unknown", connectivityGeneration: 0,
+        portalConnectionKey: "", portalRemembered: false, Networking: { wifiEnabled: true, connectivityCheckEnabled: true },
         connectivityProblem: "unavailable", nmcliPresent: true, access: "allowed", checks: 0, publish() {},
-        checkConnectivity() {}, Qt: { callLater() { context.checks++; } } };
+        Logic: logic, checkConnectivity() {}, console: { warn() {} }, Qt: { callLater() { context.checks++; } } };
     context.root = context;
     vm.createContext(context);
-    vm.runInContext("function follow() {" + follow[1] + "}\nfunction appears() {" + appears[1] + "}", context);
-    for (const result of ["Portal", "Full", "Limited"]) {
-        context.nativeConnectivity = result;
+    vm.runInContext([remember, finish[0], `function follow() {${follow[1]}}`, `function appears() {${appears[1]}}`,
+        `function changeLink() {${change[1]}}`, `function enableChecks() {${enable[1]}}`].join("\n"), context);
+    const linkKey = new Function("devices", "DeviceType", "Networking", "hotspotOwnsRadio", "return " + link[1]);
+    function join(name) {
+        const devices = name === "" ? [] : [{ name: "wlan0", type: "wifi", connected: true, networks: { values: [{ name, connected: true }] } }];
+        context.portalConnectionKey = linkKey(devices, { Wifi: "wifi", Wired: "wired" }, context.Networking, false);
+        context.changeLink();
+    }
+    function current() {
+        const state = logic.state("running", true, true, "allowed", context.portalConnectionKey !== "", context.checkedConnectivity,
+            context.Networking.connectivityCheckEnabled, true, true);
+        return [state, offer(context.portalConnectionKey, state, context.portalRemembered)];
+    }
+    function native(reading) {
+        context.nativeConnectivity = reading;
         context.follow();
+    }
+    join("Hotel Wi-Fi");
+    for (const [result, state, visible] of [["Portal", "portal", true], ["Limited", "limited", true],
+        ["Full", "connected", false], ["Limited", "limited", false]]) {
+        native(result);
         assert.equal(context.checkedConnectivity, result);
         assert.equal(context.connectivityProblem, "");
+        assert.deepEqual(current(), [state, visible], `Sign in after a native ${result} result`);
     }
+    for (const [result, state, visible] of [["portal", "portal", true], ["limited", "limited", true], ["full", "connected", false]]) {
+        context.connectivityRequest = { key: context.portalConnectionKey, generation: context.connectivityGeneration };
+        context.finishConnectivity(result, 0);
+        assert.deepEqual(current(), [state, visible], `Sign in after an explicit ${result} result`);
+    }
+    native("Portal");
+    const hotelKey = context.portalConnectionKey;
+    context.connectivityRequest = { key: hotelKey, generation: context.connectivityGeneration };
+    join("Office Wi-Fi");
+    assert.notEqual(context.portalConnectionKey, hotelKey, "two networks on the same Wi-Fi adapter have distinct keys");
+    context.finishConnectivity("portal", 0);
+    native("Limited");
+    assert.deepEqual(current(), ["limited", false], "a replacement link inherits neither the earlier Portal nor its late probe");
+    native("Portal");
+    join("");
+    join("Office Wi-Fi");
+    native("Limited");
+    assert.deepEqual(current(), ["limited", false], "rejoining after disconnect starts with no portal memory");
+    native("Portal");
+    for (const enabled of [false, true]) {
+        context.Networking.connectivityCheckEnabled = enabled;
+        context.enableChecks();
+    }
+    native("Limited");
+    assert.deepEqual(current(), ["limited", false], "disable and enable clears earlier Portal evidence");
     context.checks = 0;
     context.appears();
     assert.equal(context.checks, 1);
