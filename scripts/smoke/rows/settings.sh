@@ -26,6 +26,8 @@
 # dialog and opens Sounds in the System window. A summon that names a tab
 # opens the plugin page on that tab. A Settings copy that drops both is
 # the control.
+# A Setup reference on the plugin being edited waits for the unsaved edit
+# prompt. Cancel keeps the draft and the warning's exact retry destination.
 # The Bar's Open with select reads the browser profiles when it opens, and
 # a calendar day opens in the profile chosen.
 # The disabled Jarvis page's Home folder field, fed by the homes Jarvis
@@ -1532,6 +1534,78 @@ expect_poll "the typed custom device saves" '"hw:2"' user_device
 expect_poll "the saved custom device reads as Custom… with its text in the editor" '[[2, "Custom\u2026", "hw:2", true], [true, "hw:2"]]' device_custom_state
 expect "the user can return to automatic selection from a custom device" chosen choose_device 0
 expect_poll "automatic selection stores the empty string again" '""' user_device
+
+setup_edit_prompt() { ipc smoke dialogCard window vgs.settings | jq -c .shown; }
+setup_retry_links() {
+  ipc smoke itemValues window vgs.settings LinkText visible,text,links | jq -c '[
+    .[] | select(.visible) | .text as $text | .links[]
+    | select(.page == "acme.status" and .tab == "Setup/check") | [$text, .words]
+  ]'
+}
+setup_retry_count() { setup_retry_links | jq length; }
+setup_retry_press() {
+  local link line words shown
+  link="$(setup_retry_links | jq -er 'if length == 1 then .[0] | @tsv else empty end')" || return 1
+  IFS=$'\t' read -r line words <<<"$link" || return 1
+  # Focusing the Device draft can scroll the page-head reply out of view.
+  shown="$(ipc smoke revealText window vgs.settings LinkText "$line")" || return 1
+  [[ $shown == unscrolled || $shown =~ ^[0-9.]+$ ]] || return 1
+  click_link Plugins vgs.settings "$line" "$words"
+}
+
+# The summon callback belongs to the request that the edit prompt holds.
+device_changes="$(config_changes)" || fail "configuration counter unreadable before the Setup navigation checks"
+expect "Custom opens for the Setup summon draft" chosen choose_device 2
+expect "the Device editor holds a draft for the Setup summon" edited edit_device_custom "hw:3"
+expect "the same-plugin Setup summon is accepted" ok ipc smoke setupNavigation acme.status check
+expect "the same-plugin Setup summon has no completion before the answer" '' ipc smoke setupNavigationReply
+expect_poll "the same-plugin Setup summon shows the edit prompt" true setup_edit_prompt
+expect "the Setup summon waits on the source Settings tab" '"acme.status/Settings"' settings_shown
+expect "the summon prompt takes the Cancel answer" '' ipc smoke invokeInstance window vgs.settings answer cancel
+expect_poll "the same-plugin Setup caller receives cancellation" 'refused: page-open=cancelled' ipc smoke setupNavigationReply
+expect_poll "Cancel closes the summon prompt" false setup_edit_prompt
+expect "the same-plugin summon leaves the Device draft in place on Cancel" '[true, "hw:3"]' device_custom
+expect "the same Setup summon is accepted again" ok ipc smoke setupNavigation acme.status check
+expect "the retry also waits for the answer" '' ipc smoke setupNavigationReply
+expect_poll "the retry shows the edit prompt again" true setup_edit_prompt
+expect "the summon prompt takes the Discard answer" '' ipc smoke invokeInstance window vgs.settings answer discard
+expect_poll "the retried Setup caller receives success after Discard" ok ipc smoke setupNavigationReply
+expect_poll "the retried summon reveals the exact Check row" True setup_warning_destination
+expect "Discard in the summon prompt writes no configuration" "$device_changes" config_changes
+settings_tab_click Settings || fail "the click back to Settings after the Setup summon failed"
+expect_poll "Settings is shown again before opening the warning" '"acme.status/Settings"' settings_shown
+
+# The warning uses the page's own link route. Its refusal keeps a real link
+# that can retry the original target after the user cancels the prompt.
+expect "Custom opens for the warning link draft" chosen choose_device 2
+expect "the Device editor holds a draft for the warning link" edited edit_device_custom "hw:4"
+settings_press --type IconButton "Setup needed for Device" SettingField Device || fail "the warning could not be reopened with a draft"
+expect_poll "the warning draws its Setup link over the draft" linked setup_warning_read
+setup_warning_follow || fail "the warning's Setup link could not be clicked with a draft"
+expect_poll "handing off to the edit prompt unmaps the warning" absent setup_warning_read
+expect_poll "the warning's Setup link opens the edit prompt" true setup_edit_prompt
+expect "the warning's link waits on Settings" '"acme.status/Settings"' settings_shown
+expected_errors+=('settings: acme\.status/action:setup-link refused: page-open=cancelled')
+expect_poll "the edit prompt receives the keyboard from the warning" true ipc smoke activeFocusWithin window vgs.settings Dialog
+type_keys -k Escape || fail "sending Escape to the warning link's edit prompt failed"
+expect_poll "Escape closes the warning link's edit prompt" false setup_edit_prompt
+expect_poll "the page shows a retry link to Setup/Check" 1 setup_retry_count
+expect "the warning's link leaves the Device draft in place on Cancel" '[true, "hw:4"]' device_custom
+expect "the Device draft takes focus for saving" edited edit_device_custom "hw:4"
+type_keys -k Return || fail "sending Return to save the Device draft failed"
+expect_poll "saving commits the Device draft" '"hw:4"' user_device
+expect "saving the draft keeps the Setup retry available" 1 setup_retry_count
+device_changes="$(config_changes)" || fail "configuration counter unreadable before retrying Setup"
+expect "the Device editor holds another draft for the retry link" edited edit_device_custom "hw:5"
+setup_retry_press || { fail "the exact Setup retry link could not be clicked"; return 1; }
+expect_poll "the retry link opens the edit prompt again" true setup_edit_prompt
+click_scoped_in window:Plugins window vgs.settings Dialog "Save your changes?" Button Discard || fail "the click on Discard for the retry link failed"
+expect_poll "the retry link reveals the exact Check row after Discard" True setup_warning_destination
+expect_poll "the retry link disappears after reaching Setup" 0 setup_retry_count
+expect "Discard from the warning link writes no configuration" "$device_changes" config_changes
+settings_tab_click Settings || { fail "the click back to Device Settings after the retry failed"; return 1; }
+expect "the user restores the automatic Device selection after the Setup checks" chosen choose_device 0
+expect_poll "the restored Device setting stores the empty string" '""' user_device
 
 # Preset fields: the Clock format is a datetime preset Select with a
 # trailing Custom… entry. Presets write their stable format string. Custom…

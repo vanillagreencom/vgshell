@@ -901,9 +901,10 @@ Item {
         const route = Logic.clickRoute(choice, entry);
         if (route === "page") {
             const target = Logic.pageTarget(entry.hintPage);
-            // A file reference ends after the core read the file, so the
-            // card leaves or stays at that end, not at the click.
-            return shell.surfaces.openPage(target.page, target.tab, end => openEnded(key, end)) === "ok";
+            return shell.surfaces.openPage(target.page, target.tab, end => {
+                if (PageReference.file(target.page) !== "") openEnded(key, end);
+                else if (end === "ok") leaveChosen(key, "invoke");
+            }) === "ok";
         }
         if (route === "open") return openEnded(key, shell.tui.run("open", [entry.hintOpen]));
         if (route === "dismiss") {

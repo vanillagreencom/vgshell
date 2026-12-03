@@ -347,11 +347,11 @@ FocusScope {
     }
 
     // Keep one manager reply under STEP, a stepKey, and answer it.
-    function keep(step, reply) {
+    function keep(step, reply, destination) {
         const next = Object.assign({}, replies);
         if (Reply.isOk(reply)) delete next[step];
         else {
-            next[step] = Reply.line(reply, plugins);
+            next[step] = Reply.line(reply, plugins, undefined, destination);
             console.warn("settings: " + step + " " + reply);
         }
         replies = next;
@@ -371,7 +371,6 @@ FocusScope {
         // Each open reads the system again: a scan asked for while one runs
         // starts when it ends, so `ok` and `busy` both mean a fresh one.
         shell.manager.rescan();
-        const setup = payload.tab !== undefined && PageReference.place(payload.tab).tab === "Setup";
         const place = () => {
             sliding = false;
             notice = "";
@@ -382,19 +381,17 @@ FocusScope {
             } else show(payload.plugin, Qt.OtherFocusReason, payload.tab);
             Qt.callLater(() => { root.sliding = true; });
         };
-        // A summon of the page already shown leaves nothing.
-        if (page !== "" && payload.plugin === page) {
+        // A bare summon of the current plugin refreshes it in place.
+        if (done === undefined && payload.tab === undefined && payload.plugin === page) {
             cancelLeave();
             place();
-            if (done !== undefined) done("ok");
             return "ok";
         }
         leave(() => {
             const missing = payload.plugin !== undefined && rowOf(payload.plugin) === null;
             place();
-            if (setup && done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
-        }, !setup || done === undefined ? undefined : reason => done("refused: page-open=" + reason));
-        if (!setup && done !== undefined) done("ok");
+            if (done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
+        }, done === undefined ? undefined : reason => done("refused: page-open=" + reason));
         return "ok";
     }
 
@@ -418,16 +415,21 @@ FocusScope {
 
     // Open the page of plugin `id` on `tab`, a tab's text, Settings when
     // none is named or the page has no such tab; answers `ok`,
-    // `unknown: <id>`, or `refused: unsaved=<page>` while the prompt asks
-    // about the shown page's unsaved edit first.
-    function openPlugin(id, reason, tab) {
+    // `unknown: <id>`, or `refused: unsaved=<page>` while the prompt asks.
+    // A reference passes `done(source, outcome)` to receive the answer
+    // after that prompt, including on a link within the shown plugin.
+    function openPlugin(id, reason, tab, done) {
         if (rowOf(id) === null) return "unknown: " + id;
-        if (id === page) {
+        if (id === page && done === undefined) {
             show(id, reason, tab);
             return "ok";
         }
         const from = page;
-        return leave(() => show(id, reason, tab)) ? "ok" : "refused: unsaved=" + from;
+        const accepted = leave(() => {
+            show(id, reason, tab);
+            if (done !== undefined) done(from, "ok");
+        }, done === undefined ? undefined : refusal => done(from, "refused: page-open=" + refusal));
+        return accepted || done !== undefined ? "ok" : "refused: unsaved=" + from;
     }
 
     // Open the page of plugin `id` as its row of the list does: on Setup
@@ -545,16 +547,18 @@ FocusScope {
 
     // The step key of a page action that is neither a screen nor a status
     // entry's: "enable", Turn on and the Enabled switch, "tools", the
-    // requirement notice, or "retry", a failed install's Try again. The
+    // requirement notice, "retry", a failed install's Try again, or
+    // "setup-link", the page's Setup navigation. The
     // colon keeps it apart from a status key.
     function actionKey(kind) {
         return "action:" + kind;
     }
 
     // Every refusal the page head shows once: the plugin's own, kept under
-    // its id, then Turn on's and the notice's.
+    // its id, then its separate action replies.
     function headReplies(id) {
-        return [replyOf(id), replyOf(id, actionKey("enable")), replyOf(id, actionKey("tools")), replyOf(id, actionKey("retry"))].filter(reply => reply !== "");
+        return [replyOf(id), replyOf(id, actionKey("enable")), replyOf(id, actionKey("tools")),
+            replyOf(id, actionKey("retry")), replyOf(id, actionKey("setup-link"))].filter(reply => reply !== "");
     }
 
     // Open plugin `id`'s setup screen `name`, a TUI its manifest lists,
@@ -581,7 +585,7 @@ FocusScope {
     // Open what a hint's or an info's reference names (LinkText): a file
     // reference's path (PageReference.file) through the core edit route,
     // `shell.tui.edit`, else plugin `id`'s page on `tab`, Settings for "",
-    // as openPlugin does; answers its reply. A pane plugin opens in the
+    // after the edit prompt resolves. A pane plugin opens in the
     // panes holder unless the reference explicitly names Setup or Settings/Keys.
     // A reference to a plugin that is not
     // listed opens nothing.
@@ -594,7 +598,10 @@ FocusScope {
         }
         const row = rowOf(id);
         if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);
-        const reply = openPlugin(id, reason, tab === "" ? undefined : tab);
+        const destination = PageReference.place(tab).tab === "Setup" ? { page: id, tab: tab } : undefined;
+        const reply = openPlugin(id, reason, tab === "" ? undefined : tab, (source, outcome) => {
+            if (destination !== undefined) keep(stepKey(source, actionKey("setup-link")), outcome, destination);
+        });
         if (reply.startsWith("unknown: ")) console.warn("settings: page link " + reply);
         return reply;
     }

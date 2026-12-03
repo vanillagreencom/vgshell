@@ -418,7 +418,7 @@ FocusScope {
                 onApply: value => choiceField.apply(value)
                 onOpenLink: link => choiceField.openLink(link)
                 onOpenPage: (id, tab) => choiceField.openPage(id, tab)
-                onSetupActivated: (id, tab, reason) => page.panel.keep(id, page.panel.openPage(id, tab, reason))
+                onSetupActivated: (id, tab, reason) => page.panel.openPage(id, tab, reason)
                 onChoicesWanted: choiceField.choicesWanted()
                 onAddWanted: choiceField.addWanted()
                 onPreviewWanted: value => choiceField.previewWanted(value)

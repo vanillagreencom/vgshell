@@ -501,7 +501,7 @@ try {
         controls++;
     }
     for (const [needle, replacement] of [
-        ["next[step] = Reply.line(reply, plugins);", "next[step] = reply;"],
+        ["next[step] = Reply.line(reply, plugins, undefined, destination);", "next[step] = reply;"],
         ["notice = Reply.line(reply);", 'notice = Reply.isOk(reply) ? "" : reply;'],
         ['root.keep(step, result.ok ? "ok" : "refused: secret write failed " + result.reason);', 'root.keep(step, "ok");'],
         ['return "tui:" + name;', 'return name;'],
