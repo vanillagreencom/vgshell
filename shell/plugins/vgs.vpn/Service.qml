@@ -274,11 +274,11 @@ Item {
         } else readProfiles();
     }
     function refresh(editedUuid) {
-        // A pane open or activation passes an empty UUID to read metadata;
+        // A view lease or activation passes an empty UUID to read metadata;
         // an editor handoff passes its UUID to also forget learned failures.
         // Invalidation lives here even if that pane is then destroyed.
         // An in-flight detail read coalesces a new read through readDetails.
-        // A pane open also probes the kill switch step, so a setup or undo
+        // A view open also probes the kill switch step, so a setup or undo
         // run outside VGS, as in a terminal, reads here.
         if (editedUuid === "") probeSystem();
         failures = Logic.afterRescan(failures, editedUuid);
@@ -294,15 +294,13 @@ Item {
     function lease(arg) {
         const request = JSON.parse(arg);
         if (typeof request.id !== "string" || request.id === "" || typeof request.open !== "boolean") return "refused: lease=value";
+        const held = Object.prototype.hasOwnProperty.call(leases, request.id);
+        if (held === request.open) return "ok";
         const next = Object.assign({}, leases);
         if (request.open) next[request.id] = true;
         else delete next[request.id];
         leases = next;
-        if (request.open) {
-            readProfiles();
-            readKillSwitch();
-        }
-        return "ok";
+        return request.open ? refresh("") : "ok";
     }
 
     // Read one bounded public inventory while a VPN view is open. No

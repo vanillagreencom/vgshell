@@ -10,7 +10,7 @@ Item {
     required property var controller
     property string opened: ""
     property var catalog: ({ kind: "closed" })
-    property var value: ({ phase: "closed", problem: "", suggestion: null, suggestionProblem: "" })
+    property var value: ({ phase: "closed", problem: "", suggestion: null, suggestionProblem: "", targetRefused: false })
     property var operation: null
     property var target: null
     readonly property bool changing: operation !== null
@@ -23,8 +23,19 @@ Item {
     property string suggestionProblem: ""
 
     function publish(phase, problem) {
-        value = { phase: phase, problem: problem || "", suggestion, suggestionProblem };
+        value = { phase: phase, problem: problem || "", suggestion, suggestionProblem, targetRefused: opened !== "" && target === null };
         return controller.report("nordState", value);
+    }
+    function refuseTarget() {
+        target = null;
+        pendingScope = null;
+        scope = null;
+        suggestion = null;
+        suggestionProblem = "";
+        if (step === "suggestion" && worker.running) worker.signal(9);
+        const problem = Logic.nordProblem("target");
+        if (changing) finish(problem);
+        else publish("failed", problem);
     }
     function request(request) {
         if (request.kind === "profile") {
@@ -70,7 +81,7 @@ Item {
             return "ok";
         }
         if (request.kind === "suggest") {
-            if (request.id !== opened || opened === "" || catalog.kind !== "ready" || changing) return "refused: nord=state";
+            if (request.id !== opened || opened === "" || target === null || catalog.kind !== "ready" || changing) return "refused: nord=state";
             const country = catalog.rows.find(row => row.id === request.countryId);
             if (!country || (request.regionId !== 0 && !country.subdivisions.some(row => row.id === request.regionId))) return "refused: nord=scope";
             const next = { countryId: country.id, regionId: request.regionId };
@@ -81,12 +92,12 @@ Item {
             else suggest(next);
             return "ok";
         }
-        if (request.kind !== "city" || opened === "" || catalog.kind !== "ready") return "refused: nord=state";
+        if (request.kind !== "city" || opened === "" || target === null || catalog.kind !== "ready") return "refused: nord=state";
         if (changing || controller.changeBusy || (worker.running && step !== "suggestion")) return "busy";
         if (controller.killReady && controller.killFile.kind !== "valid" && controller.killFile.kind !== "missing") return "refused: nord=kill-switch";
         const uuid = target.uuid;
         if (controller.shell.settings.nordProfile !== target.saved || controller.nordProfile.uuid !== uuid) {
-            publish("failed", Logic.nordProblem("target"));
+            refuseTarget();
             return "ok";
         }
         const row = controller.profiles.rows.find(candidate => candidate.uuid === uuid && candidate.type === "wireguard");
@@ -159,6 +170,9 @@ Item {
             return;
         }
         if (step === "suggestion") {
+            // A refused target stays refused even if its canceled lookup
+            // produces a complete answer before the signal reaches it.
+            if (target === null) { step = ""; return; }
             if (changing) {
                 scope = null;
                 beginChange();
@@ -186,14 +200,14 @@ Item {
             const listing = Logic.list(code, text);
             const key = Logic.detailsKey(listing);
             if (listing.state !== "available" || key === "" || listing.count !== listing.rows.length) {
-                finish(Logic.nordProblem("target"));
+                refuseTarget();
                 return;
             }
             operation = Object.assign({}, operation, { fresh: { listing, key } });
             run("profile-details", Logic.detailsArgv(key));
         } else if (step === "profile-details") {
             const details = Logic.details(code, text, operation.fresh.key);
-            if (details === null) { finish(Logic.nordProblem("target")); return; }
+            if (details === null) { refuseTarget(); return; }
             operation = Object.assign({}, operation, { fresh: { listing: operation.fresh.listing, details } });
             run("peer", Logic.nordPeerArgv(operation.uuid));
         } else if (step === "peer") {
@@ -203,7 +217,11 @@ Item {
             const plan = Logic.nordWritePlan(operation, controller.shell.settings.nordProfile, operation.fresh, text, operation.server,
                 controller.killReady && controller.killFile.kind === "valid" && controller.killFile.mode !== "off"
                 && controller.killFile.meantOn.toLowerCase() === operation.uuid, controller.nordInventory);
-            if (plan.kind !== "ready") { finish(Logic.nordProblem(plan.reason === "target" ? "target" : "peer")); return; }
+            if (plan.kind !== "ready") {
+                if (plan.reason === "target") refuseTarget();
+                else finish(Logic.nordProblem("peer"));
+                return;
+            }
             operation = Object.assign({}, operation, { plan: plan, endpoint: /(?:^| )endpoint=([^ ]+)/.exec(plan.argv[6])[1] });
             run("modify", plan.argv);
         } else if (code !== 0) finish(Logic.nordProblem(step));

@@ -26,6 +26,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugi
 const serviceSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
 const bodySource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
 const nordSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/NordLocation.qml"), "utf8");
+const nordSectionSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/NordSection.qml"), "utf8");
 const leakSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/LeakCheck.qml"), "utf8");
 const portalSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/PortalSignIn.qml"), "utf8");
 const wiredSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/WiredIdentity.qml"), "utf8");
@@ -411,7 +412,7 @@ function nordLocationSuite(logic) {
 }
 // Drive the picker's request and completion handlers, with only the
 // process signals and plugin status writer replaced by stand-ins.
-function nordSuggestionLifetime(logic, source = nordSource) {
+function nordHandlers(logic, source = nordSource) {
     const calls = [];
     const owner = {
         opened: "fixture-picker", target: { uuid: HOME, saved: HOME },
@@ -425,17 +426,21 @@ function nordSuggestionLifetime(logic, source = nordSource) {
             changeBusy: false, killReady: false, killStep: { state: "absent" },
             report(key, value) { calls.push([key, plain(value)]); return true; }
         },
-        deadline: { stop() {} },
+        deadline: { stop() {} }, retry: { stop() {} }, allowanceDeadline: { stop() {} },
         run(next, argv) { owner.step = next; owner.worker.running = true; calls.push([next, new URL(argv.at(-1)).search]); }
     };
     for (const [name, params] of [["publish", "phase, problem"], ["request", "request"], ["suggest", "next"],
-        ["ended", "code, text"], ["beginChange", ""]]) {
-        const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}"));
+        ["ended", "code, text"], ["beginChange", ""], ["refuseTarget", ""], ["finish", "problem"]]) {
+        const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
         assert.ok(body);
         const run = new Function("Logic", "owner", "args",
             "with (owner) { return (function(" + params + ") {" + body[1] + "})(...args); }");
         owner[name] = (...args) => run(logic, owner, args);
     }
+    return { owner, calls };
+}
+function nordSuggestionLifetime(logic, source = nordSource) {
+    const { owner, calls } = nordHandlers(logic, source);
     const suggest = regionId => owner.request({ kind: "suggest", id: owner.opened, countryId: 228, regionId });
     const complete = (code, body) => { owner.worker.running = false; owner.ended(code, body); };
     assert.equal(suggest(0), "ok");
@@ -450,6 +455,70 @@ function nordSuggestionLifetime(logic, source = nordSource) {
     assert.deepEqual(effects.map(value => value === "cancel" ? value : value[0]), ["suggestion", "suggestion", "cancel", "cancel", "recommendation"]);
     assert.equal(new URLSearchParams(effects.at(-1)[1]).get("filters[country_city_id]"), "8741960");
     assert.ok(calls.filter(Array.isArray).every(value => value[0] !== "nordCountries"), "scope changes never publish the catalog");
+}
+
+function nordRefusalLifetime(logic, source = nordSource) {
+    const { owner, calls } = nordHandlers(logic, source);
+    const suggest = regionId => owner.request({ kind: "suggest", id: owner.opened, countryId: 228, regionId });
+    const change = () => owner.request({ kind: "city", countryId: 228, subdivisionId: 44, cityId: 8741960 });
+    assert.equal(suggest(0), "ok");
+    assert.equal(suggest(44), "ok");
+    owner.controller.shell.settings.nordProfile = LAB;
+    assert.equal(change(), "ok");
+    const failure = owner.value;
+    assert.equal(failure.targetRefused, true);
+    assert.notEqual(failure.problem, "");
+    assert.equal(owner.pendingScope, null);
+    owner.worker.running = false;
+    owner.ended(0, text("nord-recommendation-phoenix.json"));
+    assert.equal(owner.value, failure, "a late success must not publish after target refusal");
+    assert.deepEqual(calls.filter(row => Array.isArray(row) && row[0] === "suggestion").length, 1);
+    owner.controller.shell.settings.nordProfile = HOME;
+    assert.equal(change(), "refused: nord=state", "restoring the choice must not rearm the open picker");
+    assert.equal(suggest(44), "refused: nord=state");
+    assert.equal(owner.request({ kind: "close", id: owner.opened }), "ok");
+    assert.equal(owner.request({ kind: "open", id: "next-picker" }), "ok");
+    assert.equal(owner.value.targetRefused, false);
+    assert.equal(owner.value.phase, "loading");
+}
+
+function nordCatalogLifetime(logic, source = nordSectionSource) {
+    const base = logic.nordCatalog(0, text("nord-countries.json")).rows;
+    let reads = 0;
+    const owner = {
+        get shell() { return { status: { get values() { return { get nordCountries() { reads++; return plain(base); } }; } } }; },
+        opened: false, catalog: null, state: { phase: "ready" }, openId: "view",
+        countryId: 228, regionId: 0, cityId: 0, replied() {}, call() { return "ok"; }
+    };
+    for (const [name, params] of [["syncPicker", ""], ["close", "restore"]]) {
+        const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
+        assert.ok(body);
+        const run = new Function("owner", "args", "with (owner) { return (function(" + params + ") {" + body[1] + "})(...args); }");
+        owner[name] = (...args) => run(owner, args);
+    }
+    owner.syncPicker();
+    assert.equal(reads, 0);
+    owner.opened = true;
+    owner.state = { phase: "loading" };
+    owner.syncPicker();
+    assert.equal(reads, 0);
+    owner.state = { phase: "ready" };
+    owner.syncPicker();
+    const snapshot = owner.catalog;
+    assert.equal(reads, 1);
+    assert.equal(logic.nordChoices(snapshot, []).rows[0].id, 228);
+    owner.state = { phase: "ready", suggestion: { countryId: 228, requestedRegion: 0, regionId: 44, cityId: 8741960 } };
+    owner.syncPicker();
+    assert.equal(owner.cityId, 8741960);
+    owner.state = { phase: "ready", suggestionProblem: "fixture" };
+    owner.syncPicker();
+    assert.equal(reads, 1);
+    assert.equal(owner.catalog, snapshot);
+    owner.close(false);
+    assert.equal(owner.catalog, null);
+    owner.opened = true;
+    owner.syncPicker();
+    assert.equal(reads, 2);
 }
 
 function nordAllowanceSuite(logic) {
@@ -1107,9 +1176,10 @@ function suite(logic, service = serviceSource) {
     // server; a failed replacement leaves its stamp unread for retry.
     const detailOwner = (running = false) => {
         const owner = Object.assign(helpers(), { listing, failures: recorded, profileProblem: null, profileAction: null, detailsRead: key, detailMap: details,
-            registered: true, profilesMissing: false, starts: 0, refreshed: 0,
+            registered: true, profilesMissing: false, starts: 0, refreshed: 0, protectionReads: 0, probes: 0,
             detailsReader: { running, again: false, completion: { code: 0, status: 0 }, key, command: [] },
-            detailsDeadline: { restart() { owner.starts++; }, stop() {} }, readProfiles() { owner.refreshed++; }, readKillSwitch() {} });
+            detailsDeadline: { restart() { owner.starts++; }, stop() {} }, readProfiles() { owner.refreshed++; },
+            readKillSwitch() { owner.protectionReads++; }, probeSystem() { owner.probes++; } });
         method(owner, "readDetails");
         method(owner, "refresh");
         method(owner, "listed");
@@ -1118,8 +1188,8 @@ function suite(logic, service = serviceSource) {
         owner.addresses = {};
         return owner;
     };
-    // Opening a view leases faster list reads; it must retain failures the
-    // last connect learned. Explicit refresh owns their invalidation.
+    // One new lease refreshes list, metadata and protection without
+    // invalidating a learned credential failure.
     for (const kind of ["needs-password", "sign-in", "plugin-needed", "password-tried", "failed"]) {
         const leased = detailOwner();
         leased.leases = {};
@@ -1128,7 +1198,9 @@ function suite(logic, service = serviceSource) {
         assert.equal(leased.lease(JSON.stringify({ id: "view", open: true })), "ok");
         assert.deepEqual(plain(leased.leases), { view: true });
         assert.deepEqual(plain(leased.failures), { [BRANCH]: { kind, service: "vpnc" } });
-        assert.deepEqual([leased.refreshed, leased.starts, leased.detailsRead], [1, 0, key]);
+        assert.deepEqual([leased.refreshed, leased.starts, leased.protectionReads, leased.probes, leased.detailsRead], [1, 1, 1, 1, ""]);
+        assert.equal(leased.lease(JSON.stringify({ id: "view", open: true })), "ok");
+        assert.deepEqual([leased.refreshed, leased.starts, leased.protectionReads], [1, 1, 1]);
         assert.equal(leased.lease(JSON.stringify({ id: "view", open: false })), "ok");
         assert.deepEqual(plain(leased.leases), {});
         assert.equal(leased.refreshed, 1);
@@ -2078,7 +2150,7 @@ function editorSuite(logic, body = bodySource) {
         ["edit", OFFICE, [], "ok", [], [], null]
     ]) {
         const offers = [], launches = [], answers = [], refreshes = [];
-        const owner = { expanded: true, Window: { active: false }, dialogTarget: { uuid: OFFICE }, draft: "fixture-draft",
+        const owner = { expanded: true, leased: true, refreshOnReturn: false, Window: { active: true }, dialogTarget: { uuid: OFFICE }, draft: "fixture-draft",
             shell: {
                 requirements: { missing, offer(commands) { offers.push(plain(commands)); return "ok"; } },
                 run: { detached(argv) { launches.push(plain(argv)); return launchReply; } },
@@ -2091,11 +2163,14 @@ function editorSuite(logic, body = bodySource) {
         assert.deepEqual(refreshes, target === HOME ? [["refresh", HOME]] : [], "only a successful edit invalidates its UUID at handoff");
         refreshes.length = 0;
         activate(owner);
+        assert.deepEqual(refreshes, [], "first activation uses the lease's read");
+        owner.Window.active = false;
+        activate(owner);
         assert.deepEqual(refreshes, [], "leaving the window refreshes nothing");
         owner.Window.active = true;
         activate(owner);
         activate(owner);
-        assert.deepEqual(refreshes, [["refresh", ""], ["refresh", ""]], "ordinary activations read metadata without invalidating a UUID");
+        assert.deepEqual(refreshes, [["refresh", ""]], "returning reads metadata once without invalidating a UUID");
         assert.deepEqual([owner.dialogTarget, owner.draft], [{ uuid: OFFICE }, "fixture-draft"], "focus keeps the unrelated prompt and draft");
     }
     // A pane can be destroyed while the detached editor remains open.
@@ -2110,7 +2185,7 @@ function editorSuite(logic, body = bodySource) {
     for (const expanded of [true, false]) {
         calls.length = 0;
         reopen({ ...recreated, expanded });
-        assert.deepEqual(calls, [["lease", JSON.stringify({ id: "replacement", open: true })], ["refresh", ""]]);
+        assert.deepEqual(calls, [["lease", JSON.stringify({ id: "replacement", open: true })]]);
     }
     assert.equal(manifest.requirements.find(row => row.command === "nm-connection-editor").optional, true);
     for (const kind of manifest.kinds)
@@ -3143,6 +3218,8 @@ editorSuite(load(file, commons));
 leakCheckSuite(load(file, commons));
 nordLocationSuite(load(file, commons));
 nordSuggestionLifetime(load(file, commons));
+nordRefusalLifetime(load(file, commons));
+nordCatalogLifetime(load(file, commons));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vpn-logic-"));
 try {
     const source = fs.readFileSync(file, "utf8");
@@ -3181,7 +3258,7 @@ try {
         ["editor missing offer", bodySource, 'missing ? shell.requirements.offer(["nm-connection-editor"])', 'false ? shell.requirements.offer(["nm-connection-editor"])', "body"],
         ["only launched edits invalidate credentials", bodySource, '!missing && reply === "ok" && kind === "edit"', 'true', "body"],
         ["editor handoff refreshes its UUID", bodySource, 'shell.ipc.call("refresh", uuid)', 'shell.ipc.call("refresh", "")', "body"],
-        ["flyouts reread metadata too", bodySource, 'if (shell !== null)\n            answered(shell.ipc.call("refresh", "")', 'if (expanded && shell !== null)\n            answered(shell.ipc.call("refresh", "")', "body"]
+        ["opening does not send a second refresh", bodySource, 'function open() {\n', 'function open() {\n        if (shell !== null) shell.ipc.call("refresh", "");\n', "body"]
     ]) {
         assert.equal(sourceText.split(needle).length - 1, 1, name);
         const changed = sourceText.replace(needle, replacement);
@@ -3311,7 +3388,7 @@ try {
         ["optional profile absence is informational", "if (code === 1 || code === 8) console.log(diagnostic);", "if (code === 1 || code === 8) console.warn(diagnostic);"],
         ["a failed detail read keeps nothing", "if (read === null) {", "if (false) {"],
         ["a failed detail read retries", 'root.detailsRead = "";', ""],
-        ["a view lease preserves learned failures", "if (request.open) {\n            readProfiles();", "if (request.open) {\n            refresh();"],
+        ["a view lease preserves learned failures", 'return request.open ? refresh("") : "ok";', 'return request.open ? refresh() : "ok";'],
         ["a successful up clears its failure", "if (code === 0) delete next[action.uuid];", "if (code === 0) {}"],
         ["a gone profile leaves no problem", 'Logic.removeOutcome(code, output) === "failed"', 'code !== 0'],
         ["no nmcli text reaches the log", '" code=" + code);\n            if (action.kind', '" code=" + code + " " + output);\n            if (action.kind'],

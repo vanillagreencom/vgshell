@@ -17,20 +17,21 @@ Section {
     property int cityId: 0
     signal replied(string reply, string refusal)
     readonly property real dialogHeight: picker.implicitHeight
-    readonly property var state: shell === null || !shell.status.values.nordState ? { phase: "closed", problem: "", suggestionProblem: "" } : shell.status.values.nordState
+    readonly property var state: (shell === null ? null : shell.status.values.nordState)
+        || { phase: "closed", problem: "", suggestionProblem: "", targetRefused: false }
     readonly property var schema: shell === null ? ({}) : shell.manifest.schema
     readonly property var profile: shell === null || !shell.status.values.nordProfile
         ? { uuid: "", location: "", problem: "" } : shell.status.values.nordProfile
     readonly property var choices: shell === null || !Array.isArray(shell.status.values.nordProfiles) ? [] : shell.status.values.nordProfiles
     readonly property string saved: shell === null ? "" : shell.settings.nordProfile
     readonly property int profileIndex: choices.findIndex(row => row.value === (saved === "" ? Logic.NORD_NONE : saved))
-    readonly property var catalog: ({ kind: "ready", rows: shell === null ? [] : shell.status.values.nordCountries || [] })
-    readonly property var countries: Logic.nordChoices(catalog, []).rows
-    readonly property var country: catalog.rows.find(row => row.id === countryId) || null
+    property var catalog: null
+    readonly property var countries: catalog === null ? [] : Logic.nordChoices(catalog, []).rows
+    readonly property var country: catalog === null ? null : catalog.rows.find(row => row.id === countryId) || null
     readonly property var regions: country === null || country.subdivisions.length === 0 ? [] : Logic.nordChoices(catalog, [countryId]).rows
     readonly property var cities: country === null ? [] : Logic.nordChoices(catalog, regions.length === 0 ? [countryId] : [countryId, regionId]).rows
     readonly property bool changing: state.phase === "changing"
-    readonly property bool ready: cityId > 0 && cities.some(row => row.id === cityId) && !changing
+    readonly property bool ready: cityId > 0 && cities.some(row => row.id === cityId) && !changing && !state.targetRefused
     readonly property string problem: opened && requestProblem !== "" ? requestProblem : state.problem || ""
     // The holder owns scrolling. Use its public reveal operation for the
     // whole card; focusing one field alone can leave the footer clipped.
@@ -65,24 +66,31 @@ Section {
         replied(reply, "VGS could not open NordVPN locations.");
         if (reply !== "ok") return;
         opened = true;
+        syncPicker();
         Qt.callLater(() => { root.revealPicker(); picker.takeFocus(); });
     }
     function close(restore) {
         if (!opened) return;
-        call({ kind: "close", id: openId });
         opened = false;
+        catalog = null;
+        call({ kind: "close", id: openId });
         replied("ok", "");
         if (restore !== false) Qt.callLater(() => { if (root !== null && root.visible) change.forceActiveFocus(Qt.TabFocusReason); });
     }
-    onStateChanged: {
+    function syncPicker() {
         if (!opened) return;
         if (state.phase === "done") { close(); return; }
+        // Status copies a key on access. Snapshot the catalog once, rather
+        // than copying and sorting it again when suggestion state changes.
+        if (catalog === null && state.phase === "ready")
+            catalog = { kind: "ready", rows: shell.status.values.nordCountries };
         const city = state.suggestion;
         if (city && cityId === 0 && city.countryId === countryId && city.requestedRegion === regionId) {
             regionId = city.regionId;
             cityId = city.cityId;
         }
     }
+    onStateChanged: syncPicker()
     Component.onDestruction: if (opened && shell !== null) call({ kind: "close", id: openId })
 
     Field {
@@ -135,13 +143,6 @@ Section {
         tone: "danger"
         text: root.problem
     }
-    Callout {
-        level: "raised"
-        width: parent.width
-        visible: (root.state.suggestionProblem || "") !== ""
-        tone: "warning"
-        text: root.state.suggestionProblem || ""
-    }
     Scrim {
         parent: root.overlayHost
         visible: root.opened
@@ -182,6 +183,13 @@ Section {
             visible: root.problem !== ""
             tone: "danger"
             text: root.problem
+        }
+        Callout {
+            level: "raised"
+            width: parent.width
+            visible: (root.state.suggestionProblem || "") !== ""
+            tone: "warning"
+            text: root.state.suggestionProblem || ""
         }
         Field {
             width: parent.width
