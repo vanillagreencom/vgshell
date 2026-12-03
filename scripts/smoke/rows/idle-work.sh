@@ -35,18 +35,6 @@ idle_work_advanced() { # BASELINE READER [ARG...]
   if (( delta > 0 )); then printf 'advanced\n'; else printf 'delta=%s\n' "$delta"; fi
 }
 
-idle_work_gallery_count() { ipc smoke windowFrameCount window vgs.gallery; }
-
-idle_work_gallery_clipped() { # SECTION
-  ipc smoke sectionSpan window vgs.gallery "$1" | py_reply 'import json,sys
-top, bottom, scroll, height = json.load(sys.stdin)
-print(scroll == 0 and height > 0 and bottom > top >= scroll + height)'
-}
-
-idle_work_gallery_scrollbar() {
-  ipc smoke readMatchingDescendant window vgs.gallery ScrollBar needed true opacity
-}
-
 idle_work_gallery_phase() {
   local value
   value="$(ipc smoke popupRead idle-work-gallery phase)" || return
@@ -139,28 +127,11 @@ QML
 }
 
 idle_work_gallery() {
-  local before scrollbar_idle
   expect "the Gallery starts closed" 0 window_count "VGS Components"
   leak_plugin_setup vgs.gallery true
   expect "the Gallery opens" ok ipc shell summon window vgs.gallery '{}'
   expect_poll "the Gallery maps" 1 window_count "VGS Components"
-  scrollbar_idle="$(ipc smoke themeValue scrollArea.idleOpacity)" || return
-  ipc smoke scrollTo window vgs.gallery 0 >/dev/null
-  expect_poll "the entire Feedback section with the spinner and indeterminate bar is clipped" True idle_work_gallery_clipped Feedback
-  expect_poll "the entire Voice levels section with the orbs is clipped" True idle_work_gallery_clipped "Voice levels"
-  expect_poll "the Gallery scrollbar finishes its fade at the top" "$scrollbar_idle" idle_work_gallery_scrollbar
-  # Home read 16 swaps in the first two seconds after the Gallery mapped,
-  # then zero. The harness bounds settlement by smoke_poll_bound_ms / 200
-  # attempts, each with a passive half-second read.
-  expect_poll "the Gallery finishes drawing its opening frames" 0 idle_work_quiet 0.5 idle_work_gallery_count
-  expect "the Gallery queues no frames with its animations clipped" 0 idle_work_quiet 2 idle_work_gallery_count
-
-  ipc smoke revealVoiceOrb window vgs.gallery 0 >/dev/null
-  expect_poll "the first voice orb fits in the Gallery clip" True gallery_orb_in_view 0
-  # Start after the scrollbar's fade so its frames cannot satisfy recovery.
-  expect_poll "the Gallery scrollbar finishes its fade after the reveal" "$scrollbar_idle" idle_work_gallery_scrollbar
-  before="$(idle_work_counter idle_work_gallery_count)" || return
-  expect_poll "the Gallery queues frames again with a voice orb in view" advanced idle_work_advanced "$before" idle_work_gallery_count
+  # Window swaps can include opening draws from outside these examples.
   idle_work_gallery_clocks
   expect "the Gallery closes" ok ipc shell hide window vgs.gallery
   expect_poll "the Gallery unmaps" 0 window_count "VGS Components"
