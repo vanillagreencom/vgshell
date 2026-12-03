@@ -1613,9 +1613,9 @@ latency_pressure_check() { # ROW READING MS CPU_SOME_PCT BUDGET_MS
 # The host's physical cores: the distinct sibling lists of its CPUs. Empty
 # or 0 when the topology is unreadable. Host load and load per core are
 # logged beside a reading and judge none: SMT siblings can slow a task
-# without a wait any pressure file counts, and a row that needs a quiet
-# host for that reason states why on its tracker item and takes smoke_hold
-# below (docs/architecture/validation.md § Latency budgets).
+# without a wait any pressure file counts. A row that takes smoke_hold
+# states why on its tracker item (docs/architecture/validation.md §
+# Latency budgets).
 latency_cores="$(sort -u /sys/devices/system/cpu/cpu[0-9]*/topology/core_cpus_list 2>/dev/null | wc -l)" || latency_cores=""
 # load_per_core LOAD: a 1-minute load average as /proc/loadavg writes it
 # over latency_cores, floored to two decimals; `unmeasured` when either
@@ -1635,9 +1635,12 @@ load_average() {
   local load rest
   { read -r load rest </proc/loadavg && printf '%s\n' "$load"; } 2>/dev/null || true
 }
-# The quiet-host hold (VGS-2530). Two flock(1) files in smoke_hold_dir,
-# which qml-smoke.sh's driver creates before the first world and every
-# world sees read-only, carry it. Every row that no other row holds keeps
+# The timed-window hold uses two flock(1) files in the caller's
+# smoke_hold_dir. The smoke driver gives each attempt its own directory
+# (VGS-2817). Other validations can continue while it reads a window.
+# The shader runner uses the common git directory to share its hold with
+# non-smoke validation rows. Each reading keeps its pressure checks.
+# Within a shared directory, every row that no other row holds keeps
 # vgs-smoke-hold shared while it runs (smoke_hold_row), and smoke_hold
 # takes it exclusively around a timed window, so the window starts once
 # every other world's current row has ended. Linux grants a new shared
@@ -1663,16 +1666,6 @@ load_average() {
 # rest of its row. The conversion admits no window, only a row start
 # already waiting on the hold, and it takes no lock, so it adds no wait to
 # the order above.
-# Every worktree's units share these files, whatever revision each runs,
-# so a change that has two revisions take a shared lock file in
-# incompatible orders also renames the file: a harness that took the old
-# file another way, vgs-smoke-gate shared by a window holding its row's
-# shared hold, then never waits on this one at the turn lock, and the two
-# meet only on vgs-smoke-hold. There a window can wait behind the rows of
-# two or more other-revision worlds until the bound and run without the
-# hold, until every worktree has the rename. The conversion keeps both
-# names: an older revision meets a converted lock as it meets a running
-# row's shared lock.
 # Each lock wait ends at the driver's no-progress bound,
 # qml_smoke_idle_secs, and the turn lock is dropped then, so one paused or
 # stuck world stalls no other world past it. A row start whose turn wait

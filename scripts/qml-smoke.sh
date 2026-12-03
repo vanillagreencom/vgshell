@@ -37,11 +37,10 @@
 # that is not a pass. A sink that exits later fails the row it ended in as
 # sink=exited.
 # scripts/smoke/verdict.sh holds the verdict. Exit 1 when a check failed.
-# Before its first world the driver creates the quiet-host hold's lock
-# files, vgs-smoke-hold and vgs-smoke-turn, in the checkout's common git
-# directory (smoke_hold in scripts/smoke/harness.sh). Where it cannot, it
-# starts nothing and exits 77 with `qml-smoke: status=not-measured
-# missing=smoke-hold cause=git-common-dir-unread|create-failed`.
+# Each attempt has its own quiet-window lock files, vgs-smoke-hold and
+# vgs-smoke-turn (smoke_hold in scripts/smoke/harness.sh). The driver
+# creates them before starting that world. A failure leaves the run
+# unmeasured with `missing=smoke-hold cause=create-failed`.
 # Failed or interrupted rows retain bounded logs and probe dumps beside a
 # redirected run log, or under tmp/qml-smoke when stdout is not a file.
 # --log-dir names that run's log directory explicitly. Each row retains at
@@ -404,22 +403,6 @@ fi
 # The private source invocation selects one attempt without exporting state
 # or moving any of the harness's jobs, waits or descriptors to this driver.
 if [[ -z ${qml_smoke_attempt:-} ]]; then
-  # The quiet-host hold's lock files (smoke_hold in scripts/smoke/harness.sh)
-  # live in the common git directory, which every lane worktree shares and
-  # every world sees read-only. A world can open them but create nothing on
-  # the host (D112), so the driver creates them before the first world and
-  # hands each attempt their directory.
-  if ! smoke_hold_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || [[ ! -d $smoke_hold_dir ]]; then
-    printf 'qml-smoke: status=not-measured missing=smoke-hold cause=git-common-dir-unread repo=%s\n' "$repo" >&2
-    exit 77
-  fi
-  for qml_smoke_lock in "$smoke_hold_dir/vgs-smoke-hold" "$smoke_hold_dir/vgs-smoke-turn"; do
-    # noclobber: of two drivers that create a file at once, one creates it.
-    if [[ ! -f $qml_smoke_lock ]] && ! (set -C; : >"$qml_smoke_lock") 2>/dev/null && [[ ! -f $qml_smoke_lock ]]; then
-      printf 'qml-smoke: status=not-measured missing=smoke-hold cause=create-failed path=%s\n' "$qml_smoke_lock" >&2
-      exit 77
-    fi
-  done
   # smoke_outcomes reads the attempts' row records.
   source "$repo/scripts/smoke/row-inputs.sh"
   # qml_smoke_end_world reads the attempt fence's owner through it.
@@ -643,6 +626,12 @@ PY
     qml_smoke_attempt="$qml_smoke_driver/$qml_smoke_attempt_no"
     qml_smoke_completion="$qml_smoke_attempt/completion.json"
     mkdir -p -- "$qml_smoke_attempt/results" "$qml_smoke_attempt/partial"
+    smoke_hold_dir="$qml_smoke_attempt"
+    if ! touch -- "$smoke_hold_dir/vgs-smoke-hold" "$smoke_hold_dir/vgs-smoke-turn"; then
+      printf 'qml-smoke: status=not-measured missing=smoke-hold cause=create-failed path=%s\n' "$smoke_hold_dir" >&2
+      ((qml_smoke_status != 0)) || qml_smoke_status=77
+      break
+    fi
     qml_smoke_next="$(IFS=,; printf '%s' "${qml_smoke_pending[*]}")"
     printf 'qml-smoke: attempt=%s targets=%s\n' "$qml_smoke_attempt" "$qml_smoke_next"
     ((qml_smoke_cancel_status == 0)) || break
