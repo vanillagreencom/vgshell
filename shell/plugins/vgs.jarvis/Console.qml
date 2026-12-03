@@ -379,11 +379,10 @@ FocusScope {
         return true;
     }
     function traverseKey(event) { if (traverse(event)) event.accepted = true; }
-    // The first control of the tab that shows: on Chat, the first link of
-    // the forwarding notice or else the speech-only notice while one shows,
-    // else the message box. Qt's item order walks on from a notice's links
-    // to the message box.
+    // On Chat, start with the first visible notice link or the message box.
+    // Qt's item order walks on from the notices to the message box.
     function tabStart() {
+        if (signInNotice.visible && signInNotice.firstStop !== null) return signInNotice.firstStop;
         const notice = [reachNotice, speechNotice].find(item => item.visible && item.firstStop !== null);
         return tab === 0 ? (notice === undefined ? root.composerFocus : notice.firstStop)
             : tab === 1 ? asksBody : historyFocus;
@@ -855,7 +854,7 @@ FocusScope {
             spacing: Theme.stack.inline
             Badge {
                 anchors.verticalCenter: parent.verticalCenter
-                text: WidgetView.LOOKS[root.statusLook.state].title
+                text: root.statusLook.statusTitle ?? WidgetView.LOOKS[root.statusLook.state].title
                 tone: WidgetView.LOOKS[root.statusLook.state].chip
             }
             IconButton {
@@ -912,6 +911,14 @@ FocusScope {
                 unreadCounts: root.asksReady && root.asksState.activeCount > 0 ? ({ "Needs you": root.asksState.activeCount }) : ({})
                 currentIndex: root.tab
                 onCurrentIndexChanged: root.tab = currentIndex
+            }
+            Callout {
+                id: signInNotice
+                level: "raised"
+                visible: text !== ""
+                tone: "warning"
+                text: root.statusLook.statusTitle === undefined ? "" : root.statusLook.tooltipDetails[0]
+                onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
             // The main Jarvis's reachability, in the fixed header so a long
             // conversation never scrolls it away: a reading as a hint line,

@@ -155,7 +155,7 @@ function verify(view) {
             assert.equal(view.microphoneMuted(mic), mic?.kind === "ready" ? mic.muted : null, "unknown source stays unavailable");
             assert.equal(view.muteEntries(view.microphoneMuted(mic), voice)[0].intent, "voice-mute", "voice mute remains a menu action");
         }
-    for (const cause of ["home=link", "brain=unselected", "speech=local-not-set-up"]) {
+    for (const cause of ["home=link", "brain=unselected", "brain=signed-out", "speech=local-not-set-up"]) {
         const setup = SetupGate.readiness({ kind: "answered", causes: [cause] }, { kind: "ready", path: "/fixture" });
         const values = up({ gate: { kind: "down", reason: "unconfigured" } }, setup);
         const bar = view.view(values, null);
@@ -165,6 +165,17 @@ function verify(view) {
         if (cause === "home=link")
             assert.equal(pageReference.file(target.page), "/fixture/", cause + ": recovery opens the chosen Home folder");
         else assert.equal(target.page, "vgs.jarvis", cause + ": recovery stays on the plugin page");
+        if (cause === "brain=signed-out") {
+            const consoleStatus = view.stateView(values, null);
+            assert.equal(consoleStatus.statusTitle, "AI account signed out");
+            assert.equal(bar.tooltip, "Jarvis: " + consoleStatus.statusTitle);
+            assert.deepEqual(copy(bar.tooltipDetails), [setup.setupModel.hint], "the bar carries the Setup hint and link");
+            assert.deepEqual(copy(consoleStatus.tooltipDetails), copy(bar.tooltipDetails), "the console carries the same hint and link");
+        } else if (cause === "brain=unselected") {
+            assert.equal(bar.tooltip, "Jarvis: Not set up");
+            assert.equal(view.stateView(values, null).statusTitle, undefined, "the console uses its existing status title");
+            assert.equal(target.tab, "Settings/brain");
+        }
     }
     const files = up({ gate: { kind: "down", reason: "unconfigured" } }, {
         setupHome: { tone: "warning", text: "Cannot use folder", hint: "Check " + pageReference.fileReference("AGENTS.md", "/fixture/AGENTS.md")

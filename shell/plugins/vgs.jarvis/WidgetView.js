@@ -310,6 +310,8 @@ function unconfiguredText(values) {
     if (voice && voice.tone === "warning" && voice.action === "key") return VOICE_KEY_TEXT;
     for (var i = 0; i < SETUP_TEXT.length; i++) {
         var step = values[SETUP_TEXT[i][0]];
+        if (step && step.tone === "warning" && step.action === "signIn" && step.hint)
+            return { statusTitle: "AI account signed out", action: step.hint };
         if (step && step.tone === "warning" && offered(step) && step.hint && timedOut(step))
             return { title: SETUP_TEXT[i][1].title, action: step.hint };
         // A step's chip word is no title: the bar names what Jarvis needs.
@@ -428,7 +430,11 @@ function look(state, title, action) {
         tooltip: "Jarvis: " + (title === undefined ? style.title : title), tooltipDetails: recovery };
 }
 
-function textLook(state, text) { return look(state, undefined, text.action); }
+function textLook(state, text) {
+    var result = look(state, text.statusTitle, text.action);
+    if (text.statusTitle !== undefined) result.statusTitle = text.statusTitle;
+    return result;
+}
 function reportLook(state, value) { return look(state, undefined, value.hint === undefined ? DAEMON_TEXT.action : value.hint); }
 
 // One status reading for the bar. Key hints and the console's model and
