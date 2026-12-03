@@ -78,6 +78,38 @@ inst "layer glass cannot confirm an indirect source" "$cfg" "$rt_empty" 0 '{"wir
 printf '%s\n%s\n' "$line" "dofile(\"$cfg/hypr/absent.lua\")" >"$cfg/hypr/hyprland.lua"
 inst "layer glass cannot confirm an unreadable source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
 
+# Trigger the same /proc and instance-lock reads as a plain login without
+# starting Hyprland. The echo handshake waits for exec to finish. Closing
+# the input lets the stand-in end on its own, with no signal to a saved PID.
+glassHome="$tmp/glass-home"
+glassCfg="$glassHome/.config"
+glassRuntime="$tmp/glass-runtime"
+mkdir -p -- "$glassCfg/hypr" "$glassRuntime/hypr/stock"
+printf '%s\n' "$line" >"$glassCfg/hypr/hyprland.lua"
+copyCat="$(command -v cat)"
+cp -- "$copyCat" "$tmp/Hyprland"
+glass_launch() { # NAME ACTIVE_CONFIG ENV_OR_EXEC...
+  local name="$1" active="$2" echoed child input output
+  shift 2
+  coproc GLASS_LOGIN { exec env -i HOME="$glassHome" VGS_TEST_RUN=1 "$@"; }
+  child="$GLASS_LOGIN_PID" input="${GLASS_LOGIN[1]}" output="${GLASS_LOGIN[0]}"
+  if printf 'ready\n' >&"$input" && IFS= read -r -t 5 echoed <&"$output" && [[ $echoed == ready ]]; then
+    printf '%s\n' "$child" >"$glassRuntime/hypr/stock/hyprland.lock"
+    inst "$name" "$glassCfg" "$glassRuntime" 0 "{\"wiring\":\"wired\",\"sourcesClear\":true,\"activeConfig\":$active,\"text\":\"generated glass\\n\"}" "" hypr state --layer-glass
+  else
+    fail "$name: the login fixture did not become ready"
+  fi
+  exec {input}>&-
+  wait "$child" || fail "$name: the login fixture did not exit cleanly"
+}
+inst_env=(HYPRLAND_INSTANCE_SIGNATURE=stock)
+glass_launch "plain HOME login qualifies for live default proof" '"default"' "$tmp/Hyprland"
+glass_launch "plain XDG login qualifies for live default proof" '"default"' XDG_CONFIG_HOME="$glassCfg" "$tmp/Hyprland"
+glass_launch "a different compositor config home cannot qualify" false XDG_CONFIG_HOME="$cfg" "$tmp/Hyprland"
+glass_launch "an explicit environment selection cannot qualify" false HYPRLAND_CONFIG="$glassCfg/hypr/hyprland.lua" "$tmp/Hyprland"
+glass_launch "a different executable cannot qualify" false "$copyCat"
+inst_env=()
+
 # Refusals: a hyprland.lua that cannot be read, a state directory no Lua
 # string can hold, and bad invocations.
 cfg="$tmp/cfg-dir"; mkdir -p "$cfg/hypr/hyprland.lua"

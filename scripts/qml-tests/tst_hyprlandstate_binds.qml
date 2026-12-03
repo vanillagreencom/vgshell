@@ -244,14 +244,95 @@ Item {
         }
 
         // OWNER's running read of reader LABEL, answered with TEXT.
-        function answerRead(owner, label, text) {
+        function answerRead(owner, label, text, code) {
             let reader;
             for (const child of owner.data) if (child.label === label) reader = child;
             verify(reader !== undefined, "the " + label + " reader exists");
             let process;
             for (const child of reader.data) if (child.running && child.command !== undefined) process = child;
             verify(process !== undefined, "the " + label + " read runs");
-            process.finish(0, 0, text, "");
+            process.finish(code === undefined ? 0 : code, 0, text, "");
+        }
+
+        function test_clear_needs_the_writers_acknowledged_reload() {
+            const owner = resolutionFixture.createObject(root);
+            const requests = [];
+            owner.layerGlassVerificationRequested.connect(reload => requests.push(reload));
+            try {
+                owner.active = true;
+                Hyprland.rawEvent({ name: "configreloaded", data: "" });
+                // The initial read is still in flight. Its clean reply
+                // cannot stand for the reload event.
+                answerRead(owner, "configerrors", '[""]');
+                compare(owner.configErrorsState.kind, "pending");
+                answerRead(owner, "configerrors", '[""]');
+                compare(requests, [true]);
+                compare(owner.clearErrorsRevision, -1);
+                compare(owner.beginClearReload(), 0, "the reload waits for the Lua diagnostics");
+                answerRead(owner, "user-values", "error: vgs-user-values=[]", 7);
+                answerRead(owner, "user-binds", "error: vgs-user-binds=[]", 7);
+                answerRead(owner, "user-permissions", 'error: vgs-user-permissions="absent"', 7);
+                const serial = owner.beginClearReload();
+                verify(serial > 0);
+                Hyprland.rawEvent({ name: "configreloaded", data: "" });
+                compare(owner.clearErrorsRevision, -1, "the event alone is insufficient");
+                owner.finishClearReload(serial, true);
+                answerRead(owner, "configerrors", '[""]');
+                compare(owner.clearErrorsRevision, owner.keymapRevision);
+                compare(requests, [true], "the writer's own event needs no further reload");
+            } finally {
+                owner.active = false;
+                owner.destroy();
+            }
+        }
+
+        function test_a_refused_diagnostic_settles_and_can_be_retried_data() {
+            return [{ tag: "unread", text: "", code: 1, kind: "unread" },
+                { tag: "config-error", text: '["fixture configuration error"]', code: 0, kind: "config-error" }];
+        }
+
+        // expected-log: hyprland: configerrors=failed status=1 -- unread supplies an operational failure
+        function test_a_refused_diagnostic_settles_and_can_be_retried(data) {
+            const owner = resolutionFixture.createObject(root);
+            const outcomes = [];
+            const kept = { generation: 1, cycle: 1, enabled: true };
+            try {
+                owner.userBindRows = [{ key: "SUPER+SPACE" }];
+                owner.userBindsDefaultConfig = true;
+                owner.active = true;
+                owner.layerGlassOperation = { phase: "applying", generation: 2, on: false,
+                    keepRequest: kept, done: result => outcomes.push(result) };
+                owner.layerGlassRequest = { generation: 2, cycle: 2, enabled: false };
+                answerRead(owner, "configerrors", data.text, data.code);
+                compare(owner.configErrorsState.kind, data.kind);
+                compare(owner.userBindsPending, false);
+                compare(owner.userBindRows, null);
+                compare(owner.activeDefaultConfig, false);
+                compare(owner.userPermissions.error, owner.configErrorsState.error);
+                compare(owner.clearErrorsRevision, -1);
+                compare(owner.layerGlassOperation.phase, "idle");
+                compare(owner.layerGlassRequest, kept, "the last applied loader stays available");
+                compare(outcomes.length, 1);
+                compare(outcomes[0].kind, "failed");
+                const refusal = owner.chooseLayerGlass({ active: true }, false, "", "", () => {});
+                compare(refusal, owner.configErrorsState.error, "an already blocked request does not start its manager");
+                owner.retryLayerGlass();
+                if (data.kind === "config-error") {
+                    compare(owner.configErrorsState.kind, data.kind, "retain a parsed error until Hyprland reloads");
+                    Hyprland.rawEvent({ name: "configreloaded", data: "" });
+                }
+                compare(owner.configErrorsState.kind, "pending");
+                compare(owner.userBindsPending, true);
+                answerRead(owner, "configerrors", '[""]');
+                answerRead(owner, "user-binds", "error: vgs-user-binds=[]", 7);
+                compare(owner.configErrorsState.kind, "clean");
+                compare(owner.userBindsPending, false);
+                compare(owner.userBindRows, []);
+                compare(owner.clearErrorsRevision, -1);
+            } finally {
+                owner.active = false;
+                owner.destroy();
+            }
         }
 
         // The key row's ShortcutField link, which the key-capture smoke row
@@ -272,16 +353,20 @@ Item {
                 owner.active = true;
                 answerRead(owner, "binds", binds);
                 answerRead(owner, "configerrors", '[""]');
-                answerRead(owner, "user-binds", userBinds);
+                const witness = "vgs-main-config=true\n";
+                answerRead(owner, "user-binds", userBinds + witness, 7);
+                compare(owner.activeDefaultConfig, true);
                 field = keyFieldFixture.createObject(root, { capture: registry.provider({ id: "acme.other", active: true, onDispose: fn => () => {} }).capture });
                 verify(field !== null);
                 compare(field.shortcutField.hintLink, link, "the answered reads cite the user's line");
                 Hyprland.rawEvent({ name: "configreloaded", data: "" });
+                compare(owner.activeDefaultConfig, false, "an old main source proves nothing about a new reload");
                 compare(field.shortcutField.hintLink, link, "the re-read keeps the cited line before either reader answers");
                 answerRead(owner, "binds", binds);
                 answerRead(owner, "configerrors", '[""]');
                 compare(field.shortcutField.hintLink, link, "the cited line stands while the user binds are read");
-                answerRead(owner, "user-binds", userBinds);
+                answerRead(owner, "user-binds", userBinds + witness + witness, 7);
+                compare(owner.activeDefaultConfig, false, "ambiguous source markers prove nothing");
                 compare(field.shortcutField.hintLink, link, "both answers cite the user's line");
             } finally {
                 if (field !== null) field.destroy();

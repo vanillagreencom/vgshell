@@ -25,14 +25,18 @@ scene_appearance() { # MODE
     park_pointer
     take "appearance-$1-${id#vgs.}"
     if [[ $id == vgs.glass ]]; then
-      for section in "Where glass appears" "Layer glass"; do
-        if ! at="$(ipc smoke revealText window vgs.system SectionHeader "$section")" || [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-          fail "the Glass page's $section section could not be revealed"
-          return 1
-        fi
-        if [[ $section == "Layer glass" ]]; then take "appearance-$1-glass-layer"
-        else take "appearance-$1-glass-surfaces"; fi
-      done
+      if ! at="$(ipc smoke revealText window vgs.system FormRow Notifications)" ||
+        [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ || ! $at =~ [1-9] ]]; then
+        fail "the Glass page's Notifications row did not scroll: offset=${at:-unreadable}"
+        return 1
+      fi
+      take "appearance-$1-glass-surfaces"
+      section="Layer glass"
+      if ! at="$(ipc smoke revealText window vgs.system SectionHeader "$section")" || [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        fail "the Glass page's $section section could not be revealed"
+        return 1
+      fi
+      take "appearance-$1-glass-layer"
     fi
   done
   cp -- "$user" "$saved"

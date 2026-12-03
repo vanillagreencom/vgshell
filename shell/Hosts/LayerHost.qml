@@ -227,8 +227,8 @@ Scope {
                     // anchored to them (Quickshell 0.3.1 PopupWindow.anchor).
                     // A grab holds this layer through popup teardown, just
                     // as it holds the main layer. The plates
-                    // move here once, keep the content's coordinates, since
-                    // both layers cover the same box, and go back to the
+                    // move here once, translated from the orb layer into
+                    // the window's smaller viewport. They go back to the
                     // content before it goes. Its input region is the
                     // content's `plateInputItems`; `presented` reads as the
                     // content's own layer's does.
@@ -236,12 +236,29 @@ Scope {
                         id: plates
                         readonly property Item item: win.content !== null && win.content.plateLayer !== undefined ? win.content.plateLayer : null
                         readonly property bool glassMaterial: true
-                        readonly property bool shown: item !== null && win.visible && !win.hiding && win.content.platesShown === true
+                        readonly property rect liveBounds: item === null ? Qt.rect(0, 0, 0, 0) : win.content.plateBounds
+                        readonly property bool shown: item !== null && win.visible && !win.hiding
+                            && win.content.platesShown === true && liveBounds.width > 0 && liveBounds.height > 0
+                        property rect lastBounds: Qt.rect(0, 0, 0, 0)
+                        readonly property rect viewport: shown || !held ? liveBounds : lastBounds
                         property bool held: false
                         property bool framePresented: false
+                        // QsWindow width/height are the configured size;
+                        // implicitWidth/Height are requests. Held-request
+                        // feedback checks this match before drawing a frame.
+                        // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
+                        readonly property bool viewportReady: width === viewport.width && height === viewport.height
                         readonly property bool presented: shown && backingWindowVisible && framePresented
-                        placement: "center"
+                        // The orb's all-edge window and this top-left
+                        // window use the same available area. Opposite
+                        // anchors stretch PanelWindow, so only anchor this
+                        // window's origin and request the plate dimensions.
+                        // https://quickshell.org/docs/v0.3.1/types/Quickshell/PanelWindow/
+                        placement: "top-left"
                         inset: 0
+                        cornerOffset: Qt.point(viewport.x, viewport.y)
+                        implicitWidth: Math.max(1, viewport.width)
+                        implicitHeight: Math.max(1, viewport.height)
                         screen: win.targetScreen
                         visible: item !== null && win.visible && (shown || held)
                         contentItem.visible: shown
@@ -250,6 +267,9 @@ Scope {
                         WlrLayershell.namespace: "vgs:layer-glass"
                         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
                         onItemChanged: if (item !== null) item.parent = contentItem
+                        onLiveBoundsChanged: if (liveBounds.width > 0 && liveBounds.height > 0) lastBounds = liveBounds
+                        Binding { target: plates.item; property: "x"; value: -plates.viewport.x }
+                        Binding { target: plates.item; property: "y"; value: -plates.viewport.y }
                         onVisibleChanged: {
                             framePresented = false;
                             if (visible && OverlayState.grabs > 0) held = true;

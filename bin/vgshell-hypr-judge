@@ -32,9 +32,11 @@
 // `hypr=wiring-file-absent`.
 //
 // `state` is read-only and prints `ok hypr=wired|unwired|absent path=<file>`.
-// With --layer-glass it answers JSON instead: the wiring verdict, whether
-// the user's sources permit Clear, whether the running instance names
-// that config, and the generated layer's exact text.
+// With --layer-glass HyprlandLayer.qml reads JSON with the wiring verdict,
+// whether the user's sources permit Clear, and the
+// generated layer's exact text. `activeConfig` is true for a proved
+// explicit config, "default" for a stock launch awaiting the live config
+// readback, and false for a launch whose selection cannot be confirmed.
 // Prints `ok hypr=wired|unwired|unchanged path=<file>` for edits. Every refusal is one
 // line on stderr and exit 1: `vgshell: refused: hypr=wiring-file-absent
 // path=<file>` for `wire` with no hyprland.lua, `hypr=unreadable` or
@@ -119,10 +121,40 @@ function clearSources(file, text, loader, seen) {
     return true;
 }
 
+// /proc's NUL-separated launch data stays in this process. Refuse lossy
+// decoding so different path bytes cannot be mistaken for the same path.
+function launchFields(file) {
+    const bytes = fs.readFileSync(file);
+    const text = bytes.toString("utf8");
+    if (!Buffer.from(text, "utf8").equals(bytes) || !text.endsWith("\0")) return null;
+    return text.slice(0, -1).split("\0");
+}
+
+// Jeremy checks HYPRLAND_CONFIG before Hyprutils searches the user's
+// XDG config home, then HOME/.config. Prove only a matching first choice.
+// A current file under that home still needs live evidence because ordinary
+// reload reuses Jeremy's cached selection, which may be a later search path.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/config/supplementary/jeremy/Jeremy.cpp
+// https://github.com/hyprwm/hyprutils/blob/v0.14.3/src/path/Path.cpp
+function defaultLaunchHome(proc) {
+    const fields = launchFields(proc + "/environ");
+    if (fields === null) return null;
+    const selection = new Map();
+    for (const field of fields) {
+        const entry = /^(HOME|XDG_CONFIG_HOME|HYPRLAND_CONFIG)=([\s\S]*)$/.exec(field);
+        if (entry === null) continue;
+        if (entry[1] === "HYPRLAND_CONFIG" || selection.has(entry[1])) return null;
+        selection.set(entry[1], entry[2]);
+    }
+    const xdg = selection.get("XDG_CONFIG_HOME");
+    const home = selection.get("HOME");
+    if (xdg) return path.isAbsolute(xdg) ? xdg : null;
+    return home !== undefined && path.isAbsolute(home) ? home + "/.config" : null;
+}
+
 // The CLI resolves the current instance's lock through hyprland-instance.sh.
-// The explicit path must already be canonical: Hyprland resolves its -c
-// argument when starting, so a symlink's current target cannot prove which
-// file it originally selected. Inspect only argv and never print it.
+// A symlink's current target cannot prove which file Hyprland selected at
+// launch when canonicalizing -c. Apply the same fence to default selection.
 function activeDefaultConfig(file, source) {
     const pid = process.env.VGS_HYPRLAND_PID || "";
     if (!/^[1-9][0-9]{0,8}$/.test(pid) || source !== file) return false;
@@ -130,11 +162,15 @@ function activeDefaultConfig(file, source) {
         const proc = "/proc/" + pid;
         const before = fs.statSync(proc);
         if (before.uid !== process.getuid() || path.basename(fs.readlinkSync(proc + "/exe")) !== "Hyprland") return false;
-        const argv = fs.readFileSync(proc + "/cmdline", "utf8").split("\0");
-        const after = fs.statSync(proc);
-        if (before.dev !== after.dev || before.ino !== after.ino || argv.pop() !== "") return false;
+        const argv = launchFields(proc + "/cmdline");
+        if (argv === null || !argv[0]) return false;
         const layer = load(path.join(core, "HyprlandLayer.js"));
-        return layer.explicitDefaultConfig(argv.slice(1), source);
+        const explicit = layer.configArgument(argv.slice(1));
+        const defaultHome = explicit === "" ? defaultLaunchHome(proc) : null;
+        const after = fs.statSync(proc);
+        if (before.dev !== after.dev || before.ino !== after.ino) return false;
+        if (explicit !== "") return explicit === source;
+        return defaultHome !== null && defaultHome + "/hypr/hyprland.lua" === source ? "default" : false;
     } catch (e) {
         return false;
     }

@@ -97,6 +97,9 @@ Item {
     // not the drawn rim, which depends on the resulting plate size.
     readonly property real rimWidth: on ? look.rim.width : 0
     readonly property real rim: on ? Math.min(rimWidth, Math.min(width, height) / 4) : 0
+    // One pixel outside the surface holds the edge's antialiasing.
+    // Jarvis's plate window reserves the same paint extent.
+    readonly property real paintOutset: on ? 1 : 0
     // Where content starts: inside the rim, where the pass draws the fill
     // alone, so an ink's ground is that fill.
     readonly property real contentInset: Math.max(padding, rim)
@@ -219,8 +222,7 @@ Item {
     // whatever its place among the children.
     Loader {
         id: pass
-        // One pixel outside the surface holds the edge's antialiasing.
-        readonly property real reach: 1
+        readonly property real reach: glass.paintOutset
         active: glass.on
         z: -1
         x: -reach

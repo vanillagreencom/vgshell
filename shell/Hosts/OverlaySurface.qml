@@ -11,6 +11,7 @@ PanelWindow {
 
     required property string placement
     required property int inset
+    property point cornerOffset: Qt.point(0, 0)
     property var inputItems: []
     property bool inputAll: false
     // The engine's presentation feedback for this window's frames
@@ -60,7 +61,7 @@ PanelWindow {
     }
 
     anchors { top: edges.top; bottom: edges.bottom; left: edges.left; right: edges.right }
-    margins { top: inset; bottom: inset; left: inset; right: inset }
+    margins { top: inset + cornerOffset.y; bottom: inset; left: inset + cornerOffset.x; right: inset }
     exclusionMode: ExclusionMode.Normal
     exclusiveZone: 0
     color: "transparent"

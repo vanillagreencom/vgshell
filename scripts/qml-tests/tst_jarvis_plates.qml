@@ -403,6 +403,47 @@ Item {
             }
         }
 
+        function test_a_muted_cards_window_hugs_its_paint_data() {
+            return [{ tag: "dark", light: false }, { tag: "light", light: true }];
+        }
+
+        function test_a_muted_cards_window_hugs_its_paint(data) {
+            service.microphoneMute = { kind: "ready", muted: true };
+            try {
+                put({ light: data.light, state: root.session(open) });
+                const shown = plates();
+                compare(Object.keys(shown), ["textCard"]);
+                const card = shown.textCard.item;
+                const pass = passOf(card);
+                verify(pass !== null && pass.visible);
+                const paint = pass.mapToItem(root, 0, 0, pass.width, pass.height);
+                const bounds = bubble.plateBounds;
+                compare(bounds, paint, "the status window contains the shader's full paint bounds");
+                verify(bounds.width < bubble.width && bounds.height < bubble.height);
+                const crop = createTemporaryQmlObject("import QtQuick; Item { clip: true }", root);
+                crop.x = bounds.x;
+                crop.y = bounds.y;
+                crop.width = bounds.width;
+                crop.height = bounds.height;
+                const plate = bubble.plateLayer;
+                try {
+                    plate.parent = crop;
+                    plate.x = -bounds.x;
+                    plate.y = -bounds.y;
+                    verify(renderedFrame(root), "the cropped status card draws");
+                    compare(pass.mapToItem(root, 0, 0, pass.width, pass.height), paint, "cropping keeps the card at its original position");
+                    const line = bubble.plateInputItems.find(item => item.text === bubble.stateText);
+                    verify(line !== undefined, "the status line remains in the plate input mask");
+                } finally {
+                    plate.parent = bubble;
+                    plate.x = 0;
+                    plate.y = 0;
+                }
+            } finally {
+                service.microphoneMute = { kind: "ready", muted: false };
+            }
+        }
+
         function test_each_plate_holds_its_content_inside_its_padding_data() { return inBothModes(); }
         function test_each_plate_holds_its_content_inside_its_padding(data) {
             put(data);

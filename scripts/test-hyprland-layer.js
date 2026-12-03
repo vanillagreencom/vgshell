@@ -2512,27 +2512,33 @@ function verifyGlassNamespaces(layer) {
     same(lines({ glassEnabled: false, glassStyle: "clear" }), ['hg.layer("vgs:glass-off")'], "the main switch off lists no surface's namespace");
     same(block({ glassEnabled: false, glassStyle: "clear" }).application, null, "an excluded draw cannot be acknowledged");
     const text = block({ glassStyle: "clear" }).lines.join("\n") + "\n";
-    for (const [label, files, ready] of [
-        ["healthy", { wiring: "wired", activeConfig: true, sourcesClear: true, text }, true],
-        ["unwired", { wiring: "unwired", activeConfig: true, sourcesClear: true, text }, false],
-        ["active config unread", { wiring: "wired", sourcesClear: true, text }, false],
-        ["different config", { wiring: "wired", activeConfig: false, sourcesClear: true, text }, false],
-        ["excluded", { wiring: "wired", activeConfig: true, sourcesClear: false, text }, false],
-        ["changed bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: text.slice(0, -1) }, false],
-        ["missing bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: null }, false],
-        ["unreadable", null, false]
-    ]) same(layer.layerGlassFilesMatch(text, JSON.stringify(files)), ready, "layer-glass file evidence: " + label);
+    for (const [label, files, reason] of [
+        ["healthy", { wiring: "wired", activeConfig: true, sourcesClear: true, text }, ""],
+        ["unwired", { wiring: "unwired", activeConfig: false, sourcesClear: false, text: null }, "wiring"],
+        ["absent", { wiring: "absent", activeConfig: false, sourcesClear: false, text: null }, "wiring"],
+        ["active config missing in reply", { wiring: "wired", sourcesClear: true, text }, "probe"],
+        ["different config", { wiring: "wired", activeConfig: false, sourcesClear: true, text }, "active-config"],
+        ["excluded", { wiring: "wired", activeConfig: true, sourcesClear: false, text }, "sources"],
+        ["changed bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: text.slice(0, -1) }, "layer-bytes"],
+        ["missing bytes", { wiring: "wired", activeConfig: true, sourcesClear: true, text: null }, "layer-bytes"],
+        ["unreadable", null, "probe"]
+    ]) same(layer.layerGlassFilesReason(text, JSON.stringify(files)), reason, "layer-glass file evidence: " + label);
+    same(layer.layerGlassFilesReason(text, "bad reply"), "probe", "malformed JSON cannot authorize Clear");
+    const stockFiles = JSON.stringify({ wiring: "wired", activeConfig: "default", sourcesClear: true, text });
+    same(layer.layerGlassFilesReason(text, stockFiles, false), "active-config", "the stock launch path alone cannot authorize Clear");
+    same(layer.layerGlassFilesReason(text, stockFiles, true), "", "the stock path can authorize Clear with a current main-chunk witness");
     const expected = "/config/hypr/hyprland.lua";
-    for (const [label, args, proved] of [
-        ["explicit default", ["--config", expected], true],
-        ["short explicit default", ["--watchdog-fd", "8", "-c", expected], true],
-        ["no path", [], false],
-        ["alternate profile", ["--config", "/other/hyprland.lua"], false],
-        ["operand of another option", ["--locked-cmd", "--config", expected], false],
-        ["missing path", ["--config"], false],
-        ["conflicting paths", ["--config", expected, "-c", "/other/hyprland.lua"], false],
-        ["safe mode", ["--safe-mode", "--config", expected], false]
-    ]) same(layer.explicitDefaultConfig(args, expected), proved, "active config: " + label);
+    for (const [label, args, selector] of [
+        ["explicit default", ["--config", expected], expected],
+        ["short explicit default", ["--watchdog-fd", "8", "-c", expected], expected],
+        ["plain startup", [], ""],
+        ["watchdog without a selector", ["--watchdog-fd", "8"], ""],
+        ["alternate profile", ["--config", "/other/hyprland.lua"], "/other/hyprland.lua"],
+        ["operand of another option", ["--locked-cmd", "--config", expected], null],
+        ["missing path", ["--config"], null],
+        ["conflicting paths", ["--config", expected, "-c", "/other/hyprland.lua"], null],
+        ["safe mode", ["--safe-mode", "--config", expected], null]
+    ]) same(layer.configArgument(args), selector, "config selector: " + label);
     // Clear's tone, transcribed from hyprglass's shader: white dims to
     // 255 * 0.47 = 119.85; black stays black; a mid grey under the curve's
     // start, 0.2, keeps its value; magenta keeps 80% of its colour.
@@ -2544,21 +2550,61 @@ function verifyGlassNamespaces(layer) {
 }
 verifyGlassNamespaces(load(layerFile));
 
+function verifyClearMainSource(layer) {
+    // The interpreter runs the main file from native code, just as the
+    // pinned compositor does. The generated code must decide from the stack.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-main-config-"));
+    try {
+        const main = path.join(scratch, "hyprland.lua");
+        const generated = path.join(scratch, "vgs.lua");
+        fs.writeFileSync(generated, layer.userBindLines(main).join("\n"));
+        fs.writeFileSync(main, `assert(pcall(dofile, arg[1]))\nprint(hl.__vgs_binds.report())\n`);
+        for (const [label, content, proved] of [
+            ["direct load", null, true],
+            ["alternate main", "dofile(arg[2])\n", false],
+            ["tail call hides alternate main", "return assert(loadfile(arg[2]))()\n", false],
+            ["coroutine hides alternate main", "assert(coroutine.resume(coroutine.create(assert(loadfile(arg[2])))))\n", false]
+        ]) {
+            const script = content === null ? main : path.join(scratch, "alternate.lua");
+            if (content !== null) fs.writeFileSync(script, content);
+            const run = childProcess.spawnSync("lua", ["-e", "hl = {}", script, generated, main], {
+                encoding: "utf8", timeout: 10000, env: { PATH: process.env.PATH, VGS_TEST_RUN: "1" }
+            });
+            assert.ifError(run.error);
+            assert.equal(run.status, 0, "generated Lua reports the main config: " + run.stderr);
+            same(run.stdout.trim().split("\n"), ["vgs-user-binds=[]", "vgs-main-config=" + proved], label);
+        }
+    } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+}
+verifyClearMainSource(load(layerFile));
+
 const clearReloadReady = load(stateFile).clearReloadReady;
 same(clearReloadReady({ revision: 5, acknowledged: false }, 6), false, "a reload event cannot authorize before the writer's own reply");
 same(clearReloadReady({ revision: 5, acknowledged: true }, 5), false, "the writer's reply cannot authorize a stale reload revision");
 same(clearReloadReady({ revision: 5, acknowledged: true }, 6), true, "both signs allow a non-mutating configerrors read");
 function verifyLayerReadAdmission(layer) {
     let state = layer.initialState();
-    const feed = (event, text) => { state = layer.step(state, event, text).state; };
+    const feed = (event, text) => {
+        const decision = layer.step(state, event, text);
+        state = decision.state;
+        return decision.action;
+    };
+    const verifyReload = { type: "verifyReload" };
     for (const [event, text] of WIRED.slice(0, -1)) feed(event, text);
     same(layer.currentLayerReadyForRead(state, "T1"), false, "the writer is still probing");
     feed(probeWired, "T1");
     same(layer.currentLayerReadyForRead(state, "T1"), true, "a settled writer can read evidence from the compositor");
     same(layer.currentLayerReadyForRead(state, "T2"), false, "the writer's bytes must match the request");
+    same(feed(verifyReload, "T2"), "none", "verification cannot reload different bytes");
     feed(trialOn, "T1");
     same(layer.currentLayerReadyForRead(state, "T1"), false, "a held writer cannot start confirmation");
+    same(feed(verifyReload, "T1"), "none", "verification leaves a held writer alone");
     feed(trialOff, "T1");
+    same(feed(verifyReload, "T1"), "reload", "verification reloads the settled layer without a write");
+    same(feed(verifyReload, "T1"), "none", "verification cannot start a second reload in flight");
+    same(feed(reloaded, "T1"), "none", "a completed verification owes no further reload");
     for (const [event, text, ready] of [
         [render, "T2", false],
         [mkdirOk, "T2", false],
@@ -2587,9 +2633,10 @@ const CONTROLS = [
     [layerFile, "layer glass precedes the reload commit", "].concat(layerGlass.lines, appliedLines(applied, paths), lines);", "].concat(appliedLines(applied.concat(layerGlass.lines), paths), lines);", verifyLayerGlass],
     [layerFile, "layer glass retains its declaration with a namespace", "if hl.plugin.hyprglass or ", "if not hl.plugin.hyprglass and ", verifyLayerGlass],
     [layerFile, "layer glass reseeds the reload queue", "hl.on(\"config.reloaded\", configure)", "hl.on(\"config.reloaded\", function() end)", verifyLayerGlass],
-    [layerFile, "layer glass requires the running config", " && files.activeConfig === true", "", verifyGlassNamespaces],
-    [layerFile, "layer glass refuses an exclusion", " && files.sourcesClear === true", "", verifyGlassNamespaces],
-    [layerFile, "layer glass can confirm healthy files", 'files.wiring === "wired"', "false", verifyGlassNamespaces],
+    [layerFile, "layer glass requires the running config", 'files.activeConfig === "default" && activeDefaultConfig === true', 'files.activeConfig === "default"', verifyGlassNamespaces],
+    [layerFile, "layer glass refuses an exclusion", 'if (!files.sourcesClear) return "sources";', 'if (false) return "sources";', verifyGlassNamespaces],
+    [layerFile, "layer glass can confirm healthy files", 'if (files.wiring !== "wired") return "probe";', 'if (true) return "probe";', verifyGlassNamespaces],
+    [layerFile, "layer glass verifies the outer main source", 'if info.what ~= "C" then mainSource = info.what == "main" and info.source or nil end', 'if info.what == "main" and mainSource == nil then mainSource = info.source end', verifyClearMainSource],
     [layerFile, "layer glass keeps windows globally disabled", "hg.config({ enabled = false, layers = { enabled = true } })", "hg.config({ enabled = true, layers = { enabled = true } })", verifyLayerGlass],
     [logicFile, "HDR no-capable veto", 'value = value === true && (outputs || []).some(function (output) { return output.hdrCandidate; }) ? 1 : 0;', 'value = value === true ? 1 : 0;'],
     [logicFile, "HDR core off before first choice", 'if (!set && optionRow.hdr !== true) return;', 'if (!set) return;'],

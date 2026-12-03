@@ -232,10 +232,14 @@ Item {
     // The held request's column laid out whole inside the layer: it draws
     // every line it acknowledges, a payload past the room the layer leaves
     // in its scrolled region, which the pointer reaches.
+    readonly property rect approvalBox: Qt.rect(overlay.x + approvalText.x, overlay.y + approvalText.y, approvalText.width, approvalText.height)
     readonly property bool approvalWhole: hold !== null && approvalText.text === hold.text
         && approvalText.height >= approvalText.implicitHeight
-        && overlay.x + approvalText.x >= 0 && overlay.x + approvalText.x + approvalText.width <= width
-        && overlay.y + approvalText.y >= 0 && overlay.y + approvalText.y + approvalText.height <= height
+        && approvalBox.x >= 0 && approvalBox.x + approvalBox.width <= width
+        && approvalBox.y >= 0 && approvalBox.y + approvalBox.height <= height
+        // A cropped plate window can still have its previous size at
+        // polish. A clipped frame cannot acknowledge the held request.
+        && (plateHost === null || plateHost.viewportReady !== false)
     readonly property bool approvalPresented: platesPresented && displayedHold !== null && hold !== null
         && displayedHold.id === hold.id && displayedHold.digest === hold.digest && displayedHold.gen === hold.gen && displayedHold.op === hold.op
         && approvalWhole
@@ -395,19 +399,48 @@ Item {
         .concat(hold === null || !approvalText.visible ? [] : [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : []))
         // A fault behind the muted microphone's look keeps its link.
         .concat(!active && faultAction.visible && faultAction.linked ? [faultAction] : [])
-    // The plates' layer the host maps under the material namespace, and
-    // whether the plates or their anchored menu need that layer mapped.
-    // The plate conditions do not read `visible`: an Item's `visible` reads its
-    // effective visibility (QQuickItem::isVisible), which follows the plate
-    // window's content item, and Quickshell hides that while the window is
-    // hidden (VGS-2594's sandbox run logged platesShown false from the moment
-    // the plate window went), so `visible` would keep the window from ever
-    // showing again.
+    // The host uses these bounds to map the plates in their own layer.
+    // Derive them from the same local conditions as the plates, since
+    // Item.visible reads effective visibility (QQuickItem::isVisible) and
+    // Quickshell hides the parent content item along with its window.
     readonly property Item plateLayer: plateRoot
     readonly property bool stateShown: hold === null && (!hidden || fault !== null)
         && (stateText !== "" || silenceLine.text !== "" || faultAction.text !== "")
     readonly property bool platesShown: words.count > 0 || iconsShown || hold !== null || stateShown
         || menuOpened && menuUi.parent === plateBox
+    property point plateMenuPoint: Qt.point(0, 0)
+    readonly property rect plateBounds: {
+        const cards = [];
+        if (words.count > 0) cards.push(wordsCard);
+        if (iconsShown) cards.push(iconPill);
+        if (hold !== null || stateShown) cards.push(textCard);
+        let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const card of cards) {
+            x = Math.min(x, card.x - card.paintOutset);
+            y = Math.min(y, card.y - card.paintOutset);
+            right = Math.max(right, card.x + card.width + card.paintOutset);
+            bottom = Math.max(bottom, card.y + card.height + card.paintOutset);
+        }
+        // A popup can outlive the capsule's hover and keeps its anchor
+        // point inside this window until the popup closes.
+        if (menuOpened && menuUi.parent === plateBox) {
+            x = Math.min(x, plateMenuPoint.x);
+            y = Math.min(y, plateMenuPoint.y);
+            right = Math.max(right, plateMenuPoint.x + 1);
+            bottom = Math.max(bottom, plateMenuPoint.y + 1);
+        }
+        if (overlay.clip) {
+            x = Math.max(0, x);
+            y = Math.max(0, y);
+            right = Math.min(overlay.width, right);
+            bottom = Math.min(overlay.height, bottom);
+        }
+        x = Math.max(0, Math.floor(overlay.x + x));
+        y = Math.max(0, Math.floor(overlay.y + y));
+        right = Math.min(width, Math.ceil(overlay.x + right));
+        bottom = Math.min(height, Math.ceil(overlay.y + bottom));
+        return right > x && bottom > y ? Qt.rect(x, y, right - x, bottom - y) : Qt.rect(0, 0, 0, 0);
+    }
     // Whether ITEM and every item over it up to the overlay or the plates'
     // box show.
     function drawn(item) {
@@ -424,6 +457,7 @@ Item {
     // overlay and its lent plates can live in different native windows.
     function openMenu(item, point) {
         if (menuOpened) return;
+        if (item === plateBox) plateMenuPoint = point;
         menuUi.parent = item;
         menuUi.active = true;
         menuUi.item.openAt(point.x, point.y);
@@ -583,7 +617,7 @@ Item {
         readonly property var card: root.look.plate.card
         // Where what the orb draws starts: the top, or the plates' gap under
         // the words' card.
-        readonly property real rowTop: words.visible ? words.y + words.height + card.paddingY + root.look.plate.gap : 0
+        readonly property real rowTop: words.count > 0 ? words.y + words.height + card.paddingY + root.look.plate.gap : 0
         // The whole group stacked with the capsule under an orb fitted to
         // the full side: the orb's drawn height, the capsule and the state
         // card. It reads only sizes this box's width sets, never this box's
@@ -870,7 +904,7 @@ Item {
                 x: overlay.centre - width / 2
                 y: overlay.card.paddingY
                 width: Math.min(root.look.layout.prompt, Math.max(0, overlay.width - 2 * overlay.wordsInset))
-                height: visible ? implicitHeight : 0
+                height: count > 0 ? implicitHeight : 0
                 text: root.words
             }
 

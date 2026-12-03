@@ -28,8 +28,14 @@ FocusScope {
     readonly property string layerGlassProblem: layerGlass === null ? "" : layerGlass.operation.reason !== ""
         ? layerGlass.operation.reason : ["eligible", "not-loaded", "checking"].indexOf(layerGlass.observed.kind) === -1
             ? layerGlass.observed.reason : ""
-    readonly property bool layerGlassRecovery: layerGlass !== null && (layerGlassBusy || layerGlassProblem !== ""
-        || (layerGlass.requested && (layerGlass.observed.stale || layerGlass.observed.kind !== "eligible"))
+    readonly property string layerGlassProofProblem: layerGlass !== null && layerGlass.proof != null
+        && !layerGlass.observed.stale && layerGlass.observed.kind === "eligible" ? layerGlass.proof.reason : ""
+    readonly property bool layerGlassChecking: layerGlass !== null && (layerGlass.observed.stale
+        || layerGlass.proof != null && layerGlass.proof.kind === "pending" && layerGlass.observed.kind === "eligible")
+    readonly property string layerGlassConfigProblem: layerGlass === null ? "" : layerGlass.configProblem || ""
+    readonly property string layerGlassIssue: layerGlassConfigProblem || layerGlassProblem || layerGlassProofProblem
+    readonly property bool layerGlassRecovery: layerGlass !== null && (layerGlassBusy || layerGlassIssue !== ""
+        || (layerGlass.requested && (layerGlassChecking || layerGlass.observed.kind !== "eligible"))
         || (layerGlass.observed.loaded === true && !layerGlass.requested))
     readonly property string offReason: glassOn ? "" : "Turn on Glass first."
     readonly property Item initialFocus: mainSwitch
@@ -169,7 +175,9 @@ FocusScope {
                 visible: root.clearWaits
                 width: parent.width
                 tone: "info"
-                text: "Clear needs layer glass. Until it is on, Clear surfaces draw on a solid ground."
+                text: root.layerGlass !== null && root.layerGlass.requested
+                    ? "Clear surfaces draw on a solid ground until VGS can confirm layer glass."
+                    : "Clear needs layer glass. Until it is on, Clear surfaces draw on a solid ground."
             }
         }
 
@@ -266,7 +274,7 @@ FocusScope {
                     size: "sm"
                     Accessible.name: "Layer glass"
                     disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first."
-                        : checked || root.layerGlass === null ? "" : root.layerGlass.disabledReason
+                        : root.layerGlassConfigProblem || (checked || root.layerGlass === null ? "" : root.layerGlass.disabledReason)
                     checked: root.layerGlass !== null && (root.layerGlass.requested || root.layerGlassWaiting)
                     onToggled: {
                         const wanted = checked;
@@ -282,9 +290,12 @@ FocusScope {
                 label: "Status"
                 Label {
                     width: parent.width
-                    text: root.layerGlassWaiting ? "Waiting for a glass surface" : root.layerGlassBusy ? "Working…" : root.layerGlass === null || root.layerGlass.observed.stale
-                        ? "Checking…" : root.layerGlass.observed.kind === "eligible" ? "On"
-                            : root.layerGlass.observed.kind === "not-loaded" ? "Off" : "Needs attention"
+                    text: root.layerGlassWaiting ? "Waiting for a glass surface" : root.layerGlassBusy ? "Working…"
+                        : root.layerGlassConfigProblem !== "" ? "Needs attention"
+                        : root.layerGlass === null || root.layerGlassChecking ? "Checking…"
+                        : root.layerGlassIssue !== "" ? "Needs attention"
+                        : root.layerGlass.observed.kind === "eligible" ? "On"
+                        : root.layerGlass.observed.kind === "not-loaded" ? "Off" : "Needs attention"
                 }
             }
 
@@ -297,20 +308,20 @@ FocusScope {
                     RowAction {
                         text: "Check again"
                         disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : ""
-                        onClicked: root.shell.hyprland.refreshLayerGlass()
+                        onClicked: root.shell.hyprland.retryLayerGlass()
                     }
                     RowAction {
                         visible: root.layerGlass !== null && (root.layerGlass.requested || root.layerGlass.observed.loaded === true)
                             && root.layerGlass.observed.kind !== "eligible"
                         text: "Rebuild"
                         disabledReason: root.layerGlassBusy ? "Finish the current layer-glass request first."
-                            : root.layerGlass === null ? "" : root.layerGlass.disabledReason
+                            : root.layerGlassConfigProblem || (root.layerGlass === null ? "" : root.layerGlass.disabledReason)
                         onClicked: root.chooseLayerGlass(true, true)
                     }
                     RowAction {
                         visible: root.layerGlass !== null && root.layerGlass.observed.loaded === true && !root.layerGlass.requested
                         text: "Turn off"
-                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : ""
+                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : root.layerGlassConfigProblem
                         onClicked: root.chooseLayerGlass(false, false)
                     }
                 }
@@ -318,10 +329,11 @@ FocusScope {
 
             Callout {
                 level: "raised"
-                visible: root.layerGlassProblem !== ""
+                visible: root.layerGlassIssue !== ""
                 width: parent.width
-                tone: root.layerGlass !== null && root.layerGlass.operation.reason === "" && root.layerGlass.observed.kind === "shaders-pending" ? "info" : "danger"
-                text: root.layerGlassProblem
+                tone: root.layerGlass !== null && root.layerGlassConfigProblem === ""
+                    && root.layerGlass.operation.reason === "" && root.layerGlass.observed.kind === "shaders-pending" ? "info" : "danger"
+                text: root.layerGlassIssue
                 plain: true
             }
         }

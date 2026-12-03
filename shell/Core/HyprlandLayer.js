@@ -387,7 +387,7 @@ var USER_VALUES = { table: "__vgs_options", verb: "report", key: "vgs-user-value
 // `verb` answers them as one line, `key`, `=` and a JSON list of { file,
 // line, text, modmask, key, keycode } in the order the binds were made,
 // which HyprlandState.js asks for and judges.
-var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds" };
+var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds", sourceKey: "vgs-main-config" };
 
 // The switch a plugin's manifest may map to a boolean setting: a workspace
 // rule, which holds where it stands.
@@ -1316,8 +1316,35 @@ function sessionLockLines() {
 // (permissionRecorderLines) finds a user call site the same way.
 // A call site with no file, such as a chunk `load` built, is not recorded.
 // `report` reads each recorded line's text from its file as it stands.
-function userBindLines() {
+// For layer glass, the pinned Lua manager runs the selected path via
+// luaL_loadfile and guardedPCall. Check the outermost chunk to distinguish
+// that path from a sourced file which merely happens to load the layer.
+// A callback, coroutine or tail call can hide the actual root. The report
+// returns the comparison alone, with unknown roots left false.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/config/lua/ConfigManager.cpp
+// https://www.lua.org/manual/5.5/manual.html#lua_Debug
+function userBindLines(configFile) {
     var u = USER_BINDS;
+    // Without control characters, JSON quotes strings with Lua's escapes.
+    var mainConfig = typeof configFile === "string" && configFile.charAt(0) === "/" && !/[\x00-\x1f\x7f]/.test(configFile)
+        ? JSON.stringify("@" + configFile) : null;
+    var source = mainConfig === null ? [] : [
+        "    local activeDefaultConfig = false",
+        "    local mainSource",
+        "    local _, mainThread = coroutine.running()",
+        "    local level = 1",
+        "    while mainThread and level <= 64 do",
+        "        local info = debug.getinfo(level, \"St\")",
+        "        if info == nil then",
+        "            activeDefaultConfig = mainSource == " + mainConfig,
+        "            break",
+        "        end",
+        "        if info.istailcall then break end",
+        "        if info.what ~= \"C\" then mainSource = info.what == \"main\" and info.source or nil end",
+        "        level = level + 1",
+        "    end"
+    ];
+    var sourceReply = mainConfig === null ? "" : ' .. "\\n' + u.sourceKey + '=" .. tostring(activeDefaultConfig)';
     return [
         "-- User binds: where the user's configuration binds each key, which the shell names beside a key it also binds.",
         "do",
@@ -1325,7 +1352,8 @@ function userBindLines() {
         "    hl." + u.table + " = binds",
         "    binds.layer = debug.getinfo(1, \"S\").source",
         "    binds.rows = {}",
-        "    binds.sites = {}",
+        "    binds.sites = {}"
+    ].concat(source, [
         "    local function json(value)",
         "        return \"\\\"\" .. string.gsub(value, \"[%c\\\"\\\\]\", function(c) return string.format(\"\\\\u%04x\", string.byte(c)) end) .. \"\\\"\"",
         "    end",
@@ -1374,10 +1402,10 @@ function userBindLines() {
         "            end",
         "            out[#out + 1] = \"{\\\"file\\\":\" .. json(row.file) .. \",\\\"line\\\":\" .. row.line .. \",\\\"text\\\":\" .. json(files[row.file][row.line] or \"\") .. \",\\\"modmask\\\":\" .. row.modmask .. \",\\\"key\\\":\" .. json(row.key) .. \",\\\"keycode\\\":\" .. row.keycode .. \"}\"",
         "        end",
-        "        return \"" + u.key + "=[\" .. table.concat(out, \",\") .. \"]\"",
+        "        return \"" + u.key + "=[\" .. table.concat(out, \",\") .. \"]\"" + sourceReply,
         "    end",
         "end"
-    ];
+    ]);
 }
 
 // The key capture pass-through's submap, KEY_PASSTHROUGH. Its functions
@@ -1884,44 +1912,51 @@ function layerGlassPath(username) {
         ? "/var/cache/hyprpm/" + username + "/HyprGlass/hyprglass.so" : null;
 }
 // Hyprland 0.57.1's main.cpp accepts a canonicalized config path as a
-// separate -c or --config argument. An operand of another option is not
-// a config selector. Without an explicit path its launch directory and
-// environment would be needed to prove the default.
-function explicitDefaultConfig(args, expected) {
-    var path = null;
+// separate -c or --config operand. An empty result leaves selection to
+// Hyprland's default lookup. An unknown or unsafe launch cannot prove it.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/main.cpp
+function configArgument(args) {
+    var path = "";
     for (var i = 0; i < args.length; i++) {
         switch (args[i]) {
         case "-c":
         case "--config":
-            if (path !== null || ++i === args.length) return false;
+            if (path !== "" || ++i === args.length || args[i] === "") return null;
             path = args[i];
             break;
         case "--socket":
         case "--wayland-fd":
         case "--watchdog-fd":
         case "--locked-cmd":
-            if (++i === args.length) return false;
+            if (++i === args.length) return null;
             break;
         case "--locked":
         case "--i-am-really-stupid":
             break;
         default:
-            return false;
+            return null;
         }
     }
-    return path === expected;
+    return path;
 }
 
-// Missing, unread or mismatched active-config and generated-byte evidence
-// cannot authorize Clear.
-function layerGlassFilesMatch(expected, reply) {
+// HyprlandLayer.qml uses the refusal from this readback to explain why the
+// checked render cannot authorize Clear.
+function layerGlassFilesReason(expected, reply, activeDefaultConfig) {
+    var files;
     try {
-        var files = JSON.parse(reply);
-        return files !== null && files.wiring === "wired" && files.activeConfig === true
-            && files.sourcesClear === true && files.text === expected;
+        files = JSON.parse(reply);
     } catch (e) {
-        return false;
+        return "probe";
     }
+    if (files === null || (typeof files.activeConfig !== "boolean" && files.activeConfig !== "default") || typeof files.sourcesClear !== "boolean"
+        || (files.text !== null && typeof files.text !== "string")) return "probe";
+    if (files.wiring === "unwired" || files.wiring === "absent") return "wiring";
+    if (files.wiring !== "wired") return "probe";
+    if (files.activeConfig !== true && !(files.activeConfig === "default" && activeDefaultConfig === true)) return "active-config";
+    if (!files.sourcesClear) return "sources";
+    if (files.text === null || files.text !== expected) return "layer-bytes";
+    return "";
 }
 
 function layerGlassBlock(theme) {
@@ -2054,7 +2089,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     if (theme.groups.surfaceBlur === true) lines = lines.concat([""], surfaceBlurLines());
     lines = lines.concat([""], freezeLines());
     if (tapTrackerWanted(plan)) lines = lines.concat([""], tapTrackerLines());
-    lines = lines.concat([""], userBindLines(), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
+    lines = lines.concat([""], userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
     var permitted = permissionLines(sections, permissions);
     if (permitted.placed.length > 0) lines = lines.concat([""], permitted.placed);
     applied = applied.concat(permitted.applied);
@@ -2293,7 +2328,8 @@ function idleDecision(state, failure, text, clearForcing) {
 
 // EVENT is one of { type: "loaded", content }, { type: "loadFailed",
 // notFound, detail }, { type: "render" } (the text changed), { type: "force" }
-// (a render request), { type: "mkdirDone", failure }, { type: "saved" },
+// (a render request), { type: "verifyReload" } (verify settled bytes),
+// { type: "mkdirDone", failure }, { type: "saved" },
 // { type: "saveFailed", failure }, { type: "reloadDone", failure },
 // { type: "probeDone", answer|failure }, { type: "declineChecked",
 // declined|failure }, { type: "connect" }, { type: "decline" },
@@ -2316,6 +2352,9 @@ function step(state, event, text) {
     case "force":
         var queued = withChanges(state, { queuedForce: true });
         return state.phase === "idle" ? begin(queued, text) : { state: queued, action: "none" };
+    case "verifyReload":
+        return currentLayerReadyForRead(state, text) && state.consent.phase === "wired"
+            ? reload(state, "layer") : { state: state, action: "none" };
     case "mkdirDone":
         expectPhase(state, event, "preparing");
         if (event.failure !== "") return idleDecision(withChanges(state, { failedText: state.pending }), event.failure, text, true);
