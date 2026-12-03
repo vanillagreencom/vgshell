@@ -12,6 +12,7 @@ Item {
     property real level: 0
     property real secondaryLevel: 0
     property bool active: false
+    property bool animationPaused: false
 
     implicitWidth: Theme.voiceOrb.size
     implicitHeight: Theme.voiceOrb.size
@@ -58,6 +59,9 @@ Item {
         running: root.visible && root.active && Theme.motion.scale > 0 && Theme.voiceOrb.period > 0
                  && root.Window.window !== null && root.Window.window.visible
                  && root.Window.window.visibility !== Window.Minimized
+        // Qt 6.12 QQuickFrameAnimationPrivate::updateState stops the frame
+        // job on pause and resets its frame-time baseline on resume.
+        paused: root.animationPaused
         onRunningChanged: if (running) {
             state.primary = root.bounded(root.level);
             state.secondary = root.bounded(root.secondaryLevel);

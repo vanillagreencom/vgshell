@@ -49,7 +49,7 @@ Item {
             UnitTheme.reset();
             root.leaseCalls = [];
             status.values = { readings: sample(5) };
-            widget = createTemporaryObject(widgetComponent, root, { shell: scope(),
+            widget = createTemporaryObject(widgetComponent, root, { shell: scope(), frame: ({}),
                 settings: { showCpu: true, showMemory: true, showGpu: true } });
             verify(widget !== null);
         }
@@ -485,18 +485,46 @@ Item {
             }
         }
         function test_widget_lease_lifetime() {
-            compare(root.leaseCalls.length, 1);
-            compare(root.leaseCalls[0][0], "lease");
-            const opened = JSON.parse(root.leaseCalls[0][1]);
-            compare(opened.open, true);
+            function leases(log) {
+                return log.map(([method, argument]) => {
+                    compare(method, "lease");
+                    const request = JSON.parse(argument);
+                    return [request.id, request.open];
+                });
+            }
+            const opened = leases(root.leaseCalls);
+            compare(opened.length, 1);
+            const id = opened[0][0];
+            verify(typeof id === "string" && id !== "");
+            compare(opened, [[id, true]]);
+
+            const replacement = scope();
+            const replacementCalls = [];
+            replacement.ipc.call = (method, argument) => {
+                replacementCalls.push([method, argument]);
+                return "ok";
+            };
+            widget.shell = replacement;
+            compare(leases(root.leaseCalls), [[id, true]]);
+            compare(leases(replacementCalls), []);
+
+            widget.settings = { showCpu: false, showMemory: false, showGpu: false };
+            status.values = { readings: sample(5, null) };
+            compare(leases(root.leaseCalls), [[id, true], [id, false]], "disabling all readouts releases through the original holder");
+            compare(leases(replacementCalls), []);
+
+            widget.settings = { showCpu: false, showMemory: false, showGpu: true };
+            compare(widget.visible, false);
+            compare(leases(replacementCalls), [[id, true]], "GPU-only demand acquires before there is a GPU reading");
+
             widget.shell = scope();
-            compare(root.leaseCalls.length, 1);
+            widget.settings = { showCpu: true, showMemory: false, showGpu: false };
+            compare(leases(root.leaseCalls), [[id, true], [id, false]]);
+            compare(leases(replacementCalls), [[id, true]], "a facade replacement and a readout swap keep the lease held");
             widget.destroy(); widget = null;
             wait(0);
-            compare(root.leaseCalls.length, 2);
-            const closed = JSON.parse(root.leaseCalls[1][1]);
-            compare(closed.open, false);
-            compare(closed.id, opened.id);
+            compare(leases(root.leaseCalls), [[id, true], [id, false]]);
+            compare(leases(replacementCalls), [[id, true], [id, false]], "destruction releases through the reacquired lease's holder");
         }
         function test_no_gpu_and_sleeping_gpu() {
             status.values = { readings: sample(5, null) };

@@ -51,6 +51,15 @@ Item {
             duration: Theme.spinner.duration
             loops: Animation.Infinite
             running: root.running && Theme.spinner.duration > 0
+            // Qt 6.12 QQuickAbstractAnimation::setPaused requires a running animation.
+            paused: {
+                if (!running) return false;
+                for (let viewport = root.parent; viewport !== null; viewport = viewport.parent) {
+                    if (viewport.pauseClippedSpinners === true)
+                        return !viewport.contentClipIntersects(root);
+                }
+                return false;
+            }
         }
     }
 }

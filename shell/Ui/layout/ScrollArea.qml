@@ -43,6 +43,7 @@ Flickable {
     // grows toward its content: the bar stays hidden for that overflow.
     property bool barHeld: false
     property bool keyboardScroll: false
+    property bool pauseClippedSpinners: false
     property real contentPadding: 0
     // Keep fixed content at the top of a scrolling page clear of the fade.
     // The top fade begins below this many pixels inside the clip.
@@ -96,6 +97,23 @@ Flickable {
         if (!barOverContent && Theme.scrollArea.gutter > rightInset)
             console.error("ScrollArea: gutter=" + Theme.scrollArea.gutter + " exceeds rightInset=" + rightInset);
     }
+    // Qt clips to the Item's bounding rectangle (Qt Quick Item.clip). For
+    // untransformed content, read each visual parent's x and y so the binding
+    // follows relayout, the scroll position and the content origin.
+    function contentClipIntersects(item: Item): bool {
+        if (item === null || !item.visible || item.width <= 0 || item.height <= 0) return false;
+        let x = 0;
+        let y = 0;
+        for (let current = item; current !== contentClip; current = current.parent) {
+            if (current === null) return false;
+            x += current.x;
+            y += current.y;
+        }
+        return contentClip.width > 0 && contentClip.height > 0
+            && x < contentClip.width && x + item.width > 0
+            && y < contentClip.height && y + item.height > 0;
+    }
+
     // Reveal clear of the fade bands, which would fade the item; an end the
     // view rests at has no band, and the clamp keeps its item flush there.
     function reveal(item) {

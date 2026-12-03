@@ -9,7 +9,6 @@ BarWidget {
     readonly property var cpu: readings.cpu || ({})
     readonly property var memory: readings.memory || ({})
     readonly property var gpu: readings.gpu || null
-    property bool leased: false
     property var leaseShell: null
     property string leaseId: ""
     implicitWidth: row.implicitWidth
@@ -17,10 +16,18 @@ BarWidget {
     readonly property bool captions: setting("labelStyle") === "text"
     readonly property bool stacked: setting("layout") === "Stacked"
     readonly property var gpuTemperature: gpu && gpu.state !== "asleep" ? gpu.temperature : null
-    // The manifest holds each default. The core hands `settings` only after
-    // the widget is built, so each switch compares with true: a bool property
-    // refuses the undefined first read.
-    visible: setting("showCpu") === true || setting("showMemory") === true || (setting("showGpu") === true && gpu !== null)
+    // Read the switches together so a live settings change can swap one
+    // requested readout for another without dropping demand in between.
+    readonly property var requestedReadouts: ({
+        cpu: setting("showCpu") === true,
+        memory: setting("showMemory") === true,
+        gpu: setting("showGpu") === true
+    })
+    visible: requestedReadouts.cpu || requestedReadouts.memory || (requestedReadouts.gpu && gpu !== null)
+    // A frame arrives after the core assigns placement. A GPU-only widget
+    // needs to start sampling before it has any GPU reading to draw.
+    readonly property bool samplingRequested: shell !== null && !unplaced && frame !== null
+        && (requestedReadouts.cpu || requestedReadouts.memory || requestedReadouts.gpu)
 
     function percent(value) { return typeof value === "number" ? Math.round(value) + "%" : "--"; }
     function degrees(value) { return Logic.degrees(value, setting("temperatureUnit")); }
@@ -28,16 +35,28 @@ BarWidget {
     readonly property string percentSample: percent(100)
     readonly property string degreesSample: degrees(100)
     function gb(value) { return typeof value === "number" ? (value / 1073741824).toFixed(1) + " GB" : "--"; }
-    function holdLease() {
-        if (shell === null || leased) return;
+    function syncLease() {
+        if (!samplingRequested) {
+            releaseLease();
+            return;
+        }
+        // Settings can replace the facade while this widget still needs readings.
+        if (leaseShell !== null) return;
         if (leaseId === "") leaseId = String(root);
-        if (shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })) === "ok") { leased = true; leaseShell = shell; }
+        const holder = shell;
+        if (holder.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })) === "ok") leaseShell = holder;
     }
-    onShellChanged: holdLease()
+    function releaseLease() {
+        const holder = leaseShell;
+        if (holder === null) return;
+        leaseShell = null;
+        holder.ipc.call("lease", JSON.stringify({ id: leaseId, open: false }));
+    }
+    onSamplingRequestedChanged: syncLease()
     // The service starts after the first bar frame. Its initial status
-    // publish retries the lifetime lease without a widget poller.
-    onReadingsChanged: holdLease()
-    Component.onDestruction: if (leased && leaseShell !== null) leaseShell.ipc.call("lease", JSON.stringify({ id: leaseId, open: false }))
+    // publish retries the widget's lease without a widget poller.
+    onReadingsChanged: syncLease()
+    Component.onDestruction: releaseLease()
     function toggle() {
         const reply = shell.surfaces.toggle("panel", "{}", root);
         if (reply !== "ok") console.warn("sysmon widget: panel " + reply);
