@@ -973,10 +973,11 @@ var FLEET_WATCH = {
     absent: { tone: "warning", text: "Watch not installed", action: "repairWatch" },
     unavailable: { tone: "warning", text: "Cannot check watch", action: "repairWatch" }
 };
-// The package's read-back supplies WATCH only for a satellite home. The
-// other homes keep the mail tool's setup route.
+// The package's read-back determines whether the watch applies. Homes
+// without a satellite role keep the mail tool's setup route.
 function fleetStep(home, tool, watch) {
     if (home === null) return { hidden: true };
+    if (watch === "role-unread") return { tone: "warning", text: "Cannot confirm this computer's role" };
     if (watch !== null && watch !== undefined) {
         if (!Object.prototype.hasOwnProperty.call(FLEET_WATCH, watch))
             throw new Error("jarvis-setup: fleet-watch=" + watch);

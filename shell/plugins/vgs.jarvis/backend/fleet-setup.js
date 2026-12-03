@@ -298,18 +298,24 @@ async function watchStatus(folder) {
     let home;
     try {
         Home.judge(folder);
-        const report = await storedMainHost(sessionCommand(folder), folder, { env, deadline: WATCH_PROBE_MS });
-        // main-host --get returns the saved string. Use watch.py role's
-        // DEST:/abs/home form, with a printable path as Python defines it
-        // (all categories except Other and Separator, plus ASCII space).
-        if (!/^[^\p{White_Space}\x1c-\x1f:/-][^\p{White_Space}\x1c-\x1f:/]*:\/(?:[^\p{C}\p{Z}]| )*$/u
-            .test(report.JARVIS_MAIN_HOST)) return null;
         home = fs.realpathSync.native(folder);
     } catch (error) {
-        if (/^jarvis: (?:home=|fleet-setup=(?:session-command|main-host-read) cause=)/.test(error.message)) return null;
-        if (error.code === "ENOENT") return null;
+        if (/^jarvis: home=/.test(error.message) || error.code === "ENOENT") return null;
         throw error;
     }
+    let report;
+    try {
+        report = await storedMainHost(sessionCommand(folder), folder, { env, deadline: WATCH_PROBE_MS });
+    } catch (error) {
+        if (/^jarvis: fleet-setup=(?:session-command|main-host-read) cause=/.test(error.message)) return "role-unread";
+        throw error;
+    }
+    if (report.JARVIS_MAIN_HOST === "") return null;
+    // main-host --get returns the saved string. Use watch.py role's
+    // DEST:/abs/home form, with a printable path as Python defines it
+    // (all categories except Other and Separator, plus ASCII space).
+    if (!/^[^\p{White_Space}\x1c-\x1f:/-][^\p{White_Space}\x1c-\x1f:/]*:\/(?:[^\p{C}\p{Z}]| )*$/u
+        .test(report.JARVIS_MAIN_HOST)) return "role-unread";
     // systemctl(1) show prints machine-readable Name=Value properties.
     // The package template sets WorkingDirectory to the home it installed.
     const unit = cp.spawnSync("systemctl", ["--user", "--property=LoadState,ActiveState,WorkingDirectory", "show", "--", WATCH_UNIT],

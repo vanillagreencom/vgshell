@@ -3830,6 +3830,15 @@ catch { process.exit(1); }
     assert.notEqual(otherHome.tone, "ok", "an active watch for another home does not cover the selected home");
     assert.equal(otherHome.action, "repairWatch", "a watch for another home can be repaired");
     assert.equal(fs.existsSync(installerCalls), false, "reading a watch state never runs its installer");
+
+    const lastManagerCalls = fs.readFileSync(managerCalls, "utf8");
+    fs.rmSync(role);
+    const roleUnread = value(folder, false);
+    assert.equal(roleUnread.tone, "warning", "an unreadable role cannot confirm fleet setup");
+    assert.equal(judge.statusWrite(judged, {}, "setupFleet", roleUnread).ok, true, "the manifest accepts an unreadable role");
+    assert.equal(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupFleet: roleUnread }, "setupFleet").ok, false,
+        "an unreadable role cannot offer a repair");
+    assert.equal(fs.readFileSync(managerCalls, "utf8"), lastManagerCalls, "an unreadable role does not query the watch");
 }
 // The Agent fleet row over JUDGED, a judged manifest: hidden with no home,
 // done with the home's mail tool, else, beside a Home folder step that is
