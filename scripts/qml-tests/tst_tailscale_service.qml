@@ -88,8 +88,16 @@ Item {
         }
         function cleanup() { service.destroy(); wait(0); }
         function test_add_serializes_until_scoped_failure_and_requests_fresh_reads() {
+            service.refresh();
+            verify(root.writes.tailscale.accountsPending);
+            status();
+            failAccounts();
+            setup();
+            compare(root.writes.tailscale.accountsRead, false);
+            compare(root.writes.tailscale.accountsPending, false);
             compare(act("add-account"), "ok");
             compare(service.action, "add-account");
+            compare(root.writes.tailscale.accountsPending, false, "an unread list does not make Add a read");
             compare(root.writes.setup, null);
             for (const kind of ["switch", "sign-in", "logout", "add-account"]) compare(act(kind, "saved"), "busy");
             service.lease(JSON.stringify({ id: "view", open: true }));
@@ -100,11 +108,13 @@ Item {
             compare(service.action, "add-account");
             root.actionDone({ code: 1, reason: "ended" });
             compare(service.action, "");
+            verify(root.writes.tailscale.accountsPending, "the completion requests an actual accounts read");
             verify(service.problem !== "");
             verify(service.checkingSetup);
             setup();
             verify(service.checkingSetup, "a fresh setup probe alone cannot bless old profile readings");
             status(); accounts();
+            compare(root.writes.tailscale.accountsPending, false);
             verify(!service.checkingSetup);
         }
         function test_lease_during_reads_waits_for_subsequent_reads_even_if_unchanged_data() {

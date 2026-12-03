@@ -48,10 +48,16 @@ Item {
         const payload = judged.payload;
         // A picker still waiting is answered `cancel` by the next summon.
         finishRequest(null);
+        pendingRoute = null;
         if (payload.mode !== "menu") openRequest(payload);
         else if (menusReady) openRoute(payload.menu, payload.query);
-        // A route can name a row of either file, so it waits for both.
-        else pendingRoute = payload;
+        else {
+            const provisional = payload.menu === "root";
+            pendingRoute = { menu: payload.menu, query: payload.query, provisional: provisional };
+            // The merged root can be a link or action. Show its container
+            // now, but resolve the route only once both files have answered.
+            if (provisional) openMenu("root", payload.query, "");
+        }
     }
 
     property var pendingRoute: null
@@ -59,11 +65,12 @@ Item {
         if (!menusReady || pendingRoute === null) return;
         const payload = pendingRoute;
         pendingRoute = null;
-        openRoute(payload.menu, payload.query);
+        openRoute(payload.menu, payload.provisional ? filterText : payload.query, payload.provisional);
     }
 
     // The host calls close() before it destroys the surface.
     function close() {
+        pendingRoute = null;
         finishRequest(null);
         fileSearch.clear();
         opened = false;
@@ -81,6 +88,7 @@ Item {
             rebuildDisplay();
             return;
         }
+        pendingRoute = null;
         if (!opened) return;
         opened = false;
         cardEntrance.stop();
@@ -173,7 +181,7 @@ Item {
         rowsLoaded = true;
         refreshPluginProviders();
         checkRequires();
-        if (opened) {
+        if (opened && menusReady) {
             rebuildDisplay();
             loadProvider(activeMenu);
             if (filterText.trim()) loadProvidersForSearch();
@@ -183,7 +191,7 @@ Item {
     FileView {
         id: shippedFile
         path: root.shippedPath
-        blockLoading: true
+        blockLoading: false
         printErrors: false
         onLoaded: {
             root.readMenu("shipped", path, text());
@@ -396,8 +404,16 @@ Item {
     // A route naming an action or a plugin's row runs it without opening;
     // one naming a link follows it. A plugin row's refusal opens the root
     // with the refusal as its notice, as a picked row's does.
-    function openRoute(route, query) {
+    function openRoute(route, query, provisional) {
         const target = MenuModel.routeTarget(items, itemOrder, route);
+        if (provisional && target.action === "open" && target.menu === "root") {
+            // The visible card is already on the resolved route; keep its
+            // input, caret and navigation rather than opening it again.
+            loadProvider(activeMenu);
+            if (!fileMode && filterText.trim()) loadProvidersForSearch();
+            rebuildDisplay();
+            return;
+        }
         let refusal = "";
         if (target.action === "run") {
             runAction(target.id);
@@ -412,15 +428,19 @@ Item {
             console.error("launcher: shortcut " + target.shortcut + " " + reply);
             refusal = MenuModel.actionErrorText(reply);
         }
+        openMenu(target.action === "open" ? target.menu : "root", query, refusal);
+    }
+
+    function openMenu(menu, query, refusal) {
         mode = "menu";
         request = null;
         resetState();
         notice = refusal;
-        activeMenu = target.action === "open" ? target.menu : "root";
+        activeMenu = menu;
         navStack = [];
         cursorActive = true;
         show();
-        loadProvider(activeMenu);
+        if (menusReady) loadProvider(activeMenu);
         if (query) setFilter(query);
     }
 
@@ -481,7 +501,7 @@ Item {
         openWithTarget = null;
         if (fileMode) fileSearch.request(fileMode, fileQuery.query);
         else if (fileSearch.mode) fileSearch.clear();
-        if (!requestMode && !fileMode && filterText.trim()) loadProvidersForSearch();
+        if (menusReady && !requestMode && !fileMode && filterText.trim()) loadProvidersForSearch();
         rebuildDisplay();
     }
 
@@ -875,11 +895,11 @@ Item {
         const active = items[activeMenu] ? activeMenu : "root";
         const query = filterText.trim();
         if (requestMode) rows = mode === "input" ? [] : MenuModel.optionRows(options, filterText);
-        else if (!rowsLoaded) rows = [];
+        else if (!menusReady || !rowsLoaded) rows = [];
         else if (fileMode) rows = fileRows();
         else if (query) rows = MenuModel.searchRows(items, itemOrder, active, query, missing);
         else if (active !== "root" || showCategories) rows = MenuModel.menuRows(items, itemOrder, active, missing);
-        rows = noticeRows().concat(rows);
+        if (!loadingMenu) rows = noticeRows().concat(rows);
         displayModel.clear();
         for (const r of rows) displayModel.append(r);
         layoutSerial += 1;
@@ -965,6 +985,7 @@ Item {
 
     function rowListHeight(serial) {
         if (mode === "input") return 0;
+        if (loadingMenu) return Math.max(look.row.height, menuSpinner.implicitHeight);
         if (displayModel.count === 0) return searching && !requestMode ? look.row.height : 0;
         const totals = [];
         let total = 0;
@@ -976,6 +997,7 @@ Item {
         return foldedHeight(totals, availableRowsHeight());
     }
 
+    readonly property bool loadingMenu: !requestMode && !menusReady
     readonly property int cardWidth: Math.min(requestMode ? requestWidth : look.card.width, width - 2 * look.card.margin)
     readonly property int visibleRowsHeight: rowListHeight(layoutSerial)
     readonly property int cardHeight: Math.min(look.card.padding * 2 + look.header.height + (visibleRowsHeight > 0 ? look.card.gap + visibleRowsHeight : 0), height - 2 * look.card.margin)
@@ -1225,10 +1247,19 @@ Item {
                 width: parent.width
                 height: root.visibleRowsHeight
 
+                Ui.Spinner {
+                    id: menuSpinner
+                    objectName: "launcher-loading"
+                    anchors.centerIn: parent
+                    visible: root.opened && root.loadingMenu
+                    Accessible.name: "Loading menu"
+                }
+
                 ListView {
                     id: resultList
                     // No picks during the exit fade.
                     enabled: root.opened
+                    visible: !root.loadingMenu
                     anchors.fill: parent
                     model: displayModel
                     clip: true
@@ -1263,7 +1294,7 @@ Item {
 
                 Text {
                     anchors.fill: parent
-                    visible: root.searching && displayModel.count === 0 && !(root.fileMode && fileSearch.busy) && !root.openWithTarget && !root.requestMode
+                    visible: !root.loadingMenu && root.searching && displayModel.count === 0 && !(root.fileMode && fileSearch.busy) && !root.openWithTarget && !root.requestMode
                     textFormat: Text.PlainText
                     text: "No results"
                     color: root.look.text.detail.color

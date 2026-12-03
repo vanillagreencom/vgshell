@@ -46,7 +46,9 @@ kinds a host builds on open:
                       longest span the build holds the GUI thread
 
 The instrument changes no product decision: it logs and connects to the
-window's signals, disconnecting each after its first call.
+window's signals, disconnecting after the measured swap. For the motion-off
+Tailscale case, the content stamp pairs an afterAnimating snapshot with its
+sync and swap rather than reading the live items on swap delivery.
 
 framed LOG OFFSET KIND ID prints `framed` once the first open of KIND/ID
 after byte OFFSET of LOG has its frame stamp, `no-open` when no such open
@@ -128,7 +130,8 @@ SLOT = "shell/Hosts/PluginSlot.qml"
 SUMMON = "shell/Hosts/SummonHost.qml"
 PANES = "shell/Hosts/PaneHost.qml"
 VIEW = "shell/Ui/layout/FirstView.qml"
-TREES = {"tree-open-split", "tree-open-split-jarvis", "tree-open-split-control", "tree-open-split-eager"}
+TREES = {"tree-open-split", "tree-open-split-jarvis", "tree-open-split-control", "tree-open-split-eager",
+         "tree-open-split-tailscale-control"}
 
 PANE = '"pane"'
 
@@ -159,8 +162,17 @@ CONTENT = dedent(r"""
             return box.r > box.x && box.b > box.y;
         };
         const items = [];
+        let tailscaleContainer = false;
+        let tailscaleLoading = false;
+        const drawable = item => {
+            for (let up = item; up !== null; up = up.parent)
+                if (up.opacity <= 0) return false;
+            return item.width > 0 && item.height > 0 && meets(item);
+        };
         const visit = item => {
             if (!item.visible) return;
+            if (item.objectName === "tailscale-container") tailscaleContainer = drawable(item);
+            if (item.objectName === "tailscale-loading") tailscaleLoading = drawable(item);
             if (item instanceof Text && String(item.text) !== "" && item.width > 0 && item.height > 0 && meets(item))
                 items.push(String(item).replace(/(_QMLTYPE_\d+)?\(.*$/, "") + ":" + String(item.text));
             for (const child of item.children) visit(child);
@@ -175,7 +187,8 @@ CONTENT = dedent(r"""
         count(instance);
         const focus = instance.initialFocus === undefined ? null : instance.initialFocus;
         return { target: focus === null ? null : String(focus), focus: focus !== null && focus.activeFocus === true,
-            active: win.active === true, views: views, items: items };
+            active: win.active === true, views: views, items: items,
+            tailscaleContainer: tailscaleContainer, tailscaleLoading: tailscaleLoading };
 """).strip()
 
 # Follow PluginSlot.inputWindow because Quickshell can supply the backing
@@ -188,21 +201,40 @@ FRAME = dedent("""
             if (hooked || win === null || win === undefined) return;
             hooked = true;
             slot.inputWindowChanged.disconnect(hook);
+            const paired = kind === "panel" && id === "vgs.tailscale";
+            const instance = slot.instance;
+            // Pair GUI snapshots with their sync and swap, as the motion
+            // probe in scripts/smoke/Probe.qml does. A swap delivered after
+            // another animation tick must not read that tick's QML items.
+            const polished = [];
+            let synchronized = null;
+            const onSync = () => {
+                synchronized = polished.length > 0 ? polished.shift() : null;
+            };
             let started = false;
             const onStart = () => {
-                win.afterAnimating.disconnect(onStart);
-                started = true;
-                openSplitMark("start", id, kind);
+                if (paired) polished.push(openSplitContent(instance));
+                else win.afterAnimating.disconnect(onStart);
+                if (!started) {
+                    started = true;
+                    openSplitMark("start", id, kind);
+                }
             };
-            const instance = slot.instance;
             const onSwap = () => {
-                if (!started) return;
+                if (!started || (paired && synchronized === null)) return;
                 win.frameSwapped.disconnect(onSwap);
+                if (paired) {
+                    win.afterAnimating.disconnect(onStart);
+                    win.afterSynchronizing.disconnect(onSync);
+                }
                 openSplitMark("frame", id, kind);
-                const content = openSplitContent(instance);
+                const content = paired ? synchronized : openSplitContent(instance);
                 console.info("open-split: " + JSON.stringify(Object.assign({ e: "content", id: id, kind: kind, t: Date.now() }, content)));
+                if (paired && instance.openSplitSpinnerReady === false)
+                    instance.openSplitSpinnerReady = true;
             };
             win.afterAnimating.connect(onStart);
+            if (paired) win.afterSynchronizing.connect(onSync);
             win.frameSwapped.connect(onSwap);
         };
         slot.inputWindowChanged.connect(hook);
@@ -279,6 +311,18 @@ def prepare(tree):
                       "block", in_binding=True),
     )
     mutate_timing_tree(tree, TREES, edits)
+
+
+def delay_tailscale_spinner(tree):
+    from mutation_core import AddBinding, Binding, mutate_timing_tree
+
+    panel = "shell/plugins/vgs.tailscale/Panel.qml"
+    mutate_timing_tree(tree, {"tree-open-split-tailscale-control"}, (
+        AddBinding(panel, "Item", "openSplitSpinnerReady", "false", "payload", "root",
+                   declaration="property bool"),
+        Binding(panel, "Spinner", "visible", 'root.openSplitSpinnerReady && root.main && body.tailscale.state === "checking"',
+                object_name="tailscale-loading"),
+    ))
 
 
 def stamps(log, offset):
@@ -439,15 +483,19 @@ def settled(events):
     return all(state in ("settled", "gone") for state in last.values())
 
 
+def first_frame_content(events, kind, id_):
+    found = find_open(events, kind, id_)
+    if found is None:
+        return None
+    return next((e for e in events[found[0]:] if e["e"] == "content" and (e["kind"], e["id"]) == (kind, id_)), None)
+
+
 def content(events, kind, id_, after):
     """The open's frame content stamp against AFTER: ("equal" | "no-view" |
     "differs", report)."""
     if after.get("views") == 0:
         return "no-view", {}
-    found = find_open(events, kind, id_)
-    stamp_ = None
-    if found is not None:
-        stamp_ = next((e for e in events[found[0]:] if e["e"] == "content" and (e["kind"], e["id"]) == (kind, id_)), None)
+    stamp_ = first_frame_content(events, kind, id_)
     if stamp_ is None:
         return "differs", {"missing": "content"}
     first, later = stamp_.get("items", []), after.get("items", [])
@@ -544,6 +592,16 @@ def main(argv):
     if len(argv) == 3 and argv[1] == "prepare":
         prepare(Path(argv[2]))
         return 0
+    if len(argv) == 3 and argv[1] == "delay-tailscale-spinner":
+        delay_tailscale_spinner(Path(argv[2]))
+        return 0
+    if len(argv) == 4 and argv[1] == "tailscale-loading":
+        stamp = first_frame_content(stamps(argv[2], int(argv[3])), "panel", "vgs.tailscale")
+        if stamp is None or stamp.get("tailscaleContainer") is not True:
+            print("no-container")
+        else:
+            print("loading" if stamp.get("tailscaleLoading") is True else "no-spinner")
+        return 0
     if len(argv) == 6 and argv[1] == "framed":
         log, offset, kind, id_ = argv[2], int(argv[3]), argv[4], argv[5]
         result, missing = reading(stamps(log, offset), kind, id_)
@@ -594,6 +652,7 @@ def main(argv):
         return 0
     print("usage: open-split.py prepare TREE | framed LOG OFFSET KIND ID | settled LOG OFFSET"
           " | content LOG OFFSET KIND ID SETTLED_JSON | sweep TREE SOURCES FLOOR..."
+          " | delay-tailscale-spinner TREE | tailscale-loading LOG OFFSET"
           " | reading LOG OFFSET KIND ID PLACE OPEN CPU_SOME_PCT OUT_JSON", file=sys.stderr)
     return 2
 

@@ -108,7 +108,8 @@ Item {
     readonly property var setup: checkingSetup && !missing ? null : Logic.setup({ missing: missing, state: snapshot.state,
         service: stepState("service-tailscaled"), operator: stepState("tailscale-operator") })
     readonly property var published: Logic.published(missing, snapshot, setup,
-        { accounts: accounts, accountsRead: accountsFault === "", outdated: outdated, action: action, login: login, problem: problem,
+        { accounts: accounts, accountsRead: accountsFault === "", accountsPending: accountsReader.running || accountsReader.again,
+            outdated: outdated, action: action, login: login, problem: problem,
             suggestion: Logic.suggestion(suggestedName, snapshot),
             backendPresent: stepState("service-tailscaled") !== "absent" })
     // A star reorders the last read's devices at once, with no new read.

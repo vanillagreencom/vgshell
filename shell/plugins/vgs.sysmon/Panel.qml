@@ -10,6 +10,9 @@ FocusScope {
     readonly property var cpu: readings.cpu || ({})
     readonly property var memory: readings.memory || ({})
     readonly property var gpu: readings.gpu || null
+    // The service starts with empty reading objects. A failed sample
+    // publishes named readings with null values instead.
+    readonly property bool sampling: Object.keys(cpu).length === 0 && Object.keys(memory).length === 0 && gpu === null
     readonly property bool btopPresent: shell !== null && shell.requirements.missing.indexOf("btop") === -1
     readonly property Item initialFocus: root
     property string problem: ""
@@ -57,8 +60,14 @@ FocusScope {
                 Button { visible: root.btopPresent; width: parent.width; text: "See all"; iconName: "external-link"; variant: "tertiary"; onClicked: root.seeAll() }
             }
         ]
+        Spinner {
+            objectName: "sysmon-loading"
+            visible: root.sampling
+            Accessible.name: "Reading system activity"
+        }
         Column {
             width: layout.contentWidth
+            visible: !root.sampling
             spacing: Theme.stack.section
             Reading {
                 width: parent.width

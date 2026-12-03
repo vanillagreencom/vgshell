@@ -5,6 +5,7 @@ import qs.Ui
 
 FocusScope {
     id: page
+    property string readState: "ready"
 
     required property Item panel
     property int current: 0
@@ -101,7 +102,13 @@ FocusScope {
             }
         ]
 
+        Spinner {
+            objectName: "automations-loading"
+            visible: page.readState === "pending"
+            Accessible.name: "Reading automations"
+        }
         Item {
+            visible: page.readState === "ready"
             width: parent.width
             height: listColumn.implicitHeight
 

@@ -18,6 +18,8 @@ FocusScope {
     property string place: "automations"
     property bool editorOpen: false
     property var automations: []
+    property string listState: "pending"
+    property string historyState: "pending"
     // The newest `history --json` rows, and the ones the History page
     // shows. The page places its rows again whenever historyRows changes,
     // so it takes historyAnswer only while it is shown, and once more when
@@ -166,6 +168,7 @@ FocusScope {
     function refreshList() {
         runJson(["list", "--json"], (ok, doc) => {
             if (ok) listArrived(doc);
+            if (ok || listState === "pending") listState = ok ? "ready" : "failed";
         });
     }
 
@@ -191,6 +194,7 @@ FocusScope {
 
     function refreshHistory() {
         runJson(["history", "--json"], (ok, doc) => {
+            if (ok || historyState === "pending") historyState = ok ? "ready" : "failed";
             if (!ok) return;
             historyAnswer = doc.rows;
             showHistory();
@@ -562,6 +566,7 @@ FocusScope {
 
             AutomationListPage {
                 id: automationList
+                readState: root.listState
                 anchors.fill: parent
                 visible: root.place === "automations" && !root.editorOpen
                 focus: visible
@@ -603,6 +608,7 @@ FocusScope {
 
             HistoryPage {
                 id: history
+                readState: root.historyState
                 anchors.fill: parent
                 visible: root.place === "history"
                 focus: visible

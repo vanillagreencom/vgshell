@@ -19,6 +19,12 @@
 # under VPN, Power and Displays; the nested output draws at 1x. Each
 # shell of the harness copy opens nothing until the Themes service holds
 # its catalog answer, which its views draw.
+# Tailscale also takes the class ceilings, with its first status reply held
+# in the device stand-in and flyout motion off for this scenario alone.
+# Its first paired frame must draw the named container and pending
+# indicator; after release it must draw the connected state. The control
+# copy reveals the spinner after that swap, while the reply is still held.
+# The recorded frame must answer no-spinner even once the live spinner shows.
 # After each open's first frame the row waits for every FirstView in the
 # shell (shell/Ui/layout/FirstView.qml) to settle, and prints from that
 # frame to the settle the longest deferred step, `longest_step_ms`, judged
@@ -129,11 +135,24 @@ open_split_jarvis_end() {
 # The default set's stand-ins, which the sweep plants and the restore
 # takes back.
 open_split_world="$sandbox/open-split-world"
+open_split_motion_theme="$home/.config/vgshell/theme.json"
+open_split_saved_theme="$sandbox/open-split-theme.json"
+open_split_motion_changed=false
+open_split_restore_motion() {
+  [[ $open_split_motion_changed == true ]] || return 0
+  if [[ -f $open_split_saved_theme ]]; then
+    mv -T -- "$open_split_saved_theme" "$open_split_motion_theme" || return 1
+  else
+    rm -f -- "$open_split_motion_theme" || return 1
+  fi
+  open_split_motion_changed=false
+}
 open_split_restore() {
   open_split_jarvis_end
   [[ -z $open_split_own ]] || row_log_read "open-split: $open_split_own shell log" "$instance_log"
   open_split_own=""
   stop_shell || return 1
+  open_split_restore_motion || return 1
   default_set_world_restore "$open_split_world" || return 1
   user_config_restore "$open_split_config" || return 1
   start_shell "$repo" "$smoke_log_dir/open-split-restored.log"
@@ -218,15 +237,19 @@ open_split_read() { # PLACE OPEN KIND ID OPEN_FN
     return 1
   fi
 }
+open_split_check_times() { # PLACE OPEN
+  local place="$1" open="$2" reading="$open_split_out/$1-$2.json" pressure
+  pressure="$(open_split_pressure "$reading")" || pressure=unread
+  latency_pressure_check open-split "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$open_split_sync_ceiling"
+  latency_pressure_check open-split "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$open_split_content_ceiling"
+}
 # open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY [linked]: one
 # judged open: the class ceilings and the first frame's content. A linked
 # open, `linked` given, takes no ceiling, for the reason the header names.
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY [linked]
-  local place="$1" open="$2" reading="$open_split_out/$1-$2.json" pressure
-  if open_split_read "$1" "$2" "$3" "$4" "$5" && [[ -z ${7:-} ]]; then
-    pressure="$(open_split_pressure "$reading")" || pressure=unread
-    latency_pressure_check open-split "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$open_split_sync_ceiling"
-    latency_pressure_check open-split "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$open_split_content_ceiling"
+  local place="$1" open="$2"
+  if open_split_read "$place" "$open" "$3" "$4" "$5" && [[ -z ${7:-} ]]; then
+    open_split_check_times "$place" "$open"
   fi
   expect "open-split: $place $open: the first frame shows the settled content and its focus target" held \
     open_split_content "$open_split_offset" "$3" "$4" "$6"
@@ -251,6 +274,70 @@ open_split_voice_open() { click_item window:Jarvis window vgs.jarvis RowAction "
 open_split_voice_close() { open_split_hide window vgs.settings; }
 open_split_vpn_open() { open_split_summon panel vgs.vpn '{}'; }
 open_split_vpn_close() { open_split_hide panel vgs.vpn; }
+open_split_tailscale_open() { open_split_summon panel vgs.tailscale '{}'; }
+open_split_tailscale_state() {
+  ipc smoke statusValues vgs.tailscale | py_reply 'import json,sys; print(json.load(sys.stdin).get("tailscale", {}).get("state", "unpublished"))'
+}
+open_split_reply_waiting() { if [[ -s $1 ]]; then echo waiting; else echo pending; fi; }
+# The reply file is restored before the next shell. The marker is unique
+# to this shell; the stand-in copies the reply before acknowledging it.
+open_split_tailscale() { # PLACE TREE EXPECTED_FRAME
+  local place="$1" tree="$2" expected="$3" marker="open-split-$1" saved="$sandbox/$1-tailscale.json"
+  local fixture="$source_repo/scripts/fixtures/tailscale" reply="$devices_dir/replies/tailscale.json"
+  local status_doc
+  open_split_shell "$place" "$tree" || return 1
+  if [[ -f $open_split_motion_theme ]]; then
+    cp -- "$open_split_motion_theme" "$open_split_saved_theme" || return 1
+  fi
+  open_split_motion_changed=true
+  printf '%s\n' '{"schemaVersion":1,"name":"open-split-motion-off","tokens":{"motion":{"scale":0}}}' >"$open_split_motion_theme.tmp" || return 1
+  mv -T -- "$open_split_motion_theme.tmp" "$open_split_motion_theme" || return 1
+  expect_poll "open-split: $place: the flyout has no entry motion" 0 ipc smoke themeValue motion.flyout.travel.duration
+  expect "open-split: $place: reset the Tailscale service" ok ipc shell setPluginEnabled vgs.tailscale false
+  expect_poll "open-split: $place: Tailscale's old service is gone" False record_exists vgs.tailscale
+  if [[ -f $reply ]]; then cp -- "$reply" "$saved" || return 1; fi
+  device_reply tailscale 0 '1.104.1' --version
+  device_reply tailscale 0 "$(id -un)" get operator
+  # loads: scripts/fixtures/tailscale/accounts.json -- the stand-in's saved-account list
+  device_reply tailscale 0 "$(<"$fixture/accounts.json")" switch --list --json
+  # loads: scripts/fixtures/tailscale/suggest.txt -- the stand-in's suggestion after the released status
+  device_reply tailscale 0 "$(<"$fixture/suggest.txt")" exit-node suggest
+  # The first-status check needs no socket query: use userspace networking.
+  # loads: scripts/fixtures/tailscale/sheet.json -- the released status document
+  status_doc="$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); v["TUN"] = False; print(json.dumps(v))' "$fixture/sheet.json")" || return 1
+  device_reply tailscale 0 "$status_doc" status --json
+  python3 - "$reply" "$marker" <<'PY'
+import json, os, sys
+path, marker = sys.argv[1:]
+with open(path) as source:
+    rows = json.load(source)
+next(row for row in rows if row["argv"] == ["status", "--json"])["wait"] = marker
+with open(path + ".next", "w") as out:
+    json.dump(rows, out)
+os.replace(path + ".next", path)
+PY
+  expect "open-split: $place: enable Tailscale" ok ipc shell setPluginEnabled vgs.tailscale true
+  expect_poll "open-split: $place: the first status reply is held" waiting open_split_reply_waiting "$devices_dir/$marker.waiting"
+  expect "open-split: $place: status has not settled" checking open_split_tailscale_state
+  if open_split_read "$place" first panel vgs.tailscale open_split_tailscale_open; then
+    if [[ $expected == no-spinner ]]; then
+      expect_poll "open-split: $place: the delayed spinner has since appeared" true \
+        ipc smoke readMatchingDescendant panel vgs.tailscale Spinner objectName tailscale-loading visible
+    fi
+    expect "open-split: $place: first frame while the reply is held" "$expected" \
+      python3 "$open_split_py" tailscale-loading "$instance_log" "$open_split_offset"
+    [[ $expected != loading ]] || open_split_check_times "$place" first
+  fi
+  expect "open-split: $place: the frame preceded the service reply" checking open_split_tailscale_state
+  touch -- "$devices_dir/$marker"
+  expect_poll "open-split: $place: Tailscale publishes the released status" running open_split_tailscale_state
+  expect_poll "open-split: $place: the connection line replaces loading" true \
+    ipc smoke readMatchingDescendant panel vgs.tailscale Label objectName tailscale-state visible
+  expect "open-split: $place: Tailscale closes" ok ipc shell hide panel vgs.tailscale
+  expect "open-split: $place: Tailscale disables" ok ipc shell setPluginEnabled vgs.tailscale false
+  if [[ -f $saved ]]; then mv -- "$saved" "$reply"; else device_reply_clear tailscale; fi
+  open_split_restore_motion
+}
 open_split_system_open() { open_split_summon window vgs.system '{"pane":"vgs.displays"}'; }
 open_split_system_close() { open_split_hide window vgs.system; }
 open_split_widget_open() { open_split_summon window vgs.bar "{\"screen\":\"$(first_name)\",\"x\":40}"; }
@@ -309,6 +396,16 @@ copy_tree open-split
 python3 -B "$open_split_py" prepare "$open_split_tree"
 if open_split_shell vpn-panel "$open_split_tree"; then
   open_split_place vpn-panel panel vgs.vpn panel open_split_vpn_open open_split_vpn_close || true
+fi
+open_split_tailscale tailscale-panel "$open_split_tree" loading || fail "open-split: Tailscale's held reply was not measured"
+copy_tree open-split-tailscale-control
+open_split_tailscale_control_tree="$sandbox/tree-open-split-tailscale-control"
+if python3 -B "$open_split_py" prepare "$open_split_tailscale_control_tree" &&
+    python3 -B "$open_split_py" delay-tailscale-spinner "$open_split_tailscale_control_tree"; then
+  open_split_tailscale tailscale-control "$open_split_tailscale_control_tree" no-spinner ||
+    fail "open-split: Tailscale's late-spinner control was not measured"
+else
+  fail "open-split: Tailscale's late-spinner control could not be prepared"
 fi
 if open_split_shell system-displays "$open_split_tree"; then
   open_split_place system-displays window vgs.system window open_split_system_open open_split_system_close || true
@@ -414,7 +511,7 @@ if open_split_shell teardown "$open_split_tree"; then
 fi
 
 # The class sweep. The floor is the places measured above.
-open_split_floor=(window/vgs.jarvis window/vgs.settings panel/vgs.vpn window/vgs.system
+open_split_floor=(window/vgs.jarvis window/vgs.settings panel/vgs.vpn panel/vgs.tailscale window/vgs.system
   pane/vgs.vpn pane/vgs.power pane/vgs.displays window/vgs.bar panel/vgs.themes overlay/vgs.themes)
 # open_split_until WANT CMD...: 0 once CMD prints WANT, polled every 200 ms
 # for 10 s; 1 when it never does, after printing CMD's last answer; 2 when

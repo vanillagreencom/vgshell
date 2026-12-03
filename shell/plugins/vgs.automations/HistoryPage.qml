@@ -12,6 +12,7 @@ import "AutomationsViewLogic.js" as View
 // arrive and keeps every row that stays.
 FocusScope {
     id: page
+    property string readState: "ready"
 
     required property Item panel
     property string filterId: ""
@@ -141,8 +142,14 @@ FocusScope {
             }
         }
 
+        Spinner {
+            objectName: "automation-history-loading"
+            visible: page.readState === "pending"
+            Accessible.name: "Reading history"
+        }
         Item {
             id: runs
+            visible: page.readState === "ready"
             width: parent.width
             height: historyColumn.implicitHeight
 

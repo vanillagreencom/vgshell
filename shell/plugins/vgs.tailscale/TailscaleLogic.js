@@ -811,6 +811,7 @@ function connection(missing, snap) {
 // suggestion, backendPresent }, what the service holds beside the
 // snapshot: `accountsRead` is true once the last accounts read gave a
 // list, so an empty list means no saved account only then, and
+// `accountsPending` names an outstanding accounts read, not a setup action.
 // `outdated` that the command is below the manifest's floor. The network
 // devices and the exit nodes are values of their own (statusWrites).
 function published(missing, snap, setupLine, live) {
@@ -819,6 +820,7 @@ function published(missing, snap, setupLine, live) {
         checkingSetup: setupLine === null, outdated: live.outdated === true,
         backendPresent: live.backendPresent !== false, device: snap.device, tailnet: snap.tailnet, account: snap.account, exit: snap.exit,
         suggestion: live.suggestion === undefined ? null : live.suggestion, accounts: live.accounts, accountsRead: live.accountsRead === true,
+        accountsPending: live.accountsPending === true,
         action: live.action, login: live.login, problem: live.problem };
 }
 

@@ -104,6 +104,7 @@ FocusScope {
     // switch, nor on Sign out.
     readonly property Item initialFocus: connectField.visible && toggle.enabled && root.lockReason === "" ? toggle : root
     readonly property bool prompting: signingOut && !signedOut && reached
+    readonly property var inlineChooser: inlineChooserLoader.item
 
     implicitHeight: Math.max(content.implicitHeight, prompting && promptPane === null ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0)
 
@@ -227,7 +228,7 @@ FocusScope {
     // inline chooser hides, starts over, and hands the keyboard it held to
     // where the pane opens.
     onConnectedChanged: {
-        if (connected || !expanded) return;
+        if (connected || !expanded || inlineChooser === null) return;
         const parts = [inlineChooser, inlineSearch];
         const held = parts.some(part => part.activeFocus);
         inlineChooser.country = "";
@@ -388,6 +389,10 @@ FocusScope {
                     else if (!root.tailscale.accounts.some(row => row.id === key && row.current)) root.request("switch", key);
                 }
             }
+            Spinner {
+                visible: !root.expanded && root.tailscale.accountsPending && !root.tailscale.accountsRead
+                Accessible.name: "Reading Tailscale accounts"
+            }
             Button {
                 objectName: "tailscale-sign-in"
                 visible: root.signedOut && root.tailscale.accountsRead && root.tailscale.accounts.length === 0 && root.tailscale.login === "idle"
@@ -528,6 +533,10 @@ FocusScope {
                         label: root.copied("self") ? "Copied" : "Copy"
                         onClicked: root.copy("self", root.tailscale.device.address)
                     }
+                }
+                Spinner {
+                    visible: root.connected && !root.inbound.shown
+                    Accessible.name: "Reading incoming connections"
                 }
                 Disclosure {
                     id: inboundRow
@@ -677,19 +686,23 @@ FocusScope {
                 width: parent.width
                 leadingIcon: "search"
                 placeholderText: "Search countries, cities and devices"
-                Keys.onDownPressed: inlineChooser.focusFirst()
+                Keys.onDownPressed: if (root.inlineChooser !== null) root.inlineChooser.focusFirst()
             }
-            ExitNodes {
-                id: inlineChooser
-                objectName: "tailscale-exit-nodes"
+            // This variant belongs to the System pane, not to the flyout.
+            Loader {
+                id: inlineChooserLoader
                 width: parent.width
-                inlineCountries: true
-                tailscale: root.tailscale
-                exitNodes: root.exitNodes
-                searchField: inlineSearch
-                pending: root.busy ? root.pendingExit : null
-                disabledReason: root.lockReason
-                onChose: id => root.chooseExit(id)
+                active: root.expanded
+                sourceComponent: ExitNodes {
+                    objectName: "tailscale-exit-nodes"
+                    inlineCountries: true
+                    tailscale: root.tailscale
+                    exitNodes: root.exitNodes
+                    searchField: inlineSearch
+                    pending: root.busy ? root.pendingExit : null
+                    disabledReason: root.lockReason
+                    onChose: id => root.chooseExit(id)
+                }
             }
         }
         Section {

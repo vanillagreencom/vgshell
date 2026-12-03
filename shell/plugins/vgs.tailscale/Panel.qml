@@ -26,7 +26,8 @@ Item {
     // Whether the chooser shows in place of the main view.
     property bool choosing: false
     // `main`, `exit-nodes` or `country`.
-    readonly property string view: !choosing ? "main" : chooser.country !== "" ? "country" : "exit-nodes"
+    readonly property var chooser: chooserBlock.item
+    readonly property string view: !choosing ? "main" : chooser !== null && chooser.country !== "" ? "country" : "exit-nodes"
     readonly property bool main: view === "main"
     // The tallest the card stood since the chooser opened, 0 in the main
     // view, which fits its content.
@@ -60,7 +61,7 @@ Item {
     function leaveChooser() {
         choosing = false;
         heldHeight = 0;
-        chooser.country = "";
+        if (chooser !== null) chooser.country = "";
         search.text = "";
     }
 
@@ -77,7 +78,6 @@ Item {
     // body, scrolls nothing after that.
     function showExitNodes() {
         body.localProblem = "";
-        chooser.country = "";
         search.text = "";
         heldHeight = layout.cappedHeight;
         choosing = true;
@@ -96,7 +96,10 @@ Item {
         Qt.callLater(() => { if (root.main && !body.focusExitRow()) root.initialFocus.forceActiveFocus(Qt.TabFocusReason); });
     }
 
-    Surface { anchors.fill: parent }
+    Surface {
+        objectName: "tailscale-container"
+        anchors.fill: parent
+    }
 
     Pane {
         id: layout
@@ -124,7 +127,7 @@ Item {
                     objectName: "tailscale-view-title"
                     anchors.verticalCenter: parent.verticalCenter
                     role: "h3"
-                    text: root.view === "country" ? chooser.countryName : "Exit nodes"
+                    text: root.view === "country" ? root.chooser.countryName : "Exit nodes"
                 }
             }
         ]
@@ -132,7 +135,7 @@ Item {
             Label {
                 objectName: "tailscale-state"
                 width: layout.headerWidth
-                visible: root.main && body.tailscale.state !== "unavailable"
+                visible: root.main && body.tailscale.state !== "unavailable" && body.tailscale.state !== "checking"
                 role: "body"
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -166,7 +169,7 @@ Item {
                     visible: root.view === "exit-nodes"
                     leadingIcon: "search"
                     placeholderText: "Search countries, cities and devices"
-                    Keys.onDownPressed: chooser.focusFirst()
+                    Keys.onDownPressed: if (root.chooser !== null) root.chooser.focusFirst()
                 }
             }
         ]
@@ -192,6 +195,11 @@ Item {
             }
         ]
 
+        Spinner {
+            objectName: "tailscale-loading"
+            visible: root.main && body.tailscale.state === "checking"
+            Accessible.name: "Checking Tailscale"
+        }
         TailscaleBody {
             id: body
             width: layout.contentWidth
@@ -202,18 +210,23 @@ Item {
             onExitChosen: root.showMain()
             onConnectedChanged: if (!connected) root.showMain()
         }
-        ExitNodes {
-            id: chooser
-            objectName: "tailscale-exit-nodes"
+        // Build the hidden chooser after the main view's first frame.
+        FirstView {
             width: layout.contentWidth
-            visible: !root.main
-            tailscale: body.tailscale
-            exitNodes: body.exitNodes
-            searchField: search
-            pending: body.busy ? body.pendingExit : null
-            disabledReason: body.lockReason
-            problem: body.problemText
-            onChose: id => body.chooseExit(id)
+            FirstView.Block {
+                id: chooserBlock
+                visible: root.choosing
+                ExitNodes {
+                    objectName: "tailscale-exit-nodes"
+                    tailscale: body.tailscale
+                    exitNodes: body.exitNodes
+                    searchField: search
+                    pending: body.busy ? body.pendingExit : null
+                    disabledReason: body.lockReason
+                    problem: body.problemText
+                    onChose: id => body.chooseExit(id)
+                }
+            }
         }
     }
 }

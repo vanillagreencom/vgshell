@@ -326,12 +326,10 @@ Item {
             }
         ]
 
-        Label {
-            width: layout.contentWidth
+        Spinner {
+            objectName: "local-sync-loading"
             visible: !root.known || (!root.value.ready && root.value.problem === "")
-            role: "body"
-            text: "Reading the sync jobs"
-            color: Theme.color.textMuted
+            Accessible.name: "Reading the sync jobs"
         }
 
         EmptyState {
