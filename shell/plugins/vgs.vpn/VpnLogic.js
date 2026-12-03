@@ -20,6 +20,14 @@ var NORD_MAX = 2097152;
 // The projected public inventory was 752845 bytes (6804 servers, 2026-12-03).
 // Reaching the request limit does not establish a complete inventory.
 var NORD_SERVER_LIMIT = 20000;
+var NORD_AUTOMATIC = "automatic";
+// The first offer is the plugin manager's unset row, which saves "".
+var NORD_NONE = "none";
+function nordChoicesForProfiles(profiles, profile) {
+    const automatic = profile.kind === "automatic" ? choiceLabel("Automatic: " + profile.name, "Automatic") : "Automatic";
+    return [{ label: "None", value: NORD_NONE }, { label: automatic, value: NORD_AUTOMATIC }]
+        .concat(profiles.rows.filter(row => row.type === "wireguard").map(row => ({ label: choiceLabel(row.name, "WireGuard"), value: row.uuid })));
+}
 function nordId(value) { return typeof value === "number" && Number.isSafeInteger(value) && value > 0; }
 function nordCatalog(code, text) {
     let rows;
@@ -69,10 +77,11 @@ function nordInventoryArgv() {
         + "&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1");
 }
 function nordInventory(code, text) {
+    if (code !== 0) return nordLookupFailure(code);
     let inventory;
-    try { if (code === 0 && text.length <= NORD_MAX) inventory = JSON.parse(text); } catch (error) { return null; }
+    try { if (text.length <= NORD_MAX) inventory = JSON.parse(text); } catch (error) { inventory = null; }
     if (!isPlain(inventory) || !Array.isArray(inventory.servers) || inventory.servers.length === 0
-        || inventory.servers.length >= NORD_SERVER_LIMIT || !Array.isArray(inventory.locations)) return null;
+        || inventory.servers.length >= NORD_SERVER_LIMIT || !Array.isArray(inventory.locations)) return nordLookupFailure(0);
     const locations = Object.create(null);
     for (const row of inventory.locations) {
         const country = row?.country;
@@ -84,7 +93,7 @@ function nordInventory(code, text) {
     for (const row of inventory.servers) {
         if (!isPlain(row) || !nordAddress(row.station) || typeof row.hostname !== "string"
             || typeof row.ipv6_station !== "string" || (row.ipv6_station !== "" && !nordAddress(row.ipv6_station))
-            || !Array.isArray(row.location_ids)) return null;
+            || !Array.isArray(row.location_ids)) return nordLookupFailure(0);
         const labels = row.location_ids.map(id => locations[id]);
         const label = labels.length > 0 && labels[0] && labels.every(name => name === labels[0]) ? labels[0] : "";
         for (const host of [row.station, row.ipv6_station, row.hostname]) {
@@ -93,32 +102,52 @@ function nordInventory(code, text) {
             byHost[key] = byHost[key] === undefined || byHost[key] === label ? label : "";
         }
     }
-    return byHost;
+    return { kind: "ready", hosts: byHost };
 }
 // REVISIT(D149): require a complete local read, one match and no saved override.
 function nordProfile(profiles, details, saved, inventory) {
     const rows = profiles.rows.filter(row => row.type === "wireguard");
-    const match = row => inventory === null ? undefined : inventory[details[row.uuid]?.nordHost || ""];
-    let row;
-    if (saved !== "") row = rows.find(candidate => candidate.uuid === saved);
-    else if (inventory !== null && profiles.state === "available" && profiles.count === profiles.rows.length
-        && rows.every(candidate => typeof details[candidate.uuid]?.nordHost === "string")) {
-        const matches = rows.filter(candidate => match(candidate) !== undefined);
-        if (matches.length === 1) row = matches[0];
+    const match = row => inventory.kind === "ready" ? inventory.hosts[details?.[row.uuid]?.nordHost || ""] : undefined;
+    const empty = (kind, reason) => ({ kind, reason, uuid: "", name: "", location: "" });
+    const found = (kind, row) => ({ kind, uuid: row.uuid, name: row.name, location: match(row) || "" });
+    if (saved === "") return empty("none", "manual");
+    if (saved !== NORD_AUTOMATIC) {
+        const row = rows.find(candidate => candidate.uuid === saved);
+        return row === undefined ? empty("none", "manual-missing") : found("manual", row);
     }
-    return { uuid: row?.uuid || "", name: row?.name || "", location: row === undefined ? "" : match(row) || "" };
+    if (inventory.kind === "unavailable") return empty("unavailable", inventory.reason);
+    if (profiles.state !== "available" || profiles.count !== profiles.rows.length) return empty("unavailable", "profiles");
+    if (rows.length === 0) return empty("none", "no-match");
+    if (inventory.kind !== "ready") return empty("checking", "");
+    if (!rows.every(candidate => typeof details?.[candidate.uuid]?.nordHost === "string"))
+        return empty("unavailable", "profiles");
+    const matches = rows.filter(candidate => match(candidate) !== undefined);
+    return matches.length === 1 ? found("automatic", matches[0]) : empty("none", matches.length === 0 ? "no-match" : "multiple");
+}
+function nordLookupFailure(code) {
+    return { kind: "unavailable", reason: code === 0 ? "response" : code === 28 ? "timeout" : "transport" };
+}
+function nordLookupProblem(lookup, subject) {
+    if (lookup.kind !== "unavailable") return "";
+    if (lookup.reason === "profiles") return "VGS could not check all saved VPN profiles.";
+    if (lookup.reason === "tool") return "Install curl to look up NordVPN servers.";
+    if (lookup.reason === "timeout") return "NordVPN did not answer in time.";
+    if (lookup.reason === "response") return "NordVPN did not send usable " + subject + ".";
+    return "VGS could not reach NordVPN.";
 }
 function nordSuggestedCity(code, text, catalog, scope) {
-    if (nordServer(code, text).kind !== "ready") return null;
+    if (code !== 0) return nordLookupFailure(code);
+    if (/^\s*\[\s*\]\s*$/.test(text)) return { kind: "none" };
+    if (nordServer(code, text).kind !== "ready") return nordLookupFailure(0);
     const country = catalog.rows.find(row => row.id === scope.countryId);
     const locations = JSON.parse(text)[0].locations;
-    if (country === undefined || !Array.isArray(locations)) return null;
+    if (country === undefined || !Array.isArray(locations)) return nordLookupFailure(0);
     const matches = locations.filter(row => row?.country?.id === scope.countryId);
     const city = country.cities.find(row => matches.some(location =>
         location.country.city?.id === row.id
         && (country.subdivisions.length === 0 || location.country.subdivision?.id === row.subdivision_id)
         && (scope.regionId === 0 || row.subdivision_id === scope.regionId)));
-    return city === undefined ? null : { countryId: country.id, regionId: city.subdivision_id || 0, cityId: city.id };
+    return city === undefined ? nordLookupFailure(0) : { kind: "ready", countryId: country.id, regionId: city.subdivision_id || 0, cityId: city.id };
 }
 // A WireGuard public key is exactly 32 bytes in canonical base64. Its last
 // sextet has two zero bits; rejecting noncanonical padding avoids accepting
@@ -157,7 +186,7 @@ function nordPeer(text) {
         || Number(endpoint[2]) < 1 || Number(endpoint[2]) > 65535 || /[\r\n]/.test(peers)
         || /(?:^| )preshared-key=/.test(peers)) return null;
     const start = endpoint.index + endpoint[0].length - endpoint[1].length - endpoint[2].length - 1;
-    return { key: key[0], host: endpoint[1].replace(/^\[|\]$/g, "").toLowerCase(), port: endpoint[2],
+    return { key: key[0], host: endpoint[1].replace(/^\[|\]$/g, "").toLowerCase(), endpoint: endpoint[1] + ":" + endpoint[2], port: endpoint[2],
         start: start, end: endpoint.index + endpoint[0].length, text: peers };
 }
 // REVISIT(D130): the saved profile owns the account key. This exception
@@ -175,6 +204,20 @@ function nordPlan(uuid, profile, server, killOn) {
     const replaced = server.publicKey + peer.text.slice(peer.key.length, peer.start) + address + ":" + peer.port + peer.text.slice(peer.end);
     return { kind: "ready", argv: ["nmcli", "connection", "modify", "uuid", uuid, "wireguard.peers", replaced], reconnect: profile.state === "activated", refreshAllowance: killOn === true };
 }
+// Cached discovery identifies the picker target, never the write target.
+function nordWritePlan(target, saved, fresh, peers, server, killOn, inventory) {
+    if (target.saved !== saved) return { kind: "refused", reason: "target" };
+    let profile = target;
+    if (saved === NORD_AUTOMATIC) {
+        const resolved = fresh === null ? null : nordProfile(fresh.listing, fresh.details, saved, inventory);
+        const peer = nordPeer(peers);
+        if (resolved === null || resolved.uuid !== target.uuid || peer === null
+            || fresh.details[target.uuid].server !== peer.endpoint) return { kind: "refused", reason: "target" };
+        profile = fresh.listing.rows.find(row => row.uuid === target.uuid);
+        if (profile.state !== target.state) return { kind: "refused", reason: "target" };
+    }
+    return nordPlan(target.uuid, Object.assign({}, profile, { peers }), server, killOn);
+}
 function nordRefreshOutcome(status, target) {
     const outcome = armOutcome(status, target.uuid);
     if (outcome !== "armed") return outcome === "unavailable" ? "failed" : outcome;
@@ -188,6 +231,7 @@ function nordProblem(phase) {
     case "catalog": return "NordVPN did not send its locations. Close this window and try again.";
     case "recommendation": return "NordVPN did not send a usable server. Try another city.";
     case "peer": return "VGS cannot change this profile's server. Check it in the connection editor.";
+    case "target": return "The NordVPN profile changed or could not be confirmed. Reopen the location picker.";
     case "modify": return "NetworkManager could not save the new server. Try again.";
     case "protection": return "VGS could not check the kill switch. The server was not changed.";
     case "allowance": return "The kill switch did not confirm the new server. The VPN was not reconnected.";
@@ -259,6 +303,7 @@ function emptyProfiles(state) { return { state: state, rows: [], count: 0, activ
 // fields escape `:` and `\` (Commons.Nmcli.fields).
 // https://networkmanager.dev/docs/api/latest/nmcli.html#exit_status
 var STATES = ["activated", "activating", "deactivating", ""];
+var PROFILE_LIST_ARGV = ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"];
 function list(code, text) {
     if (code === 8) return emptyProfiles("not-running");
     if (code !== 0) return emptyProfiles("no-answer");

@@ -95,9 +95,9 @@ FocusScope {
     function open() {
         if (leaseId === "") leaseId = String(root);
         if (shell !== null && !leased) leased = shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })) === "ok";
-        // A recreated pane may open in an already active window after an
+        // A recreated view may open in an already active window after an
         // editor changed metadata under an unchanged profile UUID.
-        if (expanded && shell !== null)
+        if (shell !== null)
             answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
     }
     function close() {
@@ -442,7 +442,7 @@ FocusScope {
         NordSection {
             id: nordSection
             width: parent.width
-            visible: root.listed && (root.expanded || nordSection.profile.uuid !== "")
+            visible: root.listed && (root.expanded || nordSection.opened || nordSection.profile.uuid !== "" || nordSection.profile.problem !== "")
             showProfile: root.expanded
             shell: root.shell
             requestProblem: root.localProblem
