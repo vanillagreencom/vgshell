@@ -2386,11 +2386,12 @@ fi
 restack_scope=false restack_qml_reached=false
 declare -A restack_rows=() restack_smoke=()
 rebased_scope() { # FILE
-  local file="$1" old_point point path status=0 i command row reached=false qml=false branch_qml=false
+  local file="$1" old_point point path status=0 i command row reached=false qml=false
   local -a paths own_paths
   local -A own=()
   git merge-base --is-ancestor "$base_commit" HEAD 2>/dev/null || status=$?
   [[ $status -eq 1 ]] || return "$status"
+  [[ $pass_tree != unreadable && -z $table_loads_fault ]] || return 1
   if ! old_point="$(branch_point "$base_commit")" || ! point="$(branch_point)"; then
     printf 'validate: scope=unreadable reason=branch-point base=%s\n' "$base_commit" >&2; return 1
   fi
@@ -2402,28 +2403,27 @@ rebased_scope() { # FILE
   fi
   smoke_rows_read
   [[ -z $smoke_read_fault ]] || return 1
+  if ((${#paths[@]} > 0)); then
+    for row in "${smoke_names[@]}"; do
+      [[ -n ${smoke_row_globs[$row]+set} ]] || return 1
+    done
+  fi
   for path in "${own_paths[@]}"; do
     own[$path]=1
     path_reach "$path"
     [[ ${path_hit[$path]} != full ]] || return 1
     for i in ${path_hit[$path]}; do
       IFS='|' read -r _ _ command _ <<<"${rows[i]}"
-      if [[ $command == scripts/qml-smoke.sh ]]; then branch_qml=true
-      else restack_rows[$i]=1; fi
+      [[ $command == scripts/qml-smoke.sh ]] || restack_rows[$i]=1
     done
     smoke_path_reach "$old_point" "$path"
     case "$smoke_reach" in
-      harness|untraced\ *) for row in "${smoke_names[@]}"; do restack_smoke[$row]=1; done ;;
-      *) for row in $smoke_reach; do restack_smoke[$row]=1; branch_qml=true; done ;;
+      untraced\ *) return 1 ;;
+      harness) for row in "${smoke_names[@]}"; do restack_smoke[$row]=1; done ;;
+      *) for row in $smoke_reach; do restack_smoke[$row]=1; done ;;
     esac
   done
-  if [[ $branch_qml == true ]]; then
-    for row in "${smoke_core[@]}"; do restack_smoke[$row]=1; done
-    for row in "${smoke_names[@]}"; do
-      [[ -n ${smoke_row_globs[$row]+set} ]] || restack_smoke[$row]=1
-    done
-    smoke_close restack_smoke
-  fi
+  smoke_close restack_smoke
   # Read every path before replacing FILE. An unreadable reach leaves the
   # caller's full-area fallback intact, not a partially filtered selection.
   local -a kept=()
@@ -2449,6 +2449,12 @@ rebased_scope() { # FILE
     esac
     [[ $reached != true ]] || kept+=("$path")
   done
+  if [[ $restack_qml_reached == true ]]; then
+    # Core rows accompany reached smoke work. Their inputs alone do not
+    # invalidate the branch's scoped pass.
+    for row in "${smoke_core[@]}"; do restack_smoke[$row]=1; done
+    smoke_close restack_smoke
+  fi
   : >"$file"
   ((${#kept[@]} == 0)) || printf '%s\0' "${kept[@]}" >"$file"
   restack_scope=true
@@ -3094,6 +3100,7 @@ record_prepare
 [[ $reuse == on ]] || printf 'validate: reuse=off reason=%s\n' "$reuse_reason" >&2
 
 selected_count=0
+selected_non_repo=false
 selected=()
 row_command=()
 row_digest=()
@@ -3167,6 +3174,7 @@ for i in "${!rows[@]}"; do
     else reuse_line rerun rows "row=$label" ${record_miss:+"$record_miss"}; fi
   fi
   selected_count=$((selected_count + 1))
+  [[ $row_area == repo ]] || selected_non_repo=true
   if [[ $command == scripts/qml-smoke.sh ]]; then
     smoke_only=""
     if [[ $smoke_scoped == true ]]; then
@@ -3186,6 +3194,9 @@ for i in "${!rows[@]}"; do
     row_digest+=("$digest")
   fi
 done
+if [[ $restack_scope == true && $selected_non_repo == false && $unselected == false ]]; then
+  printf 'validate: reused restack base=%s area=%s\n' "$base_commit" "$area" >&2
+fi
 if [[ $reuse == on ]]; then
   printf 'validate: reuse=on rows-reused=%s rows-rerun=%s reused-secs=%s rerun-secs=%s rerun-secs-unknown=%s' \
     "${reuse_count[rows-reused]:-0}" "${reuse_count[rows-rerun]:-0}" "${reuse_count[rows-reused-secs]:-0}" \

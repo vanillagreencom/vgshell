@@ -786,23 +786,36 @@ reuse_case() { # SPEC
 }
 parallel_cases reuse_case reuse "${reuse_cases[@]}"
 
-# A restack after a run that passed: trunk gains one commit that changes a
-# path no row maps, the lane's commits move onto it, and the next run
-# lists what it reuses. Both kinds start with trunk at the fixture's tip,
-# so the lane's change alone differs from the branch point. In `unit` the
-# lane changes scripts/qml-unit.sh; in `qml` the lane changes the
-# launcher's and notifications' Panel.qml through reuse_fixture.
+# A restack after a pass: the lane's commits move onto a new trunk commit.
+# With the default incoming path, the next run lists reused row records.
+# With an explicit incoming path, the next run compares to the passed head
+# and lists whether smoke runs. In `unit` the lane changes scripts/qml-unit.sh;
+# in `qml` it changes the launcher and notifications through reuse_fixture.
 restack_cases=(
   "a restack that changes no input of a table row reuses its pass|unit|%validate: reused secs=[0-9]+ row=qml unit tests$"
   "a restack that changes no input of a smoke row reuses its pass|qml|validate: reused secs=3 smoke=launcher^validate: reused secs=3 smoke=notifications"
+  "a restack that reaches only a smoke core companion reuses the pass without selecting smoke|qml|%validate: reused restack base=[0-9a-f]+ area=qml$^validate: selected=0 area=qml|.kendex-lock.json"
+  "a restack that reaches a selected smoke input keeps the core rows|qml|$smoke_launcher|shell/plugins/acme.launcher/Shared.qml"
+  "a restack with an unmapped incoming input selects the full smoke area|qml|scripts/qml-smoke.sh^validate: selection=full reason=diff-unreadable|unmapped.py"
+  "a restack with an untraced smoke reader selects the full smoke area|qml|%scripts/qml-smoke[.]sh( --rows .*)?$^validate: selection=full reason=diff-unreadable|.kendex-lock.json|untraced"
 )
 restack_case() { # SPEC
-  local name kind wanted d stand_in
+  local name kind wanted incoming variant d stand_in validated
   local -a lines
-  IFS='|' read -r name kind wanted <<<"$1"
-  d="$tmp/restack-$kind"
+  IFS='|' read -r name kind wanted incoming variant <<<"$1"
+  d="$tmp/restack-${name//[^a-z]/-}"
   if [[ $kind == qml ]]; then
     reuse_fixture "$d"
+    if [[ $incoming == .kendex-lock.json ]]; then
+      # This file belongs only to the core smoke row and the repo-wide checks.
+      printf 'base\n' >"$d/$incoming"
+      printf '# loads: .kendex-lock.json -- the core row reads the lock\n' >>"$d/scripts/smoke/rows/bar.sh"
+      if [[ $variant == untraced ]]; then
+        printf '# loads: absent -- the row has no readable input set\n' >>"$d/scripts/smoke/rows/other.sh"
+      fi
+      "${base_env[@]}" git -C "$d" add -- "$incoming" scripts/smoke/rows
+      "${base_env[@]}" git -C "$d" commit -q -m 'core row inputs'
+    fi
   else
     fresh "$d"
     for stand_in in scripts/qml-unit.sh scripts/test-qml-unit.sh; do
@@ -820,15 +833,29 @@ restack_case() { # SPEC
     (cd -- "$d" && exec "${base_env[@]}" bash scripts/validate unit) >"$d.first.log" 2>&1 || true
   fi
   commit "$d" lane
+  validated="$("${base_env[@]}" git -C "$d" rev-parse HEAD)"
   "${base_env[@]}" git -C "$d" checkout -q trunk
-  printf 'main\n' >>"$d/.kendex-lock.json"
+  printf 'main\n' >>"$d/${incoming:-.kendex-lock.json}"
   commit "$d" main
   "${base_env[@]}" git -C "$d" update-ref refs/remotes/origin/trunk HEAD
   "${base_env[@]}" git -C "$d" checkout -q feature
   "${base_env[@]}" git -C "$d" rebase -q trunk
   IFS='^' read -r -a lines <<<"$wanted"
   test_area=$kind test_args=(--list)
+  if [[ -n $incoming ]]; then
+    if ! grep -qxF 'validate: ok' "$d.cut.log"; then
+      fail "$name: the original run did not pass"
+      sed 's/^/        /' "$d.cut.log"
+      return
+    fi
+    test_args+=(--changed "$validated")
+  fi
   row_re "$name" "$d" 0 "" "${lines[@]}"
+  if [[ $incoming == .kendex-lock.json && -z $variant ]]; then
+    test_area=all
+    row_re "a smoke-free restack reuses its pass and keeps required repository checks" "$d" 0 "" \
+      "%validate: reused restack base=$validated area=all$" '!scripts/qml-smoke.sh' whitespace_check md_refs_check private_keys_check
+  fi
 }
 parallel_cases restack_case restack "${restack_cases[@]}"
 test_args=()
