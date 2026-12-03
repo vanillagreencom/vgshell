@@ -555,6 +555,30 @@ stop_shell
 start_shell "$repo" "$smoke_log_dir/jarvis-keys-return.log" bar PATH="$jarvis_fixture_shim:$shim:$shell_host_path"
 jarvis_enable
 expect_poll "the restored stock daemon remains unconfigured" session jarvis_session unconfigured
+expect "Jarvis starts the restart with its console closed" 0 window_count Jarvis
+row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
+jarvis_key_previous_runner="$shell_pid"
+jarvis_key_restart=""
+if ! jarvis_key_restart="$("${shell_env[@]}" "$repo/bin/vgshell" restart)" ||
+  [[ ! $jarvis_key_restart =~ ^ok\ pid=([0-9]+)$ || ${BASH_REMATCH[1]} == "$shell_qs_pid" ]]; then
+  fail "vgshell restart did not return a replacement shell: $jarvis_key_restart"
+  return 1
+fi
+jarvis_key_restarted_qs="${BASH_REMATCH[1]}"
+expect "Hyprland accepts the Jarvis console dispatch as soon as restart returns" ok hypr dispatch 'hl.dsp.global("vgs.jarvis:console")'
+jarvis_key_restarted_runner="$(awk '$1 == "PPid:" { print $2 }' "/proc/$jarvis_key_restarted_qs/status")"
+if [[ ! $jarvis_key_restarted_runner =~ ^[0-9]+$ ||
+      $(in_harness_tree "$jarvis_key_restarted_runner" "$compositor_pid") != yes ]]; then
+  fail "the restarted shell's runner does not belong to the nested compositor"
+  return 1
+fi
+wait "$jarvis_key_previous_runner" || :
+shell_pid="$jarvis_key_restarted_runner"
+shell_log="$home/.local/state/vgshell/run.log"
+shell_answers "$repo" "$shell_log" || return 1
+jarvis_shortcut_assertion
+expect_poll "the dispatched global opens the Jarvis console after restart" 1 window_count Jarvis
+expect "close the console opened by the global" ok ipc shell hide window vgs.jarvis
 expect "the restored nested keys have no configuration errors" '[]' hypr_reload_errors
 jarvis_disable
 jarvis_key_requirement_dir="$jarvis_fixture_shim"

@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import "Dispatch.js" as Dispatch
 import "PluginLogic.js" as Logic
 import "HyprlandLayer.js" as Layer
 
@@ -22,6 +23,44 @@ Scope {
     // The names registered since the last log line, by appid: mutated in
     // place, so no binding follows it.
     readonly property var unlogged: ({})
+    property bool readingStartupShortcuts: false
+    property var startupShortcutCensus: null
+    property string startupShortcutReadError: ""
+
+    function startupShortcutsReady() {
+        if (ServiceGate.release === "") return false;
+        // The CLI and Wayland use different sockets. An IPC reply can reach
+        // the CLI before Hyprland has processed the register requests.
+        const census = startupShortcutCensus;
+        startupShortcutCensus = null;
+        if (census !== null && Object.keys(shortcuts).every(key => census.has(key)
+            && (shortcuts[key].companion === null || census.has(Layer.releaseShortcutName(key)))))
+            return true;
+        if (!readingStartupShortcuts) {
+            readingStartupShortcuts = true;
+            startupShortcutsReader.read(["hyprctl", "-j", "globalshortcuts"], null);
+        }
+        return false;
+    }
+
+    HyprctlReader {
+        id: startupShortcutsReader
+        label: "startup-shortcuts"
+        onReadDone: (request, text, failure) => {
+            root.readingStartupShortcuts = false;
+            const read = failure === ""
+                ? Dispatch.jsonReplies(text, [["globalshortcuts", "array"]], label)
+                : { ok: false, error: failure.split(" stderr=")[0] };
+            if (!read.ok && read.error !== root.startupShortcutReadError)
+                console.warn("shortcuts: " + read.error);
+            root.startupShortcutReadError = read.ok ? "" : read.error;
+            if (!read.ok) return;
+            // Hyprland also lists portal hotkeys with an explicit app_id.
+            root.startupShortcutCensus = new Set(read.values[0]
+                .filter(row => row !== null && typeof row.name === "string" && row.app_id === undefined)
+                .map(row => row.name));
+        }
+    }
 
     Component.onCompleted: {
         registerCoreShortcut("vgs", "package-review-settings", "Open package review settings", () => {

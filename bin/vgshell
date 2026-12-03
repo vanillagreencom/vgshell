@@ -1143,7 +1143,9 @@ shell_launch_request() { # USES_LUA RUN_LOG
 }
 
 shell_start() { # OLD_PID USES_LUA [STEP]
-  local old_pid="$1" using_lua="$2" written dispatch_reply new_pid guarded_out status seen_pid step_status=0 run_dir run_log request
+  local old_pid="$1" using_lua="$2" written dispatch_reply new_pid ready_out status seen_pid step_status=0 run_dir run_log request
+  local readiness=guarded shortcuts_pending=false
+  [[ $old_pid == none ]] || readiness=startupShortcutsReady
   shift 2
   if [[ -n ${1:-} ]]; then
     set +e
@@ -1178,13 +1180,16 @@ shell_start() { # OLD_PID USES_LUA [STEP]
           "The VGS shell stops during startup. Check $run_log, then log out and back in to try again."
       fi
       set +e
-      guarded_out="$(qs ipc --pid "$new_pid" call shell guarded 2>/dev/null)"
+      ready_out="$(qs ipc --pid "$new_pid" call shell "$readiness" 2>/dev/null)"
       status=$?
       set -e
-      vgs_ipc_last_line_into "$guarded_out"
+      vgs_ipc_last_line_into "$ready_out"
       if [[ $status == 0 && $vgs_ipc_last_line == true ]]; then
         printf 'ok pid=%s\n' "$new_pid"
         return "$step_status"
+      fi
+      if [[ $status == 0 && $readiness == startupShortcutsReady && $vgs_ipc_last_line == false ]]; then
+        shortcuts_pending=true
       fi
     fi
     if [[ $(stat -L -c '%y' -- "$lock" 2>/dev/null) != "$written" ]] && flock -n "$lock" true; then
@@ -1193,6 +1198,9 @@ shell_start() { # OLD_PID USES_LUA [STEP]
     fi
     sleep 0.1
   done
+  if [[ $shortcuts_pending == true ]]; then
+    refuse 1 "start=shortcuts-pending" "VGS could not confirm its shortcuts. Check $run_log before trying to restart again."
+  fi
   refuse 1 "start=timeout" "The VGS shell does not answer. Check $run_log before trying to start VGS again."
 }
 

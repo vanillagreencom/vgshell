@@ -103,7 +103,7 @@ reply="${STUB_REPLY:-ok}"
 if [[ ${5:-} == shell && ${6:-} == locked && -n ${STUB_LOCK_DURING_ENGINE_CHECK:-} && -f $STUB_LOCK_DURING_ENGINE_CHECK ]]; then
   reply=true
 fi
-if [[ ${4:-} == call && ${5:-} == shell && ${6:-} == guarded ]]; then
+if [[ ${4:-} == call && ${5:-} == shell && ( ${6:-} == guarded || ${6:-} == startupShortcutsReady ) ]]; then
   reply="${STUB_GUARDED:-true}"
   if [[ -n ${STUB_GUARDED_FALSE_CALLS:-} ]]; then
     count=0
@@ -1013,7 +1013,7 @@ fi
 if [[ -n $new_pid && ! -d /proc/$old_pid && -d /proc/$new_pid ]]; then ok "restart stops the old pid and leaves the new pid running"; else fail "restart pids old_live=$([[ -d /proc/$old_pid ]] && echo yes || echo no) new=$new_pid"; fi
 if [[ -n $new_pid && "$(cat "$rt_restart_lua/vgshell.lock")" == "$new_pid" ]]; then ok "restart records the new pid in the lock file"; else fail "restart lock holds [$(cat "$rt_restart_lua/vgshell.lock" 2>/dev/null || echo absent)] want $new_pid"; fi
 if [[ "$(cat "$dispatch")" == "$lua_request" ]]; then ok "restart uses the Lua Hyprland exec dialect"; else fail "lua dispatch: $(cat "$dispatch")"; fi
-if [[ -n $new_pid && "$(cat "$tmp/args-lua")" == "ipc --pid $new_pid call shell guarded" ]]; then ok "restart waits for the new guarded shell"; else fail "lua guarded check: $(cat "$tmp/args-lua" 2>/dev/null || echo absent)"; fi
+if [[ -n $new_pid && "$(cat "$tmp/args-lua")" == "ipc --pid $new_pid call shell startupShortcutsReady" ]]; then ok "restart waits for startup shortcuts"; else fail "lua readiness check: $(cat "$tmp/args-lua" 2>/dev/null || echo absent)"; fi
 new_record="$(cat "$tmp/record-lua-new")"
 if [[ $(record_runner "$new_record") == "$new_pid" ]] && run_has_file_watcher_env "$new_record"; then ok "the relaunched shell gets the runner and watcher environment"; else fail "new shell record: $new_record"; fi
 if [[ $new_record =~ startedAt=[1-9][0-9]{12} ]]; then ok "the shell receives its own start time for outcome expiry"; else fail "new shell start time: $new_record"; fi
@@ -1054,9 +1054,9 @@ start_fake_shell "restart guarded-retry fixture starts a shell" "$rt_restart_gua
 old_pid="$fake_pid"
 run_restart_capture "$rt_restart_guarded_retry" "$tmp/record-guarded-retry-new" "$dispatch" false STUB_GUARDED_FALSE_CALLS=2 STUB_GUARDED_COUNT="$guarded_count"
 wait "$fake_runner" 2>/dev/null || true
-if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then ok "restart waits through guarded=false replies"; else fail "guarded retry restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
+if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then ok "restart waits through pending shortcut replies"; else fail "readiness retry restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 guarded_calls=0; [[ -r $guarded_count ]] && IFS= read -r guarded_calls <"$guarded_count"
-if (( guarded_calls >= 3 )); then ok "restart retries until guarded answers true"; else fail "guarded retry count: $guarded_calls"; fi
+if (( guarded_calls >= 3 )); then ok "restart retries until startup shortcuts are registered"; else fail "readiness retry count: $guarded_calls"; fi
 
 rt_restart_classic="$tmp/rt-restart-classic"; dispatch="$tmp/dispatch-classic"
 start_fake_shell "restart classic fixture starts a shell" "$rt_restart_classic" "$tmp/record-classic-old"
@@ -1065,7 +1065,7 @@ run_restart_capture "$rt_restart_classic" "$tmp/record-classic-new" "$dispatch" 
 wait "$fake_runner" 2>/dev/null || true
 if [[ $restart_status == 0 && $restart_out =~ ^ok\ pid=([0-9]+)$ ]]; then classic_pid="${BASH_REMATCH[1]}"; ok "restart succeeds with the classic Hyprland dialect"; else classic_pid=""; fail "classic restart: exit=$restart_status out=[$restart_out] stderr=[$restart_err]"; fi
 if [[ "$(cat "$dispatch")" == "$classic_request" ]]; then ok "restart uses the classic Hyprland exec dialect"; else fail "classic dispatch: $(cat "$dispatch")"; fi
-if [[ -n $classic_pid && "$(cat "$tmp/args-classic")" == "ipc --pid $classic_pid call shell guarded" ]]; then ok "classic restart waits for the new guarded shell"; else fail "classic guarded check: $(cat "$tmp/args-classic" 2>/dev/null || echo absent)"; fi
+if [[ -n $classic_pid && "$(cat "$tmp/args-classic")" == "ipc --pid $classic_pid call shell startupShortcutsReady" ]]; then ok "classic restart waits for startup shortcuts"; else fail "classic readiness check: $(cat "$tmp/args-classic" 2>/dev/null || echo absent)"; fi
 
 rt_restart_unreachable="$tmp/rt-restart-unreachable"; dispatch="$tmp/dispatch-unreachable"
 start_fake_shell "restart unreachable fixture starts a shell" "$rt_restart_unreachable" "$tmp/record-unreachable"

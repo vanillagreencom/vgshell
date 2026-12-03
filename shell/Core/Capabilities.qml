@@ -54,6 +54,7 @@ Singleton {
     readonly property alias hyprland: hyprlandState
     readonly property alias monitors: monitorState
     readonly property alias keyCapture: shortcuts.keyCapture
+    function startupShortcutsReady() { return shortcuts.startupShortcutsReady(); }
 
     // Each idle stage the core skipped, { plugin, error }, for the plugin
     // manager's errors (IdleRegistry.stageRecord).

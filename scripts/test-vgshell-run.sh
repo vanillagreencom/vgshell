@@ -33,9 +33,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The stub qs answers the preflight's `--version`, and `ipc` calls as
-# `vgshell restart` makes them: shell.locked false, shell.guarded true. Run as
-# the shell, it appends its pid to STUB_RECORD.pids and writes
+# The stub qs answers preflight's `--version` and the shell IPC calls:
+# shell.locked false, shell.guarded and shell.startupShortcutsReady true.
+# Run as the shell, it appends its pid to STUB_RECORD.pids and writes
 # `pid= runner= parent= lockfds=` to STUB_RECORD: its pid,
 # VGSHELL_RUNNER_PID, its parent's pid and how many of its descriptors are
 # open on STUB_LOCK. With STUB_CHILD_GATE it then starts a process that
@@ -53,7 +53,7 @@ if [[ ${1:-} == --version ]]; then echo "Quickshell 0.3.1 (revision stub, distri
 if [[ ${1:-} == ipc ]]; then
   case "${5:-} ${6:-}" in
     "shell locked") echo false ;;
-    "shell guarded") echo true ;;
+    "shell guarded"|"shell startupShortcutsReady") echo true ;;
     *) echo "stub qs: unexpected ipc call: $*"; exit 1 ;;
   esac
   exit 0

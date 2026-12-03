@@ -184,6 +184,7 @@ ShellRoot {
         function ping(): string { return "ok"; }
         function version(): string { return root.startedVersion || "refused: version=unavailable"; }
         function guarded(): bool { return root.guarded; }
+        function startupShortcutsReady(): bool { return root.guarded && Capabilities.startupShortcutsReady(); }
         function locked(): bool { return Capabilities.sessionLock.lockRequested; }
         // Every plugin row: the reply grows with the plugin set, so it
         // answers through the pager, and `page` hands out its pages.
