@@ -40,6 +40,7 @@ FocusScope {
     property bool expanded: false
     property string leaseId: ""
     property bool leased: false
+    property bool refreshOnReturn: false
     property string localProblem: ""
     readonly property var profiles: shell === null || !shell.status.values.profiles
         ? Logic.compose(Logic.emptyProfiles("reading"), {}, {}, {}, null, "") : shell.status.values.profiles
@@ -94,17 +95,15 @@ FocusScope {
     }
     function open() {
         if (leaseId === "") leaseId = String(root);
-        if (shell !== null && !leased) leased = shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })) === "ok";
-        // A recreated view may open in an already active window after an
-        // editor changed metadata under an unchanged profile UUID.
-        if (shell !== null)
-            answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
+        if (shell !== null && !leased)
+            leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPN profiles.") === "ok";
     }
     function close() {
         nordSection.close(false);
         prompt.clear();
         dialogTarget = null;
         watchUuid = "";
+        refreshOnReturn = false;
         if (!leased || shell === null) return;
         shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: false }));
         leased = false;
@@ -115,8 +114,12 @@ FocusScope {
     // learned failure and the prompt's typed retry text.
     // https://doc.qt.io/qt-6/qml-qtquick-window.html#active-attached-prop
     Window.onActiveChanged: {
-        if (expanded && Window.active && shell !== null)
+        if (!expanded || !leased || shell === null) return;
+        if (!Window.active) refreshOnReturn = true;
+        else if (refreshOnReturn) {
+            refreshOnReturn = false;
             answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
+        }
     }
 
     function answered(reply, refusal) {
