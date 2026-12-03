@@ -191,7 +191,7 @@ function nordLocationSuite(logic) {
     assert.equal(us.id, 228);
     assert.ok(us.subdivisions.some(subdivision => subdivision.id === 44 && subdivision.name === "Arizona"));
     assert.ok(us.cities.some(city => city.id === 8741960 && city.subdivision_id === 44 && city.name === "Phoenix"));
-    choices([], "country", countries);
+    assert.equal(choices([], "country", countries)[0].id, us.id);
     const reached = [];
     for (const country of countries) {
         if (country.subdivisions.length === 0) {
@@ -227,6 +227,43 @@ function nordLocationSuite(logic) {
         assert.equal(logic.nordUrl(id), null, "an API city id stays numeric data");
 
     const recommendation = JSON.parse(text("nord-recommendation-phoenix.json"));
+    const recorded = recommendation[0];
+    const inventory = logic.nordInventory(0, JSON.stringify({
+        servers: [{ station: recorded.station, hostname: recorded.hostname, ipv6_station: "", location_ids: recorded.locations.map(row => row.id) }],
+        locations: recorded.locations
+    }));
+    const first = { uuid: HOME, name: "First", type: "wireguard" };
+    const other = { uuid: LAB, name: "Other", type: "wireguard" };
+    const peerPrefix = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw= endpoint=";
+    const detail = (row, host, another) => "connection.uuid:" + row.uuid + "\nwireguard.peers:" + peerPrefix + host + ":51820"
+        + (another ? ", " + peerPrefix + "192.0.2.2:51820" : "") + "\n";
+    for (const [name, otherHost, saved, unread, multi, omitted, expected] of [
+        ["unique while the other endpoint is not Nord", "192.0.2.1", "", false, false, false, [HOME, "First", "Phoenix, United States"]],
+        ["two Nord peers", recorded.hostname.toUpperCase(), "", false, false, false, ["", "", ""]],
+        ["none", "192.0.2.1", "", false, true, false, ["", "", ""]],
+        ["unread profile", "192.0.2.1", "", true, false, false, ["", "", ""]],
+        ["profile not covered by the inventory read", "192.0.2.1", "", false, false, true, ["", "", ""]],
+        ["manual profile wins", "192.0.2.1", LAB, false, false, false, [LAB, "Other", ""]],
+        ["manual none wins", "192.0.2.1", "off", false, false, false, ["", "", ""]]
+    ]) {
+        const listing = { state: "available", rows: [first, other], count: omitted ? 3 : 2 };
+        const details = logic.details(0, detail(first, recorded.station, multi) + detail(other, otherHost), logic.detailsKey(listing));
+        if (unread) delete details[LAB];
+        const [uuid, nameExpected, location] = expected;
+        assert.deepEqual(plain(logic.nordProfile(listing, details, saved, inventory)), { uuid, name: nameExpected, location }, name);
+    }
+    for (const [countryId, regionId, expected] of [
+        [228, 0, { countryId: 228, regionId: 44, cityId: 8741960 }],
+        [228, 44, { countryId: 228, regionId: 44, cityId: 8741960 }],
+        [228, 88, null],
+        [227, 0, null]
+    ]) {
+        const scope = { countryId, regionId };
+        const url = new URL(logic.nordUrl(undefined, scope));
+        assert.equal(url.searchParams.get("filters[country_id]"), String(countryId));
+        assert.equal(url.searchParams.get("filters[country_subdivision_id]"), regionId === 0 ? null : String(regionId));
+        assert.deepEqual(plain(logic.nordSuggestedCity(0, JSON.stringify(recommendation), catalog, scope)), expected);
+    }
     const publicKey = "jiKqgiOst4UvgejfB1U4BlS0dlXoPohz+VM69G9TSDg=";
     const server = { kind: "ready", publicKey, address: "45.86.210.42" };
     assert.deepEqual(plain(logic.nordServer(0, text("nord-recommendation-phoenix.json"))), server);
@@ -393,8 +430,8 @@ function suite(logic, service = serviceSource) {
         [TRAVEL]: { service: "l2tp", server: "l2tp.example.net" },
         [BRANCH]: { service: "vpnc", server: "ipsec.example.net" },
         [OFFICE]: { service: "openvpn", server: "vpn.example.com" },
-        [HOME]: { service: "", server: "203.0.113.10:51820" },
-        [LAB]: { service: "", server: "[2001:db8::1]:51820" }
+        [HOME]: { service: "", server: "203.0.113.10:51820", nordHost: "" },
+        [LAB]: { service: "", server: "[2001:db8::1]:51820", nordHost: "2001:db8::1" }
     });
     holdsNothingPrivate(details, "details");
     // A record starts at its uuid line, not at the blank line.
