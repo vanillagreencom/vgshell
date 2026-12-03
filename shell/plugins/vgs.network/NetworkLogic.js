@@ -224,6 +224,25 @@ function checkedConnectivity(text, code) {
     return Object.prototype.hasOwnProperty.call(values, value) ? values[value] : "Unknown";
 }
 
+// Quickshell publishes devices and active Wi-Fi rows separately at startup.
+// https://github.com/quickshell-mirror/quickshell/tree/2b4501a282689792b62e94f3fb30d8f512324fe6/src/network/nm
+function portalObservation(devices) {
+    const key = devices.filter(([, networks]) => networks !== null)
+        .map(link => JSON.stringify(link)).sort().join("\n");
+    return { devices, key };
+}
+
+function portalLinksRetained(previous, current) {
+    if (previous.key === "" || current.key === "") return false;
+    return previous.devices.every(([name, networks]) => {
+        const next = current.devices.find(link => link[0] === name)?.[1];
+        const active = next !== undefined && next !== null;
+        if (networks === null) return !active;
+        return active && (networks.length === 0 ||
+            (networks.length === next.length && networks.every((network, index) => network === next[index])));
+    });
+}
+
 function state(service, backend, managed, access, connected, connectivity, checks, wifiEnabled, hasWifi) {
     if (service === "absent" || service === "stopped") return service;
     if (service !== "running" || !backend) return "unavailable";

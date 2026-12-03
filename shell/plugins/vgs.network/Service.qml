@@ -99,9 +99,11 @@ Item {
     // Quickshell's Network.connected follows the active connection on each
     // device, so switching Wi-Fi on the same adapter clears the memory.
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Networking/Network/
-    readonly property string portalConnectionKey: devices.filter(d => d.connected &&
-        (d.type === DeviceType.Wired || (d.type === DeviceType.Wifi && Networking.wifiEnabled && !hotspotOwnsRadio)))
-        .map(d => JSON.stringify([d.name, d.networks.values.filter(n => n.connected).map(n => n.name).sort()])).sort().join("\n")
+    readonly property var portalObservation: Logic.portalObservation(devices
+        .filter(d => d.type === DeviceType.Wired || d.type === DeviceType.Wifi)
+        .map(d => [d.name, d.connected && (d.type === DeviceType.Wired || (Networking.wifiEnabled && !hotspotOwnsRadio))
+            ? d.networks.values.filter(n => n.connected).map(n => n.name).sort() : null]))
+    readonly property string portalConnectionKey: portalObservation.key
     property int connectivityGeneration: 0
     property var connectivityRequest: null
     // Quickshell reports the last NetworkManager result before a new check.
@@ -111,6 +113,7 @@ Item {
         Limited: NetworkConnectivity.Limited, Portal: NetworkConnectivity.Portal, Full: NetworkConnectivity.Full
     }))
     property string checkedConnectivity: nativeConnectivity
+    property var previousPortalObservation: null  // Before the first connected device appears.
     property bool portalRemembered: false
     property string connectivityProblem: ""
     readonly property string state: Logic.state(serviceState, backendAvailable, managed, access,
@@ -186,14 +189,14 @@ Item {
             return;
         }
         checkedConnectivity = value;
-        rememberPortal();
+        rememberPortal(portalConnectionKey);
         connectivityProblem = "";
     }
     // Limited means this check detected no portal. Keep an earlier Portal
     // for the same connected link until NetworkManager reports Full or None.
     // https://networkmanager.dev/docs/api/latest/nm-dbus-types.html#NMConnectivityState
-    function rememberPortal() {
-        if (!Networking.connectivityCheckEnabled || portalConnectionKey === "" || ["Full", "None"].includes(checkedConnectivity))
+    function rememberPortal(key) {
+        if (!Networking.connectivityCheckEnabled || key === "" || ["Full", "None"].includes(checkedConnectivity))
             portalRemembered = false;
         else if (checkedConnectivity === "Portal") portalRemembered = true;
     }
@@ -238,17 +241,27 @@ Item {
         }
         return reply;
     }
-    onPortalConnectionKeyChanged: {
+    onPortalObservationChanged: observePortalLinks()
+    function observePortalLinks() {
+        const previous = previousPortalObservation;
+        const current = portalObservation;
+        if (previous === null && current.key === "") return;
+        previousPortalObservation = current;
+        if (current.key === (previous?.key ?? "")) return;
         connectivityGeneration++;
-        checkedConnectivity = nativeConnectivity;
-        portalRemembered = false;
+        if (previous === null) {
+            rememberPortal(current.key);
+        } else if (!Logic.portalLinksRetained(previous, current)) {
+            checkedConnectivity = nativeConnectivity;
+            portalRemembered = false;
+        }
         connectivityProblem = "";
         Qt.callLater(root.checkConnectivity);
     }
     onNativeConnectivityChanged: {
         connectivityGeneration++;
         checkedConnectivity = nativeConnectivity;
-        rememberPortal();
+        rememberPortal(portalConnectionKey);
         connectivityProblem = "";
         Qt.callLater(root.checkConnectivity);
     }
@@ -327,7 +340,8 @@ Item {
         else if (wifiDevice !== null) wifiDevice.scannerEnabled = false;
     }
     Component.onCompleted: {
-        rememberPortal();
+        observePortalLinks();
+        rememberPortal(portalConnectionKey);
         Logic.attachService(root);
     }
     Component.onDestruction: {

@@ -1933,8 +1933,8 @@ NETWORK_CONTROLS = {
     ),
     "connectivity-seed": (
         Binding("Service.qml", "Item", "checkedConnectivity", '"Unknown"', "root"),
-        AssignmentStatement("Service.qml", "Item", "onPortalConnectionKeyChanged", "checkedConnectivity",
-                            '"Unknown"', "root", in_binding=True),
+        AssignmentStatement("Service.qml", "Item", "observePortalLinks", "checkedConnectivity",
+                            '"Unknown"', "root", nested=True),
         AssignmentStatement("Service.qml", "Item", "onNativeConnectivityChanged", "checkedConnectivity",
                             '"Unknown"', "root", in_binding=True),
     ),
