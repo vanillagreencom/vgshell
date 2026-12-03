@@ -162,7 +162,8 @@ function portalSuite(source) {
     assert.ok(seed && follow && appears && link && change && enable);
     assert.equal(new Function("nativeConnectivity", "return " + seed[1])("Portal"), "Portal");
     const context = { nativeConnectivity: "Unknown", checkedConnectivity: "Unknown", connectivityGeneration: 0,
-        portalConnectionKey: "", portalRemembered: false, Networking: { wifiEnabled: true, connectivityCheckEnabled: true },
+        portalConnectionKey: "", previousPortalConnectionKey: null, portalRemembered: false,
+        Networking: { wifiEnabled: true, connectivityCheckEnabled: true },
         connectivityProblem: "unavailable", nmcliPresent: true, access: "allowed", checks: 0, publish() {},
         Logic: logic, checkConnectivity() {}, console: { warn() {} }, Qt: { callLater() { context.checks++; } } };
     context.root = context;
@@ -170,11 +171,14 @@ function portalSuite(source) {
     vm.runInContext([remember, finish[0], `function follow() {${follow[1]}}`, `function appears() {${appears[1]}}`,
         `function changeLink() {${change[1]}}`, `function enableChecks() {${enable[1]}}`].join("\n"), context);
     const linkKey = new Function("devices", "DeviceType", "Networking", "hotspotOwnsRadio", "return " + link[1]);
-    function join(name) {
-        const devices = name === "" ? [] : [{ name: "wlan0", type: "wifi", connected: true, networks: { values: [{ name, connected: true }] } }];
+    function device(name, type, network) {
+        return { name, type, connected: true, networks: { values: network ? [{ name: network, connected: true }] : [] } };
+    }
+    function discover(...devices) {
         context.portalConnectionKey = linkKey(devices, { Wifi: "wifi", Wired: "wired" }, context.Networking, false);
         context.changeLink();
     }
+    function join(name) { discover(...(name ? [device("wlan0", "wifi", name)] : [])); }
     function current() {
         const state = logic.state("running", true, true, "allowed", context.portalConnectionKey !== "", context.checkedConnectivity,
             context.Networking.connectivityCheckEnabled, true, true);
@@ -184,6 +188,25 @@ function portalSuite(source) {
         context.nativeConnectivity = reading;
         context.follow();
     }
+    const hotel = device("wlan0", "wifi", "Hotel Wi-Fi");
+    native("Portal");
+    discover(device("wlan0", "wifi"));
+    assert.deepEqual(current(), ["portal", true], "Sign in with the active Wi-Fi row still loading");
+    native("Limited");
+    context.connectivityRequest = { key: context.portalConnectionKey, generation: context.connectivityGeneration };
+    for (const [stage, devices] of [
+        ["its active Wi-Fi row", [hotel]],
+        ["a second connected device", [hotel, device("eth0", "wired")]]
+    ]) {
+        discover(...devices);
+        assert.deepEqual(current(), ["limited", true], "Sign in after startup discovers " + stage);
+    }
+    context.finishConnectivity("full", 0);
+    assert.deepEqual(current(), ["limited", true], "a superseded probe cannot hide Sign in after device discovery");
+    native("Full");
+    native("Limited");
+    assert.deepEqual(current(), ["limited", false], "Full clears the Portal remembered through startup");
+    discover();
     join("Hotel Wi-Fi");
     for (const [result, state, visible] of [["Portal", "portal", true], ["Limited", "limited", true],
         ["Full", "connected", false], ["Limited", "limited", false]]) {

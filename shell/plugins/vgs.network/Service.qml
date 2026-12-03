@@ -111,6 +111,7 @@ Item {
         Limited: NetworkConnectivity.Limited, Portal: NetworkConnectivity.Portal, Full: NetworkConnectivity.Full
     }))
     property string checkedConnectivity: nativeConnectivity
+    property var previousPortalConnectionKey: null  // Before the first connected device appears.
     property bool portalRemembered: false
     property string connectivityProblem: ""
     readonly property string state: Logic.state(serviceState, backendAvailable, managed, access,
@@ -240,8 +241,14 @@ Item {
     }
     onPortalConnectionKeyChanged: {
         connectivityGeneration++;
-        checkedConnectivity = nativeConnectivity;
-        portalRemembered = false;
+        const previous = previousPortalConnectionKey;
+        if (portalConnectionKey !== "" || previous !== null) previousPortalConnectionKey = portalConnectionKey;
+        if (previous === null) {
+            rememberPortal();
+        } else if (!Logic.portalLinksRetained(previous, portalConnectionKey)) {
+            checkedConnectivity = nativeConnectivity;
+            portalRemembered = false;
+        }
         connectivityProblem = "";
         Qt.callLater(root.checkConnectivity);
     }
