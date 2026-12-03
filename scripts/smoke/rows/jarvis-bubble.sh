@@ -1248,11 +1248,27 @@ os.replace(path+".next",path)
 print("ok")
 PY
 }
-# Whether the shell's Hyprland layer blurs its own layers (HyprlandLayer.js
-# surfaceBlurLines), and whether Hyprland blurs popups, which the same
-# glass-on layer turns on.
-jarvis_bubble_motion_layer() { if grep -qE -- '^[[:space:]]*hl\.layer_rule\(\{ name = "vgs:glass", ' "$hypr_layer"; then echo on; else echo off; fi; }
-jarvis_bubble_motion_popups() { hypr -j getoption decoration:blur:popups | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(bool(v.get("bool", v.get("int")))))'; }
+# The generated shell layer rule carries both blur flags (HyprlandLayer.js
+# surfaceBlurLines). The global popup option belongs to the Windows row.
+jarvis_bubble_motion_rule_name='^[[:space:]]*hl\.layer_rule\(\{ name = "vgs:glass", '
+jarvis_bubble_motion_layer() { # [LAYER FILE]
+  local rule status=0
+  local expected="${jarvis_bubble_motion_rule_name}"'match = \{ namespace = "\^vgs:\(panel\|menu\|overlay\|layer\|notice\|dialog\)\$" \}, blur = true, blur_popups = true, ignore_alpha = 0\.7 \}\)$'
+  rule="$(grep -E -- "$jarvis_bubble_motion_rule_name" "${1:-$hypr_layer}")" || status=$?
+  case "$status" in
+    0) if [[ $rule =~ $expected ]]; then echo on; else echo "invalid rule: $rule"; fi ;;
+    1) echo off ;;
+    *) return "$status" ;;
+  esac
+}
+jarvis_bubble_motion_layer_control() {
+  local stripped="$jarvis_bubble_snapshots/motion-no-layer-blur.lua" failures=0 behaviour_failures=0
+  local log="$jarvis_bubble_snapshots/motion-no-layer-blur.log"
+  sed -E "/$jarvis_bubble_motion_rule_name/d" "$hypr_layer" >"$stripped" || return 1
+  expect "the shell's layer rule blurs layers and popups" on jarvis_bubble_motion_layer "$stripped" >"$log"
+  grep -Fqx -- "  FAIL  the shell's layer rule blurs layers and popups: got off" "$log" || return 1
+  printf '%s\n' "$failures"
+}
 # Swaps of a window over 1 s; each read asks the window for one frame.
 jarvis_bubble_motion_rate() { # HOST ID
   local before after
@@ -1274,9 +1290,10 @@ jarvis_bubble_motion_layer_was="$(jarvis_bubble_motion_layer)"
 for jarvis_bubble_motion_glass_value in off on; do
   expect "the motion reading writes glass $jarvis_bubble_motion_glass_value" ok jarvis_bubble_motion_glass "$jarvis_bubble_motion_glass_value"
   expect "the shell reloads glass $jarvis_bubble_motion_glass_value" ok ipc shell reloadConfig
-  expect_poll "the shell's Hyprland layer follows glass $jarvis_bubble_motion_glass_value" "$jarvis_bubble_motion_glass_value" jarvis_bubble_motion_layer
+  expect_poll "the shell's layer and popup blur follows glass $jarvis_bubble_motion_glass_value" "$jarvis_bubble_motion_glass_value" jarvis_bubble_motion_layer
   if [[ $jarvis_bubble_motion_glass_value == on ]]; then
-    expect_poll "Hyprland takes the glass-on layer" true jarvis_bubble_motion_popups
+    expect "Hyprland takes the glass-on layer without configuration errors" '[]' hypr_reload_errors
+    expect "control: an omitted rule fails the layer and popup blur check" 1 jarvis_bubble_motion_layer_control
   fi
   for jarvis_bubble_motion_idle in hidden shown; do
     if [[ $jarvis_bubble_motion_idle == shown ]]; then
