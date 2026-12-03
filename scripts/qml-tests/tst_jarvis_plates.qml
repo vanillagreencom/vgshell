@@ -444,6 +444,35 @@ Item {
             }
         }
 
+        function test_the_plate_is_sized_before_its_window_shows_data() {
+            const fault = Object.assign({}, poses().find(pose => pose.tag === "a fault").state, { visibility: { kind: "hidden" } });
+            const hold = poses().find(pose => pose.tag === "a held request under the pointer").state;
+            return [{ tag: "hidden fault", state: fault }, { tag: "held request", state: hold }];
+        }
+
+        function test_the_plate_is_sized_before_its_window_shows(data) {
+            const host = createTemporaryQmlObject("import QtQuick; Item { visible: false }", root);
+            const plate = bubble.plateLayer;
+            try {
+                plate.parent = host;
+                put(data);
+                verify(!plate.visible, "the new plate is beneath an unmapped content item");
+                verify(bubble.platesShown, "the new card requests its window");
+                const asked = bubble.plateBounds;
+                const bounds = Qt.rect(asked.x, asked.y, asked.width, asked.height);
+                verify(bounds.width > 0 && bounds.height > 0, "the hidden host can already request a crop");
+                host.visible = true;
+                verify(renderedFrame(root), "the plate draws when its parent maps");
+                verify(plate.visible);
+                compare(bubble.plateBounds, bounds, "mapping the window keeps its requested crop");
+                host.visible = false;
+                verify(renderedFrame(root));
+                compare(bubble.plateBounds, bounds, "hiding the window keeps the card's geometry");
+            } finally {
+                plate.parent = bubble;
+            }
+        }
+
         function test_each_plate_holds_its_content_inside_its_padding_data() { return inBothModes(); }
         function test_each_plate_holds_its_content_inside_its_padding(data) {
             put(data);

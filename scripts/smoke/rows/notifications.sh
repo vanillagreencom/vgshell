@@ -1797,7 +1797,10 @@ print(next((json.dumps([v["contentItem.color"], drawn(v)]) for v in json.load(sy
 }
 header_tone_want() { # INK: the header look's checked ink, without a fill
   local role="look.header.icon.$1"
-  ipc smoke itemValues panel vgs.notifications InboxHeader "$role" | py_reply 'import json,sys; print(json.dumps([json.load(sys.stdin)[0][sys.argv[1]], None]))' "$role"
+  ipc smoke itemValues panel vgs.notifications InboxHeader "$role" | py_reply 'import json,sys
+ink = json.load(sys.stdin)[0][sys.argv[1]].lower()
+if len(ink) == 9 and ink.startswith("#ff"): ink = "#" + ink[3:]
+print(json.dumps([ink, None]))' "$role"
 }
 note_warning="$(header_tone_want warning)" || fail "the header's warning ink is unreadable"
 note_history="$(header_tone_want history)" || fail "the header's History ink is unreadable"
@@ -6403,6 +6406,7 @@ Scope {
         if (reading.first >= 0) { reading.frames.push(elapsed); return; }
         const pending = [view.contentItem];
         let visible = 0, built = 0, bottom = -Infinity, pendingCards = false;
+        let firstFace = null, firstTop = Infinity;
         while (pending.length > 0) {
             const slot = pending.pop();
             const children = Array.from(slot.children || []);
@@ -6419,7 +6423,8 @@ Scope {
                             || loader.item.width !== panel.look.card.width || !slot.positioned)) pendingCards = true;
                 }
             }
-            if (!children.some(face => String(face).startsWith("CardFace"))) {
+            const face = children.find(child => String(child).startsWith("CardFace"));
+            if (face === undefined) {
                 pending.push(...children);
                 continue;
             }
@@ -6428,6 +6433,10 @@ Scope {
             if (slot.height <= 0 || top >= view.height || top + slot.height <= 0) continue;
             ++visible;
             bottom = Math.max(bottom, top + slot.height);
+            if (face.visible && face.opacity > 0 && top < firstTop) {
+                firstFace = face;
+                firstTop = top;
+            }
         }
         if (pendingCards || visible === 0 || bottom < view.height) return;
         reading.modelRows = panel.rows.length;
@@ -6439,10 +6448,13 @@ Scope {
             reading.firstVisible = visible;
             reading.firstContentHeight = view.contentHeight;
             reading.retained = reading.operation === "open" || keptFace === find(panel, "CardFace");
-            const face = find(panel, "CardFace"), edge = face === null ? null : find(face, "GlassSurface");
-            const edgeFrames = edge === null ? null : Array.from(edge.data || []).find(child => child.frameTime !== undefined && child.running !== undefined);
+            const edge = find(firstFace, "GlassSurface");
+            // GlassSurface's paced Timer keeps its previous tick in last.
+            // Read the timer on the first visible card that made this frame.
+            // https://doc.qt.io/qt-6/qml-qtqml-timer.html#running-prop
+            const edgeClock = edge === null ? undefined : Array.from(edge.data).find(child => typeof child.last === "number" && child.repeat === true);
             reading.firstAnimations = { edgeRunning: edge !== null && edge.lightsRunning, edgeVisible: edge !== null && edge.lightsShown,
-                edgeFrameRunning: edgeFrames !== null && edgeFrames !== undefined && edgeFrames.running,
+                edgeClockRunning: edgeClock !== undefined && edgeClock.running === true,
                 motionScale: panel.look.motion.scale, panelHeight: panel.height };
             reading.firstObserverMs = Date.now() - reading.started - elapsed;
         }
@@ -6633,7 +6645,7 @@ for state in ('loaded','refused'):
             # Whether the frames reach the window's end is judged against each
             # open's own pressure, as its latency is.
             motion+=[(f'{state}-open-{i+1}-motion',v['first'],v['frames'][-1],open_pressure[i]) for i,v in enumerate(readings) if v['frames']]
-            if any(v.get('firstAnimations',{}).get('edgeFrameRunning') is not True
+            if any(v.get('firstAnimations',{}).get('edgeClockRunning') is not True
                 or v.get('firstAnimations',{}).get('motionScale')!=1 for v in readings):failed.append(f'{state}-motion-inactive')
             gaps=[b-a for v in readings for a,b in zip(v['frames'],v['frames'][1:]) if a<v['first']+400]
             # The 41 ms bound came from one Main sample that Main no longer meets.

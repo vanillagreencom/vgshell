@@ -148,7 +148,7 @@ Item {
     }
     // A capture shows only on an orb a pointer can use: one at least as
     // wide as one of its own icon buttons.
-    readonly property bool orbFits: orb.width >= icons.width
+    readonly property bool orbFits: orb.width >= voice.width
     // LayerHost samples draw eligibility at polish, before presentation
     // has been acknowledged for the frame.
     readonly property bool captureIndicatorDrawn: wanted && visible && overlayFits && !hidden && orb.visible && orbFits
@@ -165,12 +165,12 @@ Item {
     // Both boxes are in this layer's coordinates (Service.consoleBox).
     readonly property real bottomWidth: Math.min(look.layout.width, Math.max(0, width - 2 * look.layout.margin))
     readonly property real bottomInset: Math.round((1 - look.orb.reach) * orbSize / 2)
-    readonly property real bottomRowTop: words.visible ? words.y + words.height + look.plate.card.paddingY + look.plate.gap : 0
+    readonly property real bottomRowTop: words.count > 0 ? words.y + words.height + look.plate.card.paddingY + look.plate.gap : 0
     readonly property real bottomRowEnd: bottomRowTop + Math.max(orbSize - 2 * bottomInset, iconPill.height)
     readonly property real bottomBelow: hidden ? look.plate.card.paddingY
         : bottomRowEnd + look.plate.gap + look.plate.card.paddingY
     readonly property real bottomHeight: hold !== null ? overlay.height
-        : Math.max(hidden ? 0 : bottomRowEnd, stateBox.visible ? bottomBelow + bottomMeasure.height + look.plate.card.paddingY : 0)
+        : Math.max(hidden ? 0 : bottomRowEnd, stateShown ? bottomBelow + bottomMeasure.height + look.plate.card.paddingY : 0)
     // A card's side inset on a side BOX_WIDTH wide whose widest word is
     // WIDEST: the look's padding where that word fits inside it, so the
     // lines break only at spaces; on a narrower side, as much less as the
@@ -405,8 +405,22 @@ Item {
     readonly property Item plateLayer: plateRoot
     readonly property bool stateShown: hold === null && (!hidden || fault !== null)
         && (stateText !== "" || silenceLine.text !== "" || faultAction.text !== "")
-    readonly property bool platesShown: words.count > 0 || iconsShown || hold !== null || stateShown
-        || menuOpened && menuUi.parent === plateBox
+    readonly property bool plateMenuRequested: menuUi.active && menuUi.parent === plateBox
+    readonly property bool platesShown: words.count > 0 || iconsShown || hold !== null || stateShown || plateMenuRequested
+    // Count each row and the gap that follows it. A whole column drops the
+    // last gap, and the payload budget uses it for the inserted payload.
+    // Qt 6.12.1 can defer its polish when child visibility changes
+    // below a hidden ancestor (qquickpositioners.cpp). A window needs
+    // these sizes before it can show, when the row dimensions already exist.
+    function columnExtent(rows, gap) {
+        let extent = 0;
+        for (const row of rows) {
+            if (row === null || row.width <= 0 || row.height <= 0) continue;
+            extent += row.height;
+            extent += gap;
+        }
+        return extent;
+    }
     property point plateMenuPoint: Qt.point(0, 0)
     readonly property rect plateBounds: {
         const cards = [];
@@ -422,7 +436,7 @@ Item {
         }
         // A popup can outlive the capsule's hover and keeps its anchor
         // point inside this window until the popup closes.
-        if (menuOpened && menuUi.parent === plateBox) {
+        if (plateMenuRequested) {
             x = Math.min(x, plateMenuPoint.x);
             y = Math.min(y, plateMenuPoint.y);
             right = Math.max(right, plateMenuPoint.x + 1);
@@ -551,9 +565,9 @@ Item {
         visible: false
         width: Math.min(root.look.layout.line, Math.max(0, root.bottomWidth - 2 * root.cardInset(root.bottomWidth, root.stateWidest)))
         height: bottomTitle.implicitHeight
-            + (silenceLine.visible ? root.look.layout.gap + bottomSilence.implicitHeight : 0)
-            + (faultAction.visible ? root.look.layout.gap + bottomAction.implicitHeight : 0)
-            + (faultLinks.visible ? root.look.layout.gap + faultLinks.height : 0)
+            + (stateBox.silenceShown ? root.look.layout.gap + bottomSilence.implicitHeight : 0)
+            + (stateBox.actionShown ? root.look.layout.gap + bottomAction.implicitHeight : 0)
+            + (stateBox.linksShown ? root.look.layout.gap + faultLinks.height : 0)
         Label {
             id: bottomTitle
             width: parent.width
@@ -583,7 +597,8 @@ Item {
             id: bodyWidestWord
             role: "body"
             textFormat: Text.PlainText
-            text: ((silenceLine.visible ? silenceLine.plain : "") + " " + (faultAction.visible ? faultAction.plain : "")).trim().split(/\s+/).join("\n")
+            text: root.stateShown ? ((stateBox.silenceShown ? silenceLine.plain : "") + " "
+                + (stateBox.actionShown ? faultAction.plain : "")).trim().split(/\s+/).join("\n") : ""
         }
         Label {
             id: wordsWidestWord
@@ -624,7 +639,7 @@ Item {
         readonly property real belowOrb: Math.min(root.orbSize, width)
         readonly property real belowExtent: rowTop + belowOrb - 2 * Math.round((1 - root.look.orb.reach) * belowOrb / 2)
             + root.look.plate.gap + iconPill.height
-            + (stateBox.visible ? root.look.plate.gap + 2 * card.paddingY + stateBox.height : 0)
+            + (root.stateShown ? root.look.plate.gap + 2 * card.paddingY + stateBox.measuredHeight : 0)
         // The height `presented` lets this box take above the layer's margin.
         readonly property real layerRoom: root.height - root.look.layout.bottom
         readonly property real rowRoom: width - iconPill.width - root.look.plate.gap
@@ -638,7 +653,7 @@ Item {
         // orb cannot move it out from under the pointer.
         readonly property bool capsuleBelow: root.besideConsole
             && width < root.look.layout.hit + iconPill.width + root.look.plate.gap
-            && (rowRoom < icons.width || belowExtent <= layerRoom)
+            && (rowRoom < voice.width || belowExtent <= layerRoom)
         readonly property real orbRoom: root.besideConsole && !capsuleBelow ? rowRoom : width
         // The orb draws nothing in the outer `orbInset` of its canvas, a
         // whole number of pixels, so the plates stand that far inside it.
@@ -661,8 +676,8 @@ Item {
         readonly property real wordsInset: root.cardInset(width, wordsWidestWord.implicitWidth)
         width: root.retainedPlacement !== null ? root.retainedPlacement.width : Math.min(root.look.layout.width, Math.max(0, root.placementRoom.width - 2 * root.look.layout.margin))
         height: root.retainedPlacement !== null ? root.retainedPlacement.height : Math.max(root.hidden ? 0 : rowEnd,
-            root.hold !== null ? approvalText.y + approvalText.height + card.paddingY
-            : stateBox.visible ? stateBox.y + stateBox.height + card.paddingY : 0)
+            root.hold !== null ? approvalText.y + approvalText.measuredHeight + card.paddingY
+            : root.stateShown ? stateBox.y + stateBox.measuredHeight + card.paddingY : 0)
         x: root.retainedPlacement !== null ? root.retainedPlacement.x : root.placementRoom.x + (root.placementRoom.width - width) / 2
         // Qt Quick clips descendants to this box, including overwide
         // words on a side too narrow for their natural size.
@@ -878,7 +893,7 @@ Item {
             GlassSurface {
                 id: wordsCard
                 objectName: "wordsCard"
-                visible: words.visible
+                visible: words.count > 0
                 x: Math.round(overlay.centre - width / 2)
                 y: words.y + words.height - words.shownHeight
                     + (words.lineCount <= words.window ? words.lift : 0) - overlay.card.paddingY
@@ -915,9 +930,9 @@ Item {
                 readonly property real rest: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
                 x: overlay.capsuleBelow ? Math.round(overlay.centre - width / 2) : rest
                 y: overlay.capsuleBelow ? overlay.orbEnd + root.look.plate.gap : Math.round(overlay.orbCentre - height / 2)
-                width: icons.width + 2 * pad.paddingX
-                height: icons.height + 2 * pad.paddingY
-                visible: icons.visible
+                width: voice.width + 2 * pad.paddingX
+                height: icons.measuredHeight + 2 * pad.paddingY
+                visible: root.iconsShown
                 opacity: root.iconOpacity
                 surface: "jarvis"
                 paced: true
@@ -928,6 +943,9 @@ Item {
 
             Column {
                 id: icons
+                readonly property bool stopShown: Session.canStop(root.state)
+                readonly property bool closeShown: Session.canClose(root.state)
+                readonly property real measuredHeight: root.columnExtent([voice, mic, stopShown ? stop : null, closeShown ? closeButton : null, more], spacing)
                 x: iconPill.x + iconPill.pad.paddingX
                 y: iconPill.y + iconPill.pad.paddingY
                 opacity: root.iconOpacity
@@ -952,7 +970,7 @@ Item {
                 }
                 RowButton {
                     id: stop
-                    visible: Session.canStop(root.state)
+                    visible: icons.stopShown
                     look: root.look
                     keys: root.shortcutKeys
                     entry: View.STOP
@@ -962,7 +980,7 @@ Item {
                 RowButton {
                     id: closeButton
                     objectName: "closeJarvis"
-                    visible: Session.canClose(root.state)
+                    visible: icons.closeShown
                     look: root.look
                     keys: root.shortcutKeys
                     entry: View.CLOSE
@@ -992,13 +1010,13 @@ Item {
                 readonly property Item column: root.hold !== null ? approvalText : stateBox
                 readonly property real lines: root.hold !== null ? approvalText.width
                     : Math.min(stateBox.width, Math.max(stateLine.contentWidth,
-                        silenceLine.visible ? silenceLine.implicitWidth : 0, faultAction.visible ? faultAction.implicitWidth : 0,
-                        faultLinks.visible ? faultLinks.width : 0))
-                visible: column.visible
+                        stateBox.silenceShown ? silenceLine.implicitWidth : 0, stateBox.actionShown ? faultAction.implicitWidth : 0,
+                        stateBox.linksShown ? faultLinks.width : 0))
+                visible: root.hold !== null || root.stateShown
                 x: Math.round(overlay.centre - width / 2)
                 y: column.y - overlay.card.paddingY
                 width: 2 * Math.ceil(lines / 2) + 2 * (root.hold !== null ? overlay.card.paddingX : overlay.stateInset)
-                height: column.height + 2 * overlay.card.paddingY
+                height: column.measuredHeight + 2 * overlay.card.paddingY
                 surface: "jarvis"
                 paced: true
                 standard: ({ background: overlay.card.base, border: overlay.card.border, radius: overlay.card.radius })
@@ -1006,6 +1024,13 @@ Item {
 
             Column {
                 id: stateBox
+                readonly property bool silenceShown: silenceLine.text !== ""
+                readonly property bool actionShown: root.fault !== null
+                readonly property bool linksShown: root.phase === "error" && root.fault !== null
+                readonly property real measuredHeight: Math.max(0, root.columnExtent([
+                    root.stateText !== "" ? stateLine : null, silenceShown ? silenceLine : null,
+                    actionShown ? faultAction : null, linksShown ? faultLinks : null
+                ], spacing) - spacing)
                 x: overlay.centre - width / 2
                 y: overlay.below
                 width: Math.min(root.look.layout.line, Math.max(0, overlay.width - 2 * overlay.stateInset))
@@ -1024,7 +1049,7 @@ Item {
                 LinkText {
                     id: silenceLine
                     width: parent.width
-                    visible: text !== ""
+                    visible: stateBox.silenceShown
                     role: "body"
                     color: root.look.ink.action
                     linkColor: root.look.ink.link
@@ -1047,7 +1072,7 @@ Item {
                 LinkText {
                     id: faultAction
                     width: parent.width
-                    visible: root.fault !== null
+                    visible: stateBox.actionShown
                     role: "body"
                     color: root.look.ink.action
                     linkColor: root.look.ink.link
@@ -1064,7 +1089,7 @@ Item {
                 Row {
                     id: faultLinks
                     x: (parent.width - width) / 2
-                    visible: root.phase === "error" && root.fault !== null
+                    visible: stateBox.linksShown
                     spacing: root.look.layout.actions
                     LinkText {
                         id: viewLog
@@ -1089,6 +1114,14 @@ Item {
 
             Column {
                 id: approvalText
+                readonly property bool pathShown: fullPath.text !== ""
+                readonly property bool payloadShown: payload.text !== ""
+                readonly property bool alwaysShown: root.hold !== null && root.hold.grantable === true
+                readonly property bool noteShown: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
+                readonly property var leading: [question, pathShown ? fullPath : null]
+                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, noteShown ? unavailableLine : null]
+                readonly property real measuredHeight: Math.max(0, root.columnExtent(leading.concat(
+                    [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
                 x: overlay.centre - width / 2
                 y: overlay.below
                 width: overlay.promptWidth
@@ -1097,7 +1130,7 @@ Item {
                 readonly property var prompt: View.approvalPrompt(root.hold)
                 // Recombine the actual drawn labels for the existing frame
                 // identity check; a missing path or detail cannot acknowledge.
-                readonly property string text: question.text + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
+                readonly property string text: height < measuredHeight ? "" : question.text + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
                     + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
                 Label {
                     id: question
@@ -1112,7 +1145,7 @@ Item {
                 Label {
                     id: fullPath
                     width: parent.width
-                    visible: text !== ""
+                    visible: approvalText.pathShown
                     role: "hint"
                     color: root.look.ink.path
                     text: approvalText.prompt === null ? "" : approvalText.prompt.path
@@ -1137,15 +1170,14 @@ Item {
                     // (https://doc.qt.io/qt-6/qml-qtquick-column.html). The
                     // overlay keeps the margin to the layer's edge at its bottom,
                     // or at its top over the console.
-                    readonly property var others: [question, fullPath, alwaysRow, answerButtons, unavailableLine].filter(item => item.visible && item.width > 0 && item.height > 0)
                     readonly property real room: root.height - root.look.layout.bottom - overlay.below - overlay.card.paddingY
-                        - others.reduce((sum, item) => sum + item.height + approvalText.spacing, 0)
+                        - root.columnExtent(approvalText.leading.concat(approvalText.trailing), approvalText.spacing)
                     width: parent.width
                     height: Math.min(payload.implicitHeight, Math.max(root.look.layout.payload, Math.floor(room)))
                     // The payload's own text, not its visible, which reads false
                     // while this area hides it
                     // (https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop).
-                    visible: payload.text !== ""
+                    visible: approvalText.payloadShown
                     Label {
                         id: payload
                         width: parent.width
@@ -1173,7 +1205,7 @@ Item {
                     readonly property bool checked: root.hold !== null && root.hold.always === true
                     width: parent.width
                     height: alwaysContent.height
-                    visible: root.hold !== null && root.hold.grantable === true
+                    visible: approvalText.alwaysShown
                     Row {
                         id: alwaysContent
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -1241,7 +1273,7 @@ Item {
                 Label {
                     id: unavailableLine
                     width: parent.width
-                    visible: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
+                    visible: approvalText.noteShown
                     role: "hint"
                     color: root.look.ink.action
                     text: root.approvalUnavailable ? root.unavailableReason : "Use the button or shortcut to approve."

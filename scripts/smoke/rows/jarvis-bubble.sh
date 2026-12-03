@@ -133,7 +133,7 @@ leak_name_wait org.freedesktop.Notifications shell || { fail "the bubble's notif
 jarvis_bubble_required_box() { # TYPE PROPERTY VALUE
   local box namespace=vgs:layer
   # Text and controls below or beside the orb live on the lent plate layer.
-  case "$1" in Answer|Label|RowButton|Words) namespace=vgs:layer-glass ;; esac
+  case "$1" in Answer|DisplayedText|Label|RowButton|Words) namespace=vgs:layer-glass ;; esac
   box="$(control_box "$namespace" vgs.jarvis "$@")" || { echo unreadable; return 1; }
   [[ $box == \[* ]] || { printf '%s\n' "$box"; return 1; }
   printf '%s\n' "$box"

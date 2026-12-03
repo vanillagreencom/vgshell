@@ -237,10 +237,15 @@ Scope {
                         readonly property Item item: win.content !== null && win.content.plateLayer !== undefined ? win.content.plateLayer : null
                         readonly property bool glassMaterial: true
                         readonly property rect liveBounds: item === null ? Qt.rect(0, 0, 0, 0) : win.content.plateBounds
+                        readonly property bool hasLiveBounds: liveBounds.width > 0 && liveBounds.height > 0
+                        // The engine can report presentation availability
+                        // only after it maps the window. That reading can
+                        // change a request card's height, so the content's
+                        // request maps the window and the bounds size it.
                         readonly property bool shown: item !== null && win.visible && !win.hiding
-                            && win.content.platesShown === true && liveBounds.width > 0 && liveBounds.height > 0
+                            && win.content.platesShown === true
                         property rect lastBounds: Qt.rect(0, 0, 0, 0)
-                        readonly property rect viewport: shown || !held ? liveBounds : lastBounds
+                        readonly property rect viewport: (shown && hasLiveBounds) || !held ? liveBounds : lastBounds
                         property bool held: false
                         property bool framePresented: false
                         // QsWindow width/height are the configured size;
@@ -248,7 +253,7 @@ Scope {
                         // feedback checks this match before drawing a frame.
                         // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
                         readonly property bool viewportReady: width === viewport.width && height === viewport.height
-                        readonly property bool presented: shown && backingWindowVisible && framePresented
+                        readonly property bool presented: shown && viewportReady && backingWindowVisible && framePresented
                         // The orb's all-edge window and this top-left
                         // window use the same available area. Opposite
                         // anchors stretch PanelWindow, so only anchor this
@@ -267,7 +272,7 @@ Scope {
                         WlrLayershell.namespace: "vgs:layer-glass"
                         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
                         onItemChanged: if (item !== null) item.parent = contentItem
-                        onLiveBoundsChanged: if (liveBounds.width > 0 && liveBounds.height > 0) lastBounds = liveBounds
+                        onLiveBoundsChanged: if (hasLiveBounds) lastBounds = liveBounds
                         Binding { target: plates.item; property: "x"; value: -plates.viewport.x }
                         Binding { target: plates.item; property: "y"; value: -plates.viewport.y }
                         onVisibleChanged: {
@@ -276,11 +281,12 @@ Scope {
                         }
                         onShownChanged: framePresented = false
                         onBackingWindowVisibleChanged: framePresented = false
+                        onViewportReadyChanged: if (!viewportReady) framePresented = false
 
                         Connections {
                             target: plates.item !== null ? plates.item.Window.window : null
                             function onFrameSwapped() {
-                                if (plates.shown && plates.backingWindowVisible) plates.framePresented = true;
+                                if (plates.shown && plates.viewportReady && plates.backingWindowVisible) plates.framePresented = true;
                             }
                         }
                     }

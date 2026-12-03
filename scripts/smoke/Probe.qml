@@ -1123,7 +1123,7 @@ Scope {
             const item = root.orbMotionItem;
             const at = Date.now();
             const held = PluginStatus.recordOf(root.orbMotionPlugin);
-            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassOn(false),
+            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassFor("jarvis", false).on,
                 bytes: held === null ? null : held.bytes, ticks: [], states: [], writes: [],
                 map: item.shown ? root.orbMotionMapAt - at : null,
                 window: root.orbMotionWindow === null ? null : root.orbMotionWindowAt - at,
