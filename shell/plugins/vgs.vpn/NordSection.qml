@@ -17,24 +17,20 @@ Section {
     property int cityId: 0
     signal replied(string reply, string refusal)
     readonly property real dialogHeight: picker.implicitHeight
-    readonly property var state: shell === null || !shell.status.values.nordState ? { phase: "closed", problem: "", countries: [] } : shell.status.values.nordState
+    readonly property var state: shell === null || !shell.status.values.nordState ? { phase: "closed", problem: "", suggestionProblem: "" } : shell.status.values.nordState
     readonly property var schema: shell === null ? ({}) : shell.manifest.schema
     readonly property var profile: shell === null || !shell.status.values.nordProfile
-        ? { uuid: "", name: "", location: "" } : shell.status.values.nordProfile
-    readonly property var choices: {
-        const rows = shell === null || !Array.isArray(shell.status.values.nordProfiles) ? [] : shell.status.values.nordProfiles;
-        const automatic = saved === "" && profile.uuid !== "" ? profile.name + " (automatic)" : "Automatic";
-        return [{ label: automatic, value: "" }].concat(rows);
-    }
+        ? { uuid: "", location: "", problem: "" } : shell.status.values.nordProfile
+    readonly property var choices: shell === null || !Array.isArray(shell.status.values.nordProfiles) ? [] : shell.status.values.nordProfiles
     readonly property string saved: shell === null ? "" : shell.settings.nordProfile
-    readonly property int profileIndex: choices.findIndex(row => row.value === saved)
-    readonly property var catalog: ({ kind: "ready", rows: state.countries || [] })
+    readonly property int profileIndex: choices.findIndex(row => row.value === (saved === "" ? Logic.NORD_NONE : saved))
+    readonly property var catalog: ({ kind: "ready", rows: shell === null ? [] : shell.status.values.nordCountries || [] })
     readonly property var countries: Logic.nordChoices(catalog, []).rows
     readonly property var country: catalog.rows.find(row => row.id === countryId) || null
     readonly property var regions: country === null || country.subdivisions.length === 0 ? [] : Logic.nordChoices(catalog, [countryId]).rows
     readonly property var cities: country === null ? [] : Logic.nordChoices(catalog, regions.length === 0 ? [countryId] : [countryId, regionId]).rows
     readonly property bool changing: state.phase === "changing"
-    readonly property bool ready: profile.uuid !== "" && cityId > 0 && cities.some(row => row.id === cityId) && !changing && !state.suggesting
+    readonly property bool ready: cityId > 0 && cities.some(row => row.id === cityId) && !changing
     readonly property string problem: opened && requestProblem !== "" ? requestProblem : state.problem || ""
     // The holder owns scrolling. Use its public reveal operation for the
     // whole card; focusing one field alone can leave the footer clipped.
@@ -121,9 +117,16 @@ Section {
         objectName: "vpn-nord-location"
         text: "Change location"
         disabledReason: root.profileIndex < 0 ? "This profile is no longer saved."
-            : root.profile.uuid === "" ? "No NordVPN profile."
+            : root.profile.uuid === "" ? root.profile.kind === "checking" ? "Checking NordVPN profiles…" : root.profile.problem || "No NordVPN profile."
             : root.changing ? "Wait for the location change to finish." : ""
         onClicked: root.show()
+    }
+    Callout {
+        level: "raised"
+        width: root.width
+        visible: !root.opened && root.profile.problem !== ""
+        tone: "warning"
+        text: root.profile.problem
     }
     Callout {
         level: "raised"
@@ -131,6 +134,13 @@ Section {
         visible: !root.opened && root.problem !== ""
         tone: "danger"
         text: root.problem
+    }
+    Callout {
+        level: "raised"
+        width: parent.width
+        visible: (root.state.suggestionProblem || "") !== ""
+        tone: "warning"
+        text: root.state.suggestionProblem || ""
     }
     Scrim {
         parent: root.overlayHost

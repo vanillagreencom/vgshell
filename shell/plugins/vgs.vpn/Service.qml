@@ -54,17 +54,18 @@ Item {
     property var profileProblem: null
     readonly property var nordState: nord.value
     readonly property bool nordWantsStatus: nord.wantsStatus
-    property var nordInventory: null
-    property bool nordInventoryAttempted: false
+    property var nordInventory: ({ kind: "idle" })
+    property var nordInventoryReader: null
     readonly property var nordProfile: Logic.nordProfile(profiles,
-        detailsRead === Logic.detailsKey(listing) ? detailMap : {}, shell === null ? "" : shell.settings.nordProfile, nordInventory)
-    onNordProfileChanged: report("nordProfile", nordProfile)
+        detailsRead === Logic.detailsKey(listing) ? detailMap : null, shell === null ? "" : shell.settings.nordProfile, nordInventory)
+    onNordProfileChanged: publishNordProfiles()
     onLeaseCountChanged: {
         if (leaseCount === 0) {
-            nordInventory = null;
-            nordInventoryAttempted = false;
-            if (nordInventoryReader.running) nordInventoryReader.signal(9);
-        } else readNordInventory();
+            const reader = nordInventoryReader;
+            nordInventoryReader = null;
+            if (reader !== null) reader.destroy();
+            nordInventory = { kind: "idle" };
+        } else readNordInventory(true);
     }
     NordLocation {
         id: nord
@@ -213,9 +214,11 @@ Item {
         }
     }
     onConnectionChanged: publish()
-    onProfilesChanged: { publish(); publishNordProfiles(); readNordInventory(); }
+    onProfilesChanged: { publish(); publishNordProfiles(); readNordInventory(false); }
     function publishNordProfiles() {
-        report("nordProfiles", [{ label: "None", value: "off" }].concat(profiles.rows.filter(row => row.type === "wireguard").map(row => ({ label: Logic.choiceLabel(row.name, "WireGuard"), value: row.uuid }))));
+        const lookup = nordProfile.kind === "manual" ? nordInventory : nordProfile;
+        report("nordProfile", Object.assign({}, nordProfile, { problem: Logic.nordLookupProblem(lookup, "server information") }));
+        report("nordProfiles", Logic.nordChoicesForProfiles(profiles, nordProfile));
     }
     // Connect automatically's entries, each written only when its value
     // changed, since the list read builds new ones at every poll.
@@ -261,7 +264,6 @@ Item {
         publish();
         publishAuto();
         report("nordState", nordState);
-        report("nordProfile", nordProfile);
         publishNordProfiles();
     }
     onScansChanged: refresh()
@@ -285,6 +287,7 @@ Item {
         readDetails();
         readProfiles();
         readKillSwitch();
+        readNordInventory(true);
         return "ok";
     }
 
@@ -304,27 +307,38 @@ Item {
 
     // Read one bounded public inventory while a VPN view is open. No
     // local endpoint, profile name or key is sent to Nord.
-    function readNordInventory() {
-        if (!registered || leaseCount === 0 || nordInventoryAttempted || nordInventoryReader.running
-            || shell === null || shell.requirements.missing.indexOf("curl") !== -1
+    function readNordInventory(retry) {
+        if (!registered || leaseCount === 0 || nordInventoryReader !== null || nordInventory.kind === "ready"
+            || (!retry && nordInventory.kind !== "idle")
+            || shell === null
             || !profiles.rows.some(row => row.type === "wireguard")) return;
-        nordInventoryAttempted = true;
-        nordInventoryReader.completion = null;
-        nordInventoryReader.running = true;
+        if (shell.requirements.missing.indexOf("curl") !== -1) {
+            nordInventory = { kind: "unavailable", reason: "tool" };
+            return;
+        }
+        nordInventoryReader = nordInventoryProcess.createObject(root);
+        nordInventory = nordInventoryReader === null ? Logic.nordLookupFailure(-1) : { kind: "loading" };
+        if (nordInventoryReader !== null) nordInventoryReader.running = true;
     }
-    Process {
-        id: nordInventoryReader
-        property var completion: null
-        command: Logic.nordInventoryArgv()
-        clearEnvironment: true
-        environment: ({ PATH: Quickshell.env("PATH"), LC_ALL: "C" })
-        stdout: StdioCollector { id: nordInventoryText; waitForEnd: true }
-        onExited: (code, status) => { completion = { code: code, status: status }; }
-        onRunningChanged: {
-            if (running) return;
-            if (root.leaseCount > 0 && root.nordInventoryAttempted)
+    // The collector retains its bytes until destroyed, so it belongs to
+    // one request, not the service. Process owns the child on destruction.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+    Component {
+        id: nordInventoryProcess
+        Process {
+            id: reader
+            property var completion: null
+            command: Logic.nordInventoryArgv()
+            clearEnvironment: true
+            environment: ({ PATH: Quickshell.env("PATH"), LC_ALL: "C" })
+            stdout: StdioCollector { id: nordInventoryText; waitForEnd: true }
+            onExited: (code, status) => { completion = { code: code, status: status }; }
+            onRunningChanged: {
+                if (running || root.nordInventoryReader !== reader) return;
                 root.nordInventory = Logic.nordInventory(root.codeOf(completion), nordInventoryText.text);
-            else root.readNordInventory();
+                root.nordInventoryReader = null;
+                reader.destroy();
+            }
         }
     }
 
@@ -404,7 +418,7 @@ Item {
         id: profilesReader
         property var completion: null
         property bool again: false
-        command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"]
+        command: Logic.PROFILE_LIST_ARGV
         clearEnvironment: true
         environment: root.nmcliEnvironment
         stdout: StdioCollector { id: profilesText; waitForEnd: true }

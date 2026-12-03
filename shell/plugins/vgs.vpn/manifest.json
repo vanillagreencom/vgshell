@@ -40,7 +40,7 @@
     "order": 40
   },
   "settings": {
-    "nordProfile": "",
+    "nordProfile": "automatic",
     "autoConnect": "",
     "trustedNetworks": [],
     "pollSeconds": 30
@@ -183,6 +183,7 @@
   ],
   "status": {
     "nordState": { "type": "data", "label": "NordVPN locations" },
+    "nordCountries": { "type": "data", "label": "NordVPN country catalog" },
     "nordProfile": { "type": "data", "label": "NordVPN profile" },
     "nordProfiles": { "type": "choices", "label": "NordVPN profiles", "hidden": true },
     "connection": {

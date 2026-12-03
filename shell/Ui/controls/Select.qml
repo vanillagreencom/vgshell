@@ -110,9 +110,10 @@ T.AbstractButton {
     readonly property real sidePadding: Theme.controlPadding(Theme.textField.paddingX, Theme.textField.radius, Math.max(Theme.textField.height, height), shown.lineBox)
     // The open list's frame (MenuList).
     readonly property alias frame: listFrame
+    property string searchText: ""
     readonly property var searchRows: {
         if (!searchable) return [];
-        const query = search.text.trim().toLocaleLowerCase();
+        const query = searchText.trim().toLocaleLowerCase();
         const rows = [];
         for (let i = 0; i < count; ++i)
             if (textAt(i).toLocaleLowerCase().indexOf(query) !== -1) rows.push(i);
@@ -167,13 +168,13 @@ T.AbstractButton {
         listFrame.plate.snap();
         entries.actionFocused = false;
         entries.pressedAction = -1;
-        if (searchable) search.clear();
+        if (searchable) searchText = "";
         const index = searchable ? searchRows.indexOf(currentIndex) : currentIndex;
         entries.highlightIndex = searchable && index < 0 ? 0 : index;
         list.visible = true;
         if (index >= 0 && index < entries.count) entries.positionViewAtIndex(index, ListView.Contain);
         else entries.positionViewAtBeginning();
-        if (searchable) search.forceActiveFocus(); else entries.forceActiveFocus();
+        if (!searchable) entries.forceActiveFocus();
         opened();
     }
 
@@ -255,7 +256,7 @@ T.AbstractButton {
         // The field's width, a quiet one's at least a plain one's, never wider
         // than the output's room.
         implicitWidth: Math.max(1, OverlayState.widthFor(root, root.quiet ? Math.max(root.width, Theme.size.panel.sm / 2) : root.width))
-        implicitHeight: Math.max(1, Math.min(Theme.menu.maxHeight, entries.contentHeight + search.height + empty.height) + listFrame.chrome)
+        implicitHeight: Math.max(1, Math.min(Theme.menu.maxHeight, entries.contentHeight + searchHeader.height) + listFrame.chrome)
         onVisibleChanged: root.share(visible)
 
         DismissScope {
@@ -275,7 +276,7 @@ T.AbstractButton {
                     // under qmltestrunner, Qt 6.12).
                     leftMargin: listFrame.rowInset
                     rightMargin: listFrame.rowInset
-                    focus: true
+                    focus: !root.searchable
                     // openNav owns the keys.
                     keyNavigationEnabled: false
                     boundsBehavior: Flickable.StopAtBounds
@@ -396,38 +397,48 @@ T.AbstractButton {
             Binding {
                 target: entries.anchors
                 property: "topMargin"
-                value: listFrame.rowInset + search.height
-                when: root.searchable && list.visible
+                value: listFrame.rowInset + searchHeader.height
+                when: searchHeader.active
             }
-            TextField {
-                id: search
-                objectName: "select-search"
-                visible: root.searchable
+            Loader {
+                id: searchHeader
+                active: root.searchable && list.visible
                 x: listFrame.inset
                 y: listFrame.inset
                 width: parent.width - 2 * listFrame.inset
-                height: root.searchable ? implicitHeight : 0
-                variant: "search"
-                leadingIcon: "search"
-                placeholderText: "Search"
-                Accessible.name: placeholderText
-                Keys.onUpPressed: event => { event.accepted = entries.openNav.handle(event); }
-                Keys.onDownPressed: event => { event.accepted = entries.openNav.handle(event); }
-                Keys.onPressed: event => {
-                    if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
-                        event.accepted = entries.openNav.handle(event);
+                height: item === null ? 0 : item.implicitHeight
+                // Loader creates the input only after its popup opens. Read
+                // the ready item in loaded, not while the Loader is inactive.
+                // https://doc.qt.io/qt-6/qml-qtquick-loader.html#loaded-signal
+                onLoaded: item.takeSearchFocus()
+                sourceComponent: Column {
+                    function takeSearchFocus() { search.forceActiveFocus(); }
+
+                    TextField {
+                        id: search
+                        objectName: "select-search"
+                        variant: "search"
+                        leadingIcon: "search"
+                        placeholderText: "Search"
+                        Accessible.name: placeholderText
+                        Keys.onUpPressed: event => { event.accepted = entries.openNav.handle(event); }
+                        Keys.onDownPressed: event => { event.accepted = entries.openNav.handle(event); }
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
+                                event.accepted = entries.openNav.handle(event);
+                        }
+                        onTextChanged: root.searchText = text
+                        onAccepted: root.choose(root.sourceIndex(entries.highlightIndex))
+                    }
+                    Label {
+                        visible: root.searchRows.length === 0
+                        x: root.sidePadding
+                        height: Theme.menu.item.height
+                        verticalAlignment: Text.AlignVCenter
+                        role: "hint"
+                        text: "No matches"
+                    }
                 }
-                onAccepted: root.choose(root.sourceIndex(entries.highlightIndex))
-            }
-            Label {
-                id: empty
-                visible: root.searchable && root.searchRows.length === 0
-                x: listFrame.inset + root.sidePadding
-                y: search.y + search.height
-                height: visible ? Theme.menu.item.height : 0
-                verticalAlignment: Text.AlignVCenter
-                role: "hint"
-                text: "No matches"
             }
         }
     }

@@ -14,6 +14,8 @@
 
 **Why**: A unique match removes setup without guessing which saved profile to edit. Nord ranks its own recommendations, so the shell does not probe servers or add a ranking rule.
 
-**Rejected**: Profile names do not establish peer identity. Choosing one of several matches can change the wrong tunnel. Shell-measured ping adds traffic and does not account for server load.
+**Write authorization**: Opening the picker fixes its target. Before an automatic write, reread the saved profile list and peer details. The same UUID must still be the unique match, and its final peer read must match the endpoint in that read. A saved manual choice, including the empty string for None, keeps its meaning. Only an absent setting defaults to Automatic.
+
+**Rejected**: Profile names do not establish peer identity. Shell-measured ping adds traffic and does not account for server load. [Nord's v1 server list guidance](https://github.com/NordSecurity/nordvpn-linux/issues/294#issuecomment-1991746156) points to a flat list that repeats each server's location metadata. On 2026-12-03 the [projected v1 list](https://api.nordvpn.com/v1/servers?limit=20000&offset=0&fields%5Bstation%5D=1&fields%5Bhostname%5D=1&fields%5Blocations%5D=1) returned 6,804 servers in 2,953,274 bytes, above the 2 MiB response limit. The v2 projection joins by location ID and returned all 6,804 in 752,845 bytes; [offset 6804](https://api.nordvpn.com/v2/servers?limit=20000&offset=6804&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1) returned no more. Treat a full page as incomplete.
 
 **Revisit when**: Nord stops publishing a complete public inventory or scoped recommendations, or users need more than one designated profile.
