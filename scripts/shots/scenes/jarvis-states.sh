@@ -191,7 +191,7 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
   [[ $box != none ]] || { fail "the Jarvis orb has no hover point"; return 1; }
   read -r x y <<<"$box"
   hover "$x" "$y" || return 1
-  expect_poll "the orb hover shows its icon row" 1 ipc smoke layerItemsWith vgs.jarvis RowButton label "Stop Jarvis"
+  expect_poll "the orb hover shows its icon row" 1 ipc smoke layerItemsWith vgs.jarvis RowButton label "Close Jarvis"
   take_posed "jarvis-states-$1-hover"
   park_pointer
   if [[ $hide_show == true ]]; then
@@ -211,6 +211,8 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
     take "jarvis-states-$1-shown"
   fi
   jarvis_capture_muted_tip "$1" || fail "the private microphone state could not be captured or restored"
+  : >"$gates/final"
+  expect_poll "the scripted turn thinks before Stop" thinking jarvis_capture_state phase
   jarvis_capture_stop
   # Older trees unmap the idle conversation. Capture that actual absence,
   # not a replacement orb, beside the branch's persistent idle orb.
@@ -246,6 +248,10 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
   expect_poll "the scripted request is held" held jarvis_capture_state approval
   expect_poll "the real held-request view draws" confirming jarvis_capture_look
   expect_poll "the held-request frame is acknowledged" drawn jarvis_capture_state approvalDrawn
+  if [[ -n $hyprglass ]]; then
+    shots_baseline_safety expect_poll "the held card maps in its own material layer" 1 layer_count vgs:layer-glass
+    shots_baseline_safety expect_poll "the orb stays in the regular Jarvis layer" 1 layer_count vgs:layer
+  fi
   take "jarvis-states-$1-held"
   if [[ $hide_show == true ]]; then
     jarvis_capture_menu bar "Hide Jarvis"

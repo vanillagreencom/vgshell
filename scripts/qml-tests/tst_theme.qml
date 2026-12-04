@@ -3,6 +3,7 @@ import QtTest
 import qs.Commons
 import qs.Ui
 import qs.Unit
+import "../../shell/plugins/vgs.launcher/Appearance.js" as LauncherAppearance
 
 // Theme reaches a component: a published value is the theme's, a theme
 // change re-evaluates a binding without rebuilding the item, the revision
@@ -37,6 +38,11 @@ Item {
     property int spaceChanges: 0
     property int motionChanges: 0
     property int glassChanges: 0
+    property int themeGlassChanges: 0
+    property int launcherChanges: 0
+    readonly property var launcherLook: Theme.appearance(LauncherAppearance.TOKENS, LauncherAppearance.LIGHT,
+        { surface: "launcher", clear: LauncherAppearance.CLEAR })
+    onLauncherLookChanged: launcherChanges += 1
     Connections {
         target: Theme
         function onRevisionChanged() { root.revisionsSeen += 1; root.accentAtRevision = Theme.color.accent; root.radiusAtRevision = Theme.popover.radius; }
@@ -44,6 +50,7 @@ Item {
         function onSpaceChanged() { root.spaceChanges += 1; }
         function onMotionChanged() { root.motionChanges += 1; }
         function onGlassChanged() { root.glassChanges += 1; }
+        function onThemeGlassChanged() { root.themeGlassChanges += 1; }
     }
 
     TestCase {
@@ -147,6 +154,25 @@ Item {
             verify(Theme.glass === look);
             compare(UnitTheme.override({ palette: { accent: "#123456" } }), "ok");
             verify(root.glassChanges > before, "a new accent builds the look again");
+        }
+
+        // One new theme document changes several inputs before the shared
+        // glass and the launcher publish their new looks.
+        function test_a_theme_switch_rebuilds_each_look_once() {
+            verify(Qt.colorEqual(Theme.glass.glass.base, "#101010"));
+            verify(Qt.colorEqual(Theme.themeGlass.glass.base, "#101010"));
+            verify(Qt.colorEqual(root.launcherLook.text.foreground, "#e8e8e8"));
+            const before = [root.glassChanges, root.themeGlassChanges, root.launcherChanges];
+            const revision = Theme.documentRevision;
+            compare(UnitTheme.override({ scheme: { mode: "light" }, palette: { accent: "#236b88" },
+                motion: { scale: 0.5 }, font: { family: { sans: "JetBrains Mono" } }, color: { surfaceRaised: "#e8e4d8" } }), "ok");
+            compare(Theme.documentRevision, revision + 1);
+            verify(Qt.colorEqual(Theme.glass.glass.base, "#f2f2f2"));
+            verify(Qt.colorEqual(Theme.themeGlass.glass.base, "#f2f2f2"));
+            verify(Qt.colorEqual(root.launcherLook.text.foreground, "#2a2a2a"));
+            verify(Qt.colorEqual(root.launcherLook.palette.accent, "#236b88"));
+            compare(root.launcherLook.motion.scale, 0.5);
+            compare([root.glassChanges, root.themeGlassChanges, root.launcherChanges], before.map(count => count + 1));
         }
 
         function test_appearance_values_resolve_before_the_revision() {

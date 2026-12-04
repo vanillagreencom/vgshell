@@ -33,17 +33,6 @@ TUI rows resolve against the core's listed entries. An unavailable entry hides i
 
 The overlay's key handlers and `navigate` implement list navigation. The [Hyprland key contract](../../../docs/architecture/hyprland.md#keys) owns delivery of the user's directional focus keys.
 
-## Appearance and shader
+## Appearance
 
-[Appearance.js](Appearance.js) owns the plugin's appearance values. The [appearance contract](../../../docs/architecture/design-system.md#appearance) defines the theme inputs. The shared glass component consumes the plugin's fill and rounding; the manifest declares blur for the overlay layer.
-
-After changing [the edge shader](shaders/edgelight.frag), regenerate its compiled asset from the repository root. The shader judge owns the compile options, and `scripts/validate` refuses a stale asset.
-
-<details>
-<summary>Show command</summary>
-
-```text
-python3 scripts/check-voiceorb-shader.py --shader launcher-edge-light --write
-```
-
-</details>
+[Appearance.js](Appearance.js) owns the launcher look. The launcher shares the Glass page's Style with notifications and Jarvis. The card uses `GlassSurface` with the look's rounding and padding. The manifest declares blur and sets `glassMaterial`, so the host maps the overlay under a [material namespace](../../../docs/architecture/design-system.md#glass-plates-over-wallpaper) only in Clear. Layer glass can bend the background at the overlay's edges only under that namespace.

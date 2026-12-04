@@ -38,7 +38,7 @@ print(any(v["objectName"] == "notificationCaption" and v["text"] == "The app no 
 # header's box on the output recorded for a crop.
 notification_header_box() {
   local layer
-  layer="$(surface_box vgs:panel)" || return 1
+  layer="$(surface_box "$(material_ns vgs:panel)")" || return 1
   ipc smoke descendantGeometry panel vgs.notifications | py_reply 'import json,sys
 t = sys.stdin.read().strip()
 rows = json.loads(t) if t.startswith("[") else []
@@ -81,7 +81,7 @@ notification_header_shots() { # MODE
 }
 
 scene_notifications() { # MODE
-  local ids=() at refusal_id refusal_key refusal_box
+  local ids=() at refusal_id refusal_key refusal_box desktop
   local refusal_title="Lunch plans" refusal_body="Would noon at the usual spot work for you?"
   local refusal_hints='{"urgency": <byte 2>, "resident": <true>}'
   notes_on "Notifications shots"
@@ -89,6 +89,9 @@ scene_notifications() { # MODE
   ids+=("$(notify smoke-power "Battery low" "12% left" '[]' '{"urgency": <byte 2>}')")
   ids+=("$(notify smoke-chat "New message" "Lunch at noon?" '["default", "Open", "reply", "Reply"]' '{}')")
   expect_poll "three toasts are on screen" 3 on_screen
+  if [[ -n $hyprglass ]]; then
+    shots_baseline_safety expect_poll "the notification toasts map their material layer" 1 layer_count "$(material_ns vgs:layer)"
+  fi
   take "notifications-$1-toasts"
   at="$(card_centre "New message")" || at=""
   if [[ -n $at ]]; then
@@ -174,8 +177,9 @@ scene_notifications() { # MODE
   # On the narrow output (100,100) is a card's shadow, not the desktop.
   expect_poll "the desktop draws white" ffffff pixel 2 "$((mon_h - 2))"
   take "notifications-$1-icons-inbox-white"
-  bg_state_names "$repo/themes/vgs/backgrounds/black.png" || fail "the black desktop's state file was not written"
-  expect_poll "the black desktop image is ready again" "$repo/themes/vgs/backgrounds/black.png ready" background_image_on "$main_name"
+  desktop="$(ground_image)" || return 1
+  bg_state_names "$desktop" || fail "the scene desktop's state file was not restored"
+  expect_poll "the scene desktop image is ready again" "$desktop ready" background_image_on "$main_name"
   expect "the inbox closes after the icon cards" ok notes close
   for id in "${ids[@]}"; do
     "${shell_env[@]}" gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \

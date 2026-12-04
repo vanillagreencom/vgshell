@@ -141,6 +141,59 @@ Item {
             compare(renders.count, 2);
         }
 
+        function test_a_clear_proof_reload_waits_and_retries_the_exact_layer() {
+            const owner = Capabilities.hyprland;
+            const previous = Theme.appearanceInput;
+            const proofCommand = layer.runner + " hypr state --layer-glass";
+            const proofReply = (text, active) => JSON.stringify({ wiring: "wired", activeConfig: active, sourcesClear: true, text: text });
+            try {
+                owner.layerGlassUser = "fixture";
+                Theme.appearanceInput = JSON.stringify({ layerGlass: true, glassStyle: "clear" });
+                tryCompare(layer, "clearProofWanted", true);
+                tryVerify(() => layer.machine.phase === "preparing");
+                finishWrite();
+                const written = layerFile().written;
+                const baseline = owner.clearReloads;
+                verify(baseline > 0);
+                owner.configurationReloaded();
+                owner.clearErrorsRevision = owner.keymapRevision;
+                running(proofCommand).finish(0, 0, proofReply(written, true));
+                tryCompare(owner, "layerGlassProof", "ready");
+
+                Capabilities.monitors.trialState = { phase: "holding", token: "t", deadline: 0, failure: "" };
+                owner.clearErrorsRevision = -1;
+                owner.configurationReloaded();
+                owner.layerGlassVerificationRequested(true, false);
+                settleTurn("the verification request reaches the held writer");
+                compare(owner.layerGlassApplication, null);
+                compare(owner.clearReloads, baseline);
+                Capabilities.monitors.trialState = root.idleTrial;
+
+                const verifyReload = running("hyprctl reload config-only");
+                compare(owner.clearReloads, baseline + 1);
+                owner.configurationReloaded();
+                verifyReload.finish(0, 0, "ok");
+                owner.clearErrorsRevision = owner.keymapRevision;
+                running(proofCommand).finish(0, 0, proofReply(written, false));
+                tryCompare(owner, "layerGlassProof", "active-config");
+                compare(owner.layerGlassApplication, null);
+
+                owner.layerGlassVerificationRequested(false, true);
+                running(proofCommand).finish(0, 0, proofReply(written, true));
+                tryCompare(owner, "layerGlassProof", "ready");
+                verify(owner.layerGlassApplication !== null);
+                compare(owner.clearReloads, baseline + 1, "retrying a file probe does not repeat the fenced reload");
+                compare(layerFile().written, written);
+            } finally {
+                Capabilities.monitors.trialState = root.idleTrial;
+                owner.clearErrorsRevision = -1;
+                Theme.appearanceInput = previous;
+                tryVerify(() => layer.machine.phase === "preparing");
+                finishWrite();
+                owner.layerGlassUser = "";
+            }
+        }
+
         function test_bind_publication_waits_for_one_global_resolution() {
             const before = layerFile().written;
             Registry.hyprlandSections = [{ id: "acme.mic", version: "1.0.0",

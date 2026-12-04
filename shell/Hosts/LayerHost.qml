@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import Quickshell
 import Quickshell.Wayland
+import qs.Commons
 import qs.Core
 import qs.Ui
 
@@ -79,11 +80,28 @@ Scope {
                     screen: targetScreen
                     // `shown` is independent of Item.visible, which inherits
                     // the hidden host and cannot request that host's map.
-                    visible: targetScreen !== null && content !== null && (shown || held)
+                    visible: targetScreen !== null && content !== null && (shown || held) && !remapping
                     // The host's item, not the plugin's root, which may bind
                     // its own `visible`.
                     contentItem.visible: !hiding
-                    WlrLayershell.namespace: "vgs:layer"
+                    // A plugin whose manifest sets `glassMaterial` holds only
+                    // glass cards here, so while the Glass page's style is
+                    // Clear its layer maps under the material namespace
+                    // (HyprlandLayer.MATERIAL_NAMESPACES) and its
+                    // GlassSurfaces may draw Clear. Quickshell reads a
+                    // layer's namespace only when it makes the surface
+                    // (WlrLayershell `namespace`: "Cannot be set after
+                    // windowConnected"; LayerSurface passes it to
+                    // get_layer_surface) and makes a new surface on every
+                    // show (WlrLayershell::deleteOnInvisible), so a style
+                    // change while the layer shows remaps it: hidden,
+                    // renamed, shown again on the next turn.
+                    readonly property bool wantsMaterial: entry !== null && Registry.manifests[entry.pluginId] !== undefined
+                        && Registry.manifests[entry.pluginId].glassMaterial === true && Theme.glassStyle === "clear"
+                    property bool glassMaterial: false
+                    property bool remapping: false
+                    WlrLayershell.namespace: glassMaterial ? "vgs:layer-glass" : "vgs:layer"
+                    onWantsMaterialChanged: remap()
                     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
                     Component.onCompleted: build()
@@ -174,6 +192,7 @@ Scope {
                         function onGrabsChanged() {
                             if (OverlayState.grabs > 0) {
                                 if (win.visible) win.held = true;
+                                if (plates.visible) plates.held = true;
                             } else {
                                 Qt.callLater(win.release);
                             }
@@ -181,7 +200,95 @@ Scope {
                     }
 
                     function release() {
-                        if (OverlayState.grabs === 0) held = false;
+                        if (OverlayState.grabs === 0) {
+                            plates.held = false;
+                            held = false;
+                        }
+                    }
+
+                    function remap() {
+                        if (glassMaterial === wantsMaterial) return;
+                        if (!visible) {
+                            glassMaterial = wantsMaterial;
+                            return;
+                        }
+                        remapping = true;
+                        glassMaterial = wantsMaterial;
+                        Qt.callLater(() => win.remapping = false);
+                    }
+
+                    // The content's glass plates, when it lends them
+                    // (`plateLayer`), in a layer of their own under the
+                    // material namespace, so the compositor's layer glass
+                    // reaches the plates' faint Clear body and nothing else
+                    // the content draws, such as Jarvis's orb
+                    // (HyprlandLayer.MATERIAL_NAMESPACES). `platesShown`
+                    // requests the window for either plates or a popup
+                    // anchored to them (Quickshell 0.3.1 PopupWindow.anchor).
+                    // A grab holds this layer through popup teardown, just
+                    // as it holds the main layer. The plates
+                    // move here once, translated from the orb layer into
+                    // the window's smaller viewport. They go back to the
+                    // content before it goes. Its input region is the
+                    // content's `plateInputItems`; `presented` reads as the
+                    // content's own layer's does.
+                    OverlaySurface {
+                        id: plates
+                        readonly property Item item: win.content !== null && win.content.plateLayer !== undefined ? win.content.plateLayer : null
+                        readonly property bool glassMaterial: true
+                        readonly property rect liveBounds: item === null ? Qt.rect(0, 0, 0, 0) : win.content.plateBounds
+                        readonly property bool hasLiveBounds: liveBounds.width > 0 && liveBounds.height > 0
+                        // The engine can report presentation availability
+                        // only after it maps the window. That reading can
+                        // change a request card's height, so the content's
+                        // request maps the window and the bounds size it.
+                        readonly property bool shown: item !== null && win.visible && !win.hiding
+                            && win.content.platesShown === true
+                        property rect lastBounds: Qt.rect(0, 0, 0, 0)
+                        readonly property rect viewport: (shown && hasLiveBounds) || !held ? liveBounds : lastBounds
+                        property bool held: false
+                        property bool framePresented: false
+                        // QsWindow width/height are the configured size;
+                        // implicitWidth/Height are requests. Held-request
+                        // feedback checks this match before drawing a frame.
+                        // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
+                        readonly property bool viewportReady: width === viewport.width && height === viewport.height
+                        readonly property bool presented: shown && viewportReady && backingWindowVisible && framePresented
+                        // The orb's all-edge window and this top-left
+                        // window use the same available area. Opposite
+                        // anchors stretch PanelWindow, so only anchor this
+                        // window's origin and request the plate dimensions.
+                        // https://quickshell.org/docs/v0.3.1/types/Quickshell/PanelWindow/
+                        placement: "top-left"
+                        inset: 0
+                        cornerOffset: Qt.point(viewport.x, viewport.y)
+                        implicitWidth: Math.max(1, viewport.width)
+                        implicitHeight: Math.max(1, viewport.height)
+                        screen: win.targetScreen
+                        visible: item !== null && win.visible && (shown || held)
+                        contentItem.visible: shown
+                        inputItems: shown && win.content.plateInputItems !== undefined ? win.content.plateInputItems : []
+                        presentationWanted: shown && win.content.platePresentationWanted === true
+                        WlrLayershell.namespace: "vgs:layer-glass"
+                        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                        onItemChanged: if (item !== null) item.parent = contentItem
+                        onLiveBoundsChanged: if (hasLiveBounds) lastBounds = liveBounds
+                        Binding { target: plates.item; property: "x"; value: -plates.viewport.x }
+                        Binding { target: plates.item; property: "y"; value: -plates.viewport.y }
+                        onVisibleChanged: {
+                            framePresented = false;
+                            if (visible && OverlayState.grabs > 0) held = true;
+                        }
+                        onShownChanged: framePresented = false
+                        onBackingWindowVisibleChanged: framePresented = false
+                        onViewportReadyChanged: if (!viewportReady) framePresented = false
+
+                        Connections {
+                            target: plates.item !== null ? plates.item.Window.window : null
+                            function onFrameSwapped() {
+                                if (plates.shown && plates.viewportReady && plates.backingWindowVisible) plates.framePresented = true;
+                            }
+                        }
                     }
 
                     function build() {
@@ -212,6 +319,9 @@ Scope {
                     function drop() {
                         if (content === null || entry === null) return;
                         const item = content;
+                        // The plates go back to their content, which
+                        // destroys them with it.
+                        if (plates.item !== null) plates.item.parent = item;
                         content = null;
                         if (entry.screens[builtOn] === item) delete entry.screens[builtOn];
                         builtOn = "";

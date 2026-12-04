@@ -616,6 +616,16 @@ function valueAt(values, path) {
     return node;
 }
 
+function setValueAt(values, path, value) {
+    var parts = path.split(".");
+    var group = values;
+    for (var i = 0; i < parts.length - 1; i++) {
+        if (!hasOwn(group, parts[i])) group[parts[i]] = {};
+        group = group[parts[i]];
+    }
+    group[parts[parts.length - 1]] = value;
+}
+
 // Every pair of the readability table below its floor, as { text,
 // surface, ratio, floor }: text roles on resting surfaces and text on a
 // control's fill at 4.5, a translucent fill laid over each resting surface
@@ -665,7 +675,7 @@ function readabilityShortfalls(values, glass) {
     for (var g = 0; g < GLASS_PLATE_PAIRS.length; g++)
         pairs.push([GLASS_PLATE_PAIRS[g][0], GLASS_PLATE_PAIRS[g][1], READABILITY_FLOOR, GLASS_SOLID]);
     // As Theme.glassSolid draws it: formatted, so rounded to whole channels.
-    var solid = parseColor(formatColor(liftedOpaque(parseColor(glass.glass.fill), glass.glass.solidLift)));
+    var solid = parseColor(formatColor(liftedOpaque(parseColor(glass.glass.themed), glass.glass.solidLift)));
     var out = [];
     for (var q = 0; q < pairs.length; q++) {
         var under = pairs[q][3];
@@ -993,14 +1003,7 @@ function resolve(tokens, overrides, paths) {
             return failure;
         if (wanted[i].leaf.type === "duration")
             value = Math.round(value * scale);
-        var parts = wanted[i].path.split(".");
-        var group = values;
-        for (var p = 0; p < parts.length - 1; p++) {
-            if (!hasOwn(group, parts[p]))
-                group[parts[p]] = {};
-            group = group[parts[p]];
-        }
-        group[parts[parts.length - 1]] = value;
+        setValueAt(values, wanted[i].path, value);
     }
     return { ok: true, values: values };
 }
@@ -1105,16 +1108,31 @@ function accept(tokens, text) {
 // stand on, so a look that draws them, as VGlass does, shares their hue.
 var INTERFACE_FAMILY = "font.family.sans";
 var RAISED_SURFACE = "color.surfaceRaised";
-var APPEARANCE_INPUTS = ["palette.accent", MOTION_SCALE, INTERFACE_FAMILY, RAISED_SURFACE];
-
 // The token whose value picks the plugin's light overrides.
 var SCHEME_MODE = "scheme.mode";
+var APPEARANCE_INPUTS = ["palette.accent", MOTION_SCALE, INTERFACE_FAMILY, RAISED_SURFACE, SCHEME_MODE];
+
+// The input values in the judge's usual tree shape. A primitive key keeps
+// a new theme document's related input changes in one QML notification.
+function appearanceInputKey(theme) {
+    var inputs = {};
+    APPEARANCE_INPUTS.forEach(function (path) { setValueAt(inputs, path, valueAt(theme, path)); });
+    return JSON.stringify(inputs);
+}
 
 // The one input a look takes from the user's Appearance values rather than
 // the theme: 1 while the cards draw Rounded, the default, and 0 under
 // Square (APPEARANCE.cardShape). A look multiplies the corners that follow
 // the card's shape by it. No theme token states it.
 var SHAPE_INPUT = "shape.round";
+
+// The glass styles a look's overrides follow (glassStyle), and the tokens a
+// look on glass takes from the drawn style's table (Glass.js) at the path
+// both hold them at: the ground its inks are judged on, the body over its
+// brightest backdrop for a dark body and its darkest for a light one, and
+// the body's colour, which a look mixes its own fills into.
+var GLASS_STYLES = ["light", "dark", "clear"];
+var GLASS_INPUTS = ["glass.ground", "glass.base"];
 
 // Judge and resolve a plugin's own token table. `table` is in Tokens.js
 // leaf format; `light` is an overrides tree in document shape, applied when
@@ -1127,11 +1145,17 @@ var SHAPE_INPUT = "shape.round";
 // shadow what the theme gives it. An input reaches only a table that holds
 // its path. A table that holds SHAPE_INPUT, a `number`, takes it from
 // VALUES, the accepted Appearance values (withAppearance's `values`), which
-// `light` may not set either; a caller that judges a look apart from any
+// no override may set; a caller that judges a look apart from any
 // user, as the checks do, passes none and gets the unset shape, Rounded.
-// Answers { ok: true, values } or one refusal whose reason starts
-// `appearance-` or is the resolver's own.
-function acceptAppearance(table, light, theme, values) {
+// A look on glass hands GLASS, { style, a GLASS_STYLES name;
+// clear, its Clear overrides tree; values, the drawn style's resolved
+// Glass.js values, or none for the glass table itself }: the style, not the
+// theme's mode, then picks the overrides, `light` for Light, `clear` for
+// Clear and none for Dark, both trees judged whichever applies, neither may
+// set an input, and each GLASS_INPUTS path the table holds takes the drawn
+// style's value. Answers { ok: true, values } or
+// one refusal whose reason starts `appearance-` or is the resolver's own.
+function acceptAppearance(table, light, theme, glass, values) {
     var defect = tableError(table);
     if (defect !== "")
         return refusal("appearance-table", "", defect);
@@ -1147,23 +1171,55 @@ function acceptAppearance(table, light, theme, values) {
         return refusal("appearance-shape", SHAPE_INPUT, "want=number");
     if (!isPlainObject(light))
         return refusal("appearance-light", "", "got=" + JSON.stringify(light));
+    // The glass inputs are inputs only to a look that takes them; the glass
+    // table, which hands no values, owns them.
+    var themeTokens = APPEARANCE_INPUTS.filter(function (path) { return path !== SCHEME_MODE; });
+    var inputs = themeTokens.concat(SHAPE_INPUT);
+    if (isPlainObject(glass) && glass.values !== undefined)
+        inputs = inputs.concat(GLASS_INPUTS);
+    var setsInput = function (overrides) {
+        for (var i = 0; i < inputs.length; i++)
+            if (hasOwn(overrides, inputs[i])) return inputs[i];
+        return "";
+    };
     var stated = overridesOf(table, light);
     if (!stated.ok)
         return stated;
-    for (var i = 0; i < APPEARANCE_INPUTS.length; i++)
-        if (hasOwn(stated.overrides, APPEARANCE_INPUTS[i]))
-            return refusal("appearance-input", APPEARANCE_INPUTS[i], "light sets an input");
-    if (hasOwn(stated.overrides, SHAPE_INPUT))
-        return refusal("appearance-input", SHAPE_INPUT, "light sets an input");
+    var input = setsInput(stated.overrides);
+    if (input !== "")
+        return refusal("appearance-input", input, "light sets an input");
     var mode = valueAt(theme, SCHEME_MODE);
     if (typeof mode !== "string")
         return refusal("appearance-theme", SCHEME_MODE, "got=" + JSON.stringify(mode));
     var overrides = mode === "light" ? stated.overrides : {};
-    for (var j = 0; j < APPEARANCE_INPUTS.length; j++) {
-        var value = valueAt(theme, APPEARANCE_INPUTS[j]);
+    if (glass !== undefined) {
+        if (!isPlainObject(glass) || GLASS_STYLES.indexOf(glass.style) === -1)
+            return refusal("appearance-glass", "", "style=" + JSON.stringify(isPlainObject(glass) ? glass.style : glass));
+        if (!isPlainObject(glass.clear))
+            return refusal("appearance-clear", "", "got=" + JSON.stringify(glass.clear));
+        var clear = overridesOf(table, glass.clear);
+        if (!clear.ok)
+            return clear;
+        input = setsInput(clear.overrides);
+        if (input !== "")
+            return refusal("appearance-input", input, "clear sets an input");
+        overrides = glass.style === "light" ? stated.overrides : glass.style === "clear" ? clear.overrides : {};
+        if (glass.values !== undefined) {
+            for (var g = 0; g < GLASS_INPUTS.length; g++) {
+                if (!isLeaf(nodeAt(table, GLASS_INPUTS[g]))) continue;
+                var drawn = valueAt(glass.values, GLASS_INPUTS[g]);
+                if (drawn === undefined)
+                    return refusal("appearance-glass", GLASS_INPUTS[g], "got=undefined");
+                overrides[GLASS_INPUTS[g]] = drawn;
+            }
+        }
+    }
+    for (var j = 0; j < themeTokens.length; j++) {
+        var path = themeTokens[j];
+        var value = valueAt(theme, path);
         if (value === undefined)
-            return refusal("appearance-theme", APPEARANCE_INPUTS[j], "got=undefined");
-        overrides[APPEARANCE_INPUTS[j]] = value;
+            return refusal("appearance-theme", path, "got=undefined");
+        overrides[path] = value;
     }
     if (shape !== undefined)
         overrides[SHAPE_INPUT] = isPlainObject(values) && values.cardShape === "square" ? 0 : 1;
@@ -1566,32 +1622,112 @@ var APPEARANCE = {
     // The notification and launcher cards' shape, Rounded unless the user
     // chooses Square; it reaches their looks as SHAPE_INPUT.
     cardShape: { type: "choice", options: ["rounded", "square"], unset: "rounded" },
-    // VGlass on every surface or on none; unset, each surface's own choice
-    // decides (glassOn).
-    glass: { type: "choice", options: ["on", "off"], unset: "surface" },
-    // Hyprland's own windows as one surface's choice: unset leaves window
-    // decoration to the user's Hyprland config.
-    windowGlass: { type: "flag", only: true, hyprland: "glass", unset: "hyprland" },
+    // The Glass page (glassFor): the main switch, unset on; the style,
+    // unset Auto; each surface's choice by GLASS_SURFACES id, unset its
+    // default; and the choices the version 10 conversion kept from under the
+    // old switch that turned glass on everywhere (ConfigLogic.migrateGlassV10),
+    // which the page offers to restore. Window glass, the layer's `glass`
+    // group the windows row decides, is written while that row draws glass
+    // and is otherwise left to the user's Hyprland config (withAppearance).
+    glassEnabled: { type: "flag" },
+    glassStyle: { type: "choice", options: ["auto", "light", "dark", "clear"] },
+    glassSurfaces: { type: "surfaces", hyprland: "glass" },
+    glassRememberedChoices: { type: "surfaces" },
     // A glow inside the focused window while window glass is on; unset
     // leaves the glow to the user's Hyprland config.
     windowGlow: { type: "flag", only: true, hyprland: "glow", unset: "hyprland" },
-    // Compositor layer glass is an explicit install choice, independent of
-    // VGlass and window decoration. No theme can turn it on.
+    // Compositor layer glass is an explicit install choice, behind the
+    // Glass page's main switch. No theme can turn it on.
     layerGlass: { type: "flag", only: true }
 };
 
-// The roles VGlass rounds while every surface draws glass, and the token
-// that holds their corner then. A panel keeps `surface.radius`, the square
-// edge of the bar it is attached to, and a tooltip its own small corner.
-var GLASS_CORNERS = ["menu.radius", "dialog.radius", "popover.radius", "osd.radius"];
+// The surfaces the Glass page names, as a user knows them, by the id their
+// GlassSurface hands (`surface`) and shell.json `appearance.glassSurfaces`
+// saves: `on`, whether glass is the default, which keeps the reach glass had
+// before the page (the launcher, notifications and Jarvis); `styled`, a
+// surface whose inks follow the Glass page's style (a look on glass,
+// Theme.appearance), where every other surface draws the theme's own text
+// and so draws glass in the theme's mode; `opaque`, a surface whose text
+// must read over any backdrop, which draws its glass finish solid wherever
+// it lies (a tooltip). Controls are no row: a button, a field or a chip
+// draws its standard look and follows the card it lies on. Windows is
+// Hyprland's own windows (`hyprland.glass`).
+var GLASS_SURFACES = {
+    windows: { on: false },
+    tooltips: { on: false, opaque: true },
+    flyouts: { on: false },
+    menus: { on: false },
+    launcher: { on: true, styled: true },
+    notifications: { on: true, styled: true },
+    jarvis: { on: true, styled: true },
+    dialogs: { on: false },
+    indicators: { on: false },
+    clipboard: { on: false }
+};
+var GLASS_CONTROLS = "controls";
+var GLASS_CHOICES = ["on", "off"];
+
+function glassSurfaceRows() {
+    return Object.freeze(Object.keys(GLASS_SURFACES).map(function (id) {
+        return Object.freeze({ id: id, defaultOn: GLASS_SURFACES[id].on });
+    }));
+}
+
+// The saved preference survives the master switch and still shows in Settings.
+function glassSurfaceChoice(values, surface) {
+    if (!hasOwn(GLASS_SURFACES, surface))
+        throw new Error("theme: glass surface " + JSON.stringify(surface) + " unknown");
+    var entry = GLASS_SURFACES[surface];
+    var saved = isPlainObject(values.glassSurfaces) && hasOwn(values.glassSurfaces, surface) ? values.glassSurfaces[surface] : undefined;
+    return saved === undefined ? entry.on : saved === "on";
+}
+
+// The roles that round while their surface draws glass, by GLASS_SURFACES
+// id, and the token that holds their corner then. A panel keeps
+// `surface.radius`, the square edge of the bar it is attached to, and a
+// tooltip its own small corner.
+var GLASS_CORNERS = { "menu.radius": "menus", "dialog.radius": "dialogs", "popover.radius": "flyouts", "osd.radius": "indicators" };
 var GLASS_RADIUS = "radius.glass";
 
-// Whether a surface whose own VGlass choice is OPTIN draws glass under
-// VALUES, the accepted Appearance values: `glass` "on" or "off" decides for
-// every surface, and unset leaves it to OPTIN. The shared GlassSurface and
-// the layer's window glass both ask this, so the two cannot differ.
-function glassOn(values, optIn) {
-    return values.glass === "on" || (values.glass !== "off" && optIn === true);
+// The surfaces whose glass shows through the compositor's blur on the
+// shell's shared layer namespaces (HyprlandLayer.SURFACE_BLUR). The
+// launcher, notifications and Jarvis ask for their own blur in their
+// manifests; windows are Hyprland's.
+var GLASS_SHARED_BLUR = ["flyouts", "menus", "dialogs", "indicators", "clipboard", "tooltips"];
+
+// The style glass draws in under VALUES, the accepted Appearance values, and
+// MODE, the theme's `scheme.mode`: the user's Light, Dark or Clear, and Auto,
+// unset, the theme's mode, never Clear.
+function glassStyle(values, mode) {
+    var chosen = values.glassStyle;
+    if (chosen === "light" || chosen === "dark" || chosen === "clear") return chosen;
+    return mode === "light" ? "light" : "dark";
+}
+
+// The one place that decides whether and how glass draws on SURFACE, a
+// GLASS_SURFACES id or GLASS_CONTROLS, under VALUES and CONTEXT:
+// { mode, the theme's scheme.mode; layerGlass, whether the compositor's
+// layer glass is loaded and ready; material, whether the surface's window
+// is one the compositor's layer glass reaches at the Clear body's alpha }.
+// Answers { on, the surface takes the glass finish; style, glassStyle's for
+// a styled surface and the theme's mode for any other; drawable, its window
+// may show the backdrop through it; themed, it draws the theme's own text
+// and so the theme's raised surface as its body }. Glass is on where
+// the main switch is on and the surface's saved choice, else its default,
+// is on. Clear's faint body reads only over the compositor's adaptive
+// shading, so Clear is drawable only on a material window while layer glass
+// is ready; elsewhere it takes an opaque reading ground. An opaque surface
+// is never drawable. An unknown surface throws: a caller that names none is
+// a programming error, not a choice.
+function glassFor(values, surface, context) {
+    var themed = context.mode === "light" ? "light" : "dark";
+    if (surface === GLASS_CONTROLS) return { on: false, style: themed, drawable: false, themed: true };
+    var choice = glassSurfaceChoice(values, surface);
+    var entry = GLASS_SURFACES[surface];
+    var style = entry.styled === true ? glassStyle(values, context.mode) : themed;
+    var on = values.glassEnabled !== false && choice;
+    var drawable = on && entry.opaque !== true && (style !== "clear" || (context.layerGlass === true && context.material === true));
+    return { on: on, style: style, drawable: drawable, themed: entry.styled !== true };
 }
 
 // Why VALUE cannot be the user's KEY of APPEARANCE, as a keyed line, or "".
@@ -1625,6 +1761,11 @@ function appearanceRefusal(key, value) {
             return "";
         want = "family";
         break;
+    case "surfaces":
+        if (isPlainObject(value) && Object.keys(value).every(function (id) { return hasOwn(GLASS_SURFACES, id) && GLASS_CHOICES.indexOf(value[id]) !== -1; }))
+            return "";
+        want = "{" + Object.keys(GLASS_SURFACES).join("|") + ": on|off}";
+        break;
     default:
         throw new Error("theme: appearance member " + key + " has unknown type " + member.type);
     }
@@ -1646,16 +1787,13 @@ function stateOver(tokens, theme, stated, paths) {
 // { key, line }, so it shows as Set by theme. The user's values join the
 // theme's overrides, the user's winning, and resolve together, so every
 // token that references a changed token follows it; with no user token the
-// theme's own values answer unchanged. While the user's `glass` is on,
-// each corner of GLASS_CORNERS that resolves to 0 under the user's values
-// takes the theme's GLASS_RADIUS, and one above 0 stands: the corners
-// derive from `radius.control`, so they alone resolve first under the
-// user's values, and the table resolves once with the glass corner
-// stated. A user's 0 is rounded
-// too: nothing tells it from a square theme's. `appearance` is { values,
+// theme's own values answer unchanged. Each glass-enabled corner in
+// GLASS_CORNERS resolves first, including its `radius.control` dependency.
+// A corner that resolves to 0 takes the theme's GLASS_RADIUS.
+// `appearance` is { values,
 // the accepted members; theme, what each member shows while the user sets
-// none; sources, `theme`, `user`,
-// `hyprland` or `surface` per member; hyprland, whether the layer writes
+// none; sources, `theme`, `user` or `hyprland` per member; hyprland,
+// whether the layer writes
 // each group a member decides }.
 function withAppearance(tokens, theme, user) {
     var given = isPlainObject(user) ? user : {};
@@ -1687,16 +1825,18 @@ function withAppearance(tokens, theme, user) {
         if (member.targets !== undefined && sources[key] === "user")
             member.targets.forEach(function (target) { stated[target[0]] = member.type === "family" ? values[key] : values[key] * APPEARANCE_RATIOS[target[1]]; });
     });
-    // Window glass is Hyprland's windows taking glass as a surface does,
-    // their own choice being `windowGlass`.
-    hyprland.glass = glassOn(values, values.windowGlass === true);
+    // Corners and the compositor read only whether glass is on, which no
+    // style or window changes.
+    var glassContext = { mode: valueAt(theme.values, SCHEME_MODE), layerGlass: false, material: false };
+    // Window glass is Hyprland's windows taking glass as the windows row
+    // says.
+    hyprland.glass = glassFor(values, "windows", glassContext).on;
     // Glow follows window glass: off whenever window glass is off.
     hyprland.glow = hyprland.glass && values.windowGlow === true;
-    // The shell's own layers and popups take the compositor's blur while
-    // every surface draws glass, their own choice being none: the blur a
-    // GlassSurface shows through is the compositor's. Written with window
-    // glass, which is on whenever this is.
-    hyprland.surfaceBlur = glassOn(values, false);
+    // The shell's own layers and popups take the compositor's blur while a
+    // surface they host draws glass: the blur a GlassSurface shows through is
+    // the compositor's.
+    hyprland.surfaceBlur = GLASS_SHARED_BLUR.some(function (surface) { return glassFor(values, surface, glassContext).on; });
     var moving = hasOwn(values, "motion") ? values.motion : themeScale > 0;
     if (!moving && hasOwn(values, "motion"))
         stated[MOTION_SCALE] = 0;
@@ -1709,11 +1849,14 @@ function withAppearance(tokens, theme, user) {
         stated["motion.easing.standard"] = MOTION_STYLES[values.motionStyle].standard;
         stated["motion.easing.emphasized"] = MOTION_STYLES[values.motionStyle].emphasized;
     }
-    if (glassOn(values, false)) {
-        var corners = stateOver(tokens, theme, stated, GLASS_CORNERS);
+    var glassCorners = Object.keys(GLASS_CORNERS).filter(function (path) {
+        return glassFor(values, GLASS_CORNERS[path], glassContext).on;
+    });
+    if (glassCorners.length > 0) {
+        var corners = stateOver(tokens, theme, stated, glassCorners);
         if (!corners.ok)
             return corners;
-        var square = GLASS_CORNERS.filter(function (path) { return valueAt(corners.values, path) === 0; });
+        var square = glassCorners.filter(function (path) { return valueAt(corners.values, path) === 0; });
         square.forEach(function (path) { stated[path] = valueAt(theme.values, GLASS_RADIUS); });
     }
     var resolved = Object.keys(stated).length > 0 ? stateOver(tokens, theme, stated) : { ok: true, values: theme.values };

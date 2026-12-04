@@ -38,10 +38,10 @@ print("absent" if menu is None else "ready" if sys.argv[1] == "focus" else menu[
 
 capture_notice_dismiss() { # EXPECTED_PILLS
   if [[ $1 != *'"Show"'* ]]; then
-    click_item vgs:layer vgs.notifications PillButton text Dismiss
+    click_item "$(material_ns vgs:layer)" vgs.notifications PillButton text Dismiss
     return
   fi
-  click_item vgs:layer vgs.notifications PillButton text "…" || return 1
+  click_item "$(material_ns vgs:layer)" vgs.notifications PillButton text "…" || return 1
   shots_baseline_safety expect_poll "the screenshot action menu holds the keys" ready capture_notice_menu focus
   [[ $(capture_notice_menu focus) == ready ]] && type_keys d || return 1
   # Show and Dismiss are the two entries. Typeahead selects Dismiss.
@@ -134,7 +134,7 @@ PY
       index=$((index + 1))
       [[ $label != Edit ]] && program=viewer || program=editor
       expected="$(capture_notice_expect_call "$expected" "$program" "$path")"
-      click_item vgs:layer vgs.notifications PillButton text "$label" || { fail "the $label pill was not clicked"; break; }
+      click_item "$(material_ns vgs:layer)" vgs.notifications PillButton text "$label" || { fail "the $label pill was not clicked"; break; }
       expect_poll "$sequence $index: exactly one ordered $label argv is delivered" "$expected" capture_notice_calls
       result="$(capture_notice_pair)"
       capture_notice_record "$SHOT_DIR/capture-notifications-$mode.jsonl" "$sequence-$index-$label" "$result" "$(capture_notice_pills)" "$(capture_notice_calls)"

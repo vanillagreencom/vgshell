@@ -387,7 +387,7 @@ var USER_VALUES = { table: "__vgs_options", verb: "report", key: "vgs-user-value
 // `verb` answers them as one line, `key`, `=` and a JSON list of { file,
 // line, text, modmask, key, keycode } in the order the binds were made,
 // which HyprlandState.js asks for and judges.
-var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds" };
+var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds", sourceKey: "vgs-main-config" };
 
 // The switch a plugin's manifest may map to a boolean setting: a workspace
 // rule, which holds where it stands.
@@ -413,7 +413,7 @@ var APPEARANCE_PATHS = {
     borders: { path: "general.border_size", type: "int", member: "borderWidth" },
     radius: { path: "decoration.rounding", type: "int", member: "windowRadius" },
     motion: { path: "animations.enabled", type: "bool", member: "windowAnimations" },
-    glass: { path: "decoration.active_opacity", type: "float", member: "windowGlass" },
+    glass: { path: "decoration.active_opacity", type: "float", member: "glassSurfaces" },
     glow: { path: "decoration.glow.enabled", type: "bool", member: "windowGlow" }
 };
 
@@ -479,9 +479,11 @@ var MOTION = {
 
 // Full-screen overlay keyboard capture. The generated layer loads first in
 // hyprland.lua, so it can learn focus dispatchers the user builds after it.
+// An overlay of a plugin whose surfaces are glass material maps under its
+// material namespace (MATERIAL_NAMESPACES) and captures alike.
 var OVERLAY_CAPTURE = {
     submap: "vgs:capture",
-    namespace: "vgs:overlay",
+    namespaces: ["vgs:overlay", "vgs:overlay-glass"],
     appid: "vgs",
     shortcuts: { left: "overlay-left", right: "overlay-right", up: "overlay-up", down: "overlay-down" }
 };
@@ -1208,7 +1210,7 @@ function overlayCapturePluginBindLines(plan) {
 // key does; theme-browser compares the two holds.
 function overlayCaptureLines(plan) {
     var submap = OVERLAY_CAPTURE.submap;
-    var namespace = OVERLAY_CAPTURE.namespace;
+    var namespaces = OVERLAY_CAPTURE.namespaces.map(function (name) { return "[\"" + name + "\"] = true"; }).join(", ");
     var globals = {};
     overlayCaptureDirections().forEach(function (direction) { globals[direction] = overlayCaptureGlobal(direction); });
     return [
@@ -1217,8 +1219,8 @@ function overlayCaptureLines(plan) {
         "    local capture = hl.__vgs_overlay_capture or { directions = setmetatable({}, { __mode = \"k\" }) }",
         "    hl.__vgs_overlay_capture = capture",
         "    capture.submap = \"" + submap + "\"",
-        "    capture.namespace = \"" + namespace + "\"",
-        "    capture.selection = { submap = \"" + SELECTION_CANCEL.submap + "\", namespace = \"" + SELECTION_CANCEL.namespace + "\" }",
+        "    capture.namespaces = { " + namespaces + " }",
+        "    capture.selection = { submap = \"" + SELECTION_CANCEL.submap + "\", namespaces = { [\"" + SELECTION_CANCEL.namespace + "\"] = true } }",
         "    capture.globals = { left = \"" + globals.left + "\", right = \"" + globals.right + "\", up = \"" + globals.up + "\", down = \"" + globals.down + "\", l = \"" + globals.left + "\", r = \"" + globals.right + "\", u = \"" + globals.up + "\", d = \"" + globals.down + "\" }",
         "    hl.define_submap(capture.submap, function()"
     ].concat(overlayCapturePluginBindLines(plan), [
@@ -1228,17 +1230,17 @@ function overlayCaptureLines(plan) {
         return "        hl.bind(\"" + button + "\", hl.dsp.send_key_state({ mods = \"\", key = \"" + SELECTION_CANCEL.key + "\", state = \"down\" }), { description = \"" + SELECTION_CANCEL.description + "\", ignore_mods = true })";
     }), [
         "    end)",
-        "    local function vgs_overlay_capture_open(namespace, closing)",
+        "    local function vgs_overlay_capture_open(namespaces, closing)",
         "        for _, layer in ipairs(hl.get_layers()) do",
-        "            if layer ~= closing and layer.namespace == namespace and layer.mapped then return true end",
+        "            if layer ~= closing and namespaces[layer.namespace] and layer.mapped then return true end",
         "        end",
         "        return false",
         "    end",
         "    local function vgs_overlay_capture_update(closing)",
         "        local current = hl.get_current_submap()",
-        "        if vgs_overlay_capture_open(capture.selection.namespace, closing) then",
+        "        if vgs_overlay_capture_open(capture.selection.namespaces, closing) then",
         "            hl.dispatch(hl.dsp.submap(capture.selection.submap))",
-        "        elseif vgs_overlay_capture_open(capture.namespace, closing) then",
+        "        elseif vgs_overlay_capture_open(capture.namespaces, closing) then",
         "            hl.dispatch(hl.dsp.submap(capture.submap))",
         "        elseif current == capture.submap or current == capture.selection.submap then",
         "            hl.dispatch(hl.dsp.submap(\"reset\"))",
@@ -1314,8 +1316,35 @@ function sessionLockLines() {
 // (permissionRecorderLines) finds a user call site the same way.
 // A call site with no file, such as a chunk `load` built, is not recorded.
 // `report` reads each recorded line's text from its file as it stands.
-function userBindLines() {
+// For layer glass, the pinned Lua manager runs the selected path via
+// luaL_loadfile and guardedPCall. Check the outermost chunk to distinguish
+// that path from a sourced file which merely happens to load the layer.
+// A callback, coroutine or tail call can hide the actual root. The report
+// returns the comparison alone, with unknown roots left false.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/config/lua/ConfigManager.cpp
+// https://www.lua.org/manual/5.5/manual.html#lua_Debug
+function userBindLines(configFile) {
     var u = USER_BINDS;
+    // Without control characters, JSON quotes strings with Lua's escapes.
+    var mainConfig = typeof configFile === "string" && configFile.charAt(0) === "/" && !/[\x00-\x1f\x7f]/.test(configFile)
+        ? JSON.stringify("@" + configFile) : null;
+    var source = mainConfig === null ? [] : [
+        "    local activeDefaultConfig = false",
+        "    local mainSource",
+        "    local _, mainThread = coroutine.running()",
+        "    local level = 1",
+        "    while mainThread and level <= 64 do",
+        "        local info = debug.getinfo(level, \"St\")",
+        "        if info == nil then",
+        "            activeDefaultConfig = mainSource == " + mainConfig,
+        "            break",
+        "        end",
+        "        if info.istailcall then break end",
+        "        if info.what ~= \"C\" then mainSource = info.what == \"main\" and info.source or nil end",
+        "        level = level + 1",
+        "    end"
+    ];
+    var sourceReply = mainConfig === null ? "" : ' .. "\\n' + u.sourceKey + '=" .. tostring(activeDefaultConfig)';
     return [
         "-- User binds: where the user's configuration binds each key, which the shell names beside a key it also binds.",
         "do",
@@ -1323,7 +1352,8 @@ function userBindLines() {
         "    hl." + u.table + " = binds",
         "    binds.layer = debug.getinfo(1, \"S\").source",
         "    binds.rows = {}",
-        "    binds.sites = {}",
+        "    binds.sites = {}"
+    ].concat(source, [
         "    local function json(value)",
         "        return \"\\\"\" .. string.gsub(value, \"[%c\\\"\\\\]\", function(c) return string.format(\"\\\\u%04x\", string.byte(c)) end) .. \"\\\"\"",
         "    end",
@@ -1372,10 +1402,10 @@ function userBindLines() {
         "            end",
         "            out[#out + 1] = \"{\\\"file\\\":\" .. json(row.file) .. \",\\\"line\\\":\" .. row.line .. \",\\\"text\\\":\" .. json(files[row.file][row.line] or \"\") .. \",\\\"modmask\\\":\" .. row.modmask .. \",\\\"key\\\":\" .. json(row.key) .. \",\\\"keycode\\\":\" .. row.keycode .. \"}\"",
         "        end",
-        "        return \"" + u.key + "=[\" .. table.concat(out, \",\") .. \"]\"",
+        "        return \"" + u.key + "=[\" .. table.concat(out, \",\") .. \"]\"" + sourceReply,
         "    end",
         "end"
-    ];
+    ]);
 }
 
 // The key capture pass-through's submap, KEY_PASSTHROUGH. Its functions
@@ -1813,11 +1843,17 @@ function appliedLines(values, paths) {
 // function so an unload leaves no captured native function table.
 // layers.manage_blur (default true) replaces Hyprland's blur and voids the
 // layer rule's ignore_alpha. Carry SURFACE_BLUR's cutoff in mask_threshold
-// so glass lies only where Hyprland blurred before, not behind Jarvis's
-// plateless orb (VGS-2433) or other passive content under the cutoff.
+// on the shared passive layer, so glass lies only where Hyprland blurred
+// before, not behind other passive content under the cutoff. The material
+// layers (MATERIAL_NAMESPACES) hold glass cards alone, so its cutoff lies
+// under Clear's faint body. Once a namespace is listed, only listed layers
+// get glass (README "Layer surfaces"); with the Glass page's main switch off
+// the one listed namespace is one no surface uses, so no layer gets glass
+// while the plugin, its layers feature and its state stay as they are.
 // The built-in glass preset supplies edge bend and colour fringe:
 // BuiltInPresets.hpp makeGlass sets refraction 8, chromatic aberration 0.5
-// and clear tint.
+// and clear tint. Clear inherits it with the approved tone and a shallower
+// bend (CLEAR_PRESET).
 // https://github.com/hyprwm/Hyprland/blob/v0.57.1/hyprpm/src/core/DataState.cpp
 // https://github.com/hyprnux/hyprglass/blob/317ed8c1b06be00990ccdca02bf9ade936f47f13/README.md#configuration
 // https://github.com/hyprnux/hyprglass/blob/317ed8c1b06be00990ccdca02bf9ade936f47f13/README.md#layer-surfaces
@@ -1825,30 +1861,146 @@ function appliedLines(values, paths) {
 // https://github.com/hyprnux/hyprglass/blob/317ed8c1b06be00990ccdca02bf9ade936f47f13/src/BuiltInPresets.hpp
 // https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/config/lua/ConfigManager.cpp
 // https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/plugins/PluginSystem.cpp
+// The layer namespaces of the surfaces of a plugin whose manifest sets
+// `glassMaterial`, which hold only glass cards: the host's own namespace
+// with "-glass" (LayerHost.qml, SummonLayer.qml), whose window marks itself
+// `glassMaterial`. Their cutoff lies between the transparent rest of the
+// layer and Clear's 20/255 body (Glass.js CLEAR), as the approved third
+// Clear candidate's 0.04 does (VGS-2594 comment 015d8e66).
+var MATERIAL_NAMESPACES = ["vgs:layer-glass", "vgs:overlay-glass", "vgs:panel-glass"];
+var MATERIAL_CUTOFF = 0.04;
+// The namespace listed while the Glass page's main switch is off.
+var GLASS_OFF_NAMESPACE = "vgs:glass-off";
+// Clear's tone (VGS-2594 comment 015d8e66): the glass preset with neutral
+// brightness and contrast, 20% less colour, the compositor's adaptive
+// dimming of bright backdrops at 0.53, and no boost of dark ones, vibrancy,
+// grain or tint, the same in both of hyprglass's themes. hyprglass resolves
+// a preset's own values before those it inherits (README "Configuration").
+var CLEAR_TONE = { brightness: 1, contrast: 1, saturation: 0.8, vibrancy: 0, adaptive_dim: 0.53, adaptive_boost: 0, noise_strength: 0 };
+// Clear's edge bend. The glass preset's refraction 8 suits its lens edge; on
+// the soft edge, which Clear uses, the pull is the strength times 50 px at
+// the outline (src/Shaders.hpp EDGE REFRACTION at c65931aa), so 8 shows the
+// backdrop from 400 px away along a card's edge: the bar's black under a
+// toast's lower edge and the orb's colours along a Jarvis plate's top
+// (VGS-2594's nested pictures). 0.4 bends 20 px, inside the card.
+var CLEAR_REFRACTION = 0.4;
+var CLEAR_PRESET = { name: "vgs-clear", values: "inherits = \"glass\", " + Object.keys(CLEAR_TONE).map(function (key) {
+    return key + " = " + luaNumber(CLEAR_TONE[key]);
+}).join(", ") + ", refraction_strength = " + luaNumber(CLEAR_REFRACTION) + ", tint_color = 0xffffff00" };
+
+// What Clear's tone makes of BACKDROP, the blurred backdrop as an sRGB
+// colour { r, g, b, a } with channels from 0 to 1, as hyprglass's layer
+// shader tones it before the surface draws over it: its frosted tint block
+// (src/Shaders.hpp at c65931aa, the revision VGS-2594 built) with
+// CLEAR_TONE, whose boost, vibrancy and tint are 0. The Glass.js CLEAR
+// ground is this over white under Clear's body, and
+// scripts/check-theme-contrast.js judges Clear's inks over it.
+function clearTone(backdrop) {
+    var luminance = 0.2126 * backdrop.r + 0.7152 * backdrop.g + 0.0722 * backdrop.b;
+    var t = Math.min(1, Math.max(0, (luminance - 0.25) / 0.3));
+    var curve = t * t * (3 - 2 * t);
+    var dim = CLEAR_TONE.brightness * (1 - CLEAR_TONE.adaptive_dim * curve);
+    function channel(c) {
+        var toned = (luminance + (c - luminance) * CLEAR_TONE.saturation) * dim;
+        return Math.min(1, Math.max(0, 0.5 + (toned - 0.5) * CLEAR_TONE.contrast));
+    }
+    return { r: channel(backdrop.r), g: channel(backdrop.g), b: channel(backdrop.b), a: 1 };
+}
+
 function layerGlassPath(username) {
     return typeof username === "string" && /^[A-Za-z0-9_.-]+$/.test(username) && username !== "." && username !== ".."
         ? "/var/cache/hyprpm/" + username + "/HyprGlass/hyprglass.so" : null;
 }
-function layerGlassLines(theme) {
-    if (theme.layerGlass !== true) return [];
+// Hyprland 0.57.1's main.cpp accepts a canonicalized config path as a
+// separate -c or --config operand. An empty result leaves selection to
+// Hyprland's default lookup. An unknown or unsafe launch cannot prove it.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/main.cpp
+function configArgument(args) {
+    var path = "";
+    for (var i = 0; i < args.length; i++) {
+        switch (args[i]) {
+        case "-c":
+        case "--config":
+            if (path !== "" || ++i === args.length || args[i] === "") return null;
+            path = args[i];
+            break;
+        case "--socket":
+        case "--wayland-fd":
+        case "--watchdog-fd":
+        case "--locked-cmd":
+            if (++i === args.length) return null;
+            break;
+        case "--locked":
+        case "--i-am-really-stupid":
+            break;
+        default:
+            return null;
+        }
+    }
+    return path;
+}
+
+// HyprlandLayer.qml uses the refusal from this readback to explain why the
+// checked render cannot authorize Clear.
+function layerGlassFilesReason(expected, reply, activeDefaultConfig) {
+    var files;
+    try {
+        files = JSON.parse(reply);
+    } catch (e) {
+        return "probe";
+    }
+    if (files === null || (typeof files.activeConfig !== "boolean" && files.activeConfig !== "default") || typeof files.sourcesClear !== "boolean"
+        || (files.text !== null && typeof files.text !== "string")) return "probe";
+    if (files.wiring === "unwired" || files.wiring === "absent") return "wiring";
+    if (files.wiring !== "wired") return "probe";
+    if (files.activeConfig !== true && !(files.activeConfig === "default" && activeDefaultConfig === true)) return "active-config";
+    if (!files.sourcesClear) return "sources";
+    if (files.text === null || files.text !== expected) return "layer-bytes";
+    return "";
+}
+
+function layerGlassBlock(theme) {
+    if (theme.layerGlass !== true) return { lines: [], application: null };
     var path = layerGlassPath(theme.layerGlassUser);
     if (path === null)
         throw new Error("HyprlandLayer: layer glass has no managed username");
     // A preparation/rebuild can span another theme or config reload.
     // Keep the safe configuration but withhold loading throughout it.
     var load = theme.layerGlassLoad === false ? [] : ['if hl.plugin.hyprglass or ' + (theme.layerGlassPermit === true ? "true" : "false") + ' then hl.plugin.load("' + path + '") end'];
-    return load.concat([
+    var application = theme.layerGlassLoad !== false && layerGlassHasDraw(theme.glassEnabled)
+        ? { style: theme.glassStyle } : null;
+    var lines = load.concat([
         "do",
         "    local function configure()",
         "        local hg = hl.plugin.hyprglass",
         "        if not hg then return end",
-        "        hg.config({ enabled = false, layers = { enabled = true } })",
-        '        hg.layer("vgs:layer", { mask_mode = "contour", mask_threshold = ' + luaNumber(SURFACE_BLUR.ignoreAlpha) + ', preset = "glass" })',
+        "        hg.config({ enabled = false, layers = { enabled = true } })"
+    ].concat(layerGlassNamespaceLines(theme), [
         "    end",
         "    configure()",
         '    hl.on("config.reloaded", configure)',
         "end"
-    ]);
+    ]));
+    return { lines: lines, application: application };
+}
+
+// The namespaces layer glass reaches, inside configure(), for THEME's main
+// switch and style.
+function layerGlassNamespaceLines(theme) {
+    if (!layerGlassHasDraw(theme.glassEnabled))
+        return ['        hg.layer("' + GLASS_OFF_NAMESPACE + '")'];
+    var clear = theme.glassStyle === "clear";
+    return (clear ? ['        hg.preset("' + CLEAR_PRESET.name + '", { ' + CLEAR_PRESET.values + ' })'] : []).concat([
+        '        hg.layer("vgs:layer", { mask_mode = "contour", mask_threshold = ' + luaNumber(SURFACE_BLUR.ignoreAlpha) + ', preset = "glass" })'
+    ], MATERIAL_NAMESPACES.map(function (namespace) {
+        return '        hg.layer("' + namespace + '", { mask_mode = "contour", mask_threshold = ' + luaNumber(MATERIAL_CUTOFF) + ', preset = "' + (clear ? CLEAR_PRESET.name : "glass") + '" })';
+    }));
+}
+
+// The off whitelist contains no mapped namespace. The operation must
+// not start waiting for shaders that only compile on a whitelisted draw.
+function layerGlassHasDraw(glassEnabled) {
+    return glassEnabled !== false;
 }
 
 // The layer's text and the binds, options or appearance owner declarations
@@ -1900,7 +2052,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     var plan = bindPlan === undefined ? resolveBinds(sections)
         : bindPlan === null ? resolveBinds(sections, null, "core") : bindPlan;
     var switches = groupSwitches(sections);
-    var layerGlass = layerGlassLines(theme);
+    var layerGlass = layerGlassBlock(theme);
     var applied = [];
     var groups = [];
     var options = { written: [], conflicts: [], refusals: [] };
@@ -1937,7 +2089,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     if (theme.groups.surfaceBlur === true) lines = lines.concat([""], surfaceBlurLines());
     lines = lines.concat([""], freezeLines());
     if (tapTrackerWanted(plan)) lines = lines.concat([""], tapTrackerLines());
-    lines = lines.concat([""], userBindLines(), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
+    lines = lines.concat([""], userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
     var permitted = permissionLines(sections, permissions);
     if (permitted.placed.length > 0) lines = lines.concat([""], permitted.placed);
     applied = applied.concat(permitted.applied);
@@ -2006,10 +2158,11 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
         "",
         START_LINE,
         ""
-    ].concat(layerGlass, appliedLines(applied, paths), lines);
+    ].concat(layerGlass.lines, appliedLines(applied, paths), lines);
     lines = lines.concat([""], padSweepLines());
     return {
         text: lines.join("\n") + "\n",
+        layerGlassApplication: layerGlass.application,
         plan: plan,
         conflicts: plan.conflicts,
         appearanceConflicts: switches.conflicts,
@@ -2091,6 +2244,13 @@ function initialState() {
     };
 }
 
+// Only a settled writer may ask the compositor which material rules ran.
+// The file may already be current when the reload is still owed or refused.
+function currentLayerReadyForRead(state, text) {
+    return text !== null && state.phase === "idle" && !held(state) && !state.queuedForce
+        && state.reloadOwed === "" && state.failure === "" && state.onDisk === text;
+}
+
 function withChanges(state, changes) {
     var out = {};
     Object.keys(state).forEach(function (key) { out[key] = state[key]; });
@@ -2168,7 +2328,8 @@ function idleDecision(state, failure, text, clearForcing) {
 
 // EVENT is one of { type: "loaded", content }, { type: "loadFailed",
 // notFound, detail }, { type: "render" } (the text changed), { type: "force" }
-// (a render request), { type: "mkdirDone", failure }, { type: "saved" },
+// (a render request), { type: "verifyReload" } (verify settled bytes),
+// { type: "mkdirDone", failure }, { type: "saved" },
 // { type: "saveFailed", failure }, { type: "reloadDone", failure },
 // { type: "probeDone", answer|failure }, { type: "declineChecked",
 // declined|failure }, { type: "connect" }, { type: "decline" },
@@ -2191,6 +2352,9 @@ function step(state, event, text) {
     case "force":
         var queued = withChanges(state, { queuedForce: true });
         return state.phase === "idle" ? begin(queued, text) : { state: queued, action: "none" };
+    case "verifyReload":
+        return currentLayerReadyForRead(state, text) && state.consent.phase === "wired"
+            ? reload(state, "layer") : { state: state, action: "none" };
     case "mkdirDone":
         expectPhase(state, event, "preparing");
         if (event.failure !== "") return idleDecision(withChanges(state, { failedText: state.pending }), event.failure, text, true);

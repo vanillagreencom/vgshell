@@ -262,10 +262,19 @@ if vgs_smoke_workspace_rules == nil then
 end
 LUA
 # mode_hold_file: the monitor rule a row holds, which hold_mode writes and
-# release_mode removes. The configuration loads it after its default rule,
-# on every load, so a reload applies the held rule again.
+# release_mode removes. Keep the include literal for the Clear guard's
+# source inventory. An empty seed is readable before the first hold.
 mode_hold_file="$rt_dir/monitor-hold.lua"
-printf 'local hold_file = "%s"\nlocal hold = io.open(hold_file)\nif hold then hold:close(); dofile(hold_file) end\n' "$mode_hold_file" >>"$home/.config/hypr/hyprland.lua"
+case "$mode_hold_file" in
+  /*) ;;
+  *) printf 'qml-smoke: monitor-hold=nonabsolute\n' >&2; exit 1 ;;
+esac
+case "$mode_hold_file" in
+  *[\"\'\\]*|*$'\n'*|*$'\r'*) printf 'qml-smoke: monitor-hold=unquotable\n' >&2; exit 1 ;;
+esac
+: >"$mode_hold_file"
+printf 'local hold = io.open("%s")\nif hold then\n    hold:close()\n    dofile("%s")\nend\n' \
+  "$mode_hold_file" "$mode_hold_file" >>"$home/.config/hypr/hyprland.lua"
 # The consent row wires this file, so later rows compare it with the
 # harness's own text.
 cp -- "$home/.config/hypr/hyprland.lua" "$sandbox/hyprland-harness.lua"
@@ -909,9 +918,10 @@ sink_check() {
 # (rows/start-order.sh). It sets the Wayland and Hyprland variables of its
 # children itself.
 display_stream_kind=wayland
+hypr_default_config="$(realpath -e -- "$home/.config/hypr/hyprland.lua")"
 spawn "$sandbox/hyprland.log" "${sandbox_env[@]}" "${shell_start_words[@]}" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=$rt_dir/bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$rt_dir/system-bus" \
-  WAYLAND_DEBUG=client WAYLAND_DISPLAY="$sink_socket" Hyprland --config "$home/.config/hypr/hyprland.lua"
+  WAYLAND_DEBUG=client WAYLAND_DISPLAY="$sink_socket" Hyprland --config "$hypr_default_config"
 compositor_pid="$spawn_pid"
 display_record_call mark compositor-launch "$compositor_pid" >/dev/null || true
 compositor_started_ns="$(date +%s%N)"
@@ -4006,21 +4016,12 @@ notes_off() { # LABEL
   if [[ $notes_fresh == yes ]]; then rm -rf -- "${home:?}/.local/state/vgshell/notifications"; fi
   notes_fresh=""
 }
-# The edge light of a vgs.notifications card loads its shader from the
-# plugin's published revision, and the shader compiled. Qt compiles a
-# shader once per process and marks only the effect that compiled it (read
-# in the sandbox on 2026-09-28: a later card's effect stayed Uncompiled
-# while it drew), so notes_first_card LABEL reads it on the first card a
-# shell draws, once per shell process, in whichever row draws that card;
-# a row calls it while its first card is on screen.
-edge_shaders_ok() { ipc smoke layerShaders vgs.notifications | py_reply 'import json,re,sys
-edges = [(u, ok) for _, u, ok in json.load(sys.stdin) if u.endswith("/edgelight.frag.qsb")]
-print(len(edges) >= 1 and all(re.search(r"/vgshell-sources-[0-9]+/[0-9a-f]+/shaders/edgelight\.frag\.qsb$", u) for u, _ in edges) and any(ok for _, ok in edges))'; }
+# Probe.qml judges the card's binding; tst_glasssurface proves the shader paints.
 notes_edge_pid=""
 notes_first_card() { # LABEL
   [[ $notes_edge_pid != "$shell_qs_pid" ]] || return 0
   notes_edge_pid="$shell_qs_pid"
-  render expect_poll "$1: the edge light's shader compiled from the published revision" True edge_shaders_ok
+  render expect_poll "$1: the card binds the shared glass pass" bound ipc smoke glassPass layer vgs.notifications notifications
 }
 # plugin_cards APP: the cards vgs.notifications shows from APP, the
 # sender's manifest name, and is not taking off, newest first, each as

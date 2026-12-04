@@ -396,8 +396,9 @@ var USER_BINDS_REQUEST = ["hyprctl", "eval", "error(hl." + Layer.USER_BINDS.tabl
 // that binds that key (bindCall) in a file under HYPR_DIR
 // (bindFileEditable), the only line `vgshell hypr remove-bind` takes.
 function userBinds(text, hyprDir) {
+    var lines = String(text || "").split("\n");
     var marker = Layer.USER_BINDS.key + "=";
-    var line = String(text || "").split("\n").filter(function (l) { return l.indexOf(marker) !== -1; })[0];
+    var line = lines.filter(function (l) { return l.indexOf(marker) !== -1; })[0];
     if (line === undefined) return { ok: false, error: "refused: user-binds=unread reply=" + JSON.stringify(String(text || "").slice(0, 120)) };
     var read = parsed(line.slice(line.indexOf(marker) + marker.length));
     if (!read.ok) return { ok: false, error: "refused: user-binds=unparsed " + read.error };
@@ -412,7 +413,11 @@ function userBinds(text, hyprDir) {
         if (key === null) continue;
         out.push({ key: key, file: row.file, line: row.line, text: row.text, removable: bindCall(row.text) === key && bindFileEditable(row.file, hyprDir) });
     }
-    return { ok: true, binds: out };
+    var sourceKey = Layer.USER_BINDS.sourceKey + "=";
+    var sources = lines.filter(function (l) { return l.indexOf(sourceKey) === 0; });
+    var result = { ok: true, binds: out };
+    if (sources.length === 1 && sources[0] === sourceKey + "true") result.activeDefaultConfig = true;
+    return result;
 }
 
 // The one `hyprctl eval` argv that asks the layer for the user's own
@@ -559,6 +564,35 @@ var LAYER_GLASS_REQUESTS = {
     status: ["hyprctl", "-j", "hyprglass", "status"],
     errors: ["hyprctl", "-j", "configerrors"]
 };
+
+// An owned reload's reply and event use different sockets. Either can
+// reach QML first. Wait for both while diagnostics are excluded.
+function clearReloadReady(reload, revision) {
+    return reload.acknowledged === true && revision > reload.revision;
+}
+
+function configErrorState(errors) {
+    if (errors === null) return { kind: "pending", error: "", reason: "" };
+    if (!errors.ok) return { kind: "unread", error: errors.error, reason: "Configuration errors could not be read. Check again." };
+    if (errors.value.length > 0) return { kind: "config-error", error: "refused: hyprland=config-errors",
+        reason: "Hyprland reports configuration errors. Check your configuration." };
+    return { kind: "clean", error: "", reason: "" };
+}
+
+function layerGlassProofReason(kind) {
+    switch (kind) {
+    case "active-config": return "VGS could not confirm the active Hyprland configuration.";
+    case "wiring": return "The active Hyprland configuration needs to load the VGS layer.";
+    case "sources": return "VGS could not confirm the Hyprland configuration sources.";
+    case "layer-bytes": return "VGS could not confirm the generated layer-glass rules.";
+    case "probe": return "VGS could not read the layer-glass rules.";
+    case "reload": return "VGS could not confirm a clean reload of the layer-glass rules.";
+    case "writer": return "VGS could not apply the layer-glass rules. Check your Hyprland configuration.";
+    case "pending":
+    case "ready": return "";
+    default: throw new Error("layer-glass: unknown proof " + kind);
+    }
+}
 // A config load with ASK permission can complete outside the recursive
 // reload that configures it before drawing. Reuse effective option reads
 // and the layer's proof that its catch-all plugin allow rules are loaded.
@@ -609,6 +643,10 @@ function layerGlassRead(kind, text, failure) {
     if (valid && kind === "errors") return { ok: true, value: value.filter(function (line) { return line !== ""; }) };
     return valid ? read : { ok: false, error: "refused: layer-glass=" + kind + "-shape" };
 }
+function layerGlassSetupDisabledReason(glassEnabled) {
+    return Layer.layerGlassHasDraw(glassEnabled) ? "" : "Turn on Glass first.";
+}
+
 function layerGlassObservation(facts) {
     function result(kind, reason, loaded) { return { kind: kind, reason: reason, loaded: loaded }; }
     if (!facts.plugins || !facts.plugins.ok) return result("unread", "The running plugins could not be read. Check again.", null);
@@ -621,14 +659,17 @@ function layerGlassObservation(facts) {
     if (status.schema !== 1 || status.version !== plugin.version || status.versionCheck !== "match"
             || ["ready", "pending", "failed"].indexOf(status.shaders) === -1)
         return result("unsupported", "The plugin does not match this Hyprland version. Rebuild it.", true);
-    if (!facts.errors || !facts.errors.ok) return result("unread", "Configuration errors could not be read. Check again.", true);
-    if (facts.errors.value.length > 0) return result("config-error", "Hyprland reports configuration errors. Check your configuration.", true);
+    var errors = configErrorState(facts.errors || null);
+    if (errors.kind !== "clean") return result(errors.kind, errors.reason, true);
     // Foreign hyprglass_enabled tags can make windows active even while
     // globally disabled. Those tags belong to the user; VGS never clears them.
     if (!status.active || status.shaders === "failed" || status.features.windows.enabled
             || !status.features.layers.enabled || !status.features.layers.active)
         return result("layers-disabled", "Layer glass is not active. Turn it on again or rebuild the plugin.", true);
-    if (status.shaders === "pending") return result("shaders-pending", "Open the launcher, then check again.", true);
+    // Toasts use LayerHost's vgs:layer or vgs:layer-glass, both listed
+    // by Layer.layerGlassNamespaceLines while the main switch is on.
+    if (status.shaders === "pending")
+        return result("shaders-pending", "Show a notification toast, then check again. Turn on Notifications if needed.", true);
     return result("eligible", "On", true);
 }
 function layerGlassCurrent(operation, generation, revision, intent) {

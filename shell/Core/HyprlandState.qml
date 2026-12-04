@@ -89,6 +89,10 @@ Scope {
     // revision.
     property bool bindsPending: false
     property bool userBindsPending: false
+    // The existing post-configerrors bind eval also reports the executed
+    // main Lua source. This evidence is usable only with current binds.
+    property bool userBindsDefaultConfig: false
+    readonly property bool activeDefaultConfig: !userBindsPending && userBindsDefaultConfig
     // The bind line edit running, { done, said }, or null.
     property var bindEdit: null
     // A bind edit's reload, held while `layerHeld` stands, as the layer
@@ -114,15 +118,24 @@ Scope {
     property int keyRequestSerial: 0
     readonly property bool resolvingKeys: keyResolution !== null || keyResolver.running
     property int keymapRevision: 0
+    // The errors belong to the latest observed reload, not to whichever
+    // Lua state remains after it. An unread result is not a clean reload.
+    property var configErrors: null
+    readonly property var configErrorsState: State.configErrorState(configErrors)
+    property int diagnosticsSerial: 0
+    property int diagnosticsPending: 0
+    property int clearReloadSerial: 0
+    property var clearReload: null
+    property int clearErrorsRevision: -1
+    property bool externalConfigReload: false
 
     onActiveChanged: {
         if (active) {
             readDevices();
             readOptions();
-            readUserValues();
             readBinds();
-            readPermissions();
             readWorkspaceRules();
+            readConfigErrors();
             return;
         }
         const token = keyResolution === null ? null : keyResolution.token;
@@ -139,10 +152,15 @@ Scope {
         foreignBindRows = null;
         bindsFailure = "";
         userBindRows = null;
+        userBindsDefaultConfig = false;
         bindsPending = false;
         userBindsPending = false;
         userPermissions = null;
         workspaceRules = null;
+        configErrors = null;
+        clearReload = null;
+        clearErrorsRevision = -1;
+        externalConfigReload = false;
     }
 
     // The capability for one instance; it holds nothing to release.
@@ -150,6 +168,7 @@ Scope {
         return Object.freeze({
             get layerGlass() { return Logic.frozenJson(root.layerGlass); },
             refreshLayerGlass: () => root.refreshLayerGlass(),
+            retryLayerGlass: () => root.retryLayerGlass(),
             get overridden() { return root.overriddenFor(ctx.id); },
             get userValues() { return root.userValuesFor(ctx.id); },
             get values() { return root.optionValues === null ? null : Logic.frozenJson(State.unwrittenValues(ctx.manifest.hyprland === undefined ? undefined : ctx.manifest.hyprland.options, root.written, ctx.id, root.optionValues, root.appearanceWritten)); },
@@ -173,7 +192,9 @@ Scope {
     property bool layerGlassUserFailed: false
     property bool layerGlassClaimed: false
     readonly property bool layerGlassIntent: Theme.appearanceState.values.layerGlass === true
-    readonly property var layerGlassPermission: State.layerGlassPermission(optionValues, permissionState)
+    readonly property string layerGlassSetupDisabledReason: State.layerGlassSetupDisabledReason(Theme.appearanceState.values.glassEnabled)
+    readonly property var layerGlassPermission: configErrorsState.error !== ""
+        ? { kind: "unread", reason: configErrorsState.reason } : State.layerGlassPermission(optionValues, permissionState)
     property var layerGlassObserved: ({ kind: "checking", reason: "Checking plugin state.", loaded: null })
     property var layerGlassOperation: ({ phase: "idle" })
     property var layerGlassRequest: ({ generation: 0, enabled: null })
@@ -181,15 +202,44 @@ Scope {
     property int layerGlassGeneration: 0
     property int layerGlassReadGeneration: 0
     property var layerGlassFacts: ({})
+    // The writer's acknowledgement of the current render, or null.
+    property var layerGlassApplication: null
+    property string layerGlassProof: "pending"
+    property var layerGlassReadApplication: null
+    signal configurationReloaded()
+    signal layerGlassVerificationRequested(bool reload, bool retry)
     readonly property bool layerGlassHeld: layerGlassOperation.phase !== "idle" || layerGlassIntent || layerGlassClaimed
     readonly property var layerGlass: ({ observed: layerGlassUserFailed && layerGlassIntent
         ? Object.assign({}, layerGlassObserved, { kind: "unread", reason: "The plugin location could not be checked. Check again." })
         : layerGlassObserved.loaded === false && layerGlassIntent && layerGlassPermission.kind !== "allowed"
-            ? Object.assign({}, layerGlassObserved, { kind: "permission", reason: layerGlassPermission.reason }) : layerGlassObserved,
+            ? Object.assign({}, layerGlassObserved, { kind: "permission", reason: layerGlassPermission.reason })
+        : layerGlassObserved.kind === "shaders-pending" && layerGlassSetupDisabledReason !== ""
+            ? Object.assign({}, layerGlassObserved, { reason: layerGlassSetupDisabledReason }) : layerGlassObserved,
         operation: { phase: layerGlassOperation.phase,
-        reason: layerGlassOperation.reason || "" }, requested: layerGlassIntent })
+        reason: layerGlassOperation.reason || "" }, requested: layerGlassIntent,
+        configProblem: configErrorsState.reason,
+        proof: layerGlassIntent && Theme.glassStyle === "clear" && layerGlassSetupDisabledReason === ""
+            ? { kind: layerGlassProof, reason: State.layerGlassProofReason(layerGlassProof) } : null,
+        disabledReason: layerGlassSetupDisabledReason })
 
+    // Clear draws its faint body only while the compositor's layer glass
+    // shades it. A fresh plugin/configerrors read must follow the writer's
+    // acknowledgement of these same rules, not the previous style's.
+    Binding {
+        target: Theme
+        property: "layerGlassInput"
+        value: root.layerGlassIntent && root.layerGlassApplication !== null
+            && root.layerGlassApplication === root.layerGlassReadApplication
+            && root.layerGlassApplication.style === Theme.glassStyle
+            && root.layerGlassSetupDisabledReason === ""
+            && root.clearErrorsRevision === root.keymapRevision
+            && root.configErrors !== null && root.configErrors.ok && root.configErrors.value.length === 0
+            && !root.layerGlass.observed.stale && root.layerGlass.observed.kind === "eligible"
+    }
+
+    onLayerGlassApplicationChanged: if (layerGlassApplication !== null && layerGlassHeld) refreshLayerGlass(false)
     onLayerGlassHeldChanged: if (layerGlassHeld) refreshLayerGlass()
+    onLayerGlassSetupDisabledReasonChanged: if (layerGlassSetupDisabledReason !== "") advanceLayerGlass()
     onLayerGlassIntentChanged: {
         if (layerGlassOperation.phase !== "idle" && layerGlassOperation.phase !== "committing"
                 && layerGlassOperation.intent !== layerGlassIntent)
@@ -204,10 +254,22 @@ Scope {
     function refreshLayerGlass(refreshOptions) {
         if (!active && !layerGlassHeld) return;
         layerGlassObserved = Object.assign({}, layerGlassObserved, { stale: true });
+        layerGlassReadApplication = layerGlassApplication;
         if (refreshOptions !== false) readOptions();
         layerGlassReadGeneration++;
         layerGlassFacts = {};
         layerGlassReader.read(State.LAYER_GLASS_REQUESTS.username, { generation: layerGlassReadGeneration, key: "username" });
+    }
+    function retryLayerGlass() {
+        if (layerGlassOperation.phase === "idle") layerGlassOperation = { phase: "idle" };
+        refreshLayerGlass();
+        // Acknowledgement without a reload event cannot establish proof.
+        // Let an explicit retry recover if the event was lost.
+        if (clearReload !== null && clearReload.acknowledged && keymapRevision === clearReload.revision) {
+            clearReload = null;
+            readConfigErrors();
+        } else retryConfigErrors();
+        layerGlassVerificationRequested(clearErrorsRevision !== keymapRevision, true);
     }
     function nextLayerGlassRead(request, text, failure) {
         if (request.generation !== layerGlassReadGeneration) return;
@@ -218,12 +280,19 @@ Scope {
             if (facts.username.ok) layerGlassUser = facts.username.value;
             layerGlassUserFailed = layerGlassUser === "" && !facts.username.ok;
         }
-        const keys = ["username", "plugins", "status", "errors"];
+        const keys = ["username", "plugins", "status"];
         const next = keys.indexOf(request.key) + 1;
         if (next < keys.length) {
             layerGlassReader.read(State.LAYER_GLASS_REQUESTS[keys[next]], { generation: request.generation, key: keys[next] });
             return;
         }
+        finishLayerGlassRead();
+    }
+
+    function finishLayerGlassRead() {
+        if (!layerGlassObserved.stale || configErrors === null || layerGlassFacts.status === undefined) return;
+        const facts = Object.assign({}, layerGlassFacts, { errors: configErrors });
+        layerGlassFacts = facts;
         let observed = State.layerGlassObservation(facts);
         if (layerGlassOperation.phase === "idle" && observed.loaded === true && layerGlassClaimed && !layerGlassIntent)
             observed = { kind: "residual", loaded: true, reason: "The plugin is still loaded. Turn it off to finish cleanup." };
@@ -236,6 +305,8 @@ Scope {
             && layerGlassObserved.kind === "shaders-pending";
         if (previous.phase !== "idle" && !pendingOff) return "refused: layer-glass=busy";
         if (!ctx.active || typeof done !== "function" || typeof enabled !== "boolean") return "refused: layer-glass=caller";
+        if (enabled && layerGlassSetupDisabledReason !== "") return "refused: layer-glass=glass-off";
+        if (configErrorsState.error !== "") return configErrorsState.error;
         const manifest = Registry.manifests[ctx.id];
         if (manifest === undefined || !Registry.isEnabled(ctx.id) || manifest.__revision !== ctx.manifest.__revision) return "refused: layer-glass=plugin";
         const verb = enabled ? (rebuild ? "rebuild" : "prepare") : "disable";
@@ -280,10 +351,31 @@ Scope {
     }
     function advanceLayerGlass() {
         const op = layerGlassOperation;
+        // A verifying operation already knows whether it loaded the
+        // plugin; cancel without waiting for another read or a draw.
+        if (op.phase === "verifying" && op.on && layerGlassSetupDisabledReason !== "") {
+            failLayerGlass(layerGlassSetupDisabledReason);
+            return;
+        }
+        if ((op.phase === "arming" || op.phase === "applying") && configErrorsState.error !== "") {
+            failLayerGlass(configErrorsState.reason);
+            return;
+        }
         if (op.phase === "idle" || layerGlassObserved.stale || optionsPending) return;
         if (!layerGlassValid(op.generation)) { finishLayerGlass(false, "The requesting plugin or saved choice changed."); return; }
+        // Let any started manager or apply finish and be read back first.
+        // A first load that landed still needs the ordinary compensation.
+        if (op.on && layerGlassSetupDisabledReason !== ""
+                && ["checking", "verifying-manager", "verifying-load"].indexOf(op.phase) !== -1) {
+            failLayerGlass(layerGlassSetupDisabledReason);
+            return;
+        }
         const observed = layerGlassObserved;
         if (op.phase === "checking") {
+            if (configErrorsState.kind !== "clean") {
+                if (configErrorsState.error !== "") finishLayerGlass(false, configErrorsState.reason);
+                return;
+            }
             if (observed.loaded === null || !layerGlassFacts.username.ok) { finishLayerGlass(false, "The plugin could not be checked. Check again."); return; }
             if (op.on && observed.loaded === false && layerGlassPermission.kind !== "allowed") {
                 finishLayerGlass(false, layerGlassPermission.reason);
@@ -313,6 +405,7 @@ Scope {
                 failLayerGlass("The plugin's loaded state could not be confirmed. Check again.");
                 return;
             }
+            if (configErrorsState.error !== "") { failLayerGlass(configErrorsState.reason); return; }
             if (op.on && observed.loaded === false && layerGlassPermission.kind !== "allowed") {
                 finishLayerGlass(false, layerGlassPermission.reason);
                 return;
@@ -327,13 +420,12 @@ Scope {
             if (["eligible", "shaders-pending"].indexOf(observed.kind) === -1) { failLayerGlass(observed.reason); return; }
             runLayerGlassManager("enable");
         } else if (op.phase === "verifying") {
-            const errors = layerGlassFacts.errors;
-            if (!errors || !errors.ok || errors.value.length !== 0) {
-                failLayerGlass("The configuration could not be confirmed. Check your configuration and try again.");
+            if (configErrorsState.kind !== "clean") {
+                if (configErrorsState.error !== "") failLayerGlass(configErrorsState.reason);
                 return;
             }
             // Hyprglass compiles lazily at the first matching layer draw
-            // (v1.1.1 GlassLayerSurface.cpp draw). The Windows pane is a
+            // (v1.1.1 GlassLayerSurface.cpp draw). The Glass pane is a
             // native window, so keep this request for an explicit Check again.
             if (op.on && observed.kind === "shaders-pending") return;
             if (op.on ? observed.kind !== "eligible" : observed.loaded !== false) { failLayerGlass(observed.reason); return; }
@@ -352,12 +444,16 @@ Scope {
         }
     }
     // Acknowledgement binds the exact writer cycle, not just a reload event.
-    function layerGlassLayerDone(generation, enabled, failure) {
+    function layerGlassLayerDone(generation, cycle, enabled, failure) {
         const op = layerGlassOperation;
-        if ((op.phase !== "applying" && op.phase !== "arming") || generation !== op.generation) return;
+        if ((op.phase !== "applying" && op.phase !== "arming") || generation !== op.generation || cycle !== layerGlassRequest.cycle) return;
         if (failure !== "") { failLayerGlass("Layer glass could not be applied. Check your Hyprland configuration."); return; }
         if (enabled !== op.on) { finishLayerGlass(false, "The layer-glass choice changed. Check again."); return; }
-        if (op.phase === "arming") { runLayerGlassManager(op.verb); return; }
+        if (op.phase === "arming") {
+            if (layerGlassSetupDisabledReason !== "") failLayerGlass(layerGlassSetupDisabledReason);
+            else runLayerGlassManager(op.verb);
+            return;
+        }
         layerGlassOperation = Object.assign({}, op, { phase: op.on ? "verifying-load" : "verifying" });
         refreshLayerGlass();
     }
@@ -449,11 +545,6 @@ Scope {
         optionsReader.read(State.OPTIONS_REQUEST, written.concat(appearanceWritten));
     }
 
-    function readUserValues() {
-        if (!active) return;
-        userValuesReader.read(State.USER_VALUES_REQUEST, written.concat(appearanceWritten));
-    }
-
     function readBinds() {
         if (!active) return;
         // HyprctlReader drops an in-flight reply when a new read is queued,
@@ -461,12 +552,83 @@ Scope {
         bindsPending = true;
         userBindsPending = true;
         bindsReader.read(State.BINDS_REQUEST, null);
-        userBindsReader.read(State.USER_BINDS_REQUEST, null);
     }
 
-    function readPermissions() {
+    // Lua diagnostics clear Hyprland's error buffer (v0.57.1,
+    // ConfigManager.cpp CConfigManager::eval). An eval can finish before
+    // the reload event reaches this process even if it ran after that
+    // reload. Fence only our own reload, before sending it, after every
+    // diagnostic's reply. Keep eval requests out until its errors are read.
+    function beginClearReload() {
+        clearErrorsRevision = -1;
+        if (!active || diagnosticsPending !== 0) return 0;
+        const serial = ++clearReloadSerial;
+        externalConfigReload = false;
+        clearReload = { serial: serial, revision: keymapRevision, acknowledged: false };
+        return serial;
+    }
+
+    function finishClearReload(serial, succeeded) {
+        if (clearReload === null || clearReload.serial !== serial) return;
+        clearReload = succeeded ? Object.assign({}, clearReload, { acknowledged: true }) : null;
+        readConfigErrors();
+    }
+
+    function readConfigErrors() {
         if (!active) return;
-        userPermissionsReader.read(State.USER_PERMISSIONS_REQUEST, null);
+        const reload = clearReload;
+        if (reload !== null && !State.clearReloadReady(reload, keymapRevision)) return;
+        configErrorsReader.read(State.LAYER_GLASS_REQUESTS.errors,
+            { revision: keymapRevision, reload: reload === null ? 0 : reload.serial });
+    }
+
+    function retryConfigErrors() {
+        if (configErrorsState.kind !== "unread") return false;
+        configErrors = null;
+        readBinds();
+        readConfigErrors();
+        return true;
+    }
+
+    function finishConfigErrors(request, text, failure) {
+        if (!active || request.revision !== keymapRevision
+                || request.reload !== (clearReload === null ? 0 : clearReload.serial)) return;
+        const errors = State.layerGlassRead("errors", text, failure);
+        const verdict = State.configErrorState(errors);
+        const reload = clearReload;
+        configErrors = errors;
+        if (reload !== null) {
+            if (verdict.kind === "clean" && keymapRevision === reload.revision + 1) clearErrorsRevision = keymapRevision;
+            clearReload = null;
+        }
+        if (verdict.kind === "clean") {
+            const diagnostic = { serial: ++diagnosticsSerial, revision: keymapRevision };
+            diagnosticsPending = 3;
+            userValuesReader.read(State.USER_VALUES_REQUEST,
+                Object.assign({ written: written.concat(appearanceWritten) }, diagnostic));
+            userBindsReader.read(State.USER_BINDS_REQUEST, diagnostic);
+            userPermissionsReader.read(State.USER_PERMISSIONS_REQUEST, diagnostic);
+            if (externalConfigReload || reload !== null && clearErrorsRevision !== keymapRevision) {
+                externalConfigReload = false;
+                layerGlassVerificationRequested(true, false);
+            }
+        } else {
+            if (verdict.kind === "unread") console.error("hyprland: " + verdict.error);
+            userValueRows = null;
+            userBindRows = null;
+            userBindsDefaultConfig = false;
+            userBindsPending = false;
+            userPermissions = { ok: false, error: verdict.error };
+            const phase = layerGlassOperation.phase;
+            if (phase === "arming" || phase === "applying") failLayerGlass(verdict.reason);
+        }
+        finishLayerGlassRead();
+    }
+
+    function currentDiagnostic(request) {
+        if (request.serial !== diagnosticsSerial) return false;
+        diagnosticsPending--;
+        return active && request.revision === keymapRevision && configErrorsState.kind === "clean";
     }
 
     function readWorkspaceRules() {
@@ -525,6 +687,10 @@ Scope {
         target: root.active ? Hyprland : null
         function onRawEvent(event) {
             if (event.name === "configreloaded") {
+                root.clearErrorsRevision = -1;
+                root.configErrors = null;
+                root.externalConfigReload = root.clearReload === null;
+                root.configurationReloaded();
                 if (root.layerGlassHeld) root.refreshLayerGlass(false);
                 // Hyprland 0.57 builds its bind map from the global input:kb_*
                 // options at group 0 and rebuilds it only through
@@ -536,14 +702,37 @@ Scope {
                 root.keymapRevision++;
                 root.readDevices();
                 root.readOptions();
-                root.readUserValues();
                 root.readBinds();
-                root.readPermissions();
                 root.readWorkspaceRules();
+                root.readConfigErrors();
             } else if (event.name === "activelayout") {
                 root.readDevices();
+            } else if ((event.name === "openlayer" || event.name === "closelayer") && root.layerGlassHeld
+                    && root.layerGlassObserved.kind === "shaders-pending") {
+                shadersDrawn.restart();
             }
         }
+    }
+
+    HyprctlReader {
+        id: configErrorsReader
+        label: "configerrors"
+        onReadDone: (request, text, failure) => root.finishConfigErrors(request, text, failure)
+    }
+
+    // hyprglass builds its shaders on the first draw of a layer it glasses
+    // and reports `shaders: pending` until then (VGS-2594's nested run read
+    // pending before a material layer mapped and ready after the launcher
+    // had drawn); it sends no event when they are built. Clear waits for
+    // that reading (Theme.layerGlassReady), so a layer that maps or unmaps
+    // while it reads pending, Hyprland's openlayer and closelayer events
+    // (https://wiki.hypr.land/IPC/), has layer glass read again once that
+    // layer has had time to draw. The next such event reads again if the
+    // shaders were still pending.
+    Timer {
+        id: shadersDrawn
+        interval: 500
+        onTriggered: if (root.layerGlassHeld && root.layerGlassObserved.kind === "shaders-pending") root.refreshLayerGlass(false)
     }
 
     // Hyprland can omit activelayout after a keymap reload. Read after
@@ -655,8 +844,8 @@ Scope {
         id: userValuesReader
         label: "user-values"
         onReadDone: (asked, text, failure) => {
-            if (!root.active) return;
-            const read = State.userValues(asked, text);
+            if (!root.currentDiagnostic(asked)) return;
+            const read = State.userValues(asked.written, text);
             if (!read.ok) {
                 root.userValueRows = null;
                 console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
@@ -672,8 +861,11 @@ Scope {
         id: userBindsReader
         label: "user-binds"
         onReadDone: (request, text, failure) => {
-            if (!root.active) return;
+            if (!root.currentDiagnostic(request)) return;
             const read = State.userBinds(text, root.hyprDir);
+            // hyprctl exits 7 for the Lua error carrying this diagnostic.
+            // https://github.com/hyprwm/Hyprland/blob/v0.57.1/hyprctl/src/main.cpp#L280-L288
+            root.userBindsDefaultConfig = read.ok && read.activeDefaultConfig === true;
             if (!read.ok) {
                 root.userBindRows = null;
                 console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
@@ -690,7 +882,7 @@ Scope {
         id: userPermissionsReader
         label: "user-permissions"
         onReadDone: (request, text, failure) => {
-            if (!root.active) return;
+            if (!root.currentDiagnostic(request)) return;
             const read = State.userPermissions(text);
             if (!read.ok) console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
             if (!root.same(read, root.userPermissions)) root.userPermissions = read;

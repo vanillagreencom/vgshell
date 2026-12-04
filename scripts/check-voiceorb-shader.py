@@ -9,10 +9,9 @@ source, and on a Jarvis manifest whose orb styles cannot be read
 (`shader-judge: failed orb-styles=unread ...`) or are invalid
 (`shader-judge: failed orb-styles=invalid reason=...`). shaders() holds the
 shipped shaders, VoiceOrb's, RadialBackdrop's, GlassSurface's lens,
-vgs.voice's plasma, the launcher's and notifications' edge lights and one
-jarvis-STYLE row for each orb style orb_styles() reads, each with its source
-and the rules that source keeps; the judge checks each, or the one --shader
-names. A source's rules are read over the text the compiler reads: the
+vgs.voice's plasma and one jarvis-STYLE row for each orb style orb_styles()
+reads. Each row names its source and rules. The judge checks each row or
+the one --shader names. The rules apply to the text the compiler reads: the
 source with each file it includes in its place.
 With no --shader, the judge first reads every pack git tracks under shell/,
 the packs packaging/install-system.sh ships, and exits 1 before judging on
@@ -49,9 +48,8 @@ PATTERNS = {
 }
 # The shaders this judge holds, each with its source and the rules it keeps;
 # main() refuses a shipped pack with no row. VoiceOrb, RadialBackdrop,
-# GlassSurface's lens and the two edge lights are analytic and need no
-# iteration. Voice's plasma is
-# a short volumetric raymarch and each style of Jarvis's orb draws a bounded
+# and GlassSurface's lens are analytic and need no iteration. Voice's plasma
+# is a short volumetric raymarch and each style of Jarvis's orb draws a bounded
 # set of shells, bands, blades or strands per pixel, so each may loop, every
 # loop to a constant bound. None samples a texture.
 FIXED = {
@@ -59,8 +57,6 @@ FIXED = {
     "radial-backdrop": (ROOT / "shell/Ui/feedback/shaders/radialbackdrop.frag", ("loop", "texture")),
     "glass-lens": (ROOT / "shell/Ui/foundation/shaders/glasslens.frag", ("loop", "texture")),
     "plasma": (ROOT / "shell/plugins/vgs.voice/shaders/plasma.frag", ("loop-bound", "texture")),
-    "launcher-edge-light": (ROOT / "shell/plugins/vgs.launcher/shaders/edgelight.frag", ("loop", "texture")),
-    "notifications-edge-light": (ROOT / "shell/plugins/vgs.notifications/shaders/edgelight.frag", ("loop", "texture")),
 }
 ORB_RULES = ("loop-bound", "texture")
 JARVIS = ROOT / "shell/plugins/vgs.jarvis"

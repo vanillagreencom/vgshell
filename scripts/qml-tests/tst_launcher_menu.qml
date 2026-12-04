@@ -94,7 +94,7 @@ Item {
         function init() {
             root.rowLauncher = hintLauncher;
             UnitTheme.reset();
-            Theme.appearanceInput = JSON.stringify({ glass: "on" });
+            Theme.appearanceInput = JSON.stringify({ glassSurfaces: { windows: "on", tooltips: "on", flyouts: "on", menus: "on", launcher: "on", notifications: "on", jarvis: "on", dialogs: "on", indicators: "on", clipboard: "on" } });
         }
 
         function cleanup() {
@@ -262,14 +262,15 @@ Item {
             menu.openAt(100, 100);
             const surface = surfaceOf(menu);
             compare([surface.on, surface.solid], [true, true]);
-            const body = surface.children[1];
             // A Column sizes itself on its next polish.
             tryVerify(() => surface.height >= 32, 1000, "the flyout is taller than two glass corners");
-            compare([String(body.color), body.radius], ["#212121", 16], "dark");
+            // The shared material lifts Dark #101010 by 5% and Light
+            // #f2f2f2 by 10% toward white (Glass.js).
+            compare([String(surface.effectiveFill), surface.corner], ["#1c1c1c", 16], "dark");
             compare(UnitTheme.override({ scheme: { mode: "light" } }), "ok");
-            compare([String(body.color), body.radius], ["#f1f1f1", 16], "light");
+            compare([String(surface.effectiveFill), surface.corner], ["#f3f3f3", 16], "light");
             compare(UnitTheme.override({ radius: { md: 8 } }), "ok");
-            compare(body.radius, 16, "a rounded theme leaves the launcher's own look");
+            compare(surface.corner, 16, "a rounded theme leaves the launcher's own look");
             menu.close();
         }
     }

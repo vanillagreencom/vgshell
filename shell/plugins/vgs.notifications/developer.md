@@ -43,15 +43,4 @@ The audio services read configuration at their own start. The plugin does not re
 
 ## Look
 
-[Appearance.js](Appearance.js) owns the plugin's values under the shared [appearance contract](../../../docs/architecture/design-system.md#appearance). Toasts draw in the passive layer; the summoned panel takes the keyboard. The manifest declares blur for both layers.
-
-After changing [the edge shader](shaders/edgelight.frag), regenerate its compiled asset from the repository root. The shader judge owns the compile options, and `scripts/validate` refuses a stale asset.
-
-<details>
-<summary>Show command</summary>
-
-```text
-python3 scripts/check-voiceorb-shader.py --shader notifications-edge-light --write
-```
-
-</details>
+[Appearance.js](Appearance.js) owns the notification look. Notifications share the Glass page's Style with the launcher and Jarvis. `GlassSurface` draws each card. The manifest declares blur for toasts and the inbox. With notification glass and layer glass on, passive toasts get edge bend in every style: they map as `vgs:layer` outside Clear and `vgs:layer-glass` in Clear. The summoned inbox takes the keyboard and gets edge bend only in Clear, when the host maps it under the [material namespace](../../../docs/architecture/design-system.md#glass-plates-over-wallpaper) `vgs:panel-glass`.

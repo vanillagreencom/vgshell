@@ -37,7 +37,18 @@ QtObject {
         property string layerGlassUser: ""
         property bool layerGlassUserFailed: false
         property var layerGlassPermission: ({ kind: "unread", reason: "" })
-        function layerGlassLayerDone(generation, enabled, failure) {}
+        property var layerGlassApplication: null
+        property bool activeDefaultConfig: false
+        property string layerGlassProof: "pending"
+        property var configErrorsState: ({ kind: "clean", error: "", reason: "" })
+        property int diagnosticsPending: 0
+        property int clearErrorsRevision: -1
+        property int clearReloads: 0
+        signal configurationReloaded()
+        signal layerGlassVerificationRequested(bool reload, bool retry)
+        function beginClearReload() { return ++clearReloads; }
+        function finishClearReload(serial, ok) {}
+        function layerGlassLayerDone(generation, cycle, enabled, failure) {}
     }
     readonly property QtObject monitors: QtObject {
         property string ownerId: ""

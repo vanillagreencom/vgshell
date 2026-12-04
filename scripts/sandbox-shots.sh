@@ -5,6 +5,8 @@
 #                                 [--size WxH] [--scale N]
 #                                 [--theme-card NAME]
 #                                 [--preview-themes LIST] [--preview-wallpaper NAME=PATH]...
+#                                 [--ground light|dark|busy] [--glass-style auto|light|dark|clear]
+#                                 [--hyprglass PATH]
 #                                 [--dotfiles DIR] [--pages LIST] [--enable LIST] [--disable LIST]
 #                                 [--info LIST] [--click PANE]
 #                                 [--timeout SECONDS] [--keep] [SCENE...]
@@ -55,6 +57,18 @@
 # settings, choices, status and tools. It records live state; it does not
 # freeze a service's poller. Pair readers compare these records before
 # claiming equal states across themes or revisions.
+#
+# --ground sets the desktop under each scene: dark is the shipped black
+# image, light a pale gradient, and busy the smoke's photograph. Light and
+# busy use the same 2560x1600 inputs on both sides of a baseline pair.
+# --glass-style writes appearance.glassStyle on trees with the Glass page.
+# An older --rev tree draws its own theme's glass for each requested style.
+# glass/ records the requested style and the shell's readings beside each
+# ordinary capture. With --hyprglass, give an absolute module path built
+# for the sandbox's Hyprland and select Clear. The runner loads the module
+# into its nested compositor and waits for the shell's layerGlassReady.
+# hyprglass/ records the raw plugin list, status, layers, configerrors
+# and the shell's style and readiness for each native capture.
 #
 # --scale is 1, the default, or 2: at 2 the harness holds the nested
 # output at double its mode and scale 2 before the shell starts
@@ -429,6 +443,9 @@ shot_size=""
 theme_card="frankenstein"
 preview_themes=()
 declare -A preview_wallpaper=()
+ground=""
+glass_style=""
+hyprglass=""
 preview_dotfiles=""
 page_ids=()
 info_entries=()
@@ -457,6 +474,14 @@ while [[ $# -gt 0 ]]; do
     --theme-card) theme_card="$2"; shift 2 ;;
     --preview-themes) IFS=, read -r -a preview_themes <<<"$2"; shift 2 ;;
     --preview-wallpaper) preview_wallpaper["${2%%=*}"]="${2#*=}"; shift 2 ;;
+    --ground|--glass-style|--hyprglass)
+      [[ -n ${2:-} && $2 != --* ]] || { printf 'sandbox-shots: refused: %s=\n' "${1#--}" >&2; exit 2; }
+      case $1 in
+        --ground) ground="$2" ;;
+        --glass-style) glass_style="$2" ;;
+        --hyprglass) hyprglass="$2" ;;
+      esac
+      shift 2 ;;
     --dotfiles) preview_dotfiles="$2"; shift 2 ;;
     --pages) IFS=, read -r -a page_ids <<<"$2"; shift 2 ;;
     --info) IFS=, read -r -a info_entries <<<"$2"; shift 2 ;;
@@ -489,6 +514,14 @@ for mode in "${mode_list[@]}"; do
   [[ $mode =~ ^catalog-[a-z0-9][a-z0-9-]*$ ]] || { printf 'sandbox-shots: refused: mode=%s\n' "$mode" >&2; exit 2; }
 done
 [[ $scale == 1 || $scale == 2 ]] || { printf 'sandbox-shots: refused: scale=%s\n' "$scale" >&2; exit 2; }
+[[ -z $ground || $ground =~ ^(light|dark|busy)$ ]] || { printf 'sandbox-shots: refused: ground=%s\n' "$ground" >&2; exit 2; }
+[[ -z $glass_style || $glass_style =~ ^(auto|light|dark|clear)$ ]] || { printf 'sandbox-shots: refused: glass-style=%s\n' "$glass_style" >&2; exit 2; }
+if [[ -n $hyprglass ]]; then
+  [[ $hyprglass == /* && -f $hyprglass && -r $hyprglass ]] ||
+    { printf 'sandbox-shots: refused: hyprglass=%s\n' "$hyprglass" >&2; exit 2; }
+  [[ $glass_style == clear ]] || { printf 'sandbox-shots: refused: hyprglass=requires-clear\n' >&2; exit 2; }
+  hyprglass="$(realpath -e -- "$hyprglass")" || exit 2
+fi
 [[ -z $shot_size || $shot_size =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]] || { printf 'sandbox-shots: refused: size=%s\n' "$shot_size" >&2; exit 2; }
 [[ $theme_card =~ ^[a-z0-9][a-z0-9-]*$ ]] || { printf 'sandbox-shots: refused: theme-card=%s\n' "$theme_card" >&2; exit 2; }
 # A plugin id has the shape of PLUGIN_ID_PATTERN in shell/Core/ConfigLogic.js.
@@ -556,6 +589,22 @@ fi
 
 # Which plugin manager the tree ships picks the manager's scene.
 tree="${source_tree:-$checkout}"
+glass_tree=false
+if ships_plugin vgs.glass; then glass_tree=true; fi
+if [[ -n $hyprglass ]] && { [[ $glass_tree != true ]] || ! ships_plugin vgs.launcher; }; then
+  printf 'sandbox-shots: refused: hyprglass=requires-glass-and-launcher tree=%s\n' "${rev:-checkout}" >&2
+  exit 2
+fi
+if [[ -n $glass_style && $glass_tree != true && -z $rev ]]; then
+  printf 'sandbox-shots: refused: glass-style=%s reason=glass-page-missing\n' "$glass_style" >&2
+  exit 2
+fi
+# The selected product's material hosts remap only in Clear. Older
+# revision captures retain that revision's ordinary namespaces.
+material_ns() {
+  if [[ $glass_tree == true && $glass_style == clear ]]; then printf '%s-glass\n' "$1"
+  else printf '%s\n' "$1"; fi
+}
 # What the tree draws decides how a scene reaches it, so a --rev tree from
 # before a control existed is still captured. The gear may be a BarItem
 # or its older control.
@@ -750,6 +799,106 @@ read -r mon_w mon_h bar_reserved < <(hypr -j monitors | python3 -c 'import json,
 run_w="$mon_w" run_h="$mon_h"
 
 unmeasured=0
+
+# Keep the evidence from the compositor and the shell that drew the frame.
+# The shipped layerGlassReady gate judges the status; the replies here are
+# preserved for inspection.
+glass_readings() { # SHOT
+  local directory="$SHOT_DIR/glass" kind=standard name style=null ready=null want
+  local -a command
+  if [[ -n $hyprglass ]]; then directory="$SHOT_DIR/hyprglass"; kind=native; fi
+  mkdir -p -- "$directory" || { fail "shot $1: glass evidence directory could not be created"; return 1; }
+  if [[ $kind == native ]]; then
+    for name in plugins status layers configerrors; do
+      case $name in
+        plugins) command=(plugin list) ;;
+        status) command=(hyprglass status) ;;
+        *) command=("$name") ;;
+      esac
+      if ! hypr -j "${command[@]}" >"$directory/$1.$name.json" || [[ ! -s $directory/$1.$name.json ]]; then
+        fail "shot $1: hyprctl ${command[*]} is unreadable"
+        return 1
+      fi
+    done
+  fi
+  if [[ $glass_tree == true ]]; then
+    case $glass_style in
+      auto)
+        if ! want="$(ipc smoke themeValue scheme.mode)" || [[ $want != '"light"' && $want != '"dark"' ]]; then
+          fail "shot $1: the shell's theme mode is unreadable"
+          return 1
+        fi ;;
+      *) want="\"$glass_style\"" ;;
+    esac
+    if ! style="$(ipc smoke themeValue glassStyle)" || [[ $style != "$want" ]]; then
+      fail "shot $1: the shell's glassStyle is ${style:-unreadable}, expected $want"
+      return 1
+    fi
+    if ! ready="$(ipc smoke themeValue layerGlassReady)" || [[ $ready != true && $ready != false ]]; then
+      fail "shot $1: the shell's layerGlassReady is unreadable"
+      return 1
+    fi
+    if [[ $kind == native && $ready != true || $kind == standard && $ready != false ]]; then
+      fail "shot $1: $kind capture has layerGlassReady=$ready"
+      return 1
+    fi
+  fi
+  printf '{"capture": "%s", "requestedStyle": "%s", "glassStyle": %s, "layerGlassReady": %s}\n' \
+    "$kind" "$glass_style" "$style" "$ready" >"$directory/$1.shell.json" ||
+    { fail "shot $1: shell glass evidence could not be written"; return 1; }
+}
+
+glass_warm_clear() {
+  local launcher failures_before="$failures"
+  launcher="$(plugin_enabled vgs.launcher)" || return 1
+  case $launcher in
+    False) expect "the launcher enables for the first glass draw" ok ipc shell setPluginEnabled vgs.launcher true ;;
+    True) ;;
+    *) fail "Clear warm-up: launcher enablement is unreadable"; return 1 ;;
+  esac
+  expect_poll "the launcher is built for the first glass draw" True record_exists vgs.launcher
+  # hyprglass compiles its shader on the first draw of a layer it glasses.
+  expect "the launcher opens for hyprglass's first draw" ok ipc vgs.launcher invoke summon '{}'
+  expect_poll "the launcher maps for hyprglass's first draw" 1 layer_count vgs:overlay-glass
+  expect "the launcher closes after hyprglass's first draw" ok ipc shell hide overlay vgs.launcher
+  expect_poll "the launcher's surface is gone before the first scene" 0 layer_count vgs:overlay-glass
+  expect_poll "the shell reads the nested compositor's layer glass as ready" true ipc smoke themeValue layerGlassReady
+  if [[ $launcher == False ]]; then
+    expect "the launcher restores its prior enablement" ok ipc shell setPluginEnabled vgs.launcher false
+  fi
+  [[ $failures == "$failures_before" ]]
+}
+
+glass_setup() {
+  [[ -n $glass_style && $glass_tree == true ]] || return 0
+  local failures_before="$failures"
+  if [[ -n $hyprglass ]]; then
+    # A Hyprland capability holder keeps the compositor reader active.
+    expect "Glass enables for the layer glass reading" ok ipc shell setPluginEnabled vgs.glass true
+  fi
+  user_config_write python3 - "$home/.config/vgshell/shell.json" "$glass_style" "${hyprglass:+on}" <<'PYGLASS' || return 1
+import json, sys
+with open(sys.argv[1]) as source:
+    doc = json.load(source)
+appearance = doc.setdefault("appearance", {})
+appearance["glassStyle"] = sys.argv[2]
+if sys.argv[3]:
+    appearance["layerGlass"] = True
+print(json.dumps(doc))
+PYGLASS
+  expect "the Glass style configuration reloads" ok ipc shell reloadConfig
+  if [[ $glass_style != auto ]]; then
+    expect_poll "the shell selects $glass_style glass" "\"$glass_style\"" ipc smoke themeValue glassStyle
+  fi
+  if [[ -n $hyprglass ]]; then
+    expect "the nested compositor loads the hyprglass module" ok hypr plugin load "$hyprglass"
+    expect "the nested compositor reloads without configuration errors" '[]' hypr_reload_errors
+    [[ $failures == "$failures_before" ]] || return 1
+    glass_warm_clear || return 1
+  fi
+  [[ $failures == "$failures_before" ]]
+}
+
 shot_chrome_read() { ipc smoke shotChrome false; }
 shot_chrome_clear() { ipc smoke shotChrome true; }
 # clean_shot_chrome: the shot chrome cleared and polled until it reads
@@ -768,6 +917,14 @@ clean_shot_chrome() {
 }
 # take_raw NAME: one shot.
 take_raw() { # NAME
+  if [[ -n $hyprglass ]]; then
+    local failures_before="$failures"
+    # A scene can change a layer input between shots, as the launcher does
+    # when it stops motion. Wait for the shell to verify the new rules.
+    shots_baseline_safety expect_poll "shot $1 can draw Clear" true ipc smoke themeValue layerGlassReady || return
+    [[ $failures == "$failures_before" ]] || return 0
+  fi
+  if [[ -n $glass_style ]]; then glass_readings "$1" || return 0; fi
   if shot "$1"; then
     if [[ $title_inventory == true ]]; then
       local inventory
@@ -945,21 +1102,46 @@ capture_theme_check() { # MODE ACTUAL
   [[ $2 == "$want" ]] || { fail "capture-theme: mode=$1 actual=$2 expected=$want"; return 1; }
 }
 
+# Use the current runner's photograph for both products in a baseline
+# pair. The theme's own black background remains the default.
+# loads: scripts/smoke/fixtures/theme-image.jpg -- the busy capture ground
+ground_image() {
+  if [[ -z $ground || $ground == dark ]]; then printf '%s\n' "$repo/themes/vgs/backgrounds/black.png"; return; fi
+  local image="$sandbox/ground-$ground.png"
+  if [[ ! -f $image ]]; then
+    case $ground in
+      light) "$imagemagick" -size 2560x1600 gradient:'#fbfbfb-#d9dde4' "$image" || return 1 ;;
+      busy) "$imagemagick" "$checkout/scripts/smoke/fixtures/theme-image.jpg" -resize '2560x1600!' "$image" || return 1 ;;
+    esac
+  fi
+  printf '%s\n' "$image"
+}
+
 # Sample before opening the scene: a modal scrim changes the displayed
 # pixel, so its colour cannot identify the desktop behind it.
 scene_desktop() { # SCENE MODE
-  local sample enabled
-  bg_state_names "$repo/themes/vgs/backgrounds/black.png" || return 1
+  local sample enabled ground="${ground:-}" image="$repo/themes/vgs/backgrounds/black.png"
+  if [[ -n $ground ]]; then image="$(ground_image)" || return 1; fi
+  bg_state_names "$image" || return 1
   enabled="$(plugin_enabled vgs.themes)" || return 1
+  if [[ -n $ground && $enabled == False ]]; then
+    expect "the $1 $2 ground's background owner enables" ok ipc shell setPluginEnabled vgs.themes true
+    expect_poll "the $1 $2 ground's background owner is enabled" True plugin_enabled vgs.themes
+    enabled="$(plugin_enabled vgs.themes)" || return 1
+  fi
+  [[ -z $ground || $enabled == True ]] || { fail "the $1 $2 ground has no enabled background owner"; return 1; }
   case $enabled in
     True)
-      expect_poll "the $1 $2 desktop image is ready" "$repo/themes/vgs/backgrounds/black.png ready" background_image_on "$main_name"
-      expect_poll "the $1 $2 desktop draws black" 000000 pixel 100 100 ;;
+      expect_poll "the $1 $2 desktop image is ready" "$image ready" background_image_on "$main_name"
+      if [[ $ground != light && $ground != busy ]]; then
+        expect_poll "the $1 $2 desktop draws black" 000000 pixel 100 100
+      fi ;;
     False) expect_poll "the $1 $2 desktop has no Themes background" False record_exists vgs.themes ;;
     *) fail "the $1 $2 background owner's enablement is unreadable: $enabled"; return 1 ;;
   esac
   sample="$(pixel 100 100)" || return 1
-  [[ $sample =~ ^[0-9a-f]{6}$ && ( $enabled == False || $sample == 000000 ) ]] || { fail "the $1 $2 desktop sample is $sample"; return 1; }
+  [[ $sample =~ ^[0-9a-f]{6}$ && ( $enabled == False || $sample == 000000 || $ground == light || $ground == busy ) ]] ||
+    { fail "the $1 $2 desktop sample is $sample"; return 1; }
   printf '%s\t%s\t%s\t100\t100\t%s\n' "$1" "$2" "$capture_source" "$sample" >>"$SHOT_DIR/desktop.tsv"
   printf 'sandbox-shots: desktop scene=%s mode=%s source=%s sample=100,100 rgb=%s\n' "$1" "$2" "$capture_source" "$sample"
 }
@@ -2630,6 +2812,7 @@ for scene in "${scene_names[@]}"; do
   if [[ -n ${scene_inputs[$scene]+used} ]]; then scene_hook "$scene" init; fi
 done
 for scene in "${setups[@]}"; do scene_hook "$scene" setup; done
+glass_setup || exit 1
 
 park_pointer
 take "00-desktop"

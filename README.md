@@ -9,6 +9,7 @@ A desktop shell for Hyprland, built on Quickshell. It draws the bar, panels and 
 - A Plugins window on SUPER+PERIOD holds every plugin's settings, shortcuts and on/off switch.
 - System Settings on SUPER+COMMA holds Sound, Displays, Bluetooth, Network, Tailscale, VPN, Mouse and Keyboard.
 - Themes change the colours, wallpaper and window borders in one click.
+- [Appearance > Glass](shell/plugins/vgs.glass/README.md) lets you choose the glass style and where it appears.
 - The Updates window installs system, VGS, plugin and theme updates. An AI agent can review third-party packages before installation.
 - Plugins do not depend on each other: turn one off and the others keep running.
 
@@ -100,6 +101,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Displays](shell/plugins/vgs.displays/README.md) | Set each display's mode, scale, orientation and brightness. |
 | [Fonts](shell/plugins/vgs.fonts/README.md) | Set the font of the shell and of your terminals. |
 | [VGS Components](shell/plugins/vgs.gallery/README.md) | Preview VGS controls in the current theme. |
+| [Glass](shell/plugins/vgs.glass/README.md) | Choose where glass appears and how it looks. |
 | [Google Drive](shell/plugins/vgs.google-drive/README.md) | Keep folders in step with Google Drive. |
 | [Login screen](shell/plugins/vgs.greeter/README.md) | Log in on a screen in your VGS theme. |
 | [Jarvis](shell/plugins/vgs.jarvis/README.md) | Talk to a voice assistant. |
@@ -134,7 +136,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Voice](shell/plugins/vgs.voice/README.md) | Dictate into the focused field. |
 | [VPN](shell/plugins/vgs.vpn/README.md) | Connect your saved VPN and WireGuard profiles. |
 | [Web Apps](shell/plugins/vgs.webapps/README.md) | Turn a website into an app with its own window. |
-| [Windows](shell/plugins/vgs.windows/README.md) | Change window corners and borders. Set glass for windows, panels, the launcher and notifications. |
+| [Windows](shell/plugins/vgs.windows/README.md) | Change window corners, borders and shadows. |
 | [Workspaces](shell/plugins/vgs.workspaces/README.md) | Workspace numbers on the bar. A click goes to that workspace. |
 
 ## Setup

@@ -41,29 +41,77 @@ Singleton {
     // sources, hyprland } (ThemeLogic.withAppearance). The groups below
     // already hold the resolved values.
     readonly property var appearanceState: source.appearance
-    // The inputs a plugin-owned look takes (ThemeLogic.acceptAppearance):
-    // the theme's mode, accent, motion scale, interface font and raised
-    // surface, and the user's card shape. Each is a string or a number, so
-    // a look that reads them is built again only when one of them changes:
-    // `source.values` is a new object on every Appearance change, and a
-    // declared property of a value type notifies only when its value
-    // changes (tst_theme.qml test_a_look_is_kept_across_an_unrelated_appearance_change).
-    readonly property string lookMode: source.values.scheme.mode
-    readonly property string lookAccent: source.values.palette.accent
-    readonly property real lookScale: source.values.motion.scale
-    readonly property string lookFamily: source.values.font.family.sans
-    readonly property string lookRaised: source.values.color.surfaceRaised
+    // One key for all theme inputs to a look. A theme switch can change
+    // several of these at once, and unrelated Appearance edits leave the
+    // key unchanged even though they publish a new source.values object.
+    readonly property string lookInputKey: ThemeLogic.appearanceInputKey(source.values)
+    readonly property var lookInputs: JSON.parse(lookInputKey)
     readonly property string cardShape: appearanceState.values.cardShape === "square" ? "square" : "rounded"
-    // VGlass, the one shared glass look (Glass.js), resolved as a plugin's
-    // own look is: it follows the theme's five look inputs alone.
-    // GlassSurface of qs.Ui draws it.
-    readonly property var glass: appearance(Glass.TOKENS, Glass.LIGHT)
+    // The user's glass choices have their own lifetime. Theme publication
+    // also replaces appearanceState, without changing these values.
+    readonly property string savedGlassStyle: appearanceState.values.glassStyle ?? "auto"
+    readonly property string glassChoiceKey: JSON.stringify({
+        glassEnabled: appearanceState.values.glassEnabled,
+        glassSurfaces: appearanceState.values.glassSurfaces
+    })
+    // Whether the compositor's layer glass is loaded and ready, which Clear
+    // needs (ThemeLogic.glassFor). The core's Hyprland state alone binds the
+    // input.
+    property bool layerGlassInput: false
+    readonly property bool layerGlassReady: layerGlassInput
+    // The style glass draws in: Light, Dark or Clear, Auto being the
+    // theme's mode (ThemeLogic.glassStyle).
+    readonly property string glassStyle: glassLooks.selected.style
+    // Keep the Glass page's model stable while the choices change.
+    readonly property var glassSurfaceRows: ThemeLogic.glassSurfaceRows()
+    function glassSurfaceChoice(surface) {
+        return ThemeLogic.glassSurfaceChoice(appearanceState.values, surface);
+    }
+    // Glass, the one shared glass material (Glass.js), in glassStyle,
+    // resolved as a plugin's own look is. GlassSurface of qs.Ui draws it on
+    // a styled surface, and `themeGlass` on any other.
+    readonly property var glass: glassLooks.selected.converted
+    // Glass in the theme's own mode, which windows and every surface that
+    // draws the theme's own text draw: their text follows the theme, never
+    // the Glass page's style (ThemeLogic.GLASS_SURFACES `styled`).
+    readonly property var themeGlass: themeGlassLook.material.converted
+
+    readonly property var themeGlassLook: {
+        const inputs = lookInputs;
+        const mode = ThemeLogic.valueAt(inputs, ThemeLogic.SCHEME_MODE);
+        return { inputs: inputs, mode: mode, material: glassMaterial(inputs, ThemeLogic.glassStyle({}, mode)) };
+    }
+    // Keep the material and the theme inputs that built it together, so a
+    // plugin look on glass cannot rebuild with one from an older theme.
+    readonly property var glassLooks: {
+        const themed = themeGlassLook;
+        const style = ThemeLogic.glassStyle({ glassStyle: savedGlassStyle }, themed.mode);
+        return { themed: themed, selected: style === themed.material.style ? themed.material : glassMaterial(themed.inputs, style) };
+    }
+
+    // The pass draws the converted material. A plugin look takes its raw
+    // ground and body from the same resolved material (GLASS_INPUTS).
+    function glassMaterial(inputs, style) {
+        const accepted = ThemeLogic.acceptAppearance(Glass.TOKENS, Glass.LIGHT, inputs, { style: style, clear: Glass.CLEAR });
+        if (!accepted.ok)
+            console.error("glass: refused: " + ThemeLogic.refusalLine(accepted).replace(/^theme: refused: /, ""));
+        const values = accepted.ok ? accepted.values : null;
+        return { style: style, values: values, converted: converted(Glass.TOKENS, values) };
+    }
+
+    // Whether and how glass draws on SURFACE, a Glass page id or "controls",
+    // in a window that is MATERIAL or not (ThemeLogic.glassFor): { on,
+    // style, drawable }.
+    function glassFor(surface, material) {
+        return ThemeLogic.glassFor(appearanceState.values, surface, { mode: scheme.mode, layerGlass: layerGlassReady, material: material === true });
+    }
 
     // What a glass surface whose fill is the colour `fill` draws while
-    // solid: that fill made opaque and lifted toward white by
-    // `glass.solidLift` (ThemeLogic.liftedOpaque).
-    function glassSolid(fill) {
-        return toColor(ThemeLogic.formatColor(ThemeLogic.liftedOpaque(fill, glass.glass.solidLift)));
+    // solid: that fill made opaque and lifted toward white by the
+    // `glass.solidLift` of MATERIAL, a converted Glass.js table, the theme
+    // mode's unless named (ThemeLogic.liftedOpaque).
+    function glassSolid(fill, material) {
+        return toColor(ThemeLogic.formatColor(ThemeLogic.liftedOpaque(fill, (material === undefined ? themeGlass : material).glass.solidLift)));
     }
 
     // COLOR, a colour or a colour string, at the disabled opacity: what a
@@ -72,12 +120,6 @@ Singleton {
     function faded(color) {
         const c = typeof color === "string" ? Qt.color(color) : color;
         return toColor(ThemeLogic.formatColor({ r: c.r, g: c.g, b: c.b, a: c.a * opacity.disabled }));
-    }
-
-    // Whether a surface whose own VGlass choice is OPTIN draws glass under
-    // the user's Appearance values (ThemeLogic.glassOn).
-    function glassOn(optIn) {
-        return ThemeLogic.glassOn(appearanceState.values, optIn);
     }
 
     readonly property var scheme: published.scheme
@@ -152,7 +194,7 @@ Singleton {
     // A group property whose binding answers the object it holds emits no
     // change signal, and no binding on it runs (a run under qmltestrunner,
     // Qt 6.11.2).
-    readonly property var published: identity.keep(convertBodyLines(Tokens.TOKENS, convertedValues, bodyLineBox))
+    readonly property var published: identity.keep(convertBodyLines(Tokens.TOKENS, convertedValues))
 
     // A resolved colour is `#rrggbbaa`; Qt reads eight digits with alpha
     // first, so the alpha moves to the front here and nowhere else.
@@ -461,14 +503,14 @@ Singleton {
 
     // A body-lines token is a count in the portable table. Convert that
     // unit here, after font families are converted, into drawn pixels.
-    function convertBodyLines(table, values, lineBox) {
+    function convertBodyLines(table, values) {
         const walk = (level, node) => {
             let out = node;
             for (const key of Object.keys(level)) {
                 let value = node[key];
                 if (ThemeLogic.isLeaf(level[key])) {
                     if (level[key].type === "body-lines") {
-                        value = Math.ceil(value * lineBox);
+                        value = Math.ceil(value * root.bodyLineBox);
                     }
                 } else value = walk(level[key], value);
                 if (value !== node[key]) {
@@ -521,22 +563,42 @@ Singleton {
     // converted as the shell's groups are. A binding on it
     // follows the theme and answers the same values for any theme with
     // those five and the same card shape.
+    // A look drawn on glass hands GLASS, { surface, its Glass page id;
+    // clear, its Clear overrides }: while that surface takes glass the look
+    // follows glassStyle and takes the drawn glass's ground and body, and
+    // while it does not, the theme's mode and the glass of that mode, the
+    // ground its standard look stands in for.
     // A refusal is logged and answers null, so the caller fails loudly
     // instead of drawing a look the judge did not accept. A family is drawn
     // as the judge resolved it and is never substituted.
-    function appearance(table, light) {
-        // Only a table that takes the card shape reads it, so the other
-        // looks, VGlass's among them, are not built again when it changes.
+    function appearance(table, light, glass) {
+        // Only a table that takes the card shape rebuilds when it changes.
         const shaped = ThemeLogic.nodeAt(table, ThemeLogic.SHAPE_INPUT) !== undefined;
-        const inputs = { scheme: { mode: root.lookMode }, palette: { accent: root.lookAccent }, motion: { scale: root.lookScale },
-            font: { family: { sans: root.lookFamily } }, color: { surfaceRaised: root.lookRaised } };
-        const accepted = ThemeLogic.acceptAppearance(table, light, inputs, shaped ? { cardShape: root.cardShape } : undefined);
+        let inputs, material;
+        if (glass === undefined) {
+            inputs = lookInputs;
+        } else {
+            const looks = glassLooks;
+            inputs = looks.themed.inputs;
+            const choices = JSON.parse(glassChoiceKey);
+            choices.glassStyle = looks.selected.style;
+            const decision = ThemeLogic.glassFor(choices, glass.surface, { mode: looks.themed.mode });
+            const chosen = decision.on && decision.style === looks.selected.style ? looks.selected : looks.themed.material;
+            material = { style: chosen.style, clear: glass.clear, values: chosen.values };
+        }
+        const accepted = ThemeLogic.acceptAppearance(table, light, inputs, material,
+            shaped ? { cardShape: root.cardShape } : undefined);
         if (!accepted.ok) {
             console.error("appearance: refused: " + ThemeLogic.refusalLine(accepted).replace(/^theme: refused: /, ""));
             return null;
         }
-        const converted = convertTree(table, accepted.values, accepted.values, []);
-        return convertBodyLines(table, converted, bodyLineBox);
+        return converted(table, accepted.values);
+    }
+
+    // TABLE's resolved VALUES as QML values, or null for none.
+    function converted(table, values) {
+        if (values === null) return null;
+        return convertBodyLines(table, convertTree(table, values, values, []));
     }
 
     // A bundled font, loaded from the file the environment variable

@@ -1123,7 +1123,7 @@ Scope {
             const item = root.orbMotionItem;
             const at = Date.now();
             const held = PluginStatus.recordOf(root.orbMotionPlugin);
-            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassOn(false),
+            root.orbMotionCurrent = { phase: item.wanted ? "open" : "close", at: at, glass: Theme.glassFor("jarvis", false).on,
                 bytes: held === null ? null : held.bytes, ticks: [], states: [], writes: [],
                 map: item.shown ? root.orbMotionMapAt - at : null,
                 window: root.orbMotionWindow === null ? null : root.orbMotionWindowAt - at,
@@ -1401,11 +1401,30 @@ Scope {
         return false;
     }
 
+    // An item and every item under it. A layer content that lends its
+    // plates to a window of their own (LayerHost.qml `plateLayer`) holds
+    // them there, outside its children, so the walk takes them too.
     function descendants(item) {
         const found = [item];
-        for (let i = 0; i < found.length; i++)
-            for (const child of found[i].children || []) found.push(child);
+        const seen = new Set(found);
+        for (let i = 0; i < found.length; i++) {
+            const plates = found[i].plateLayer;
+            for (const child of (found[i].children || []).concat(plates ? [plates] : [])) {
+                if (seen.has(child)) continue;
+                seen.add(child);
+                found.push(child);
+            }
+        }
         return found;
+    }
+
+    function layerContents(id) {
+        const items = [];
+        for (const entry of Layers.entries)
+            if (entry.pluginId === id)
+                for (const name of Object.keys(entry.screens))
+                    items.push(entry.screens[name]);
+        return items;
     }
 
     // The shown Status and Setup sections of a plugin page, in drawn
@@ -2421,6 +2440,17 @@ Scope {
             return "ok";
         }
         function layerWindowForget(): string { root.rememberedLayers = []; return "ok"; }
+        // Withdraw the host that actually admitted the capture, not the
+        // other per-screen copies, which may have no backing window.
+        function withdrawPresentedLayer(id: string, property: string): string {
+            const windows = root.layerContents(id).map(item => item.QsWindow.window)
+                .filter(win => win !== null && win.presented);
+            if (windows.length !== 1) return "presented-windows=" + windows.length;
+            if (property === "screen") windows[0].targetScreen = null;
+            else if (property === "visible") windows[0].visible = false;
+            else return "refused: property";
+            return "ok";
+        }
         // Plant lost map, screen or presentation in the owned sandbox host.
         // Disable/redraw restores its original bindings.
         function layerWindowSet(id: string, property: string, value: bool): string {
@@ -2558,15 +2588,28 @@ Scope {
         }
         // pending, saved or unsaved, and the path, for the last grab.
         function grabbed(): string { return IpcPages.answer(root.grab); }
-        // Every shader effect in a plugin's layer copies: [screen, its
-        // fragment shader's URL, whether it compiled].
-        function layerShaders(id: string): string {
-            const out = [];
-            for (const entry of Layers.entries.filter(e => e.pluginId === id))
-                for (const screen of Object.keys(entry.screens).sort())
-                    for (const item of root.descendants(entry.screens[screen]).filter(i => i instanceof ShaderEffect))
-                        out.push([screen, String(item.fragmentShader), item.status === ShaderEffect.Compiled]);
-            return root.json(out);
+        // Check the effect on the shown card, not whether this instance
+        // prepared the bytecode. Qt 6.12's QQuickShaderEffectPrivate::
+        // updateShader does not change the manager's status on a cache hit.
+        // The GL render case in tst_glasssurface proves the shader paints.
+        function glassPass(hostKey: string, id: string, surface: string): string {
+            const items = hostKey === "layer" ? root.layerContents(id) : [root.instance(hostKey, id)];
+            let bound = false;
+            for (const item of items) {
+                if (item === null) continue;
+                for (const card of root.descendants(item)) {
+                    if (!(card instanceof Ui.GlassSurface) || card.surface !== surface || !card.visible) continue;
+                    const window = card.Window.window;
+                    if (window === null || !window.visible) continue;
+                    for (const effect of root.descendants(card)) {
+                        if (!(effect instanceof ShaderEffect) || !effect.visible || effect.width <= 0 || effect.height <= 0
+                                || !String(effect.fragmentShader).endsWith("/foundation/shaders/glasslens.frag.qsb")) continue;
+                        if (effect.status === ShaderEffect.Error) return "shader-error";
+                        bound = true;
+                    }
+                }
+            }
+            return bound ? "bound" : "absent";
         }
         // A service's ListModel property as a list of rows, each the roles
         // named in the comma list.
@@ -4656,15 +4699,6 @@ Scope {
             const rows = root.descendants(item).filter(child => /^LauncherRow_QMLTYPE_/.test(String(child)) && child.index >= 0);
             rows.sort((a, b) => a.index - b.index);
             return root.json(rows.map(row => [row.kind, row.label, row.detail]));
-        }
-        // The launcher's edge light: the URL its shader loaded from and
-        // whether the engine compiled it.
-        function launcherShader(hostKey: string, id: string): string {
-            const item = root.instance(hostKey, id);
-            if (item === null) return "absent";
-            const shader = root.descendants(item).find(child => child instanceof ShaderEffect);
-            if (shader === undefined) return "no-shader";
-            return root.json({ url: String(shader.fragmentShader), compiled: shader.status === ShaderEffect.Compiled, log: shader.log });
         }
         // Build a copy of a popup from FILE, a path beside the shipped file
         // so its imports and sibling types resolve as the shipped one's do,

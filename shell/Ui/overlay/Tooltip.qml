@@ -608,8 +608,8 @@ Item {
             GlassSurface {
                 objectName: "tooltipSurface"
                 anchors.fill: parent
+                surface: "tooltips"
                 standard: Theme.tooltip
-                elevation: "tight"
                 solidOnly: true
             }
 

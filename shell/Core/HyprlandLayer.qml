@@ -61,6 +61,7 @@ Scope {
     readonly property bool bindSourcesReady: Capabilities.hyprland.foreignKeys !== null
         && Capabilities.hyprland.userBindRows !== null
         && !Capabilities.hyprland.bindsPending && !Capabilities.hyprland.userBindsPending
+        && (Theme.glassStyle !== "clear" || !themeAppearance.layerGlass || Capabilities.hyprland.diagnosticsPending === 0)
     readonly property string bindRequest: Registry.scanned && Config.ready && bindSourcesReady
         ? JSON.stringify([Layer.requestedBindKeys(sections, Capabilities.hyprland.foreignKeys,
             Capabilities.hyprland.userBindRows), Capabilities.hyprland.keymapRevision]) : ""
@@ -142,12 +143,17 @@ Scope {
             text: Theme.color.text
         },
         hyprland: Theme.hyprland,
-        glass: Theme.glass.window,
+        glass: Theme.themeGlass.window,
         groups: Theme.appearanceState.hyprland,
         layerGlass: !Capabilities.hyprland.layerGlassUserFailed && (Capabilities.hyprland.layerGlassRequest.enabled === null ? Theme.appearanceState.values.layerGlass === true : Capabilities.hyprland.layerGlassRequest.enabled),
         layerGlassLoad: Capabilities.hyprland.layerGlassRequest.load !== false,
         layerGlassPermit: root.layerGlassPermit,
         layerGlassUser: Capabilities.hyprland.layerGlassUser,
+        layerGlassConfigPath: Paths.configHome + "/hypr/hyprland.lua",
+        // The Glass page's main switch and the style glass draws in, which
+        // the layer glass preset follows.
+        glassEnabled: Theme.appearanceState.values.glassEnabled,
+        glassStyle: Theme.glassStyle,
         motionScale: Theme.motion.scale,
         tuiMargins: { bar: Theme.bar.height, gutter: Theme.size.window.gutter },
         tuiCell: { width: Math.ceil(terminalCell.averageCharacterWidth), height: Math.ceil(terminalCell.lineSpacing) },
@@ -158,6 +164,7 @@ Scope {
         { instance: hyprlandSignature, marker: permissionMarker, consent: permissionConsent, user: Capabilities.hyprland.userPermissions }] : null
     // Assigned by renderLayer alone.
     property var rendered: null
+    property var renderedInputs: null
     property int layerGlassRequestedCycle: 0
     readonly property var layerGlassRequest: Capabilities.hyprland.layerGlassRequest
     onLayerGlassRequestChanged: Qt.callLater(root.renderLayer)
@@ -172,6 +179,61 @@ Scope {
     // `monitors` (MonitorState.qml, layerHeld, with its REVISIT): the
     // machine holds every write and reload then (Layer.step, `fallback`).
     readonly property bool layerHeld: Capabilities.monitors.layerHeld
+    // QML bindings track the requested inputs before the coalesced render
+    // runs (https://quickshell.org/docs/v0.3.1/guide/qml-language).
+    // A held/refused replacement must not certify the old rendered style.
+    readonly property var layerGlassCandidate: !trialRunning && !layerHeld && admissionReady
+        && renderInputs !== null && renderInputs === renderedInputs
+        && (layerGlassRequest.generation === 0 || layerGlassRequest.cycle === layerGlassRequestedCycle)
+        && Layer.currentLayerReadyForRead(machine, rendered.text) ? rendered.layerGlassApplication : null
+    property int layerGlassVerification: 0
+    property int layerGlassProbed: 0
+    property bool layerGlassReloadObserved: false
+    property var layerGlassProof: null
+    readonly property var layerGlassApplication: layerGlassCandidate !== null && layerGlassProof !== null
+        && layerGlassProof.candidate === layerGlassCandidate && layerGlassProof.reason === ""
+        && layerGlassReloadObserved ? layerGlassProof : null
+    readonly property string layerGlassProofState: machine.failure !== "" ? "writer"
+        : layerGlassProof === null || layerGlassProof.candidate !== layerGlassCandidate ? "pending"
+        : layerGlassProof.reason !== "" ? layerGlassProof.reason
+        : Capabilities.hyprland.clearErrorsRevision === Capabilities.hyprland.keymapRevision && layerGlassReloadObserved ? "ready" : "reload"
+    readonly property bool clearProofWanted: themeAppearance.layerGlass && themeAppearance.glassEnabled !== false
+        && themeAppearance.glassStyle === "clear" && layerGlassRequest.load !== false
+    property bool layerGlassReloadNeeded: false
+    readonly property bool layerGlassReloadReady: layerGlassReloadNeeded && clearProofWanted && admissionReady
+        && rendered !== null && renderInputs === renderedInputs && !trialRunning && !layerHeld
+        && machine.phase === "idle" && !Layer.held(machine)
+        && (machine.consent.phase === "wired" || (layerGlassProof !== null && layerGlassProof.reason === ""))
+        && (machine.failure !== "" || Layer.currentLayerReadyForRead(machine, rendered.text))
+    onLayerGlassCandidateChanged: invalidateLayerGlass()
+    onClearProofWantedChanged: if (!clearProofWanted) layerGlassReloadNeeded = false
+    onLayerGlassReloadReadyChanged: if (layerGlassReloadReady) Qt.callLater(root.verifyLayerGlassReload)
+
+    function invalidateLayerGlass() {
+        layerGlassProof = null;
+        layerGlassVerification++;
+        if (layerGlassCandidate !== null) Qt.callLater(root.verifyLayerGlass);
+    }
+
+    function verifyLayerGlass() {
+        if (layerGlassReloadNeeded && machine.consent.phase === "wired") return;
+        if (layerGlassCandidate === null || layerGlassVerification === layerGlassProbed || probe.running) return;
+        layerGlassProbed = layerGlassVerification;
+        probe.verification = { generation: layerGlassVerification, candidate: layerGlassCandidate, text: rendered.text };
+        probe.running = true;
+    }
+
+    function currentVerification(request) {
+        return request.generation === layerGlassVerification && request.candidate === layerGlassCandidate;
+    }
+
+    function verifyLayerGlassReload() {
+        if (!layerGlassReloadReady) return;
+        layerGlassReloadNeeded = false;
+        // A stable writer can re-prove the same bytes. Recover a failed
+        // writer through its normal read/write cycle before trying again.
+        feed({ type: machine.failure !== "" || machine.consent.phase !== "wired" ? "force" : "verifyReload" });
+    }
 
     // What `listPlugins` and the plugin manager report beside the manifest
     // errors, as { id, dir, error }: each bind a conflict skipped, each pad
@@ -267,6 +329,8 @@ Scope {
     // and after suppressing a default still present in the loaded old layer.
     Binding { target: Capabilities.hyprland; property: "layerBinds"; value: Layer.boundDescriptions(Layer.resolveBinds(root.sections)) }
     Binding { target: Capabilities.hyprland; property: "permissionState"; value: root.rendered === null ? null : root.rendered.permissions }
+    Binding { target: Capabilities.hyprland; property: "layerGlassApplication"; value: root.layerGlassApplication }
+    Binding { target: Capabilities.hyprland; property: "layerGlassProof"; value: root.layerGlassProofState }
     Binding { target: Capabilities.monitors; property: "ownerId"; value: Registry.monitorRuleOwnerId }
     Binding { target: Notices; property: "consent"; value: Logic.consentSlotView(root.machine.consent, root.welcome, Config.shipped, root.sections, root.publishedBindPlan) }
     Binding { target: Notices; property: "consentState"; value: root.machine.consent }
@@ -300,6 +364,21 @@ Scope {
 
     Connections {
         target: Capabilities.hyprland
+        // The socket provides no reload request id. Recheck even the
+        // writer's own reloads, rather than pairing events by arrival order.
+        function onConfigurationReloaded() {
+            root.layerGlassReloadObserved = true;
+            root.invalidateLayerGlass();
+        }
+        function onLayerGlassVerificationRequested(reload, retry) {
+            if (!root.clearProofWanted) return;
+            root.invalidateLayerGlass();
+            // A late event from a failed writer reload is indistinguishable
+            // from an outside reload. Only Check again may retry that failure.
+            if (!retry && root.machine.failure !== "") return;
+            if (reload || !root.layerGlassReloadObserved || root.machine.failure !== "")
+                root.layerGlassReloadNeeded = true;
+        }
         // QML property change signals are ordinary signals. Coalesce requests
         // after the current resolver callback has settled its publication:
         // https://quickshell.org/docs/v0.3.1/guide/qml-language
@@ -390,7 +469,9 @@ Scope {
             feed({ type: "trial", running: trialRunning });
             return;
         }
-        rendered = Layer.render.apply(null, renderInputs);
+        const inputs = renderInputs;
+        rendered = Layer.render.apply(null, inputs);
+        renderedInputs = inputs;
         feed({ type: "trial", running: trialRunning });
         if (layerGlassRequest.generation !== 0 && layerGlassRequest.cycle !== layerGlassRequestedCycle) {
             layerGlassRequestedCycle = layerGlassRequest.cycle;
@@ -412,9 +493,12 @@ Scope {
 
     // Write the layer and reload Hyprland now, whatever the bytes, reading
     // the file first so one removed by hand is written again. A request made
-    // while a step runs waits for it. `ok`, or `refused: hyprland=pending`
-    // until the current inputs and shortcut plan are admitted.
+    // while a step runs waits for it. Retry an unread configerrors reply
+    // before the retry may replace the current shortcut plan.
     function render() {
+        const diagnostic = Capabilities.hyprland.configErrorsState;
+        if (diagnostic.kind === "unread") Capabilities.hyprland.retryConfigErrors();
+        if (diagnostic.error !== "") return diagnostic.error;
         if (!admissionReady) return "refused: hyprland=pending";
         feed({ type: "force" });
         return "ok";
@@ -435,7 +519,7 @@ Scope {
         perform(next.action);
         if (machine.phase === "idle" && next.action === "none" && machine.failure !== "" && !Layer.held(machine)
                 && layerGlassRequest.generation !== 0 && layerGlassRequest.cycle === layerGlassRequestedCycle)
-            Capabilities.hyprland.layerGlassLayerDone(layerGlassRequest.generation, themeAppearance.layerGlass, machine.failure);
+            Capabilities.hyprland.layerGlassLayerDone(layerGlassRequest.generation, layerGlassRequestedCycle, themeAppearance.layerGlass, machine.failure);
     }
 
     function welcomeFeed(event) {
@@ -459,8 +543,11 @@ Scope {
         case "wire": wire.running = true; return;
         case "reload":
             reloader.layerGlassGeneration = layerGlassRequest.generation;
+            reloader.layerGlassCycle = layerGlassRequestedCycle;
             reloader.layerGlassEnabled = themeAppearance.layerGlass;
             reloader.layerGlassText = machine.onDisk;
+            reloader.clearReload = clearProofWanted ? Capabilities.hyprland.beginClearReload() : 0;
+            if (reloader.clearReload !== 0) layerGlassReloadNeeded = false;
             reloader.running = true;
             return;
         }
@@ -480,6 +567,20 @@ Scope {
         onLoadFailed: error => root.feed({ type: "loadFailed", notFound: error === FileViewError.FileNotFound, detail: "path=" + root.path + " error=" + error })
         onSaved: root.feed({ type: "saved" })
         onSaveFailed: error => root.feed({ type: "saveFailed", failure: "write=failed path=" + root.path + " error=" + error })
+    }
+
+    // Notification only: the existing `hypr state` probe still decides
+    // wiring. FileView.fileChanged also covers atomic file replacement.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/FileView/#signal.fileChanged
+    FileView {
+        path: root.themeAppearance.layerGlass ? Paths.configHome + "/hypr/hyprland.lua" : ""
+        preload: false
+        watchChanges: true
+        printErrors: false
+        onFileChanged: {
+            root.layerGlassReloadObserved = false;
+            root.invalidateLayerGlass();
+        }
     }
 
     Process {
@@ -518,8 +619,9 @@ Scope {
 
     Process {
         id: probe
-        command: [root.runner, "hypr", "state"]
+        command: verification === null ? [root.runner, "hypr", "state"] : [root.runner, "hypr", "state", "--layer-glass"]
         property var completion: null
+        property var verification: null
         stdout: StdioCollector { id: probeOut }
         stderr: StdioCollector { id: probeErr }
         onExited: (code, status) => { completion = { code: code, status: status }; }
@@ -528,6 +630,17 @@ Scope {
             const done = completion;
             completion = null;
             const said = (probeOut.text + probeErr.text).trim();
+            const request = verification;
+            verification = null;
+            if (request !== null) {
+                if (root.currentVerification(request)) {
+                    const reason = done !== null && done.code === 0
+                        ? Layer.layerGlassFilesReason(request.text, probeOut.text, Capabilities.hyprland.activeDefaultConfig) : "probe";
+                    root.layerGlassProof = { candidate: request.candidate, style: request.candidate.style, reason: reason };
+                }
+                Qt.callLater(root.verifyLayerGlass);
+                return;
+            }
             let failure = "";
             let answer = "";
             const m = /^ok hypr=(wired|unwired|absent) path=/.exec(probeOut.text.trim());
@@ -536,6 +649,7 @@ Scope {
             else if (m === null) failure = "probe=unreadable reply=" + JSON.stringify(probeOut.text.trim());
             else answer = m[1];
             root.feed({ type: "probeDone", answer: answer, failure: failure });
+            Qt.callLater(root.verifyLayerGlass);
         }
     }
 
@@ -613,8 +727,10 @@ Scope {
     Process {
         id: reloader
         property int layerGlassGeneration: 0
+        property int layerGlassCycle: 0
         property bool layerGlassEnabled: false
         property string layerGlassText: ""
+        property int clearReload: 0
         command: ["hyprctl", "reload", "config-only"]
         property var completion: null
         stdout: StdioCollector { id: reloadOut }
@@ -628,10 +744,13 @@ Scope {
             if (done === null) failure = "reload-start=failed";
             else if (done.code !== 0 || reply !== "ok") failure = "reload=failed status=" + done.code + " reply=" + JSON.stringify(reply);
             const generation = layerGlassGeneration;
+            const cycle = layerGlassCycle;
             const enabled = layerGlassEnabled;
             const exact = root.machine.onDisk === layerGlassText && root.rendered !== null && root.rendered.text === layerGlassText;
+            const proof = clearReload;
+            if (proof !== 0) Capabilities.hyprland.finishClearReload(proof, exact && failure === "");
             root.feed({ type: "reloadDone", failure: failure });
-            if (exact) Capabilities.hyprland.layerGlassLayerDone(generation, enabled, failure);
+            if (exact) Capabilities.hyprland.layerGlassLayerDone(generation, cycle, enabled, failure);
         }
     }
 }

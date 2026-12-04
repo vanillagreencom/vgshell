@@ -47,6 +47,7 @@
 # loads: scripts/smoke/fixtures/plugins/acme.probe/* scripts/smoke/fixtures/devices/* scripts/smoke/fixtures/slack/* -- a fixture a harness function the row calls starts or reads
 # loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.notifications/* -- a load past a process the row runs, or a copy
 # loads: bin/lib/qml-library.js shell/Commons/PageReference.js shell/plugins/vgs.settings/Steps.js shell/plugins/vgs.settings/StatusLine.qml -- a load past a process the row runs, or a copy
+# loads: shell/Hosts/LayerHost.qml -- a run-time load: the toast host whose namespace the open stack observes
 set -euo pipefail
 # The row measures a row whose image is missing and the synthetic latency
 # controls refuse; a card measured while it is destroyed logs its settle.
@@ -553,14 +554,36 @@ with wave.open(sys.argv[1], "wb") as w:
 fi
 # VGS-2127 focused end.
 
-# A notification shows as a toast on every screen, under the bar.
-first_id="$(notify smoke-app 0 "First toast" "A body with <b>markup</b> and <img src=\"http://127.0.0.1:9/beacon.png\"> no image" '[]' '{}' 0)"
+# Keep this toast until the explicit sender close: the style remaps, shader
+# read and geometry checks do not share a deadline with the toast timer.
+first_id="$(notify smoke-app 0 "First toast" "A body with <b>markup</b> and <img src=\"http://127.0.0.1:9/beacon.png\"> no image" '[]' '{"urgency": <byte 2>}' 0)"
 expect_poll "a notification becomes a live toast" '["First toast"]' row_summaries live
 expect_poll "its layer surface shows on every screen" "$monitors" layer_count vgs:layer
 expect_poll "the toast is in the state file as on screen" '["First toast"]' live_summaries
-# The edge light's shader, read on the first card this shell draws, here
-# unless an earlier row drew one (notes_first_card).
 notes_first_card "the first toast"
+# A glass style chosen while the toast shows reaches it at once: under
+# Clear its layer remaps to the material namespace on every screen and
+# back, without the toast closing.
+note_shell_config="$home/.config/vgshell/shell.json"
+cp -p -- "$note_shell_config" "$sandbox/notifications-glass-style.json"
+note_glass_style() { # STYLE
+  user_config_write python3 - "$note_shell_config" "$1" <<'PYSTYLE'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc.setdefault("appearance", {})["glassStyle"] = sys.argv[2]
+print(json.dumps(doc))
+PYSTYLE
+}
+note_layers() { printf '%s %s\n' "$(layer_count vgs:layer-glass)" "$(layer_count vgs:layer)"; }
+note_glass_style clear
+expect_poll "Clear chosen while a toast shows remaps its layer on every screen" "$monitors 0" note_layers
+expect "the remapped toast stays live" '["First toast"]' row_summaries live
+note_glass_style dark
+expect_poll "Dark chosen while a toast shows remaps its layer back" "0 $monitors" note_layers
+cp -p -- "$sandbox/notifications-glass-style.json" "$note_shell_config.next"
+mv -T -- "$note_shell_config.next" "$note_shell_config"
+expect "the shell reads the configuration from before the glass styles" ok ipc shell reloadConfig
+expect_poll "the configuration from before the glass styles settles" true ipc smoke configSettled
 key_of() { ipc smoke modelRows vgs.notifications rows key,summary | py_reply 'import json,sys; print(next((k for k, s in json.load(sys.stdin) if s == sys.argv[1]), "none"))' "$1"; }
 clock_of() { read_notes clocks | py_reply 'import json,sys; c=json.load(sys.stdin).get(sys.argv[1]); print("none" if c is None else ("running" if c["since"] is not None else "paused") + " " + str(c["remaining"]))' "$1"; }
 note_stack_top="$(look_at stack.edge)" || fail "the notification stack edge token is unreadable"
@@ -711,10 +734,11 @@ expect "its clock holds the sender's twelve seconds" True timed_clock
 
 # Replacement keeps the toast and its identity; the sender's close ends it.
 first_key="$(key_of "First toast")"
-notify smoke-app "$first_id" "First toast, updated" "New body" '[]' '{}' 0 >/dev/null
+notify smoke-app "$first_id" "First toast, updated" "New body" '[]' '{"urgency": <byte 2>}' 0 >/dev/null
 expect_poll "a replacement updates the toast in place" "$first_key" key_of "First toast, updated"
 expect "the replaced toast leaves no second row" none key_of "First toast"
-expect_poll "the state file holds the update" '["Timed", "First toast, updated"]' live_summaries
+expect_poll "the state file holds the update under the same key" "$first_key" \
+  note_state_py 'import json,sys; print(next((e["key"] for e in json.load(open(sys.argv[1]))["live"] if e["summary"] == "First toast, updated"), "none"))'
 close_note "$first_id"
 expect_poll "the sender's close ends the toast" none key_of "First toast, updated"
 expect_poll "the closed toast is in the history" True in_history "First toast, updated"
@@ -883,7 +907,7 @@ wait_for "the toast expires once the pointer leaves" none 9 key_of Held
 alarm_id="$(notify smoke-app 0 "Alarm" "" '[]' '{"urgency": <byte 2>}' 0)"
 expect_poll "a critical toast shows" True has_row live "Alarm"
 expect "a critical toast has no clock" none clock_of "$(key_of Alarm)"
-edge_active() { ipc smoke layerItems vgs.notifications EdgeLight active,lit | py_reply 'import json,sys; print(sorted(set(v["active"] for s, r, v in json.load(sys.stdin))))'; }
+edge_active() { ipc smoke layerItems vgs.notifications GlassSurface lit | py_reply 'import json,sys; print(sorted(set(v["lit"] for s, r, v in json.load(sys.stdin))))'; }
 notify smoke-app 0 "Calm" "" '[]' '{}' 0 >/dev/null
 expect_poll "a normal toast shows beside it" True has_row live Calm
 expect_poll "only the critical toast's edge light is active" '[False, True]' edge_active
@@ -1783,10 +1807,15 @@ def drawn(v):
     return None
 print(next((json.dumps([v["contentItem.color"], drawn(v)]) for v in json.load(sys.stdin) if v["Accessible.name"].split(",")[0] == sys.argv[1]), "absent"))' "$1"
 }
-note_warning="$(ipc smoke themeValue color.warning)" || fail "the warning token is unreadable"
-note_accent="$(ipc smoke themeValue color.accent)" || fail "the accent token is unreadable"
-# itemValues prints QColor strings without an opaque alpha byte.
-header_tone_want() { python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c="#"+c[3:] if len(c)==9 and c.startswith("#ff") else c; print(json.dumps([c, None]))' "$1"; }
+header_tone_want() { # INK: the header look's checked ink, without a fill
+  local role="look.header.icon.$1"
+  ipc smoke itemValues panel vgs.notifications InboxHeader "$role" | py_reply 'import json,sys
+ink = json.load(sys.stdin)[0][sys.argv[1]].lower()
+if len(ink) == 9 and ink.startswith("#ff"): ink = "#" + ink[3:]
+print(json.dumps([ink, None]))' "$role"
+}
+note_warning="$(header_tone_want warning)" || fail "the header's warning ink is unreadable"
+note_history="$(header_tone_want history)" || fail "the header's History ink is unreadable"
 click_header_icon() { # LABEL
   local rect x y
   rect="$(ipc smoke labelledGeometry panel vgs.notifications IconButton "$(header_label "$1")")" && [[ $rect == \[* ]] || return 1
@@ -1821,8 +1850,8 @@ expect "the Do Not Disturb icon shows and names it off" '["bell", false, "Do Not
 click_header_icon "Do Not Disturb" || fail "the click on the Do Not Disturb icon failed"
 expect_poll "a click on the Do Not Disturb icon turns it on" true state_at dnd
 expect_poll "the Do Not Disturb icon shows it on, checked, and names it" '["bell-off", true, "Do Not Disturb, on"]' header_icon_state "Do Not Disturb"
-expect_poll "Sound off draws a warning glyph without a filled circle" "$(header_tone_want "$note_warning")" header_tone "Notification sound"
-expect_poll "Do Not Disturb on draws a warning glyph without a filled circle" "$(header_tone_want "$note_warning")" header_tone "Do Not Disturb"
+expect_poll "Sound off draws a warning glyph without a filled circle" "$note_warning" header_tone "Notification sound"
+expect_poll "Do Not Disturb on draws a warning glyph without a filled circle" "$note_warning" header_tone "Do Not Disturb"
 expect "Sound off and Do Not Disturb on draw the same signal" '[true, true]' header_signals
 expect "the Do Not Disturb icon's tooltip names each state" True tips_differ "$header_tip_dnd_off" "$(header_icon "Do Not Disturb" tooltip)"
 click_header_icon "Notification sound" || fail "the second click on the Sound icon failed"
@@ -1835,7 +1864,7 @@ expect "the History icon is not checked over the Inbox and names it closed" '["r
 click_header_icon History || fail "the click on the History icon failed"
 expect_poll "a click on the History icon shows the History" '"history"' read_notes panelMode
 expect_poll "the History icon is checked over the History and names it open" '["rotate-ccw-clock", true, "History, open"]' header_icon_state History
-expect_poll "History open draws an accent glyph without a filled circle" "$(header_tone_want "$note_accent")" header_tone History
+expect_poll "History open draws its checked glyph ink without a filled circle" "$note_history" header_tone History
 expect_poll "the History's header keeps the same places, with Clear history as its pill" ok checked_header_controls "Clear history"
 expect "the History icon's tooltip names each view" True tips_differ "$header_tip_inbox" "$(header_icon History tooltip)"
 click_header_icon History || fail "the second click on the History icon failed"
@@ -2480,7 +2509,7 @@ sound_state_control() { (failures=0; behaviour_failures=0; expect "the Sound ico
 expect_poll "the control Sound icon reads unchecked" '["volume-off", false, "Notification sound, off"]' header_icon_state "Notification sound"
 expect "control: a Sound icon with no checked state turns the Sound state assertion red" 1 sound_state_control
 expect "Do Not Disturb turns on for the old checked-box control" on notes silence on
-header_box_control() { (failures=0; behaviour_failures=0; expect "Do Not Disturb on draws a warning glyph without a filled circle" "$(header_tone_want "$note_warning")" header_tone "Do Not Disturb" >"$sandbox/header-box-control.log"; echo "$failures"); }
+header_box_control() { (failures=0; behaviour_failures=0; expect "Do Not Disturb on draws a warning glyph without a filled circle" "$note_warning" header_tone "Do Not Disturb" >"$sandbox/header-box-control.log"; echo "$failures"); }
 expect "control: the old filled checked box fails the glyph-only check" 1 header_box_control
 expect "Do Not Disturb turns off after the checked-box control" off notes silence off
 expect "Sound turns on again in the control drawer" on notes sound on
@@ -3368,11 +3397,11 @@ expect "the toast outlived the removed monitor" True has_row live "Everywhere"
 
 # The look: the theme reaches it through its mode, accent, motion scale and
 # interface font alone.
-edge_values() { ipc smoke layerItems vgs.notifications EdgeLight "$1" | py_reply 'import json,sys; print(json.dumps(sorted(set(json.dumps(v[sys.argv[1]]) for s, r, v in json.load(sys.stdin)))))' "$1"; }
-expect_poll "the look resolved" '"#cc101010"' look_at card.fill
+edge_values() { ipc smoke layerItems vgs.notifications QQuickShaderEffect "$1" | py_reply 'import json,sys; print(json.dumps(sorted(set(json.dumps(v[sys.argv[1]]) for s, r, v in json.load(sys.stdin)))))' "$1"; }
+expect_poll "the look resolved" '"#ff101010"' look_at glass.base
 write_theme '{ "schemaVersion": 1, "name": "unrelated", "tokens": { "palette": { "foreground": "#ff00ff", "background": "#00ff00" }, "font": { "size": 22 }, "space": { "unit": 7 }, "radius": { "md": 9 }, "text": { "body": { "size": 30 } }, "color": { "surface": "#ff0000" } } }'
 expect_poll "the unrelated theme is accepted" unrelated ipc smoke themeName
-expect "an unrelated theme leaves the glass" '"#cc101010"' look_at card.fill
+expect "an unrelated theme leaves the glass" '"#ff101010"' look_at glass.base
 expect "an unrelated theme leaves the text" '"#ffe8e8e8"' look_at text.foreground
 expect "an unrelated theme leaves the type" '"Inter Variable"' look_at font.family.sans
 expect "an unrelated theme leaves the card width" "$note_card_width" look_at card.width
@@ -3380,16 +3409,20 @@ write_theme '{ "schemaVersion": 1, "name": "typeface", "tokens": { "font": { "fa
 expect_poll "the interface font reaches the notifications" '"JetBrains Mono"' look_at font.family.sans
 write_theme '{ "schemaVersion": 1, "name": "accent", "tokens": { "palette": { "accent": "#7aa2f7" } } }'
 expect_poll "the accent reaches the notifications" '"#ff7aa2f7"' look_at palette.accent
-expect "the accent reaches the edge light" '["\"#7aa2f7\""]' edge_values accent
-expect "the accent leaves the glass" '"#cc101010"' look_at card.fill
+expect "the accent reaches the edge light" '["\"#7aa2f7\""]' edge_values uAccent
+expect "the accent leaves the glass" '"#ff101010"' look_at glass.base
 write_theme '{ "schemaVersion": 1, "name": "bright", "tokens": { "scheme": { "mode": "light" }, "palette": { "accent": "#a8330a" } } }'
-expect_poll "light mode applies the light glass" '"#d9f2f2f2"' look_at card.fill
+expect_poll "light mode applies the light glass" '"#fff2f2f2"' look_at glass.base
 expect "light mode applies the light text" '"#ff2a2a2a"' look_at text.foreground
-expect "light mode lights the edge white, brighter than the fill" '"#ffffffff"' look_at edge.neutral
 expect "light mode keeps the theme's accent" '"#ffa8330a"' look_at palette.accent
 write_theme '{ "schemaVersion": 1, "name": "still", "tokens": { "motion": { "scale": 0 } } }'
 expect_poll "reduced motion stills the durations" 0 look_at motion.duration.medium4
-expect_poll "reduced motion stills the orbiting lights" '["false"]' edge_values running
+orbit_read() {
+  ipc smoke layerItems vgs.notifications GlassSurface surface,lightsRunning,lightsShown | py_reply 'import json,sys
+rows = [v for _, _, v in json.load(sys.stdin) if v.get("surface") == "notifications" and v.get("lightsShown") is True]
+print("absent" if not rows else "still" if all(v.get("lightsRunning") is False for v in rows) else "moving")'
+}
+expect_poll "reduced motion stills the orbiting lights" still orbit_read
 write_theme '{ "schemaVersion": 1, "name": "vgs", "tokens": {} }'
 expect_poll "the defaults return" vgs ipc smoke themeName
 expect "dismissing the last toast is allowed" ok notes dismiss-all
@@ -6379,6 +6412,7 @@ Scope {
         if (reading.first >= 0) { reading.frames.push(elapsed); return; }
         const pending = [view.contentItem];
         let visible = 0, built = 0, bottom = -Infinity, pendingCards = false;
+        let firstFace = null, firstTop = Infinity;
         while (pending.length > 0) {
             const slot = pending.pop();
             const children = Array.from(slot.children || []);
@@ -6395,7 +6429,8 @@ Scope {
                             || loader.item.width !== panel.look.card.width || !slot.positioned)) pendingCards = true;
                 }
             }
-            if (!children.some(face => String(face).startsWith("CardFace"))) {
+            const face = children.find(child => String(child).startsWith("CardFace"));
+            if (face === undefined) {
                 pending.push(...children);
                 continue;
             }
@@ -6404,6 +6439,10 @@ Scope {
             if (slot.height <= 0 || top >= view.height || top + slot.height <= 0) continue;
             ++visible;
             bottom = Math.max(bottom, top + slot.height);
+            if (face.visible && face.opacity > 0 && top < firstTop) {
+                firstFace = face;
+                firstTop = top;
+            }
         }
         if (pendingCards || visible === 0 || bottom < view.height) return;
         reading.modelRows = panel.rows.length;
@@ -6415,10 +6454,13 @@ Scope {
             reading.firstVisible = visible;
             reading.firstContentHeight = view.contentHeight;
             reading.retained = reading.operation === "open" || keptFace === find(panel, "CardFace");
-            const face = find(panel, "CardFace"), edge = face === null ? null : find(face, "EdgeLight");
-            const edgeFrames = edge === null ? null : Array.from(edge.data || []).find(child => child.frameTime !== undefined && child.running !== undefined);
-            reading.firstAnimations = { edgeRunning: edge !== null && edge.running, edgeVisible: edge !== null && edge.visible,
-                edgeFrameRunning: edgeFrames !== null && edgeFrames !== undefined && edgeFrames.running,
+            const edge = find(firstFace, "GlassSurface");
+            // GlassSurface's paced Timer keeps its previous tick in last.
+            // Read the timer on the first visible card that made this frame.
+            // https://doc.qt.io/qt-6/qml-qtqml-timer.html#running-prop
+            const edgeClock = edge === null ? undefined : Array.from(edge.data).find(child => typeof child.last === "number" && child.repeat === true);
+            reading.firstAnimations = { edgeRunning: edge !== null && edge.lightsRunning, edgeVisible: edge !== null && edge.lightsShown,
+                edgeClockRunning: edgeClock !== undefined && edgeClock.running === true,
                 motionScale: panel.look.motion.scale, panelHeight: panel.height };
             reading.firstObserverMs = Date.now() - reading.started - elapsed;
         }
@@ -6609,7 +6651,7 @@ for state in ('loaded','refused'):
             # Whether the frames reach the window's end is judged against each
             # open's own pressure, as its latency is.
             motion+=[(f'{state}-open-{i+1}-motion',v['first'],v['frames'][-1],open_pressure[i]) for i,v in enumerate(readings) if v['frames']]
-            if any(v.get('firstAnimations',{}).get('edgeFrameRunning') is not True
+            if any(v.get('firstAnimations',{}).get('edgeClockRunning') is not True
                 or v.get('firstAnimations',{}).get('motionScale')!=1 for v in readings):failed.append(f'{state}-motion-inactive')
             gaps=[b-a for v in readings for a,b in zip(v['frames'],v['frames'][1:]) if a<v['first']+400]
             # The 41 ms bound came from one Main sample that Main no longer meets.

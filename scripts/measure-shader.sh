@@ -10,7 +10,7 @@
 # measures one, voiceorb, plasma, jarvis-orb-STYLE for each option of the
 # Jarvis manifest's Orb style setting, jarvis-orb-reduced, radial-backdrop
 # or glass-lens. --shader launcher or --shader notification-stack measures
-# the whole glass, flat form and edge light, of the launcher's card or of
+# the shared GlassSurface at the geometry of the launcher's card or
 # a stack of notification cards, in its off and on scenes alone, and
 # prints the readings and the on scene's whole GPU frame time with no
 # ceiling, costly control or calibration. --shader jarvis-orb-motion-STYLE
@@ -248,9 +248,9 @@ costly = {
                         "sin(cost * 1.31 + float(i)) + cos(cost * 0.73 + p.y * 0.01) + atan(cost, 0.71)",
                         "fragColor = vec4(rgb, a) * qt_Opacity * (0.99 + 0.01 * sin(cost));"),
     "glass-lens": ("shell/Ui/foundation/shaders/glasslens.frag",
-                   "fragColor = (vec4(colour, alpha) * cover + vec4(0.0, 0.0, 0.0, outer)) * qt_Opacity;", "p.x * 0.01 + uRadius",
+                   "fragColor = colour * cover * qt_Opacity;", "p.x * 0.01 + uRadius",
                    "sin(cost * 1.31 + float(i)) + cos(cost * 0.73 + p.y * 0.01) + atan(cost, 0.71)",
-                   "fragColor = (vec4(colour, alpha) * cover + vec4(0.0, 0.0, 0.0, outer)) * qt_Opacity * (0.99 + 0.01 * sin(cost));"),
+                   "fragColor = colour * cover * qt_Opacity * (0.99 + 0.01 * sin(cost));"),
 }
 if orb_style:
     # Each style's shader ends main with its one output line, with uv, r,
