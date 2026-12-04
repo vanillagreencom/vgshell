@@ -1206,7 +1206,11 @@ page_reported() { # ID
 jarvis_started() { ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.load(sys.stdin); print("ready" if d["retries"] == 0 and d["lifetime"]["kind"] == "ready" else "retries=%d kind=%s" % (d["retries"], d["lifetime"]["kind"]))'; }
 
 # Whether the Jarvis page's Status rows draw its readiness row as ready.
-jarvis_page_ready() { ipc smoke itemTexts "$settings_kind" vgs.settings StatusRow | py_reply 'import json,sys; print(any("Jarvis readiness" in r and "Jarvis is ready; microphone is off" in r for r in json.load(sys.stdin)))'; }
+jarvis_page_ready() {
+  local label
+  label="$(jarvis_status_label daemon)" || return 1
+  ipc smoke itemTexts "$settings_kind" vgs.settings StatusRow | py_reply 'import json,sys; print(any(sys.argv[1] in r and "Jarvis is ready; microphone is off" in r for r in json.load(sys.stdin)))' "$label"
+}
 
 jarvis_setup_requirements() {
   local commands command

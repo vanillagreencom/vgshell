@@ -170,7 +170,6 @@ function client(extra = {}) {
     for (const mode of ["unavailable", "malformed"]) {
         control("--mode", folder, mode); await c.owner.refresh();
         assert.equal(c.current().kind, "unavailable", "unread source never becomes empty success");
-        if (mode === "unavailable") assert.match(c.current().cause, /package cannot provide asks/);
         assert.equal(Object.hasOwn(c.current(), "activeCount"), false);
     }
     control("--mode", folder, "ready"); await c.owner.refresh();
@@ -374,7 +373,7 @@ function client(extra = {}) {
     control("--mode", exhaustedHome, "unavailable");
     fs.copyFileSync(fixture, commandAt(exhaustedHome));
     await exhausted.owner.refresh();
-    assert.equal(exhausted.current().cause, "The selected Jarvis package cannot provide asks.");
+    assert.equal(exhausted.current().kind, "unavailable", "a package refusal leaves the list unavailable");
     assert.equal(exhausted.time.pending(), 60000, "an argument refusal uses the ordinary period");
     await exhausted.owner.close();
 

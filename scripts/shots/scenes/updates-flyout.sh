@@ -72,15 +72,90 @@ updates_flyout_snapshot() {
   fi
 }
 
+updates_flyout_check_state() { # SNAPSHOT STATE
+  "$node_bin" - "$repo" "$1" "$2" <<'JSCHECK'
+const path = require("node:path");
+const [tree, wrapped, state] = process.argv.slice(2);
+const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
+const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
+const logic = load(path.join(tree, "shell/plugins/vgs.updates/UpdatesLogic.js"), { "qs.Commons 1.0": { PageReference } });
+const snapshot = JSON.parse(JSON.parse(wrapped).args[0]);
+const failure = state === "retry" ? "compare=http status=429 url=fixture" : "";
+const admission = state === "unavailable" ? "unavailable" : "online";
+console.log(JSON.stringify(logic.checkState(snapshot, false, snapshot.checkedAt, 0, failure, admission)));
+JSCHECK
+}
+
+updates_flyout_view_state() { # HOST
+  ipc smoke readInstance "$1" vgs.updates values | py_reply 'import json,sys; v=json.load(sys.stdin); print(v["admission"], v["checkState"]["tone"], v["checking"])'
+}
+
+updates_flyout_retry_page() { # MODE CHECK_STATE
+  local hint at before="$failures"
+  hint="$(py_reply 'import json,sys; print(json.load(sys.stdin)["hint"])' <<<"$2")" || return 1
+  expect "Settings opens the Updates check status in Details" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.updates","tab":"Details/checkState"}'
+  shots_baseline_safety expect_poll "the Settings window maps for the Updates retry" 1 settings_count
+  shots_baseline_safety expect_poll "Settings shows Updates Details" '"vgs.updates/Details"' ipc smoke readInstance "$settings_kind" vgs.settings shownPage
+  # Opening this page can summon the reboot-notice choice. Dismiss that
+  # panel without choosing so the Check status remains visible.
+  shots_baseline_safety expect "the Updates choice panel hides for the Check status shot" ok ipc shell hide panel vgs.updates
+  shots_baseline_safety expect_poll "the Updates choice panel is gone" absent ipc smoke readInstance panel vgs.updates problem
+  at="$(ipc smoke revealText "$settings_kind" vgs.settings DisplayedText "$hint")" || at=unreadable
+  [[ $at =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "the Updates retry hint is not in the Settings viewport: $at"
+  if [[ $failures == "$before" ]]; then
+    take "updates-flyout-$1-retry-settings"
+    record_item "updates-flyout-$1-retry-settings" "$(surface_box "$settings_surface")"
+  fi
+  settings_close
+}
+
+updates_flyout_disabled_tip() { # SHOT
+  local reason at x y before="$failures"
+  reason="$(ipc smoke itemValues window vgs.updates Button text,disabledReason,lock.locked | py_reply 'import json,sys
+buttons = [row for row in json.load(sys.stdin) if row["text"] == "Update all"]
+print(buttons[0]["disabledReason"] if len(buttons) == 1 and buttons[0]["lock.locked"] else "")')" &&
+    [[ -n $reason ]] || { fail "Update all has no locked reason for its screenshot"; return 1; }
+  # A floating Wayland window does not know its desktop origin. Use its
+  # compositor position, and observe hover on this reason's actual tooltip.
+  at="$(window_point window:Updates window vgs.updates Button 'Update all')" && read -r x y <<<"$at" ||
+    { fail "the Update all button's screen position is unreadable"; return 1; }
+  hover "$((x - 6))" "$y" && hover "$x" "$y" || { fail "the Update all hover could not be sent"; return 1; }
+  shots_baseline_safety expect_poll "the pointer reaches the Update all reason" true ipc smoke readMatchingDescendant window vgs.updates Tooltip text "$reason" pointerResting
+  if [[ $failures == "$before" ]]; then
+    shots_baseline_safety expect_poll "Update all shows its disabled reason" true ipc smoke readMatchingDescendant window vgs.updates Tooltip text "$reason" opened
+  fi
+  if [[ $failures == "$before" ]]; then take_posed "$1"; fi
+  park_pointer
+}
+
+updates_flyout_unavailable_tip() { # MODE
+  local bar old_box before="$failures"
+  bar="$(bar_key)" && [[ -n $bar ]] || { fail "the Updates bar is unreadable"; return 1; }
+  old_box="$(ipc smoke instanceGeometry "$bar" vgs.updates)" || return 1
+  if [[ $old_box == absent ]]; then
+    expect "Updates is placed for its unavailable tooltip" ok ipc shell setPluginPlaced vgs.updates true
+  fi
+  shots_baseline_safety expect_poll "the bar widget reads the unavailable admission" 'unavailable warning False' updates_flyout_view_state "$bar"
+  if [[ $failures == "$before" ]] && hover_widget "the pointer rests on the Updates widget" vgs.updates; then
+    shots_baseline_safety expect_poll "the unavailable Updates tooltip opens" true tooltip_opened vgs.updates
+    if [[ $failures == "$before" ]]; then take_posed "updates-flyout-$1-unavailable-tooltip"; fi
+  fi
+  park_pointer
+  if [[ $old_box == absent ]]; then
+    expect "Updates restores its bar placement after the tooltip" ok ipc shell setPluginPlaced vgs.updates false
+  fi
+}
+
 # Capture the production flyout over status fixtures, then the window and
 # terminal plan before an Update that adds the system step.
 scene_updates-flyout() { # MODE
-  local mode="$1" state values key value
+  local mode="$1" state values key value check_state before
   devices_ready updates-flyout || return 0
   expect "the Updates provider is held for flyout pictures" held ipc smoke holdStatus service vgs.updates
   shots_baseline_safety updates_flyout_open_offline || return 1
   expect_poll "the Updates flyout maps" open updates_window
-  for state in checking available current failed; do
+  for state in checking available current failed retry unavailable; do
+    before=$failures
     values="$(python3 - "$checkout/scripts/smoke/fixtures/updates-status.json" "$state" <<'PYSTATE'
 import json, sys, time
 snapshot = json.load(open(sys.argv[1]))
@@ -93,22 +168,42 @@ for row in rows:
     if state == "current": row["count"] = 0
     if row["source"] == "vgs" and state != "current": row.update(count=0, note={"kind":"aurUpgrade"})
     if state == "failed" and row["source"] == "pacman": row.update(count=None, error="exit=1 connection refused")
-values = {"snapshot":{"args":[json.dumps({"checkedAt":now, "error":None, "sources":rows}), True]}, "admission":"online", "checking":state=="checking", "pending":sum(r["count"] or 0 for r in rows), "lastCheck":now,
-          "checkState":{"tone":"warning" if state=="failed" else "ok", "text":"System failed" if state=="failed" else "Up to date"}}
+values = {"snapshot":{"args":[json.dumps({"checkedAt":now, "error":None, "sources":rows}), True]}, "admission":"unavailable" if state=="unavailable" else "online", "checking":state=="checking", "pending":sum(r["count"] or 0 for r in rows), "lastCheck":now}
+if state in {"checking", "available", "current"}:
+    values["checkState"] = {"tone":"ok", "text":"Up to date"}
 for key, value in values.items(): print(key + "\t" + json.dumps(value, separators=(",",":")))
 PYSTATE
 )" || { fail "the flyout status fixture is unreadable"; return; }
     while IFS=$'\t' read -r key value; do
       if [[ $key == snapshot ]]; then
         expect "the $state flyout fixture reads its snapshot" true updates_flyout_snapshot "$value"
+        if [[ $state == failed || $state == retry || $state == unavailable ]]; then
+          check_state="$(updates_flyout_check_state "$value" "$state")" || { fail "the $state check state is unreadable"; return 1; }
+        fi
       else
         expect "the $state flyout fixture writes $key" ok ipc smoke heldStatusSet "$key" "$value"
       fi
     done <<<"$values"
+    if [[ $state == failed || $state == retry || $state == unavailable ]]; then
+      expect "the $state flyout fixture writes its product check state" ok ipc smoke heldStatusSet checkState "$check_state"
+    fi
     expect_poll "the $state flyout draws its sources" open updates_window
+    case $state in
+      retry) shots_baseline_safety expect_poll "the Updates window reads the failed check" 'online danger False' updates_flyout_view_state window ;;
+      unavailable) shots_baseline_safety expect_poll "the Updates window reads the unavailable admission" 'unavailable warning False' updates_flyout_view_state window ;;
+    esac
+    [[ $failures == "$before" ]] || continue
     park_pointer
     take "updates-flyout-$mode-$state"
     record_item "updates-flyout-$mode-$state" "$(surface_box window:Updates)"
+    case $state in
+      retry)
+        updates_flyout_disabled_tip "updates-flyout-$mode-retry-disabled"
+        updates_flyout_retry_page "$mode" "$check_state" ;;
+      unavailable)
+        updates_flyout_disabled_tip "updates-flyout-$mode-unavailable-disabled"
+        updates_flyout_unavailable_tip "$mode" ;;
+    esac
   done
   updates_system_first_shots "$mode"
   expect "Updates closes after its flyout pictures" ok ipc shell hide window vgs.updates

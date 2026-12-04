@@ -12,7 +12,7 @@ log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/jarvis/setup.log"
 command -v node >/dev/null || vgs_tui_refuse "$log" 77 "jarvis: browser-setup=missing command=node" \
   "Install the requirements on the Jarvis page in Plugins first." || exit
 vgs_tui_lock jarvis-browser-setup
-vgs_tui_header "Set up Jarvis browser" "Jarvis gets a private browser of its own and checks it on a blank page." \
+vgs_tui_header "Set up Jarvis browser" "Jarvis uses a separate browser and tests it on a blank page." \
   "Jarvis does not use your own browser or its sign-ins."
 
 # The driver is an optional requirement, so it may be absent. Its package

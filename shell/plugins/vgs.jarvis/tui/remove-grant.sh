@@ -10,7 +10,7 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$VGS_TUI_LIB"
 [[ $# == 1 ]] ||
-  { vgs_tui_error "Select Remove beside a request on the Jarvis page in Settings."; exit 2; }
+  { vgs_tui_error "Use Remove beside the request in Jarvis settings."; exit 2; }
 key="$1"
 # The service's answers: the row's label, `refused: always-allow=unknown`
 # for a key no longer saved, or nothing when VGS did not answer.

@@ -354,11 +354,16 @@ power_shot_timeline() {
   local stages editors
   stages="$(ipc smoke readInstance window vgs.power stages)" || return
   editors="$(ipc smoke itemValues window vgs.power IdleTimeField warning)" || return
-  ipc smoke itemValues window vgs.power LinkText text,parent.parent.warning | py_reply 'import json,sys
-rows = [r for r in json.load(sys.stdin) if "](page:" in r["text"]]
+  [[ $stages == \[* && $editors == \[* ]] || return 1
+  ipc smoke itemValues window vgs.power LinkText text,role,parent.parent.warning | py_reply 'import json,sys
+rows = [r for r in json.load(sys.stdin) if r.get("role") == "value" and "](page:" in r["text"]]
 editors = json.loads(sys.argv[2])
 stages = json.loads(sys.argv[1])
-print("complete" if stages and len(rows) + len(editors) == len(stages) else "incomplete", sum(r["parent.parent.warning"] != "" for r in rows) + sum(e["warning"] != "" for e in editors))' "$stages" "$editors"
+warnings = [r.get("parent.parent.warning") for r in rows] + [e.get("warning") for e in editors]
+if not all(isinstance(warning, str) for warning in warnings):
+    print("unreadable:timeline-warning")
+else:
+    print("complete" if stages and len(warnings) == len(stages) else "incomplete", sum(warning != "" for warning in warnings))' "$stages" "$editors"
 }
 
 power_shot_install() {

@@ -96,12 +96,27 @@ scene_network() { # MODE
   network_shot_wifi_take "$1" open || return
   click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not close"
   expect_poll "the Wi-Fi device details close after the shot" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
-  local dns_case dns_want dns_notice dns_managed dns_before dns_label='DNS provider'
+  local dns_case dns_want dns_state dns_reason dns_previous_hint
+  local dns_notice dns_managed dns_before dns_label='DNS provider'
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Provider"'; then dns_label=Provider; fi
-  while IFS='|' read -r dns_case dns_want; do
+  while IFS='|' read -r dns_case dns_want dns_state dns_reason; do
     if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-dns-provider"'; then
+      dns_before=$failures
+      if [[ -n $dns_state ]]; then
+        if ! dns_previous_hint="$(network_shot_dns_hint "$dns_label")" || [[ $dns_previous_hint != \"*\" ]]; then
+          fail "DNS $dns_case: the previous provider hint could not be read"
+          continue
+        fi
+      fi
       network_dns_refresh "$dns_case"
+      # Unavailable cases share the field tuple. Wait for the core reason
+      # and the mounted field's new hint before positioning the view.
+      if [[ -n $dns_state ]]; then
+        expect_poll "DNS $dns_case: the core reports $dns_state/$dns_reason" True network_dns_first_completed dns-cloudflare "$dns_state" "$dns_reason"
+        expect_poll "DNS $dns_case: the mounted provider shows a new hint" true network_shot_dns_hint_changed "$dns_label" "$dns_previous_hint"
+      fi
       expect_poll "DNS $dns_case: the captured probe selects the shared field" "$dns_want" network_dns_reading
+      [[ $failures == "$dns_before" ]] || continue
       ipc smoke revealText window vgs.system Field "$dns_label" >/dev/null || fail "DNS $dns_case: the field did not scroll into view"
     else
       # The before revision has no DNS field. Frame the same bottom part
@@ -120,9 +135,9 @@ google|["ready", "google", 1, false, false]
 custom|["ready", "custom", 3, false, false]
 foreign|["foreign", "", -1, false, true]
 partial|["partial", "", -1, false, true]
-unknown|["unavailable", "", -1, true, true]
-denied|["unavailable", "", -1, true, true]
-absent|["unavailable", "", -1, true, true]
+unknown|["unavailable", "", -1, true, true]|unknown|resolved-inactive
+denied|["unavailable", "", -1, true, true]|denied|foreign-dropin
+absent|["unavailable", "", -1, true, true]|absent|no-profile
 nixos-default|["default", "default", 2, false, true]
 nixos-foreign|["foreign", "", -1, false, true]
 DNSCAPTURES
@@ -152,23 +167,25 @@ DNSCAPTURES
       expect "DNS $dns_case: the notice starts with a fresh pane" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
       network_dns_refresh "$dns_case"
       if [[ $dns_case == *foreign ]]; then dns_want='["foreign", "", -1, false, true]'; else dns_want='["partial", "", -1, false, true]'; fi
-      if [[ $dns_case == nixos-foreign ]]; then
-        dns_managed=true
-        dns_notice='NixOS manages these settings. Remove the DNS lines from your system configuration and rebuild it to use network defaults.'
-      else
-        dns_managed=false
-        dns_notice='Choose a provider and finish its setup first. Then choose Network default to restore the servers VGS replaced.'
-      fi
+      if [[ $dns_case == nixos-foreign ]]; then dns_managed=true; else dns_managed=false; fi
       expect_poll "DNS $dns_case: the notice starts from an unmatched reading" "$dns_want" network_dns_reading
       # Both foreign readings share the field tuple, but choose different guidance.
       expect_poll "DNS $dns_case: the probe reports the matching configuration ownership" "$dns_managed" network_shot_dns_managed
+      expect_poll "DNS $dns_case: the guidance is hidden before selection" false network_shot_dns_problem visible
       [[ $failures == "$dns_before" ]] || continue
       network_shot_dns_reveal ipc Field "$dns_label" || continue
       click_in 'window:System Settings' window vgs.network Select '' || fail "DNS $dns_case: the list did not open"
       expect_poll "DNS $dns_case: the notice choice list opens" true ipc smoke readMatchingDescendant window vgs.network Select objectName network-dns-provider listOpen
       type_keys -k Home -k Down -k Down -k Return
-      expect_poll "DNS $dns_case: the default choice shows the matching guidance" "$dns_notice" network_shot_dns_problem
+      expect_poll "DNS $dns_case: the default choice shows guidance" true network_shot_dns_problem visible
+      expect "DNS $dns_case: the notice has the danger tone" '"danger"' network_shot_dns_problem tone
       [[ $failures == "$dns_before" ]] || continue
+      # revealText locates a visible item by the words it draws.
+      if ! dns_notice="$(network_shot_dns_problem text)" || [[ $dns_notice != \"?*\" ]] ||
+         ! dns_notice="$(py_reply 'import json,sys; print(json.load(sys.stdin))' <<<"$dns_notice")"; then
+        row_class=operation fail "DNS $dns_case: the shown guidance text could not be read"
+        continue
+      fi
       network_shot_dns_reveal ipc Callout "$dns_notice" || continue
       park_pointer
       take "network-$1-dns-$dns_case-default-notice"
@@ -277,7 +294,15 @@ network_shot_details() { ipc smoke networkDetails window | py_reply 'import json
 
 network_shot_dns_managed() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["dns"].get("configurationManaged")))'; }
 
-network_shot_dns_problem() { ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem text | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
+network_shot_dns_hint() { ipc smoke readMatchingDescendant window vgs.network Field label "$1" hint; }
+
+network_shot_dns_hint_changed() { # LABEL PREVIOUS_HINT
+  local hint
+  hint="$(network_shot_dns_hint "$1")" || return
+  if [[ $hint == \"?*\" && $hint != "$2" ]]; then printf 'true\n'; else printf 'false\n'; fi
+}
+
+network_shot_dns_problem() { ipc smoke readMatchingDescendant window vgs.network Callout objectName network-problem "$1"; }
 
 network_shot_action() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(json.load(sys.stdin)["network"]["action"]["kind"])'; }
 

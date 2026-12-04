@@ -470,7 +470,7 @@ FocusScope {
             Field {
                 width: parent.width
                 label: "Check every"
-                hint: "How often VGS reads your VPN profiles while its flyout and this section are closed"
+                hint: "While the VPN flyout and this section are closed"
                 inline: true
                 Select {
                     objectName: "vpn-poll"

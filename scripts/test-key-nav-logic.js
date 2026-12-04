@@ -38,7 +38,6 @@ function verifyLabels(logic) {
     });
     assert.ok(symbols.some(([, name]) => name === "PERIOD") && symbols.some(([, name]) => name === "COMMA"),
         "capture discovery includes the punctuation in the reported clashes");
-    const guidance = "Choose a key in [Settings](page:vgs.settings)";
     const rows = [
         ["SUPER+SHIFT+T", undefined, ["Super", "Shift", "T"], "Super+Shift+T"],
         ["SUPER+1", undefined, ["Super", "1"], "Super+1"],
@@ -49,10 +48,6 @@ function verifyLabels(logic) {
         ["SUPER+SHIFT+CODE:0030", nativeRows[0].names, ["Super", "Shift", "U"], "Super+Shift+U"],
         ["code:0108", nativeRows[0].names, ["Right Alt"], "Right Alt"],
         ["SUPER+code:105", nativeRows[0].names, ["Super", "Right Ctrl"], "Super+Right Ctrl"],
-        ["SUPER+code:109", {}, [guidance], guidance, "unresolved"],
-        ["SUPER+code:30", null, [guidance], guidance, "unresolved"],
-        ["SUPER+code:30", { "CODE:30": null }, [guidance], guidance, "unresolved"],
-        ["SUPER+code:30+SHIFT", {}, [guidance], guidance, "unresolved"],
         ["SUPER+code:60", { "CODE:60": { keysym: "period", codepoint: 46 } }, ["Super", "."], "Super+Period"],
         ["SUPER+SLASH", { SLASH: { keysym: "SLASH", codepoint: 47 } }, ["Super", "/"], "Super+Slash"],
         ["SUPER+ALT+PERIOD", logic.symbolNames(captureNames), ["Super", "Alt", "."], "Super+Alt+Period"],
@@ -62,13 +57,26 @@ function verifyLabels(logic) {
         ["", {}, [], ""],
         [null, {}, [], ""]
     ];
-    for (const [shortcut, names, caps, text, kind = "resolved"] of rows) {
+    for (const [shortcut, names, caps, text] of rows) {
         const stored = shortcut;
         assert.deepEqual(Array.from(logic.keyCaps(shortcut, names)), caps, "shortcut display contract: " + shortcut);
         // Shortcut text is delivered product output for labels and replies.
-        assert.deepEqual(JSON.parse(JSON.stringify(logic.shortcutText(shortcut, names))), { kind, text },
+        assert.deepEqual(JSON.parse(JSON.stringify(logic.shortcutText(shortcut, names))), { kind: "resolved", text },
             "shortcut text contract: " + shortcut);
         assert.equal(shortcut, stored, "display does not rewrite the stored binding");
+    }
+    const unresolvedRows = [
+        ["SUPER+code:109", {}],
+        ["SUPER+code:30", null],
+        ["SUPER+code:30", { "CODE:30": null }],
+        ["SUPER+code:30+SHIFT", {}]
+    ];
+    for (const [shortcut, names] of unresolvedRows) {
+        const caps = logic.keyCaps(shortcut, names);
+        const label = logic.shortcutText(shortcut, names);
+        assert.equal(label.kind, "unresolved", "unnamed shortcut: " + shortcut);
+        assert.match(label.text, /\[[^\]]+\]\(page:vgs\.settings\)$/, "unnamed shortcut links to Settings: " + shortcut);
+        assert.deepEqual(Array.from(caps), [label.text], "unnamed shortcut shows guidance alone: " + shortcut);
     }
     assert.deepEqual(Array.from(logic.physicalKeys(["SUPER+code:0030", "code:30", "SHIFT+T", null, "CODE:105"])),
         ["code:105", "code:30"], "current keys discover and normalize physical parts");

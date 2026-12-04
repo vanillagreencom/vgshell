@@ -424,7 +424,7 @@ FocusScope {
             visible: root.profilesMissing
             width: content.width
             title: "Power profiles"
-            description: "Install the power profiles service to switch between power saver, balanced and performance."
+            description: "Install power profiles to switch between power saver, balanced and performance."
 
             RowAction {
                 text: "Install power profiles"

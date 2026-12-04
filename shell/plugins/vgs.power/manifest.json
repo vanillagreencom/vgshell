@@ -236,7 +236,7 @@
       "type": "string",
       "label": "Sleep action",
       "optionsFrom": "sleepActions",
-      "placeholder": "Choose action",
+      "placeholder": "No action",
       "group": "Sleep",
       "shownWhen": "hibernate"
     },

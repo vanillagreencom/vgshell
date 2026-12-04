@@ -5,7 +5,7 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "${VGS_TUI_LIB:?}"
 [[ $# == 0 ]] || { vgs_tui_error "This import request is invalid."; exit 2; }
-vgs_tui_header "Import a VPN file" "Choose a WireGuard (.conf) or OpenVPN (.ovpn) file."
+vgs_tui_header "Import a VPN file" "Use a WireGuard (.conf) or OpenVPN (.ovpn) file."
 status=0
 file="$(gum file --file)" || status=$?
 case "$status" in

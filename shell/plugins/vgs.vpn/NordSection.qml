@@ -91,7 +91,7 @@ Section {
         id: change
         objectName: "vpn-nord-location"
         text: "Change location"
-        disabledReason: root.profile === "" ? "Set the NordVPN profile first."
+        disabledReason: root.profile === "" ? "A NordVPN profile is required."
             : root.profileIndex < 0 ? "This profile is no longer saved. Set another profile."
             : root.changing ? "Wait for the location change to finish." : ""
         onClicked: root.show()

@@ -104,9 +104,9 @@ var ELEVENLABS_UNREAD = "Jarvis could not read the voices of your ElevenLabs key
 // such as local voice not set up, keeps the declared hint, which says what
 // the step gives, since its action already says to set it up.
 var TODO = {
-    "brain=unselected": "Choose an AI model in [AI model](page:vgs.jarvis/Settings/brain)",
+    "brain=unselected": "Set [Provider and key](page:vgs.jarvis/Settings/brain) under AI model",
     "brain=account-unavailable": "The chosen app or key is unavailable: [add a key or sign in](page:vgs.jarvis/Setup/providerKeys)",
-    "brain=model-required": "Choose a model in [Model](page:vgs.jarvis/Settings/model)",
+    "brain=model-required": "Set a [Model](page:vgs.jarvis/Settings/model)",
     "brain=models-reading": "Jarvis is reading the local server model list",
     "brain=models-unavailable": "Check the local server, then [choose a model](page:vgs.jarvis/Settings) under AI model and press Talk to try again",
     "brain=model-unavailable": "The local server does not offer this model: [choose another model](page:vgs.jarvis/Settings) under AI model",
@@ -115,7 +115,7 @@ var TODO = {
     "brain=accounts-unreadable": "Jarvis could not read your apps and keys. Add a key with Add API key to use an AI model.",
     "speech=live-account-unselected": "[Add an API key under Providers and keys on the Setup tab](page:vgs.jarvis/Setup/providerKeys): OpenAI for Realtime, Gemini for Gemini Live or ElevenLabs for ElevenLabs",
     "speech=live-account-unreadable": "Jarvis could not read your voice key: [check it under Providers and keys on the Setup tab](page:vgs.jarvis/Setup/providerKeys)",
-    "speech=live-key-required": "[Choose a key under API key](page:vgs.jarvis/Settings/voiceAccount): OpenAI for Realtime, Gemini for Gemini Live or ElevenLabs for ElevenLabs; Add API key there stores a new key",
+    "speech=live-key-required": "Set an [API key](page:vgs.jarvis/Settings/voiceAccount) for your voice provider. OpenAI Realtime uses an OpenAI key, Gemini Live uses a Google key, and ElevenLabs uses an ElevenLabs key. Use Add API key to store a new key.",
     "speech=elevenlabs-voice": ELEVENLABS_UNREAD,
     "speech=local-not-ready": "Set up the local voice again",
     "speech=local-ready-timeout": "Local voice did not get ready. See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice).",
@@ -194,7 +194,7 @@ var HOME_SETUP = {
     "home=missing": "This folder does not exist yet: Set up makes it a new Jarvis home",
     "home=not-set-up": "This folder is not a complete Jarvis home: Set up adds the Jarvis package and your starting files"
 };
-var HOME_SETUP_INFO = "Set up adds the Jarvis package and starting files to your Home folder.\nIf Jarvis already runs on another computer, Set up copies that computer's home here instead.";
+var HOME_SETUP_INFO = "Adds the Jarvis package and starting files to your Home folder.\nIf Jarvis runs on another computer, you can copy that computer's home here.";
 var HOME_CLONE = "Jarvis runs on another computer, so this computer uses a copy of its home.";
 // The one route that makes the Home folder a Jarvis home, the action every
 // step that offers it names: the clone while MAIN, else Set up.
@@ -421,7 +421,7 @@ function instructionsReading(shown, home) {
     var value = shown.kind === "set" ? { tone: "ok", text: "Set", hint: "From " + file + " in your Home folder", action: true }
         : shown.kind === "empty" ? { tone: "info", text: "Your instructions are empty", hint: "Write them in " + file + " with Edit", action: true }
         : shown.kind === "none" ? { tone: "info", text: "No home folder", available: false,
-            hint: "Choose where to keep your instructions with [Home folder](page:vgs.jarvis/Settings/home)" }
+            hint: "Set a [Home folder](page:vgs.jarvis/Settings/home) for your instructions" }
         : shown.kind === "unreadable" || shown.kind === "missing" ? { tone: "info",
             text: shown.kind === "missing" ? "File is missing" : "Cannot be read", available: false,
             hint: "Complete the [Home folder](page:vgs.jarvis/Setup/setupHome) step first" }
@@ -480,7 +480,7 @@ function voiceCheck(value, check, talk) {
         ? Object.assign({}, value, { action: "setup" }) : typeof value.action === "string" ? value : noAction(value);
     if (check.kind === "waiting" || check.kind === "recording")
         return { tone: "info", text: "Say Hey Jarvis", hint: "The microphone is open for three seconds",
-            info: "Say Hey Jarvis to test whether Jarvis can hear you.\nThe microphone closes after three seconds.\nSelect Check microphone to try again." };
+            info: "Say Hey Jarvis. The microphone closes after three seconds.\nPress Check microphone to try again." };
     if (check.kind === "finishing") return { tone: "info", text: "Checking" };
     if (check.kind === "failed") return { tone: "danger", text: "Check failed",
         hint: "Jarvis could not check the microphone: press Check microphone to try again", action: "check" };
@@ -882,7 +882,7 @@ function clonedVoiceStep(value, provider, selected, ready) {
 // or waiting while another cause holds the Voice step. Only the hints
 // that send the user to ElevenLabs API keys name it, the declared one and
 // the failed read's, so the row's link draws in those two states alone.
-var ELEVENLABS_READY = "[Choose one in the Voice list](page:vgs.jarvis/Settings/voice)";
+var ELEVENLABS_READY = "Set a voice in [Voice settings](page:vgs.jarvis/Settings/voice)";
 var ELEVENLABS_READING = "Jarvis is reading the voices of your ElevenLabs key";
 var ELEVENLABS_WAITING = "Jarvis reads the voices of your ElevenLabs key once voice setup is done";
 function elevenLabsStep(facts) {

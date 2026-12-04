@@ -17,7 +17,7 @@ The computer where you set up a new Jarvis home is Jarvis main. On every other c
 
 Set up copies the home on Jarvis main into this computer's Home folder, as a private copy. The Jarvis package in that copy then keeps Jarvis main's name. VGS keeps no copy of it. Both computers read one memory, which only Jarvis main writes, and your keys and passwords stay on Jarvis main.
 
-The Jarvis main row on Setup reads This computer on Jarvis main. On a satellite it shows Jarvis main's name, whether it answered and when the Jarvis package last checked. The satellite hides Start Jarvis at boot and Session at boot, and keeps their values for when the computer becomes Jarvis main again. The Console also shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
+The Jarvis main row on Setup reads This computer on Jarvis main. On a satellite it shows Jarvis main's name, whether it answered and when the Jarvis package last checked. The satellite hides Start at sign-in and Session at sign-in, and keeps their values for when the computer becomes Jarvis main again. The Console also shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
 
 ## The forward
 

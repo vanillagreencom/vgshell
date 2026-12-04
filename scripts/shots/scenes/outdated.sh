@@ -16,7 +16,9 @@ scene_outdated_ships() { [[ $manager_scene == settings && $has_tab_pages == true
 scene_outdated() { # MODE
   local state="$home/.local/state/vgshell/jarvis" pi_dir="$home/.pi/agent" config="$home/.config/vgshell/shell.json"
   local pkg_real="$sandbox/outdated-vgshell-pkg.real" world_pi="$sandbox/jarvis-world/standins/pi" pi_line="$sandbox/jarvis-world/pi-version"
-  local accounts_before="$sandbox/outdated-accounts-before" brain
+  local accounts_before="$sandbox/outdated-accounts-before" brain browser_driver_label before
+  browser_driver_label="$(jarvis_status_label browserDriver)" ||
+    { row_class=operation fail "the product revision's Jarvis browser tools label is unreadable"; return 1; }
   jarvis_setup_requirements
   printf '#!/bin/sh\necho "agent-browser 0.37.9"\n' >"$shim/agent-browser" && chmod 755 "$shim/agent-browser" || fail "the driver stand-in is not written"
   printf '1.0.2\n' >"$pi_line"
@@ -48,10 +50,15 @@ PY
   expect_poll "the Jarvis page is shown for the outdated scene" '"vgs.jarvis"' settings_page
   page_details
   expect_poll "the Jarvis page shows its daemon ready over the outdated stand-ins" True jarvis_page_ready
-  jarvis_label_shot "outdated-$1-driver" "Browser driver"
-  "$has_setup_tab" || jarvis_label_shot "outdated-$1-requirement" agent-browser
+  jarvis_label_shot "outdated-$1-driver" "$browser_driver_label"
+  # Details lists the individual tool and its badge. Setup groups tools
+  # together under the installation action.
+  before=$failures
+  shots_baseline_safety expect_poll "Details shows agent-browser as outdated" outdated outdated_requirement_state
+  if [[ $failures == "$before" ]]; then
+    jarvis_anchor_shot "outdated-$1-requirement" RequirementRow agent-browser
+  fi
   page_setup
-  ! "$has_setup_tab" || jarvis_label_shot "outdated-$1-requirement" agent-browser
   expect_poll "the Jarvis Setup section draws its rows for the outdated scene" True jarvis_setup_drawn
   jarvis_anchor_shot "outdated-$1-setup" SectionHeader Setup
   expect "Install all missing is answered for the outdated scene" ok ipc smoke invokeInstance "$settings_kind" vgs.settings installRequirements vgs.jarvis
@@ -76,6 +83,11 @@ PY
   [[ ! -e $accounts_before ]] || cp -- "$accounts_before" "$state/accounts.json"
   rm -f -- "${pi_dir:?}/auth.json"
   jarvis_restore_requirements
+}
+
+outdated_requirement_state() {
+  ipc smoke readMatchingDescendant "$settings_kind" vgs.settings RequirementRow label agent-browser requirement |
+    py_reply 'import json,sys; row=json.load(sys.stdin); print(row["state"] if row["name"] == "agent-browser" else "unexpected-tool")'
 }
 
 # `back` once the notice's step reached the terminal, its run ended and

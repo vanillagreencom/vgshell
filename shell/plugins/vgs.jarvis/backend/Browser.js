@@ -81,7 +81,7 @@ function roots(environment) {
 function status(environment) {
     let installed;
     try { installed = version(environment); }
-    catch (error) { return { tone: "warning", text: error.message.includes("version-floor") ? "Browser driver needs an update" : "Browser driver unavailable", action: true }; }
+    catch (error) { return { tone: "warning", text: error.message.includes("version-floor") ? "Browser tools need an update" : "Browser tools unavailable", action: true }; }
     return installedStatus(environment, installed);
 }
 function installedStatus(environment, installed) {

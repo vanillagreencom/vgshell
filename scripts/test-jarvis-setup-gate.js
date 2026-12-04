@@ -1051,7 +1051,7 @@ function verifyConsoleTalk(gate, consoleSource) {
         "the console uses the saved Hold to talk preference");
     assert.ok(consoleSource.includes("readonly property var spelledKeys: WidgetView.spelledKeys("), "the console spells the keys as the bar does");
     for (const hold of [false, true])
-        for (const key of ["Super+J", null, "Choose a key in [Settings](page:vgs.settings)"]) {
+        for (const key of ["Super+J", null, "[Shortcut settings](page:vgs.settings)"]) {
             const talk = gate.talkHint(hold, key) + ".";
             const line = scope.speechOnlyLine({ tone: "info", text: "Gemini Live" }, talk);
             const ending = key === "Super+J" ? " " + talk : key === null
@@ -3074,7 +3074,7 @@ const CONTROLS = [
     ["check failure hidden", 'if (check.kind === "failed") return', 'if (false) return'],
     ["microphone check hides a setup cause", "if (value.tone !== \"ok\" || check === null", "if (check === null", "voice setup cause survives microphone check"],
     ["silent check is ready", 'if (check.result === "silent") return { tone: "warning"', 'if (check.result === "silent") return { tone: "ok"'],
-    ["the AI model hint names the Settings field", '"brain=unselected": "Choose an AI model in [AI model](page:vgs.jarvis/Settings/brain)"', '"brain=unselected": "Choose an AI model in Settings"', "Setup AI model hint"],
+    ["the AI model hint links the Settings field", "](page:vgs.jarvis/Settings/brain)", "]", "Setup AI model hint"],
     ["present keys still offer Add key", 'var absent = keys !== undefined && keys.every(function (key) { return key.value === "absent"; });', 'var absent = keys !== undefined;'],
     ["a signed-in app still offers Add key", 'access.kind === "absent"', 'access.kind !== "checking"'],
     ["a signed-out cause offers Add key", 'cause === "brain=signed-out" ? "signIn" : ', "", "a signed-out AI model: setupModel"],
@@ -3104,7 +3104,7 @@ const CONTROLS = [
         "dictation setup leaves local voice maintenance available: the browser and input read optional"],
     ["a home hint names a path with no page", '"home=path": { hint: "Jarvis cannot use this folder: choose a [Home folder](page:vgs.jarvis/Settings/home) inside your own home directory" }',
         '"home=path": { hint: "Jarvis cannot use this folder. Choose a folder inside your own home directory in Settings > Home." }', "home=path: the converted hint links its tab"],
-    ["the voices hint names the Voice field in plain words", 'var ELEVENLABS_READY = "[Choose one in the Voice list](page:vgs.jarvis/Settings/voice)";', 'var ELEVENLABS_READY = "Choose one in the Voice list";',
+    ["the voices hint links the Voice field", "](page:vgs.jarvis/Settings/voice)", "]",
         "the voices hint links the Voice field"],
     ["a failed check names another reader's action", '" Press " + setup.label + " to set it up', '" Press Set up local voice to set it up', "the hint names"],
     ["a failed reading names a setup it does not offer", 'if (setup === undefined) return { tone: "warning", text: failure.text, hint: failure.reason };',
@@ -3126,7 +3126,7 @@ const CONTROLS = [
     ["the ElevenLabs voices row never shows", 'if (facts.provider !== "elevenlabs") return { hidden: true };', "return { hidden: true };", "the ElevenLabs voices row"],
     ["a stored ElevenLabs key still reads as not chosen", 'if (!chosen) return { tone: "info", text: named === "" ? "No key chosen" : "Key not stored" };', 'return { tone: "info", text: "No key chosen" };', "the ElevenLabs voices row"],
     ["a failed voice read reads as being read", 'if (causes.indexOf("speech=elevenlabs-voice") !== -1) return', "if (false) return", "the ElevenLabs voices row"],
-    ["listed voices still link the key page", 'var ELEVENLABS_READY = "[Choose one in the Voice list](page:vgs.jarvis/Settings/voice)";', 'var ELEVENLABS_READY = "[Choose one in the Voice list](page:vgs.jarvis/Settings/voice), or open ElevenLabs API keys";',
+    ["listed voices still link the key page", '](page:vgs.jarvis/Settings/voice)";', '](page:vgs.jarvis/Settings/voice), or open ElevenLabs API keys";',
         "draws its link only where the user needs the key page"],
     ["a failed voice read names no key page", "check under ElevenLabs API keys that it may read voices", "check that it may read voices",
         "draws its link only where the user needs the key page"],
@@ -4638,17 +4638,27 @@ function verifyVoiceStepRepublish(gate, serviceSource) {
     context.publishShellSetup = vm.runInNewContext("(" + refresh[0] + ")", context);
     context.setupAnswer = { kind: "answered", causes: [] };
     for (const [label, native, expected] of [
-        ["unresolved", null, "Choose a key in Settings"],
+        ["unresolved", null, null],
         ["resolved", { keysym: "j", codepoint: 106 }, "Hold Super+J while you speak"],
         ["layout changed", { keysym: "Cyrillic_o", codepoint: 1086 }, "Hold Super+О while you speak"],
-        ["layout lost", null, "Choose a key in Settings"]
+        ["layout lost", null, null]
     ]) {
         names = Object.assign(keyNav.symbolNames(judge.CAPTURE_KEY_NAMES), { "CODE:44": native });
         context.spelledTalk = vm.runInNewContext(binding[1], context);
         vm.runInNewContext(handler[1], context);
         assert.equal(queue.length, 1, label + ": the name change queues publication");
         queue.shift()();
-        assert.equal(pageReference.plain(values.setupVoice.hint), expected, label + ": the stored Voice step follows the layout");
+        const hint = values.setupVoice.hint;
+        const resolution = keyNav.shortcutText(context.effectiveKeys.talk, names);
+        const reference = pageReference.parse(hint);
+        assert.equal(resolution.kind, native === null ? "unresolved" : "resolved", label + ": the binding resolves in the current layout");
+        if (native === null) {
+            assert.equal(hint, resolution.text, label + ": the stored Voice step carries the shared shortcut guidance");
+            assert.deepEqual([reference.page, reference.tab], ["vgs.settings", ""], label + ": the guidance opens Settings");
+        } else {
+            assert.equal(reference.text, expected, label + ": the stored Voice step follows the layout");
+            assert.equal(reference.page, "", label + ": the resolved shortcut needs no Settings link");
+        }
     }
     const retainedShell = context.shell;
     context.shell = null;

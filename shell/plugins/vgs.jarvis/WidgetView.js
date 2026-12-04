@@ -41,7 +41,7 @@ var WORK_TEXT = {
 // the engine's order, and what the bar says while one is still to do.
 var SETUP_TEXT = [
     ["setupVoice", { title: "Jarvis needs local voice", action: "Set it up in [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." }],
-    ["setupModel", { title: "Jarvis needs an AI model", action: "Choose one in [Provider and key under AI model](page:vgs.jarvis/Settings/brain)." }]
+    ["setupModel", { title: "Jarvis needs an AI model", action: "Set [Provider and key](page:vgs.jarvis/Settings/brain)." }]
 ];
 // The Voice step's state while the cloud voice has no key, or refused the
 // one it has (SetupGate.voiceStep), and what the bar says then.

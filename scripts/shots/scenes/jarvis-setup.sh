@@ -113,7 +113,7 @@ jarvis_plant_key_list() {
 jarvis_key_form_drawn() { ipc smoke itemTexts "$settings_kind" vgs.settings RowsEditor | py_reply 'import json,sys; t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []; print(any("Key name" in row for row in r))'; }
 
 scene_jarvis-setup() { # MODE
-  local accounts_before="$sandbox/jarvis-backups-accounts-before"
+  local accounts_before="$sandbox/jarvis-backups-accounts-before" browser_driver_label
   if jarvis_ships_backups; then
     jarvis_backup_choice_accounts plant "$accounts_before"
   fi
@@ -129,7 +129,9 @@ scene_jarvis-setup() { # MODE
   expect_poll "the Jarvis page is shown" '"vgs.jarvis"' settings_page
   page_details
   expect_poll "the Jarvis page shows its daemon ready" True jarvis_page_ready
-  jarvis_label_shot "jarvis-details-$1-status" "Browser driver"
+  browser_driver_label="$(jarvis_status_label browserDriver)" ||
+    { row_class=operation fail "the product revision's Jarvis browser tools label is unreadable"; return 1; }
+  jarvis_label_shot "jarvis-details-$1-status" "$browser_driver_label"
   jarvis_anchor_shot "jarvis-details-$1-model" SectionHeader "AI model"
   page_setup
   expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
@@ -186,7 +188,40 @@ scene_jarvis-setup() { # MODE
 # The Voice step's chips, then its offered actions, as setup_rows reads them.
 jarvis_voice_step() { ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys; t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []; v=next((x for x in r if x["key"]=="setupVoice"),None); print("absent" if v is None else " / ".join([c[0] for c in v["chips"]] + [b["text"] for b in v["buttons"]]))'; }
 
-jarvis_check_state() { ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.load(sys.stdin)["status"].get("detail"); print(d["state"]["check"]["kind"] if d else "pending")'; }
+jarvis_voice_audio_defaults() {
+  devices_audio | py_reply 'import json,sys; d=json.load(sys.stdin)["defaults"]; print(d["sink"], d["source"])'
+}
+
+jarvis_dictation_daemon() {
+  lent dictation | py_reply 'import json,sys; print(json.load(sys.stdin)["daemon"])'
+}
+
+jarvis_dictation_settled() {
+  local state
+  state="$(jarvis_dictation_daemon)" || return
+  case "$state" in ready|failed|elsewhere) printf 'settled\n' ;; *) printf '%s\n' "$state" ;; esac
+}
+
+jarvis_voice_check_step() { # CHIP_TONE
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+voice = [row for row in json.load(sys.stdin) if row["key"] == "setupVoice"]
+print(len(voice) == 1 and [chip[1] for chip in voice[0]["chips"]] == [sys.argv[1]]
+      and any(button["tui"] == "check-microphone" and button["enabled"] for button in voice[0]["buttons"]))' "$1"
+}
+
+jarvis_check_state() {
+  ipc smoke jarvisProcess | py_reply 'import json,sys
+detail = json.load(sys.stdin)["status"].get("detail")
+check = detail["state"]["check"] if detail else {"kind": "pending"}
+kind = check["kind"]
+print(kind + ":" + check["result"] if kind == "done" else kind + ":" + check["reason"] if kind == "failed" else kind)'
+}
+
+jarvis_check_settled() {
+  local state
+  state="$(jarvis_check_state)" || return
+  case "$state" in done:*|failed:*|again|unavailable) printf 'settled\n' ;; *) printf '%s\n' "$state" ;; esac
+}
 
 jarvis_real_tiers() { # TIERS READY
   python3 - "$repo/shell/plugins/vgs.jarvis" "$1" "$2" <<'PY'
@@ -208,6 +243,11 @@ PY
 jarvis_voice_states() { # MODE
   local state="$home/.local/state/vgshell/jarvis" data="$home/.local/share/vgshell/jarvis" world="$sandbox/jarvis-world"
   local tier auto before private_preset="Password managers and private browsing"
+  devices_ready jarvis-voice-shot || return
+  before=$failures
+  shots_baseline_safety expect_poll "the sandbox speakers and microphone are ready for dictation" \
+    'vgs-smoke-speakers vgs-smoke-microphone' jarvis_voice_audio_defaults
+  [[ $failures == "$before" ]] || return 1
   jarvis_setup_requirements || fail "the Jarvis requirement stand-ins are not written"
   tree_rescan "the Jarvis requirement stand-ins are scanned for the voice states"
   mkdir -p -- "$state" "$data/local/venv/bin"
@@ -233,14 +273,26 @@ print(tier)' "$repo/shell/plugins/vgs.jarvis/artifacts.json" "$data/local" "$sta
   voice_stand_ins
   : >"$voice_model_installed"
   rescan "the voxtype stand-in is scanned for the voice states"
+  before=$failures
   jarvis_voice_page "with voxtype ready"
-  expect_poll "the Voice step offers Check microphone with voxtype ready" "To do / Check microphone" jarvis_voice_step
-  jarvis_anchor_shot "jarvis-setup-$1-voxtype-ready" SectionHeader Setup
-  # The local voice ready: the check the stand-in source wakes.
-  expect_poll "the local voice can be checked" ready jarvis_check_state
-  expect "Check microphone asks the daemon to start" ok ipc vgs.jarvis invoke check-microphone ''
-  expect_poll "the Voice step reads Done after the check" "Done / Check microphone" jarvis_voice_step
-  jarvis_anchor_shot "jarvis-setup-$1-local-voice-ready" SectionHeader Setup
+  shots_baseline_safety expect_poll "the core's dictation start reaches its result" settled jarvis_dictation_settled
+  shots_baseline_safety expect "the core's dictation daemon is ready over the stand-in" ready jarvis_dictation_daemon
+  if [[ $failures == "$before" ]]; then
+    shots_baseline_safety expect_poll "the local voice can be checked" ready jarvis_check_state
+    shots_baseline_safety expect "the Voice step offers Check microphone with voxtype ready" True jarvis_voice_check_step warning
+  fi
+  if [[ $failures == "$before" ]]; then
+    jarvis_anchor_shot "jarvis-setup-$1-voxtype-ready" SectionHeader Setup
+    expect "Check microphone asks the daemon to start" ok ipc vgs.jarvis invoke check-microphone ''
+  fi
+  if [[ $failures == "$before" ]]; then
+    shots_baseline_safety expect_poll "the microphone check reaches a terminal state" settled jarvis_check_settled
+    shots_baseline_safety expect "the check hears the stand-in phrase" done:ready jarvis_check_state
+    shots_baseline_safety expect "the Voice step is done and offers Check microphone again" True jarvis_voice_check_step success
+  fi
+  if [[ $failures == "$before" ]]; then
+    jarvis_anchor_shot "jarvis-setup-$1-local-voice-ready" SectionHeader Setup
+  fi
   settings_tab_click Settings || fail "the click on the Settings tab failed"
   expect_poll "the Jarvis page shows Settings" 0 settings_tab
   expect_poll "the Local voice field reads setup-local's pick" false jarvis_select_list_open "$auto"

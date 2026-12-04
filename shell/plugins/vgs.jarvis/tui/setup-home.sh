@@ -110,7 +110,7 @@ if [[ $mode == new ]]; then
   vgs_tui_confirm "Set up $shown as your Jarvis home?" || exit 130
   run setup "$home" || {
     vgs_tui_failed "$log" "VGS did not set up this folder. The reason is above." \
-      "Choose a new folder in Settings > Jarvis > Home folder, or fix the reason, then try again."
+      "Fix the problem above or set a different Home folder in Jarvis settings. Then try again."
     exit 1
   }
   vgs_tui_step "Jarvis home ready"
@@ -143,7 +143,7 @@ elif (( status == 4 )); then
   exit 1
 elif (( status != 0 )); then
   vgs_tui_failed "$log" "VGS did not copy your Jarvis home. The reason is above." \
-    "Fix the reason or choose a new folder in Settings > Jarvis > Home folder, then try again."
+    "Fix the problem above or set a different Home folder in Jarvis settings. Then try again."
   exit 1
 fi
 vgs_tui_step "Jarvis home ready on this computer"

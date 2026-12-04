@@ -1793,7 +1793,7 @@ function autoConnectFailed(memory, row, text) {
 function autoConnectText(problem) {
     if (!isPlain(problem)) return "";
     if (problem.kind === "unread") return "VGS could not read which networks this computer is on, so it did not connect a VPN.";
-    if (problem.kind === "gone") return "The VPN profile chosen here is gone. Choose another profile.";
+    if (problem.kind === "gone") return "This VPN profile is no longer saved. Set another profile.";
     const text = problem.kind === "failed" ? "VGS tried to connect " + problem.name + " automatically." : "VGS did not connect " + problem.name + " automatically.";
     const full = problem.reason === "" ? text : text + " " + problem.reason;
     return full.length > PROBLEM_MAX ? text : full;

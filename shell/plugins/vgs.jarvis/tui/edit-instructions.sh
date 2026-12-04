@@ -7,5 +7,5 @@ set -Eeuo pipefail
 source "$VGS_TUI_LIB"
 trap 'status=$?; [[ $status == 0 ]] || vgs_tui_close_prompt "$status"' EXIT
 file="$(vgshell ipc call vgs.jarvis invoke instructions-file '')" || exit 1
-[[ $file == /* ]] || { vgs_tui_error "Jarvis has no home folder. Choose a home folder first in Settings > Jarvis > Home folder."; exit 1; }
+[[ $file == /* ]] || { vgs_tui_error "Set Home folder in Jarvis settings before editing instructions."; exit 1; }
 vgs_tui_edit "$file"

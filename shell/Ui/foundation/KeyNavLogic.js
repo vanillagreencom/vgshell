@@ -291,7 +291,7 @@ function shortcutText(shortcut, resolved) {
     return { kind: label.kind, text: label.kind === "unresolved" ? UNNAMED_KEY : label.caps.join("+") };
 }
 
-var UNNAMED_KEY = "Choose a key in [Settings](page:vgs.settings)";
+var UNNAMED_KEY = "Set a shortcut in [Settings](page:vgs.settings)";
 
 // Printable symbolic keys come from the capture judge's canonical names.
 // The QML reader and Node consumers seed the same input to the formatter.

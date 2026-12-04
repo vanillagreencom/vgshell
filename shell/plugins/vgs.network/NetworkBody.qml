@@ -167,7 +167,7 @@ FocusScope {
         if (provider === "default" && dns.ready === "") {
             if (dns.provider !== "default") localProblem = dns.configurationManaged
                 ? "NixOS manages these settings. Remove the DNS lines from your system configuration and rebuild it to use network defaults."
-                : "Choose a provider and finish its setup first. Then choose Network default to restore the servers VGS replaced.";
+                : "Finish setting up a DNS provider first. Network default then restores the servers VGS replaced.";
             return;
         }
         const key = provider === "default" ? "dnsDefault" : "dns" + provider;
@@ -646,7 +646,7 @@ FocusScope {
                 label: "Provider"
                 inline: true
                 hint: root.dns.disabledReason || root.dns.hint
-                info: "Choose who looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes and enter your own servers.\nNetwork default restores the servers VGS replaced."
+                info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
                 Select {
                     objectName: "network-dns-provider"
                     model: root.dnsChoices

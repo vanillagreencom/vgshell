@@ -839,7 +839,6 @@ Item {
             verify(waitForPolish(root.Window.window));
             const link = descendants(box(pair)).find(item => item.linked === true && item.linkBox !== undefined);
             verify(link !== undefined);
-            compare(link.plain, "Choose a key in Settings");
             mouseClick(link, link.linkBox.x + link.linkBox.width / 2, link.linkBox.y + link.linkBox.height / 2);
             compare(JSON.stringify(root.pages), '[["vgs.settings",""]]');
             compare(pair.capturing, false);

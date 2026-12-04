@@ -326,14 +326,16 @@ function verifyPageRoutes(logic, source) {
     assert.equal(ctx.openPage(filed.page, filed.tab), "ok");
     same([edits, opened], [["~/vgs/AGENTS.md"], []]);
     const jarvis = JSON.parse(fs.readFileSync(path.join(dir, "..", "vgs.jarvis", "manifest.json"), "utf8"));
-    const reference = pages.parse(jarvis.schema.microphone.info);
-    assert.equal(jarvis.schema.microphone.link, undefined);
-    assert.equal(reference.page, "vgs.sounds");
-    assert.equal(reference.tab, "");
+    const reference = pages.parse(jarvis.schema.speaker.info);
+    assert.equal(jarvis.schema.speaker.link, undefined);
+    assert.equal(reference.page, "vgs.jarvis");
+    assert.equal(reference.tab, "Details/echoRoute");
     const calls = [];
-    ctx.shell.manager.openPane = id => { calls.push(id); return "ok"; };
+    ctx.rowOf = id => id === jarvis.id ? { kinds: jarvis.kinds } : null;
+    ctx.shell.manager.openPane = id => { calls.push(["pane", id]); return "ok"; };
+    ctx.openPlugin = (id, reason, tab) => { calls.push(["settings", id, reason, tab]); return "ok"; };
     assert.equal(ctx.openPage(reference.page, reference.tab), "ok");
-    same(calls, ["vgs.sounds"]);
+    same(calls, [["settings", "vgs.jarvis", "other", "Details/echoRoute"]]);
 }
 
 // The actual SecretWriter functions under Node, with doubles for its two

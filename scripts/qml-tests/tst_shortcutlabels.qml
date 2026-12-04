@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import qs.Commons
 import qs.Core
 import qs.Ui
 import qs.Unit
@@ -59,6 +60,17 @@ Item {
             Capabilities.hyprland.finishKeys({ ok: true, keys: [{ modifiers: [], keycode: 30, keysym: keysym, codepoint: codepoint }] });
         }
 
+        function unresolvedPlain() {
+            const result = ShortcutLabels.shortcutText(caps.shortcut);
+            compare(result.kind, "unresolved");
+            compare(hint.text, result.text);
+            const reference = PageReference.parse(result.text);
+            compare(reference.page, "vgs.settings");
+            compare(reference.tab, "");
+            verify(reference.text.trim() !== "");
+            return reference.text;
+        }
+
         function test_layout_names_redraw_caps_and_hints_without_rewriting_keys() {
             request();
             finish("u", 117);
@@ -78,7 +90,7 @@ Item {
             request();
             Capabilities.hyprland.devices = { layout: "ru" };
             finish("u", 117);
-            compare(hint.text, "Choose a key in [Settings](page:vgs.settings)");
+            unresolvedPlain();
             request();
             finish("Cyrillic_ghe", 1075);
             tryCompare(hint, "text", "Super+Г");
@@ -88,12 +100,12 @@ Item {
             request();
             Capabilities.hyprland.finishKeys({ ok: false, error: "keycode-unresolved" });
             tryCompare(ShortcutLabels, "pending", false);
-            compare(hint.text, "Choose a key in [Settings](page:vgs.settings)");
+            const plain = unresolvedPlain();
             verify(caps.linked);
             compare(caps.children.filter(child => child.value !== undefined && child.text !== undefined).length, 0);
             const guidance = caps.children.find(child => child.item !== undefined && child.item !== null).item;
-            compare(guidance.plain, "Choose a key in Settings");
-            compare(guidance.Accessible.name, "Choose a key in Settings");
+            compare(guidance.plain, plain);
+            compare(guidance.Accessible.name, plain);
             root.pages = [];
             guidance.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
@@ -116,10 +128,11 @@ Item {
         function test_hint_and_field_forward_the_shared_fallback() {
             request();
             Capabilities.hyprland.finishKeys({ ok: false, error: "keycode-unresolved" });
+            const plain = unresolvedPlain();
             for (const owner of [hints, field]) {
                 const link = findLink(owner);
                 verify(link !== null);
-                compare(link.Accessible.name, "Choose a key in Settings");
+                compare(link.Accessible.name, plain);
                 root.pages = [];
                 link.forceActiveFocus(Qt.TabFocusReason);
                 keyClick(Qt.Key_Return);

@@ -20,6 +20,7 @@ const commons = { "qs.Commons 1.0": { PageReference: load(path.join(__dirname, "
 // hand the checked line.
 const Timestamp = load(path.join(__dirname, "..", "shell", "Commons", "Timestamp.js"));
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(want)), message || "");
+const settingsRefreshPath = /\bOpen\b.*\bUpdates\b.*\bRefresh\b/;
 
 // The [Trigger] of CachyOS's reboot hook,
 // /usr/share/libalpm/hooks/cachyos-reboot-required.hook of cachyos-hooks.
@@ -89,10 +90,15 @@ function verifyProbeErrors(logic) {
 
 function verify(logic) {
     verifyProbeErrors(logic);
-    const missing = "A tool needed for this check is missing. Install it in [Plugins](page:vgs.updates/Setup).";
-    assert.equal(logic.errorText("helper-missing=checkupdates"), missing);
-    assert.equal(logic.checkState(null, false, 0, 0, "helper-missing=checkupdates").hint, missing);
-    assert.equal(logic.windowRows({ sources: [{ source: "pacman", label: "System", count: null, error: "helper-missing=checkupdates" }] })[0].detail, "A tool needed for this check is missing.");
+    const { PageReference } = commons["qs.Commons 1.0"];
+    const missingTool = "helper-missing=checkupdates";
+    const missingHint = logic.errorText(missingTool);
+    const missingState = logic.checkState(null, false, 0, 0, missingTool);
+    const { links } = PageReference.references(missingHint);
+    same(links.map(link => [link.page, link.tab]), [["vgs.updates", "Setup"]], "the missing tool links to Updates Setup");
+    assert.equal(missingState.hint, missingHint);
+    assert.equal(logic.windowSummaryText({ checkState: missingState }), PageReference.plain(missingHint),
+      "the missing-tool heading draws the link's words");
     // Producer diagnostics never cross the display boundary.
     for (const diagnostic of ["spawn=failed", "unparseable pkg", "timeout=120", "fetch=failed", "helper-missing=checkupdates", "unexpected: key=value"]) {
         const text = logic.errorText(diagnostic);
@@ -114,22 +120,23 @@ function verify(logic) {
     assert.equal(new Set(causes.map(c => logic.errorText(c))).size, causes.length, "each GitHub answer names its own cause");
     // Source rows deliver a known cause alone; Settings keeps recovery
     // instructions. Unknown or absent causes add no row detail.
-    for (const [diagnostic, cause] of [
-      ["compare=http status=404 url=u", "GitHub no longer has the VGS version installed here, so VGS cannot tell what changed since."],
-      ["compare=http status=403 url=u", "GitHub limits how often VGS may check."],
-      ["compare=http status=502 url=u", "GitHub could not answer the update check."],
-      ["fetch=failed", "The update source could not be reached."],
-      ["unparseable pkg", "The update result could not be read."],
-      ["spawn=failed", "The update check could not start."],
-      ["helper-missing=checkupdates", "A tool needed for this check is missing."],
-      ["unexpected: key=value", ""], ["", ""], [null, ""]
+    for (const [diagnostic, cause, recovery] of [
+      ["compare=http status=404 url=u", "GitHub no longer has the VGS version installed here, so VGS cannot tell what changed since.", "reinstall"],
+      ["compare=http status=403 url=u", "GitHub limits how often VGS may check.", "refresh"],
+      ["compare=http status=502 url=u", "GitHub could not answer the update check.", "refresh"],
+      ["fetch=failed", "The update source could not be reached.", "refresh"],
+      ["unparseable pkg", "The update result could not be read.", "refresh"],
+      ["spawn=failed", "The update check could not start.", "refresh"],
+      [missingTool, "A tool needed for this check is missing.", "setup"],
+      ["unexpected: key=value", "", "refresh"], ["", "", "refresh"], [null, "", "refresh"]
     ]) {
       const hint = logic.errorText(diagnostic);
       const row = logic.windowRows({ sources: [{ source: "pacman", count: null, error: diagnostic }] })[0];
       assert.equal(row.detail, cause, String(diagnostic) + ": source detail is a known cause only");
       assert.equal(row.badge, "Failed");
       if (cause !== "") assert.ok(hint.startsWith(cause), String(diagnostic) + ": the hint preserves the cause");
-      if (/Refresh/.test(hint)) assert.match(hint, /\bOpen\b.*Updates window/, String(diagnostic) + ": the hint sends the user to the window");
+      if (recovery === "refresh") assert.match(hint, settingsRefreshPath, String(diagnostic) + ": Settings tells the user where to refresh");
+      if (recovery === "reinstall") assert.match(hint, /\breinstall\b.*\bVGS\b/i, diagnostic + ": Settings offers reinstall");
     }
 
   const now = 1000000;
@@ -463,13 +470,26 @@ function verifyView(logic) {
   // The window counts the builds named by its chips; the widget counts pending work.
   for (const [values, widget, heading = widget] of summaryRows.filter(([values]) => logic.widgetView(values, false).state !== "attention"))
     assert.equal(logic.windowSummaryText(values), heading);
-  for (const [name, reason, heading] of [
-    ["a failed check", "timeout=120", "The update check took too long. Select Refresh to try again."],
-    ["GitHub's limit", "compare=http status=429 url=u", "GitHub limits how often VGS may check. Wait an hour, then select Refresh to try again."],
-    ["a missing tool", "helper-missing=checkupdates", "A tool needed for this check is missing. Install it in Plugins."]
+  const waitBeforeRefresh = /\bwait\b[^.]*\b(?:an|one|1) hour\b.*\bRefresh\b/i;
+  for (const [name, reason, rateLimited] of [
+    ["a failed check", "timeout=120", false],
+    ["GitHub's limit", "compare=http status=429 url=u", true]
   ]) {
-    const values = { checkState: logic.checkState(null, false, 0, 0, reason) };
-    assert.equal(logic.windowSummaryText(values), heading, name + ": the whole-check heading keeps its recovery instruction");
+    const checkState = logic.checkState(null, false, 0, 0, reason);
+    const heading = logic.windowSummaryText({ checkState });
+    const cause = logic.errorText(reason, true);
+    assert.equal(checkState.tone, "danger", name + ": the whole check failed");
+    assert.ok(cause.length > 0 && heading.startsWith(cause + " "), name + ": the heading explains the cause first");
+    assert.match(checkState.hint, settingsRefreshPath, name + ": Settings tells the user where to refresh");
+    const recovery = heading.slice(cause.length);
+    assert.match(recovery, /\bRefresh\b/, name + ": the window points to its Refresh control");
+    assert.doesNotMatch(recovery, /\bOpen\b/, name + ": the window names no Open action");
+    if (rateLimited) {
+      assert.match(checkState.hint, waitBeforeRefresh, name + ": Settings keeps the wait before Refresh");
+      assert.match(recovery, waitBeforeRefresh, name + ": the window keeps the wait before Refresh");
+    } else {
+      assert.doesNotMatch(recovery, /\bwait\b.*\bRefresh\b/i, name + ": a timeout offers an immediate retry");
+    }
   }
   const old = { checkedAt: 0, sources: [], error: null };
   const oldHeading = logic.windowSummaryText({ checkState: logic.checkState(old, false, 13, 6, "") });

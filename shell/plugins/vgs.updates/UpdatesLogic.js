@@ -338,11 +338,11 @@ function firstSourceError(snapshot) {
 // open the Updates window to reach Refresh, and `window` in the Updates
 // window, where Refresh is in view.
 var RETRY_ENDINGS = {
-    again: { hint: "Select Open if needed, then Refresh in the Updates window to try again.", window: "Select Refresh to try again." },
-    checkAgain: { hint: "Select Open if needed, then Refresh in the Updates window to check again.", window: "Select Refresh to check again." },
-    later: { hint: "Select Open if needed, then Refresh in the Updates window later.", window: "Select Refresh later to try again." },
-    wait: { hint: "Wait an hour, select Open if needed, then Refresh in the Updates window.", window: "Wait an hour, then select Refresh to try again." },
-    connection: { hint: "Check your connection, select Open if needed, then Refresh in the Updates window.", window: "Check your connection, then select Refresh to try again." },
+    again: { hint: "Open Updates and press Refresh.", window: "Press Refresh." },
+    checkAgain: { hint: "Open Updates and press Refresh.", window: "Press Refresh." },
+    later: { hint: "Open Updates and press Refresh later.", window: "Press Refresh later." },
+    wait: { hint: "Wait an hour. Open Updates and press Refresh.", window: "Wait an hour, then press Refresh." },
+    connection: { hint: "Check your connection. Open Updates and press Refresh.", window: "Check your connection, then press Refresh." },
     reinstall: { hint: "Reinstall VGS to get the newest version.", window: "Reinstall VGS to get the newest version." },
     install: { hint: "Install it in [Plugins](page:vgs.updates/Setup).", window: "Install it in [Plugins](page:vgs.updates/Setup)." }
 };
@@ -930,7 +930,7 @@ function summaryText(values, tooltip) {
     var v = valuesOf(values);
     if (state !== "checking") {
         if (v.admission === "offline") return (tooltip !== true && typeof v.lastCheck === "number" ? countText(pendingOf(v), "update") + " - " : "") + "No internet connection";
-        if (v.admission === "unavailable") return tooltip === true ? "Internet access unavailable" : "Internet access could not be checked. Select Refresh to try again.";
+        if (v.admission === "unavailable") return tooltip === true ? "Could not check internet access" : "Could not check internet access. Press Refresh.";
     }
     switch (state) {
     case "current": return "Up to date";
@@ -1205,9 +1205,9 @@ function lastKnown(values) {
 function updateDisabledReason(values) {
     var v = valuesOf(values);
     if (v.checking === true) return "An update check is running. Wait for it to finish.";
-    if (v.admission === "offline") return "There is no internet connection. Connect, then select Refresh.";
-    if (v.admission === "unavailable") return "Internet access could not be checked. Select Refresh to try again.";
-    if (lastKnown(v)) return "The update check failed. Select Refresh to try again.";
+    if (v.admission === "offline") return "There is no internet connection. Connect, then press Refresh.";
+    if (v.admission === "unavailable") return "Could not check internet access. Press Refresh.";
+    if (lastKnown(v)) return "The update check failed. Press Refresh.";
     return "";
 }
 

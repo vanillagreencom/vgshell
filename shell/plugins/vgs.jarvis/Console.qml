@@ -146,7 +146,7 @@ FocusScope {
             : /[\x00-\x09\x0b-\x1f\x7f]/.test(replyField.text) ? "Remove control characters from your reply."
             : replyField.text.length > 4096 ? "Use up to 4,096 characters in your reply." : "";
         const until = laterInstant();
-        return until === null ? "Choose a date from the calendar." : Date.parse(until) <= Date.now() ? "Choose a future date and time." : "";
+        return until === null ? "A return date is required." : Date.parse(until) <= Date.now() ? "The return date and time must be in the future." : "";
     }
     function submitAskEditor() {
         if (editorReason() !== "") return;
@@ -658,7 +658,7 @@ FocusScope {
         if (reach === undefined || reach === null) return "";
         if (reach.kind === "main") return "This computer runs your main Jarvis.";
         if (reach.kind === "unavailable" && reach.cause === "no-home")
-            return "Jarvis cannot forward requests without a Home folder.\n[Choose home folder](page:vgs.jarvis/Settings/home)";
+            return "Jarvis needs a Home folder to forward requests.\n[Set home folder](page:vgs.jarvis/Settings/home)";
         const blocked = reach.host === "" ? "Jarvis cannot forward requests: " : "Jarvis cannot forward to " + reach.host + ": ";
         if (reach.cause === "package-old")
             return blocked + "the Jarvis package in your home folder is older than the version that forwards requests. A newer Jarvis package is necessary.";
@@ -671,7 +671,7 @@ FocusScope {
         if (reach.kind === "unavailable")
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
-            return "Jarvis cannot reach your main Jarvis: the Jarvis package in your home folder holds a [main computer name](page:vgs.jarvis/Setup/jarvisMain) it cannot read.";
+            return "Jarvis could not read the main computer's name. Check [Jarvis main on Setup](page:vgs.jarvis/Setup/jarvisMain).";
         if (reach.cause === "forward-confirm-invalid")
             return blocked + "the Jarvis package in your home folder has a forward confirmation setting that is not on or off.";
         const destination = "Requests that need your main Jarvis go to " + reach.host + ". ";
@@ -1484,7 +1484,7 @@ FocusScope {
                                 visible: root.modelChoices.length > 0
                                 quiet: true
                                 textRole: "label"
-                                placeholderText: "Choose a model"
+                                placeholderText: "AI model"
                                 model: root.modelChoices
                                 currentIndex: root.choiceIndex("model", root.modelChoices)
                                 Accessible.name: "AI model: " + currentText
@@ -1500,7 +1500,7 @@ FocusScope {
                                 visible: root.effortChoices.length > 0
                                 quiet: true
                                 textRole: "label"
-                                placeholderText: "Choose effort"
+                                placeholderText: "Effort"
                                 model: root.effortChoices
                                 currentIndex: root.choiceIndex("effort", root.effortChoices)
                                 Accessible.name: "Effort: " + currentText
@@ -1624,7 +1624,7 @@ FocusScope {
                         visible: root.editingAction === "later"
                         width: parent.width
                         spacing: Theme.stack.page
-                        Label { role: "body"; text: "Choose when this ask returns." }
+                        Label { role: "body"; text: "Return date and time" }
                         DateField { id: laterDate; width: parent.width }
                         ResultsFilter { id: laterTime; accessibleLabel: "Return time"; model: ["9:00 am", "Noon", "5:00 pm"] }
                     }

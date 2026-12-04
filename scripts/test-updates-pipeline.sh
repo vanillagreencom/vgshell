@@ -2158,7 +2158,8 @@ row_source() {
   assert "an unknown source keeps its diagnostic in the developer log" grep -qxF \
     "updates: refused: source=nope reason=unknown" "$state/vgshell/updates/diagnostics.log"
   pipeline update-source.sh
-  assert "a missing source is refused" test "$status:$(head -n 1 "$tmp/out" | tr -d '\r')" == "2:No update source was selected. Open Updates and choose a source."
+  assert "a missing source is refused" test "$status" == 2
+  assert "a missing source keeps its diagnostic in the developer log" diag_has "updates: refused: source=missing"
 }
 # A verified-file update the check shows runs in Update all and alone.
 row_verified_file() {

@@ -185,7 +185,7 @@ Item {
             provider = key.provider;
             name = key.name;
         } else if (keyList.some(key => key.provider === provider && key.name === name)) {
-            done({ ok: false, text: "A key with that name is already stored. Choose another name, or use Edit to replace it." });
+            done({ ok: false, text: "That key name is in use. Enter another name or press Edit to replace the key." });
             return "ok";
         }
         const secret = press.secret;

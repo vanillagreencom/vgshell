@@ -21,7 +21,7 @@ Local voice keeps speech on your computer. OpenAI Realtime sends speech to OpenA
 
 ## Screen reads
 
-Screen to cloud on Settings chooses Ask, Allow or Never for sending screen images or text outside your computer. Private windows chooses which windows Jarvis Voice paints black before it sends a screenshot.
+Screen to cloud on Settings chooses Ask me first, Send without asking or Never send for sending screen images or text outside your computer. Private windows chooses which windows Jarvis Voice paints black before it sends a screenshot.
 
 ## Web search
 

@@ -135,25 +135,25 @@ Item {
         if (unavailable !== undefined) {
             const reason = unavailable.reason;
             const causes = {
-                "resolved-inactive": "The system resolver is stopped. Start it before choosing a DNS provider.",
-                "resolv-conf-not-stub": "DNS queries bypass the system resolver. Restore the system resolver before changing providers.",
-                "foreign-dropin": "The resolver has settings made outside VGS. Remove those settings before choosing a DNS provider.",
-                "networkmanager-missing": "NetworkManager is not installed. Install it before choosing a DNS provider.",
-                "networkmanager-inactive": "NetworkManager is stopped. Start it before choosing a DNS provider.",
-                "no-profile": "No Wi-Fi or Ethernet network is saved. Connect to a network before choosing a DNS provider."
+                "resolved-inactive": "Start the system DNS service before changing providers.",
+                "resolv-conf-not-stub": "This computer bypasses its system DNS service. Restore that service as the default before changing DNS providers here.",
+                "foreign-dropin": "Remove DNS settings made outside VGS before changing providers here.",
+                "networkmanager-missing": "Install NetworkManager before changing DNS providers.",
+                "networkmanager-inactive": "Start NetworkManager before changing DNS providers.",
+                "no-profile": "Connect to a Wi-Fi or wired network first. VGS needs a saved network to change its DNS provider."
             };
             return { kind: "unavailable", provider: "", ready: "", hint: "", disabledReason: causes[reason] || "The DNS provider could not be read. Check the network services and try again." };
         }
         // probe_all preserves the reason when needed becomes nixos. The
         // same status actions open core configuration guidance there.
         const configurationManaged = steps.some(step => step.state === "nixos");
-        const guidance = configurationManaged ? "NixOS manages these settings. Choose a provider to see its system configuration instructions." : "";
+        const guidance = configurationManaged ? "NixOS manages DNS. Set a provider to see its setup instructions for NixOS." : "";
         const ready = steps.findIndex(step => step.state === "ready");
         if (ready >= 0) return { kind: "ready", provider: providers[ready], ready: providers[ready], configurationManaged: configurationManaged, hint: guidance, disabledReason: "" };
         if (steps.some(step => step.reason === "foreign"))
             return { kind: "foreign", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["DNS servers are set outside VGS", guidance].filter(Boolean).join(". "), disabledReason: "" };
         if (steps.some(step => step.reason === "partial"))
-            return { kind: "partial", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["The previous choice does not cover every saved network. Choose a provider to apply it again.", guidance].filter(Boolean).join(" "), disabledReason: "" };
+            return { kind: "partial", provider: "", ready: "", configurationManaged: configurationManaged, hint: ["DNS is set for only some saved networks. Set a provider again to apply it to all saved networks.", guidance].filter(Boolean).join(" "), disabledReason: "" };
         return { kind: "default", provider: "default", ready: "", configurationManaged: configurationManaged, hint: guidance, disabledReason: "" };
     }
     readonly property var snapshot: ({ state: state, access: access, text: Logic.summary({ state: state, wifi: wifiRows, ethernet: wiredRows }),

@@ -8,7 +8,7 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$VGS_TUI_LIB"
-(( $# == 0 )) || { vgs_tui_error "Select View log on the Jarvis error card again."; exit 2; }
+(( $# == 0 )) || { vgs_tui_error "Use View log on the Jarvis error card again."; exit 2; }
 # `vgshell log` reads the running shell's log through `qs log`; --tail
 # bounds it to the newest lines.
 if ! log="$(vgshell log --tail 20000)"; then
@@ -20,5 +20,5 @@ if [[ -z $lines ]]; then
   vgs_tui_text "Jarvis wrote no lines to the VGS log."
   exit 0
 fi
-vgs_tui_text "The newest lines Jarvis wrote to the VGS log."
+vgs_tui_text "Recent Jarvis log entries"
 printf '%s\n' "$lines"

@@ -43,7 +43,7 @@ Item {
     Dialog {
         id: dialog
         width: root.width
-        title: "Choose your restart notices"
+        title: "Restart notices"
         message: "VGS asks you to restart only when an update needs it."
         initialFocus: bodyFocus
         actions: [{ label: "Use VGS only (recommended)", role: "accept" }, { label: "Keep CachyOS notices", role: "discard" }]

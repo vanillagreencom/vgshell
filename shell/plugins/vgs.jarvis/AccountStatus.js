@@ -171,9 +171,9 @@ function saveFailure(code) {
     switch (code) {
     case 3: return "Paste the key first.";
     case 4: return "That text is longer than an API key. Copy the key again from the provider's page.";
-    case 5: return "A key name takes at most 80 characters. Choose a shorter name.";
+    case 5: return "Use at most 80 characters for the key name.";
     case 6: return "The key list is full. Remove a key you no longer use, then try again.";
-    case 8: return "A key with that name is already stored. Choose another name, or use Edit to replace it.";
+    case 8: return "That key name is in use. Enter another name or press Edit to replace the key.";
     default: return "Jarvis could not confirm that the key was saved. If your keyring is locked, unlock it, then try again.";
     }
 }

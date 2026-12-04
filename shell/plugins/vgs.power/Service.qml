@@ -345,7 +345,7 @@ Item {
     function requestSleep(action) {
         const method = Logic.sleepMethod(action, allowed);
         if (method === "") {
-            report("sleepProblem", "The selected sleep action is not available on this computer.");
+            report("sleepProblem", "This computer does not support that sleep action.");
             return;
         }
         if (sleepRequest.running) return;

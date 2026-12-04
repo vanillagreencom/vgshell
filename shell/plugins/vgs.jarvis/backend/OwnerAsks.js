@@ -49,7 +49,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     // The last list failure logged for this home, so a failing periodic
     // read logs once per cause rather than at every poll.
     let listCause = null;
-    let snapshot = { kind: "unavailable", cause: "Choose a Jarvis home folder to read your asks." };
+    let snapshot = { kind: "unavailable", cause: "Set a Home folder in Jarvis settings to see requests that need your attention." };
     let cursors = { active: null, snoozed: null };
     // A refresh the shell asked for republishes its result even when
     // unchanged: the shell may have dropped its copy for room
@@ -169,7 +169,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
                 }
                 if (result.kind === "package-refused") {
                     firstReadRetries = 0;
-                    show({ kind: "unavailable", cause: "The selected Jarvis package cannot provide asks." });
+                    show({ kind: "unavailable", cause: "Jarvis could not load the requests in Needs you. Press Refresh to try again." });
                     return;
                 }
                 if (result.kind === "blocked") firstReadRetries = 0;
@@ -208,7 +208,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         republish = first;
         const token = begin();
         if (home === null) {
-            show({ kind: "unavailable", cause: "Choose a Jarvis home folder to read your asks." });
+            show({ kind: "unavailable", cause: "Set a Home folder in Jarvis settings to see requests that need your attention." });
             return;
         }
         // Every Chat open asks for a first-page read. A ready first page
@@ -241,7 +241,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         }
         if (home === null) {
             answer({ v: 1, requestId: request.requestId, kind: "not-sent", state: null,
-                cause: "Choose a Jarvis home folder before answering an ask." });
+                cause: "Set a Home folder in Jarvis settings before answering." });
             return;
         }
         // The package checks requestId before revision/action availability.
@@ -262,7 +262,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
                 if (receipt.requestId !== request.requestId) throw new Error("identity");
             } catch (error) {
                 receipt = { v: 1, requestId: request.requestId, kind: "unknown", state: null,
-                    cause: "The action was not confirmed. Refresh and review the original ask before trying again." };
+                    cause: "Jarvis could not confirm the action. Press Refresh and check the request before you try again." };
             }
             answer(receipt);
             cursors = { active: null, snoozed: null };

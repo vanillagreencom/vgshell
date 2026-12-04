@@ -153,7 +153,7 @@ _updates_refuse() { # STATUS FIRST_LINE [ENGLISH...]
     case "$2" in
       log=absent*) printf 'No update has run yet. There is no log to show.\n' >&2 ;;
       pager=missing) printf 'The log reader is unavailable. Open Updates to try again.\n' >&2 ;;
-      source=missing) printf 'No update source was selected. Open Updates and choose a source.\n' >&2 ;;
+      source=missing) printf 'Open Updates and set an update source.\n' >&2 ;;
       *reason=absent) printf 'This update source is not installed. Choose another source.\n' >&2 ;;
       *reason=no-plan) printf 'VGS cannot update this source. Choose another source.\n' >&2 ;;
       *) printf 'This update request is invalid. Open Updates and try again.\n' >&2 ;;
