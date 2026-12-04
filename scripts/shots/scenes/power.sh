@@ -351,19 +351,24 @@ power_shot_pane() { # MODE
 # A stage the pane edits in place, the lock in a tree with the shared
 # Lock after editor, draws an IdleTimeField in place of its link.
 power_shot_timeline() {
-  local stages editors
-  stages="$(ipc smoke readInstance window vgs.power stages)" || return
-  editors="$(ipc smoke itemValues window vgs.power IdleTimeField warning)" || return
-  [[ $stages == \[* && $editors == \[* ]] || return 1
-  ipc smoke itemValues window vgs.power LinkText text,role,parent.parent.warning | py_reply 'import json,sys
-rows = [r for r in json.load(sys.stdin) if r.get("role") == "value" and "](page:" in r["text"]]
-editors = json.loads(sys.argv[2])
-stages = json.loads(sys.argv[1])
+  local stages editors links
+  stages="$(ipc smoke readInstance window vgs.power stages)" || { echo incomplete; return; }
+  editors="$(ipc smoke itemValues window vgs.power IdleTimeField warning)" || { echo incomplete; return; }
+  links="$(ipc smoke itemValues window vgs.power LinkText text,role,parent.parent.warning)" || { echo incomplete; return; }
+  python3 -c 'import json,sys
+try:
+    stages = json.loads(sys.argv[1])
+    editors = json.loads(sys.argv[2])
+    links = json.load(sys.stdin)
+except json.JSONDecodeError:
+    print("incomplete")
+    sys.exit()
+rows = [r for r in links if r.get("role") == "value" and "](page:" in r["text"]]
 warnings = [r.get("parent.parent.warning") for r in rows] + [e.get("warning") for e in editors]
 if not all(isinstance(warning, str) for warning in warnings):
     print("unreadable:timeline-warning")
 else:
-    print("complete" if stages and len(warnings) == len(stages) else "incomplete", sum(warning != "" for warning in warnings))' "$stages" "$editors"
+    print("complete" if stages and len(warnings) == len(stages) else "incomplete", sum(warning != "" for warning in warnings))' "$stages" "$editors" <<<"$links"
 }
 
 power_shot_install() {
