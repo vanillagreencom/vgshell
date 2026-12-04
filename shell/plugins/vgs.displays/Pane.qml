@@ -252,6 +252,20 @@ FocusScope {
         onRejected: root.revertTrial()
     }
 
+    // Each optional row builds on its first show and stays in the pane.
+    // A Loader is a focus scope, but the row's controls keep the Tab stops.
+    // The column reads the loaded FormRow's ink through the Loader.
+    component DisplayOption: Loader {
+        property bool shown: false
+        property bool built: false
+        readonly property bool keyValueRow: item !== null && item.keyValueRow === true
+
+        width: parent.width
+        visible: shown
+        active: shown || built
+        onLoaded: built = true
+    }
+
     // The display rows and the sections that fill the window build before
     // the pane's first frame; the rest build behind it.
     FirstView {
@@ -313,20 +327,21 @@ FocusScope {
             }
 
             // The canvas leaves out a display that mirrors, so this picks it.
-            FormRow {
-                width: parent.width
-                visible: arrangement.items.length < root.displayChoices.length
-                label: "Display"
+            DisplayOption {
+                shown: arrangement.items.length < root.displayChoices.length
+                sourceComponent: FormRow {
+                    label: "Display"
 
-                Select {
-                    enabled: !root.trialHolding
-                    model: root.displayChoices
-                    textRole: "label"
-                    currentIndex: Logic.indexByValue(root.displayChoices, root.selectedOutput)
-                    Accessible.name: "Display"
-                    onActivated: index => {
-                        root.selectedOutput = root.displayChoices[index].value;
-                        currentIndex = Qt.binding(() => Logic.indexByValue(root.displayChoices, root.selectedOutput));
+                    Select {
+                        enabled: !root.trialHolding
+                        model: root.displayChoices
+                        textRole: "label"
+                        currentIndex: Logic.indexByValue(root.displayChoices, root.selectedOutput)
+                        Accessible.name: "Display"
+                        onActivated: index => {
+                            root.selectedOutput = root.displayChoices[index].value;
+                            currentIndex = Qt.binding(() => Logic.indexByValue(root.displayChoices, root.selectedOutput));
+                        }
                     }
                 }
             }
@@ -361,21 +376,22 @@ FocusScope {
                 }
             }
 
-            FormRow {
-                width: parent.width
+            DisplayOption {
                 // Shown while it offers a display to mirror or one is chosen.
-                visible: root.selected !== null && root.selectedOn && (root.mirrorChoices.length > 1 || root.selectedMirrors)
-                label: "Mirror"
+                shown: root.selected !== null && root.selectedOn && (root.mirrorChoices.length > 1 || root.selectedMirrors)
+                sourceComponent: FormRow {
+                    label: "Mirror"
 
-                Select {
-                    enabled: !root.trialHolding
-                    model: root.mirrorChoices
-                    textRole: "label"
-                    currentIndex: root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror)
-                    Accessible.name: "Mirror"
-                    onActivated: index => {
-                        root.setOutputDraft({ mirror: root.mirrorChoices[index].value });
-                        currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror));
+                    Select {
+                        enabled: !root.trialHolding
+                        model: root.mirrorChoices
+                        textRole: "label"
+                        currentIndex: root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror)
+                        Accessible.name: "Mirror"
+                        onActivated: index => {
+                            root.setOutputDraft({ mirror: root.mirrorChoices[index].value });
+                            currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror));
+                        }
                     }
                 }
             }
@@ -479,21 +495,22 @@ FocusScope {
                 }
             }
 
-            FormRow {
-                width: parent.width
-                visible: root.colourRows.mode
-                label: "Colour mode"
+            DisplayOption {
+                shown: root.colourRows.mode
+                sourceComponent: FormRow {
+                    label: "Colour mode"
 
-                Select {
-                    readonly property var choices: root.selectedColour === null ? [] : Logic.colourModeChoices(root.selectedPanel, root.selectedColour.cm)
-                    enabled: !root.trialHolding
-                    model: choices
-                    textRole: "label"
-                    currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm)
-                    Accessible.name: "Colour mode"
-                    onActivated: index => {
-                        root.setOutputDraft({ cm: choices[index].value });
-                        currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm));
+                    Select {
+                        readonly property var choices: root.selectedColour === null ? [] : Logic.colourModeChoices(root.selectedPanel, root.selectedColour.cm)
+                        enabled: !root.trialHolding
+                        model: choices
+                        textRole: "label"
+                        currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm)
+                        Accessible.name: "Colour mode"
+                        onActivated: index => {
+                            root.setOutputDraft({ cm: choices[index].value });
+                            currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm));
+                        }
                     }
                 }
             }
@@ -525,20 +542,21 @@ FocusScope {
                 }
             }
 
-            FormRow {
-                width: parent.width
-                visible: root.colourRows.depth
-                label: "Colour depth"
+            DisplayOption {
+                shown: root.colourRows.depth
+                sourceComponent: FormRow {
+                    label: "Colour depth"
 
-                Select {
-                    enabled: !root.trialHolding
-                    model: Logic.DEPTH_CHOICES
-                    textRole: "label"
-                    currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth)
-                    Accessible.name: "Colour depth"
-                    onActivated: index => {
-                        root.setOutputDraft({ bitdepth: model[index].value });
-                        currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth));
+                    Select {
+                        enabled: !root.trialHolding
+                        model: Logic.DEPTH_CHOICES
+                        textRole: "label"
+                        currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth)
+                        Accessible.name: "Colour depth"
+                        onActivated: index => {
+                            root.setOutputDraft({ bitdepth: model[index].value });
+                            currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth));
+                        }
                     }
                 }
             }
