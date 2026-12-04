@@ -1,18 +1,20 @@
 import QtQuick
 import Quickshell
 
-// The Agent fleet row (SetupGate.fleetStep, shaped by the service with
-// SetupGate.fleetRoute beside the Home folder step) uses the same setup status
-// reader as local voice, read again after the home's Set up terminal ends,
-// whose Jarvis bundle holds the mail tool, each requirement scan and the
-// daemon's home publication after setup. Qt defines
-// no order between this command's binding and LocalRuntime's own handler
-// of a new shell, which a changed home
-// setting brings, so a changed command reads again.
+// The watch can stop outside VGS, so revisit its state on every Setup
+// opening as well as after terminals that can change the home or its role.
 LocalRuntime {
     statusKey: "setupFleet"
     tuiName: "setup-home"
     program: String(Qt.resolvedUrl("backend/fleet-setup.js")).replace(/^file:\/\//, "")
     command: ["node", program, "--tree", Quickshell.shellDir + "/..", "status", shell === null ? "" : shell.settings.home]
+    readonly property bool setupViewed: shell !== null && shell.status.viewedTab === "Setup"
+    readonly property var cloneEndedAt: shell?.tui.state["clone-home"]?.endedAt ?? null
+    readonly property var repairEndedAt: shell?.tui.state["repair-watch"]?.endedAt ?? null
+    readonly property var mainHostEndedAt: shell?.tui.state["main-host"]?.endedAt ?? null
+    onSetupViewedChanged: if (setupViewed) refresh()
+    onCloneEndedAtChanged: if (cloneEndedAt !== null) refresh()
+    onRepairEndedAtChanged: if (repairEndedAt !== null) refresh()
+    onMainHostEndedAtChanged: if (mainHostEndedAt !== null) refresh()
     onCommandChanged: refresh()
 }

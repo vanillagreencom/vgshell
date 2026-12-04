@@ -3675,6 +3675,7 @@ try {
         assert.equal(fs.existsSync(path.join(folder, ".vgs-mailbox-cutover.json")), false, "probes consume no automatic attempt");
     };
     fleetReader(path.join(backendDir, "fleet-setup.js"));
+    verifyWatchSetup(path.join(backendDir, "fleet-setup.js"), temp, manifest);
     {
         const plugin = path.join(temp, "fleet-plugin");
         fs.mkdirSync(path.join(plugin, "backend"), { recursive: true });
@@ -3733,6 +3734,111 @@ function verifyHomeRouteTools(judged) {
         for (const command of ["node", "kendex", "python3", "setpriv", "flock"])
             assert.deepEqual(plain(judge.tuiRunFor(judged, true, "/sources", { launcher: "present", busy: [], run: "test" }, screen, [command])),
                 { ok: true, kind: "install", commands: [command] }, screen + " without " + command + ": its press asks for it");
+}
+
+function verifyWatchSetup(backend, temp, judged) {
+    const scratch = fs.mkdtempSync(path.join(temp, "fleet-watch-"));
+    const folder = path.join(scratch, "Satellite");
+    const bin = path.join(scratch, "bin");
+    const managerCalls = path.join(scratch, "manager-calls");
+    const role = path.join(scratch, "main-host");
+    const unit = path.join(scratch, "watch-unit");
+    const installerCalls = path.join(scratch, "installer-calls");
+    const watchPath = ".agents/skills/jarvis/scripts/watch-loop";
+    const env = {
+        HOME: scratch, PATH: bin + ":" + process.env.PATH,
+        XDG_CONFIG_HOME: path.join(scratch, "config"), XDG_DATA_HOME: path.join(scratch, "data"),
+        XDG_STATE_HOME: path.join(scratch, "state"), XDG_CACHE_HOME: path.join(scratch, "cache"),
+        XDG_RUNTIME_DIR: path.join(scratch, "run")
+    };
+    for (const name of [bin, env.XDG_RUNTIME_DIR]) fs.mkdirSync(name);
+    const fixture = (name, source, mode = 0o644) => {
+        fs.mkdirSync(path.dirname(name), { recursive: true });
+        fs.writeFileSync(name, source, { mode });
+    };
+    const fake = (name, body) => fixture(name, `#!${process.execPath}
+const fs = require("node:fs");
+${body}
+`, 0o755);
+    fs.mkdirSync(path.join(folder, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(folder, "state"));
+    fixture(path.join(folder, "AGENTS.md"), "# Fixture\n");
+    fixture(path.join(folder, "memory/MEMORY.md"), "# Fixture\n");
+    fixture(path.join(folder, ".agents/skills/jarvis/SKILL.md"), "---\nname: jarvis\n---\n");
+    fixture(path.join(folder, ".agents/skills/jarvis/persona.md"), "# Fixture\n");
+    fixture(path.join(folder, ".kendex-lock.json"), JSON.stringify({ version: 12, entries: { "skill:jarvis": { kind: "skill", name: "jarvis" } } }));
+    fake(path.join(folder, ".agents/skills/mailbox/scripts/lane-mail"), "process.exit(98);");
+    fake(path.join(folder, ".agents/skills/jarvis/scripts/jarvis-session"), `
+process.stdout.write(JSON.stringify({ JARVIS_MAIN_HOST: fs.readFileSync(${JSON.stringify(role)}, "utf8") }));
+`);
+    fake(path.join(folder, watchPath), `
+fs.appendFileSync(${JSON.stringify(installerCalls)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+process.exit(98);
+`);
+    fake(path.join(bin, "systemctl"), `
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(managerCalls)}, JSON.stringify(args) + "\\n");
+if (JSON.stringify(args) !== JSON.stringify(["--user", "--property=LoadState,ActiveState,WorkingDirectory", "show", "--", "jarvis-watch.service"])) process.exit(98);
+try { process.stdout.write(fs.readFileSync(${JSON.stringify(unit)}, "utf8")); }
+catch { process.exit(1); }
+`);
+
+    const tree = path.join(__dirname, "..");
+    const run = (...args) => {
+        const result = cp.spawnSync(process.execPath, [backend, "--tree", tree, ...args],
+            { env, encoding: "utf8", timeout: 15000 });
+        assert.equal(result.error, undefined);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+    };
+    const plan = run("plan", folder, "clone", "/fixture/source", "main-pc:/fixture/main");
+    assert.equal(plan.trimEnd().split("\n").at(-1), `${watchPath} install --home ${folder}`,
+        "the clone confirmation includes the watch install for the selected home");
+
+    const gate = load(path.join(path.dirname(backend), "../SetupGate.js"));
+    const value = (home, satellite) => plain(gate.fleetRoute(JSON.parse(run("status", home)), true, satellite));
+    assert.deepEqual(value("", false), { hidden: true }, "no selected home hides the fleet row");
+    fs.writeFileSync(role, "");
+    const onMain = value(folder, false);
+    assert.deepEqual(onMain, plain(gate.fleetRoute(gate.fleetStep(folder, "mail-tool"), true, false)),
+        "Jarvis main keeps its ordinary fleet row");
+    assert.equal(fs.existsSync(managerCalls), false, "no watch lookup runs on Jarvis main or without a home");
+    assert.equal(fs.existsSync(installerCalls), false, "showing the setup plan and status has no install side effect");
+
+    fs.writeFileSync(role, "main-pc:/fixture/main");
+    const loaded = (state, workingDirectory = folder) =>
+        `LoadState=loaded\nActiveState=${state}\nWorkingDirectory=${workingDirectory}/.\n`;
+    const states = new Set();
+    for (const [name, response, tone, repair] of [
+        ["running", loaded("active"), "ok", false],
+        ["stopped", loaded("inactive"), "warning", true],
+        ["absent", "LoadState=not-found\nActiveState=inactive\n", "warning", true],
+        ["unreadable", null, "warning", true]
+    ]) {
+        if (response === null) fs.rmSync(unit);
+        else fs.writeFileSync(unit, response);
+        const shown = value(folder, true);
+        states.add(shown.text);
+        assert.equal(shown.tone, tone, name + ": the fleet row reports the manager's state");
+        assert.equal(judge.statusWrite(judged, {}, "setupFleet", shown).ok, true, name + ": the manifest accepts the row");
+        const request = plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupFleet: shown }, "setupFleet"));
+        assert.equal(request.ok ? request.name : null, repair ? "repair-watch" : null, name + ": the row opens only the repair action where needed");
+    }
+    assert.equal(states.size, 4, "Setup distinguishes a running, stopped, missing and unreadable watch");
+    fs.writeFileSync(unit, loaded("active", path.join(scratch, "Old Home")));
+    const otherHome = value(folder, true);
+    assert.notEqual(otherHome.tone, "ok", "an active watch for another home does not cover the selected home");
+    assert.equal(otherHome.action, "repairWatch", "a watch for another home can be repaired");
+    assert.equal(fs.existsSync(installerCalls), false, "reading a watch state never runs its installer");
+
+    const lastManagerCalls = fs.readFileSync(managerCalls, "utf8");
+    fs.rmSync(role);
+    const roleUnread = value(folder, false);
+    assert.equal(roleUnread.tone, "warning", "an unreadable role cannot confirm fleet setup");
+    assert.equal(judge.statusWrite(judged, {}, "setupFleet", roleUnread).ok, true, "the manifest accepts an unreadable role");
+    assert.equal(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupFleet: roleUnread }, "setupFleet").ok, false,
+        "an unreadable role cannot offer a repair");
+    assert.equal(fs.readFileSync(managerCalls, "utf8"), lastManagerCalls, "an unreadable role does not query the watch");
 }
 // The Agent fleet row over JUDGED, a judged manifest: hidden with no home,
 // done with the home's mail tool, else, beside a Home folder step that is

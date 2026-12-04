@@ -12,8 +12,9 @@
 //           history that holds the private env file, the checkout,
 //           `kendex guard install`, init's state folder, then
 //           `jarvis-session main-host --set` with the main the user typed
-//           in the clone's screen, read back with --get. The package's
-//           setting is the one place the role lives; VGS keeps no copy.
+//           in the clone's screen, read back with --get, then the package's
+//           standing watch installer
+//   repair-watch runs the same installer for a selected satellite home
 //   repair  refreshes the home's packages through kendex: Repair and the
 //           package update alike
 //   plan    prints the steps setup or a clone runs, one command a line,
@@ -31,8 +32,8 @@
 // terminal once each ends.
 // Every refusal is one keyed line, `jarvis: fleet-setup=<key> ...`, on
 // stderr, and exits 1: arguments exits 2, and credentials-committed 3, so
-// the TUI can say that nothing of the main home stayed. Success is read back from the
-// home, never taken from an exit.
+// the TUI can say that nothing of the main home stayed. A clone that kept
+// the home and main setting but could not install the watch exits 4.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -65,6 +66,10 @@ const CLONE_SOURCE = /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]{0,1023}$/;
 // The private env file kendex makes in a home (home-layout.md): it holds
 // credentials and never travels in the clone.
 const PRIVATE_ENV = ".env.local";
+const WATCH_COMMAND = path.join(path.dirname(Home.SESSION_COMMAND), "watch-loop");
+const WATCH_UNIT = "jarvis-watch.service";
+// Both status probes fit within LocalRuntime's 10-second read deadline.
+const WATCH_PROBE_MS = 3000;
 // The bound of a git probe: a recovery bound, not a measured latency.
 const PROBE_MS = 30000;
 // A step's bound: kendex fetches the marketplace and git the clone.
@@ -80,6 +85,8 @@ function environment(source, extra = []) {
 function locked(tree, folder, verb, args, source, signal) {
     // The clone hands the user's SSH agent to git clone.
     const env = environment(source, verb === "clone-worker" ? ["SSH_AUTH_SOCK"] : []);
+    if ((verb === "clone-worker" || verb === "repair-watch-worker") && source.DBUS_SESSION_BUS_ADDRESS)
+        env.DBUS_SESSION_BUS_ADDRESS = source.DBUS_SESSION_BUS_ADDRESS;
     const runtime = env.XDG_RUNTIME_DIR || "/run/user/" + process.getuid();
     return leased("host", [process.execPath, __filename, "--tree", tree, verb, folder, ...args], {
         env, cwd: path.dirname(folder), signal, terminal: true,
@@ -189,8 +196,8 @@ function sessionCommand(folder) {
 }
 
 // Each step a verb runs, as argv, for the step itself and for the plan the
-// TUI shows: one source for both. SESSION is the session command, absolute
-// when it runs and relative to the home in the plan.
+// TUI shows: one source for both. Package commands are absolute when they
+// run and relative to the home in the plan.
 const STEPS = {
     gitInit: folder => ["git", "-C", folder, "init"],
     add: () => ["kendex", ...ADD],
@@ -198,7 +205,8 @@ const STEPS = {
     clone: (source, folder) => ["git", "clone", "--no-checkout", "--", source, folder],
     checkout: folder => ["git", "-C", folder, "reset", "--hard", "--quiet", "HEAD"],
     guard: () => ["kendex", "guard", "install"],
-    mainHost: (session, main, folder) => [session, "main-host", "--set", main, "--home", folder]
+    mainHost: (session, main, folder) => [session, "main-host", "--set", main, "--home", folder],
+    watch: (program, folder) => [program, "install", "--home", folder]
 };
 
 // Refuse a clone from SOURCE for a computer that forwards to MAIN unless
@@ -208,15 +216,15 @@ function cloneArguments(source, main) {
     if (typeof main !== "string" || main === "" || /[\x00-\x1f\x7f]/.test(main)) fail("main-host-unset");
 }
 
-// The steps the TUI shows before the user confirms: `new`, or `clone`
-// with its SOURCE and MAIN.
+// The steps the TUI shows before the user confirms setup, clone or repair.
 function plan(folder, [mode, source, main]) {
     const session = Home.SESSION_COMMAND;
     if (mode === "new" && source === undefined) return [STEPS.gitInit(folder), STEPS.add(), STEPS.init(session, folder)];
+    if (mode === "watch" && source === undefined) return [STEPS.watch(WATCH_COMMAND, folder)];
     if (mode !== "clone" || main === undefined) return fail("arguments");
     cloneArguments(source, main);
     return [STEPS.clone(source, folder), STEPS.checkout(folder), STEPS.guard(), STEPS.init(session, folder),
-        STEPS.mainHost(session, main, folder)];
+        STEPS.mainHost(session, main, folder), STEPS.watch(WATCH_COMMAND, folder)];
 }
 
 // Run the package's init in FOLDER with its output piped: its JSON report
@@ -246,6 +254,82 @@ function readBack(folder) {
     }
     if (Home.mailTool(folder) === null) fail("still-missing cause=mail-tool");
     sessionCommand(folder);
+}
+
+// The package main-host reader reports the value it keeps, never the
+// contents of the private settings file (session.py main_host).
+async function storedMainHost(session, folder, { env, signal, terminal, deadline }) {
+    const stored = await leased("outer", [session, "main-host", "--get", "--home", folder],
+        { cwd: folder, env, signal, terminal, deadline, output: "pipe" });
+    if (terminal && stored.stderr) process.stderr.write(stored.stderr);
+    if (stored.kind !== "exited") fail("main-host-read cause=" + stored.reason);
+    if (stored.code !== 0) fail("main-host-read cause=exit=" + stored.code);
+    let report;
+    try { report = JSON.parse(stored.stdout); } catch {}
+    if (typeof report?.JARVIS_MAIN_HOST !== "string") fail("main-host-read cause=unparseable");
+    return report;
+}
+
+function watchProgram(folder) {
+    let parent;
+    try {
+        parent = Home.directory(folder, path.dirname(WATCH_COMMAND));
+        const found = fs.lstatSync(require("./Core.js").anchored().child(parent, path.basename(WATCH_COMMAND)));
+        if (!found.isFile() || !(found.mode & fs.constants.S_IXUSR)) fail("watch-install cause=command-not-executable");
+        return path.join(folder, WATCH_COMMAND);
+    } catch (error) {
+        const cause = /^jarvis: home=([a-z-]+)$/.exec(error.message)?.[1] || error.code;
+        if (cause === undefined) throw error;
+        fail("watch-install cause=command-" + cause);
+    } finally {
+        if (parent !== undefined) fs.closeSync(parent);
+    }
+}
+
+function installWatch(folder, signal) {
+    const env = environment(process.env, ["DBUS_SESSION_BUS_ADDRESS"]);
+    // watch.py install owns the user unit and only succeeds once it is active.
+    return step(STEPS.watch(watchProgram(folder), folder), { cwd: folder, env, signal, key: "watch-install" });
+}
+
+async function watchStatus(folder) {
+    if (folder === null) return null;
+    const env = environment(process.env, ["DBUS_SESSION_BUS_ADDRESS"]);
+    let home;
+    try {
+        Home.judge(folder);
+        home = fs.realpathSync.native(folder);
+    } catch (error) {
+        if (/^jarvis: home=/.test(error.message) || error.code === "ENOENT") return null;
+        throw error;
+    }
+    let report;
+    try {
+        report = await storedMainHost(sessionCommand(folder), folder, { env, deadline: WATCH_PROBE_MS });
+    } catch (error) {
+        if (/^jarvis: fleet-setup=(?:session-command|main-host-read) cause=/.test(error.message)) return "role-unread";
+        throw error;
+    }
+    if (report.JARVIS_MAIN_HOST === "") return null;
+    // main-host --get returns the saved string. Use watch.py role's
+    // DEST:/abs/home form, with a printable path as Python defines it
+    // (all categories except Other and Separator, plus ASCII space).
+    if (!/^[^\p{White_Space}\x1c-\x1f:/-][^\p{White_Space}\x1c-\x1f:/]*:\/(?:[^\p{C}\p{Z}]| )*$/u
+        .test(report.JARVIS_MAIN_HOST)) return "role-unread";
+    // systemctl(1) show prints machine-readable Name=Value properties.
+    // The package template sets WorkingDirectory to the home it installed.
+    const unit = cp.spawnSync("systemctl", ["--user", "--property=LoadState,ActiveState,WorkingDirectory", "show", "--", WATCH_UNIT],
+        { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: WATCH_PROBE_MS, killSignal: "SIGKILL", maxBuffer: 1 << 14 });
+    if (unit.error || unit.status !== 0) return "unavailable";
+    const fields = Object.fromEntries(unit.stdout.split("\n")
+        .map(line => /^(LoadState|ActiveState|WorkingDirectory)=(.*)$/.exec(line))
+        .filter(Boolean).map(([, key, value]) => [key, value]));
+    if (fields.LoadState === "not-found") return "absent";
+    if (fields.LoadState !== "loaded" || !path.isAbsolute(fields.WorkingDirectory || "")) return "unavailable";
+    if (path.resolve(fields.WorkingDirectory) !== home) return "absent";
+    if (fields.ActiveState === "active") return "running";
+    if (fields.ActiveState === "inactive" || fields.ActiveState === "failed") return "stopped";
+    return "unavailable";
 }
 
 /**
@@ -342,19 +426,28 @@ async function cloneHome(folder, source, main, signal) {
     await initialize(folder, env, signal);
     const session = sessionCommand(folder);
     await step(STEPS.mainHost(session, main, folder), { cwd: folder, env, signal, key: "main-host-failed" });
-    // The package's own reader of the setting it stored (main-host --get,
-    // skills/jarvis/scripts/lib/session.py main_host, kendex 6c00d3e19).
-    const stored = await leased("outer", [session, "main-host", "--get", "--home", folder],
-        { cwd: folder, env, signal, terminal: true, output: "pipe" });
-    if (stored.stderr) process.stderr.write(stored.stderr);
-    if (stored.kind !== "exited") fail("main-host-read cause=" + stored.reason);
-    if (stored.code !== 0) fail("main-host-read cause=exit=" + stored.code);
-    let report = null;
-    try { report = JSON.parse(stored.stdout); } catch {}
-    if (report === null || typeof report !== "object" || typeof report.JARVIS_MAIN_HOST !== "string") fail("main-host-read cause=unparseable");
+    const report = await storedMainHost(session, folder, { env, signal, terminal: true });
     // A read that succeeded and holds another value: the setting was not kept.
     if (report.JARVIS_MAIN_HOST !== main) fail("main-host-unset cause=read-back");
     readBack(folder);
+    try { await installWatch(folder, signal); }
+    catch (error) {
+        if (!error.message.startsWith("jarvis: fleet-setup=watch-install cause=")) throw error;
+        process.stderr.write(error.message + "\n");
+        return 4;
+    }
+    return 0;
+}
+
+async function repairWatch(folder, signal) {
+    Home.judge(folder);
+    // The installer resolves --home to the enclosing repository. Require
+    // the selected folder itself to be that repository (watch.py home_root).
+    if (workTree(folder) !== real(folder)) fail("watch-install cause=not-home-root");
+    const report = await storedMainHost(sessionCommand(folder), folder,
+        { env: environment(process.env), signal, terminal: true });
+    if (report.JARVIS_MAIN_HOST === "") fail("watch-install cause=satellite-required");
+    await installWatch(folder, signal);
     return 0;
 }
 
@@ -408,16 +501,17 @@ async function worker(verb, folder, rest) {
     return cancellable(async signal => {
         if (verb === "setup-worker") return await setupHome(folder, signal);
         if (verb === "clone-worker") return await cloneHome(folder, rest[0], rest[1], signal);
+        if (verb === "repair-watch-worker") return await repairWatch(folder, signal);
         Home.repairResult(folder, { kind: "running" });
         return await repairPackage(folder, signal);
     });
 }
 
 // The numbers of arguments after the setting each verb may take: plan
-// takes new, or clone with its source and main; clone and its worker take
+// takes new, watch, or clone with its source and main; clone and its worker take
 // the source and the main the user typed.
 const VERBS = { status: [0], folder: [0], tool: [0], session: [0], ready: [0], plan: [1, 3], setup: [0], clone: [2], "repair-status": [0], repair: [0],
-    "setup-worker": [0], "clone-worker": [2], "repair-worker": [0] };
+    "setup-worker": [0], "clone-worker": [2], "repair-worker": [0], "repair-watch": [0], "repair-watch-worker": [0] };
 
 async function main() {
     const [flag, tree, verb, setting, ...rest] = process.argv.slice(2);
@@ -437,12 +531,12 @@ async function main() {
         process.stdout.write(JSON.stringify({ kind, folder, lastRepair: Home.repairResult(folder) }) + "\n");
         return 0;
     }
-    if (verb === "setup" || verb === "clone" || verb === "repair") {
+    if (verb === "setup" || verb === "clone" || verb === "repair" || verb === "repair-watch") {
         if (folder === null) fail("home-unchosen");
         return cancellable(async signal => {
             // The lock's working folder is the home's parent: the home
             // itself may not exist before setup or a clone.
-            if (verb !== "repair") fs.mkdirSync(path.dirname(folder), { recursive: true });
+            if (verb === "setup" || verb === "clone") fs.mkdirSync(path.dirname(folder), { recursive: true });
             const result = await locked(tree, folder, verb + "-worker", rest, process.env, signal);
             if (result.kind !== "exited") fail(result.reason);
             if (result.code === 75) fail("busy");
@@ -469,7 +563,7 @@ async function main() {
         const { load } = require(path.join(tree, "bin/lib/qml-library.js"));
         const PageReference = load(path.join(tree, "shell/Commons/PageReference.js"));
         const Gate = load(path.join(__dirname, "../SetupGate.js"), { "qs.Commons 1.0": { PageReference } });
-        process.stdout.write(JSON.stringify(Gate.fleetStep(folder, tool)) + "\n");
+        process.stdout.write(JSON.stringify(Gate.fleetStep(folder, tool, await watchStatus(folder))) + "\n");
         return 0;
     }
     const found = verb === "folder" ? folder : tool;
