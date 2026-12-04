@@ -87,6 +87,9 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   expect_poll "Nord's recorded catalog is ready" ready vpn_nord_shot_phase
   if [[ $automatic == true ]]; then
     expect "United States starts the country list" 228 vpn_nord_shot_first_country
+    if tree_has shell/plugins/vgs.vpn/VpnLogic.js 'countryId: place?.countryId'; then
+      expect_poll "the picker starts on the current country" '"United States"' vpn_shot_read window Select vpn-nord-country currentText
+    fi
     vpn_nord_shot_press vpn-nord-country || { fail "the country field could not be pressed"; return 1; }
     expect_poll "the searchable list opens" true vpn_shot_read window Select vpn-nord-country listOpen
     take "vpn-$mode-nord-country-list"
@@ -105,7 +108,9 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   vpn_shot_record "vpn-$mode-nord-city" "$mode"
   take "vpn-$mode-nord-city"
   type_keys -k Escape || fail "closing the Nord picker by Escape failed"
-  expect_poll "the Nord picker closes without applying a city" false vpn_shot_read window Dialog vpn-nord-picker visible
+  local closed=false
+  if tree_has shell/plugins/vgs.vpn/NordSection.qml 'sourceComponent: locationDialog'; then closed=absent; fi
+  expect_poll "the Nord picker closes without applying a city" "$closed" vpn_shot_read window Dialog vpn-nord-picker visible
   expect "System closes before the Nord flyout shot" ok ipc shell hide window vgs.system
   settings_open=false
   click_centre "$(bar_key)" vgs.vpn || { fail "the VPN widget could not be pressed"; return 1; }

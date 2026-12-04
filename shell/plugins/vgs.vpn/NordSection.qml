@@ -16,12 +16,12 @@ Section {
     property int regionId: 0
     property int cityId: 0
     signal replied(string reply, string refusal)
-    readonly property real dialogHeight: picker.implicitHeight
+    readonly property real dialogHeight: picker.item?.implicitHeight ?? 0
     readonly property var state: (shell === null ? null : shell.status.values.nordState)
         || { phase: "closed", problem: "", suggestionProblem: "", targetRefused: false }
     readonly property var schema: shell === null ? ({}) : shell.manifest.schema
-    readonly property var profile: shell === null || !shell.status.values.nordProfile
-        ? { uuid: "", location: "", problem: "" } : shell.status.values.nordProfile
+    readonly property var profile: (shell === null ? null : shell.status.values.nordProfile)
+        || { uuid: "", location: "", countryId: 0, problem: "" }
     readonly property var choices: shell === null || !Array.isArray(shell.status.values.nordProfiles) ? [] : shell.status.values.nordProfiles
     readonly property string saved: typeof shell?.settings?.nordProfile === "string" ? shell.settings.nordProfile : Logic.NORD_AUTOMATIC
     readonly property int profileIndex: choices.findIndex(row => row.value === (saved === "" ? Logic.NORD_NONE : saved))
@@ -40,7 +40,7 @@ Section {
             if (typeof at.reveal === "function") return at;
         return null;
     }
-    function revealPicker() { if (opened && scrollHost !== null) scrollHost.reveal(picker); }
+    function revealPicker() { if (opened && scrollHost !== null && picker.item !== null) scrollHost.reveal(picker.item); }
     onVisibleChanged: if (!visible) close(false)
 
     objectName: "vpn-nord-section"
@@ -67,7 +67,6 @@ Section {
         if (reply !== "ok") return;
         opened = true;
         syncPicker();
-        Qt.callLater(() => { root.revealPicker(); picker.takeFocus(); });
     }
     function close(restore) {
         if (!opened) return;
@@ -82,8 +81,11 @@ Section {
         if (state.phase === "done") { close(); return; }
         // Status copies a key on access. Snapshot the catalog once, rather
         // than copying and sorting it again when suggestion state changes.
-        if (catalog === null && state.phase === "ready")
+        if (catalog === null && state.phase === "ready") {
             catalog = { kind: "ready", rows: shell.status.values.nordCountries };
+            const current = catalog.rows.find(row => row.id === profile.countryId);
+            if (current !== undefined && countryId === 0) chooseScope(current.id, 0);
+        }
         const city = state.suggestion;
         if (city && cityId === 0 && city.countryId === countryId && city.requestedRegion === regionId) {
             regionId = city.regionId;
@@ -98,7 +100,7 @@ Section {
         visible: root.showProfile
         inline: true
         label: root.schema.nordProfile === undefined ? "" : root.schema.nordProfile.label
-        hint: root.schema.nordProfile === undefined ? "" : root.schema.nordProfile.description
+        info: root.schema.nordProfile === undefined ? "" : root.schema.nordProfile.info || ""
         Select {
             objectName: "vpn-nord-profile"
             model: root.choices
@@ -113,21 +115,30 @@ Section {
             }
         }
     }
-    Label {
+    Field {
         width: root.width
-        visible: root.profile.uuid !== ""
-        role: "body"
-        text: root.profile.location || "Location unknown"
-        wrapMode: Text.Wrap
-    }
-    RowAction {
-        id: change
-        objectName: "vpn-nord-location"
-        text: "Change location"
-        disabledReason: root.profileIndex < 0 ? "This profile is no longer saved. Set another profile."
-            : root.profile.uuid === "" ? root.profile.kind === "checking" ? "Checking NordVPN profiles…" : root.profile.problem || "A NordVPN profile is required."
-            : root.changing ? "Wait for the location change to finish." : ""
-        onClicked: root.show()
+        inline: true
+        label: "Location"
+        Column {
+            width: parent.width
+            spacing: Theme.field.gap
+            Label {
+                width: parent.width
+                role: "value"
+                textFormat: Text.PlainText
+                text: root.profile.location || (root.profile.kind === "checking" ? "Finding location…" : root.profile.uuid === "" ? "No NordVPN profile" : "Location unknown")
+                wrapMode: Text.Wrap
+            }
+            RowAction {
+                id: change
+                objectName: "vpn-nord-location"
+                text: "Change location"
+                disabledReason: root.profileIndex < 0 ? "This profile is no longer saved. Set another profile."
+                    : root.profile.uuid === "" ? root.profile.kind === "checking" ? "Checking NordVPN profiles…" : root.profile.problem || "A NordVPN profile is required."
+                    : root.changing ? "Wait for the location change to finish." : ""
+                onClicked: root.show()
+            }
+        }
     }
     Callout {
         width: root.width
@@ -136,34 +147,48 @@ Section {
         text: root.profile.problem
     }
     Callout {
-        level: "raised"
         width: root.width
         visible: !root.opened && root.problem !== ""
         tone: "danger"
         text: root.problem
     }
-    Scrim {
+    Loader {
         parent: root.overlayHost
-        visible: root.opened
-        radius: root.overlayCorner
-        onClicked: picker.takeFocus()
+        anchors.fill: parent
+        active: root.opened
+        visible: active
+        // GlassSurface reads the overlay host's direct children.
+        readonly property bool scrim: true
+        readonly property bool overContent: active
+        sourceComponent: Scrim {
+            radius: root.overlayCorner
+            onClicked: if (picker.item !== null) picker.item.takeFocus()
+        }
     }
-    Dialog {
+    Loader {
         id: picker
         parent: root.overlayHost
-        objectName: "vpn-nord-picker"
-        visible: root.opened
+        active: root.opened
         z: 1
-        width: Math.min(implicitWidth, parent.width)
         anchors.horizontalCenter: parent.horizontalCenter
-        // The body can extend below its viewport. Keep the dialog beside
-        // the visible action, as the profile prompts do, not at the body's
-        // off-screen centre.
+        // Keep the dialog beside the visible action in a scrolling body.
         readonly property real anchorY: change.mapToItem(parent, 0, change.height / 2).y
         y: Math.max(0, Math.min(parent.height - height, anchorY - height / 2))
-        availableHeight: root.scrollHost === null ? parent.height : root.scrollHost.height
-        onHeightChanged: if (root.opened) Qt.callLater(root.revealPicker)
         onYChanged: if (root.opened) Qt.callLater(root.revealPicker)
+        onLoaded: Qt.callLater(() => {
+            if (picker.item === null) return;
+            root.revealPicker();
+            picker.item.takeFocus();
+        })
+        sourceComponent: locationDialog
+    }
+    Component {
+        id: locationDialog
+        Dialog {
+        objectName: "vpn-nord-picker"
+        width: Math.min(implicitWidth, root.overlayHost.width)
+        availableHeight: root.scrollHost === null ? root.overlayHost.height : root.scrollHost.height
+        onHeightChanged: if (root.opened) Qt.callLater(root.revealPicker)
         title: "NordVPN location"
         initialFocus: countriesField
         tabItems: [countriesField, regionsField, citiesField]
@@ -183,7 +208,6 @@ Section {
             text: root.problem
         }
         Callout {
-            level: "raised"
             width: parent.width
             visible: (root.state.suggestionProblem || "") !== ""
             tone: "warning"
@@ -204,8 +228,8 @@ Section {
                 disabledReason: root.changing ? "Wait for the location change to finish." : ""
                 Accessible.name: "Country: " + currentText
                 onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.countryId)); root.chooseScope(model[index].id, 0); }
+                }
             }
-        }
         Field {
             width: parent.width
             visible: root.regions.length > 0
@@ -237,6 +261,7 @@ Section {
                 Accessible.name: "City: " + currentText
                 onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.cityId)); root.cityId = model[index].id; }
             }
+        }
         }
     }
     Connections {

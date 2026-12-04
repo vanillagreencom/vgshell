@@ -384,10 +384,11 @@ FocusScope {
             actionText: root.answering ? "Import a VPN file" : ""
             onActivated: root.importFile()
         }
-        RowAction {
+        Button {
             objectName: "vpn-editor-add-empty"
             visible: empty.visible && root.answering
             anchors.horizontalCenter: parent.horizontalCenter
+            variant: "secondary"
             text: "Add with connection editor"
             onClicked: root.editor("create", "")
         }
@@ -422,32 +423,23 @@ FocusScope {
             active: !root.expanded
             sourceComponent: profileList
         }
-        Column {
+        Flow {
             width: parent.width
             visible: root.listed
-            spacing: Theme.field.gap
-            RowActions {
-                width: parent.width
-                RowAction {
-                    id: importAction
-                    objectName: "vpn-import"
-                    text: "Import a VPN file"
-                    onClicked: root.importFile()
-                }
-                RowAction {
-                    objectName: "vpn-editor-add"
-                    visible: root.expanded
-                    text: "Add with connection editor"
-                    onClicked: root.editor("create", "")
-                }
+            spacing: Theme.stack.inline
+            Button {
+                id: importAction
+                objectName: "vpn-import"
+                variant: "secondary"
+                text: "Import a VPN file"
+                onClicked: root.importFile()
             }
-            Label {
-                objectName: "vpn-import-hint"
-                width: parent.width
+            Button {
+                objectName: "vpn-editor-add"
                 visible: root.expanded
-                role: "hint"
-                text: "Imports WireGuard (.conf) and OpenVPN (.ovpn) files"
-                wrapMode: Text.Wrap
+                variant: "secondary"
+                text: "Add with connection editor"
+                onClicked: root.editor("create", "")
             }
         }
         Item {
@@ -501,7 +493,7 @@ FocusScope {
             Field {
                 width: parent.width
                 label: "Check every"
-                hint: "While the VPN flyout and this section are closed"
+                info: "This interval applies while VPN Settings and the VPN flyout are closed."
                 inline: true
                 Select {
                     objectName: "vpn-poll"

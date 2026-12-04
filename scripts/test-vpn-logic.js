@@ -257,6 +257,7 @@ function nordLocationSuite(logic) {
         const resolved = logic.nordProfile(listing, details, saved, source);
         assert.deepEqual([resolved.kind, resolved.uuid, resolved.reason].slice(0, expected.length), expected, name);
         assert.equal(resolved.location, resolved.uuid === HOME ? "Phoenix, United States" : "", name);
+        if (resolved.uuid) assert.equal(resolved.countryId, resolved.uuid === HOME ? 228 : 0, name);
     }
     // Both shipped settings surfaces start with the service's offers. The
     // manager's first offer is the empty setting; None must come first.
@@ -488,7 +489,8 @@ function nordCatalogLifetime(logic, source = nordSectionSource) {
     const owner = {
         get shell() { return { status: { get values() { return { get nordCountries() { reads++; return plain(base); } }; } } }; },
         opened: false, catalog: null, state: { phase: "ready" }, openId: "view",
-        countryId: 228, regionId: 0, cityId: 0, replied() {}, call() { return "ok"; }
+        profile: { countryId: 228 }, countryId: 0, regionId: 0, cityId: 0, replied() {}, call() { return "ok"; },
+        chooseScope(country, region) { this.countryId = country; this.regionId = region; }
     };
     for (const [name, params] of [["syncPicker", ""], ["close", "restore"]]) {
         const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
@@ -506,6 +508,7 @@ function nordCatalogLifetime(logic, source = nordSectionSource) {
     owner.syncPicker();
     const snapshot = owner.catalog;
     assert.equal(reads, 1);
+    assert.equal(owner.countryId, 228, "the picker starts on the saved peer's country");
     assert.equal(logic.nordChoices(snapshot, []).rows[0].id, 228);
     owner.state = { phase: "ready", suggestion: { countryId: 228, requestedRegion: 0, regionId: 44, cityId: 8741960 } };
     owner.syncPicker();

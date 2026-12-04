@@ -167,7 +167,9 @@ notice_banner_vpn() {
   [[ $failures == "$before" ]] || return 1
   notice_banner_show nord-dialog window vgs.vpn "$message" 'window:System Settings'
   type_keys -k Escape || { fail "Escape did not close the Nord picker"; return 1; }
-  expect_poll "the Nord picker closes" false vpn_shot_read window Dialog vpn-nord-picker visible
+  local closed=false
+  if tree_has shell/plugins/vgs.vpn/NordSection.qml 'sourceComponent: locationDialog'; then closed=absent; fi
+  expect_poll "the Nord picker closes" "$closed" vpn_shot_read window Dialog vpn-nord-picker visible
   notice_banner_reveal window vgs.system Callout "$message" || { fail "the Nord section banner is unreadable"; return 1; }
   notice_banner_show nord-section window vgs.vpn "$message" 'window:System Settings'
   expect "System Settings closes after the VPN notices" ok ipc shell hide window vgs.system

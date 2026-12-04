@@ -418,6 +418,7 @@ T.AbstractButton {
                         id: search
                         objectName: "select-search"
                         variant: "search"
+                        searchUnderline: false
                         leadingIcon: "search"
                         placeholderText: "Search"
                         Accessible.name: placeholderText

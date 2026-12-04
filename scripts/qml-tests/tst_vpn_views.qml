@@ -147,11 +147,12 @@ Item {
             compare(row(root.home).iconName, "shield-check");
             compare(row(root.office).iconName, "shield");
             verify(named("vpn-updates") !== null, "the Updates section shows");
-            verify(named("vpn-import-hint") !== null, "the import hint shows");
+            verify(named("vpn-import-hint") === null, "the import explanation is not a separate hint");
             verify(named("vpn-empty") === null, "no empty state with profiles");
             const profilesSection = named("vpn-profiles");
             const info = semanticLabelItems(profilesSection).find(item => item.info !== "") || null;
             verify(info !== null, "the Profiles section has its info button");
+            verify(info.info.indexOf("WireGuard .conf") !== -1 && info.info.indexOf("OpenVPN .ovpn") !== -1);
             compare(info.title, profilesSection.infoTitle);
             verify(info.title !== profilesSection.title, "the dialog is titled apart from the section");
         }

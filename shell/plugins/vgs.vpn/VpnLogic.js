@@ -87,19 +87,23 @@ function nordInventory(code, text) {
         const country = row?.country;
         const city = placeName(country?.city?.name);
         const name = placeName(country?.name);
-        if (nordId(row?.id) && city && name) locations[row.id] = city + ", " + name;
+        if (nordId(row?.id) && nordId(country?.id) && city && name)
+            locations[row.id] = { text: city + ", " + name, countryId: country.id };
     }
     const byHost = Object.create(null);
     for (const row of inventory.servers) {
         if (!isPlain(row) || !nordAddress(row.station) || typeof row.hostname !== "string"
             || typeof row.ipv6_station !== "string" || (row.ipv6_station !== "" && !nordAddress(row.ipv6_station))
             || !Array.isArray(row.location_ids)) return nordLookupFailure(0);
-        const labels = row.location_ids.map(id => locations[id]);
-        const label = labels.length > 0 && labels[0] && labels.every(name => name === labels[0]) ? labels[0] : "";
+        const places = row.location_ids.map(id => locations[id]);
+        const first = places[0];
+        const place = first && places.every(p => p?.countryId === first.countryId && p.text === first.text) ? first : null;
         for (const host of [row.station, row.ipv6_station, row.hostname]) {
             if (host === "") continue;
             const key = host.toLowerCase();
-            byHost[key] = byHost[key] === undefined || byHost[key] === label ? label : "";
+            const previous = byHost[key];
+            if (previous === undefined) byHost[key] = place;
+            else if (previous?.countryId !== place?.countryId || previous?.text !== place?.text) byHost[key] = null;
         }
     }
     return { kind: "ready", hosts: byHost };
@@ -109,7 +113,10 @@ function nordProfile(profiles, details, saved, inventory) {
     const rows = profiles.rows.filter(row => row.type === "wireguard");
     const match = row => inventory.kind === "ready" ? inventory.hosts[details?.[row.uuid]?.nordHost || ""] : undefined;
     const empty = (kind, reason) => ({ kind, reason, uuid: "", name: "", location: "" });
-    const found = (kind, row) => ({ kind, uuid: row.uuid, name: row.name, location: match(row) || "" });
+    const found = (kind, row) => {
+        const place = match(row);
+        return { kind, uuid: row.uuid, name: row.name, location: place?.text || "", countryId: place?.countryId || 0 };
+    };
     if (saved === "") return empty("none", "manual");
     if (saved !== NORD_AUTOMATIC) {
         const row = rows.find(candidate => candidate.uuid === saved);

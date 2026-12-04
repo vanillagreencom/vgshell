@@ -307,7 +307,7 @@ vpn_failure() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=js
 # Whether the published change in flight says a password went with it.
 vpn_action_password() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; a=(json.load(sys.stdin).get("profiles") or {}).get("action"); print(json.dumps(None if a is None else a.get("password")))'; }
 vpn_tooltip() { ipc smoke readDescendant "$(bar_key)" vgs.vpn BarItem tooltip; }
-vpn_flyout_shown() { [[ $(ipc smoke instanceGeometry panel vgs.vpn) != absent ]] && echo shown || echo hidden; }
+vpn_flyout_shown() { ipc_visibility shown hidden smoke instanceGeometry panel vgs.vpn; }
 # `pane` while the shown prompt and the shown Scrim are children of the
 # flyout's Pane and the Scrim covers the whole Pane, header and footer
 # included; else `elsewhere` with what was found.
@@ -451,10 +451,10 @@ vpn_expand() { # LABEL UUID NAME
 vpn_dialog_press() { click_item "window:System Settings" window vgs.vpn Button "$1"; }
 vpn_pane_action_press() { # TEXT
   local shown
-  shown="$(ipc smoke revealText window vgs.system RowAction "$1")" || return 1
+  shown="$(ipc smoke revealText window vgs.system Button "$1")" || return 1
   [[ $shown =~ ^[0-9.]+$ ]] || return 1
   [[ $(view_at_rest window vgs.system "$1") == \{* ]] || return 1
-  click_item "window:System Settings" window vgs.vpn RowAction "$1"
+  click_item "window:System Settings" window vgs.vpn Button "$1"
 }
 vpn_import_press() { vpn_pane_action_press "Import a VPN file"; }
 vpn_editor_calls() { device_calls nm-connection-editor; }
@@ -1313,6 +1313,7 @@ expect_poll "the real flyout offers the location action" true vpn_named panel Ro
 expect_poll "the flyout has the kill switch setup fixture" true vpn_named panel RowAction vpn-kill-switch-setup visible
 expect_poll "Nord location and the kill switch both fit in the unscrolled flyout" true vpn_nord_first_view
 expect "the flyout closes before the editor changes the profile" ok ipc shell hide panel vgs.vpn
+expect_poll "the old flyout has closed before its toggle is clicked again" hidden vpn_flyout_shown
 vpn_nord_detail_reply different-endpoint || return 1
 vpn_dropdown_open "Nord after the editor"
 expect_poll "reopening the flyout rereads a same-UUID endpoint" '"no-match"' vpn_nord_status nordProfile reason

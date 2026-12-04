@@ -165,8 +165,8 @@ Item {
             catalog = Logic.nordCatalog(code, text);
             // Refuse the catalog rather than silently publishing a partial list.
             if (catalog.kind === "ready" && !controller.report("nordCountries", catalog.rows)) catalog = { kind: "refused" };
-            publish(catalog.kind === "ready" ? "ready" : "failed", catalog.kind === "ready" ? "" : Logic.nordProblem("catalog"));
             step = "";
+            publish(catalog.kind === "ready" ? "ready" : "failed", catalog.kind === "ready" ? "" : Logic.nordProblem("catalog"));
             return;
         }
         if (step === "suggestion") {

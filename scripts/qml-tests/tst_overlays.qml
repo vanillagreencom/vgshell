@@ -1911,6 +1911,7 @@ Item {
             root.triggered = -1;
             const input = openSearchableSelect();
             const list = selectList(searchable);
+            compare(input.searchUnderline, false);
             keyClick(Qt.Key_E);
             tryCompare(list, "count", 3);
             tryVerify(() => list.itemAtIndex(2) !== null);
