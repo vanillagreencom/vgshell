@@ -170,7 +170,7 @@ def exclusive_order(source=SOURCE):
         world.expect("running", "started")
         world.start("exclusive", "--exclusive")
         world.expect("exclusive", "waiting")
-        world.start("later")
+        world.start("later", "--tests", "rows:settings")
         world.expect("later", "waiting")
 
         world.finish("running")
@@ -240,17 +240,18 @@ def owner_fault_at_next_slot():
 
 def short_run_reserve():
     with fixture(width=2) as world:
-        world.record_duration("short-selection", 100, 700)
+        world.record_duration("trace:settings", 100, 700)
         world.record_duration("long-selection", 700, 1301)
+        world.record_duration("rows:theme", 1301, 1302)
         world.start("running")
         world.expect("running", "started")
         world.start("long", "--tests", "long-selection")
         world.expect("long", "waiting")
-        world.start("unrecorded")
+        world.start("unrecorded", "--tests", "trace:theme")
         world.expect("unrecorded", "waiting")
-        world.start("short", "--tests", "short-selection")
+        world.start("short", "--tests", "trace:settings")
         world.expect("short", "started")
-        world.start("next-short", "--tests", "short-selection")
+        world.start("next-short", "--tests", "trace:settings")
         world.expect("next-short", "waiting")
 
         world.finish("running")
@@ -259,7 +260,7 @@ def short_run_reserve():
         world.release("long")
         world.expect("long", "started")
 
-        world.clock(1901)
+        world.clock(1902)
         world.finish("short")
         world.release("unrecorded")
         world.expect("unrecorded", "waiting")
@@ -293,6 +294,38 @@ def cold_capture_reserve(source=SOURCE):
         world.release("slow-capture")
         world.expect("slow-capture", "started")
         world.finish("slow-capture")
+        world.finish_cleanly()
+
+
+def cold_rows_reserve(source=SOURCE):
+    with fixture(source, width=2) as world:
+        item = ("--item", "VGS-1")
+        world.record_duration("rows:slow", 100, 701)
+        world.start("running", *item, "--run-kind", "validation")
+        world.expect("running", "started")
+        world.start("earlier-validation", "--run-kind", "validation")
+        world.expect("earlier-validation", "waiting")
+        for name, options in (
+            ("batch", ("--tests", "rows:settings,bar")),
+            ("slow", ("--tests", "rows:slow")),
+            ("same-item", (*item, "--tests", "rows:other")),
+        ):
+            world.start(name, *options)
+            world.expect(name, "waiting")
+        world.start("first-row", "--tests", "rows:settings")
+        world.expect("first-row", "started")
+
+        world.finish("running")
+        world.release("batch")
+        world.expect("batch", "waiting")
+        world.release("earlier-validation")
+        world.expect("earlier-validation", "started")
+        world.finish("first-row")
+        world.finish("earlier-validation")
+        for name in ("batch", "slow", "same-item"):
+            world.release(name)
+            world.expect(name, "started")
+            world.finish(name)
         world.finish_cleanly()
 
 
@@ -341,9 +374,9 @@ def predict():
         world.start("exclusive", "--exclusive")
         world.expect("exclusive", "waiting")
         world.clock(224)
-        for key in ("unrecorded", "equal"):
-            world.start(key, "--tests", key)
-            world.expect(key, "waiting")
+        for name, key in (("unrecorded", "rows:settings"), ("equal", "equal")):
+            world.start(name, "--tests", key)
+            world.expect(name, "waiting")
         # Near fits at the queue decision. The full lock advances the clock
         # so the predicted end now equals long's, and it must wait.
         world.clock(225, at_lock="full")
@@ -422,7 +455,7 @@ for name, reading, held, rise_at_slot in [
 
 for case in (
     exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve,
-    cold_capture_reserve, capture_beside_validation, predict, width_and_item, slice_check,
+    cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
     case()
     print("  ok    admission " + case.__name__)
@@ -582,6 +615,25 @@ def check_rows(world):
         raise AssertionError("ignoring row refusal passed the Home starter check")
 
 
+def check_trace(world):
+    runner = world.tmp / "timing" / "trace.sh"
+    runner.parent.mkdir()
+    runner.write_text("#!/usr/bin/bash\nexit 0\n")
+    digest = sha256(runner.read_bytes()).hexdigest()
+
+    result, events = world.run("trace", world.tree, runner, digest)
+    assert result.returncode == 2 and not events, (result, events)
+
+    result, events = world.run("trace", world.tree, runner, digest, REFUSED)
+    assert result.returncode == 2, result
+    assert events == [["qml-smoke.sh", str(world.tree), ["--rows", REFUSED, "--list-rows"]]], events
+
+    result, events = world.run("trace", world.tree, runner, digest, ACCEPTED)
+    preflight, service = events
+    assert preflight == ["qml-smoke.sh", str(world.tree), ["--rows", ACCEPTED, "--list-rows"]], preflight
+    world.assert_service(result, service, "--tests", f"trace:{ACCEPTED}", "--", "/usr/bin/bash", str(runner))
+
+
 def check_tree_and_output(world):
     outside = world.root / "outside"
     outside.mkdir()
@@ -696,7 +748,7 @@ def check_batch_refuses_wrapper(world):
 
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
-    for case in (check_rows, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
+    for case in (check_rows, check_trace, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")
     check_batch_refuses_wrapper(world)

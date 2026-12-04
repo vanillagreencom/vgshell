@@ -8,7 +8,8 @@
 #                   ground=light|dark|busy glass-style=auto|light|dark|clear plugin-set=default info=LIST rev=REV
 #   laneshots ITEM WORKTREE SCRIPT SHA256 REV OUT_DIR LEDGER before|after|none SCENE [OPTION...]
 #     Options: info=LIST size=WxH scale=N mode=dark|light ground=light|dark|busy glass-style=auto|light|dark|clear
-#   trace ITEM WORKTREE SCRIPT SHA256
+#   trace ITEM WORKTREE SCRIPT SHA256 ROW[,ROW...]
+#     Declare the script's qml-smoke --rows selection for duration estimates.
 #   calibrate ITEM WORKTREE SHADER OUT_FILE [RUNS]
 #   measure ITEM WORKTREE SHADER
 #   qmlunit ITEM WORKTREE TEST[,TEST...]
@@ -52,6 +53,13 @@ check_seal() {
   [[ $kind != laneshots || -x $script ]] || fail 'bad script: laneshots runner must be executable'
   actual=$(sha256sum < "$script") || fail 'cannot read sealed script'
   [[ ${actual%% *} == "$expected" ]] || fail 'bad script: sha256 differs'
+}
+
+check_rows() {
+  local rows=$1
+  [[ $rows =~ ^[a-z0-9,-]+$ ]] || fail 'bad rows'
+  # A row that cannot run alone must not take a place in the queue.
+  (cd -- "$wt" && scripts/qml-smoke.sh --rows "$rows" --list-rows >/dev/null) || fail 'bad rows: qml-smoke refused the selection'
 }
 
 (( $# >= 3 )) || fail 'expected KIND ITEM TREE ARG...'
@@ -138,10 +146,8 @@ case $kind in
   rows)
     (( $# == 2 )) || fail 'rows needs ROWS LOG_DIR'
     rows=$1 out=$2
-    [[ $rows =~ ^[a-z0-9,-]+$ ]] || fail 'bad rows'
     check_scratch out "$out"
-    # A row that cannot run alone must not take a place in the queue.
-    (cd -- "$wt" && scripts/qml-smoke.sh --rows "$rows" --list-rows >/dev/null) || fail 'bad rows: qml-smoke refused the selection'
+    check_rows "$rows"
     mkdir -p -- "$out"
     cmd=("$wt/scripts/qml-smoke.sh" --rows "$rows" --log-dir "$out")
     gate+=(--tests "rows:$rows")
@@ -337,11 +343,13 @@ case $kind in
     cmd=("$wt/scripts/measure-shader.sh" --shader "$shader")
     ;;
   trace)
-    (( $# == 2 )) || fail 'trace needs SCRIPT SHA256'
-    script=$1 sum=$2
+    (( $# == 3 )) || fail 'trace needs SCRIPT SHA256 ROWS'
+    script=$1 sum=$2 rows=$3
     [[ $script == "$wt"/tmp/*/*.sh ]] || fail 'bad script'
     check_seal "$script" "$sum"
+    check_rows "$rows"
     cmd=(/usr/bin/bash "$script")
+    gate+=(--tests "trace:$rows")
     ;;
   *) fail 'bad kind' ;;
 esac

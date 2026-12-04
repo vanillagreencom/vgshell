@@ -77,6 +77,12 @@ ticket_key=$digest
 case $run_kind in
   capture) ticket_key=capture:$digest ;;
   validation) ticket_key=validation: ;;
+  '')
+    # A single named row can try the reserve on its first run.
+    if [[ $tests =~ ^rows:[abcdefghijklmnopqrstuvwxyz0123456789-]+$ ]]; then
+      ticket_key=rows:$digest
+    fi
+    ;;
 esac
 
 # Use the kernel's clock since boot so a wall-clock adjustment cannot
@@ -147,12 +153,13 @@ load_ready() {
 
 duration_for() {
   duration=0 short=0
-  local key=${1#capture:} reading
-  [[ -n $key && $1 != validation: ]] || return 0
-  if [[ ! -e $durations/$key ]]; then
-    # One named capture can try the reserve before it has a timing sample.
+  local key=${1##*:} reading
+  [[ -n $key ]] || return 0
+  if [[ -x $durations && ! -e $durations/$key ]]; then
     # The exclusive drain still needs a recorded finish forecast.
-    if [[ $1 == capture:* ]]; then short=1; fi
+    case $1 in
+      capture:*|rows:*) short=1 ;;
+    esac
   elif [[ -f $durations/$key ]] && read -r reading < "$durations/$key" && [[ $reading =~ ^[1-9][0-9]{0,9}$ ]]; then
     duration=$reading
     short=$(( duration <= 600 ))
