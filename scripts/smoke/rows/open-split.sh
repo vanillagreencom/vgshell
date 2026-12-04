@@ -19,7 +19,7 @@
 # under VPN, Power and Displays; the nested output draws at 1x. Each
 # shell of the harness copy opens nothing until the Themes service holds
 # its catalog answer, which its views draw.
-# Tailscale also takes the class ceilings, with its first status reply held
+# Tailscale takes its first-open ceilings with its first status reply held
 # in the device stand-in and flyout motion off for this scenario alone.
 # Its first paired frame must draw the named container and pending
 # indicator; after release it must draw the connected state. The control
@@ -45,28 +45,19 @@
 # the page's FirstView target and reveals it in its own turn (vgs.settings
 # PluginPage `open`), so the first view builds the row, every row above it
 # and the room below it, and the first frame shows the revealed page,
-# which must be what it shows once settled, as at every other place. No
-# class ceiling applies to that open: no reading of the target-first open
-# exists yet to set one from. An instance that builds through no
-# FirstView defers nothing and takes no content check
-# (scripts/smoke/open-split.py `content`).
-# The class ceilings apply to every other measured place: sync_ms at most
-# 460 and first_content_ms at most 380, each the highest reading of those
-# places in run tmp/dev-validate-20261121T103920Z-5534 (head b347f835d,
-# the nested sandbox at 1x on cachy, AMD Ryzen 9 9950X, 2026-11-21, world
-# CPU pressure 0.0-0.2 %) times 1.25, rounded up to 10 ms: System's sync
-# of 361 ms and its first content of 301 ms. harness.sh's
+# which must be what it shows once settled, as at every other place. An
+# instance that builds through no FirstView defers nothing and takes no
+# content check (scripts/smoke/open-split.py `content`).
+# Each named place has separate first-open and reopen ceilings for sync_ms
+# and first_content_ms, derived from the spread beside the table. harness.sh's
 # latency_pressure_check judges each figure by the world CPU pressure over
 # its open: an open above latency_pressure_limit is not measured, and one
-# whose pressure is unread fails. Its control: a copy whose FirstView
-# builds every shown part in its first view must take System opened on
-# Displays over one ceiling at or below that pressure, and above it is not
-# measured, never a pass; System read sync 484-541 ms and first content
-# 410-416 ms on the base tree (run 20261121T095055Z-1376923-11154). The
-# second control,
-# a System copy whose shell attachment runs a planted 300 ms busy wait,
-# must read attach_ms of at least 300. The row fails an open that answers
-# no ok and a reading missing a figure. Teardown probes hide System in
+# whose pressure is unread fails. Add Widget with 50 ms added during its
+# first build must exceed its sync ceiling at or below that pressure. A
+# System copy whose FirstView builds every part before its first frame
+# must also exceed a ceiling. A System copy with 300 ms planted during
+# attachment must read attach_ms of at least 300. The row fails an open
+# that answers no ok and a reading missing a figure. Teardown probes hide System in
 # the turn after its summon and while its views build, turn the Themes
 # plugin off while its panel builds (System is always on, and the Themes
 # panel builds in steps for over a second after its first frame), and
@@ -202,9 +193,44 @@ open_split_figure() { # READING_JSON FIGURE
 }
 # open_split_pressure READING_JSON: the world CPU pressure over the open.
 open_split_pressure() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cpu_some_pct"])' "$1"; }
-# The class ceilings, in ms; the header names their readings.
-open_split_sync_ceiling=460
-open_split_content_ceiling=380
+# Home calibration used scripts/qml-smoke.sh --rows open-split in
+# calib-1 through calib-5 on main e98adecd2, then proof-d58c/run-1 through
+# run-5 and scripts/validate range run 20261204T010942Z-12799 on the
+# product tree of main 5599a42d8. The proof-902a runs 1–4 used the
+# same product tree after the render refresh to main 4ca7b7688.
+# Four worlds ran at once on an AMD Ryzen 9 9950X, 2026-12-04 UTC, with
+# nested output at 1x and world CPU pressure at 0.0–0.5% over the
+# measured opens. The later row samples saw host load1 of 5.91–39.92.
+# The fixtures and QML cache are as described above. VGS-2826 holds the
+# raw readings. Each ceiling covers the maximum plus the measured range
+# or 10 ms, whichever is larger, rounded up to 5 ms. Add Widget's first
+# sync keeps 85 ms, covering its normal spread while rejecting the
+# planted 50 ms slowdown.
+# Each pair gives sync_ms then first_content_ms. The comments give the
+# measured ranges in that order. Tailscale has only the held first open.
+declare -A open_split_ceilings=(
+  [jarvis-chat:first]="445 210"  # 235–339 / 131–170
+  [jarvis-chat:reopen]="295 190"  # 178–236 / 124–156
+  [voice-settings:first]="1665 320"  # 825–1243 / 261–289
+  [voice-settings:reopen]="1830 485"  # 754–1291 / 259–371
+  [vpn-panel:first]="410 215"  # 307–357 / 161–186
+  [vpn-panel:reopen]="415 295"  # 269–342 / 154–224
+  [tailscale-panel:first]="270 150"  # 176–221 / 88–118
+  [system-displays:first]="540 370"  # 435–486 / 333–350
+  [system-displays:reopen]="500 475"  # 395–446 / 321–397
+  [pane-vpn:first]="335 65"  # 282–308 / 49–54
+  [pane-vpn:reopen]="360 65"  # 255–306 / 46–54
+  [pane-power:first]="195 75"  # 155–173 / 51–62
+  [pane-power:reopen]="175 130"  # 127–151 / 28–77
+  [pane-displays:first]="670 135"  # 351–510 / 55–94
+  [pane-displays:reopen]="495 100"  # 328–410 / 54–75
+  [add-widget:first]="85 70"  # 47–72 / 38–52
+  [add-widget:reopen]="50 90"  # 28–36 / 35–62
+  [themes-panel:first]="100 65"  # 73–85 / 46–52
+  [themes-panel:reopen]="100 125"  # 38–69 / 43–82
+  [theme-browser:first]="80 130"  # 34–56 / 57–92
+  [theme-browser:reopen]="45 85"  # 22–31 / 55–70
+)
 # open_split_content OFFSET KIND ID HOST_KEY: `held` when the open's first
 # frame shows its settled content and focus target, or the instance builds
 # through no FirstView, else the reader's verdict.
@@ -237,29 +263,61 @@ open_split_read() { # PLACE OPEN KIND ID OPEN_FN
     return 1
   fi
 }
-open_split_check_times() { # PLACE OPEN
-  local place="$1" open="$2" reading="$open_split_out/$1-$2.json" pressure
+open_split_check_times() { # PLACE OPEN [READING_JSON]
+  local place="$1" open="$2" reading="${3:-$open_split_out/$1-$2.json}" pressure sync_ceiling content_ceiling
+  local phase="${open%%-*}"
+  read -r sync_ceiling content_ceiling <<<"${open_split_ceilings[$place:$phase]-}"
   pressure="$(open_split_pressure "$reading")" || pressure=unread
-  latency_pressure_check open-split "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$open_split_sync_ceiling"
-  latency_pressure_check open-split "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$open_split_content_ceiling"
+  latency_pressure_check open-split "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$sync_ceiling"
+  latency_pressure_check open-split "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$content_ceiling"
 }
-# open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY [linked]: one
-# judged open: the class ceilings and the first frame's content. A linked
-# open, `linked` given, takes no ceiling, for the reason the header names.
-open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY [linked]
+# Run the ordinary first-open check on the planted reading. Keep its
+# verdict and failure tally private so the planted failure does not fail
+# the containing row. Require both measurements and the intended miss.
+open_split_expect_over() { # PLACE READING_JSON sync|either LABEL
+  local place="$1" reading="$2" required="$3" label="$4" trace="${2%.json}-verdict.log"
+  local counts failed skipped metric pressure result sync=result=unread content=result=unread sync_pressure=unread
+  if ! counts="$(
+    failures=0; behaviour_failures=0; not_measured_rows=()
+    smoke_check_fd=""
+    open_split_check_times "$place" first "$reading" >"$trace" 2>&1 || exit 1
+    printf '%s %s\n' "$failures" "${#not_measured_rows[@]}"
+  )"; then
+    fail "control: $label: the timing check could not run ($trace)"
+    return
+  fi
+  IFS=' ' read -r failed skipped <<<"$counts"
+  while IFS=' ' read -r metric _ pressure result; do
+    case "${metric%%=*}" in
+      "latency_${place}_first_sync_ms") sync="$result"; sync_pressure="${pressure#cpu_some_pct=}" ;;
+      "latency_${place}_first_first_content_ms") content="$result" ;;
+    esac
+  done <"$trace"
+  if [[ $sync == result=unmeasured && $content == result=unmeasured && $failed == 0 && $skipped == 2 ]]; then
+    not_measured open-split "control-$place-cpu_some_pct=$sync_pressure-above-$latency_pressure_limit"
+  elif [[ $sync =~ ^result=(within|over)$ && $content =~ ^result=(within|over)$ && $failed =~ ^[12]$ && $skipped == 0 &&
+          ( $sync == result=over || ( $required == either && $content == result=over ) ) ]]; then
+    ok "control: $label fails its timing check ($trace)"
+  else
+    fail "control: $label: want $required over, got sync=${sync#result=} first_content=${content#result=} failures=$failed unmeasured=$skipped ($trace)"
+  fi
+}
+# open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY: judge this
+# place's timing and first-frame content.
+open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
   local place="$1" open="$2"
-  if open_split_read "$place" "$open" "$3" "$4" "$5" && [[ -z ${7:-} ]]; then
+  if open_split_read "$place" "$open" "$3" "$4" "$5"; then
     open_split_check_times "$place" "$open"
   fi
   expect "open-split: $place $open: the first frame shows the settled content and its focus target" held \
     open_split_content "$open_split_offset" "$3" "$4" "$6"
 }
-# open_split_place PLACE KIND ID HOST_KEY OPEN_FN CLOSE_FN [linked]: the
+# open_split_place PLACE KIND ID HOST_KEY OPEN_FN CLOSE_FN: the
 # first open and two reopens, the surface destroyed after each.
-open_split_place() { # PLACE KIND ID HOST_KEY OPEN_FN CLOSE_FN [linked]
+open_split_place() { # PLACE KIND ID HOST_KEY OPEN_FN CLOSE_FN
   local open
   for open in first reopen-1 reopen-2; do
-    open_split_measure "$1" "$open" "$2" "$3" "$5" "$4" "${7:-}" || return 1
+    open_split_measure "$1" "$open" "$2" "$3" "$5" "$4" || return 1
     if ! "$6"; then fail "open-split: $1 $open: the close was refused"; return 1; fi
     expect_poll "open-split: $1 $open: the surface is destroyed before the next open" 0 ipc smoke pluginInstances "$4" "$3"
   done
@@ -385,7 +443,7 @@ open_split_jarvis() {
   open_split_place jarvis-chat window vgs.jarvis window open_split_chat_open open_split_chat_close || return 1
   expect "open-split: Jarvis Chat opens for its Voice settings link" ok ipc shell summon window vgs.jarvis '{}'
   expect_poll "open-split: Chat shows the Voice settings link under a speech-only voice" true ipc smoke readInstance window vgs.jarvis speechOnly
-  open_split_place voice-settings window vgs.settings window open_split_voice_open open_split_voice_close linked || return 1
+  open_split_place voice-settings window vgs.settings window open_split_voice_open open_split_voice_close || return 1
   expect "open-split: Jarvis Chat closes" ok ipc shell hide window vgs.jarvis
 }
 
@@ -423,18 +481,44 @@ if open_split_shell theme-browser "$open_split_tree"; then
   open_split_place theme-browser overlay vgs.themes overlay open_split_browser_open open_split_browser_close || true
 fi
 
-# The control: a System window whose shell attachment runs a planted
-# 300 ms busy wait. The attachment span must hold it, so attach_ms covers
-# the bindings the assignment runs and no neighbouring span takes them.
-open_split_attach() { # READING_JSON
-  python3 -c 'import json,sys; b=[r for r in json.load(open(sys.argv[1]))["builds"] if (r["kind"], r["id"]) == ("window", "vgs.system")]; print(b[0]["attach_ms"] if b and b[0]["attach_ms"] is not None else "absent")' "$1"
+# Open Add Widget first in this shell, as in its measured case. Its
+# planted 50 ms must contribute to sync_ms. The 300 ms planted during
+# System's attachment then verifies the attachment stamps separately.
+open_split_attach() { # READING_JSON KIND ID
+  python3 -c 'import json,sys; b=[r for r in json.load(open(sys.argv[1]))["builds"] if (r["kind"], r["id"]) == tuple(sys.argv[2:])]; print(b[0]["attach_ms"] if b and b[0]["attach_ms"] is not None else "absent")' "$@"
+}
+open_split_plant_widget_delay() {
+  python3 -B - "$source_repo/scripts/smoke" "$sandbox" <<'PYSLOW'
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+# loads: scripts/smoke/mutation_core.py -- sys.path gets the owned source tree from Bash
+from mutation_core import AddBinding, mutate_named_tree
+
+mutate_named_tree(os.environ["VGSHELL_WORLD_ROOT"], sys.argv[2], "open-split-control", AddBinding(
+    "shell/plugins/vgs.bar/AddWidget.qml", "FocusScope", "onShellChanged",
+    "{ const end = Date.now() + 50; while (Date.now() < end) {} }", "shell", "root",
+))
+PYSLOW
 }
 copy_tree open-split-control
 python3 -B "$open_split_py" prepare "$sandbox/tree-open-split-control"
-if python3 -B "$repo/scripts/smoke/mutate.py" open-split-control "$sandbox" \
-    && open_split_shell control "$sandbox/tree-open-split-control"; then
+if python3 -B "$repo/scripts/smoke/mutate.py" open-split-control "$sandbox" &&
+    open_split_plant_widget_delay &&
+    open_split_shell control "$sandbox/tree-open-split-control"; then
+  if open_split_read slow first window vgs.bar open_split_widget_open; then
+    open_split_slow_reading="$open_split_out/slow-first.json"
+    open_split_slow_attach="$(open_split_attach "$open_split_slow_reading" window vgs.bar)" || open_split_slow_attach=unread
+    if [[ ! $open_split_slow_attach =~ ^[0-9]+$ ]] || (( open_split_slow_attach < 50 )); then
+      fail "control: the planted Add Widget delay reads attach_ms=$open_split_slow_attach, want at least 50"
+    fi
+    open_split_expect_over add-widget "$open_split_slow_reading" sync "Add Widget slowed by 50 ms"
+  fi
+  open_split_widget_close || fail "open-split: slow: the Add Widget close was refused"
+  expect_poll "open-split: slow: Add Widget is destroyed before System opens" 0 ipc smoke pluginInstances window vgs.bar
   open_split_read control first window vgs.system open_split_system_open || true
-  open_split_control_attach="$(open_split_attach "$open_split_out/control-first.json")" || open_split_control_attach=unread
+  open_split_control_attach="$(open_split_attach "$open_split_out/control-first.json" window vgs.system)" || open_split_control_attach=unread
   if [[ $open_split_control_attach =~ ^[0-9]+$ ]] && (( open_split_control_attach >= 300 )); then
     ok "control: a planted 300 ms attachment cost reads in attach_ms ($open_split_control_attach ms)"
   else
@@ -447,33 +531,15 @@ fi
 
 # The control: a copy whose FirstView builds every shown part in its
 # first view, so System builds whole before its first frame, must take
-# System over a class ceiling. Each figure takes latency_pressure_verdict,
-# the judge of the ceilings: above the pressure limit the control is not
-# measured, never a pass.
-# open_split_over READING_JSON: `over` when a figure is over its ceiling,
-# else `unmeasured`, `unread` or `within` with what was read.
-open_split_over() { # READING_JSON
-  local pressure sync content
-  pressure="$(open_split_pressure "$1")" || pressure=unread
-  sync="$(latency_pressure_verdict "$(open_split_figure "$1" sync_ms)" "$pressure" "$open_split_sync_ceiling")"
-  content="$(latency_pressure_verdict "$(open_split_figure "$1" first_content_ms)" "$pressure" "$open_split_content_ceiling")"
-  if [[ $sync == unread || $content == unread ]]; then echo "unread sync=$sync first_content=$content cpu_some_pct=$pressure"
-  elif [[ $sync == unmeasured ]]; then echo "unmeasured cpu_some_pct=$pressure"
-  elif [[ $sync == over || $content == over ]]; then echo over
-  else echo "within sync=$sync first_content=$content"
-  fi
-}
+# System over its own ceiling. The Home calibration's eager System measured
+# 626–734 ms sync and 471–536 ms first content.
 copy_tree open-split-eager
 python3 -B "$open_split_py" prepare "$sandbox/tree-open-split-eager"
 if python3 -B "$repo/scripts/smoke/mutate.py" open-split-eager "$sandbox" \
     && open_split_shell eager "$sandbox/tree-open-split-eager"; then
   if open_split_read eager first window vgs.system open_split_system_open; then
-    open_split_eager="$(open_split_over "$open_split_out/eager-first.json")" || open_split_eager=unread
-    case "$open_split_eager" in
-      over) ok "control: a first view that builds the whole System window fails a class ceiling" ;;
-      unmeasured*) not_measured open-split "control-eager-${open_split_eager#unmeasured }-above-$latency_pressure_limit" ;;
-      *) fail "control: a first view that builds the whole System window fails a class ceiling: got $open_split_eager" ;;
-    esac
+    open_split_expect_over system-displays "$open_split_out/eager-first.json" either \
+      "a first view that builds the whole System window"
   else
     fail "control: the eager System window was not read"
   fi
