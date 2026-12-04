@@ -495,17 +495,20 @@ jarvis_bubble_no_capture() {
   expect_poll "an unavailable indicator releases capture" closed jarvis_key_state capture
   expect "the daemon records indicator gone" gone jarvis_key_state indicator
 }
-jarvis_bubble_focused() {
-  local rows focused
-  rows="$(ipc smoke layerWindows vgs.jarvis)" &&
-    focused="$(ipc smoke readInstance service vgs.jarvis focusedOutput)" || return 1
+jarvis_bubble_monitor() {
+  hypr -j monitors | py_reply 'import json,sys; print(next((m["name"] for m in json.load(sys.stdin) if m["focused"]), ""))'
+}
+jarvis_bubble_focused() { # EXPECTED_OUTPUT
+  local rows
+  rows="$(ipc smoke layerWindows vgs.jarvis)" || return 1
   py_reply '
 import json,sys
-rows=json.load(sys.stdin); focused=json.loads(sys.argv[1])
-ok=any(r["screen"]==focused for r in rows) and all(
-    r["screen"]==focused for r in rows if r["shown"] or r["visible"])
-print("focused" if ok else "wrong-output")
-' "$focused" <<<"$rows"
+shown=[r for r in json.load(sys.stdin) if r["shown"] or r["visible"]]
+if not shown:
+    print("pending")
+else:
+    print("focused" if all(r["screen"]==sys.argv[1] for r in shown) else "wrong-output")
+' "$1" <<<"$rows"
 }
 jarvis_bubble_loss_control() {
   (failures=0 behaviour_failures=0
@@ -1433,17 +1436,20 @@ jarvis_bubble_begin
 jarvis_bubble_lua="$home/.config/hypr/hyprland.lua"
 cp -- "$jarvis_bubble_lua" "$jarvis_bubble_snapshots/focus.next"
 mv -T -- "$jarvis_bubble_snapshots/focus.next" "$jarvis_bubble_snapshots/focus"
-jarvis_bubble_first="$(hypr -j monitors | py_reply 'import json,sys; print(next(m["name"] for m in json.load(sys.stdin) if m["focused"]))')"
+jarvis_bubble_first="$(jarvis_bubble_monitor)" || return 1
+[[ -n $jarvis_bubble_first ]] || { fail "the focus fixture has no focused monitor"; return 1; }
 printf '%s\n' 'hl.config({ input = { follow_mouse = 0 }, cursor = { no_warps = true }, misc = { mouse_move_focuses_monitor = false } })' >>"$jarvis_bubble_lua"
 expect "the nested configuration holds monitor focus" ok hypr reload config-only
 expect "the nested compositor adds another focus target" ok create_output SMOKE-JARVIS
 jarvis_bubble_focus_output=true
-expect "the physical-key fixture focuses the other monitor" ok probe dispatch "focusMonitor SMOKE-JARVIS"
+expect "the focus request for SMOKE-JARVIS is queued" ok probe dispatch "focusMonitor SMOKE-JARVIS"
+expect_poll "Hyprland reports focus on SMOKE-JARVIS" SMOKE-JARVIS jarvis_bubble_monitor
 expect_poll "the service observes the other focused output" '"SMOKE-JARVIS"' ipc smoke readInstance service vgs.jarvis focusedOutput
-expect_poll "only the focused output requests a bubble" focused jarvis_bubble_focused
-expect "focus returns to the original monitor" ok probe dispatch "focusMonitor $jarvis_bubble_first"
+expect_poll "only SMOKE-JARVIS shows a bubble" focused jarvis_bubble_focused SMOKE-JARVIS
+expect "the focus request for $jarvis_bubble_first is queued" ok probe dispatch "focusMonitor $jarvis_bubble_first"
+expect_poll "Hyprland reports restored focus on $jarvis_bubble_first" "$jarvis_bubble_first" jarvis_bubble_monitor
 expect_poll "the service observes restored monitor focus" "\"$jarvis_bubble_first\"" ipc smoke readInstance service vgs.jarvis focusedOutput
-expect_poll "the restored focused output owns the visual" focused jarvis_bubble_focused
+expect_poll "the restored focused output owns the visual" focused jarvis_bubble_focused "$jarvis_bubble_first"
 
 # Give this fixture a real widget only on the first output. Core still
 # owns its frame observation; neither Service nor Session is patched.
@@ -1692,7 +1698,7 @@ for jarvis_bubble_mutant in geometry console console-drag focus words role lines
     focus)
       expect "control: add another output without changing focus" ok create_output SMOKE-JARVIS
       jarvis_bubble_focus_output=true
-      expect_poll "control: ignoring focus fails the same output reader" wrong-output jarvis_bubble_focused
+      expect_poll "control: ignoring focus fails the same output reader" wrong-output jarvis_bubble_focused "$jarvis_bubble_first"
       expect "control: remove the second output" ok hypr output remove SMOKE-JARVIS
       jarvis_bubble_focus_output=false
       jarvis_key_talk_up ;;

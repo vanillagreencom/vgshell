@@ -188,7 +188,22 @@ Item {
     property var bubbles: []
     property var indicatorDelivery: ({ kind: "unknown" })
     property var indicatorObservations: []
-    readonly property string focusedOutput: Hyprland.focusedMonitor === null ? "" : Hyprland.focusedMonitor.name
+    // Quickshell's asynchronous j/monitors reply can restore the focus it
+    // read before a focusedmon event (HyprlandMonitor::updateFromObject).
+    // Use its model only until the service gets a fresh reading or a focus
+    // event of its own.
+    property var outputFocus: null
+    readonly property string focusedOutput: outputFocus !== null ? outputFocus
+        : Hyprland.focusedMonitor === null ? "" : Hyprland.focusedMonitor.name
+    readonly property bool focusSeedNeeded: shell !== null && outputFocus === null
+    onFocusSeedNeededChanged: {
+        if (!focusSeedNeeded) return;
+        shell.compositor.readWindows(state => {
+            if (outputFocus !== null || !state.ok) return;
+            const monitor = state.monitors.find(row => row.focused === true);
+            outputFocus = monitor === undefined ? "" : monitor.name;
+        });
+    }
     readonly property bool bubbleWanted: !lockObservation() && lifetime.kind === "ready" && cause === ""
         && sessionState !== null && Session.indicatorWanted(sessionState)
         && (sessionState.visibility.kind !== "hidden" || sessionState.approval.kind === "held" || sessionState.fault.kind !== "none" && !replyFaultCarded)
@@ -1883,11 +1898,16 @@ Item {
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Hyprland/Hyprland
     Connections {
         target: Hyprland
-        enabled: root.bubbleWanted
         function onRawEvent(event) {
-            if (event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindowv2"
-                    || event.name === "workspacev2" || event.name === "activespecial")
+            if (event.name === "focusedmon") {
+                root.outputFocus = event.parse(2)[0];
+            } else if (event.name === "monitorremoved" && event.data === root.focusedOutput) {
+                root.outputFocus = "";
+            } else if (root.bubbleWanted
+                    && (event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindowv2"
+                        || event.name === "workspacev2" || event.name === "activespecial")) {
                 root.readConsoleBox();
+            }
         }
     }
 
