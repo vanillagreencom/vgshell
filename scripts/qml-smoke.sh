@@ -115,6 +115,20 @@
 # and harness step line counts as progress. The same bound ends each wait
 # for a quiet-host lock in the attempt (smoke_hold in scripts/smoke/harness.sh).
 #
+# check-secs measures the interval since the reporting shell's previous
+# check, including intervening actions and setup. check-timing gives its
+# clock bounds plus the measured assertion's start, last poll read and
+# verdict where available. A dash marks an unavailable start or read.
+# For a poll, its wait runs from check_from_us to read_from_us, and its
+# final read and judgment run from there to check_to_us. These are wall
+# times: the wait includes earlier reads. frame-poll observes a frame
+# acknowledgment; render-poll reads a drawn result. check-wait reports
+# shared helpers' separate frame or layout wait intervals, including their
+# last read. Join them by scope (one row invocation or setup) and the
+# clock bounds, even when the wait ran in a command substitution. Subtract
+# overlapping spans only once. The rest of the report interval may contain
+# fixture or nested-row setup, diagnostics or uninstrumented work.
+#
 # --first-bar-runs N, N a positive integer, measures the first bar alone:
 # it starts the sandbox N times, runs no row, and prints one line per run,
 # `run=<i> latency_first_bar_ms=<ms> cpu_some_pct=<pct>
@@ -868,7 +882,9 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
   fi
   if [[ $qml_smoke_row == hyprland-consent ]]; then
     # bar.sh read the startup latencies; the cursor rows need the log.
+    smoke_check_owner="$BASHPID" smoke_check_kind=compositor-log-enable smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
     if compositor_logs_on; then ok "the nested compositor logs from here on"; else fail "the nested compositor's logs did not turn on"; fi
+    unset smoke_check_owner smoke_check_kind smoke_check_started smoke_check_read_started
   fi
 done
 

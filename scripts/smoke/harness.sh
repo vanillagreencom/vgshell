@@ -108,8 +108,9 @@ for raw in text.splitlines():
         print(line.rstrip())
 PY
 }
-check_unexpected_log() { # LABEL LOG
+check_unexpected_log() { # LABEL LOG [STARTED_US]
   local label="$1" log="$2" log_errors
+  local smoke_check_owner="$BASHPID" smoke_check_kind=log-audit smoke_check_started="${3:-${EPOCHREALTIME/./}}" smoke_check_read_started=""
   if ! log_errors="$(unexpected_log_errors "$log")"; then
     fail "$label unreadable: $log"
   elif [[ -n $log_errors ]]; then
@@ -130,8 +131,9 @@ check_unexpected_log() { # LABEL LOG
 # before that point: its start is no row's. A line the shell logs after a
 # row's last read, as a process exit handler does, belongs to the next row.
 row_log_read() { # LABEL LOG
+  local started="${EPOCHREALTIME/./}"
   row_log_to="$(stat -c %s -- "$2" 2>/dev/null)" || row_log_to=-1
-  check_unexpected_log "$1" "$2"
+  check_unexpected_log "$1" "$2" "$started"
   row_log_end_path="$2"
   row_log_end="$row_log_to"
   row_log_to=-1
@@ -2284,10 +2286,12 @@ expect_cursor() { # LABEL SHAPE SURFACE RECT_JSON
 }
 expect_cursor_at() { # LABEL SHAPE X Y
   local label="$1" want="$2" x="$3" y="$4" got="" seen="" i
+  local smoke_check_owner="$BASHPID" smoke_check_kind=cursor-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   got="$(cursor_shape)" || { fail "$label: the compositor's log is unreadable"; return; }
   if [[ $got == "$want" ]]; then fail "$label: the compositor already shows $want before the move; expect another shape first"; return; fi
   smoke_poll_tries 100
   for i in $(seq 1 "$smoke_poll_n"); do
+    smoke_check_read_started="${EPOCHREALTIME/./}"
     hover "$((x + i % 2))" "$y" || { fail "$label: moving the pointer failed"; return; }
     got="$(cursor_shape)" || { fail "$label: the compositor's log is unreadable"; return; }
     if [[ $got == "$want" ]]; then ok "$label"; return; fi
@@ -3217,8 +3221,10 @@ smoke_poll_tries() { # STEP_MS [CALLER_DEPTH]
 # looks.
 expect_log() {
   local label="$1" want="$2" pattern="$3" got=0
+  local smoke_check_owner="$BASHPID" smoke_check_kind=log-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   smoke_poll_tries 200
   for _ in $(seq 1 "$smoke_poll_n"); do
+    smoke_check_read_started="${EPOCHREALTIME/./}"
     if ! got="$(log_lines "$pattern")"; then
       fail "$label: instance log unreadable or pattern refused: $instance_log ($pattern)"
       return 0
@@ -3276,6 +3282,7 @@ reader_stderr() { # LABEL ERR_FILE
 # compare unequal; one that raised a traceback fails as reader_stderr says.
 expect() {
   local label="$1" want="$2" got status=0 err="$sandbox/reader-$BASHPID.stderr"
+  local smoke_check_owner="$BASHPID" smoke_check_kind=assertion smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   shift 2
   got="$("$@" 2>"$err")" || status=$?
   reader_stderr "$label" "$err" || return 0
@@ -3295,12 +3302,18 @@ expect() {
 expect_poll() { # LABEL WANT CMD...
   local label="$1" want="$2" got="" matched status err="$sandbox/reader-$BASHPID.stderr"
   local attempt deadline=0 remaining pause
+  local smoke_check_owner="$BASHPID" smoke_check_kind=state-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   shift 2
+  case "$want:${1:-}:${2:-}:${3:-}" in
+    drawn:ipc:smoke:windowDrawn|ready:ipc:smoke:layerFrameStatus) smoke_check_kind=frame-poll ;;
+    *) [[ ${row_class:-} != render ]] || smoke_check_kind=render-poll ;;
+  esac
   smoke_poll_tries 200
   if [[ $smoke_poll_control == true ]]; then deadline=$(( $(now_ms) + smoke_control_poll_bound_ms )); fi
   for attempt in $(seq 1 "$smoke_poll_n"); do
     if (( attempt > 1 && deadline > 0 )) && (( $(now_ms) >= deadline )); then break; fi
     matched=false status=0
+    smoke_check_read_started="${EPOCHREALTIME/./}"
     got="$("$@" 2>"$err")" || status=$?
     [[ ! -s $ipc_timeout_log ]] || return 124
     [[ $status != 0 || $got != "$want" ]] || matched=true
@@ -3363,11 +3376,16 @@ layer_count() { layers_of "$1" | python3 -c 'import json,sys; print(len(json.loa
 # press before that (Hyprland hit-tests a layer only where its committed
 # buffer reaches), so a row waits for it before it presses on or beside a fresh summon.
 summon_drawn() { # KIND ID
+  local started="${EPOCHREALTIME/./}"
   smoke_poll_tries 200
   for _ in $(seq 1 "$smoke_poll_n"); do
-    [[ $(ipc smoke windowDrawn "$1" "$2") == drawn ]] && return 0
+    if [[ $(ipc smoke windowDrawn "$1" "$2") == drawn ]]; then
+      smoke_check_wait frame-ready "$started"
+      return 0
+    fi
     sleep 0.2
   done
+  smoke_check_wait frame-ready "$started"
   return 1
 }
 # The acme.layers fixture's passive layer, which rows/layers.sh and
@@ -3480,8 +3498,10 @@ print("unsettled " + " ".join(out) if out else "%d %d %d" % (round(m["width"] / 
 # out as leak_read lays one out.
 read_bar_settled() { # LABEL
   local got="" err="$sandbox/reader-$BASHPID.stderr" layers="$sandbox/reader-$BASHPID.layers" settled reading
+  local smoke_check_owner="$BASHPID" smoke_check_kind=geometry-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   smoke_poll_tries 200
   for _ in $(seq 1 "$smoke_poll_n"); do
+    smoke_check_read_started="${EPOCHREALTIME/./}"
     settled=false
     rm -f -- "$layers"
     if got="$(bar_settled "$layers" 2>"$err")" && [[ $got =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then settled=true; fi
@@ -3669,15 +3689,16 @@ click_in() {
 # smoke_poll_bound_ms, and the
 # probe's answer for a missing view.
 view_at_rest() { # HOST_KEY ID TEXT
-  local view now last=""
+  local view now last="" started="${EPOCHREALTIME/./}"
   for _ in $(seq 1 $((smoke_poll_bound_ms / 100))); do
-    view="$(ipc smoke viewHolding "$1" "$2" "$3")" || return 1
-    [[ $view == \{* ]] || { echo "$view"; return 0; }
-    now="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["contentY"])' "$view")" || return 1
-    [[ $now == "$last" ]] && { echo "$view"; return 0; }
+    view="$(ipc smoke viewHolding "$1" "$2" "$3")" || { smoke_check_wait layout-settle "$started"; return 1; }
+    [[ $view == \{* ]] || { smoke_check_wait layout-settle "$started"; echo "$view"; return 0; }
+    now="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["contentY"])' "$view")" || { smoke_check_wait layout-settle "$started"; return 1; }
+    [[ $now == "$last" ]] && { smoke_check_wait layout-settle "$started"; echo "$view"; return 0; }
     last="$now"
     sleep 0.1
   done
+  smoke_check_wait layout-settle "$started"
   echo "unsettled $view"
 }
 # view_spot SURFACE VIEW ROOM: for a viewHolding reading drawn in SURFACE, a
@@ -4465,10 +4486,12 @@ print("idle" if key not in t["pending"] and (r is None or r["running"] is None) 
 # under set -e.
 expect_within() { # LABEL READING WANT CEILING_MS CMD...
   local label="$1" reading="$2" want="$3" ceiling_ms="$4" got="" start elapsed matched pause err="$sandbox/reader-$BASHPID.stderr"
+  local smoke_check_owner="$BASHPID" smoke_check_kind=bounded-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
   shift 4
   start="$(now_ms)"
   while :; do
     matched=false
+    smoke_check_read_started="${EPOCHREALTIME/./}"
     if got="$("$@" 2>"$err")" && [[ $got == "$want" ]]; then matched=true; fi
     elapsed=$(( $(now_ms) - start ))
     reader_stderr "$label" "$err" || return 0
@@ -4698,6 +4721,7 @@ smoke_row() { # NAME [DIR]
   local smoke_row_fault="$sandbox/rows/$1.command" smoke_row_faults=() smoke_row_abandon_faults=()
   local smoke_row_command smoke_row_abandon_command smoke_row_top=false
   local smoke_check_previous="${EPOCHREALTIME/./}"
+  local smoke_check_scope="$BASHPID:$smoke_check_previous" smoke_check_owner=""
   local smoke_row_failures="$failures" smoke_row_original_status=0 smoke_row_failed=false leak_end leak_verdicts="" smoke_row_crashed_report="" smoke_row_crash_expected=""
   smoke_row_marker="qml-smoke: row-end $1 $$ $SRANDOM"
   mkdir -p -- "$sandbox/rows"

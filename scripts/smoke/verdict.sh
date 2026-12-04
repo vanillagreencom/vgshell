@@ -34,14 +34,28 @@ not_measured_rows=()
 # not just its final read. EPOCHREALTIME is Bash's clock: reporting forks no
 # process per check. A row and each subshell keep their own reporting clock.
 smoke_check_previous="${EPOCHREALTIME/./}"
-smoke_check_secs() { # OUTCOME LABEL
+smoke_check_scope="$BASHPID:$smoke_check_previous"
+smoke_check_secs() { # OUTCOME LABEL [VERDICT_US]
   # Standalone verdict fixtures have no row log. Only the harness owns it.
   [[ -n ${smoke_check_fd:-} ]] || return 0
-  local ended="${EPOCHREALTIME/./}" elapsed
+  local ended="${EPOCHREALTIME/./}" elapsed kind=unattributed check_from=- read_from=-
   elapsed=$((ended - smoke_check_previous))
   printf 'qml-smoke: check-secs row=%s secs=%d.%06d outcome=%s depth=%s check=%q\n' \
     "${smoke_row_name:-setup}" "$((elapsed / 1000000))" "$((elapsed % 1000000))" "$1" "$BASH_SUBSHELL" "$2" >&"$smoke_check_fd"
+  # A check inside a reader's subshell has its own clock even if it
+  # inherited its caller's timed operation through Bash's dynamic scope.
+  if [[ ${smoke_check_owner:-} == "$BASHPID" ]]; then
+    kind="$smoke_check_kind" check_from="$smoke_check_started" read_from="${smoke_check_read_started:--}"
+  fi
+  printf 'qml-smoke: check-timing row=%s scope=%s pid=%s depth=%s kind=%s from_us=%s to_us=%s check_from_us=%s read_from_us=%s check_to_us=%s outcome=%s check=%q\n' \
+    "${smoke_row_name:-setup}" "$smoke_check_scope" "$BASHPID" "$BASH_SUBSHELL" "$kind" "$smoke_check_previous" "$ended" \
+    "$check_from" "$read_from" "${3:-$ended}" "$1" "$2" >&"$smoke_check_fd"
   smoke_check_previous="$ended"
+}
+smoke_check_wait() { # KIND STARTED_US
+  [[ -n ${smoke_check_fd:-} ]] || return 0
+  printf 'qml-smoke: check-wait row=%s scope=%s pid=%s depth=%s kind=%s from_us=%s to_us=%s\n' \
+    "${smoke_row_name:-setup}" "$smoke_check_scope" "$BASHPID" "$BASH_SUBSHELL" "$1" "$2" "${EPOCHREALTIME/./}" >&"$smoke_check_fd"
 }
 # qml-smoke's driver reads the last partial outcome if this row fatals.
 # Planted controls reset their own counters; neither a subshell nor a
@@ -75,6 +89,7 @@ not_measured() {
 }
 # fail MESSAGE: one failed row, counted by its class and printed.
 fail() {
+  local verdict_us="${EPOCHREALTIME/./}"
   failures=$((failures + 1))
   [[ $row_class == geometry || $row_class == render ]] || behaviour_failures=$((behaviour_failures + 1))
   printf '  FAIL  %s\n' "$*"
@@ -83,7 +98,7 @@ fail() {
   if declare -F smoke_failure_focus >/dev/null; then
     smoke_failure_focus >&"${smoke_check_fd:-2}" 2>&1
   fi
-  smoke_check_secs fail "$*"
+  smoke_check_secs fail "$*" "$verdict_us"
   smoke_outcome_journal
 }
 # read_count VAR LABEL CMD...: VAR takes CMD's last stdout line when CMD
