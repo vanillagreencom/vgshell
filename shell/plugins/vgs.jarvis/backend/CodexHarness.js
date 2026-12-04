@@ -101,8 +101,11 @@ function open({ directory, env, runtime, model, effort, instructions, bridge, cl
         // A handshake failure rejects its pending call instead.
         else if (session !== null) hooks.ended(value.error);
     }, HANDSHAKE_MS, async ({ program: p, cwd }) => {
-        const foreign = Codex.servers(await p.call(id => Codex.configRead(id, cwd)));
-        const thread = Codex.thread(await p.call(id => Codex.threadStart(id, { cwd, model, effort, instructions, foreign, bridge })));
+        const [config, defaults] = await Promise.all([p.call(id => Codex.configRead(id, cwd)), p.call(Codex.featureList)]);
+        const foreign = Codex.servers(config);
+        const unchecked = Codex.uncheckedFeatures(defaults);
+        if (unchecked.length > 0) process.stderr.write("jarvis: warn codex-features-off names=" + unchecked.join(",") + "\n");
+        const thread = Codex.thread(await p.call(id => Codex.threadStart(id, { cwd, model, effort, instructions, foreign, bridge, unchecked })));
         Codex.features(await p.call(id => Codex.featureList(id, thread)));
         session = { program: p, thread, cwd };
         return session;

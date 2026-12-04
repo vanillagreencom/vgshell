@@ -235,7 +235,11 @@ world(async () => {
             assert.equal(start.params.config.features.shell_tool, false);
             assert.deepEqual([start.params.approvalPolicy, start.params.approvalsReviewer, start.params.sandbox, start.params.ephemeral],
                 ["untrusted", "user", "read-only", true]);
-            assert.equal(received("experimentalFeature/list").length, 1, "the features are judged before a turn");
+            const featureReads = received("experimentalFeature/list");
+            const [firstTurn] = received("turn/start");
+            assert.deepEqual(featureReads.map(read => read.params), [{ limit: 500 }, { limit: 500, threadId: firstTurn.params.threadId }]);
+            assert.ok(featureReads[0].id < start.id && start.id < featureReads[1].id && featureReads[1].id < firstTurn.id,
+                "the harness reads process flags before thread start and verifies the thread before the first turn");
             assert.deepEqual(received("turn/start").map(m => m.params.input[0].text), ["hi"]);
             validWrites();
         },

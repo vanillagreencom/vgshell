@@ -14,7 +14,7 @@ const SERVER = "vgs_jarvis";
 // Feature switches that give the model a built-in tool, run a program the
 // gate cannot see or pick an access program VGS has not reviewed
 // (cli_daybreak, api_key_cyber_access_programs), each judged against its
-// description in codex-rs/features/src/lib.rs at rust-v0.172.0.
+// description in codex-rs/features/src/lib.rs at rust-v0.173.0.
 // multi_agent_v2 is off by default there, and a user's config.toml can
 // switch on its sub-agent routing. Codex 0.169.0 with these off, web search
 // disabled, the user-input tool off and catalog()'s catalog offered the
@@ -24,9 +24,13 @@ const FEATURES_OFF = Object.freeze(["shell_tool", "unified_exec", "view_image", 
     "tool_suggest", "skill_search", "sleep_tool", "in_app_browser", "hooks", "code_mode_host", "remote_plugin",
     "workspace_dependencies", "skill_mcp_dependency_install", "shell_snapshot", "cli_daybreak",
     "api_key_cyber_access_programs"]);
-// Every feature codex-cli 0.172.0 reports enabled on a thread started with
-// FEATURES_OFF, each judged against its description in
-// codex-rs/features/src/lib.rs at rust-v0.172.0. tui_workspace acts only in
+// Every feature codex-cli 0.173.0 reports enabled on the locked-down thread,
+// each judged against its description in codex-rs/features/src/lib.rs at
+// rust-v0.173.0. daemon_updates is a managed permission for daemon updates;
+// Jarvis starts a standalone stdio app server with no daemon update request.
+// mcp_connection_sharing can reuse stdio connections across chats, so the
+// pre-thread feature read switches it off to keep the bridge thread-local.
+// tui_workspace acts only in
 // the TUI's side conversations. incremental_tools_legacy and its _gcp
 // sibling change how tool declarations are sent, never which tools.
 // mcp_lazy_stdio_startup lets a refreshed thread serve a stdio server's
@@ -36,13 +40,12 @@ const FEATURES_OFF = Object.freeze(["shell_tool", "unified_exec", "view_image", 
 // when the app asks for them. tool_search_always_defer_mcp_tools is
 // Stage::Removed and reads enabled: MCP tools are always deferred when
 // tool_search is available, which threadStart's bridge entry opts out of.
-// code_mode_host_grpc, enabled at 0.171.0, is Stage::Removed and off at
-// 0.172.0. Any other enabled feature may be a new tool, so the thread is
-// refused.
+// Any other feature still enabled after the pre-thread overrides may be a
+// new tool, so the thread is refused.
 const FEATURES_ENABLED = Object.freeze(["api_key_model_discovery", "auth_elicitation", "bedrock_setup_wizard",
-    "browser_annotation_api", "browser_use_full_cdp_access", "code_mode_host_grpc", "code_mode_host_output_truncation",
+    "browser_annotation_api", "browser_use_full_cdp_access", "code_mode_host_output_truncation",
     "code_mode_interrupt", "collaboration_modes", "compaction_image_budget", "content_item_kinds", "daemon_auto_start",
-    "deferred_tool_world_state", "enable_request_compression", "fast_mode", "guardian_approval",
+    "daemon_updates", "deferred_tool_world_state", "enable_request_compression", "fast_mode", "guardian_approval",
     "guardian_include_additional_context", "guardian_reuse_parent_compaction", "in_app_chat", "in_app_dictation",
     "in_app_local_automation", "in_app_updates", "in_app_voice", "incremental_tools", "incremental_tools_legacy",
     "incremental_tools_legacy_gcp", "instant_interrupt", "item_ids", "mcp_lazy_stdio_startup",
@@ -53,9 +56,9 @@ const FEATURES_ENABLED = Object.freeze(["api_key_model_discovery", "auth_elicita
     "unbounded_connection_retries", "unified_exec", "unified_exec_tty", "unified_image_budget",
     "untrusted_as_tool_output", "worktrees", "write_stdin_approval"]);
 // The model catalog's entry keys: the 42 that `codex debug models --bundled`
-// prints on codex-cli 0.169.0 and the six optional ModelInfo fields it
-// omits, which an account's catalog can carry, each judged against ModelInfo
-// in codex-rs/protocol/src/openai_models.rs at rust-v0.169.0. An unknown key
+// prints on codex-cli 0.173.0 plus optional fields an account's catalog can
+// carry, judged against ModelInfo and ModelsResponse in
+// codex-rs/protocol/src/openai_models.rs at rust-v0.173.0. An unknown key
 // may be a new tool, so the catalog is refused. CATALOG_TOOLS are the keys
 // that give the model a tool VGS has not reviewed: the code-mode runner
 // (`exec`, `wait`), the sub-agent tools (`collaboration.*`) and the
@@ -76,8 +79,9 @@ const CATALOG_TOOLS = Object.freeze({ tool_mode: null, multi_agent_version: null
 // picks a search route, standalone or a search MCP server, and
 // available_access_programs names OpenAI access programs, as the
 // switched-off cli_daybreak and api_key_cyber_access_programs features do.
-// VGS has reviewed neither.
-const CATALOG_OMITTED = Object.freeze(["available_access_programs", "web_search_provider"]);
+// multi_agent_tools_in_code_mode changes how native sub-agent tools are
+// exposed, and this catalog clears the sub-agent tool selector.
+const CATALOG_OMITTED = Object.freeze(["available_access_programs", "multi_agent_tools_in_code_mode", "web_search_provider"]);
 const CATALOG_KEYS = Object.freeze([...Object.keys(CATALOG_TOOLS), ...CATALOG_OMITTED, "additional_speed_tiers",
     "apply_patch_tool_type", "auto_compact_token_limit", "auto_review_model_override", "availability_nux",
     "base_instructions", "comp_hash", "context_window", "default_reasoning_level", "guardian",
@@ -126,9 +130,9 @@ function configRead(id, cwd) { return request(id, "config/read", { cwd, includeL
  * or null for a thread with no tools. The bridge token travels only here, on
  * the program's stdin, never in argv. model and effort are each "" for the
  * program's own; effort is the `model_reasoning_effort` configuration key.
- * @param {{cwd: string, model: string, effort: string, instructions: string, foreign: string[], bridge: Launch|null}} value
+ * @param {{cwd: string, model: string, effort: string, instructions: string, foreign: string[], bridge: Launch|null, unchecked?: string[]}} value
  */
-function threadStart(id, { cwd, model, effort, instructions, foreign, bridge }) {
+function threadStart(id, { cwd, model, effort, instructions, foreign, bridge, unchecked = [] }) {
     if (foreign.includes(SERVER)) fail("mcp-name");
     const servers = Object.fromEntries(foreign.map(name => [name, { enabled: false }]));
     // A model with supports_search_tool, every bundled one at codex-cli
@@ -141,7 +145,7 @@ function threadStart(id, { cwd, model, effort, instructions, foreign, bridge }) 
         omit_tools_from: ["deferred"] };
     const params = { cwd, approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "read-only",
         ephemeral: true, baseInstructions: instructions,
-        config: { features: Object.fromEntries(FEATURES_OFF.map(name => [name, false])), web_search: "disabled",
+        config: { features: Object.fromEntries([...FEATURES_OFF, ...unchecked].map(name => [name, false])), web_search: "disabled",
             tools: { experimental_request_user_input: { enabled: false } }, mcp_servers: servers } };
     if (model !== "") params.model = model;
     if (effort !== "") params.config.model_reasoning_effort = effort;
@@ -151,8 +155,12 @@ function threadStart(id, { cwd, model, effort, instructions, foreign, bridge }) 
 /** List the models the account's picker offers, in one page. */
 function modelList(id) { return request(id, "model/list", { limit: MODEL_PAGE }); }
 
-/** List the started thread's effective features in one page. */
-function featureList(id, threadId) { return request(id, "experimentalFeature/list", { threadId, limit: FEATURE_PAGE }); }
+/** List the process or started thread's effective features in one page. */
+function featureList(id, threadId) {
+    const params = { limit: FEATURE_PAGE };
+    if (threadId !== undefined) params.threadId = threadId;
+    return request(id, "experimentalFeature/list", params);
+}
 
 /** One user turn of plain text. */
 function turnStart(id, threadId, text) {
@@ -197,12 +205,29 @@ function thread(result) {
     return result.thread.id;
 }
 
-/** Refuse a thread whose enabled features name one this table has not judged. */
-function features(result) {
+function featureRows(result) {
     if (!plain(result) || !Array.isArray(result.data) || result.data.length === 0) fail("features");
-    if (result.nextCursor !== undefined && result.nextCursor !== null) fail("feature-page");
+    if (result.data.length > FEATURE_PAGE || (result.nextCursor !== undefined && result.nextCursor !== null)) fail("feature-page");
     for (const feature of result.data) {
         if (!plain(feature) || !string(feature.name) || typeof feature.enabled !== "boolean") fail("features");
+    }
+    return result.data;
+}
+
+/** Find unchecked process features to switch off before creating a thread. */
+function uncheckedFeatures(result) {
+    const unchecked = new Set();
+    for (const feature of featureRows(result)) {
+        if (!feature.enabled || FEATURES_ENABLED.includes(feature.name) || FEATURES_OFF.includes(feature.name)) continue;
+        if (!NAME.test(feature.name)) fail("feature name=invalid");
+        unchecked.add(feature.name);
+    }
+    return [...unchecked].sort();
+}
+
+/** Refuse a thread whose enabled features name one this table has not judged. */
+function features(result) {
+    for (const feature of featureRows(result)) {
         if (feature.enabled && !FEATURES_ENABLED.includes(feature.name))
             fail("feature name=" + (NAME.test(feature.name) ? feature.name : "invalid"));
     }
@@ -404,5 +429,5 @@ function proposal(value, announced) {
 }
 
 module.exports = { LINE_BYTES, SERVER, FEATURES_OFF, FEATURES_ENABLED, initialize, initialized, configRead,
-    threadStart, modelList, featureList, turnStart, turnInterrupt, answer, servers, thread, features, catalog, models, turnId, accept,
+    threadStart, modelList, featureList, turnStart, turnInterrupt, answer, servers, thread, uncheckedFeatures, features, catalog, models, turnId, accept,
     proposal, cause };

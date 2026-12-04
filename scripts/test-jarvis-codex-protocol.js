@@ -4,8 +4,8 @@
 // (fixtures/jarvis-codex/app-server.schema.json); every line it narrows comes
 // from the sanitized 0.160.0 recording in fixtures/jarvis-codex/recorded.ndjson,
 // made 2026-10-02 against a loopback model stub with no account, or is a
-// synthetic refusal row. Its feature list is codex-cli 0.172.0's reading for
-// a Jarvis thread, captured on 2026-11-29 with no account.
+// synthetic refusal row. The feature lists were captured from codex-cli 0.173.0
+// before and after a Jarvis thread started, with no account.
 // Mutants run in J09.
 "use strict";
 const { assert, fs, path, tree, world, mutant } = require("./fixtures/jarvis/policy.js");
@@ -83,6 +83,9 @@ world(() => {
         const list = logic.featureList(6, "thread-1");
         valid("ExperimentalFeatureListParams", list.params, "experimentalFeature/list");
         assert.deepEqual(list, { id: 6, method: "experimentalFeature/list", params: { threadId: "thread-1", limit: 500 } });
+        const defaults = logic.featureList(8);
+        valid("ExperimentalFeatureListParams", defaults.params, "process feature list");
+        assert.deepEqual(defaults, { id: 8, method: "experimentalFeature/list", params: { limit: 500 } });
         const turn = logic.turnStart(7, "thread-1", "hello");
         valid("TurnStartParams", turn.params, "turn/start");
         assert.deepEqual(turn.params, { threadId: "thread-1", input: [{ type: "text", text: "hello", text_elements: [] }] });
@@ -161,13 +164,22 @@ world(() => {
         const featureReply = flows.features.find(entry => Array.isArray(entry.line.result?.data));
         valid("ExperimentalFeatureListResponse", featureReply.line.result, "recorded features");
         assert.doesNotThrow(() => logic.features(featureReply.line.result), "every recorded enabled feature is judged");
+        const defaults = flows["feature-defaults"][0].line.result;
+        valid("ExperimentalFeatureListResponse", defaults, "recorded process features");
+        const unchecked = logic.uncheckedFeatures(defaults);
+        assert.deepEqual(unchecked, ["mcp_connection_sharing"]);
+        const start = logic.threadStart(8, { cwd, model: "", effort: "", instructions: "Fixture", foreign: [], bridge: null, unchecked });
+        assert.deepEqual(start.params.config.features, { ...Object.fromEntries(OFF.map(name => [name, false])), mcp_connection_sharing: false });
+        const sharing = featureReply.line.result.data.find(flag => flag.name === "mcp_connection_sharing");
+        assert.equal(sharing.enabled, false, "Codex accepted the connection-sharing override");
+        refused(() => logic.features(defaults), "feature name=shell_tool", "a thread still needs the lockdown overrides");
         const threadReply = flows.features.find(entry => entry.line.result?.thread);
         valid("ThreadStartResponse", threadReply.line.result, "recorded thread");
         assert.equal(logic.thread(threadReply.line.result), threadReply.line.result.thread.id);
     }
 
     const threadReply = recorded.find(entry => entry.flow === "patch" && entry.line.id === 2).line.result;
-    const featureReply = recorded.find(entry => Array.isArray(entry.line.result?.data)).line.result;
+    const featureReply = recorded.find(entry => entry.flow === "features" && Array.isArray(entry.line.result?.data)).line.result;
     const model = { model: "m", displayName: "M", isDefault: false, defaultReasoningEffort: "low",
         supportedReasoningEfforts: [{ description: "d", reasoningEffort: "low" }] };
     function refusals(logic) {
@@ -281,7 +293,7 @@ world(() => {
         ["lockdown-sandbox", 'result.sandbox.type !== "readOnly" || ', ""],
         ["lockdown-network", ' || result.sandbox.networkAccess === true)', ")"],
         ["feature-allow", "if (feature.enabled && !FEATURES_ENABLED.includes(feature.name))", "if (false)"],
-        ["feature-page", 'if (result.nextCursor !== undefined && result.nextCursor !== null) fail("feature-page");', ""],
+        ["feature-page", ' || (result.nextCursor !== undefined && result.nextCursor !== null)', ""],
         ["feature-empty", " || result.data.length === 0) fail(\"features\");", ") fail(\"features\");"],
         ["server-names", 'if (!names.every(name => NAME.test(name))) fail("mcp-name");', ""],
         ["accept-decision", 'decision: admitted ? "accept" : "decline"', 'decision: "accept"'],
