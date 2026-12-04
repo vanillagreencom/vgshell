@@ -10,7 +10,8 @@ import qs.Ui
 Item {
     id: root
     property var shell: null
-    property Item initialFocus: primaryAction
+    property bool awaitingActivation: false
+    property Item initialFocus: awaitingActivation ? null : primaryAction
     property string problem: ""
     readonly property string mode: modes[modeSwitch.currentIndex]
     // Each mode's own target, kept while the window is open.
@@ -70,7 +71,18 @@ Item {
 
     function open(payloadJson) {
         problem = "";
-        if (shell !== null) shell.ipc.call("probe", "");
+        if (shell !== null) {
+            awaitingActivation = !Window.active && shell.requirements.missing.includes("tesseract");
+            shell.ipc.call("probe", "");
+        }
+    }
+    // Qt can assign item focus before the toplevel has the keyboard.
+    // On the missing-OCR path, hand off initial focus once the window is active.
+    // https://doc.qt.io/qt-6/qml-qtquick-window.html#active-attached-prop
+    Window.onActiveChanged: {
+        if (!awaitingActivation || !Window.active) return;
+        awaitingActivation = false;
+        primaryAction.forceActiveFocus(Qt.OtherFocusReason);
     }
     function close() {}
     function invoke(name) {
@@ -200,6 +212,7 @@ Item {
             }
 
             Column {
+                id: persistentOptions
                 width: parent.width
                 spacing: Theme.stack.row
                 SectionHeader { text: "Persistent Options" }
@@ -244,10 +257,25 @@ Item {
                     }
                 }
 
-                Column {
+                // Build the other modes' fields on selection. The synchronous
+                // load puts their controls in the tab order with the new mode.
+                // https://doc.qt.io/qt-6/qml-qtquick-loader.html
+                Loader {
                     width: parent.width
+                    active: root.mode === "Record"
+                    visible: active
+                    sourceComponent: persistentOptions.recordOptions
+                }
+
+                Loader {
+                    width: parent.width
+                    active: root.mode === "Text"
+                    visible: active
+                    sourceComponent: persistentOptions.textOptions
+                }
+
+                readonly property Component recordOptions: Column {
                     spacing: Theme.stack.row
-                    visible: root.mode === "Record"
                     FormRow {
                         width: parent.width
                         label: root.fieldLabel("audio")
@@ -292,10 +320,8 @@ Item {
                     }
                 }
 
-                Column {
-                    width: parent.width
+                readonly property Component textOptions: Column {
                     spacing: Theme.stack.row
-                    visible: root.mode === "Text"
                     FormRow {
                         width: parent.width
                         label: root.fieldLabel("ocrLanguages")
