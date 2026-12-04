@@ -1112,14 +1112,54 @@ expect_poll "the row names the file its apply dropped" '[["smoke", "installed", 
 
 # Control: a sandbox copy of the panel that reads no `dropped` names no
 # file for the same result, which a panel built after the apply reads from
-# `last`; the restored panel names it again.
+# `last`; the restored panel names it again. The same copy observes
+# catalog writes without changing the catalog or how the panel opens.
+themes_probe_catalog_open() { # SOURCE_COPY
+  python3 -B - "$1" <<'PYPROBE'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+anchor = "\n    function open(payloadJson) {"
+if text.count(anchor) != 1:
+    raise SystemExit("themes: expected one ThemesPanel.open() for the catalog probe")
+path.write_text(text.replace(anchor, """
+    property int repeatedCatalogWrites: 0
+    property string previousCatalog: ""
+    property string openingCatalog: ""
+    property int openingCatalogRevision: -1
+    readonly property bool catalogReady: catalogEntries.length > 0
+    readonly property bool rereadOpeningCatalog: openingCatalog !== "" && browserData.snapshot !== null
+        && browserData.snapshot.revision > openingCatalogRevision
+        && JSON.stringify(browserData.snapshot.catalog.entries) === openingCatalog
+    onCatalogEntriesChanged: {
+        const next = JSON.stringify(catalogEntries);
+        if (catalogReady && next === previousCatalog) repeatedCatalogWrites++;
+        previousCatalog = next;
+    }
+
+    function open(payloadJson) {
+        if (catalogReady) {
+            openingCatalog = JSON.stringify(catalogEntries);
+            openingCatalogRevision = browserData.revision;
+        }"""), encoding="utf-8")
+PYPROBE
+}
 panel_qml="$themes_bundled_dir/ThemesPanel.qml"
 panel_checkpoint="$sandbox/ThemesPanel.qml.real"
 panel_mutant="$sandbox/tree-themes-dropless/shell/plugins/vgs.themes/ThemesPanel.qml"
 cp -p -- "$panel_qml" "$panel_checkpoint"
-if copy_tree themes-dropless && python3 -B "$repo/scripts/smoke/mutate.py" themes-dropless "$sandbox"; then
+if copy_tree themes-dropless && python3 -B "$repo/scripts/smoke/mutate.py" themes-dropless "$sandbox" &&
+    themes_probe_catalog_open "$panel_mutant"; then
   panel_source "the dropless control" "$themes_bundled_dir" publish_theme_source "$panel_qml" "$panel_checkpoint" "$panel_mutant" || return 1
   expect_poll "the dropless control names no dropped file" '[["smoke", "installed", "Displayed"]]' theme_row smoke
+  expect_poll "the service has a catalog to lend at the next open" true ipc smoke readInstance panel vgs.themes catalogReady
+  expect "the instrumented panel hides" ok ipc shell hide panel vgs.themes
+  expect_poll "the instrumented panel is destroyed" 0 ipc smoke pluginInstances panel vgs.themes
+  expect "the shortcut reopens the instrumented panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'
+  expect_poll "the reopened panel receives a newer copy of its retained catalog" true ipc smoke readInstance panel vgs.themes rereadOpeningCatalog
+  expect "the reopened panel does not publish unchanged catalog entries" 0 ipc smoke readInstance panel vgs.themes repeatedCatalogWrites
   panel_source "the restored panel" "$themes_bundled_dir" restore_theme_source || return 1
   expect_poll "the restored panel names the dropped file from last" '[["smoke", "installed", "Displayed", "smoke-drop uses the VGS settings for smoke-drop.conf"]]' theme_row smoke
 else

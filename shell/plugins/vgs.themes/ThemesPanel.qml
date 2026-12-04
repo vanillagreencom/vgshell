@@ -40,7 +40,6 @@ Item {
     readonly property var installedKeys: packages.map(p => keyOf("installed", p))
     readonly property var catalogKeys: catalogEntries.map(e => keyOf("catalog", e))
     readonly property var rowKeys: installedKeys.concat(catalogKeys)
-    readonly property var rowLabels: packages.map(p => p.name).concat(catalogEntries.map(e => e.name))
 
     // The panel takes no payload; what a summoner passes is ignored.
     function open(payloadJson) {
@@ -53,15 +52,30 @@ Item {
 
     function refresh() {
         const known = shell.theme.listing;
-        packages = known === null ? [] : known.packages;
-        file = known === null ? null : known.file;
         const data = browserData.snapshot;
-        if (data !== null) {
-            listReason = data.listReason;
-            catalogReason = data.catalog.reason === null ? "" : data.catalog.reason;
-            catalogEntries = data.catalog.entries === null ? [] : data.catalog.entries;
-        }
-        ensureCurrentKey();
+        // Fill the first view once, with both sections and the selection ready.
+        themeBody.hold(() => {
+            const nextPackages = known === null ? [] : known.packages;
+            if (rowsChanged(packages, nextPackages)) packages = nextPackages;
+            file = known === null ? null : known.file;
+            if (data !== null) {
+                listReason = data.listReason;
+                catalogReason = data.catalog.reason === null ? "" : data.catalog.reason;
+                const nextEntries = data.catalog.entries === null ? [] : data.catalog.entries;
+                if (rowsChanged(catalogEntries, nextEntries)) catalogEntries = nextEntries;
+            }
+            ensureCurrentKey();
+        });
+    }
+
+    // A new snapshot can carry the same rows, for example after an image read.
+    function rowsChanged(current, next) {
+        return current !== next && (current.length !== next.length || JSON.stringify(current) !== JSON.stringify(next));
+    }
+
+    function labelAt(index) {
+        const row = index < packages.length ? packages[index] : catalogEntries[index - packages.length];
+        return row === undefined ? "" : row.name;
     }
 
     function refreshCatalog() {
@@ -303,7 +317,7 @@ Item {
                 wrap: false
                 viewHeight: layout.scrollArea.height
                 rowHeight: Theme.listItem.height
-                labelAt: index => root.rowLabels[index] || ""
+                labelAt: root.labelAt
                 cursor: themeCursor
                 flickable: layout.scrollArea
                 itemAt: index => root.rowItemAt(index)
@@ -403,7 +417,7 @@ Item {
                 id: installedRows
                 values: root.packages.map(p => Object.assign({ key: p.source + "/" + p.name }, p))
                 objectProp: "key"
-                target: root.keyIndex(root.currentKey) < root.packages.length ? root.keyIndex(root.currentKey) : -1
+                target: themeNav.currentIndex < root.packages.length ? themeNav.currentIndex : -1
 
                 ThemeRow {
                     required property var modelData
@@ -445,9 +459,9 @@ Item {
 
             FirstView.Rows {
                 id: catalogRows
-                values: root.catalogEntries.map(e => Object.assign({ key: e.name }, e))
-                objectProp: "key"
-                target: root.keyIndex(root.currentKey) - root.packages.length
+                values: root.catalogEntries
+                objectProp: "name"
+                target: themeNav.currentIndex - root.packages.length
 
                 ThemeRow {
                     required property var modelData
