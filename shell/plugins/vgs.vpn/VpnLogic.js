@@ -88,7 +88,8 @@ function nordInventory(code, text) {
         const city = placeName(country?.city?.name);
         const name = placeName(country?.name);
         if (nordId(row?.id) && nordId(country?.id) && city && name)
-            locations[row.id] = { text: city + ", " + name, countryId: country.id };
+            locations[row.id] = { text: city + ", " + name, countryId: country.id,
+                cityId: nordId(country.city.id) ? country.city.id : 0 };
     }
     const byHost = Object.create(null);
     for (const row of inventory.servers) {
@@ -97,13 +98,14 @@ function nordInventory(code, text) {
             || !Array.isArray(row.location_ids)) return nordLookupFailure(0);
         const places = row.location_ids.map(id => locations[id]);
         const first = places[0];
-        const place = first && places.every(p => p?.countryId === first.countryId && p.text === first.text) ? first : null;
+        const samePlace = (a, b) => a?.countryId === b?.countryId && a?.cityId === b?.cityId && a?.text === b?.text;
+        const place = first && places.every(p => samePlace(p, first)) ? first : null;
         for (const host of [row.station, row.ipv6_station, row.hostname]) {
             if (host === "") continue;
             const key = host.toLowerCase();
             const previous = byHost[key];
             if (previous === undefined) byHost[key] = place;
-            else if (previous?.countryId !== place?.countryId || previous?.text !== place?.text) byHost[key] = null;
+            else if (!samePlace(previous, place)) byHost[key] = null;
         }
     }
     return { kind: "ready", hosts: byHost };
@@ -115,7 +117,7 @@ function nordProfile(profiles, details, saved, inventory) {
     const empty = (kind, reason) => ({ kind, reason, uuid: "", name: "", location: "" });
     const found = (kind, row) => {
         const place = match(row);
-        return { kind, uuid: row.uuid, name: row.name, location: place?.text || "", countryId: place?.countryId || 0 };
+        return { kind, uuid: row.uuid, name: row.name, location: place?.text || "", countryId: place?.countryId || 0, cityId: place?.cityId || 0 };
     };
     if (saved === "") return empty("none", "manual");
     if (saved !== NORD_AUTOMATIC) {

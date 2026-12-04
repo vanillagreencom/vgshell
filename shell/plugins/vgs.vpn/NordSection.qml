@@ -12,6 +12,8 @@ Section {
     property bool opened: false
     property string requestProblem: ""
     property string openId: ""
+    property string openingProfile: ""
+    property bool scopeChosen: false
     property int countryId: 0
     property int regionId: 0
     property int cityId: 0
@@ -47,7 +49,8 @@ Section {
     title: schema.nordProfile === undefined ? "" : schema.nordProfile.group
     function call(request) { return shell.ipc.call("nord", JSON.stringify(request)); }
     function chooseScope(country, region) {
-        if (countryId === country && regionId === region) return;
+        if (scopeChosen && countryId === country && regionId === region) return;
+        scopeChosen = true;
         countryId = country;
         regionId = region;
         cityId = 0;
@@ -62,6 +65,8 @@ Section {
         regionId = 0;
         cityId = 0;
         openId = String(root) + ":" + Date.now();
+        openingProfile = profile.uuid;
+        scopeChosen = false;
         const reply = call({ kind: "open", id: openId });
         replied(reply, "VGS could not open NordVPN locations.");
         if (reply !== "ok") return;
@@ -81,10 +86,16 @@ Section {
         if (state.phase === "done") { close(); return; }
         // Status copies a key on access. Snapshot the catalog once, rather
         // than copying and sorting it again when suggestion state changes.
-        if (catalog === null && state.phase === "ready") {
+        if (catalog === null && state.phase === "ready")
             catalog = { kind: "ready", rows: shell.status.values.nordCountries };
+        if (catalog !== null && !scopeChosen && !state.targetRefused && profile.uuid === openingProfile) {
             const current = catalog.rows.find(row => row.id === profile.countryId);
-            if (current !== undefined && countryId === 0) chooseScope(current.id, 0);
+            if (current !== undefined) {
+                const city = current.cities.find(row => row.id === profile.cityId);
+                countryId = current.id;
+                regionId = city?.subdivision_id || 0;
+                cityId = city?.id || 0;
+            }
         }
         const city = state.suggestion;
         if (city && cityId === 0 && city.countryId === countryId && city.requestedRegion === regionId) {
@@ -93,6 +104,7 @@ Section {
         }
     }
     onStateChanged: syncPicker()
+    onProfileChanged: syncPicker()
     Component.onDestruction: if (opened && shell !== null) call({ kind: "close", id: openId })
 
     Field {
@@ -126,7 +138,7 @@ Section {
                 width: parent.width
                 role: "value"
                 textFormat: Text.PlainText
-                text: root.profile.location || (root.profile.kind === "checking" ? "Finding location…" : root.profile.uuid === "" ? "No NordVPN profile" : "Location unknown")
+                text: root.profile.location || (root.profile.kind === "checking" ? "Finding location…" : root.profile.kind === "none" ? "No NordVPN profile" : "Location unknown")
                 wrapMode: Text.Wrap
             }
             RowAction {
