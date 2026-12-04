@@ -1,194 +1,372 @@
 # Sourced by scripts/sandbox-shots.sh.
+# loads: scripts/fixtures/tailscale/sheet.json scripts/fixtures/vpn/up-failed.txt scripts/smoke/fixtures/devices/network.py -- scene reads product-tree fixtures at run time
+# loads: shell/plugins/vgs.launcher/manifest.json shell/plugins/vgs.updates/manifest.json -- the fixture command lists come from the selected product tree
 
 scene_notice-banners_ships() {
-  ships_plugin vgs.settings vgs.system vgs.packages vgs.network vgs.vpn vgs.tailscale vgs.bluetooth vgs.updates &&
-    { ships_plugin vgs.glass || ships_plugin vgs.windows; }
+  ships_plugin vgs.settings vgs.launcher vgs.keyhints vgs.voice vgs.system vgs.packages vgs.network vgs.vpn vgs.tailscale vgs.bluetooth vgs.updates vgs.glass
 }
 
-# The archived notice lived on Windows. The live Glass pane owns it now.
-notice_banner_glass_pane() {
-  if ships_plugin vgs.glass; then echo vgs.glass; else echo vgs.windows; fi
+scene_notice-banners_plan() {
+  scene_use updates-flyout
 }
 
-scene_notice-banners_setup() {
-      # Plant refused results in the disposable product tree. The real
-      # callers, their containers and their routing remain the renderer.
-      python3 - "$repo" "$(notice_banner_glass_pane)" <<'PYBANNERS'
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-def edit(name, old, new):
-    path = root / name
-    assert not path.is_symlink()
-    source = path.read_text()
-    assert source.count(old) == 1, (name, old, source.count(old))
-    path.write_text(source.replace(old, new))
-def method(plugin, entry, code):
-    edit(f"shell/plugins/{plugin}/{entry}.qml", "    id: root\n", "    id: root\n" + code + "\n")
-method("vgs.settings", "Window", '''
-    property var bannerShotHeads: []
-    property string bannerShotText: ""
-    function bannerShot(state) {
-        bannerShotHeads = [];
-        if (state === "list") { showList(Qt.OtherFocusReason); notice = "No plugin named Calendar is available."; }
-        else {
-            openPlugin("vgs.launcher", Qt.OtherFocusReason, "Settings");
-            if (state === "problems") {
-                detail.row = Object.assign({}, detail.row, { errors: ["hyprland: SUPER+COMMA for vgs.launcher:toggle skipped: already bound by vgs.settings"] });
-                bannerShotText = Reply.line(detail.row.errors[0], plugins, ShortcutLabels.shortcutText);
-            }
-            if (state === "refusals") bannerShotHeads = ["Could not save this change. Try again.", "Could not open the tool install notice.", "Could not retry the setup step."];
-        }
-        return state;
-    }''')
-edit("shell/plugins/vgs.settings/Window.qml", "    function headReplies(id) {", "    function headReplies(id) {\n        if (bannerShotHeads.length) return bannerShotHeads;")
-for plugin in ("vgs.packages", "vgs.system"):
-    method(plugin, "Pane" if plugin == "vgs.packages" else "Window", '    function bannerShot(state) { ' + ('problem' if plugin == "vgs.packages" else 'notice') + ' = state; return state; }')
-for plugin in ("vgs.network", "vgs.tailscale"):
-    method(plugin, "Pane", '    function bannerShot(state) { body.localProblem = state; return state; }')
-method("vgs.bluetooth", "Panel", '    function bannerShot(state) { power.shell = null; power.problem = state; return state; }')
-method("vgs.tailscale", "Panel", '''
-    function bannerShot(state) {
-        if (state === "exit") { choosing = true; chooser.problem = "This exit node is offline."; }
-        else { choosing = false; body.localProblem = "Could not connect. Try again."; }
-        return state;
-    }''')
-method("vgs.vpn", "Pane", '    function bannerShot(state) { return body.bannerShot(state); }')
-method("vgs.vpn", "VpnBody", '''
-    function bannerShot(state) {
-        localProblem = state === "problem" ? "Could not connect. Try again." : "";
-        nordSection.bannerShotProblem = state === "problem" ? "" : "Could not load NordVPN locations. Try again.";
-        nordSection.opened = state === "nord-dialog";
-        if (nordSection.opened) Qt.callLater(nordSection.revealPicker);
-        return state;
-    }''')
-edit("shell/plugins/vgs.vpn/VpnBody.qml", '            visible: root.expanded && root.listed\n            shell: root.shell\n            requestProblem:', '            visible: root.expanded\n            shell: root.shell\n            requestProblem:')
-edit("shell/plugins/vgs.vpn/NordSection.qml", '    readonly property string problem: opened && requestProblem !== "" ? requestProblem : state.problem || ""', '    property string bannerShotProblem: ""\n    readonly property string problem: bannerShotProblem || (opened && requestProblem !== "" ? requestProblem : state.problem || "")')
-method("vgs.updates", "Window", '''
-    property var bannerShotOutcome: null
-    function bannerShot(state) { bannerShotOutcome = { ended: state, text: state === "stopped" ? "The update run was stopped." : "The update run failed. Open the last log for details." }; return state; }''')
-edit("shell/plugins/vgs.updates/Window.qml", "readonly property var outcome: values.lastRun ?? null", "readonly property var outcome: bannerShotOutcome ?? values.lastRun ?? null")
-edit("shell/plugins/vgs.updates/Window.qml", "        refresh();", "")
-edit(f"shell/plugins/{sys.argv[2]}/Pane.qml", '    readonly property string layerGlassProblem: layerGlass === null ? "" : layerGlass.operation.reason !== ""\n        ? layerGlass.operation.reason : ["eligible", "not-loaded", "checking"].indexOf(layerGlass.observed.kind) === -1\n            ? layerGlass.observed.reason : ""', '    readonly property string layerGlassProblem: "VGlass could not load. Try rebuilding it."')
-PYBANNERS
-      tree_rescan "the notice banner capture states are scanned"
-      for id in vgs.settings vgs.system; do expect "the banner capture enables $id" ok ipc shell setPluginEnabled "$id" true; done
-      close_notices
+notice_banner_text() { # HOST ID PROPERTY VALUE
+  ipc smoke itemValues "$1" "$2" Callout "visible,$3" | py_reply '
+import json, sys
+key, value = sys.argv[1:]
+print(str(any(row.get("visible") is True and row.get(key) == value for row in json.load(sys.stdin))).lower())' "$3" "$4"
 }
 
-# The page notices and the carried Callout callers, each in the real page
-# with a refused result planted by notice-banners' disposable setup.
-notice_banner_read() { # HOST ID TYPE KEY VALUE PROPERTY
-  ipc smoke readMatchingDescendant "$@"
+notice_banner_take() { # NAME SURFACE
+  local box
+  take "notice-banners-$mode-$1"
+  box="$(surface_box "$2")" || { fail "$1: capture surface is unreadable"; return 1; }
+  record_item "notice-banners-$mode-$1" "$box"
 }
 
-notice_banner_type() { # FILE OBJECT_NAME OLD_TYPE
-  python3 - "$tree/$1" "$2" "$3" <<'PYTYPE'
-import re, sys
-from pathlib import Path
-source = Path(sys.argv[1]).read_text()
-print("Callout" if re.search(r'Callout\s*\{\s*objectName:\s*"' + re.escape(sys.argv[2]) + '"', source) else sys.argv[3])
-PYTYPE
+notice_banner_show() { # NAME HOST ID TEXT SURFACE
+  local before="$failures"
+  expect_poll "the $1 banner draws its message" true notice_banner_text "$2" "$3" text "$4"
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_take "$1" "$5"
 }
 
-notice_banner_take() { # MODE NAME HOST ID TYPE TEXT
-  local mode="$1" name="$2" host="$3" id="$4" type="$5" text="$6"
-  expect_poll "the $name message is visible" true notice_banner_read "$host" "$id" "$type" text "$text" visible
-  park_pointer
-  take "notice-banners-$mode-$name"
+notice_banner_enable() { # ID
+  expect "enabling $1 for its banner is accepted" ok ipc shell setPluginEnabled "$1" true
+  close_notices
+}
+
+notice_banner_settings() { # PAYLOAD
+  expect "Plugins opens for its banner" ok ipc shell summon window vgs.settings "$1"
+  expect_poll "the Plugins window maps" 1 settings_count
+}
+
+notice_banner_pane() { # ID
+  expect "System Settings opens $1" ok ipc shell summon window vgs.system "{\"pane\":\"$1\"}"
+  expect_poll "System Settings mounts $1" "[\"$1\"]" window_panes
+}
+
+notice_banner_settings_conflict() {
+  ipc smoke itemValues window vgs.settings Callout visible,text | py_reply '
+import json, re, sys
+rows = json.load(sys.stdin)
+pattern = r"Key Hints already uses [^.]+\.?\. Change this shortcut in \[Settings/Keys\]\(page:vgs\.launcher/Settings/Keys\)\."
+print(str(any(row["visible"] and re.fullmatch(pattern, row["text"]) for row in rows)).lower())'
+}
+
+notice_banner_tools() { # PLUGIN
+  local commands command found
+  commands="$(python3 -c 'import json,sys; print("\n".join(row["command"] for row in json.load(open(sys.argv[1]))["requirements"] if "command" in row))' "$repo/shell/plugins/$1/manifest.json")" || return 1
+  while IFS= read -r command; do
+    [[ $command =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || return 1
+    found="$(shell_resolves "$command")" || return 1
+    [[ $found == none ]] || continue
+    [[ ! -e $shim/$command && ! -L $shim/$command ]] || return 1
+    printf '#!/bin/sh\nexit 99\n' >"$shim/$command" && chmod 755 "$shim/$command" || return 1
+    notice_banner_shim_tools+=("$command")
+  done <<<"$commands"
+  tree_rescan "the $1 tool fixtures are scanned"
+}
+
+notice_banner_settings_shots() {
+  local before="$failures"
+  notice_banner_tools vgs.launcher || { fail "the Launcher tool fixtures could not be prepared"; return 1; }
+  notice_banner_enable vgs.launcher
+  notice_banner_enable vgs.keyhints
+  notice_banner_settings '{"plugin":"vgs.launcher","tab":"Settings"}'
+  expect "Launcher asks for Key Hints’ shortcut" ok ipc smoke invokeInstanceArgs window vgs.settings writeKey '{"args":["vgs.launcher","toggle","SUPER+SLASH"]}'
+  expect_poll "Launcher draws the shortcut conflict and links back to its keys" true notice_banner_settings_conflict
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_take plugin-problem "$settings_surface"
+
+  expect "Launcher resets its shortcut" ok ipc smoke invokeInstanceArgs window vgs.settings writeKey '{"args":["vgs.launcher","toggle"]}'
+  expect_poll "the reset clears the Launcher conflict banner" false notice_banner_settings_conflict
+  expect "Launcher refuses an undeclared setting" 'refused: setting=missing-setting undeclared' ipc smoke invokeInstanceArgs window vgs.settings writeSetting '{"args":["vgs.launcher","missing-setting",false]}'
+  expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
+  expect "Launcher refuses to retry a setup that never failed" 'refused: install=vgs.launcher reason=no-failure' ipc smoke invokeInstance window vgs.settings retryInstall vgs.launcher
+  expect_poll "the tool-install refusal is visible" true notice_banner_text window vgs.settings text 'All tools are installed.'
+  expect_poll "the retry refusal is visible" true notice_banner_text window vgs.settings text 'VGS could not complete this action. Close Plugins and open it again to retry.'
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_show plugin-refusals window vgs.settings 'This setting is no longer available. Close Plugins and open it again.' "$settings_surface"
+  settings_close
+
+  notice_banner_settings '{"plugin":"Calendar"}'
+  notice_banner_show plugin-list window vgs.settings 'No plugin named Calendar is available.' "$settings_surface"
+  settings_close
+
+  expect "Voice is off for its setup notice" ok ipc shell setPluginEnabled vgs.voice false
+  notice_banner_settings '{"plugin":"vgs.voice","tab":"Setup"}'
+  page_setup
+  before="$failures"
+  expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_take disabled-setup "$settings_surface"
+  settings_close
+}
+
+notice_banner_system_shots() {
+  expect "System Settings accepts a request for an unavailable section" ok ipc shell summon window vgs.system '{"pane":"acme.unavailable"}'
+  notice_banner_show system window vgs.system 'That section is not available.' 'window:System Settings'
+  expect "System Settings closes after its notice" ok ipc shell hide window vgs.system
+
+  # Enabling Updates happens after this case. Its manager refuses writes
+  # while the plugin is off, even when the new value fits the field.
+  expect "Updates is disabled for the Packages refusal" ok ipc shell setPluginEnabled vgs.updates false
+  notice_banner_pane vgs.packages
+  expect "Packages’ update setting is refused" 'refused: disabled=vgs.updates' ipc smoke invokeInstanceArgs window vgs.packages changeUpdate '{"args":["intervalHours",24]}'
+  notice_banner_show packages window vgs.packages 'Could not save this change. Try again.' 'window:System Settings'
+  expect "System Settings closes after the Packages refusal" ok ipc shell hide window vgs.system
+}
+
+notice_banner_network_mock() {
+  python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "$1"
+}
+
+notice_banner_network() {
+  local wifi='{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}'
+  device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' show --property=LoadState --property=ActiveState NetworkManager.service
+  device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
+  if [[ ${notice_banner_network_prepared:-false} == false ]]; then
+    local before="$failures"
+    expect "the network fixture advertises a saved connection" ok notice_banner_network_mock prepare
+    [[ $failures == "$before" ]] || return 1
+    notice_banner_network_prepared=true
+  fi
+  expect "the network fixture refuses that connection" ok notice_banner_network_mock refuse-connect
+  notice_banner_enable vgs.network
+  notice_banner_pane vgs.network
+  expect_poll "the saved Wi-Fi connection is listed" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
+  expect "Network attempts the saved connection" ok ipc vgs.network invoke action "$wifi"
+  expect "the refused activation leaves a bounded watchdog" '{"running":true,"bounded":true}' ipc smoke networkWatchdog false
+  expect "the sandbox advances the network watchdog" ok ipc smoke networkWatchdog true
+  notice_banner_show network window vgs.network 'The network change did not complete. Try again.' 'window:System Settings'
+  expect "System Settings closes after the Network refusal" ok ipc shell hide window vgs.system
+}
+
+notice_banner_reveal() { # HOST ID TYPE TEXT
+  local reply
+  reply="$(ipc smoke revealText "$@")" && [[ $reply == unscrolled || $reply =~ ^[0-9]+([.][0-9]+)?$ ]]
+}
+
+notice_banner_vpn() {
+  local message='NordVPN did not send its locations. Close this window and try again.'
+  local before="$failures"
+  vpn_shot_plant nord || { fail "the VPN profile fixture is unreadable"; return 1; }
+  device_reply nmcli 4 "$(<"$repo/scripts/fixtures/vpn/up-failed.txt")" connection up uuid "$vpn_shot_unlisted"
+  notice_banner_curl || { fail "the Nord catalog stand-in could not be written"; return 1; }
+  notice_banner_enable vgs.vpn
+  expect_poll "VPN publishes the five fixture profiles" 5 vpn_shot_status count
+  expect "VPN designates the fixture WireGuard profile" ok ipc vgs.vpn invoke nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_shot_unlisted\"}"
+  notice_banner_pane vgs.vpn
+  expect "VPN attempts the fixture WireGuard connection" ok ipc vgs.vpn invoke action "{\"kind\":\"profile-up\",\"id\":\"$vpn_shot_unlisted\"}"
+  notice_banner_show vpn window vgs.vpn 'NetworkManager could not connect Lab tunnel.' 'window:System Settings'
+
+  notice_banner_reveal window vgs.system RowAction 'Change location' || { fail "the Nord location action is unreadable"; return 1; }
+  click_item 'window:System Settings' window vgs.vpn RowAction 'Change location' || { fail "the Nord location action could not be pressed"; return 1; }
+  expect_poll "the Nord picker is visible" true vpn_shot_read window Dialog vpn-nord-picker visible
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_show nord-dialog window vgs.vpn "$message" 'window:System Settings'
+  type_keys -k Escape || { fail "Escape did not close the Nord picker"; return 1; }
+  expect_poll "the Nord picker closes" false vpn_shot_read window Dialog vpn-nord-picker visible
+  notice_banner_reveal window vgs.system Callout "$message" || { fail "the Nord section banner is unreadable"; return 1; }
+  notice_banner_show nord-section window vgs.vpn "$message" 'window:System Settings'
+  expect "System Settings closes after the VPN notices" ok ipc shell hide window vgs.system
+}
+
+notice_banner_curl() {
+  local python
+  python="$(command -v python3)" || return
+  printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$devices_dir" >"$shim/curl.notice-banners" &&
+    chmod 755 "$shim/curl.notice-banners" &&
+    mv -T -- "$shim/curl.notice-banners" "$shim/curl" &&
+    device_reply curl 0 'curl fixture' --version &&
+    device_reply --stderr 'fixture catalog unavailable' curl 22 "" -q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152 https://api.nordvpn.com/v1/servers/countries
+}
+
+notice_banner_tailscale_state() {
+  ipc smoke statusValues vgs.tailscale | py_reply '
+import json, sys
+state = json.load(sys.stdin).get("tailscale")
+print("ready" if isinstance(state, dict) and state.get("state") == "running" and state.get("writable") is True else "pending")'
+}
+
+notice_banner_offline_exit() {
+  ipc smoke itemValues panel vgs.tailscale DeviceRow visible,text,secondary | py_reply '
+import json, sys
+rows = json.load(sys.stdin)
+print(str(any(row.get("visible") is True and row.get("text") == "attic-nas" and row.get("secondary") == "Offline"
+              for row in rows)).lower())'
+}
+
+notice_banner_tailscale() {
+  local status
+  devices_require_system_tree || return 1
+  device_reply tailscale 0 '1.104.1' --version || return 1
+  device_reply systemctl 0 loaded show --property=LoadState --value tailscaled.service || return 1
+  ln -sfn -- "$shim/tailscale" "$devices_system_root/usr/bin/tailscale" || return 1
+  tailscale_shot_prepare || return 1
+  status="$(python3 - "$repo/scripts/fixtures/tailscale/sheet.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    status = json.load(source)
+node, = (peer for peer in status["Peer"].values() if peer["HostName"] == "attic-nas")
+node["Online"] = False
+print(json.dumps(status))
+PY
+)" || { fail "the offline exit-node fixture is unreadable"; return 1; }
+  device_reply tailscale 0 "$status" status --json
+  device_reply --stderr 'access denied' tailscale 1 "" down
+  expect "Tailscale refreshes its fixture tailnet" ok ipc vgs.tailscale invoke refresh ''
+  notice_banner_pane vgs.tailscale
+  expect_poll "Tailscale can send changes to its fixture" ready notice_banner_tailscale_state
+  expect "Tailscale attempts to disconnect the fixture" ok ipc vgs.tailscale invoke action '{"kind":"disconnect"}'
+  notice_banner_show tailscale window vgs.tailscale 'Tailscale refused the change for this account.' 'window:System Settings'
+  expect "System Settings closes after the Tailscale failure" ok ipc shell hide window vgs.system
+
+  expect "Tailscale opens its panel" ok ipc shell summon panel vgs.tailscale '{}'
+  expect_poll "the Tailscale panel maps" shown tailscale_shot_panel
+  expect_poll "the Tailscale panel can change its exit node" ready notice_banner_tailscale_state
+  ipc smoke invokeInstance panel vgs.tailscale showExitNodes '' >/dev/null || { fail "the Tailscale exit chooser did not open"; return 1; }
+  expect_poll "the offline fixture appears in the exit chooser" true notice_banner_offline_exit
+  notice_banner_reveal panel vgs.tailscale DeviceRow attic-nas || { fail "the offline exit node could not be revealed"; return 1; }
+  click_in vgs:panel panel vgs.tailscale DeviceRow attic-nas || { fail "the offline exit node could not be selected"; return 1; }
+  notice_banner_show tailscale-exit panel vgs.tailscale 'This exit node is offline.' vgs:panel
+  expect "Tailscale closes the exit chooser" ok ipc shell hide panel vgs.tailscale
+}
+
+notice_banner_bluetooth() {
+  device_reply systemctl 0 "" is-active --quiet bluetooth.service
+  # The existing rfkill stand-in emits this value through its normal JSON
+  # protocol. The Bluetooth service rejects the invalid soft-block state.
+  python3 - "$devices_dir/rfkill.json" <<'PY'
+import json, os, sys
+name = sys.argv[1]
+with open(name) as source:
+    state = json.load(source)
+for device in state["devices"]:
+    if device["type"] == "bluetooth":
+        device["soft"] = "unreadable"
+staged = name + ".notice-banners"
+with open(staged, "w") as output:
+    json.dump(state, output)
+os.replace(staged, name)
+PY
+  expect "Bluetooth is restarted for its power reading" ok ipc shell setPluginEnabled vgs.bluetooth false
+  notice_banner_enable vgs.bluetooth
+  expect "Bluetooth opens its panel" ok ipc shell summon panel vgs.bluetooth '{}'
+  notice_banner_show bluetooth panel vgs.bluetooth 'VGS could not read the Bluetooth switch.' vgs:panel
+  expect "Bluetooth closes after its error notice" ok ipc shell hide panel vgs.bluetooth
+}
+
+notice_banner_updates_outcome() { # ENDED TITLE TEXT
+  local path="$home/.local/state/vgshell/updates/outcome.json"
+  python3 - "$path" "$@" <<'PY'
+import json, os, sys, time
+name, ended, title, text = sys.argv[1:]
+staged = name + ".notice-banners"
+with open(staged, "w") as output:
+    json.dump({"version": 1, "ended": ended, "title": title, "text": text,
+               "remedy": "", "endedAt": int(time.time() * 1000)}, output)
+os.replace(staged, name)
+PY
+}
+
+notice_banner_updates() {
+  local state title message before="$failures"
+  notice_banner_tools vgs.updates || { fail "the Updates tool fixtures could not be prepared"; return 1; }
+  updates_snapshot_plant
+  notice_banner_enable vgs.updates
+  expect_poll "Updates reads its fresh snapshot" 6 updates_pending
+  shots_baseline_safety updates_flyout_open_offline || return 1
+  expect_poll "the Updates window maps" open updates_window
+  for state in failed stopped; do
+    if [[ $state == failed ]]; then
+      title='System packages failed'
+      message='VGS could not find the cause. Update again.'
+    else
+      title='Update stopped during System packages'
+      message='Nothing after it ran.'
+    fi
+    notice_banner_updates_outcome "$state" "$title" "$message" || { fail "the $state update outcome could not be written"; return 1; }
+    ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || { fail "Updates could not read its outcome"; return 1; }
+    expect_poll "the $state update banner draws its title" true notice_banner_text window vgs.updates title "$title"
+    [[ $failures == "$before" ]] || return 1
+    notice_banner_show "updates-$state" window vgs.updates "$message" window:Updates
+  done
+  expect "Updates closes after its outcome notices" ok ipc shell hide window vgs.updates
+}
+
+notice_banner_glass() {
+  local message='The plugin is paused. Rebuild it for this Hyprland version.'
+  # Only the shell sees this hyprctl shim. Every other read goes to the
+  # normal nested compositor, and there is no plugin load or rebuild.
+  {
+    printf '#!/usr/bin/env bash\nreal=%q\n' "$shim/hyprctl.real"
+    cat <<'SH'
+if [[ $# == 3 && $1 == -j && $2 == plugin && $3 == list ]]; then
+  printf '%s\n' '[{"name":"hyprglass","author":"fixture","handle":"","version":"1.1.1","description":"Paused (fixture)"}]'
+else
+  exec "$real" "$@"
+fi
+SH
+  } >"$shim/hyprctl.notice-banners" &&
+    chmod 755 "$shim/hyprctl.notice-banners" &&
+    shim_hyprctl notice-banners || { fail "the layer-glass fixture could not be written"; return 1; }
+  notice_banner_enable vgs.glass
+  notice_banner_pane vgs.glass
+  expect_poll "the Glass pane observes a paused plugin" true notice_banner_text window vgs.glass text "$message"
+  notice_banner_reveal window vgs.system Callout "$message" || { fail "the layer-glass banner is unreadable"; return 1; }
+  notice_banner_show glass window vgs.glass "$message" 'window:System Settings'
+  expect "System Settings closes after the layer-glass notice" ok ipc shell hide window vgs.system
+}
+
+notice_banner_shots() {
+  notice_banner_settings_shots &&
+    notice_banner_system_shots &&
+    notice_banner_network &&
+    notice_banner_vpn &&
+    notice_banner_tailscale &&
+    notice_banner_bluetooth &&
+    notice_banner_updates &&
+    notice_banner_glass
 }
 
 scene_notice-banners() { # MODE
-  local mode="$1" state type=Label glass_pane
-  glass_pane="$(notice_banner_glass_pane)"
-  expect "Plugins opens for its notices" ok ipc shell summon window vgs.settings '{}'
-  expect_poll "Plugins maps for its notices" 1 settings_count
-  for state in problems refusals list; do
-    expect "Plugins plants its $state state" "$state" ipc smoke invokeInstance window vgs.settings bannerShot "$state"
-    case $state in
-      problems) type=LinkText; tree_has shell/plugins/vgs.settings/PluginPage.qml 'tone: Steps.problemTone([modelData])' && type=Callout
-        local problem_text
-        problem_text="$(ipc smoke readInstance window vgs.settings bannerShotText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1
-        notice_banner_take "$mode" plugin-problem window vgs.settings "$type" "$problem_text" ;;
-      refusals) type=Label; tree_has shell/plugins/vgs.settings/PluginPage.qml 'model: page.row === null ? [] : page.panel.headReplies(page.row.id)' && type=Callout
-        local refusals=$'Could not save this change. Try again.\nCould not open the tool install notice.\nCould not retry the setup step.'
-        [[ $type != Callout ]] || refusals='Could not save this change. Try again.'
-        notice_banner_take "$mode" plugin-refusals window vgs.settings "$type" "$refusals" ;;
-      list) type=Label; tree_has shell/plugins/vgs.settings/ListPage.qml 'objectName: "plugins-notice"' && type=Callout
-        notice_banner_take "$mode" plugin-list window vgs.settings "$type" 'No plugin named Calendar is available.' ;;
-    esac
-  done
-  settings_close
-  expect "Voice is off for its setup notice" ok ipc shell setPluginEnabled vgs.voice false
-  expect "Plugins opens the disabled Voice setup" ok ipc shell summon window vgs.settings '{"plugin":"vgs.voice","tab":"Setup"}'
-  expect_poll "Plugins maps the disabled setup page" 1 settings_count
-  page_setup
-  expect_poll "the disabled setup notice is visible" true notice_banner_read window vgs.settings Callout title 'Turn on Voice to continue setup' visible
-  take "notice-banners-$mode-disabled-setup"
-  settings_close
-  expect "System opens for its page notice" ok ipc shell summon window vgs.system '{}'
-  expect "System plants its page notice" 'That section is not available.' ipc smoke invokeInstance window vgs.system bannerShot 'That section is not available.'
-  type=Label; tree_has shell/plugins/vgs.system/Window.qml 'objectName: "system-notice"' && type=Callout
-  notice_banner_take "$mode" system window vgs.system "$type" 'That section is not available.'
-  expect "System closes its page notice" ok ipc shell hide window vgs.system
-  local plugin message
-  for plugin in packages network vpn tailscale; do
-    expect "$plugin enables for its notice" ok ipc shell setPluginEnabled "vgs.$plugin" true
+  local mode="$1" keep result=0 before="$failures"
+  local -a notice_banner_shim_tools=()
+  local config="$home/.config/vgshell/shell.json" updates_dir="$home/.local/state/vgshell/updates"
+  local fixtures=("$devices_dir/replies/"{nmcli,systemctl,curl,tailscale}".json" "$devices_dir/rfkill.json"
+    "$shim/"{curl,hyprctl,ss} "$updates_dir/"{outcome,status}".json" "$devices_system_root/usr/bin/tailscale")
+  devices_ready notice-banners || return 0
+  keep="$(mktemp -d "$sandbox/notice-banners.XXXXXX")" &&
+    cp -- "$config" "$keep/shell.json" &&
+    device_fixture_keep "$keep" "${fixtures[@]}" ||
+    { fail "the Notice Banners fixture snapshot could not be made"; return 1; }
+
+  notice_banner_enable vgs.settings
+  notice_banner_enable vgs.system
+  notice_banner_shots || result=$?
+
+  if ((result != 0 || failures != before)); then
+    result=1
+    expect "Plugins closes after a failed capture" ok ipc shell hide window vgs.settings
+    expect "System Settings closes after a failed capture" ok ipc shell hide window vgs.system
+    expect "Updates closes after a failed capture" ok ipc shell hide window vgs.updates
+    expect "Tailscale closes after a failed capture" ok ipc shell hide panel vgs.tailscale
+    expect "Bluetooth closes after a failed capture" ok ipc shell hide panel vgs.bluetooth
     close_notices
-    expect "System opens $plugin for its notice" ok ipc shell summon window vgs.system "{\"pane\":\"vgs.$plugin\"}"
-    expect_poll "System mounts $plugin for its notice" "[\"vgs.$plugin\"]" window_panes
-    message='Could not connect. Try again.'
-    [[ $plugin != packages ]] || message='Could not save this change. Try again.'
-    if [[ $plugin == vpn ]]; then state=problem; else state="$message"; fi
-    expect "$plugin plants its refused result" "$state" ipc smoke invokeInstance window "vgs.$plugin" bannerShot "$state"
-    type=Label
-    case $plugin in
-      packages) tree_has shell/plugins/vgs.packages/Pane.qml 'objectName: "packages-problem"' && type=Callout ;;
-      network) type="$(notice_banner_type shell/plugins/vgs.network/NetworkBody.qml network-problem LinkText)" || return 1 ;;
-      vpn) type="$(notice_banner_type shell/plugins/vgs.vpn/VpnBody.qml vpn-problem Label)" || return 1 ;;
-      tailscale) type="$(notice_banner_type shell/plugins/vgs.tailscale/TailscaleBody.qml tailscale-problem Label)" || return 1 ;;
-    esac
-    notice_banner_take "$mode" "$plugin" window "vgs.$plugin" "$type" "$message"
-    if [[ $plugin == vpn ]]; then
-      expect "Nord plants its section error" nord-section ipc smoke invokeInstance window vgs.vpn bannerShot nord-section
-      ipc smoke revealText window vgs.system RowAction 'Change location' >/dev/null || fail "Nord's location action is not drawn"
-      notice_banner_take "$mode" nord-section window vgs.vpn Callout 'Could not load NordVPN locations. Try again.'
-      expect "Nord opens its location dialog with the error" nord-dialog ipc smoke invokeInstance window vgs.vpn bannerShot nord-dialog
-      expect_poll "Nord's location dialog is visible" true notice_banner_read window vgs.vpn Dialog objectName vpn-nord-picker visible
-      park_pointer
-      take "notice-banners-$mode-nord-dialog"
-    fi
-    expect "System closes $plugin after its notice" ok ipc shell hide window vgs.system
+  fi
+  if [[ ${notice_banner_network_prepared:-false} == true ]]; then
+    expect "the network fixture is restored" ok notice_banner_network_mock normal
+  fi
+  device_fixture_restore "$keep" "${fixtures[@]}" ||
+    { fail "the Notice Banners device fixtures could not be restored"; return 1; }
+  local tool
+  for tool in "${notice_banner_shim_tools[@]}"; do
+    rm -f -- "${shim:?}/$tool" || { fail "the $tool fixture could not be removed"; return 1; }
   done
-  expect "Tailscale opens its exit chooser for its notice" ok ipc shell summon panel vgs.tailscale '{}'
-  expect "Tailscale plants the offline exit result" exit ipc smoke invokeInstance panel vgs.tailscale bannerShot exit
-  type="$(notice_banner_type shell/plugins/vgs.tailscale/ExitNodes.qml tailscale-exit-problem Label)" || return 1
-  notice_banner_take "$mode" tailscale-exit panel vgs.tailscale "$type" 'This exit node is offline.'
-  expect "Tailscale closes its exit chooser" ok ipc shell hide panel vgs.tailscale
-  expect "Bluetooth enables for its error notice" ok ipc shell setPluginEnabled vgs.bluetooth true
-  close_notices
-  expect "Bluetooth opens its power error notice" ok ipc shell summon panel vgs.bluetooth '{}'
-  expect "Bluetooth plants its refused power result" 'VGS could not turn Bluetooth on.' ipc smoke invokeInstance panel vgs.bluetooth bannerShot 'VGS could not turn Bluetooth on.'
-  # The old caller displays its hint ahead of an error. The fixture keeps
-  # the error visible in the before image by supplying no competing hint.
-  type=Label; tree_has shell/plugins/vgs.bluetooth/Panel.qml 'objectName: "bluetooth-power-problem"' && type=Callout
-  notice_banner_take "$mode" bluetooth panel vgs.bluetooth "$type" 'VGS could not turn Bluetooth on.'
-  expect "Bluetooth closes its power error notice" ok ipc shell hide panel vgs.bluetooth
-  updates_snapshot_plant
-  expect "Updates enables for its outcome notice" ok ipc shell setPluginEnabled vgs.updates true
-  close_notices
-  expect "Updates opens for its outcome notice" ok ipc shell summon window vgs.updates '{}'
-  for state in failed stopped; do
-    expect "Updates plants its $state result" "$state" ipc smoke invokeInstance window vgs.updates bannerShot "$state"
-    if [[ $state == failed ]]; then message='The update run failed. Open the last log for details.'; else message='The update run was stopped.'; fi
-    notice_banner_take "$mode" "updates-$state" window vgs.updates Callout "$message"
-  done
-  expect "Updates closes after its outcome notices" ok ipc shell hide window vgs.updates
-  expect "$glass_pane enables for its layer glass notice" ok ipc shell setPluginEnabled "$glass_pane" true
-  close_notices
-  expect "System opens $glass_pane for its layer glass notice" ok ipc shell summon window vgs.system "{\"pane\":\"$glass_pane\"}"
-  expect_poll "System mounts $glass_pane for its layer glass notice" "[\"$glass_pane\"]" window_panes
-  ipc smoke revealText window vgs.system Callout 'VGlass could not load. Try rebuilding it.' >/dev/null || fail "the VGlass notice is not drawn"
-  notice_banner_take "$mode" "${glass_pane#vgs.}" window "$glass_pane" Callout 'VGlass could not load. Try rebuilding it.'
-  expect "System closes after the layer glass notice" ok ipc shell hide window vgs.system
+  user_config_restore "$keep/shell.json" || { fail "the Notice Banners shell settings could not be restored"; return 1; }
+  expect "the shell rereads the restored settings" ok ipc shell reloadConfig
+  expect_poll "the restored settings settle" true ipc smoke configSettled
+  return "$result"
 }
