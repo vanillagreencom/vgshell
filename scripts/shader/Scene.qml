@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
 import "plugins/vgs.voice" as Voice
+import "plugins/vgs.voice/Appearance.js" as VoiceLook
 import "plugins/vgs.jarvis" as Jarvis
 import "plugins/vgs.jarvis/Appearance.js" as JarvisLook
 import "plugins/vgs.launcher/Appearance.js" as LauncherLook
@@ -24,11 +25,9 @@ import "plugins/vgs.notifications/Appearance.js" as NotificationLook
 // whose level widens the orb's radius (Appearance.js `driveRadius`), and
 // each style's shader returns at once past its reach, so it draws the
 // largest area: the stress case. A style's other exits depend on its
-// state, so a scene bounds no other state's cost. radial-backdrop is
-// qs.Ui's RadialBackdrop as its one shipped caller draws it: the disc
-// behind Voice's plasma orb, with the plasma's own shader hidden in every
-// scene, since the disc's cost is far under the plasma's frame-to-frame
-// spread and a reading taken beside it is that spread. jarvis-orb-motion-<style>
+// state, so a scene bounds no other state's cost. radial-backdrop draws
+// qs.Ui's RadialBackdrop by itself with Voice's disc settings and canvas.
+// jarvis-orb-motion-<style>
 // is the same orb as the overlay moves it, in a frame with room for the
 // move: it opens, rising the look's `orb.rise` over `orb.move` with
 // `orb.moveEasing` as Bubble.qml's `rest` does, speaks for one move's time
@@ -76,7 +75,6 @@ ShellRoot {
         // A GlassSurface builds its lens pass in a Loader.
         const effects = item.children.map(child => child instanceof Loader ? child.item : child).filter(child => child instanceof ShaderEffect);
         const drawn = effects.filter(child => String(child.fragmentShader).endsWith("/" + root.pack));
-        if (root.shader === "radial-backdrop") effects.filter(child => !drawn.includes(child)).forEach(child => { child.visible = false; });
         drawn.forEach(effect => {
             if (root.mode === "off") effect.visible = false;
             if (root.mode === "costly") effect.fragmentShader = Qt.resolvedUrl("costly-" + root.shader + ".frag.qsb");
@@ -96,7 +94,7 @@ ShellRoot {
         Loader {
             id: visual
             anchors.fill: parent
-            sourceComponent: root.shader === "plasma" || root.shader === "radial-backdrop" ? plasma
+            sourceComponent: root.shader === "plasma" ? plasma : root.shader === "radial-backdrop" ? radialBackdrop
                 : root.orbStyle !== "" ? (root.motion ? moving : particle) : root.shader === "glass-lens" ? plate
                 : root.shader === "launcher" ? launcherCard : root.shader === "notification-stack" ? toastStack : orb
             onLoaded: root.plant(item)
@@ -137,6 +135,27 @@ ShellRoot {
                 repeat: true
                 running: drawn.active
                 onTriggered: drawn.push(0.8)
+            }
+        }
+    }
+    Component {
+        id: radialBackdrop
+        Item {
+            id: canvas
+            readonly property var look: Theme.appearance(VoiceLook.TOKENS, VoiceLook.LIGHT)
+            implicitWidth: look.plasma.size
+            implicitHeight: look.plasma.size
+
+            RadialBackdrop {
+                anchors.fill: parent
+                readonly property var discLook: canvas.look.backdrop
+                readonly property real diameter: 2 * discLook.corner
+                boxes: [{ x: (width - diameter) / 2, y: (height - diameter) / 2, w: diameter, h: diameter,
+                          corner: discLook.corner, peak: discLook.peak, fade: discLook.fade, inset: 0, ink: discLook.ink }]
+                join: 1
+                blend: 1
+                falloff: discLook.falloff
+                halo: null
             }
         }
     }

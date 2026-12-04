@@ -33,7 +33,7 @@ var TOKENS = {
     plasma: {
         // The owner's canvas, which the backdrop fills.
         size: length(300),
-        // The plasma's own pass, centred in the canvas: the reach of its
+        // The plasma orb's extent, centred in the canvas: the reach of its
         // embers, 300 / 1.36 px, where the owner's shader scaled its
         // coordinates by 1.36 to leave its backdrop a margin to fade into.
         // A number, since the judge rounds a length to a whole pixel and
@@ -64,8 +64,8 @@ var TOKENS = {
     // The dark disc behind the plasma, as the owner's shader drew it: solid
     // to 0.53 of its scaled coordinates, then exp(-(d / 0.15)²) at peak 0.9,
     // which is 58.46 px and 16.54 px at the 300 px canvas: numbers, since
-    // the judge rounds a length to a whole pixel. It draws through qs.Ui's
-    // RadialBackdrop, the same in both modes.
+    // the judge rounds a length to a whole pixel. Plasma draws the disc
+    // with the orb and uses the same disc in both modes.
     backdrop: {
         corner: number(58.46, 0, 150),
         fade: number(16.54, 0, 150),

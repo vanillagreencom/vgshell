@@ -88,6 +88,8 @@ A private control or literal drawing value creates a second style system that th
 - Keep decorative components free of pointer handlers, processes, files, caches and secret stores ([D026](../decisions/D026-passive-layers-are-a-capability.md)). Review holds this boundary.
 - Draw a fading field behind a passive layer's decoration through `RadialBackdrop`, passing every input from the look. `scripts/qml-tests/tst_radialbackdrop.qml` checks it.
 
+Voice Plasma draws its disc and orb in one pass so the visualizer uses one graphics program. Keep the disc's look values, single-disc falloff and source-over blend.
+
 ### Pointer
 
 - Put `PointerCursor` on click targets and write no literal pointing-hand cursor. Exempt only click-away areas and scroll bars with a reason. Set views' `acceptedButtons` to `Qt.NoButton` and give each a `TouchpadScroll`. `scripts/check-pointer-cursor.py` checks these boundaries.

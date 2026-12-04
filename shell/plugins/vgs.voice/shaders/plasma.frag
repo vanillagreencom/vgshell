@@ -9,7 +9,7 @@
 //    gold below). This is a noise/curl-flow field, NOT a few analytic loops.
 
 layout(location = 0) in vec2 qt_TexCoord0;
-layout(location = 0) out vec4 fragColor;
+layout(location = 0) out vec4 outColor;
 
 layout(std140, binding = 0) uniform buf {
     mat4  qt_Matrix;
@@ -22,6 +22,13 @@ layout(std140, binding = 0) uniform buf {
     vec4  uColB;   // magenta / pink (plasma low)
     vec4  uColC;   // orange         (plasma mid)
     vec4  uColD;   // white-yellow   (plasma hot)
+    vec2  uCanvasSize;
+    float uOrbSize;
+    float uBackdropCorner;
+    float uBackdropPeak;
+    float uBackdropFade;
+    float uBackdropGaussian;
+    vec4  uBackdropInk;
 };
 
 const float TAU = 6.2831853;
@@ -69,12 +76,8 @@ vec3 plasmaCol(float fil, float up) {
     return c;
 }
 
-void main() {
-    // The canvas spans the orb's own reach, +-1 from its centre: the blue
-    // embers drift out to 0.95 and have faded to nothing as they reach it.
-    // The dark disc behind the orb is the plugin's RadialBackdrop, drawn
-    // under this pass.
-    vec2 uv = qt_TexCoord0 * 2.0 - 1.0;
+// The orb's own coordinates run from -1 to 1. Blue embers fade before the edge.
+void plasma(vec2 uv, out vec4 fragColor) {
     uv.y = -uv.y;
     float amp = clamp(uAmp, 0.0, 1.0);
     float vamp = smoothstep(0.02, 0.5, amp);   // expand typical speech range -> stronger, more visible response
@@ -245,5 +248,35 @@ void main() {
     a = max(a, clamp(refl * 0.18, 0.0, 1.0));              // inset neon-pink reflections (+20%)
     a = max(a, clamp(partA * 1.4, 0.0, 1.0));             // ember particles (incl. ones outside the membrane)
 
+    // The costly measurement control scales this contribution.
     fragColor = vec4(outc, clamp(a, 0.0, 1.0)) * qt_Opacity;
+}
+
+// The single circle from RadialBackdrop, with zero inset and no box joins.
+vec4 backdrop(vec2 p) {
+    if (uBackdropCorner <= 0.0 || any(lessThanEqual(uCanvasSize, vec2(0.0)))
+            || any(greaterThan(abs(p), uCanvasSize * 0.5)))
+        return vec4(0.0);
+
+    float d = (length(p) - uBackdropCorner) / max(uBackdropFade, 1e-3);
+    float t = clamp(d, 0.0, 1.0);
+    float eased = 1.0 - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    float g = max(d, 0.0);
+    float a = uBackdropPeak * (uBackdropGaussian > 0.5 ? exp(-g * g) : eased);
+    return vec4(uBackdropInk.rgb * a, a);
+}
+
+void main() {
+    vec2 p = (qt_TexCoord0 - 0.5) * max(uCanvasSize, vec2(uOrbSize));
+    vec4 disc = backdrop(p) * qt_Opacity;
+    if (uOrbSize <= 0.0 || any(greaterThan(abs(p), vec2(uOrbSize * 0.5)))) {
+        outColor = disc;
+        return;
+    }
+
+    // Apply item opacity to each contribution, then place the orb over the
+    // disc with the same source-over blend as the two separate draws.
+    vec4 orb;
+    plasma(p * (2.0 / uOrbSize), orb);
+    outColor = orb + disc * (1.0 - orb.a);
 }
