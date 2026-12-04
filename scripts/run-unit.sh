@@ -48,6 +48,8 @@ check_seal() {
   local script=$1 expected=$2 actual
   check_scratch script "$script"
   [[ -f $script && $expected =~ ^[0-9a-f]{64}$ ]] || fail 'bad script or sha256'
+  # The capture runner re-enters the fence as a directly executed command.
+  [[ $kind != laneshots || -x $script ]] || fail 'bad script: laneshots runner must be executable'
   actual=$(sha256sum < "$script") || fail 'cannot read sealed script'
   [[ ${actual%% *} == "$expected" ]] || fail 'bad script: sha256 differs'
 }
@@ -111,6 +113,7 @@ case $kind in
     envs+=("--setenv=JARVIS_LOCAL_MODELS=$models" "--setenv=JARVIS_LOCAL_PYTHON=$local_voice/venv/bin/python")
     cmd=("$wt/.agents/skills/orch/scripts/orch-runtime" validate entry --foreground
          --worktree "$wt" --validate-mode range --base "$base")
+    gate+=(--run-kind validation)
     # The lane supplies an admitted run ID. Micro lanes can omit it.
     [[ -z $id ]] || cmd+=(--run-id "$id")
     # The confined lane cannot build into the runtime cache used by the unit.
@@ -155,7 +158,7 @@ case $kind in
     [[ $scene =~ ^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$ ]] || fail 'bad scene'
     check_scratch out "$out"
     cmd=("$wt/scripts/sandbox-shots.sh" --out "$out")
-    mode= side= ledger= default_plugin_set=false
+    mode= side= ledger= pages= info= default_plugin_set=false
     case $rev in
       pages=*)
         (( $# == 3 )) || fail 'bad shots options'
@@ -230,7 +233,14 @@ case $kind in
       cmd=("${fence[@]}" -- env plugin_set=default "${cmd[@]}")
     fi
     mkdir -p -- "$out"
-    gate+=(--tests "shots:$scene:$mode:$side")
+    shot_key="shots:$scene:$mode:$side"
+    if [[ $scene == *plugin-pages* || -n $pages || -n $info ]]; then
+      shot_key+=":pages=$pages:info=$info"
+    fi
+    gate+=(--tests "$shot_key")
+    if [[ $scene != *,* && $info != *,* && ( $scene != plugin-pages || ( -n $pages && $pages != *,* ) ) ]]; then
+      gate+=(--run-kind capture)
+    fi
     ;;
   qmlunit)
     (( $# == 1 )) || fail 'qmlunit needs TEST[,TEST...]'
@@ -262,7 +272,7 @@ case $kind in
       *) fail 'bad side' ;;
     esac
     [[ $scene =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail 'bad scene'
-    modes=dark,light
+    modes=dark,light info=
     options=()
     for extra in "${@:8}"; do
       case $extra in
@@ -291,7 +301,10 @@ case $kind in
     cmd=(/usr/bin/bash "$script" --out "$out" --rev "$rev" --modes "$modes" "${options[@]}")
     [[ $side == none ]] || cmd+=(--baseline-side "$side" --baseline-ledger "$ledger")
     cmd+=("$scene")
-    gate+=(--tests "laneshots:$scene:$side")
+    shot_key="laneshots:$scene:$modes:$side"
+    [[ -z $info ]] || shot_key+=":info=$info"
+    gate+=(--tests "$shot_key")
+    if [[ $scene != plugin-pages && $info != *,* ]]; then gate+=(--run-kind capture); fi
     ;;
   selftest)
     (( $# >= 5 )) || fail 'selftest needs HEAD OUT_FILE BRAIN local TTS_TEXT...'

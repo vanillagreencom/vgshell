@@ -7,6 +7,7 @@ No host load is generated or real slot taken. The copied wrapper keeps its
 admission logic. Its children wait on explicit release messages from the test.
 """
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -271,6 +272,56 @@ def short_run_reserve():
         world.finish_cleanly()
 
 
+def cold_capture_reserve(source=SOURCE):
+    with fixture(source, width=2) as world:
+        world.record_duration("slow-capture", 100, 701)
+        world.start("running", "--run-kind", "validation")
+        world.expect("running", "started")
+        world.start("unrecorded-validation", "--run-kind", "validation")
+        world.expect("unrecorded-validation", "waiting")
+        world.start("slow-capture", "--run-kind", "capture", "--tests", "slow-capture")
+        world.expect("slow-capture", "waiting")
+        world.start("first-capture", "--run-kind", "capture", "--tests", "first-capture")
+        world.expect("first-capture", "started")
+
+        world.finish("running")
+        world.release("unrecorded-validation")
+        world.expect("unrecorded-validation", "started")
+        world.finish("first-capture")
+        world.finish("unrecorded-validation")
+        world.release("slow-capture")
+        world.expect("slow-capture", "started")
+        world.finish("slow-capture")
+        world.finish_cleanly()
+
+
+def capture_beside_validation(source=SOURCE):
+    with fixture(source, width=3) as world:
+        item = ("--item", "VGS-1")
+        capture = (*item, "--run-kind", "capture")
+        world.start("validation", *item, "--run-kind", "validation")
+        world.expect("validation", "started")
+        world.start("another-item")
+        world.expect("another-item", "started")
+        world.start("first-capture", *capture, "--tests", "first-capture")
+        world.expect("first-capture", "started")
+
+        world.finish("another-item")
+        world.start("second-capture", *capture, "--tests", "second-capture")
+        world.expect("second-capture", "waiting")
+        world.start("second-validation", *item, "--run-kind", "validation")
+        world.expect("second-validation", "waiting")
+        world.finish("first-capture")
+        world.release("second-capture")
+        world.expect("second-capture", "started")
+        world.finish("second-capture")
+        world.finish("validation")
+        world.release("second-validation")
+        world.expect("second-validation", "started")
+        world.finish("second-validation")
+        world.finish_cleanly()
+
+
 def predict():
     with fixture(width=3, track_slot=True) as world:
         # Train with the same gate and distinct tests. The second long
@@ -357,7 +408,10 @@ for name, reading, held, rise_at_slot in [
     admission(SOURCE, reading, held, rise_at_slot)
     print("  ok    admission " + name)
 
-for case in (exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve, predict, width_and_item):
+for case in (
+    exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve,
+    cold_capture_reserve, capture_beside_validation, predict, width_and_item,
+):
     case()
     print("  ok    admission " + case.__name__)
 
@@ -374,8 +428,8 @@ else:
 # exclusive request queued so the observation checks only the drain rule.
 mutant = replace_once(
     SOURCE,
-    'if [[ $record_kind != owner-fault ]] && { (( reserved )) || [[ -n $first_exclusive ]]; }; then',
-    'if [[ $record_kind != owner-fault ]] && (( reserved )); then',
+    'if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then needs_forecast=1; fi',
+    'if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then needs_forecast=0; fi',
 )
 try:
     exclusive_order(mutant)
@@ -419,7 +473,7 @@ class Fixture:
         tools = root / "bin"
         tools.mkdir()
         # Keep real service tools out of PATH even if a launch command changes.
-        for tool in ("date", "git", "mkdir", "realpath"):
+        for tool in ("date", "git", "mkdir", "realpath", "sha256sum"):
             (tools / tool).symlink_to(Path("/usr/bin") / tool)
         self.smoke = self.tree / "scripts/qml-smoke.sh"
         setup = self.tree / ".agents/skills/orch/scripts/setup"
@@ -544,9 +598,63 @@ def check_validate(world):
     result, events = world.run("validate", world.tree, base, "run-id=fixture:1", f"changed={changed}", "local-voice")
     setup, service = events
     assert setup[0] == "setup", setup
-    world.assert_service(result, service, "--", str(world.runtime), "validate", "entry", "--foreground",
+    world.assert_service(result, service, "--run-kind", "validation",
+                         "--", str(world.runtime), "validate", "entry", "--foreground",
                          "--worktree", str(world.tree), "--validate-mode", "range", "--base", changed,
                          "--run-id", "fixture:1")
+
+
+def check_shots(world):
+    runner = str(world.tree / "scripts/sandbox-shots.sh")
+    cases = (
+        ("gallery", (), "shots:gallery::", True, ()),
+        ("gallery,settings", (), "shots:gallery,settings::", False, ()),
+        ("plugin-pages", (), "shots:plugin-pages:::pages=:info=", False, ()),
+        ("plugin-pages", ("pages=vgs.power",), "shots:plugin-pages:::pages=vgs.power:info=", True,
+         ("--pages", "vgs.power", "--modes", "dark,light")),
+        ("plugin-pages", ("pages=vgs.power,vgs.notifications",),
+         "shots:plugin-pages:::pages=vgs.power,vgs.notifications:info=", False,
+         ("--pages", "vgs.power,vgs.notifications", "--modes", "dark,light")),
+        ("info-dialog", ("mode=dark", "info=vgs.power:displayOffSeconds"),
+         "shots:info-dialog:dark::pages=:info=vgs.power:displayOffSeconds", True,
+         ("--modes", "dark", "--info", "vgs.power:displayOffSeconds")),
+    )
+    for index, (selection, options, key, capture, command_options) in enumerate(cases):
+        out = world.tmp / f"shots-{index}"
+        result, events = world.run("shots", world.tree, selection, out, *options)
+        service, = events
+        gate = ("--run-kind", "capture") if capture else ()
+        world.assert_service(result, service, "--tests", key, *gate,
+                             "--", runner, "--out", str(out), *command_options, *selection.split(","))
+
+
+def check_laneshots(world, source=None):
+    runner = world.tmp / "capture" / "sandbox-shots.sh"
+    runner.parent.mkdir()
+    runner.write_text("#!/usr/bin/bash\nexit 0\n")
+    runner.chmod(0o644)
+    digest = sha256(runner.read_bytes()).hexdigest()
+    revision = world.commit("laneshots")
+    out = world.tmp / "laneshots"
+    args = (runner, digest, revision, out, "-", "none", "gallery")
+
+    result, events = world.run("laneshots", world.tree, *args, source=source)
+    assert result.returncode == 2 and not events, "laneshots queued a sealed runner without execute permission"
+    assert not out.exists(), out
+
+    runner.chmod(0o755)
+    for output, modes, options in (
+        (out, "dark,light", ()),
+        (world.tmp / "laneshots-dark", "dark", ("mode=dark",)),
+    ):
+        result, events = world.run("laneshots", world.tree, runner, digest, revision, output,
+                                   "-", "none", "gallery", *options, source=source)
+        service, = events
+        world.assert_service(
+            result, service, "--tests", f"laneshots:gallery:{modes}:none", "--run-kind", "capture", "--",
+            "/usr/bin/bash", str(runner), "--out", str(output), "--rev", revision,
+            "--modes", modes, "gallery",
+        )
 
 
 def check_selftest(world):
@@ -564,6 +672,6 @@ def check_selftest(world):
 
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
-    for case in (check_rows, check_tree_and_output, check_validate, check_selftest):
+    for case in (check_rows, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")

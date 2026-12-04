@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Fleet slot for one foreground nested sandbox run.
-# Usage: nested-slot.sh [--item ID] [--tests KEY] [--exclusive] [--owner-fault] -- COMMAND [ARG ...]
+# Usage: nested-slot.sh [--item ID] [--tests KEY] [--run-kind capture|validation] [--exclusive] [--owner-fault] -- COMMAND [ARG ...]
 # An ordinary caller can also pass COMMAND directly. The Home run-unit route
 # supplies the item, a stable key for the selected tests (when known), and
-# NESTED_SLOTS for the shared width. Only a fault the owner currently meets
+# NESTED_SLOTS for the shared width. It marks bounded single-scene captures
+# and scoped validations because their worlds and outputs can coexist.
+# Only a fault the owner currently meets
 # gets --owner-fault. Queue time and failed or interrupted runs do not train
 # the duration estimate. The gate forwards TERM, INT and HUP as TERM and
 # returns the foreground command's status.
@@ -17,7 +19,7 @@ if ! grep -q '/agents\.slice/' /proc/self/cgroup; then
   exit 2
 fi
 
-item= tests= kind=ordinary
+item= tests= kind=ordinary run_kind=
 while (( $# )); do
   case "$1" in
     --item|--tests)
@@ -26,6 +28,13 @@ while (( $# )); do
         exit 2
       fi
       if [[ $1 == --item ]]; then item=$2; else tests=$2; fi
+      shift 2
+      ;;
+    --run-kind)
+      case ${2:-} in
+        capture|validation) run_kind=$2 ;;
+        *) echo 'nested-slot: invalid run kind' >&2; exit 2 ;;
+      esac
       shift 2
       ;;
     --exclusive) kind=exclusive; shift ;;
@@ -56,12 +65,17 @@ if [[ ${NESTED_FULL_LOCK:-} == 1 ]]; then
 fi
 
 # Keys omit the run ID and log destination, which vary between runs of the
-# same tests. Only the digest is written to the shared directory.
+# same tests. Only the digest names a duration file.
 digest=
 if [[ -n $tests ]]; then
   digest=$(printf '%s' "$tests" | sha256sum) || exit 2
   digest=${digest%% *}
 fi
+ticket_key=$digest
+case $run_kind in
+  capture) ticket_key=capture:$digest ;;
+  validation) ticket_key=validation: ;;
+esac
 
 # Use the kernel's clock since boot so a wall-clock adjustment cannot
 # change the elapsed duration or move a forecast.
@@ -99,7 +113,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 exec {lease}>"$ticket" || exit 2
 flock "$lease" || exit 2
-printf '%s\0' "$item" "$kind" "$full" "$digest" "$PWD" >&"$lease" || exit 2
+printf '%s\0' "$item" "$kind" "$full" "$ticket_key" "$PWD" >&"$lease" || exit 2
 flock -u "$gate" || exit 2
 
 # A warning measures waiting plus execution and never imposes a time limit.
@@ -130,14 +144,18 @@ load_ready() {
 }
 
 duration_for() {
-  duration=0
-  local key=$1 reading
-  if [[ -n $key && -f $durations/$key ]]; then
-    if read -r reading < "$durations/$key" && [[ $reading =~ ^[1-9][0-9]{0,9}$ ]]; then
-      duration=$reading
-    else
-      printf 'nested-slot: estimate=unavailable key=%s\n' "$key" >&2
-    fi
+  duration=0 short=0
+  local key=${1#capture:} reading
+  [[ -n $key && $1 != validation: ]] || return 0
+  if [[ ! -e $durations/$key ]]; then
+    # One named capture can try the reserve before it has a timing sample.
+    # The exclusive drain still needs a recorded finish forecast.
+    if [[ $1 == capture:* ]]; then short=1; fi
+  elif [[ -f $durations/$key ]] && read -r reading < "$durations/$key" && [[ $reading =~ ^[1-9][0-9]{0,9}$ ]]; then
+    duration=$reading
+    short=$(( duration <= 600 ))
+  else
+    printf 'nested-slot: estimate=unavailable key=%s\n' "$key" >&2
   fi
 }
 
@@ -146,7 +164,7 @@ duration_for() {
 select_ticket() {
   short_before=0
   local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
-  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved
+  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
   if [[ -e $dir/hold ]]; then
@@ -170,11 +188,18 @@ select_ticket() {
     record_item=${record[0]}
     record_kind=${record[1]}
     record_full=${record[2]}
+    record_key=${record[3]}
     cwd=${record[4]}
     if (( ${#record[@]} == 6 )); then
       (( active += 1 ))
       end=${record[5]}
-      if [[ -n $record_item ]]; then busy["$record_item"]=1; fi
+      if [[ -n $record_item ]]; then
+        if [[ $record_key == validation: && ! ${busy["$record_item"]+set} ]]; then
+          busy["$record_item"]=validation
+        else
+          busy["$record_item"]=busy
+        fi
+      fi
       if [[ $record_kind == exclusive ]]; then return 1; fi
       if (( record_full )); then active_full=1; fi
       if (( end > longest_end )); then longest_end=$end; fi
@@ -213,14 +238,22 @@ select_ticket() {
   for candidate in "${faults[@]}" "${waiting[@]}"; do
     mapfile -d '' -t record < "$candidate" || exit 2
     record_item=${record[0]} record_kind=${record[1]} record_full=${record[2]} record_key=${record[3]}
-    if [[ -n $record_item && ${busy["$record_item"]:-0} == 1 ]]; then continue; fi
     if (( record_full && active_full )); then continue; fi
-    if [[ $record_kind != owner-fault ]] && { (( reserved )) || [[ -n $first_exclusive ]]; }; then
+    needs_short=0 needs_forecast=0
+    if [[ $record_kind != owner-fault ]]; then needs_short=$reserved; fi
+    if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then needs_forecast=1; fi
+    if [[ -n $record_item ]]; then
+      item_state=${busy["$record_item"]:-}
+      if [[ -n $item_state ]]; then
+        [[ $item_state == validation && $record_key == capture:* ]] || continue
+        needs_short=1
+      fi
+    fi
+    if (( needs_short || needs_forecast )); then
       duration_for "$record_key"
-      (( duration > 0 )) || continue
-      if (( reserved && duration > 600 )); then continue; fi
-      if [[ -n $first_exclusive ]]; then
-        (( now + duration < longest_end )) || continue
+      (( ! needs_short || short )) || continue
+      if (( needs_forecast )); then
+        (( duration > 0 && now + duration < longest_end )) || continue
         short_before=$longest_end
       fi
     fi
