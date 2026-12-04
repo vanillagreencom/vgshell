@@ -21,6 +21,10 @@ Item {
         id: section
         Power.Pane { width: 700; height: implicitHeight }
     }
+    Component {
+        id: menu
+        Power.Overlay { anchors.fill: parent }
+    }
 
     UnitCase {
         name: "powerView"
@@ -44,6 +48,32 @@ Item {
         }
         function battery(state) {
             return { present: true, level: 64, charging: state === "charging", state: state, secondsToEmpty: 7200, secondsToFull: 3600 };
+        }
+        function test_focused_menu_draws_the_window_border_and_hold_hint() {
+            const scope = shell(battery("discharging"));
+            scope.status.values.actions = { state: "ready", offered: ["logout", "suspend"] };
+            scope.surfaces = { hide: () => "ok" };
+            const view = createTemporaryObject(menu, root, { shell: scope });
+            verify(view !== null);
+            view.Window.window.requestActivate();
+            view.initialFocus.forceActiveFocus();
+            tryCompare(view.initialFocus, "activeFocus", true);
+            verify(renderedFrame(view));
+
+            const card = view.children.find(item => item instanceof Surface);
+            verify(card !== undefined);
+            const image = grabImage(view);
+            const centre = Math.floor(card.x + card.width / 2);
+            const top = Math.round(card.y);
+            for (let offset = 1; offset <= Theme.hyprland.border.size; offset++)
+                compare(image.pixel(centre, top - offset), Qt.color(Theme.color.accent), "active window border");
+            verify(!Qt.colorEqual(image.pixel(centre, top - Theme.hyprland.border.size - 1), Theme.color.accent));
+
+            const hints = descendants(card).find(item => item instanceof KeyHints);
+            verify(hints !== undefined);
+            compare(hints.hints.length, 1);
+            compare(hints.hints[0].keys, ["Space", "Enter"]);
+            compare(hints.hints[0].text, "Hold 2 s");
         }
         function test_wake_status_while_the_pane_survives_data() {
             return [

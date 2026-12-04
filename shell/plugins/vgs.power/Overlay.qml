@@ -35,6 +35,7 @@ Item {
     property real fill: 0
     property bool readPending: false
     readonly property Item initialFocus: list
+    readonly property real cardGutter: Math.max(Theme.size.window.gutter, Theme.hyprland.border.size)
 
     function open(payloadJson) {
         JSON.parse(payloadJson);
@@ -208,11 +209,25 @@ Item {
         }
     }
 
+    // Hyprland frames focused windows with color.accent and its configured
+    // border width. This card sits inside a layer, so draw the frame
+    // outside its glass rim and follow the card's corner.
+    Rectangle {
+        anchors.fill: card
+        anchors.margins: -border.width
+        visible: border.width > 0 && root.Window.window !== null && root.Window.window.active
+        color: "transparent"
+        border.color: Theme.color.accent
+        border.width: Theme.hyprland.border.size
+        readonly property real outerRadius: card.corner > 0 ? card.corner + border.width : 0
+        radius: outerRadius
+    }
+
     Surface {
         id: card
         surface: "indicators"
         anchors.centerIn: parent
-        width: Math.min(Math.max(list.implicitWidth, hints.implicitWidth, message.visible ? message.implicitWidth : 0) + 2 * pane.contentInset, root.width - 2 * Theme.size.window.gutter)
+        width: Math.min(Math.max(list.implicitWidth, hints.implicitWidth, message.visible ? message.implicitWidth : 0) + 2 * pane.contentInset, root.width - 2 * root.cardGutter)
         height: pane.implicitHeight
 
         Pane {
@@ -222,7 +237,7 @@ Item {
             title: "Power"
             bodySpacing: 0
             fitToContent: true
-            maximumHeight: root.height - 2 * Theme.size.window.gutter
+            maximumHeight: root.height - 2 * root.cardGutter
 
             Label {
                 id: message
@@ -334,7 +349,7 @@ Item {
 
                 KeyHints {
                     anchors.verticalCenter: parent.verticalCenter
-                    hints: [{ keys: ["Space", "Enter"], text: "Hold 2 s" }, { key: "Esc", text: "Close" }]
+                    hints: [{ keys: ["Space", "Enter"], text: "Hold 2 s" }]
                 }
             }
         }
