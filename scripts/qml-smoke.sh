@@ -640,6 +640,15 @@ PY
     qml_smoke_attempt="$qml_smoke_driver/$qml_smoke_attempt_no"
     qml_smoke_completion="$qml_smoke_attempt/completion.json"
     mkdir -p -- "$qml_smoke_attempt/results" "$qml_smoke_attempt/partial"
+    # The validation diff is data. Stage it in the already mounted attempt
+    # output so the world needs neither Git nor a new filesystem allowance.
+    if [[ -n ${VGS_OPEN_SPLIT_PATHS:-} ]]; then
+      if [[ ! -f $VGS_OPEN_SPLIT_PATHS ]] ||
+         ! cp -- "$VGS_OPEN_SPLIT_PATHS" "$qml_smoke_attempt/.open-split-paths" ||
+         ! mv -- "$qml_smoke_attempt/.open-split-paths" "$qml_smoke_attempt/open-split-paths"; then
+        printf 'qml-smoke: open-split-scope=unreadable\n' >&2
+      fi
+    fi
     smoke_hold_dir="$qml_smoke_attempt"
     if ! touch -- "$smoke_hold_dir/vgs-smoke-hold" "$smoke_hold_dir/vgs-smoke-turn"; then
       printf 'qml-smoke: status=not-measured missing=smoke-hold cause=create-failed path=%s\n' "$smoke_hold_dir" >&2

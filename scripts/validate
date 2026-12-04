@@ -407,7 +407,11 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
       row_hold_drop "$row_hold_pid"
       ((packaging_status == 0)) || exit "$packaging_status"
       # Graphical runners own their output declarations before world entry.
-      "$@"
+      if [[ $1 == scripts/qml-smoke.sh ]]; then
+        VGS_OPEN_SPLIT_PATHS="$open_split_paths" "$@"
+      else
+        "$@"
+      fi
     else
       [[ $owner != network ]] || declarations+=(--net)
       [[ -z $cache_input ]] || export AGENT_RUNTIME_CACHE="$cache_input"
@@ -2381,7 +2385,7 @@ fi
 # A restack intersects incoming reach with the branch's selected inputs,
 # through the same indexes and smoke reach used below. Comparing only the
 # branch's changed path names loses a change to an unchanged dependency.
-restack_scope=false restack_qml_reached=false
+restack_scope=false restack_qml_reached=false restack_paths=""
 declare -A restack_rows=() restack_smoke=()
 rebased_scope() { # FILE
   local file="$1" old_point point path status=0 i command row reached=false qml=false
@@ -2422,8 +2426,8 @@ rebased_scope() { # FILE
     esac
   done
   smoke_close restack_smoke
-  # Read every path before replacing FILE. An unreadable reach leaves the
-  # caller's full-area fallback intact, not a partially filtered selection.
+  # Read every path before writing the selection. Open Split still reads
+  # the original diff. An unreadable reach leaves the full-area fallback.
   local -a kept=()
   for path in "${paths[@]}"; do
     reached=false qml=false
@@ -2453,8 +2457,10 @@ rebased_scope() { # FILE
     for row in "${smoke_core[@]}"; do restack_smoke[$row]=1; done
     smoke_close restack_smoke
   fi
-  : >"$file"
-  ((${#kept[@]} == 0)) || printf '%s\0' "${kept[@]}" >"$file"
+  restack_paths="$(scratch_file)" || return 1
+  if ((${#kept[@]} > 0)); then
+    printf '%s\0' "${kept[@]}" >"$restack_paths" || return 1
+  fi
   restack_scope=true
   printf 'validate: scope=rebased base=%s old-point=%s point=%s\n' "$base_commit" "$old_point" "$point" >&2
 }
@@ -2572,6 +2578,7 @@ PY_COMMENT
 # The row records bind their inputs in it too, so --list reads it as well.
 pass_tree="$(worktree_tree)"
 unset VGS_VALIDATE_CHANGED
+open_split_paths=""
 text_only=false
 comment_text=false
 comment_affected=()
@@ -2586,6 +2593,7 @@ if [[ -n $change_base ]]; then
     echo 'validate: selection=full reason=diff-unreadable' >&2
   else
     mapfile -d '' -t changed_paths <"$paths_file"
+    if [[ $full_scope != true && $pass_tree != unreadable ]]; then open_split_paths="$paths_file"; fi
     full=false
     # Classify the complete diff before a restack can narrow its paths.
     # D100 exempts documentation and displayed text from product checks.
@@ -2610,6 +2618,7 @@ if [[ -n $change_base ]]; then
       echo 'validate: selection=full reason=diff-unreadable' >&2
       full=true
     else
+      paths_file="${restack_paths:-$paths_file}"
       mapfile -d '' -t changed_paths <"$paths_file"
     fi
     for i in "${!rows[@]}"; do affected[i]=false; done
@@ -2885,9 +2894,12 @@ record_holds() { # DIGEST rows|smoke MEMBER...
 # other rows ran before a row in its run is selection's, as for any --rows
 # run.
 smoke_digests_read() {
-  local row j member common="" untraced=false lines
+  local row j member common="" untraced=false lines timing_scope=""
   local -A direct=() closure=()
   smoke_digests=()
+  if [[ -n $open_split_paths ]]; then
+    timing_scope="$(git hash-object --no-filters -- "$open_split_paths")" || timing_scope=""
+  fi
   for j in "${!record_paths[@]}"; do
     smoke_path_reach "$record_point" "${record_paths[j]}"
     case "$smoke_reach" in
@@ -2905,6 +2917,10 @@ smoke_digests_read() {
     for member in "${smoke_names[@]}"; do
       [[ -n ${closure[$member]-} ]] || continue
       [[ -n ${smoke_row_globs[$member]+set} ]] || continue 2
+      if [[ $member == open-split ]]; then
+        [[ -n $timing_scope ]] || continue 2
+        lines+="open-split-scope=$timing_scope"$'\n'
+      fi
       lines+="${direct[$member]-}"
     done
     smoke_digests[$row]="$(record_digest "smoke=$row" "$common" "$lines")"

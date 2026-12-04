@@ -111,7 +111,9 @@ spans, never a sum:
     stamp. With no FirstView in the open both read 0. The row prints
     both and judges neither.
 """
+from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -588,7 +590,29 @@ def figure(value):
     return "-" if value is None else str(value)
 
 
+def timing_scope(path, inputs):
+    """Classify a complete NUL-delimited Git path list for one timed opening."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return "unknown"
+    if not inputs or (raw and not raw.endswith(b"\0")):
+        return "unknown"
+    paths = raw.split(b"\0")[:-1]
+    if any(part in (b"", b".", b"..") for path in paths for part in path.split(b"/")):
+        return "unknown"
+    prefixes = tuple(os.fsencode(name) for name in inputs)
+    below = tuple(prefix + b"/" for prefix in prefixes)
+    patterns = tuple(prefix for prefix in prefixes if b"*" in prefix)
+    touched = any(path in prefixes or path.startswith(below) or any(fnmatchcase(path, pattern) for pattern in patterns)
+                  for path in paths)
+    return "touched" if touched else "untouched"
+
+
 def main(argv):
+    if len(argv) >= 4 and argv[1] == "timing-scope":
+        print(timing_scope(argv[2], argv[3:]))
+        return 0
     if len(argv) == 3 and argv[1] == "prepare":
         prepare(Path(argv[2]))
         return 0
@@ -653,6 +677,7 @@ def main(argv):
     print("usage: open-split.py prepare TREE | framed LOG OFFSET KIND ID | settled LOG OFFSET"
           " | content LOG OFFSET KIND ID SETTLED_JSON | sweep TREE SOURCES FLOOR..."
           " | delay-tailscale-spinner TREE | tailscale-loading LOG OFFSET"
+          " | timing-scope PATHS INPUT..."
           " | reading LOG OFFSET KIND ID PLACE OPEN CPU_SOME_PCT OUT_JSON", file=sys.stderr)
     return 2
 

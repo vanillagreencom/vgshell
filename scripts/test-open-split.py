@@ -169,6 +169,33 @@ for (const fault of [false, true]) {
         self.assertIn("window not built: attachment sentinel", run.stderr)
 
 
+class TimingScope(unittest.TestCase):
+    def test_complete_git_paths_are_compared_at_component_boundaries(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            paths = Path(scratch) / "changed"
+            inputs = ["shell/plugins/vgs.power", "shell/plugins/*/manifest.json", "shell/Hosts", "shell/shell.qml"]
+            self.assertEqual(split.timing_scope(paths, inputs), "unknown")
+            cases = (
+                (b"", "untouched"),
+                (b"shell/plugins/vgs.powerful/Extra.qml\0", "untouched"),
+                (b"shell/plugins/vgs.sound/manifest.json\0", "touched"),
+                (b"shell/plugins/vgs.power/odd name\n\xff.qml\0", "touched"),
+                (b"scripts/readme\0shell/Hosts/PaneHost.qml\0", "touched"),
+                (b"shell/shell.qml\0", "touched"),
+                (b"shell/plugins/vgs.power\0", "touched"),
+                (b"shell/Hosts/PaneHost.qml\0truncated", "unknown"),
+                (b"shell/shell.qml\0\0", "unknown"),
+                (b"/outside\0", "unknown"),
+                (b"shell/../outside\0", "unknown"),
+            )
+            for raw, expected in cases:
+                with self.subTest(raw=raw):
+                    paths.write_bytes(raw)
+                    self.assertEqual(split.timing_scope(paths, inputs), expected)
+            self.assertEqual(split.timing_scope(paths, []), "unknown")
+            self.assertEqual(split.timing_scope(Path(scratch), inputs), "unknown")
+
+
 class Reading(unittest.TestCase):
     def test_a_summoned_window_splits_each_part(self):
         log = Log(self)

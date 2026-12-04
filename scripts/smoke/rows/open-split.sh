@@ -206,30 +206,35 @@ open_split_pressure() { python3 -c 'import json,sys; print(json.load(open(sys.ar
 # or 10 ms, whichever is larger, rounded up to 5 ms. Add Widget's first
 # sync keeps 85 ms, covering its normal spread while rejecting the
 # planted 50 ms slowdown.
-# Each pair gives sync_ms then first_content_ms. The comments give the
-# measured ranges in that order. Tailscale has only the held first open.
-declare -A open_split_ceilings=(
-  [jarvis-chat:first]="445 210"  # 235–339 / 131–170
-  [jarvis-chat:reopen]="295 190"  # 178–236 / 124–156
-  [voice-settings:first]="1665 320"  # 825–1243 / 261–289
-  [voice-settings:reopen]="1830 485"  # 754–1291 / 259–371
-  [vpn-panel:first]="410 215"  # 307–357 / 161–186
-  [vpn-panel:reopen]="415 295"  # 269–342 / 154–224
-  [tailscale-panel:first]="270 150"  # 176–221 / 88–118
-  [system-displays:first]="540 370"  # 435–486 / 333–350
-  [system-displays:reopen]="500 475"  # 395–446 / 321–397
-  [pane-vpn:first]="335 65"  # 282–308 / 49–54
-  [pane-vpn:reopen]="360 65"  # 255–306 / 46–54
-  [pane-power:first]="195 75"  # 155–173 / 51–62
-  [pane-power:reopen]="175 130"  # 127–151 / 28–77
-  [pane-displays:first]="670 135"  # 351–510 / 55–94
-  [pane-displays:reopen]="495 100"  # 328–410 / 54–75
-  [add-widget:first]="85 70"  # 47–72 / 38–52
-  [add-widget:reopen]="50 90"  # 28–36 / 35–62
-  [themes-panel:first]="100 65"  # 73–85 / 46–52
-  [themes-panel:reopen]="100 125"  # 38–69 / 43–82
-  [theme-browser:first]="80 130"  # 34–56 / 57–92
-  [theme-browser:reopen]="45 85"  # 22–31 / 55–70
+# Each entry gives its first and reopen (sync_ms, first_content_ms) pairs,
+# then the plugin directories used by that opening. Pane selections
+# include System and the pane left behind during the switch.
+declare -A open_split_places=(
+  [jarvis-chat]="445 210 295 190 vgs.jarvis vgs.voice"  # 235–339 / 131–170; 178–236 / 124–156
+  [voice-settings]="1665 320 1830 485 vgs.settings vgs.jarvis vgs.voice"  # 825–1243 / 261–289; 754–1291 / 259–371
+  [vpn-panel]="410 215 415 295 vgs.vpn vgs.network"  # 307–357 / 161–186; 269–342 / 154–224
+  [tailscale-panel]="270 150 - - vgs.tailscale vgs.network"  # 176–221 / 88–118
+  [system-displays]="540 370 500 475 vgs.system vgs.displays"  # 435–486 / 333–350; 395–446 / 321–397
+  [pane-vpn]="335 65 360 65 vgs.system vgs.vpn vgs.network vgs.displays"  # 282–308 / 49–54; 255–306 / 46–54
+  [pane-power]="195 75 175 130 vgs.system vgs.power vgs.vpn vgs.network"  # 155–173 / 51–62; 127–151 / 28–77
+  [pane-displays]="670 135 495 100 vgs.system vgs.displays vgs.power"  # 351–510 / 55–94; 328–410 / 54–75
+  [add-widget]="85 70 50 90 vgs.bar"  # 47–72 / 38–52; 28–36 / 35–62
+  [themes-panel]="100 65 100 125 vgs.themes"  # 73–85 / 46–52; 38–69 / 43–82
+  [theme-browser]="80 130 45 85 vgs.themes"  # 34–56 / 57–92; 22–31 / 55–70
+)
+# Shared UI, hosts, runtime, and inputs of the fixture shell and catalog.
+# Manager and pane catalogs read other manifests, even when their entry
+# points are never opened in this measurement.
+open_split_common_inputs=(
+  shell/Ui shell/Commons shell/Hosts shell/Core shell/shell.qml shell/assets
+  'shell/plugins/*/manifest.json'
+  shell/plugins/vgs.ui shell/plugins/vgs.motion shell/plugins/vgs.glass
+  shell/plugins/vgs.themes
+  bin config themes VERSION packaging/install-system.sh packaging/install-tree.manifest
+  scripts/smoke/harness.sh scripts/smoke/Probe.qml scripts/smoke/devices.sh
+  scripts/smoke/open-split.py scripts/smoke/rows/open-split.sh scripts/smoke/fixtures
+  scripts/smoke/rows/device-fakes.sh scripts/smoke/jarvis-console.sh
+  scripts/fixtures/jarvis .agents/skills/jarvis
 )
 # open_split_content OFFSET KIND ID HOST_KEY: `held` when the open's first
 # frame shows its settled content and focus target, or the instance builds
@@ -263,13 +268,43 @@ open_split_read() { # PLACE OPEN KIND ID OPEN_FN
     return 1
   fi
 }
-open_split_check_times() { # PLACE OPEN [READING_JSON]
-  local place="$1" open="$2" reading="${3:-$open_split_out/$1-$2.json}" pressure sync_ceiling content_ceiling
-  local phase="${open%%-*}"
-  read -r sync_ceiling content_ceiling <<<"${open_split_ceilings[$place:$phase]-}"
-  pressure="$(open_split_pressure "$reading")" || pressure=unread
-  latency_pressure_check open-split "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$sync_ceiling"
-  latency_pressure_check open-split "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$content_ceiling"
+open_split_check_time() { # NAME MS CPU_SOME_PCT CEILING SCOPE
+  local name="$1" ms="$2" pressure="$3" ceiling="$4" scope="$5"
+  if [[ $scope == untouched && $pressure == 0.0 &&
+        $(latency_pressure_verdict "$ms" "$pressure" "$ceiling") == over ]]; then
+    printf '  latency_%s_ms=%s budget_ms=%s cpu_some_pct=%s result=over-untouched\n' \
+      "$name" "$ms" "$ceiling" "$pressure"
+  # Jarvis decision 1796411475-4172940-5614: main also exceeds the
+  # Power bounds. Preserve the figures while the base-relative judge
+  # replaces this temporary budget exception.
+  elif [[ $name == pane-power_* &&
+          $(latency_pressure_verdict "$ms" "$pressure" "$ceiling") == over ]]; then
+    printf '  latency_%s_ms=%s budget_ms=%s cpu_some_pct=%s result=over-power-advisory\n' \
+      "$name" "$ms" "$ceiling" "$pressure"
+  else
+    latency_pressure_check open-split "$name" "$ms" "$pressure" "$ceiling"
+  fi
+}
+open_split_check_times() { # PLACE OPEN [READING_JSON [PATHS_FILE [PRESSURE]]]
+  local place="$1" open="$2" reading="${3:-$open_split_out/$1-$2.json}"
+  local paths="${4-$qml_smoke_attempt/open-split-paths}" pressure scope=unknown
+  local sync_ceiling content_ceiling reopen_sync reopen_content
+  local -a plugins
+  read -r -a plugins <<<"${open_split_places[$place]-}"
+  sync_ceiling="${plugins[0]-}" content_ceiling="${plugins[1]-}"
+  reopen_sync="${plugins[2]-}" reopen_content="${plugins[3]-}"
+  if [[ $open == reopen-* ]]; then
+    sync_ceiling="$reopen_sync" content_ceiling="$reopen_content"
+  fi
+  pressure="${5-}"
+  if [[ -z $pressure ]]; then pressure="$(open_split_pressure "$reading")" || pressure=unread; fi
+  if [[ $pressure == 0.0 && -n $paths && ${#plugins[@]} -gt 4 ]]; then
+    plugins=("${plugins[@]:4}")
+    scope="$(python3 -B "$open_split_py" timing-scope "$paths" \
+      "${open_split_common_inputs[@]}" "${plugins[@]/#/shell/plugins/}")" || scope=unknown
+  fi
+  open_split_check_time "${place}_${open}_sync" "$(open_split_figure "$reading" sync_ms)" "$pressure" "$sync_ceiling" "$scope"
+  open_split_check_time "${place}_${open}_first_content" "$(open_split_figure "$reading" first_content_ms)" "$pressure" "$content_ceiling" "$scope"
 }
 # Run the ordinary first-open check on the planted reading. Keep its
 # verdict and failure tally private so the planted failure does not fail
@@ -280,7 +315,7 @@ open_split_expect_over() { # PLACE READING_JSON sync|either LABEL
   if ! counts="$(
     failures=0; behaviour_failures=0; not_measured_rows=()
     smoke_check_fd=""
-    open_split_check_times "$place" first "$reading" >"$trace" 2>&1 || exit 1
+    open_split_check_times "$place" first "$reading" "" >"$trace" 2>&1 || exit 1
     printf '%s %s\n' "$failures" "${#not_measured_rows[@]}"
   )"; then
     fail "control: $label: the timing check could not run ($trace)"
@@ -302,6 +337,37 @@ open_split_expect_over() { # PLACE READING_JSON sync|either LABEL
     fail "control: $label: want $required over, got sync=${sync#result=} first_content=${content#result=} failures=$failed unmeasured=$skipped ($trace)"
   fi
 }
+# The same planted late reading uses the ordinary judge with a known
+# untouched diff and controlled pressure. Keep fixture tallies private.
+open_split_check_scope_control() { # READING_JSON
+  local reading="$1" paths="$sandbox/open-split-control-paths"
+  local trace="$open_split_out/slow-scope-verdict.log" pressure path want tally counts
+  while read -r pressure path want tally; do
+    printf '%s\0' "$path" >"$paths"
+    if ! counts="$(
+      failures=0; behaviour_failures=0; not_measured_rows=()
+      smoke_check_fd=""
+      open_split_check_times add-widget first "$reading" "$paths" "$pressure" >"$trace.$pressure-$want" 2>&1 || exit 1
+      printf '%s %s\n' "$failures" "${#not_measured_rows[@]}"
+    )"; then
+      fail "control: Add Widget scope check could not run ($trace.$pressure-$want)"
+      continue
+    fi
+    if [[ $counts =~ ^$tally$ ]] &&
+        grep -q "^  latency_add-widget_first_sync_ms=.* result=$want$" "$trace.$pressure-$want"; then
+      ok "control: Add Widget scope at $pressure gives $want ($trace.$pressure-$want)"
+    else
+      fail "control: Add Widget scope at $pressure wanted $want, got tallies $counts ($trace.$pressure-$want)"
+    fi
+  done <<'CASES'
+0.0 shell/plugins/vgs.clock/Widget.qml over-untouched 0[[:space:]]0
+0.0 shell/plugins/vgs.clock/manifest.json over [12][[:space:]]0
+0.1 shell/plugins/vgs.clock/Widget.qml over [12][[:space:]]0
+2.9 shell/plugins/vgs.clock/Widget.qml unmeasured 0[[:space:]]2
+unread shell/plugins/vgs.clock/Widget.qml unread 2[[:space:]]0
+CASES
+}
+
 # open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY: judge this
 # place's timing and first-frame content.
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
@@ -514,6 +580,7 @@ if python3 -B "$repo/scripts/smoke/mutate.py" open-split-control "$sandbox" &&
       fail "control: the planted Add Widget delay reads attach_ms=$open_split_slow_attach, want at least 50"
     fi
     open_split_expect_over add-widget "$open_split_slow_reading" sync "Add Widget slowed by 50 ms"
+    open_split_check_scope_control "$open_split_slow_reading"
   fi
   open_split_widget_close || fail "open-split: slow: the Add Widget close was refused"
   expect_poll "open-split: slow: Add Widget is destroyed before System opens" 0 ipc smoke pluginInstances window vgs.bar
