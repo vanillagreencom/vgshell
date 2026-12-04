@@ -1197,12 +1197,12 @@ Item {
                 // daemon saves the request's key, and that kind of request asks
                 // no more in any turn: a physical step, a tainted turn's
                 // request, an external one and a release alike (D139). A hold
-                // with no key, a forward to Jarvis main or a key no settings row
-                // could hold, shows none.
+                // without a savable key shows no box.
                 Item {
                     id: alwaysRow
                     objectName: "alwaysAllow"
                     readonly property bool checked: root.hold !== null && root.hold.always === true
+                    readonly property bool forwarding: root.hold !== null && root.hold.tool === "fleet.forward"
                     width: parent.width
                     height: alwaysContent.height
                     visible: approvalText.alwaysShown
@@ -1234,7 +1234,9 @@ Item {
                             text: root.hold === null || root.hold.label === undefined || root.hold.label === "" ? "Always allow"
                                 : "Always allow: " + root.hold.label
                             textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            // Text.Wrap can break a long destination at the label's width.
+                            wrapMode: alwaysRow.forwarding ? Text.Wrap : Text.NoWrap
+                            elide: alwaysRow.forwarding ? Text.ElideNone : Text.ElideRight
                         }
                     }
                     PointerCursor {}
