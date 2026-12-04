@@ -43,14 +43,17 @@ dir=/home/method/dev/vgshell/tmp/nested-slots
 q="$dir/queue"
 durations="$dir/durations"
 mkdir -p "$q" "$durations" || exit 2
-n=${NESTED_SLOTS:-8}
+n=${NESTED_SLOTS:-4}
 if [[ ! $n =~ ^[1-9][0-9]{0,8}$ ]]; then
   printf 'nested-slot: invalid NESTED_SLOTS=%s\n' "$n" >&2
   exit 2
 fi
 # The caller enables this additional lock for runs with high memory needs.
-full=0
-if [[ ${NESTED_FULL_LOCK:-} == 1 ]]; then full=1; fi
+full=0 full_lock=/dev/null
+if [[ ${NESTED_FULL_LOCK:-} == 1 ]]; then
+  full=1
+  full_lock="$dir/full.lock"
+fi
 
 # Keys omit the run ID and log destination, which vary between runs of the
 # same tests. Only the digest is written to the shared directory.
@@ -138,13 +141,13 @@ duration_for() {
   fi
 }
 
-# Determine the first runnable ticket with the grant lock held. A ticket's
-# lifetime lock distinguishes a dead wrapper even when its PID is reused.
+# Find the first runnable ticket for the first free slot under the grant lock.
+# A ticket's lifetime lock distinguishes a dead wrapper even if its PID is reused.
 select_ticket() {
   short_before=0
   local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
-  local active=0 active_full=0 longest_end=0 held=0 path allowed
-  local -a record paths=() waiting=()
+  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved
+  local -a record paths=() faults=() waiting=()
   local -A busy=()
   if [[ -e $dir/hold ]]; then
     held=1
@@ -185,26 +188,41 @@ select_ticket() {
       done
       (( allowed )) || continue
     fi
-    if [[ $record_kind == exclusive && -z $first_exclusive ]]; then first_exclusive=$candidate; fi
-    waiting+=("$candidate")
+    case "$record_kind" in
+      exclusive) if [[ -z $first_exclusive ]]; then first_exclusive=$candidate; fi ;;
+      owner-fault) faults+=("$candidate") ;;
+      ordinary) waiting+=("$candidate") ;;
+    esac
   done
 
   (( active < n )) || return 1
+  for (( i = 1; i <= n; i++ )); do
+    exec {fd}>"$dir/slot-$i.lock" || exit 2
+    if flock -n "$fd"; then break; fi
+    exec {fd}>&-
+    unset fd
+  done
+  (( i <= n )) || return 1
   if [[ -n $first_exclusive ]] && (( active == 0 )); then
     [[ $ticket == "$first_exclusive" ]]
     return
   fi
+  # Keep the other slots in queue order so short runs cannot crowd out long ones.
+  reserved=$(( n > 1 && i == n ))
   clock
-  for candidate in "${waiting[@]}"; do
+  for candidate in "${faults[@]}" "${waiting[@]}"; do
     mapfile -d '' -t record < "$candidate" || exit 2
     record_item=${record[0]} record_kind=${record[1]} record_full=${record[2]} record_key=${record[3]}
-    [[ $record_kind != exclusive ]] || continue
     if [[ -n $record_item && ${busy["$record_item"]:-0} == 1 ]]; then continue; fi
     if (( record_full && active_full )); then continue; fi
-    if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then
+    if [[ $record_kind != owner-fault ]] && { (( reserved )) || [[ -n $first_exclusive ]]; }; then
       duration_for "$record_key"
-      (( duration > 0 && now + duration < longest_end )) || continue
-      short_before=$longest_end
+      (( duration > 0 )) || continue
+      if (( reserved && duration > 600 )); then continue; fi
+      if [[ -n $first_exclusive ]]; then
+        (( now + duration < longest_end )) || continue
+        short_before=$longest_end
+      fi
     fi
     [[ $ticket == "$candidate" ]]
     return
@@ -214,45 +232,29 @@ select_ticket() {
 
 while :; do
   flock "$gate" || exit 2
-  if ! select_ticket; then
-    delay=5
-  elif ! load_ready; then
-    delay=15
-  else
-    delay=5
-    exec {ffd}>/dev/null || exit 2
-    if (( full )); then
-      exec {ffd}>&-
-      exec {ffd}>"$dir/full.lock" || exit 2
-      if ! flock -n "$ffd"; then
-        exec {ffd}>&-
-        flock -u "$gate" || exit 2
-        sleep 5 {gate}>&- {lease}>&-
-        continue
-      fi
-    fi
-    for (( i = 1; i <= n; i++ )); do
-      exec {fd}>"$dir/slot-$i.lock" || exit 2
-      if flock -n "$fd"; then
-        # Load can rise while the slot is being obtained.
-        if ! load_ready; then exec {fd}>&-; break; fi
+  delay=5
+  if select_ticket; then
+    exec {ffd}>"$full_lock" || exit 2
+    if (( ! full )) || flock -n "$ffd"; then
+      if load_ready; then
         clock
         got=$now
         duration_for "$digest"
-        # Acquiring the slot can move a short run across its deadline.
-        if (( short_before && got + duration >= short_before )); then
-          exec {fd}>&-
+        # The load check and lock acquisition can move a run across its deadline.
+        if (( ! short_before || got + duration < short_before )); then
+          end=0
+          if (( duration )); then end=$(( got + duration )); fi
+          printf '%s\0' "$end" >&"$lease" || exit 2
           break
         fi
-        end=0
-        if (( duration )); then end=$(( got + duration )); fi
-        printf '%s\0' "$end" >&"$lease" || exit 2
-        break 2
+      else
+        delay=15
       fi
-      exec {fd}>&-
-    done
+    fi
     exec {ffd}>&-
+    unset ffd
   fi
+  if [[ -n ${fd:-} ]]; then exec {fd}>&-; unset fd; fi
   flock -u "$gate" || exit 2
   sleep "$delay" {gate}>&- {lease}>&-
 done

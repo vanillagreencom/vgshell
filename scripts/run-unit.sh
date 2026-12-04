@@ -306,6 +306,7 @@ case $kind in
            "--setenv=JARVIS_LOCAL_PYTHON=$local_voice/venv/bin/python"
            --setenv=VOXTYPE_MODELS=/home/method/.local/share/voxtype/models)
     cmd=("$wt/scripts/jarvis-selftest.sh" --tts "$speech" --brain "$brain" --voice local --out "$out")
+    gate+=(--tests "selftest:$voice")
     ;;
   calibrate)
     (( $# == 2 || $# == 3 )) || fail 'calibrate needs SHADER OUT_FILE [RUNS]'
@@ -332,8 +333,8 @@ case $kind in
   *) fail 'bad kind' ;;
 esac
 
-# The overseer marks a run exclusive when it needs Home empty. Only faults
-# the owner currently meets get owner-fault priority.
+# The overseer marks a run exclusive when it needs Home empty. A run for a
+# fault the owner currently meets gets the next eligible slot ahead of ordinary runs.
 [[ ${RUN_UNIT_EXCLUSIVE:-} == 1 ]] && gate+=(--exclusive)
 [[ ${RUN_UNIT_OWNER_FAULT:-} == 1 ]] && gate+=(--owner-fault)
 

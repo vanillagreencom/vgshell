@@ -62,25 +62,28 @@ class SlotFixture:
             flock = root / "bin/flock"
             flock.write_text(
                 '#!/bin/bash\n/usr/bin/flock "$@" || exit "$?"\n'
-                'if [[ $(readlink "/proc/self/fd/${!#}") == */slot-*.lock ]]; then\n'
-                '  for reading in load uptime; do\n'
-                '    if [[ -f $reading.at-slot ]]; then\n'
-                '      mv -f "$reading.at-slot" "$reading" || exit "$?"\n'
-                '    fi\n'
-                '  done\n'
-                'fi\n'
+                'case $(readlink "/proc/self/fd/${!#}") in\n'
+                '  */slot-*.lock) lock=slot ;;\n'
+                '  */full.lock) lock=full ;;\n'
+                '  *) exit 0 ;;\n'
+                'esac\n'
+                'for reading in load uptime; do\n'
+                '  if [[ -f $reading.at-$lock ]]; then\n'
+                '    mv -f "$reading.at-$lock" "$reading" || exit "$?"\n'
+                '  fi\n'
+                'done\n'
             )
             flock.chmod(0o755)
 
-    def load(self, value, *, at_slot=False):
-        self._replace_reading("load", value + " 0 0 1/1 1\n" if value else "", at_slot)
+    def load(self, value, *, at_lock=None):
+        self._replace_reading("load", value + " 0 0 1/1 1\n" if value else "", at_lock)
 
-    def clock(self, seconds, *, at_slot=False):
-        self._replace_reading("uptime", f"{seconds}.00 0.00\n", at_slot)
+    def clock(self, seconds, *, at_lock=None):
+        self._replace_reading("uptime", f"{seconds}.00 0.00\n", at_lock)
 
-    def _replace_reading(self, name, value, at_slot):
-        if at_slot:
-            name += ".at-slot"
+    def _replace_reading(self, name, value, at_lock):
+        if at_lock:
+            name += f".at-{at_lock}"
         new = self.root / (name + ".new")
         new.write_text(value)
         new.replace(self.root / name)
@@ -115,6 +118,14 @@ class SlotFixture:
         _, stderr = proc.communicate(timeout=5)
         assert proc.returncode == 0, stderr.decode()
 
+    def record_duration(self, key, start, end):
+        name = f"{key}-{start}"
+        self.clock(start)
+        self.start(name, "--tests", key)
+        self.expect(name, "started")
+        self.clock(end)
+        self.finish(name)
+
     def finish_cleanly(self):
         assert not list((self.root / "slots/queue").iterdir()), "ticket leaked"
 
@@ -140,7 +151,7 @@ def admission(source, reading, held, rise_at_slot=False):
     with fixture(source, track_slot=rise_at_slot) as world:
         world.load(reading)
         if rise_at_slot:
-            world.load("8.00", at_slot=True)
+            world.load("8.00", at_lock="slot")
         world.start("run")
         if held:
             world.expect("run", "waiting")
@@ -152,7 +163,7 @@ def admission(source, reading, held, rise_at_slot=False):
 
 
 def exclusive_order(source=SOURCE):
-    with fixture(source, width=2) as world:
+    with fixture(source, width=3) as world:
         world.start("running")
         world.expect("running", "started")
         world.start("exclusive", "--exclusive")
@@ -194,11 +205,69 @@ def owner_fault():
         world.expect("fault-during-exclusive", "waiting")
         world.finish("exclusive")
         world.release("urgent")
-        world.expect("urgent", "started")
-        world.finish("urgent")
+        world.expect("urgent", "waiting")
         world.release("fault-during-exclusive")
         world.expect("fault-during-exclusive", "started")
         world.finish("fault-during-exclusive")
+        world.release("urgent")
+        world.expect("urgent", "started")
+        world.finish("urgent")
+        world.finish_cleanly()
+
+
+def owner_fault_at_next_slot():
+    with fixture() as world:
+        world.start("running")
+        world.expect("running", "started")
+        world.start("ordinary")
+        world.expect("ordinary", "waiting")
+        world.start("fault", "--owner-fault")
+        world.expect("fault", "waiting")
+
+        world.finish("running")
+        world.release("ordinary")
+        world.expect("ordinary", "waiting")
+        world.release("fault")
+        world.expect("fault", "started")
+        world.finish("fault")
+        world.release("ordinary")
+        world.expect("ordinary", "started")
+        world.finish("ordinary")
+        world.finish_cleanly()
+
+
+def short_run_reserve():
+    with fixture(width=2) as world:
+        world.record_duration("short-selection", 100, 700)
+        world.record_duration("long-selection", 700, 1301)
+        world.start("running")
+        world.expect("running", "started")
+        world.start("long", "--tests", "long-selection")
+        world.expect("long", "waiting")
+        world.start("unrecorded")
+        world.expect("unrecorded", "waiting")
+        world.start("short", "--tests", "short-selection")
+        world.expect("short", "started")
+        world.start("next-short", "--tests", "short-selection")
+        world.expect("next-short", "waiting")
+
+        world.finish("running")
+        world.release("next-short")
+        world.expect("next-short", "waiting")
+        world.release("long")
+        world.expect("long", "started")
+
+        world.clock(1901)
+        world.finish("short")
+        world.release("unrecorded")
+        world.expect("unrecorded", "waiting")
+        world.release("next-short")
+        world.expect("next-short", "started")
+        world.finish("next-short")
+        world.finish("long")
+        world.release("unrecorded")
+        world.expect("unrecorded", "started")
+        world.finish("unrecorded")
         world.finish_cleanly()
 
 
@@ -210,12 +279,7 @@ def predict():
             ("long", 100, 130), ("long", 130, 155), ("medium", 155, 168),
             ("short", 168, 178), ("equal", 178, 199), ("near", 199, 219),
         ]:
-            sample = key + str(start)
-            world.clock(start)
-            world.start(sample, "--tests", key)
-            world.expect(sample, "started")
-            world.clock(end)
-            world.finish(sample)
+            world.record_duration(key, start, end)
 
         world.clock(220)
         world.start("long", "--tests", "long")
@@ -228,10 +292,10 @@ def predict():
         for key in ("unrecorded", "equal"):
             world.start(key, "--tests", key)
             world.expect(key, "waiting")
-        # Near fits at the queue decision. The slot lock advances the clock
+        # Near fits at the queue decision. The full lock advances the clock
         # so the predicted end now equals long's, and it must wait.
-        world.clock(225, at_slot=True)
-        world.start("near", "--tests", "near")
+        world.clock(225, at_lock="full")
+        world.start("near", "--tests", "near", full=True)
         world.expect("near", "waiting")
         # Short ends after medium and before long. Equality with long is
         # rejected, which also proves that the latest long sample won.
@@ -255,7 +319,7 @@ def predict():
 
 
 def width_and_item():
-    with fixture(width=2) as world:
+    with fixture(width=3) as world:
         world.start("one", "--item", "VGS-1", full=True)
         world.expect("one", "started")
         world.start("same-item", "--item", "VGS-1")
@@ -293,7 +357,7 @@ for name, reading, held, rise_at_slot in [
     admission(SOURCE, reading, held, rise_at_slot)
     print("  ok    admission " + name)
 
-for case in (exclusive_order, owner_fault, predict, width_and_item):
+for case in (exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve, predict, width_and_item):
     case()
     print("  ok    admission " + case.__name__)
 
@@ -308,8 +372,11 @@ else:
 
 # Restore the old gate's ability to fill a spare slot, while keeping the
 # exclusive request queued so the observation checks only the drain rule.
-mutant = replace_once(SOURCE, 'if [[ -n $first_exclusive && $record_kind != owner-fault ]]; then',
-                      "if false; then")
+mutant = replace_once(
+    SOURCE,
+    'if [[ $record_kind != owner-fault ]] && { (( reserved )) || [[ -n $first_exclusive ]]; }; then',
+    'if [[ $record_kind != owner-fault ]] && (( reserved )); then',
+)
 try:
     exclusive_order(mutant)
 except AssertionError as error:
@@ -482,8 +549,21 @@ def check_validate(world):
                          "--run-id", "fixture:1")
 
 
+def check_selftest(world):
+    head = world.commit("selftest")
+    out = world.tmp / "selftest.json"
+    brain = "cli:" + "0" * 32
+    result, events = world.run("selftest", world.tree, head, out, brain, "local", "Fixture speech")
+    service, = events
+    world.assert_service(
+        result, service, "--tests", "selftest:local", "--",
+        str(world.tree / "scripts/jarvis-selftest.sh"),
+        "--tts", "Fixture speech", "--brain", brain, "--voice", "local", "--out", str(out),
+    )
+
+
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
-    for case in (check_rows, check_tree_and_output, check_validate):
+    for case in (check_rows, check_tree_and_output, check_validate, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")
