@@ -733,8 +733,10 @@ T.Control {
         }
     }
 
-    TextEdit {
-        id: twin
+    // Keep the measurement editor owned by this control and outside its
+    // visual children. Qt Quick 6.12 updates paint nodes for hidden children
+    // too (QQuickWindowPrivate::updateDirtyNode).
+    readonly property TextEdit twin: TextEdit {
         visible: false
         readOnly: true
         activeFocusOnPress: false
@@ -746,6 +748,7 @@ T.Control {
         font: label.font
         wrapMode: label.wrapMode
         horizontalAlignment: label.horizontalAlignment
+        LayoutMirroring.enabled: label.LayoutMirroring.enabled
     }
     // The Markdown mode's document, which readMarkdown builds and which
     // draws itself, so its spans are the drawn text's own. Its HTML names

@@ -219,8 +219,11 @@ Item {
             const item = createTemporaryObject(lastLineLink, root, { text: data.text });
             verify(item !== null);
             const label = labelOf(item);
-            const twin = item.children.find(child => child instanceof TextEdit);
-            verify(twin !== undefined);
+            const twin = item.twin;
+            verify(twin instanceof TextEdit);
+            verify(item.Window.window !== null);
+            compare(twin.parent, null);
+            compare(twin.Window.window, null);
             tryCompare(label, "lastLine", data.last);
             compare(label.twinHolder.twin, null);
             fuzzyCompare(item.inkBelow, item.height - label.y - label.height + label.inkBelow, 0.001);
@@ -805,7 +808,7 @@ Item {
             const item = lastLineLink.createObject(root, { y: 720, width: 360,
                 text: "Read " + labels.join(" ") + " today." });
             item.link = labels;
-            const twin = item.children.find(child => child instanceof TextEdit && !child.visible);
+            const twin = item.twin;
             const spy = Qt.createQmlObject("import QtTest\nSignalSpy { signalName: \"activated\" }", root);
             spy.target = item;
             compare(item.links.map(link => link.words), labels);
