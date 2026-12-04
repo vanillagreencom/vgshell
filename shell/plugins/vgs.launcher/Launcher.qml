@@ -1250,6 +1250,11 @@ Item {
                     objectName: "launcher-loading"
                     anchors.centerIn: parent
                     visible: root.opened && root.loadingMenu
+                    size: root.look.spinner.size
+                    color: root.look.spinner.color
+                    trackColor: root.look.spinner.track
+                    strokeWidth: root.look.spinner.stroke
+                    duration: root.look.spinner.duration
                     Accessible.name: "Loading menu"
                 }
 

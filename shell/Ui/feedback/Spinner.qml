@@ -2,14 +2,16 @@ import QtQuick
 import QtQuick.Shapes
 import qs.Commons
 
-// An indeterminate wait: a quarter arc turning over a faint ring. It turns
-// while `running` holds and the theme's duration is above zero, so a
-// reduced-motion theme shows the arc still.
+// An indeterminate wait drawn as a quarter arc over a faint ring.
+// A zero duration leaves the arc still for reduced motion.
 Item {
     id: root
 
     property int size: Theme.spinner.size
     property color color: Theme.spinner.color
+    property color trackColor: Theme.spinner.track
+    property real strokeWidth: Theme.spinner.stroke
+    property int duration: Theme.spinner.duration
     property bool running: visible
 
     implicitWidth: size
@@ -20,13 +22,13 @@ Item {
         preferredRendererType: Shape.CurveRenderer
 
         ShapePath {
-            strokeColor: Theme.spinner.track
+            strokeColor: root.trackColor
             fillColor: "transparent"
-            strokeWidth: Theme.spinner.stroke
+            strokeWidth: root.strokeWidth
             PathAngleArc {
                 centerX: root.size / 2
                 centerY: root.size / 2
-                radiusX: (root.size - Theme.spinner.stroke) / 2
+                radiusX: (root.size - root.strokeWidth) / 2
                 radiusY: radiusX
                 sweepAngle: 360
             }
@@ -34,12 +36,12 @@ Item {
         ShapePath {
             strokeColor: root.color
             fillColor: "transparent"
-            strokeWidth: Theme.spinner.stroke
+            strokeWidth: root.strokeWidth
             capStyle: ShapePath.RoundCap
             PathAngleArc {
                 centerX: root.size / 2
                 centerY: root.size / 2
-                radiusX: (root.size - Theme.spinner.stroke) / 2
+                radiusX: (root.size - root.strokeWidth) / 2
                 radiusY: radiusX
                 sweepAngle: 90
             }
@@ -48,9 +50,9 @@ Item {
         RotationAnimation on rotation {
             from: 0
             to: 360
-            duration: Theme.spinner.duration
+            duration: root.duration
             loops: Animation.Infinite
-            running: root.running && Theme.spinner.duration > 0
+            running: root.running && root.duration > 0
             // Qt 6.12 QQuickAbstractAnimation::setPaused requires a running animation.
             paused: {
                 if (!running) return false;

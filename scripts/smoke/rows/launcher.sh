@@ -18,6 +18,7 @@
 # loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 # loads: shell/Hosts/SummonLayer.qml -- a run-time load: the overlay host whose namespace the open launcher observes
 set -euo pipefail
+source "$source_repo/scripts/smoke/fixtures/launcher-menu-hold.sh"
 launcher() { ipc vgs.launcher invoke "$1" "${2:-}"; }
 tui_fixture() { ipc acme.tui invoke "$1" "${2:-}"; }
 read_launcher() { ipc smoke readInstance overlay vgs.launcher "$1"; }
@@ -90,6 +91,26 @@ reset_answer() { rm -f -- "${selection:?}" "${done_file:?}"; }
 # The compositor hands a new layer the keyboard after it maps; a row types
 # only once the launcher holds it.
 focused() { expect_poll "${1:-the launcher holds the keyboard}" true ipc smoke activeFocusIn overlay vgs.launcher; }
+launcher_widget_placed() { bar_widget_ids | py_reply 'import json,sys; bars=json.load(sys.stdin); print(bool(bars) and all("vgs.launcher" in bar for bar in bars))'; }
+launcher_loading_visible() {
+  ipc smoke readMatchingDescendant overlay vgs.launcher Spinner objectName launcher-loading visible
+}
+launcher_loading_style() {
+  local appearance
+  appearance="$(read_launcher look)" || return
+  [[ $appearance == '{'* ]] || { echo "appearance-unavailable"; return; }
+  ipc smoke itemValues overlay vgs.launcher Spinner objectName,size,strokeWidth,color,trackColor,duration |
+    py_reply 'import json,sys
+style = json.loads(sys.argv[1]).get("spinner", {})
+roles = {"size": "size", "strokeWidth": "stroke", "color": "color", "trackColor": "track", "duration": "duration"}
+item = next((row for row in json.load(sys.stdin) if row["objectName"] == "launcher-loading"), None)
+if not all(role in style for role in roles.values()):
+    print("appearance-missing")
+elif item is None:
+    print("spinner-missing")
+else:
+    print("matches" if all(item.get(prop) == style[role] for prop, role in roles.items()) else "differs")' "$appearance"
+}
 
 # An application the apps menu lists, whose launch leaves a file behind.
 mkdir -p -- "$home/.local/share/applications"
@@ -106,6 +127,36 @@ expect_poll "the service registered its shortcut and IPC target" '[["vgs.launche
 launcher_shortcuts() { hypr globalshortcuts | python3 -c 'import sys; print(sum(1 for line in sys.stdin if "vgs.launcher:toggle" in line))'; }
 expect_poll "the compositor lists the launcher's shortcut" 1 launcher_shortcuts
 expect "a closed launcher holds no surface" 0 layer_count vgs:overlay
+
+# The first bar click must draw the root card while the user menu's first
+# read is still held. The probe requests a frame after the card's entry fade
+# and the spinner is visible, so a mapped but empty layer cannot pass.
+expect_poll "the bar entry is placed for the first click" True launcher_widget_placed
+if launcher_menu_hold; then
+  smoke_row_abandon=(launcher_menu_release)
+  launcher_cold_bar="$(bar_key)"
+  click_centre "$launcher_cold_bar" vgs.launcher || fail "the first click on the Launcher bar entry failed"
+  expect_poll "the Launcher user menu command reached the hold" held launcher_menu_hold_state
+  expect_poll "the cold Launcher maps before the menu arrives" 1 layer_count vgs:overlay
+  expect "the cold Launcher opens the root route before the menu arrives" '"root"' read_launcher activeMenu
+  expect "the cold Launcher shows its loading spinner" true launcher_loading_visible
+  expect_poll "the Launcher loading card enters before the menu arrives" 1 \
+    ipc smoke readMatchingDescendant overlay vgs.launcher GlassSurface surface launcher opacity
+  render expect_poll "the Launcher queues a loading card frame before the menu arrives" drawn \
+    ipc smoke windowDrawn overlay vgs.launcher
+  expect "the Launcher spinner takes its own glass appearance" matches launcher_loading_style
+  expect "the Launcher menu is still pending after the loading frame" false read_launcher menusReady
+  launcher_menu_release
+  smoke_row_abandon=()
+  expect_poll "the Launcher reads its menu after release" true read_launcher menusReady
+  expect "the Launcher spinner leaves when the menu is ready" false launcher_loading_visible
+  expect "the Launcher stays on the root route after loading" '"root"' read_launcher activeMenu
+  expect "the host hides the Launcher after the cold click" ok ipc shell hide overlay vgs.launcher
+  expect_poll "the cold Launcher overlay is gone" 0 layer_count vgs:overlay
+  rest_pointer || fail "moving the pointer off the Launcher bar entry failed"
+else
+  fail "the Launcher user menu hold could not be installed"
+fi
 
 # The service's IPC summons the overlay: the bare search field, no rows.
 expect "the service summons the launcher" ok launcher summon '{}'
@@ -1013,8 +1064,7 @@ expect_poll "the shortcut closed the launcher" 0 layer_count vgs:overlay
 
 # The bar entry: enabling placed it in the left section; a click opens the
 # launcher on its screen, and a click outside the card closes it.
-widget_placed() { bar_widget_ids | py_reply 'import json,sys; print(all("vgs.launcher" in bar for bar in json.load(sys.stdin)))'; }
-expect_poll "the bar entry is placed" True widget_placed
+expect_poll "the bar entry is placed" True launcher_widget_placed
 forget_record
 click_centre "$(bar_key)" vgs.launcher || fail "the click on the bar entry failed"
 expect_poll "the bar entry opened the launcher" 1 layer_count vgs:overlay

@@ -163,6 +163,15 @@ var TOKENS = {
         active: share(0.75)
     },
 
+    // Match the search glyph's size, stroke and active ink on this glass.
+    spinner: {
+        size: length("{search.size}"),
+        stroke: number("{search.stroke}", 0, 8),
+        color: color("alpha({text.foreground}, {search.active})"),
+        track: ink(0.14),
+        duration: duration(900)
+    },
+
     caret: {
         width: length(2),
         height: number(1.2, 0, 4),
