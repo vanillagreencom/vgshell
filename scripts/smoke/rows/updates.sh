@@ -578,15 +578,18 @@ else:
     "$colours" "$accent" "$warning" "$calm" "$icon" "$spinning" "$badge"
 }
 widget_visible() { ipc smoke readInstance "$widget_key" vgs.updates visible; }
-# The tooltip's title and details but the last detail, the check's time,
-# which moves; and whether that last detail names a time.
+# The count rows and the trailing check time in the tooltip.
 widget_tip_values() { ipc smoke readDescendant "$widget_key" vgs.updates Tooltip details | py_reply 'import json,sys
 d=json.load(sys.stdin)
 print(json.dumps([row.get("value") for row in d[:-1] if isinstance(row, dict)]))'; }
 widget_tip_failed_indexes() { ipc smoke readDescendant "$widget_key" vgs.updates Tooltip details | py_reply 'import json,sys
 d=json.load(sys.stdin)
 print(json.dumps([i for i, row in enumerate(d[:-1]) if isinstance(row, dict) and not isinstance(row.get("value"), (int, float))]))'; }
-widget_tip_last() { ipc smoke readDescendant "$widget_key" vgs.updates Tooltip details | py_reply 'import json,sys; d=json.load(sys.stdin); print(bool(d and isinstance(d[-1], str) and d[-1]))'; }
+widget_tip_last() { ipc smoke readDescendant "$widget_key" vgs.updates Tooltip details | py_reply 'import json,sys
+details=json.load(sys.stdin)
+last=details[-1] if details else None
+checked=last.get("secondary") if isinstance(last, dict) else None
+print(isinstance(checked, str) and checked.startswith("Checked ") and bool(checked.removeprefix("Checked ")))'; }
 updates_focused() { ipc smoke focused window vgs.updates | py_reply 'import json,sys; t=sys.stdin.read().strip(); print(t if not t.startswith("[") else json.dumps([json.loads(t)[2], json.loads(t)[3], json.loads(t)[4]]))'; }
 # hideWhenCurrent in the plugin's row of the user file, written whole and
 # moved into place.
@@ -619,7 +622,7 @@ def inside(j):
         if j == sources[0]: return True
         j=rows[j]["parent"]
     return False
-# Other sources may already expose packages beside their unique detail.
+# More than one source can be expanded.
 # Count displayed code lines inside the selected source, not the window.
 print(sum(1 for i,r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "itemCode" and r["visible"] and r["box"][2] > 0 and r["box"][3] > 0 and (sys.argv[2] == "all-control" or inside(i))))' "$1" "${2:-}"
 }
@@ -1010,16 +1013,12 @@ expect "the Updates window is closed before the keyboard path" ok ipc shell hide
 expect "the updates shortcut opens the window" ok hypr dispatch 'hl.dsp.global("vgs.updates:toggle")'
 updates_keyboard "the shortcut's keys"
 expect_poll "the shortcut opens with primary focus and no ring" '[false, false, true]' updates_focused
+expect_poll "AUR starts closed" 0 updates_package_lines AUR
 forget_record
 type_keys -k Left || fail "sending Left to the updates row control failed"
 expect_poll "the collapsed System row exposes no package lines" 0 updates_package_lines System
 type_keys -k Space || fail "sending Space to expand the first updates row failed"
 expect_poll "Space expands the first updates row's package lines" 2 updates_package_lines System
-expect "AUR exposes its own package beside the system-first detail" 1 updates_package_lines AUR
-updates_unscoped_package_control() {
-  (failures=0 behaviour_failures=0; expect "the System package count" 2 updates_package_lines System all-control >"$smoke_log_dir/updates-unscoped-packages-control.log"; echo "$failures")
-}
-expect "control: counting another source fails the same System package assertion" 1 updates_unscoped_package_control
 expect "control: Left on the source row runs no TUI" absent launched
 forget_record
 type_keys -k Tab -k Return || fail "sending Tab and Return to the source Update button failed"
@@ -1102,6 +1101,12 @@ PY
 geometry expect_poll "the window's trailing items end on their row edge and its footer stays inside it" '[]' updates_geometry
 updates_shifted() { updates_geometry shift | py_reply 'import json,sys; print(any(".trailing=" in e for e in json.load(sys.stdin)))'; }
 expect "control: a trailing item moved off its row edge is refused" True updates_shifted
+click_in window:Updates window vgs.updates NavigationRow AUR || fail "the click on the window's AUR row failed"
+expect_poll "the open AUR row exposes its own package" 1 updates_package_lines AUR
+updates_unscoped_package_control() {
+  (failures=0 behaviour_failures=0; expect "the System package count" 2 updates_package_lines System all-control >"$smoke_log_dir/updates-unscoped-packages-control.log"; echo "$failures")
+}
+expect "control: counting another source fails the same System package assertion" 1 updates_unscoped_package_control
 
 # A monitor too short and narrow for the window, 480 by 360: the window
 # asks for the work area less `size.window.gutter` a side, lays out at that
@@ -1243,7 +1248,8 @@ expect_poll "a running check spins" '["checking", "refresh-cw", "calm", "", "acc
 expect "the widget draws the spinner without the old count" '["spinner", null, ""]' widget_drawn
 expect_poll "AUR draws its new count and Update while only System spins with its old count" \
   '["Checking system packages", ["System"], ["2"], ["2"], ["Update"]]' updates_drawn_progress
-expect "AUR draws both newly read packages before System ends" 2 updates_package_lines AUR
+click_in window:Updates window vgs.updates NavigationRow AUR || fail "the AUR row could not be opened while System was held"
+expect_poll "AUR draws both newly read packages before System ends" 2 updates_package_lines AUR
 click_in window:Updates window vgs.updates NavigationRow System || fail "the held System row could not be opened"
 expect_poll "the held System row still draws its previous packages" 2 updates_package_lines System
 updates_gate_release

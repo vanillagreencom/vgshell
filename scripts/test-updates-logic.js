@@ -279,8 +279,8 @@ function verify(logic) {
     [restart, null, null, true], [restart, 1000, 1000, true]
   ]) same(logic.pendingOutcome(outcome, start, boot), visible ? outcome : null, "only a completed restart clears its remedy");
   for (const source of ["aur", "verified-file", "deb-file", "rpm-file"]) {
-    same(logic.rowReading({ source, count: 1, error: null, packages: [] }).detail,
-      "System packages update first so package versions stay compatible.", "single-package update discloses the joined system step");
+    const reading = logic.rowReading({ source, count: 1, error: null, packages: [] });
+    same([reading.systemFirst, reading.detail], [true, ""], "single-package update marks the shared system note");
   }
   for (const text of ["", "{", JSON.stringify(Object.assign({}, stopped, { ended: "ended" })), JSON.stringify({ ended: "failed", text: "" })])
     assert.equal(logic.runOutcome(text), null, "a malformed outcome is refused: " + text);
@@ -372,7 +372,8 @@ function verifySelf(logic) {
     const row = Object.assign({ values: values }, logic.windowRows(values).find(r => r.source === "vgs"));
     same({ updatable: row.updatable, badgeTone: row.badgeTone }, want, name);
     assert.equal(Object.hasOwn(row, "secondary"), false, name);
-    assert.equal(row.detail !== "", note !== null || count === null || (status.package === "vgshell-git" && count > 0), name + ": a note, joined system step or failure has its detail");
+    assert.equal(row.systemFirst === true, want.updatable && status.package === "vgshell-git", name + ": a rebuild marks the shared system note");
+    assert.equal(row.detail !== "", note?.kind === "installHelper" || note?.kind === "reason" || count === null, name + ": row-specific information has its detail");
     assert.equal(row.lines.length, count !== null && status.behind === true ? 1 : 0, name);
     const snapshotText = "This update takes a snapshot first if Snapper or Timeshift is set up.";
     const auto = logic.windowRows(values, "auto").find(r => r.source === "vgs");
@@ -388,10 +389,10 @@ function verifySelf(logic) {
   assert.notEqual(setup.actionText, update.actionText, "helper setup names its own action");
   same(logic.tuiRequest("source", setup.source), { name: "update-source", args: ["vgs"] }, "helper setup uses the existing floating TUI");
   same([setup.values.pending, logic.widgetView(setup.values, true).hidden], [1, false], "helper setup counts as an available update");
-  assert.equal(setup.detail, "VGS needs an AUR helper to update. System packages update first so package versions stay compatible. The update window asks for your password if needed.",
-    "helper setup says the system updates first and that the window may ask for a password");
+  assert.equal(setup.detail, "VGS needs an AUR helper to update. The update window asks for your password if needed.",
+    "helper setup explains its own requirements");
   const unreached = seen["a compare GitHub cannot answer"];
-  assert.equal(seen["paru's tracked vgshell-git offers Update"].detail, "System packages update first so package versions stay compatible.", "the VGS row discloses the joined system step before starting");
+  assert.equal(seen["paru's tracked vgshell-git offers Update"].systemFirst, true, "the tracked VGS update marks the shared system note");
   // The `aurCommand` setting is read when the service publishes, not in the
   // snapshot. Each row: [name, package, aurCommand, published reason].
   const helperless = Object.assign({}, git, { behind: true, step: "none", reason: "no-aur-helper" });
@@ -474,7 +475,7 @@ function verifyView(logic) {
   const oldHeading = logic.windowSummaryText({ checkState: logic.checkState(old, false, 13, 6, "") });
   assert.notEqual(oldHeading, logic.checkState(old, false, 13, 6, "").hint, "an old check's heading has the window's ending");
   assert.doesNotMatch(oldHeading, /\bOpen\b/, "an old check's heading names no Open button");
-  assert.throws(() => logic.windowSummaryText({ checkState: { tone: "danger", text: "Failed", hint: "a hint from no table row" } }), /has no window text/);
+  assert.throws(() => logic.windowSummaryText({ checkState: { tone: "danger", text: "Failed", hint: "a hint from no table row" } }), /unknown check hint/);
 
   const now = new Date(2026, 8, 29, 14, 30).getTime();
   const today = new Date(2026, 8, 29, 14, 2).getTime();
@@ -508,10 +509,20 @@ function verifyView(logic) {
       { label: "Flatpak", value: 0 },
       { label: "Plugins", value: 1 },
       { label: "later", value: 1 },
-      "Checked 28m ago"
+      { secondary: "Checked 28m ago" }
     ]
   });
-  same(logic.widgetTooltip({}, now, when), { title: "Not checked yet", details: ["Never checked"] });
+  same(logic.widgetTooltip({}, now, when), { title: "Not checked yet", details: [{ secondary: "Never checked" }] });
+  const timeoutRows = [sources[0], { source: "vgs", label: "VGS", count: null, error: "compare=timeout" }];
+  const timeoutState = logic.checkState({ checkedAt: today, sources: timeoutRows, error: null }, false, now, 0, "");
+  same(logic.widgetTooltip({ sources: timeoutRows, lastCheck: today, checkState: timeoutState }, now, when), {
+    title: "Update check timed out",
+    details: [
+      { label: "System", value: 2 },
+      { label: "VGS", value: "check failed" },
+      { secondary: "Checked 28m ago" }
+    ]
+  });
   same(logic.windowRows(values).map(row => { const made = Object.assign({}, row); delete made.spinning; return made; }), [
     { key: "pacman", source: "pacman", label: "System", icon: "package", badge: "2", badgeTone: "accent", updatable: true, detail: "", lines: ["linux 6.1 → 6.2", "mesa → 25.2"], more: "+3 more" },
     { key: "aur", source: "aur", label: "AUR", icon: "package-open", badge: "Failed", badgeTone: "warning", updatable: false, detail: logic.errorText(sources[1].error, true), lines: [], more: "" },
@@ -722,7 +733,7 @@ const controls = [
   ["the checked line reads the shared wording at now", "return \"Checked \" + timeText(lastCheck, now);", "return \"Checked \" + timeText(lastCheck, lastCheck);"],
   ["a source with no count reads failed in the tooltip", 'var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";', "var value = row.count;"],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
-  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 ? detail : "" });', 'return Object.assign(badge, { updatable: true, detail: row.count > 0 ? detail : "" });'],
+  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });', 'return Object.assign(badge, { updatable: true, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });'],
   ["the VGS row discloses its automatic snapshot", 'vgs && rebuild && input.snapshotSetting === "auto"', 'vgs && rebuild && input.snapshotSetting === "off"'],
   ["a known failure cause is the row's detail", "detail: errorText(error, true) };", "detail: \"\" };"],
   ["a row's failure adds no recovery instructions", "detail: errorText(error, true) };", "detail: errorText(error) };"],
@@ -730,7 +741,7 @@ const controls = [
   ["the heading counts failed sources", 'check.tone === "warning" && failing > 0 ?', "false ?"],
   ["the heading reads the window's sentence", "Commons.PageReference.plain(windowHintText(check.hint)) : String(check.text);", "String(check.hint) : String(check.text);"],
   ["the heading draws a page link's words alone", "Commons.PageReference.plain(windowHintText(check.hint))", "windowHintText(check.hint)"],
-  ["a hint from no table row is refused", 'throw new Error("updates: check hint "', 'return hint; throw new Error("updates: check hint "'],
+  ["a hint from no table row is refused", 'throw new Error("updates: unknown check hint "', 'return [hint, "again"]; throw new Error("updates: unknown check hint "'],
   ["an AUR command updates the release package", '&& row.packages[0].name === "vgshell" && /\\S/.test(String(aurCommand || ""))', '&& row.packages[0].name === "vgshell" && false'],
   ["vgshell-git keeps its helper reason", '&& row.packages[0].name === "vgshell" &&', "&&"],
   ["a blank AUR command runs nothing", '/\\S/.test(String(aurCommand || ""))', 'String(aurCommand || "") !== ""'],

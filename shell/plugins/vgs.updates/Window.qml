@@ -160,6 +160,13 @@ FocusScope {
                         }
                     }
                 }
+                Label {
+                    width: parent.width
+                    visible: root.rows.some(row => row.systemFirst === true)
+                    role: "hint"
+                    text: Logic.SYSTEM_FIRST_TEXT
+                    wrapMode: Text.Wrap
+                }
                 // How the last update run failed or stopped. The service
                 // clears a restart-only result after the restart. Open last log
                 // is its action, so the notice has none.
@@ -224,8 +231,6 @@ FocusScope {
                     text: modelData.label
                     iconName: modelData.icon
                     expandable: modelData.detail !== "" || modelData.lines.length > 0 || modelData.more !== ""
-                    // Unique details open with the row.
-                    expanded: modelData.detail !== ""
                     Component.onCompleted: if (index === 0) sections.firstFocus = focusItem
                     // A source keeps its last count until its check answers.
                     trailing: [

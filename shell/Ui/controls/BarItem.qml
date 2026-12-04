@@ -295,6 +295,7 @@ T.AbstractButton {
 
     Tooltip {
         id: tip
+        barTitle: true
         text: root.tooltip !== "" ? root.tooltip
             : root.iconOnly || root.tooltipDetails.length > 0 || (root.label !== root.text && root.label !== root.detail) ? root.label : ""
         details: root.tooltipDetails

@@ -426,8 +426,8 @@ function readabilityWeights(values) {
         "carousel.hint": ["text.itemHint.weight", "text.h3.weight"],
         "carousel.hintActive": ["text.itemHint.weight", "text.h3.weight", "text.display.weight", "text.bodyStrong.weight"],
         "carousel.hintDanger": ["text.body.weight"],
-        "tooltip.foreground": ["text.tooltip.weight"],
-        "tooltip.detail": ["text.itemHint.weight"],
+        "tooltip.foreground": ["text.tooltip.weight", "text.bodyStrong.weight", "text.itemHint.weight"],
+        "tooltip.detail": ["text.itemHint.weight", "text.menuItemHint.weight"],
         "screensaver.foreground": ["text.body.weight"],
         "screensaver.gradientStart": ["text.body.weight"],
         "screensaver.gradientEnd": ["text.body.weight"]

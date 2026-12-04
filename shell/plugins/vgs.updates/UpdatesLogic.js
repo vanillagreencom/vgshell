@@ -334,7 +334,7 @@ function firstSourceError(snapshot) {
 }
 
 // How a sentence about a failed or old check ends, by where it shows:
-// `hint` on the Settings page and in the bar tooltip, where the user must
+// `hint` on the Settings page, where the user must
 // open the Updates window to reach Refresh, and `window` in the Updates
 // window, where Refresh is in view.
 var RETRY_ENDINGS = {
@@ -349,22 +349,22 @@ var RETRY_ENDINGS = {
 
 // vgshell and bin/check keep these diagnostics in the snapshot. The status
 // line and source rows use words; the log keeps the source's full result.
-// Each row is [pattern, cause, ending]: ending is a key of RETRY_ENDINGS,
+// Each row is [pattern, cause, ending, tooltip title], with ending from RETRY_ENDINGS,
 // including remedies other than Refresh. `KEY=http status=N` is GitHub's answer to `vgshell self
 // status`'s compare or release read (bin/lib/self.js): a server that
 // answered, so it never reads as a connection to check.
 var CHECK_ERRORS = [
-    [/spawn=failed|start=failed|start-failed/, "The update check could not start.", "again"],
-    [/unparseable|not-json|output-unreadable|=malformed|cache=|^sources|^checkedAt$/, "The update result could not be read.", "again"],
-    [/timeout/, "The update check took too long.", "again"],
-    [/\bcompare=http status=404\b/, "GitHub no longer has the VGS version installed here, so VGS cannot tell what changed since.", "reinstall"],
-    [/=http status=(?:403|429)\b/, "GitHub limits how often VGS may check.", "wait"],
-    [/=http status=/, "GitHub could not answer the update check.", "later"],
-    [/fetch|remote|unreachable|could not resolve host|error sending request for url/i, "The update source could not be reached.", "connection"],
-    [/missing|reason=absent/, "A tool needed for this check is missing.", "install"]
+    [/spawn=failed|start=failed|start-failed/, "The update check could not start.", "again", "Update check could not start"],
+    [/unparseable|not-json|output-unreadable|=malformed|cache=|^sources|^checkedAt$/, "The update result could not be read.", "again", "Could not read update result"],
+    [/timeout/, "The update check took too long.", "again", "Update check timed out"],
+    [/\bcompare=http status=404\b/, "GitHub no longer has the VGS version installed here, so VGS cannot tell what changed since.", "reinstall", "GitHub lacks this VGS version"],
+    [/=http status=(?:403|429)\b/, "GitHub limits how often VGS may check.", "wait", "GitHub limited update checks"],
+    [/=http status=/, "GitHub could not answer the update check.", "later", "GitHub could not check updates"],
+    [/fetch|remote|unreachable|could not resolve host|error sending request for url/i, "The update source could not be reached.", "connection", "Could not reach update source"],
+    [/missing|reason=absent/, "A tool needed for this check is missing.", "install", "Update check tool missing"]
 ];
-var CHECK_FAILED = ["The update check failed.", "again"];
-var CHECK_OLD = ["The last check is old.", "checkAgain"];
+var CHECK_FAILED = ["The update check failed.", "again", "Update check failed"];
+var CHECK_OLD = ["The last check is old.", "checkAgain", "Last check is old"];
 
 // The sentence for CAUSE and ENDING, the last two fields of a CHECK_ERRORS
 // row, worded for the Updates window when IN_WINDOW is true.
@@ -372,8 +372,8 @@ function checkText(cause, ending, inWindow) {
     return cause + " " + RETRY_ENDINGS[ending][inWindow === true ? "window" : "hint"];
 }
 
-// The sentence for a check's diagnostic REASON: for the Settings hint and
-// the tooltip, or just its known cause for a source row. A row already
+// The sentence for a check's diagnostic REASON: for the Settings hint,
+// or just its known cause for a source row. A row already
 // shows Failed, so an unknown cause adds no detail or retry instruction.
 function errorText(reason, causeOnly) {
     for (var i = 0; i < CHECK_ERRORS.length; i++)
@@ -390,16 +390,18 @@ function retryFailureText(reason) {
     }
 }
 
-// The window's sentence for HINT, a hint checkState wrote: the same cause
-// with the window's ending. The core's `state` value takes only its fixed
-// keys (PluginLogic STATUS_STATE_KEYS), so the window cannot receive the
-// diagnostic beside the hint; it finds the hint's row in the one table
-// that wrote it. A hint from no row of it is a broken contract.
-function windowHintText(hint) {
-    var rows = CHECK_ERRORS.map(function (row) { return [row[1], row[2]]; }).concat([CHECK_FAILED, CHECK_OLD]);
+// The status schema carries the Settings hint. Recover its cause and
+// ending in the table that wrote the hint.
+function checkHintRow(hint) {
+    var rows = CHECK_ERRORS.map(function (row) { return row.slice(1); }).concat([CHECK_FAILED, CHECK_OLD]);
     for (var i = 0; i < rows.length; i++)
-        if (checkText(rows[i][0], rows[i][1], false) === hint) return checkText(rows[i][0], rows[i][1], true);
-    throw new Error("updates: check hint " + JSON.stringify(hint) + " has no window text");
+        if (checkText(rows[i][0], rows[i][1], false) === hint) return rows[i];
+    throw new Error("updates: unknown check hint " + JSON.stringify(hint));
+}
+
+function windowHintText(hint) {
+    var row = checkHintRow(hint);
+    return checkText(row[0], row[1], true);
 }
 
 // The check's `state` status value: `text` is the short state its badge
@@ -921,22 +923,22 @@ function widgetView(values, hideWhenCurrent) {
         countLevel: countLevel(look.tone), hidden: hideWhenCurrent === true && state === "current" };
 }
 
-// The one line that says where updates stand, as the tooltip shows it and
-// windowSummaryText starts from: a check that needs attention reads its state's
-// sentence, its `hint`, where it has one, else its short text.
-function summaryText(values) {
+// The summary of the check. A tooltip uses the short cause for states
+// whose full hint gives recovery steps.
+function summaryText(values, tooltip) {
     var state = widgetState(values);
     var v = valuesOf(values);
     if (state !== "checking") {
-        if (v.admission === "offline") return (typeof v.lastCheck === "number" ? countText(pendingOf(v), "update") + " - " : "") + "No internet connection";
-        if (v.admission === "unavailable") return "Internet access could not be checked. Select Refresh to try again.";
+        if (v.admission === "offline") return (tooltip !== true && typeof v.lastCheck === "number" ? countText(pendingOf(v), "update") + " - " : "") + "No internet connection";
+        if (v.admission === "unavailable") return tooltip === true ? "Internet access unavailable" : "Internet access could not be checked. Select Refresh to try again.";
     }
     switch (state) {
     case "current": return "Up to date";
     case "pending": return countText(pendingOf(values), "update");
     case "newVersion": return "New VGS version";
     case "attention":
-        var check = valuesOf(values).checkState;
+        var check = v.checkState;
+        if (tooltip === true && check.hint !== undefined) return checkHintRow(check.hint)[2];
         return String(check.hint !== undefined ? check.hint : check.text);
     case "checking": return "Checking for updates";
     case "unchecked": return "Not checked yet";
@@ -993,8 +995,8 @@ function widgetTooltip(values, now, timeText) {
         var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";
         details.push({ label: row.label, value: value });
     }
-    details.push(checkedText(valuesOf(values).lastCheck, now, timeText, checking || historical));
-    return { title: summaryText(values), details: details };
+    details.push({ secondary: checkedText(valuesOf(values).lastCheck, now, timeText, checking || historical) });
+    return { title: summaryText(values, true), details: details };
 }
 
 // One package of a source as the window lists it: `name old → new`, or
@@ -1138,23 +1140,26 @@ function rowReading(row, snapshotSetting) {
         : note && note.kind === "aurUpgrade" ? "aur-upgrade"
         : isGitPackage && row.count > 0 ? "rebuild" : "";
     var plan = updatePlan({ sources: [row.source], step: step, snapshotSetting: snapshotSetting });
-    var detail = [plan.systemText, plan.snapshotDetail].filter(Boolean).join(" ");
+    var updatable = row.count > 0;
+    var systemFirst = plan.systemText !== "";
+    var detail = plan.snapshotDetail;
     if (note !== null) {
         switch (note.kind) {
-        case "installHelper": return Object.assign(badge, { updatable: row.count > 0, actionText: "Install paru and update", detail: "VGS needs an AUR helper to update. " + detail + " The update window asks for your password if needed." });
+        case "installHelper": return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, actionText: "Install paru and update",
+            detail: ["VGS needs an AUR helper to update.", detail, "The update window asks for your password if needed."].filter(Boolean).join(" ") });
         case "reason":
             if (!hasOwn(SELF_REASON_TEXT, note.reason)) throw new Error("updates: self reason " + JSON.stringify(note.reason) + " has no text");
             return Object.assign(badge, { updatable: false, detail: SELF_REASON_TEXT[note.reason] });
-        case "aurUpgrade": return Object.assign(badge, { updatable: true, detail: detail });
+        case "aurUpgrade": return Object.assign(badge, { updatable: true, systemFirst: systemFirst, detail: detail });
         default: throw new Error("updates: row note " + JSON.stringify(note.kind) + " is not one of installHelper, aurUpgrade, reason");
         }
     }
-    return Object.assign(badge, { updatable: row.count > 0, detail: row.count > 0 ? detail : "" });
+    return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });
 }
 
 // The window's rows, one per published source in the service's order:
 // { key, source, label, icon, badge, badgeTone, updatable, actionText,
-// detail, lines, more }. `detail` is rowReading's, `lines` the packages
+// detail, systemFirst, lines, more }. `detail` is rowReading's, `lines` the packages
 // the shared status lists, `more` the `+N more` it omitted, "" for none. A
 // source with an error keeps its row and names the error; only a source
 // with a count above zero offers its own Update, and the VGS row offers it
@@ -1183,6 +1188,7 @@ function windowRows(values, snapshotSetting) {
             retryable: row.retryBlocked === true ? false : reading.retryable,
             actionText: reading.actionText,
             detail: reading.detail,
+            systemFirst: reading.systemFirst || undefined,
             lines: packages.map(packageLine),
             more: typeof row.more === "number" && row.more > 0 ? "+" + row.more + " more" : ""
         });

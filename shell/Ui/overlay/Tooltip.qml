@@ -7,9 +7,10 @@ import qs.Ui
 
 // A tooltip for `anchorItem`, the item it is declared in unless set, as a
 // control's helper sets it on the control: it draws one title line and
-// optional quieter detail lines. A detail is a string line, or `{ label,
-// value }` for a count row whose value column aligns with the other count
-// rows. After the theme's delay with the pointer resting on the item or
+// optional detail lines. A detail is a string line, `{ label, value }`
+// for a count row whose value column aligns with the other count rows, or
+// `{ secondary }` for a smaller, quieter line below the readings.
+// After the theme's delay with the pointer resting on the item or
 // after keyboard focus reaches it, the tooltip opens in its own surface
 // on the item's `side`, "below" (the default), "right", or "clear", beside the item where it
 // covers no text, image, Tab stop or notice or card plate of its window
@@ -53,6 +54,7 @@ Item {
 
     property string text: ""
     property var details: []
+    property bool barTitle: false
     // Draw a page reference as a link; the owner opens the page.
     property bool pageLinks: false
     signal pageActivated(string page, string tab)
@@ -133,6 +135,7 @@ Item {
 
         property string line: ""
         property string role: "body"
+        property string inkRole: role
         property color tint
         property int wrapMode: Text.Wrap
         property bool current: false
@@ -150,6 +153,7 @@ Item {
             objectName: "tooltipLink"
             text: slot.line
             role: slot.role
+            inkRole: slot.inkRole
             color: slot.tint
             wrapMode: slot.wrapMode
             focusPreview: slot.current
@@ -666,6 +670,7 @@ Item {
                 function detailKind(entry, index) {
                     if (typeof entry === "string") return "plain";
                     if (isCount(entry)) return "count";
+                    if (entry !== null && typeof entry === "object" && typeof entry.secondary === "string") return "secondary";
                     throw new Error("Tooltip: details[" + index + "]=" + JSON.stringify(entry) + " unexpected");
                 }
 
@@ -687,6 +692,7 @@ Item {
                             objectName: "tooltipTitle"
                             visible: !titleLink.active
                             role: "tooltip"
+                            inkRole: root.barTitle ? "bodyStrong" : role
                             text: PageReference.plain(root.text)
                             color: Theme.tooltip.foreground
                             width: parent.width
@@ -698,6 +704,7 @@ Item {
                             active: root.linked(root.text)
                             line: root.text
                             role: titleLabel.role
+                            inkRole: titleLabel.inkRole
                             tint: titleLabel.color
                             wrapMode: content.lineWrapMode
                             current: root.currentLine === 0
@@ -735,23 +742,28 @@ Item {
                                 objectName: kind === "count" ? "tooltipCountRow" : "tooltipDetailRow"
                                 property var entry: modelData
                                 readonly property string kind: content.detailKind(entry, index)
+                                readonly property bool secondary: kind === "secondary"
                                 readonly property bool zeroRow: content.detailHidden(entry)
                                 readonly property bool isCountDetail: kind === "count"
                                 readonly property real ringBelow: plainLink.ringBelow
                                 readonly property real labelImplicitWidth: countLabel.implicitWidth
                                 readonly property real valueImplicitWidth: valueLabel.implicitWidth
-                                readonly property real detailWidth: kind === "plain" ? Math.min(Math.ceil(plainLink.active ? plainLink.implicitWidth : plainLabel.implicitWidth), root.maxWidth) : labelImplicitWidth + Theme.tooltip.gap + valueImplicitWidth
+                                readonly property real detailWidth: isCountDetail
+                                    ? labelImplicitWidth + Theme.tooltip.gap + valueImplicitWidth
+                                    : Math.min(Math.ceil(plainLink.active ? plainLink.implicitWidth : plainLabel.implicitWidth), root.maxWidth)
                                 width: detailColumn.width
-                                height: !visible ? 0 : plainLink.active ? plainLink.lineHeight : kind === "plain" ? plainLabel.height : Math.max(countLabel.height, valueLabel.height)
+                                height: !visible ? 0 : isCountDetail ? Math.max(countLabel.height, valueLabel.height)
+                                    : plainLink.active ? plainLink.lineHeight : plainLabel.y + plainLabel.height
                                 visible: !zeroRow
 
                                 Label {
                                     id: plainLabel
-                                    objectName: "tooltipDetailLine"
-                                    visible: kind === "plain" && !plainLink.active
-                                    role: content.detailRole
+                                    objectName: secondary ? "tooltipSecondaryLine" : "tooltipDetailLine"
+                                    visible: !isCountDetail && !plainLink.active
+                                    role: secondary ? "menuItemHint" : content.detailRole
                                     color: content.detailColor
-                                    text: kind === "plain" ? PageReference.plain(entry) : ""
+                                    text: isCountDetail ? "" : PageReference.plain(secondary ? entry.secondary : entry)
+                                    y: secondary ? Theme.tooltip.gap : 0
                                     width: parent.width
                                     wrapMode: content.lineWrapMode
                                 }
@@ -772,7 +784,7 @@ Item {
                                     objectName: "tooltipCountLabel"
                                     visible: kind === "count"
                                     role: content.detailRole
-                                    color: content.detailColor
+                                    color: Theme.tooltip.foreground
                                     text: kind === "count" ? String(entry.label) : ""
                                     width: Math.max(0, parent.width - content.valueColumnWidth - Theme.tooltip.gap)
                                     elide: Text.ElideRight
@@ -783,7 +795,7 @@ Item {
                                     objectName: "tooltipCountValue"
                                     visible: kind === "count"
                                     role: content.detailRole
-                                    color: content.detailColor
+                                    color: Theme.tooltip.foreground
                                     text: kind === "count" ? String(entry.value) : ""
                                     x: parent.width - width
                                     width: content.valueColumnWidth

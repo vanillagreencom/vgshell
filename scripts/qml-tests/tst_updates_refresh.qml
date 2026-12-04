@@ -311,9 +311,31 @@ Item {
             const row = sourceRows()[0];
             compare(view.rows[0].detail, data.detail);
             compare(row.expandable, data.detail !== "");
-            compare(row.expanded, data.detail !== "");
-            const details = displayedTextItems(row).filter(item => item.role === "hint");
-            compare(details.map(item => displayedText(item)), data.detail === "" ? [] : [data.detail]);
+            const details = () => displayedTextItems(row).filter(item => item.role === "hint").map(item => displayedText(item));
+            compare(row.expanded, false);
+            compare(details(), []);
+            if (data.detail !== "") {
+                row.expanded = true;
+                tryVerify(() => details().includes(data.detail));
+                compare(details(), [data.detail]);
+            }
+        }
+        function test_system_first_note_is_shared() {
+            view.width = 700;
+            const now = Date.now();
+            const sources = [
+                Logic.sourceRow("aur", 1, [{ name: "sample-package", old: "1", new: "2" }], now, null),
+                Logic.sourceRow("vgs", 0, [{ name: "vgshell-git", old: "1", new: "2" }], now, null, { kind: "aurUpgrade" })
+            ];
+            root.values = Logic.publishValues({ checkedAt: now, error: null, sources: sources }, false, now, 0, "", "", "online");
+            tryVerify(() => sourceRows().length === sources.length);
+            const rows = sourceRows();
+            const noteCount = () => displayedTextItems(view).filter(item => displayedText(item) === Logic.SYSTEM_FIRST_TEXT).length;
+            compare(rows.map(row => row.expanded), [false, false]);
+            compare(noteCount(), 1);
+            for (const row of rows) row.expanded = true;
+            tryVerify(() => displayedTextItems(view).some(item => displayedText(item) === "sample-package 1 → 2"));
+            compare(noteCount(), 1);
         }
         function test_flyout_fits_content_up_to_cap() {
             startup();

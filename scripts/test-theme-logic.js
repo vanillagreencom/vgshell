@@ -1748,7 +1748,10 @@ function verifyDrawingWeightSources(judge) {
         ...CALLOUT_INKS.map(([ink, , role]) => [`callout.${ink}`, `text.${role}.weight`]),
         ["callout.title", "text.bodyStrong.weight"], // Titled notices use the same ink as an untitled message.
         ["carousel.hintActive", "text.bodyStrong.weight"], // WallpaperView's chosen scope word
+        ["tooltip.foreground", "text.bodyStrong.weight"],
+        ["tooltip.foreground", "text.itemHint.weight"],
         ["tooltip.detail", "text.itemHint.weight"],
+        ["tooltip.detail", "text.menuItemHint.weight"],
         ["color.accent", "text.itemCode.weight", "itemCode"],
         ["color.textMuted", "text.itemCode.weight", "itemCode"]
     ];
@@ -1764,7 +1767,7 @@ function verifyDrawingWeightSources(judge) {
         for (const path of judge.readabilityWeights(defaults)[colour]) assign(given, path, 600);
         assign(given, colour, "#b64339");
         let surface = "color.surfaceRaised";
-        if (colour === "tooltip.detail") surface = "tooltip.background";
+        if (colour === "tooltip.detail" || colour === "tooltip.foreground") surface = "tooltip.background";
         else if (colour === "carousel.hintActive") {
             surface = "color.scrim over #000000";
             given.color = { ...given.color, scrim: "alpha(#edeadf, 1)" };
@@ -2396,7 +2399,10 @@ const CONTROLS = [
     ["danger bodyStrong drawn weight", '"color.danger": ["text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bodyStrong.weight", "text.bar.weight"]', '"color.danger": ["text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bar.weight"]'],
     ["muted bodyStrong drawing weight", '"text.value.weight", "text.bodyStrong.weight", "text.code.weight"', '"text.value.weight", "text.code.weight"'],
     ["button variant drawing weight", '"text.tooltip.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight"', '"text.tooltip.weight", "button.variant.primary.weight", "button.variant.tertiary.weight"'],
-    ["tooltip detail drawing weight", '"tooltip.detail": ["text.itemHint.weight"]', '"tooltip.detail": ["text.hint.weight"]'],
+    ["bar tooltip title drawing weight", '"tooltip.foreground": ["text.tooltip.weight", "text.bodyStrong.weight", "text.itemHint.weight"]', '"tooltip.foreground": ["text.tooltip.weight", "text.itemHint.weight"]'],
+    ["tooltip count drawing weight", '"tooltip.foreground": ["text.tooltip.weight", "text.bodyStrong.weight", "text.itemHint.weight"]', '"tooltip.foreground": ["text.tooltip.weight", "text.bodyStrong.weight"]'],
+    ["tooltip detail drawing weight", '"tooltip.detail": ["text.itemHint.weight", "text.menuItemHint.weight"]', '"tooltip.detail": ["text.menuItemHint.weight"]'],
+    ["tooltip secondary drawing weight", '"tooltip.detail": ["text.itemHint.weight", "text.menuItemHint.weight"]', '"tooltip.detail": ["text.itemHint.weight"]'],
     ["selected TileGroup drawing weight", 'var tileWeight = "text." + valueAt(values, "tileGroup.captionRole") + ".weight";', 'var tileWeight = "text.label.weight";'],
     ["unknown top-level key", "if (DOCUMENT_KEYS.indexOf(keys[i]) === -1)", "if (false)"],
     ["schema version", "if (document.schemaVersion !== SCHEMA_VERSION)", "if (false)"],
