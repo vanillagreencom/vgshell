@@ -3115,6 +3115,23 @@ Scope {
             root.holdMarker = null;
             return "ok";
         }
+        // Exercise Talk's own timeout after a real press arms it. Each
+        // control uses a disposable shell and leaves the handler in place.
+        function jarvisTalkDeadline(cancel: bool): string {
+            const registry = root.shortcutRegistry();
+            if (registry === null) return "no-registry";
+            const talk = root.registeredShortcut(registry, "vgs.jarvis", "talk");
+            if (talk === null || talk.stroke.kind !== "held") return "not-held";
+            const timer = talk.holdDeadline;
+            if (!(timer instanceof Timer) || !timer.running) return "not-armed";
+            if (cancel) {
+                timer.stop();
+                return "stopped";
+            }
+            timer.interval = 3000;
+            timer.restart();
+            return "accelerated";
+        }
         // Observe only the selected layer's own QQuickWindow, not any bar.
         function watchLayerFrames(id: string): string {
             root.cancelLayerFrameAdmission("watch-changed");

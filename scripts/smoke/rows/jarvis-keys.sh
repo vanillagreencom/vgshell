@@ -602,18 +602,18 @@ jarvis_disable
 rescan "the release control is disabled without another source edit"
 
 # Use private duplex ports to check connection teardown before audio close.
-# Only this disposable copy shortens the missing-release deadline.
+# Only the disposable Probe adjusts the live deadline, after Talk arms it.
 jarvis_fixture_copy jarvis-keys-deadline "$repo" "$sandbox/tree-jarvis-keys-input.commands"
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" \
   "$sandbox/tree-jarvis-keys-deadline/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_key_gates" --mapped-indicator --duplex
-edit_tree jarvis-keys-deadline shell/Core/ShortcutRegistry.qml 'interval: 210000' 'interval: 3000'
-jarvis_fixture_copy jarvis-keys-no-deadline "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
-edit_tree jarvis-keys-no-deadline shell/Core/ShortcutRegistry.qml 'holdDeadline.start();' 'holdDeadline.stop();'
-jarvis_fixture_begin "$sandbox/tree-jarvis-keys-no-deadline" "$sandbox/tree-jarvis-keys-no-deadline.commands"
+jarvis_fixture_begin "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
 jarvis_enable
 jarvis_key_hold true
 jarvis_key_dispatch
-expect "an unarmed deadline fails the expiry assertion" 1 jarvis_key_expiry_control
+expect "the control stops Talk's armed deadline" stopped ipc smoke jarvisTalkDeadline true
+expect "a stopped deadline fails the expiry assertion" 1 jarvis_key_expiry_control
+expect "the control keeps its conversation" active jarvis_key_state conversation
+expect "the control keeps its capture" open jarvis_key_state capture
 jarvis_disable
 
 jarvis_fixture_begin "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
@@ -622,7 +622,9 @@ jarvis_enable
 jarvis_key_hold true
 jarvis_key_effect_start="$(wc -l <"$jarvis_key_gates/effects.jsonl")"
 jarvis_key_dispatch
+expect "the Probe shortens Talk's armed deadline" accelerated ipc smoke jarvisTalkDeadline false
 jarvis_key_expiry_assertion
+expect_log "the real deadline reports a missing release" 1 'shortcuts: global=vgs[.]jarvis:talk hold=release-timeout$'
 expect_poll "the missing release closes capture" closed jarvis_key_state capture
 expect "duplex abort precedes capture close" 'speech-close:abort capture-close' jarvis_key_expiry_effects "$jarvis_key_effect_start"
 jarvis_key_gate silent-capture
