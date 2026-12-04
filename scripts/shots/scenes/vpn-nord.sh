@@ -1,36 +1,103 @@
 # Sourced by scripts/sandbox-shots.sh.
 
 scene_vpn-nord_ships() { ships_plugin vgs.system vgs.vpn && [[ -f $tree/shell/plugins/vgs.vpn/NordSection.qml ]]; }
+scene_vpn-nord_plan() { need_setup vpn-nord && scene_use vpn; }
 
-# Nord's after-only picker shots use the real dialog and its shared Select
-# keyboard paths. The public catalog is a recorded reply; no city is applied.
+# Both revisions use the same North American fixture and real views. The
+# base keeps its manual designation; only the head can infer it or search.
 scene_vpn-nord() { # MODE
-  local mode="$1" fixtures="$repo/scripts/fixtures/vpn" kept="$sandbox/vpn-nord-shot-curl" had=false python
+  local mode="$1" fixtures="$repo/scripts/fixtures/vpn" kept="$sandbox/vpn-nord-shot-curl"
+  local curl_owned=false scanner_owned=false vpn_enabled=false settings_open=false panel_open=false status=0 automatic=false
   devices_ready vpn-nord-shot || return 0
-  vpn_shot_plant nord || { fail "the Nord shot's profiles are unreadable"; return; }
-  vpn_shot_scanner || { fail "the Nord shot's plugin directories could not be planted"; return; }
+  if tree_has shell/plugins/vgs.vpn/VpnLogic.js 'function nordInventoryArgv('; then automatic=true; fi
+  vpn_nord_shot_capture || status=$?
+  if [[ $panel_open == true ]]; then ipc shell hide panel vgs.vpn >/dev/null || status=1; fi
+  if [[ $settings_open == true ]]; then ipc shell hide window vgs.system >/dev/null || status=1; fi
+  if [[ $vpn_enabled == true ]]; then ipc shell setPluginEnabled vgs.vpn false >/dev/null || status=1; fi
+  if [[ -e $kept || -L $kept ]]; then mv -T -- "$kept" "$shim/curl" || status=1
+  elif [[ $curl_owned == true ]]; then rm -f -- "${shim:?}/curl" || status=1
+  fi
+  if [[ $curl_owned == true ]]; then device_reply_clear curl || status=1; fi
+  device_reply_clear nmcli || status=1
+  if [[ $scanner_owned == true && -f $vpn_shot_scan_kept ]]; then
+    cp -p -- "$vpn_shot_scan_kept" "$repo/bin/vgshell-scan" || status=1
+    rm -rf -- "${vpn_shot_plugins:?}" || status=1
+    tree_rescan "the scanner releases the Nord shot's plugin directories" || status=1
+  fi
+  return "$status"
+}
+
+vpn_nord_shot_capture() {
+  local python list inventory recommendation settings_label
+  local fetch=(-q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152)
+  local recommend='https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp'
+  vpn_shot_plant nord || { fail "the Nord shot's profiles are unreadable"; return 1; }
+  scanner_owned=true
+  vpn_shot_scanner || { fail "the Nord shot's plugin directories could not be planted"; return 1; }
+  list="$(awk -F: -v home="$vpn_shot_home" -v lab="$vpn_shot_unlisted" -v OFS=: '
+    $1 ~ /^(Home tunnel|Office VPN|Travel L2TP|Campus AnyConnect|Lab tunnel)$/ {
+      if ($2 == home) $4 = ""; else if ($2 == lab) $4 = "activated"; print
+    }' "$fixtures/list.txt")" || return 1
+  device_reply nmcli 0 "$list" -t -f NAME,UUID,TYPE,STATE connection show || return 1
+  device_reply nmcli 0 $'GENERAL.STATE:activated\nIP4.ADDRESS[1]:10.30.0.2/24' \
+    -t -f GENERAL.STATE,IP4.ADDRESS connection show uuid "$vpn_shot_unlisted" || return 1
   devices_vpn_kill_tree needed
   python="$(command -v python3)" || return 1
-  if [[ -e $shim/curl || -L $shim/curl ]]; then mv -T -- "$shim/curl" "$kept"; had=true; fi
-  printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$devices_dir" >"$shim/curl"
-  chmod 755 "$shim/curl"
-  device_reply curl 0 "curl fixture" --version
-  device_reply curl 0 "$(<"$fixtures/nord-countries.json")" -q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152 https://api.nordvpn.com/v1/servers/countries
+  if [[ -e $shim/curl || -L $shim/curl ]]; then mv -T -- "$shim/curl" "$kept" || return 1; fi
+  curl_owned=true
+  printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$devices_dir" >"$shim/curl" || return 1
+  chmod 755 "$shim/curl" || return 1
+  device_reply curl 0 "curl fixture" --version || return 1
+  device_reply curl 0 "$(<"$fixtures/nord-countries.json")" "${fetch[@]}" https://api.nordvpn.com/v1/servers/countries || return 1
+  if [[ $automatic == true ]]; then
+    recommendation="$(cat -- "$fixtures/nord-recommendation-phoenix.json")" || return 1
+    inventory="$(python3 -c 'import json,sys
+s,=json.load(sys.stdin)
+print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1","hostname":s["hostname"],
+    "location_ids":[loc["id"] for loc in s["locations"]]}],"locations":s["locations"]}))' <<<"$recommendation")" || return 1
+    device_reply curl 0 "$inventory" "${fetch[@]}" \
+      'https://api.nordvpn.com/v2/servers?limit=20000&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1' || return 1
+    device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&limit=1" || return 1
+    device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&filters%5Bcountry_subdivision_id%5D=44&limit=1" || return 1
+  fi
   expect "VPN enables for the Nord picker shots" ok ipc shell setPluginEnabled vgs.vpn true
+  vpn_enabled=true
   expect "System enables for the Nord picker shots" ok ipc shell setPluginEnabled vgs.system true
   tree_rescan "the Nord picker shots read their command stand-ins"
   expect_poll "Nord's five saved profiles are available" 5 vpn_shot_status count
-  expect "Lab tunnel is designated for Nord's picker shots" ok ipc vgs.vpn invoke nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_shot_unlisted\"}"
+  if [[ $automatic == true ]]; then
+    expect "Nord's picker shots use Automatic" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":"automatic"}'
+    settings_label='"Automatic: Lab tunnel"'
+  else
+    expect "Lab tunnel is designated for Nord's picker shots" ok ipc vgs.vpn invoke nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_shot_unlisted\"}"
+    settings_label='"Lab tunnel"'
+  fi
   expect "System opens the real VPN section for Nord's picker" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
-  expect_poll "the Nord profile field shows Lab tunnel" '"Lab tunnel"' vpn_shot_read window Select vpn-nord-profile currentText
-  ipc smoke revealText window vgs.system RowAction "Change location" >/dev/null || { fail "the Nord location action is unreadable"; return; }
+  settings_open=true
+  expect_poll "the Nord profile field shows Lab tunnel" "$settings_label" vpn_shot_read window Select vpn-nord-profile currentText
+  if [[ $automatic == true ]]; then
+    expect_poll "Settings shows the inferred Nord location" true vpn_nord_shot_location window
+  fi
+  ipc smoke revealText window vgs.system RowAction "Change location" >/dev/null || { fail "the Nord location action is unreadable"; return 1; }
   park_pointer
   vpn_shot_record "vpn-$mode-nord-profile" "$mode"
   take "vpn-$mode-nord-profile"
-  click_item "window:System Settings" window vgs.vpn RowAction "Change location" || { fail "the Nord location action could not be pressed"; return; }
+  click_item "window:System Settings" window vgs.vpn RowAction "Change location" || { fail "the Nord location action could not be pressed"; return 1; }
   expect_poll "Nord's real picker is open" true vpn_shot_read window Dialog vpn-nord-picker visible
   expect_poll "Nord's recorded catalog is ready" ready vpn_nord_shot_phase
-  vpn_nord_shot_choose "$mode" country 228 country-list || return
+  if [[ $automatic == true ]]; then
+    expect "United States starts the country list" 228 vpn_nord_shot_first_country
+    vpn_nord_shot_press vpn-nord-country || { fail "the country field could not be pressed"; return 1; }
+    expect_poll "the searchable list opens" true vpn_shot_read window Select vpn-nord-country listOpen
+    take "vpn-$mode-nord-country-list"
+    type_keys "United Sta" || { fail "the country search could not be typed"; return 1; }
+    expect_poll "country search receives the keyboard and leaves United States" '[0]' vpn_shot_read window Select vpn-nord-country searchRows
+    take "vpn-$mode-nord-country-search"
+    type_keys -k Return || { fail "the filtered country could not be chosen"; return 1; }
+    expect_poll "the country recommendation fills Phoenix" '"Phoenix"' vpn_shot_read window Select vpn-nord-city currentText
+  else
+    vpn_nord_shot_choose "$mode" country 228 country-list || return 1
+  fi
   vpn_nord_shot_choose "$mode" region 44 region-list || return
   vpn_nord_shot_choose "$mode" city 8741960 "" || return
   expect_poll "the city choice is ready" true vpn_shot_read window NordSection vpn-nord-section ready
@@ -39,18 +106,31 @@ scene_vpn-nord() { # MODE
   take "vpn-$mode-nord-city"
   type_keys -k Escape || fail "closing the Nord picker by Escape failed"
   expect_poll "the Nord picker closes without applying a city" false vpn_shot_read window Dialog vpn-nord-picker visible
-  expect "the Nord shot releases its profile designation" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":""}'
-  expect "System closes after the Nord shots" ok ipc shell hide window vgs.system
-  expect "VPN disables after the Nord shots" ok ipc shell setPluginEnabled vgs.vpn false
-  if [[ $had == true ]]; then mv -T -- "$kept" "$shim/curl"; else rm -f -- "$shim/curl"; fi
-  device_reply_clear curl
-  device_reply_clear nmcli
-  cp -p -- "$vpn_shot_scan_kept" "$repo/bin/vgshell-scan"
-  rm -rf -- "${vpn_shot_plugins:?}"
-  tree_rescan "the scanner releases the Nord shot's plugin directories"
+  expect "System closes before the Nord flyout shot" ok ipc shell hide window vgs.system
+  settings_open=false
+  click_centre "$(bar_key)" vgs.vpn || { fail "the VPN widget could not be pressed"; return 1; }
+  panel_open=true
+  expect_poll "the VPN flyout opens" shown vpn_shot_panel
+  if [[ $automatic == true ]]; then
+    expect_poll "the flyout shows the inferred Nord location" true vpn_nord_shot_location panel
+    expect_poll "the flyout offers Change location" true vpn_shot_read panel RowAction vpn-nord-location visible
+  else
+    expect "the base flyout has no location action" false vpn_shot_read panel RowAction vpn-nord-location visible
+  fi
+  vpn_shot_record "vpn-$mode-nord-flyout" "$mode"
+  take "vpn-$mode-nord-flyout"
+  if [[ $automatic == true ]]; then
+    expect "Nord's shots leave Automatic selected" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":"automatic"}'
+  else
+    expect "the Nord shot releases its profile designation" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":""}'
+  fi
 }
 
 vpn_nord_shot_phase() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("nordState"); print(v.get("phase", "unpublished") if isinstance(v,dict) else "unpublished")'; }
+vpn_nord_shot_first_country() { vpn_shot_read window Select vpn-nord-country model | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows[0]["id"] if rows else "absent")'; }
+vpn_nord_shot_location() {
+  ipc smoke itemValues "$1" vgs.vpn Label visible,text | py_reply 'import json,sys; print(json.dumps(any(r["visible"] and r["text"]=="Phoenix, United States" for r in json.load(sys.stdin))))'
+}
 
 # The shared field-scoped lookup adds the compositor's window origin and
 # waits for the actual Select to report the pointer before one press.

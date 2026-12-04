@@ -6,6 +6,7 @@ import "VpnLogic.js" as Logic
 Section {
     id: root
     property var shell: null
+    property bool showProfile: false
     required property Item overlayHost
     property real overlayCorner: 0
     property bool opened: false
@@ -16,18 +17,21 @@ Section {
     property int cityId: 0
     signal replied(string reply, string refusal)
     readonly property real dialogHeight: picker.implicitHeight
-    readonly property var state: shell === null || !shell.status.values.nordState ? { phase: "closed", problem: "", countries: [] } : shell.status.values.nordState
+    readonly property var state: (shell === null ? null : shell.status.values.nordState)
+        || { phase: "closed", problem: "", suggestionProblem: "", targetRefused: false }
     readonly property var schema: shell === null ? ({}) : shell.manifest.schema
+    readonly property var profile: shell === null || !shell.status.values.nordProfile
+        ? { uuid: "", location: "", problem: "" } : shell.status.values.nordProfile
     readonly property var choices: shell === null || !Array.isArray(shell.status.values.nordProfiles) ? [] : shell.status.values.nordProfiles
-    readonly property string profile: shell === null || typeof shell.settings.nordProfile !== "string" ? "" : shell.settings.nordProfile
-    readonly property int profileIndex: profile === "" ? 0 : choices.findIndex(row => row.value === profile)
-    readonly property var catalog: ({ kind: "ready", rows: state.countries || [] })
-    readonly property var countries: Logic.nordChoices(catalog, []).rows
-    readonly property var country: catalog.rows.find(row => row.id === countryId) || null
+    readonly property string saved: typeof shell?.settings?.nordProfile === "string" ? shell.settings.nordProfile : Logic.NORD_AUTOMATIC
+    readonly property int profileIndex: choices.findIndex(row => row.value === (saved === "" ? Logic.NORD_NONE : saved))
+    property var catalog: null
+    readonly property var countries: catalog === null ? [] : Logic.nordChoices(catalog, []).rows
+    readonly property var country: catalog === null ? null : catalog.rows.find(row => row.id === countryId) || null
     readonly property var regions: country === null || country.subdivisions.length === 0 ? [] : Logic.nordChoices(catalog, [countryId]).rows
     readonly property var cities: country === null ? [] : Logic.nordChoices(catalog, regions.length === 0 ? [countryId] : [countryId, regionId]).rows
     readonly property bool changing: state.phase === "changing"
-    readonly property bool ready: cityId > 0 && cities.some(row => row.id === cityId) && !changing
+    readonly property bool ready: cityId > 0 && cities.some(row => row.id === cityId) && !changing && !state.targetRefused
     readonly property string problem: opened && requestProblem !== "" ? requestProblem : state.problem || ""
     // The holder owns scrolling. Use its public reveal operation for the
     // whole card; focusing one field alone can leave the footer clipped.
@@ -37,12 +41,18 @@ Section {
         return null;
     }
     function revealPicker() { if (opened && scrollHost !== null) scrollHost.reveal(picker); }
-    onProfileIndexChanged: if (opened && profileIndex < 0) close()
     onVisibleChanged: if (!visible) close(false)
 
     objectName: "vpn-nord-section"
     title: schema.nordProfile === undefined ? "" : schema.nordProfile.group
     function call(request) { return shell.ipc.call("nord", JSON.stringify(request)); }
+    function chooseScope(country, region) {
+        if (countryId === country && regionId === region) return;
+        countryId = country;
+        regionId = region;
+        cityId = 0;
+        call({ kind: "suggest", id: openId, countryId: country, regionId: region });
+    }
     function show() {
         if (shell.requirements.missing.indexOf("curl") !== -1) {
             replied(shell.requirements.offer(["curl"]), "VGS could not open the tool install notice.");
@@ -56,20 +66,36 @@ Section {
         replied(reply, "VGS could not open NordVPN locations.");
         if (reply !== "ok") return;
         opened = true;
+        syncPicker();
         Qt.callLater(() => { root.revealPicker(); picker.takeFocus(); });
     }
     function close(restore) {
         if (!opened) return;
-        call({ kind: "close", id: openId });
         opened = false;
+        catalog = null;
+        call({ kind: "close", id: openId });
         replied("ok", "");
         if (restore !== false) Qt.callLater(() => { if (root !== null && root.visible) change.forceActiveFocus(Qt.TabFocusReason); });
     }
-    onStateChanged: if (opened && state.phase === "done") close()
+    function syncPicker() {
+        if (!opened) return;
+        if (state.phase === "done") { close(); return; }
+        // Status copies a key on access. Snapshot the catalog once, rather
+        // than copying and sorting it again when suggestion state changes.
+        if (catalog === null && state.phase === "ready")
+            catalog = { kind: "ready", rows: shell.status.values.nordCountries };
+        const city = state.suggestion;
+        if (city && cityId === 0 && city.countryId === countryId && city.requestedRegion === regionId) {
+            regionId = city.regionId;
+            cityId = city.cityId;
+        }
+    }
+    onStateChanged: syncPicker()
     Component.onDestruction: if (opened && shell !== null) call({ kind: "close", id: openId })
 
     Field {
         width: root.width
+        visible: root.showProfile
         inline: true
         label: root.schema.nordProfile === undefined ? "" : root.schema.nordProfile.label
         hint: root.schema.nordProfile === undefined ? "" : root.schema.nordProfile.description
@@ -83,20 +109,34 @@ Section {
             Accessible.name: "NordVPN profile: " + currentText
             onActivated: index => {
                 currentIndex = Qt.binding(() => root.profileIndex);
-                root.replied(root.call({ kind: "profile", uuid: index === 0 ? "" : root.choices[index].value }), "VGS could not save the NordVPN profile.");
+                root.replied(root.call({ kind: "profile", uuid: root.choices[index].value }), "VGS could not save the NordVPN profile.");
             }
         }
+    }
+    Label {
+        width: root.width
+        visible: root.profile.uuid !== ""
+        role: "body"
+        text: root.profile.location || "Location unknown"
+        wrapMode: Text.Wrap
     }
     RowAction {
         id: change
         objectName: "vpn-nord-location"
         text: "Change location"
-        disabledReason: root.profile === "" ? "A NordVPN profile is required."
-            : root.profileIndex < 0 ? "This profile is no longer saved. Set another profile."
+        disabledReason: root.profileIndex < 0 ? "This profile is no longer saved. Set another profile."
+            : root.profile.uuid === "" ? root.profile.kind === "checking" ? "Checking NordVPN profiles…" : root.profile.problem || "A NordVPN profile is required."
             : root.changing ? "Wait for the location change to finish." : ""
         onClicked: root.show()
     }
     Callout {
+        width: root.width
+        visible: !root.opened && root.profile.problem !== ""
+        tone: "warning"
+        text: root.profile.problem
+    }
+    Callout {
+        level: "raised"
         width: root.width
         visible: !root.opened && root.problem !== ""
         tone: "danger"
@@ -142,12 +182,20 @@ Section {
             tone: "danger"
             text: root.problem
         }
+        Callout {
+            level: "raised"
+            width: parent.width
+            visible: (root.state.suggestionProblem || "") !== ""
+            tone: "warning"
+            text: root.state.suggestionProblem || ""
+        }
         Field {
             width: parent.width
             label: "Country"
             Select {
                 id: countriesField
                 objectName: "vpn-nord-country"
+                searchable: true
                 model: root.countries
                 textRole: "name"
                 currentIndex: model.findIndex(row => row.id === root.countryId)
@@ -155,7 +203,7 @@ Section {
                 emptyText: root.state.phase === "loading" ? "Loading…" : "Locations unavailable"
                 disabledReason: root.changing ? "Wait for the location change to finish." : ""
                 Accessible.name: "Country: " + currentText
-                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.countryId)); root.countryId = model[index].id; root.regionId = 0; root.cityId = 0; }
+                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.countryId)); root.chooseScope(model[index].id, 0); }
             }
         }
         Field {
@@ -171,7 +219,7 @@ Section {
                 placeholderText: "Not set"
                 disabledReason: root.changing ? "Wait for the location change to finish." : ""
                 Accessible.name: "Region or state: " + currentText
-                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.regionId)); root.regionId = model[index].id; root.cityId = 0; }
+                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.regionId)); root.chooseScope(root.countryId, model[index].id); }
             }
         }
         Field {

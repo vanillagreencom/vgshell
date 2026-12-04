@@ -10,38 +10,54 @@ Item {
     required property var controller
     property string opened: ""
     property var catalog: ({ kind: "closed" })
-    property var value: ({ phase: "closed", problem: "", countries: [] })
+    property var value: ({ phase: "closed", problem: "", suggestion: null, suggestionProblem: "", targetRefused: false })
     property var operation: null
+    property var target: null
     readonly property bool changing: operation !== null
     property string step: ""
     readonly property bool wantsStatus: step === "protection" || step === "allowance"
     property bool canceled: false
+    property var scope: null
+    property var pendingScope: null
+    property var suggestion: null
+    property string suggestionProblem: ""
 
     function publish(phase, problem) {
-        value = { phase: phase, problem: problem || "", countries: catalog.kind === "ready" ? catalog.rows : [] };
-        if (controller.report("nordState", value)) return true;
-        // The complete public catalog must fit the shared status channel.
-        // A refused publication is an error, never a truncated location list
-        // or a picker left loading after its request ended.
-        catalog = { kind: "refused" };
-        value = { phase: "failed", problem: Logic.nordProblem("catalog"), countries: [] };
-        controller.report("nordState", value);
-        return false;
+        value = { phase: phase, problem: problem || "", suggestion, suggestionProblem, targetRefused: opened !== "" && target === null };
+        return controller.report("nordState", value);
+    }
+    function refuseTarget() {
+        target = null;
+        pendingScope = null;
+        scope = null;
+        suggestion = null;
+        suggestionProblem = "";
+        if (step === "suggestion" && worker.running) worker.signal(9);
+        const problem = Logic.nordProblem("target");
+        if (changing) finish(problem);
+        else publish("failed", problem);
     }
     function request(request) {
         if (request.kind === "profile") {
             if (changing) return "busy";
-            const uuid = request.uuid;
-            if (uuid !== "" && !controller.profiles.rows.some(row => row.uuid === uuid && row.type === "wireguard")) return "refused: nord=profile";
+            const uuid = request.uuid === Logic.NORD_NONE ? "" : request.uuid;
+            if (uuid !== "" && uuid !== Logic.NORD_AUTOMATIC
+                && !controller.profiles.rows.some(row => row.uuid === uuid && row.type === "wireguard")) return "refused: nord=profile";
             return controller.shell.configure.set("nordProfile", uuid);
         }
         if (request.kind === "close") {
             if (request.id !== opened) return "ok";
             opened = "";
+            target = null;
             catalog = { kind: "closed" };
+            controller.report("nordCountries", []);
+            pendingScope = null;
+            scope = null;
+            suggestion = null;
+            suggestionProblem = "";
             // Discovery and recommendation may be canceled. Once the write
             // starts the operation must settle its acknowledgement/reconnect.
-            if (step === "catalog" || step === "protection" || step === "recommendation" || step === "peer") {
+            if (["catalog", "suggestion", "protection", "recommendation", "profile-list", "profile-details", "peer"].indexOf(step) !== -1) {
                 canceled = true;
                 if (worker.running) worker.signal(9);
             }
@@ -52,7 +68,11 @@ Item {
             if (changing || worker.running) return "busy";
             if (typeof request.id !== "string" || request.id === "") return "refused: nord=id";
             if (opened === request.id) return "ok";
+            if (opened !== "") return "busy";
             if (controller.shell.requirements.missing.indexOf("curl") !== -1) return "refused: nord=curl";
+            const saved = controller.shell.settings.nordProfile;
+            if (controller.nordProfile.uuid === "") return "refused: nord=profile";
+            target = { uuid: controller.nordProfile.uuid, saved };
             opened = request.id;
             canceled = false;
             catalog = { kind: "loading" };
@@ -60,35 +80,66 @@ Item {
             run("catalog", Logic.nordFetchArgv());
             return "ok";
         }
-        if (request.kind !== "city" || opened === "" || catalog.kind !== "ready") return "refused: nord=state";
-        if (changing || controller.changeBusy || worker.running) return "busy";
+        if (request.kind === "suggest") {
+            if (request.id !== opened || opened === "" || target === null || catalog.kind !== "ready" || changing) return "refused: nord=state";
+            const country = catalog.rows.find(row => row.id === request.countryId);
+            if (!country || (request.regionId !== 0 && !country.subdivisions.some(row => row.id === request.regionId))) return "refused: nord=scope";
+            const next = { countryId: country.id, regionId: request.regionId };
+            if (scope !== null) {
+                pendingScope = next;
+                worker.signal(9);
+            }
+            else suggest(next);
+            return "ok";
+        }
+        if (request.kind !== "city" || opened === "" || target === null || catalog.kind !== "ready") return "refused: nord=state";
+        if (changing || controller.changeBusy || (worker.running && step !== "suggestion")) return "busy";
         if (controller.killReady && controller.killFile.kind !== "valid" && controller.killFile.kind !== "missing") return "refused: nord=kill-switch";
-        const uuid = controller.shell.settings.nordProfile;
+        const uuid = target.uuid;
+        if (controller.shell.settings.nordProfile !== target.saved || controller.nordProfile.uuid !== uuid) {
+            refuseTarget();
+            return "ok";
+        }
         const row = controller.profiles.rows.find(candidate => candidate.uuid === uuid && candidate.type === "wireguard");
         const country = catalog.rows.find(candidate => candidate.id === request.countryId);
         if (!row || ["", "activated"].indexOf(row.state) === -1 || !country || !country.cities.some(city => city.id === request.cityId
             && (country.subdivisions.length === 0 || city.subdivision_id === request.subdivisionId))) return "refused: nord=profile";
         if (controller.shell.requirements.missing.indexOf("curl") !== -1) return "refused: nord=curl";
-        operation = { uuid: uuid, name: row.name, type: row.type, state: row.state, cityId: request.cityId, armed: false, server: null, plan: null };
+        operation = { uuid: uuid, saved: target.saved, name: row.name, type: row.type, state: row.state, cityId: request.cityId,
+            armed: false, server: null, fresh: null, plan: null };
         controller.profileAction = { kind: "nord", uuid: row.uuid, name: row.name };
         controller.profileProblem = null;
         canceled = false;
+        pendingScope = null;
+        suggestion = null;
+        suggestionProblem = "";
         if (!publish("changing", "")) { finish(Logic.nordProblem("catalog")); return "ok"; }
+        if (step === "suggestion") worker.signal(9);
+        else beginChange();
+        return "ok";
+    }
+    function beginChange() {
         // Setup can need repair while an installed helper still holds the
         // table (checkKillPlan). Observe that protection before any write;
         // killReady alone cannot rule it out.
-        if (Logic.checkKillPlan(controller.killStep) === "none") run("recommendation", Logic.nordFetchArgv(request.cityId));
+        if (Logic.checkKillPlan(controller.killStep) === "none") run("recommendation", Logic.nordFetchArgv(operation.cityId));
         else {
             step = "protection";
             allowanceDeadline.restart();
             controller.readKillStatus();
         }
-        return "ok";
+    }
+    function suggest(next) {
+        scope = next;
+        suggestion = null;
+        suggestionProblem = "";
+        publish("ready", "");
+        run("suggestion", Logic.nordFetchArgv(undefined, next));
     }
     function run(next, argv) {
         step = next;
         worker.command = argv;
-        worker.environment = next === "catalog" || next === "recommendation"
+        worker.environment = next === "catalog" || next === "recommendation" || next === "suggestion"
             ? { PATH: Quickshell.env("PATH"), LC_ALL: "C" } : controller.nmcliEnvironment;
         worker.completion = null;
         worker.running = true;
@@ -100,6 +151,7 @@ Item {
         const wasChanging = changing;
         operation = null;
         step = "";
+        scope = null;
         publish(opened === "" ? "closed" : problem === "" ? "done" : "failed", problem);
         if (wasChanging) {
             controller.profileAction = null;
@@ -111,24 +163,65 @@ Item {
         if (canceled) { canceled = false; finish(""); return; }
         if (step === "catalog") {
             catalog = Logic.nordCatalog(code, text);
+            // Refuse the catalog rather than silently publishing a partial list.
+            if (catalog.kind === "ready" && !controller.report("nordCountries", catalog.rows)) catalog = { kind: "refused" };
             publish(catalog.kind === "ready" ? "ready" : "failed", catalog.kind === "ready" ? "" : Logic.nordProblem("catalog"));
             step = "";
+            return;
+        }
+        if (step === "suggestion") {
+            // A refused target stays refused even if its canceled lookup
+            // produces a complete answer before the signal reaches it.
+            if (target === null) { step = ""; return; }
+            if (changing) {
+                scope = null;
+                beginChange();
+            } else if (pendingScope !== null) {
+                const next = pendingScope;
+                pendingScope = null;
+                suggest(next);
+            } else {
+                const city = Logic.nordSuggestedCity(code, text, catalog, scope);
+                suggestion = city.kind === "ready" ? Object.assign({ requestedRegion: scope.regionId }, city) : null;
+                suggestionProblem = Logic.nordLookupProblem(city, "city recommendations");
+                scope = null;
+                step = "";
+                publish("ready", "");
+            }
             return;
         }
         if (step === "recommendation") {
             const server = Logic.nordServer(code, text);
             if (server.kind !== "ready") { finish(Logic.nordProblem("recommendation")); return; }
             operation = Object.assign({}, operation, { server: server });
+            if (operation.saved === Logic.NORD_AUTOMATIC) run("profile-list", Logic.PROFILE_LIST_ARGV);
+            else run("peer", Logic.nordPeerArgv(operation.uuid));
+        } else if (step === "profile-list") {
+            const listing = Logic.list(code, text);
+            const key = Logic.detailsKey(listing);
+            if (listing.state !== "available" || key === "" || listing.count !== listing.rows.length) {
+                refuseTarget();
+                return;
+            }
+            operation = Object.assign({}, operation, { fresh: { listing, key } });
+            run("profile-details", Logic.detailsArgv(key));
+        } else if (step === "profile-details") {
+            const details = Logic.details(code, text, operation.fresh.key);
+            if (details === null) { refuseTarget(); return; }
+            operation = Object.assign({}, operation, { fresh: { listing: operation.fresh.listing, details } });
             run("peer", Logic.nordPeerArgv(operation.uuid));
         } else if (step === "peer") {
             if (code !== 0) { finish(Logic.nordProblem("peer")); return; }
             if (operation.armed && (!controller.killReady || controller.killFile.kind !== "valid" || controller.killFile.mode === "off"
                 || controller.killFile.meantOn.toLowerCase() !== operation.uuid)) { finish(Logic.nordProblem("protection")); return; }
-            const profile = Object.assign({}, operation, { peers: text });
-            const plan = Logic.nordPlan(operation.uuid, profile, operation.server,
+            const plan = Logic.nordWritePlan(operation, controller.shell.settings.nordProfile, operation.fresh, text, operation.server,
                 controller.killReady && controller.killFile.kind === "valid" && controller.killFile.mode !== "off"
-                && controller.killFile.meantOn.toLowerCase() === operation.uuid);
-            if (plan.kind !== "ready") { finish(Logic.nordProblem("peer")); return; }
+                && controller.killFile.meantOn.toLowerCase() === operation.uuid, controller.nordInventory);
+            if (plan.kind !== "ready") {
+                if (plan.reason === "target") refuseTarget();
+                else finish(Logic.nordProblem("peer"));
+                return;
+            }
             operation = Object.assign({}, operation, { plan: plan, endpoint: /(?:^| )endpoint=([^ ]+)/.exec(plan.argv[6])[1] });
             run("modify", plan.argv);
         } else if (code !== 0) finish(Logic.nordProblem(step));

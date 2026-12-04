@@ -271,6 +271,25 @@ Item {
                     spacing: Theme.stack.inline
                     SegmentedControl { model: ["Day", "Week", "Month"]; currentIndex: 1 }
                     Select { model: ["Default", "Ocean", "Forest"] }
+                    Repeater {
+                        model: [
+                            { label: "Focused search", query: "" },
+                            { label: "Filtered results", query: "Ocean" },
+                            { label: "No matches", query: "Desert" }
+                        ]
+                        Column {
+                            id: searchExample
+                            required property var modelData
+                            spacing: Theme.field.gap
+                            Label { role: "hint"; text: searchExample.modelData.label }
+                            Select {
+                                property string focusExample: searchExample.modelData.label
+                                searchable: true
+                                model: ["Default", "Ocean", "Forest", "Deep ocean"]
+                                onOpened: searchText = searchExample.modelData.query
+                            }
+                        }
+                    }
                     Select { model: ["Disabled"]; enabled: false }
                     // Inside another control's box, as a message box's model.
                     Select { quiet: true; model: ["Quiet choice", "Ocean", "Forest"] }

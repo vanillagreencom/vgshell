@@ -34,7 +34,7 @@ Item {
         DBUS_SESSION_BUS_ADDRESS: Quickshell.env("DBUS_SESSION_BUS_ADDRESS") || null, XDG_RUNTIME_DIR: Quickshell.env("XDG_RUNTIME_DIR") })
     readonly property bool profilesMissing: shell === null || shell.requirements.missing.indexOf("nmcli") !== -1
     property var listing: Logic.emptyProfiles("reading")
-    // Per uuid: { service, server } from the one detail read, or null
+    // Per uuid: { service, server, nordHost? } from the one detail read, or null
     // after a failed read with no previous metadata. An absent entry
     // has not answered yet. This is separate from a read's empty service.
     // The other maps hold the address while activated and the failure the
@@ -54,6 +54,19 @@ Item {
     property var profileProblem: null
     readonly property var nordState: nord.value
     readonly property bool nordWantsStatus: nord.wantsStatus
+    property var nordInventory: ({ kind: "idle" })
+    property var nordInventoryReader: null
+    readonly property var nordProfile: Logic.nordProfile(profiles,
+        detailsRead === Logic.detailsKey(listing) ? detailMap : null, shell === null ? "" : shell.settings.nordProfile, nordInventory)
+    onNordProfileChanged: publishNordProfiles()
+    onLeaseCountChanged: {
+        if (leaseCount === 0) {
+            const reader = nordInventoryReader;
+            nordInventoryReader = null;
+            if (reader !== null) reader.destroy();
+            nordInventory = { kind: "idle" };
+        } else readNordInventory(true);
+    }
     NordLocation {
         id: nord
         controller: root
@@ -201,9 +214,11 @@ Item {
         }
     }
     onConnectionChanged: publish()
-    onProfilesChanged: { publish(); publishNordProfiles(); }
+    onProfilesChanged: { publish(); publishNordProfiles(); readNordInventory(false); }
     function publishNordProfiles() {
-        report("nordProfiles", [{ label: "None", value: "off" }].concat(profiles.rows.filter(row => row.type === "wireguard").map(row => ({ label: Logic.choiceLabel(row.name, "WireGuard"), value: row.uuid }))));
+        const lookup = nordProfile.kind === "manual" ? nordInventory : nordProfile;
+        report("nordProfile", Object.assign({}, nordProfile, { problem: Logic.nordLookupProblem(lookup, "server information") }));
+        report("nordProfiles", Logic.nordChoicesForProfiles(profiles, nordProfile));
     }
     // Connect automatically's entries, each written only when its value
     // changed, since the list read builds new ones at every poll.
@@ -259,34 +274,71 @@ Item {
         } else readProfiles();
     }
     function refresh(editedUuid) {
-        // A pane open or activation passes an empty UUID to read metadata;
+        // A view lease or activation passes an empty UUID to read metadata;
         // an editor handoff passes its UUID to also forget learned failures.
         // Invalidation lives here even if that pane is then destroyed.
         // An in-flight detail read coalesces a new read through readDetails.
-        // A pane open also probes the kill switch step, so a setup or undo
+        // A view open also probes the kill switch step, so a setup or undo
         // run outside VGS, as in a terminal, reads here.
         if (editedUuid === "") probeSystem();
         failures = Logic.afterRescan(failures, editedUuid);
         profileProblem = Logic.problemAfter(profileProblem, listing.rows, failures);
-        detailsRead = "";
+        // Keep the last complete metadata for the same UUID set until
+        // this forced read answers. Automatic writes recheck independently.
         readDetails();
         readProfiles();
         readKillSwitch();
+        readNordInventory(true);
         return "ok";
     }
 
     function lease(arg) {
         const request = JSON.parse(arg);
         if (typeof request.id !== "string" || request.id === "" || typeof request.open !== "boolean") return "refused: lease=value";
+        const held = Object.prototype.hasOwnProperty.call(leases, request.id);
+        if (held === request.open) return "ok";
         const next = Object.assign({}, leases);
         if (request.open) next[request.id] = true;
         else delete next[request.id];
         leases = next;
-        if (request.open) {
-            readProfiles();
-            readKillSwitch();
+        return request.open ? refresh("") : "ok";
+    }
+
+    // Read one bounded public inventory while a VPN view is open. No
+    // local endpoint, profile name or key is sent to Nord.
+    function readNordInventory(retry) {
+        if (!registered || leaseCount === 0 || nordInventoryReader !== null || nordInventory.kind === "ready"
+            || (!retry && nordInventory.kind !== "idle")
+            || shell === null
+            || !profiles.rows.some(row => row.type === "wireguard")) return;
+        if (shell.requirements.missing.indexOf("curl") !== -1) {
+            nordInventory = { kind: "unavailable", reason: "tool" };
+            return;
         }
-        return "ok";
+        nordInventoryReader = nordInventoryProcess.createObject(root);
+        nordInventory = nordInventoryReader === null ? Logic.nordLookupFailure(-1) : { kind: "loading" };
+        if (nordInventoryReader !== null) nordInventoryReader.running = true;
+    }
+    // The collector retains its bytes until destroyed, so it belongs to
+    // one request, not the service. Process owns the child on destruction.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+    Component {
+        id: nordInventoryProcess
+        Process {
+            id: reader
+            property var completion: null
+            command: Logic.nordInventoryArgv()
+            clearEnvironment: true
+            environment: ({ PATH: Quickshell.env("PATH"), LC_ALL: "C" })
+            stdout: StdioCollector { id: nordInventoryText; waitForEnd: true }
+            onExited: (code, status) => { completion = { code: code, status: status }; }
+            onRunningChanged: {
+                if (running || root.nordInventoryReader !== reader) return;
+                root.nordInventory = Logic.nordInventory(root.codeOf(completion), nordInventoryText.text);
+                root.nordInventoryReader = null;
+                reader.destroy();
+            }
+        }
     }
 
     // The exit code of a run that ended on its own, -1 for one a signal
@@ -365,7 +417,7 @@ Item {
         id: profilesReader
         property var completion: null
         property bool again: false
-        command: ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"]
+        command: Logic.PROFILE_LIST_ARGV
         clearEnvironment: true
         environment: root.nmcliEnvironment
         stdout: StdioCollector { id: profilesText; waitForEnd: true }

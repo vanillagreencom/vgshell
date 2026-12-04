@@ -6,9 +6,9 @@ import "VpnLogic.js" as Logic
 
 // The profile list the flyout and System Settings share, from the
 // `profiles` value the service publishes. The flyout (`expanded` false)
-// draws the blocked-traffic notice, the problem line, the profiles,
-// Import a VPN file and the kill switch (KillSwitch), which the notice and
-// the switch show only while a profile is listed; it draws no
+// draws notices, profiles and Import a VPN file. When the NordVPN
+// section shows, it keeps location and protection above the scrollable
+// profiles; otherwise the kill switch follows Import. It draws no
 // empty or NetworkManager-absent state, since the bar icon that opens it
 // hides in both. System Settings adds the Profiles heading with what VGS
 // can connect, Remove profile in each expanded profile, the import hint,
@@ -40,6 +40,7 @@ FocusScope {
     property bool expanded: false
     property string leaseId: ""
     property bool leased: false
+    property bool refreshOnReturn: false
     property string localProblem: ""
     readonly property var profiles: shell === null || !shell.status.values.profiles
         ? Logic.compose(Logic.emptyProfiles("reading"), {}, {}, {}, null, "") : shell.status.values.profiles
@@ -94,17 +95,17 @@ FocusScope {
     }
     function open() {
         if (leaseId === "") leaseId = String(root);
-        if (shell !== null && !leased) leased = shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })) === "ok";
-        // A recreated pane may open in an already active window after an
-        // editor changed metadata under an unchanged profile UUID.
-        if (expanded && shell !== null)
-            answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
+        if (shell !== null && !leased) {
+            leased = answered(shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: true })), "VGS could not refresh VPN profiles.") === "ok";
+            refreshOnReturn = leased && expanded && !Window.active;
+        }
     }
     function close() {
         nordSection.close(false);
         prompt.clear();
         dialogTarget = null;
         watchUuid = "";
+        refreshOnReturn = false;
         if (!leased || shell === null) return;
         shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: false }));
         leased = false;
@@ -115,8 +116,12 @@ FocusScope {
     // learned failure and the prompt's typed retry text.
     // https://doc.qt.io/qt-6/qml-qtquick-window.html#active-attached-prop
     Window.onActiveChanged: {
-        if (expanded && Window.active && shell !== null)
+        if (!expanded || !leased || shell === null) return;
+        if (!Window.active) refreshOnReturn = true;
+        else if (refreshOnReturn) {
+            refreshOnReturn = false;
             answered(shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.");
+        }
     }
 
     function answered(reply, refusal) {
@@ -402,6 +407,14 @@ FocusScope {
                 sourceComponent: profileList
             }
         }
+        // A capped flyout can scroll the profile list even with collapsed
+        // rows. Keep location and protection in sight before that list.
+        Item {
+            id: flyoutStatus
+            width: parent.width
+            height: locationAndProtection.implicitHeight
+            visible: locationAndProtection.inFlyout
+        }
         Loader {
             id: flyoutList
             width: parent.width
@@ -437,22 +450,40 @@ FocusScope {
                 wrapMode: Text.Wrap
             }
         }
-        NordSection {
-            id: nordSection
+        Item {
+            id: usualStatus
             width: parent.width
-            visible: root.expanded && root.listed
-            shell: root.shell
-            requestProblem: root.localProblem
-            overlayHost: root.promptHost
-            overlayCorner: root.promptCorner
-            onReplied: (reply, refusal) => root.answered(reply, refusal)
-        }
-        KillSwitch {
-            id: killSwitch
-            visible: killSwitch.view.shown && root.listed
-            shell: root.shell
-            profiles: root.profiles
-            onReplied: (reply, refusal) => root.answered(reply, refusal)
+            height: locationAndProtection.implicitHeight
+            visible: !locationAndProtection.inFlyout && (locationAndProtection.showNord || locationAndProtection.showProtection)
+
+            Column {
+                id: locationAndProtection
+                readonly property bool showNord: root.listed && (root.expanded || nordSection.opened || nordSection.profile.uuid !== "" || nordSection.profile.problem !== "")
+                readonly property bool showProtection: root.listed && killSwitch.view.shown
+                readonly property bool inFlyout: !root.expanded && showNord
+                parent: inFlyout ? flyoutStatus : usualStatus
+                width: parent.width
+                spacing: content.spacing
+
+                NordSection {
+                    id: nordSection
+                    width: parent.width
+                    visible: locationAndProtection.showNord
+                    showProfile: root.expanded
+                    shell: root.shell
+                    requestProblem: root.localProblem
+                    overlayHost: root.promptHost
+                    overlayCorner: root.promptCorner
+                    onReplied: (reply, refusal) => root.answered(reply, refusal)
+                }
+                KillSwitch {
+                    id: killSwitch
+                    visible: locationAndProtection.showProtection
+                    shell: root.shell
+                    profiles: root.profiles
+                    onReplied: (reply, refusal) => root.answered(reply, refusal)
+                }
+            }
         }
         FirstView.Block {
             visible: root.expanded && root.listed
