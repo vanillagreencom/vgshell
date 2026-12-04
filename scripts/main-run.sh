@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run whole validation areas on the newest main, on a detached worktree.
 #
-# Usage: scripts/main-run.sh [--root DIR] AREA... [-- SLOT-CMD [ARG...]]
+# Usage: scripts/main-run.sh [--root DIR] AREA...
 #        scripts/main-run.sh [--root DIR] --due AREA...
 #
 # One runner serves the batch run and the nightly run: the caller names the
@@ -14,10 +14,11 @@
 # A run fetches origin, makes a detached worktree of origin/main at
 # <checkout parent>/.worktrees/<checkout name>/mainrunXXXXXX, and in
 # it runs `scripts/validate --full AREA` for each area in the order given,
-# with that commit's own scripts/validate. The qml area alone runs as
-# `SLOT-CMD [ARG...] scripts/validate --full qml`: the caller passes the
-# wrapper that gives the nested sandbox its slot and display environment,
-# and no other area runs under it. The runner starts no graphics program:
+# with that commit's own scripts/validate. The qml and all areas take a fresh
+# slot through the checkout's scripts/nested-slot.sh so the batch and Home
+# runs share one queue. A batch that runs either area must start in
+# agents.slice. The runner checks the context before recording the run. It
+# starts no graphics program:
 # each one scripts/validate reaches (qml-smoke.sh, measure-shader.sh,
 # qml-unit.sh) hands itself to scripts/smoke/gpu-fence.sh.
 #
@@ -95,10 +96,13 @@ refuse() {
   exit 2
 }
 
+needs_slot() {
+  [[ $1 == qml || $1 == all ]]
+}
+
 root=
 due=0
 areas=()
-slot=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --root)
@@ -108,12 +112,9 @@ while [[ $# -gt 0 ]]; do
       ;;
     --due) due=1; shift ;;
     --)
-      shift
-      [[ $# -gt 0 ]] || refuse 'argument=-- value=missing' 'A wrapper command follows --.'
-      slot=("$@")
-      break
+      refuse 'argument=-- reason=wrapper-not-accepted' 'The main batch uses scripts/nested-slot.sh. Remove the wrapper argument.'
       ;;
-    -*) refuse "argument=$1" 'Usage: scripts/main-run.sh [--root DIR] [--due] AREA... [-- SLOT-CMD [ARG...]]' ;;
+    -*) refuse "argument=$1" 'Usage: scripts/main-run.sh [--root DIR] [--due] AREA...' ;;
     *)
       [[ $1 =~ ^[a-z][a-z0-9-]*$ ]] || refuse "area=$1" 'An area is a scripts/validate area name.'
       areas+=("$1")
@@ -122,9 +123,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ ${#areas[@]} -gt 0 ]] || refuse 'areas=none' 'Name at least one scripts/validate area.'
-[[ $due -eq 0 || ${#slot[@]} -eq 0 ]] || refuse 'argument=-- reason=due-runs-nothing'
 
 checkout="$(git -C "$(dirname -- "$self")" rev-parse --show-toplevel)" || refuse 'checkout=unresolved'
+if [[ $due -eq 0 ]]; then
+  for area in "${areas[@]}"; do
+    needs_slot "$area" || continue
+    "$checkout/scripts/nested-slot.sh" --check-slice ||
+      refuse "area=$area reason=slot-context-unavailable" 'Start the batch in agents.slice.'
+    break
+  done
+fi
 [[ -n $root ]] || root="$checkout/tmp/main-run/$(IFS=+; echo "${areas[*]}")"
 # The retention removes directories, so the root is bounded before it exists.
 tmp="$(realpath -m -- "$checkout/tmp")" || refuse "root=$checkout/tmp"
@@ -429,7 +437,9 @@ verdict=green
   for area in "${areas[@]}"; do
     begin=$SECONDS
     command=(scripts/validate --full "$area")
-    [[ $area != qml ]] || command=("${slot[@]}" "${command[@]}")
+    if needs_slot "$area"; then
+      command=(NESTED_SLOTS=4 NESTED_SLOT_HELD=0 "$checkout/scripts/nested-slot.sh" -- "${command[@]}")
+    fi
     rc=0
     # A background command starts with INT and QUIT ignored; env puts them
     # back for validate and the rows that send them. The subshell leads no

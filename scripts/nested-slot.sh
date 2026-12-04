@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fleet slot for one foreground nested sandbox run.
 # Usage: nested-slot.sh [--item ID] [--tests KEY] [--run-kind capture|validation] [--exclusive] [--owner-fault] -- COMMAND [ARG ...]
+#        nested-slot.sh --check-slice   Check agents.slice without joining the queue.
 # An ordinary caller can also pass COMMAND directly. The Home run-unit route
 # supplies the item, a stable key for the selected tests (when known), and
 # NESTED_SLOTS for the shared width. It marks bounded single-scene captures
@@ -18,6 +19,7 @@ if ! grep -q '/agents\.slice/' /proc/self/cgroup; then
   printf 'nested-slot: refused cause=outside-agents-slice cgroup=%s fix=start the unit with systemd-run --user --slice=agents.slice\n' "$(cut -d: -f3 /proc/self/cgroup)" >&2
   exit 2
 fi
+if (( $# == 1 )) && [[ $1 == --check-slice ]]; then exit 0; fi
 
 item= tests= kind=ordinary run_kind=
 while (( $# )); do

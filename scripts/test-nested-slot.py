@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # loads: scripts/nested-slot.sh -- the controls read the slot script beside them
 # loads: scripts/run-unit.sh -- the launcher controls copy the starter into their fixture
+# loads: scripts/main-run.sh -- the wrapper refusal check copies the batch launcher into its fixture
 """Drive the production gate with private kernel readings and FIFO barriers.
 
 No host load is generated or real slot taken. The copied wrapper keeps its
@@ -397,6 +398,17 @@ def width_and_item():
         world.finish_cleanly()
 
 
+def slice_check():
+    with fixture() as world:
+        check = ["/usr/bin/bash", world.wrapper, "--check-slice"]
+        allowed = subprocess.run(check, cwd=world.root, env=world.env, capture_output=True, text=True, timeout=5)
+        assert allowed.returncode == 0, allowed.stderr
+        (world.root / "cgroup").write_text("0::/user@1000.service/session.slice/test.service\n")
+        refused = subprocess.run(check, cwd=world.root, env=world.env, capture_output=True, text=True, timeout=5)
+        assert refused.returncode == 2 and "cause=outside-agents-slice" in refused.stderr, refused
+        assert not (world.root / "slots").exists(), "slice check touched the queue"
+
+
 for name, reading, held, rise_at_slot in [
     ("below limit", "7.99", False, False),
     ("at limit", "8.00", True, False),
@@ -410,7 +422,7 @@ for name, reading, held, rise_at_slot in [
 
 for case in (
     exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve,
-    cold_capture_reserve, capture_beside_validation, predict, width_and_item,
+    cold_capture_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
     case()
     print("  ok    admission " + case.__name__)
@@ -473,7 +485,7 @@ class Fixture:
         tools = root / "bin"
         tools.mkdir()
         # Keep real service tools out of PATH even if a launch command changes.
-        for tool in ("date", "git", "mkdir", "realpath", "sha256sum"):
+        for tool in ("date", "dirname", "git", "mkdir", "readlink", "realpath", "sha256sum"):
             (tools / tool).symlink_to(Path("/usr/bin") / tool)
         self.smoke = self.tree / "scripts/qml-smoke.sh"
         setup = self.tree / ".agents/skills/orch/scripts/setup"
@@ -670,8 +682,22 @@ def check_selftest(world):
     )
 
 
+def check_batch_refuses_wrapper(world):
+    runner = world.tree / "scripts/main-run.sh"
+    runner.write_bytes((SCRIPTS / "main-run.sh").read_bytes())
+    out = world.tmp / "batch"
+    result = subprocess.run(
+        ["/usr/bin/bash", runner, "--root", out, "qml", "--", "/usr/bin/printf", "wrapper invoked"],
+        cwd=world.tree, env=world.env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 2 and not result.stdout and not out.exists(), result
+    assert result.stderr.startswith("main-run: refused: argument=-- reason=wrapper-not-accepted\n"), result.stderr
+
+
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
     for case in (check_rows, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")
+    check_batch_refuses_wrapper(world)
+    print("  ok    Home batch refuses a supplied wrapper before launching")

@@ -4,6 +4,7 @@
 # scripts/validate whose exit per area comes from a table this suite
 # writes, and a clone of it holds a copy of the runner, so the runner's
 # toplevel, worktree and record root all sit in this suite's scratch.
+# loads: scripts/nested-slot.sh -- the QML cancellation case copies the gate into scratch
 #
 # Cases: every area 0 is green and records last-green; one area 77 or 1 is
 # red, exits 1 and keeps last-green; a red run names exactly the landings
@@ -11,14 +12,16 @@
 # none; a red run's summary, read from lines of the first batch's logs,
 # lists each row whose own verdict is not a pass, a failed row that
 # printed no FAIL line and an unmeasured smoke row with its status, and
-# no passing row whose control printed FAIL lines; the slot command
-# wraps the qml area alone; a held lock exits 75 and makes no run
+# no passing row whose control printed FAIL lines; the checkout's slot gate
+# admits qml and all and refuses bad launch context before recording
+# a run; a supplied wrapper never starts; a held lock exits 75 and makes no run
 # directory; --due answers at 0, 4 and 5 landings and at
 # 1 landing 2 h and 0 h after the last run, and past newer runs that were
 # killed partway or not run; a failed fetch exits 77 with result=not-run.
 # A TERM to the runner alone while its area waits stops the area, which
 # releases a lock the stand-in holds, removes the worktree from disk and
-# from `git worktree list`, and ends the runner by TERM; an area starts
+# from `git worktree list`, and ends the runner by TERM. A gated QML run
+# keeps its ticket and slot locked until validation exits. An area starts
 # with INT and QUIT at their defaults, leading its own session.
 # The age cases plant the earlier run's `started` record in place of a
 # clock. The retention cases plant run directories named for days before
@@ -91,6 +94,11 @@ rc="$(awk -v a="$area" '$1 == a { rc = $2 } END { print rc }' "$MAIN_RUN_TEST_TA
 printf 'area=%s args=%s slot=%s\n' "$area" "$*" "${MAIN_RUN_TEST_SLOT:-0}" >>"$MAIN_RUN_TEST_CALLS"
 # The lock is held until this process ends; no child keeps it.
 if [[ -n ${MAIN_RUN_TEST_HELD:-} ]]; then exec 8>>"$MAIN_RUN_TEST_HELD"; flock 8; fi
+if [[ -n ${MAIN_RUN_TEST_TERM_ACK:-} ]]; then
+  trap 'printf "TERM\n" >"$MAIN_RUN_TEST_TERM_ACK"
+        while [[ ! -f $MAIN_RUN_TEST_WAIT ]]; do sleep 0.02 8>&-; done
+        exit 143' TERM
+fi
 pwd -P >>"$MAIN_RUN_TEST_PATHS"
 stat="$(</proc/$$/stat)"
 read -r _ _ _ session _ <<<"${stat##*) }"
@@ -134,11 +142,17 @@ cat -- "$MAIN_RUN_TEST_KEPT/asks"
 EOF
 chmod +x "$clone/.agents/skills/linear/scripts/linear.sh" "$clone/.agents/skills/mailbox/scripts/lane-mail"
 
-cat >"$TMP_ROOT/slot" <<'EOF'
+cat >"$clone/scripts/nested-slot.sh" <<'EOF'
 #!/usr/bin/env bash
+if [[ $# == 1 && $1 == --check-slice ]]; then
+  [[ ${MAIN_RUN_TEST_OUTSIDE_SLICE:-0} == 0 ]]
+  exit $?
+fi
+[[ ${NESTED_SLOTS:-} == 4 && ${NESTED_SLOT_HELD:-} == 0 && $1 == -- ]] || exit 93
+shift
 MAIN_RUN_TEST_SLOT=1 exec "$@"
 EOF
-chmod +x "$TMP_ROOT/slot"
+chmod +x "$clone/scripts/nested-slot.sh"
 
 # land SUBJECT...: one commit each on origin's main.
 land() {
@@ -175,7 +189,7 @@ case_green() {
   problems=()
   local root="$records/r-green" text
   areas 'unit 0' 'qml 0'
-  main --root "$root" unit qml -- "$TMP_ROOT/slot"
+  main --root "$root" unit qml
   [[ $status -eq 0 ]] || problems+=("exit=$status")
   text="$(result "$root")" || { problems+=(result=missing); return 1; }
   [[ $text == *$'\nresult=green' ]] || problems+=("result=[${text##*$'\n'}]")
@@ -226,11 +240,42 @@ case_naming() {
 
 if case_green; then ok "every area 0 is green and records last-green"; else fail "green: ${problems[*]}"; fi
 if [[ "$(<"$calls")" == $'area=unit args=--full unit slot=0\narea=qml args=--full qml slot=1' ]]; then
-  ok "the slot command wraps the qml area alone"
+  ok "the checkout's slot gate admits the qml area alone"
 else
   fail "slot: calls=[$(<"$calls")]"
 fi
 if [[ ! -e $(sed -n '1p' "$paths") ]]; then ok "the detached worktree is removed"; else fail "worktree left"; fi
+
+areas 'all 0'
+main --root "$records/r-all" all
+if [[ $status -eq 0 && $(<"$calls") == 'area=all args=--full all slot=1' ]]; then
+  ok "the checkout's slot gate admits all because it includes QML"
+else
+  fail "all slot: exit=$status calls=[$(<"$calls")]"
+fi
+
+case_wrapper_refused() {
+  problems=()
+  local root="$records/$1" marker="$TMP_ROOT/$1.marker"
+  main --root "$root" qml -- "$BASH" -c 'printf "launched\n" >"$1"' wrapper "$marker"
+  [[ $status -eq 2 && $(<"$TMP_ROOT/out") == *'argument=-- reason=wrapper-not-accepted'* ]] || problems+=(refusal=missing)
+  [[ ! -e $marker ]] || problems+=(wrapper=ran)
+  [[ ! -e $root && ! -s $calls ]] || problems+=(batch=started)
+  [[ ${#problems[@]} -eq 0 ]]
+}
+if case_wrapper_refused r-wrapper; then ok "a caller-selected wrapper is refused before it starts"; else fail "wrapper: ${problems[*]}"; fi
+
+xenv+=(MAIN_RUN_TEST_OUTSIDE_SLICE=1)
+for slotted_area in qml all; do
+  outside_root="$records/r-outside-slice-$slotted_area"
+  main --root "$outside_root" unit "$slotted_area"
+  if [[ $status -eq 2 && $(<"$TMP_ROOT/out") == *"area=$slotted_area reason=slot-context-unavailable"* && ! -e $outside_root && ! -s $calls ]]; then
+    ok "a batch including $slotted_area outside agents.slice stops before recording a run"
+  else
+    fail "slot context ($slotted_area): exit=$status out=[$(<"$TMP_ROOT/out")]"
+  fi
+done
+unset 'xenv[-1]'
 
 case_worktree_path() {
   problems=()
@@ -659,14 +704,17 @@ else
 fi
 g -C "$clone" remote set-url origin "$TMP_ROOT/origin.git"
 
-# case_killed NAME: a TERM to the runner alone while its area waits.
+# case_killed NAME [AREA [GATE_DIR]]: a TERM to the runner alone while its area waits.
 case_killed() {
   problems=()
-  local release="$TMP_ROOT/release-$1" pid attempt rc=0 worktree list
+  local release="$TMP_ROOT/release-$1" area="${2:-unit}" gate_dir="${3:-}"
+  local term_ack= pid attempt rc=0 slot_status=0 ticket_status=0 ticket_probe worktree list
+  local -a tickets
+  [[ -z $gate_dir ]] || term_ack="$release.term"
   : >"$paths"
-  areas 'unit 0'
+  areas "$area 0"
   (cd -- "$clone" && exec "${xenv[@]}" MAIN_RUN_TEST_WAIT="$release" MAIN_RUN_TEST_HELD="$release.held" \
-    bash "$runner" --root "$records/$1" unit) \
+    MAIN_RUN_TEST_TERM_ACK="$term_ack" bash "$runner" --root "$records/$1" "$area") \
     >"$TMP_ROOT/$1.out" 2>&1 &
   pid=$!
   for ((attempt=0; attempt<1500; attempt++)); do
@@ -674,6 +722,31 @@ case_killed() {
     sleep 0.02 # wait for the area to start, bounded above
   done
   kill -TERM "$pid" || problems+=(runner=gone)
+  if [[ -n $gate_dir ]]; then
+    for ((attempt=0; attempt<1500; attempt++)); do
+      [[ ! -s $term_ack ]] || break
+      sleep 0.02 # wait for the foreground command to receive TERM
+    done
+    [[ -s $term_ack && $(<"$term_ack") == TERM ]] || problems+=(area=term-not-forwarded)
+    worktree="$(sed -n '1p' "$paths")"
+    [[ -n $worktree && -d $worktree ]] || problems+=(worktree=removed-during-stop)
+    [[ -f $gate_dir/slot-1.lock ]] || problems+=(slot=missing)
+    flock -n -E 75 "$gate_dir/slot-1.lock" true || slot_status=$?
+    [[ $slot_status -eq 75 ]] || problems+=("slot-status=$slot_status")
+    tickets=("$gate_dir"/queue/ticket-*)
+    if (( ${#tickets[@]} == 0 )) || [[ ! -f ${tickets[0]} ]]; then
+      problems+=(ticket=missing)
+    elif (( ${#tickets[@]} != 1 )); then
+      problems+=("ticket-count=${#tickets[@]}")
+    elif exec {ticket_probe}<"${tickets[0]}"; then
+      flock -n -E 75 "$ticket_probe" || ticket_status=$?
+      exec {ticket_probe}<&-
+      [[ $ticket_status -eq 75 ]] || problems+=("ticket-lock-status=$ticket_status")
+    else
+      problems+=(ticket=unreadable)
+    fi
+    : >"$release"
+  fi
   for ((attempt=0; attempt<1500; attempt++)); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.02 # wait for the runner to stop its area, bounded above
@@ -683,6 +756,10 @@ case_killed() {
   : >"$release" # frees an area a runner left running
   wait "$pid" || rc=$?
   [[ $rc -eq 143 ]] || problems+=("exit=$rc")
+  if [[ -n $gate_dir ]]; then
+    flock -n "$gate_dir/slot-1.lock" true || problems+=(slot=left-held)
+    if compgen -G "$gate_dir/queue/ticket-*" >/dev/null; then problems+=(ticket=left-behind); fi
+  fi
   if ! worktree="$(sed -n '1p' "$paths")" || [[ -z $worktree ]]; then
     problems+=(area=unstarted)
     return 1
@@ -693,6 +770,48 @@ case_killed() {
   [[ ${#problems[@]} -eq 0 ]]
 }
 if case_killed r-killed; then ok "a TERM to the runner stops its area and removes the worktree"; else fail "killed: ${problems[*]}"; fi
+
+# Install the real gate only for this case, with private state and host readings.
+gate="$clone/scripts/nested-slot.sh"
+gate_dir="$TMP_ROOT/gate-slots"
+gate_source="$(<"$repo/scripts/nested-slot.sh")"
+gate_path='dir=/home/method/dev/vgshell/tmp/nested-slots'
+gate_after_path="${gate_source#*"$gate_path"}"
+if [[ $gate_after_path == "$gate_source" || $gate_after_path == *"$gate_path"* ]]; then
+  fail "killed qml: expected one gate path to redirect into scratch"
+else
+  cp -- "$gate" "$TMP_ROOT/slot-stand-in"
+  printf '0::/user@1000.service/agents.slice/test.service\n' >"$TMP_ROOT/gate-cgroup"
+  printf '0.00 0.00 0.00 0/1 0\n' >"$TMP_ROOT/gate-load"
+  printf -v gate_override 'dir=%q' "$gate_dir"
+  printf -v gate_cgroup '%q' "$TMP_ROOT/gate-cgroup"
+  printf -v gate_load '%q' "$TMP_ROOT/gate-load"
+  gate_source="${gate_source/"$gate_path"/$gate_override}"
+  gate_source="${gate_source//"/proc/self/cgroup"/$gate_cgroup}"
+  gate_source="${gate_source//"/proc/loadavg"/$gate_load}"
+  printf '%s\n' "$gate_source" >"$gate"
+  if case_killed r-killed-qml qml "$gate_dir"; then
+    ok "a gated QML run holds its slot and live ticket through TERM until validation exits"
+  else
+    fail "killed qml: ${problems[*]}"
+  fi
+  term_trap="trap 'stopped=1;"
+  gate_after_trap="${gate_source#*"$term_trap"}"
+  if [[ $gate_after_trap == "$gate_source" || $gate_after_trap == *"$term_trap"* ]]; then
+    fail "control: expected one TERM trap in the copied gate"
+  else
+    unlinking_trap="$term_trap rm -f -- \"\$ticket\";"
+    printf '%s\n' "${gate_source/"$term_trap"/$unlinking_trap}" >"$gate"
+    if case_killed c-killed-qml-ticket qml "$gate_dir"; then
+      fail "control: early ticket unlink passed"
+    elif [[ " ${problems[*]} " == *" ticket=missing "* ]]; then
+      ok "control: unlinking the stopping validator's ticket is detected"
+    else
+      fail "control: expected a missing ticket, got ${problems[*]}"
+    fi
+  fi
+  cp -- "$TMP_ROOT/slot-stand-in" "$gate"
+fi
 
 # case_area_start NAME: the area's inherited mask leaves INT (0x2) and QUIT
 # (0x4) at their defaults, for the rows that send them, and the area leads
@@ -742,6 +861,9 @@ control() {
     ok "control: $name turns its case red (${problems[*]})"
   fi
 }
+control "a caller-selected wrapper accepted" \
+  "refuse 'argument=-- reason=wrapper-not-accepted' 'The main batch uses scripts/nested-slot.sh. Remove the wrapper argument.'" \
+  'shift; exec "$@"' --problem wrapper=ran case_wrapper_refused c-wrapper
 control "a summary read from FAIL lines" \
   "grep -a -E -e '^validate: secs=[0-9]+ exit=[1-9]' -e '^qml-smoke: row-result ' \"\$out/\$area.log\" |
         grep -a -v -E '^qml-smoke: row-result row=[^ ]+ status=ok( |\$)' |" \
