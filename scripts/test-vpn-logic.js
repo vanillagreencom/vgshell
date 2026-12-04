@@ -494,7 +494,7 @@ function nordCatalogLifetime(logic, source = nordSectionSource) {
         openingProfile: HOME, scopeChosen: false, profile: { uuid: HOME }, countryId: 0, regionId: 0, cityId: 0,
         replied() {}, call(request) { calls.push(request); return "ok"; }
     };
-    for (const [name, params] of [["syncPicker", ""], ["close", "restore"], ["chooseScope", "country, region"]]) {
+    for (const [name, params] of [["syncPicker", ""], ["close", "restore"], ["chooseScope", "country, region"], ["chooseCity", "city"]]) {
         const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
         assert.ok(body);
         const run = new Function("owner", "args", "with (owner) { return (function(" + params + ") {" + body[1] + "})(...args); }");
@@ -520,6 +520,22 @@ function nordCatalogLifetime(logic, source = nordSectionSource) {
     assert.deepEqual([owner.regionId, owner.cityId], [44, 8741960], "late city comes from inventory");
     assert.deepEqual(calls, [], "opening sends no profile-derived country");
     assert.equal(logic.nordChoices(snapshot, []).rows[0].id, 228);
+    // Los Angeles and San Francisco share a subdivision. Feed a normal
+    // change and failure after a direct City choice on the default scope.
+    const california = snapshot.rows.find(row => row.id === 228).cities;
+    const savedCity = california.find(row => row.name === "Los Angeles");
+    const chosenCity = california.find(row => row.name === "San Francisco");
+    assert.equal(savedCity.subdivision_id, chosenCity.subdivision_id);
+    owner.profile = { uuid: HOME, countryId: 228, cityId: savedCity.id };
+    owner.syncPicker();
+    assert.equal(owner.cityId, savedCity.id);
+    owner.chooseCity(chosenCity.id);
+    for (const phase of ["changing", "failed"]) {
+        owner.state = { phase };
+        owner.syncPicker();
+        assert.equal(owner.cityId, chosenCity.id, "status changes keep a direct city choice");
+    }
+    assert.deepEqual(calls, [], "a direct city choice sends no recommendation");
     owner.chooseScope(228, 0);
     assert.deepEqual(calls, [{ kind: "suggest", id: "view", countryId: 228, regionId: 0 }]);
     owner.syncPicker();

@@ -56,6 +56,10 @@ Section {
         cityId = 0;
         call({ kind: "suggest", id: openId, countryId: country, regionId: region });
     }
+    function chooseCity(city) {
+        scopeChosen = true;
+        cityId = city;
+    }
     function show() {
         if (shell.requirements.missing.indexOf("curl") !== -1) {
             replied(shell.requirements.offer(["curl"]), "VGS could not open the tool install notice.");
@@ -271,7 +275,7 @@ Section {
                 placeholderText: "Not set"
                 disabledReason: root.changing ? "Wait for the location change to finish." : ""
                 Accessible.name: "City: " + currentText
-                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.cityId)); root.cityId = model[index].id; }
+                onActivated: index => { currentIndex = Qt.binding(() => model.findIndex(row => row.id === root.cityId)); root.chooseCity(model[index].id); }
             }
         }
         }

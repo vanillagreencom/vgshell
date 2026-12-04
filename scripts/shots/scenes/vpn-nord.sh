@@ -3,13 +3,12 @@
 scene_vpn-nord_ships() { ships_plugin vgs.system vgs.vpn && [[ -f $tree/shell/plugins/vgs.vpn/NordSection.qml ]]; }
 scene_vpn-nord_plan() { need_setup vpn-nord && scene_use vpn; }
 
-# Both revisions use the same North American fixture and real views. The
-# base keeps its manual designation; only the head can infer it or search.
+# Both revisions use the same fixture. Only the before side may use the
+# older manual-only picker, as observed from the running VPN service.
 scene_vpn-nord() { # MODE
   local mode="$1" fixtures="$repo/scripts/fixtures/vpn" kept="$sandbox/vpn-nord-shot-curl"
   local curl_owned=false scanner_owned=false vpn_enabled=false settings_open=false panel_open=false status=0 automatic=true
   devices_ready vpn-nord-shot || return 0
-  if [[ ${baseline_side:-} == before || ( ${baseline_side:-} != after && ${capture_source:-} == 5de4d470b8f2a280cd90d189c880e58e30c7c990 ) ]]; then automatic=false; fi
   vpn_nord_shot_capture || status=$?
   if [[ $panel_open == true ]]; then ipc shell hide panel vgs.vpn >/dev/null || status=1; fi
   if [[ $settings_open == true ]]; then ipc shell hide window vgs.system >/dev/null || status=1; fi
@@ -28,7 +27,7 @@ scene_vpn-nord() { # MODE
 }
 
 vpn_nord_shot_capture() {
-  local python list inventory recommendation settings_label
+  local python list inventory recommendation settings_label observed
   local fetch=(-q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152)
   local recommend='https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp'
   vpn_shot_plant nord || { fail "the Nord shot's profiles are unreadable"; return 1; }
@@ -49,22 +48,29 @@ vpn_nord_shot_capture() {
   chmod 755 "$shim/curl" || return 1
   device_reply curl 0 "curl fixture" --version || return 1
   device_reply curl 0 "$(<"$fixtures/nord-countries.json")" "${fetch[@]}" https://api.nordvpn.com/v1/servers/countries || return 1
-  if [[ $automatic == true ]]; then
-    recommendation="$(cat -- "$fixtures/nord-recommendation-phoenix.json")" || return 1
-    inventory="$(python3 -c 'import json,sys
+  recommendation="$(cat -- "$fixtures/nord-recommendation-phoenix.json")" || return 1
+  inventory="$(python3 -c 'import json,sys
 s,=json.load(sys.stdin)
 print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1","hostname":s["hostname"],
     "location_ids":[loc["id"] for loc in s["locations"]]}],"locations":s["locations"]}))' <<<"$recommendation")" || return 1
-    device_reply curl 0 "$inventory" "${fetch[@]}" \
-      'https://api.nordvpn.com/v2/servers?limit=20000&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1' || return 1
-    device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&limit=1" || return 1
-    device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&filters%5Bcountry_subdivision_id%5D=44&limit=1" || return 1
-  fi
+  device_reply curl 0 "$inventory" "${fetch[@]}" \
+    'https://api.nordvpn.com/v2/servers?limit=20000&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1' || return 1
+  device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&limit=1" || return 1
+  device_reply curl 0 "$recommendation" "${fetch[@]}" "$recommend&filters%5Bcountry_id%5D=228&filters%5Bcountry_subdivision_id%5D=44&limit=1" || return 1
   expect "VPN enables for the Nord picker shots" ok ipc shell setPluginEnabled vgs.vpn true
   vpn_enabled=true
   expect "System enables for the Nord picker shots" ok ipc shell setPluginEnabled vgs.system true
   tree_rescan "the Nord picker shots read their command stand-ins"
   expect_poll "Nord's five saved profiles are available" 5 vpn_shot_status count
+  if [[ ${baseline_side:-} == before ]]; then
+    observed="$(ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; print("automatic" if "nordProfile" in json.load(sys.stdin) else "manual")')" || return 1
+    case "$observed" in
+      automatic) ;;
+      manual) automatic=false ;;
+      *) fail "the before VPN profile mode is unreadable"; return 1 ;;
+    esac
+    printf 'sandbox-shots: vpn-nord before profile-mode=%s\n' "$observed"
+  fi
   if [[ $automatic == true ]]; then
     expect "Nord's picker shots use Automatic" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":"automatic"}'
     settings_label='"Automatic: Lab tunnel"'
@@ -87,8 +93,10 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   expect_poll "Nord's recorded catalog is ready" ready vpn_nord_shot_phase
   if [[ $automatic == true ]]; then
     expect "United States starts the country list" 228 vpn_nord_shot_first_country
-    shots_baseline_safety expect_poll "the picker starts on the current country" '"United States"' vpn_shot_read window Select vpn-nord-country currentText
-    shots_baseline_safety expect_poll "the picker starts on the current city" '"Phoenix"' vpn_shot_read window Select vpn-nord-city currentText
+    if [[ ${baseline_side:-} != before ]]; then
+      shots_baseline_safety expect_poll "the picker starts on the current country" '"United States"' vpn_shot_read window Select vpn-nord-country currentText
+      shots_baseline_safety expect_poll "the picker starts on the current city" '"Phoenix"' vpn_shot_read window Select vpn-nord-city currentText
+    fi
     vpn_nord_shot_press vpn-nord-country || { fail "the country field could not be pressed"; return 1; }
     expect_poll "the searchable list opens" true vpn_shot_read window Select vpn-nord-country listOpen
     take "vpn-$mode-nord-country-list"
@@ -107,11 +115,10 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   vpn_shot_record "vpn-$mode-nord-city" "$mode"
   take "vpn-$mode-nord-city"
   type_keys -k Escape || fail "closing the Nord picker by Escape failed"
-  local closed=false
-  if [[ $automatic == true ]]; then closed=absent; fi
-  shots_baseline_safety expect_poll "the Nord picker closes without applying a city" "$closed" vpn_shot_read window Dialog vpn-nord-picker visible
+  shots_baseline_safety expect_poll "the Nord picker closes without applying a city" closed vpn_nord_picker_closed
   shots_baseline_safety expect_poll "Change location remains visible after Escape" true vpn_shot_read window RowAction vpn-nord-location visible
   shots_baseline_safety expect_poll "focus returns to Change location after Escape" true vpn_shot_read window RowAction vpn-nord-location activeFocus
+  vpn_nord_record_before_close
   expect "System closes before the Nord flyout shot" ok ipc shell hide window vgs.system
   settings_open=false
   click_centre "$(bar_key)" vgs.vpn || { fail "the VPN widget could not be pressed"; return 1; }
@@ -130,6 +137,26 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   else
     expect "the Nord shot releases its profile designation" ok ipc vgs.vpn invoke nord '{"kind":"profile","uuid":""}'
   fi
+}
+
+vpn_nord_picker_closed() {
+  local observed
+  observed="$(vpn_shot_read window Dialog vpn-nord-picker visible)" || return 1
+  if [[ $observed == absent || ( ${baseline_side:-} == before && $observed == false ) ]]; then
+    echo closed
+  else
+    printf '%s\n' "$observed"
+  fi
+}
+
+vpn_nord_record_before_close() {
+  [[ ${baseline_side:-} == before ]] || return 0
+  local observed
+  observed="$(vpn_shot_read window Dialog vpn-nord-picker visible)" || return 1
+  case "$observed" in
+    absent|false) printf 'sandbox-shots: %s before picker-closed=%s\n' "$scene" "$observed" ;;
+    *) fail "the before Nord picker close state is unreadable"; return 1 ;;
+  esac
 }
 
 vpn_nord_shot_phase() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("nordState"); print(v.get("phase", "unpublished") if isinstance(v,dict) else "unpublished")'; }

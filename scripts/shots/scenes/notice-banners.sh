@@ -7,7 +7,7 @@ scene_notice-banners_ships() {
 }
 
 scene_notice-banners_plan() {
-  scene_use updates-flyout
+  scene_use updates-flyout vpn-nord
 }
 
 notice_banner_text() { # HOST ID PROPERTY VALUE
@@ -167,9 +167,9 @@ notice_banner_vpn() {
   [[ $failures == "$before" ]] || return 1
   notice_banner_show nord-dialog window vgs.vpn "$message" 'window:System Settings'
   type_keys -k Escape || { fail "Escape did not close the Nord picker"; return 1; }
-  local closed=absent
-  if [[ ${baseline_side:-} == before || ( ${baseline_side:-} != after && ${capture_source:-} == 5de4d470b8f2a280cd90d189c880e58e30c7c990 ) ]]; then closed=false; fi
-  shots_baseline_safety expect_poll "the Nord picker closes" "$closed" vpn_shot_read window Dialog vpn-nord-picker visible
+  shots_baseline_safety expect_poll "the Nord picker closes" closed vpn_nord_picker_closed
+  shots_baseline_safety expect_poll "the VPN pane remains open after Escape" true vpn_shot_read window RowAction vpn-nord-location visible
+  vpn_nord_record_before_close
   notice_banner_reveal window vgs.system Callout "$message" || { fail "the Nord section banner is unreadable"; return 1; }
   notice_banner_show nord-section window vgs.vpn "$message" 'window:System Settings'
   expect "System Settings closes after the VPN notices" ok ipc shell hide window vgs.system
