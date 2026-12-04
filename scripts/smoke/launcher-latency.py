@@ -27,6 +27,7 @@ import time
 
 LAUNCHER = "shell/plugins/vgs.launcher/Launcher.qml"
 THEME = "shell/Commons/Theme.qml"
+CAPTURE_WIDTH = 12
 
 # Each observer reads the real launcher's live model and query field.
 OBSERVERS = (
@@ -58,6 +59,14 @@ OBSERVERS = (
         // https://quickshell.org/docs/v0.3.1/types/Quickshell/DesktopEntries/
         const apps = DesktopEntries.applications.values;
         const fixture = id => id.indexOf("vgs-latency-o-") === 0;
+        // The halo extends past the caret's own box. Use window coordinates
+        // like Probe.windowBox does for the captured TextInput.
+        // https://doc.qt.io/qt-6/qml-qtquick-item.html#childrenRect-prop
+        const halo = caret.childrenRect;
+        const left = Math.min(0, halo.x), top = Math.min(0, halo.y);
+        const right = Math.max(caret.width, halo.x + halo.width);
+        const bottom = Math.max(caret.height, halo.y + halo.height);
+        const caretBox = caret.mapToItem(null, left, top, right - left, bottom - top);
         return JSON.stringify({events: latencyEvents, text: filterText,
             apps: apps.length, fixtureApps: apps.filter(a => fixture(a.id)).length,
             items: itemOrder.length, rows: displayModel.count, fixtureRows: latencyFixtureRows(),
@@ -67,6 +76,7 @@ OBSERVERS = (
             // https://doc.qt.io/qt-6/qml-qtquick-textinput.html#positionToRectangle-method
             firstGlyphAdvance: filterText.length === 0 ? null :
                 field.positionToRectangle(1).x - field.positionToRectangle(0).x,
+            caretBox: [caretBox.x, caretBox.y, caretBox.width, caretBox.height],
             menusReady: menusReady, theme: Theme.name, themeState: Theme.fileState,
             look: {palette: look.palette, card: look.card, highlight: look.highlight},
             hintGround: hintBackgroundContext});
@@ -107,22 +117,23 @@ def prepare(tree, slow):
     mutate_timing_tree(tree, {f"tree-launcher-latency-{mode}"}, edits)
 
 
-def ppm(data):
+def ppm(data, expected_height):
     header = data.split(b"\n", 3)
     if len(header) != 4 or header[0] != b"P6" or header[2] != b"255":
         raise ValueError("capture: invalid-ppm")
     width, height = map(int, header[1].split())
-    if width != 12 or height <= 0 or len(header[3]) != width * height * 3:
+    if width != CAPTURE_WIDTH or height != expected_height or len(header[3]) != width * height * 3:
         raise ValueError("capture: invalid-geometry")
     return header[3]
 
 
-def first_glyph(baseline, final, captures, glyph_columns):
+def first_glyph(baseline, final, captures, glyph_columns, caret_channels=()):
     """Judge only the actual first character, not an adjacent animated caret."""
-    if type(glyph_columns) is not int or not 1 <= glyph_columns <= 12:
+    if type(glyph_columns) is not int or not 1 <= glyph_columns <= CAPTURE_WIDTH:
         raise ValueError("capture: unread-first-glyph-width")
     channels = [i for i, (a, b) in enumerate(zip(baseline, final))
-                if abs(a - b) >= 40 and (i // 3) % 12 < glyph_columns]
+                if (i not in caret_channels and abs(a - b) >= 40
+                    and (i // 3) % CAPTURE_WIDTH < glyph_columns)]
     if len(baseline) != len(final) or len(channels) < 12:
         raise ValueError("capture: missing-glyph-discriminator")
     separation = sum(abs(final[i] - baseline[i]) for i in channels)
@@ -148,32 +159,68 @@ def cpu_total(reading, name="world/cpu"):
     return int(re.search(r"^some .* total=(\d+)$", reading[name], re.M)[1])
 
 
-def glyph_geometry(field_json, surface_json):
+def glyph_geometry(field, surface):
     """Map the plain TextInput's query origin to the output."""
-    try:
-        field = json.loads(field_json)
-        surface = json.loads(surface_json)
-    except (TypeError, json.JSONDecodeError) as error:
-        raise ValueError("capture: unread-text-field-geometry") from error
     if (not isinstance(field, list) or len(field) != 4
             or not isinstance(surface, list) or len(surface) != 4):
         raise ValueError("capture: invalid-text-field-box")
     if any(type(v) not in (int, float) or not math.isfinite(v)
            for v in [*field, *surface]):
         raise ValueError("capture: invalid-text-field-reading")
-    if (field[2] < 12 or round(field[3]) < 1
+    if (field[2] < CAPTURE_WIDTH or round(field[3]) < 1
             or surface[2] <= 0 or surface[3] <= 0):
         raise ValueError("capture: text-start-outside-field")
     # Launcher.qml anchors its unpadded TextInput after SearchGlyph; the
     # field's own origin is the first character, not the magnifier's box.
     x = round(surface[0] + field[0])
     y = round(surface[1] + field[1])
-    return f"{x},{y} 12x{round(field[3])}"
+    return x, y, round(field[3])
+
+
+def caret_channels(caret, surface, crop):
+    if (not isinstance(caret, list) or len(caret) != 4
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in caret)
+            or caret[2] <= 0 or caret[3] <= 0):
+        raise ValueError("capture: invalid-caret-box")
+    x, y, height = crop
+    left = surface[0] + caret[0] - x
+    top = surface[1] + caret[1] - y
+    columns = range(max(0, math.floor(left)), min(CAPTURE_WIDTH, math.ceil(left + caret[2])))
+    rows = range(max(0, math.floor(top)), min(height, math.ceil(top + caret[3])))
+    if len(columns) == CAPTURE_WIDTH and len(rows) == height:
+        raise ValueError("capture: caret-covers-frame")
+    return {channel for row in rows for column in columns
+            for channel in range((row * CAPTURE_WIDTH + column) * 3,
+                                 (row * CAPTURE_WIDTH + column + 1) * 3)}
+
+
+def settled(snap, path, caret, expected=None):
+    # The blinking halo is the only ignored part of the frame. Compare the
+    # rest both between samples and against the original blank when clearing.
+    def visible(pixels):
+        return bytes(value for index, value in enumerate(pixels) if index not in caret)
+
+    expected = visible(expected) if expected is not None else None
+    previous = visible(snap(path.with_name("settle-first.ppm"))["pixels"])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        current = snap(path)
+        pixels = visible(current["pixels"])
+        if pixels == previous and (expected is None or pixels == expected):
+            return current
+        previous = pixels
+    raise TimeoutError("capture: baseline-not-restored")
 
 
 def measure(args):
     out = args.output
-    geometry = glyph_geometry(args.field, args.surface)
+    try:
+        field, surface = json.loads(args.field), json.loads(args.surface)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ValueError("capture: unread-text-field-geometry") from error
+    crop = glyph_geometry(field, surface)
+    x, y, height = crop
+    geometry = f"{x},{y} {CAPTURE_WIDTH}x{height}"
     out.mkdir(exist_ok=False)
     socket = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
     if str(socket) != args.socket or not socket.is_socket():
@@ -219,20 +266,9 @@ def measure(args):
             os.environ["XDG_RUNTIME_DIR"], geometry],
             capture_output=True, timeout=11, check=True, env=env)
         end = time.monotonic_ns() / 1e6
-        pixels = ppm(run.stdout)
+        pixels = ppm(run.stdout, height)
         path.write_bytes(run.stdout)
         return {"start": start, "end": end, "file": str(path), "pixels": pixels}
-
-    def settled(path, expected=None):
-        previous = snap(path.with_name("settle-first.ppm"))
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            current = snap(path)
-            if current["pixels"] == previous["pixels"] and (
-                    expected is None or current["pixels"] == expected):
-                return current
-            previous = current
-        raise TimeoutError("capture: baseline-not-restored")
 
     trials = []
     try:
@@ -241,7 +277,8 @@ def measure(args):
         if (initial["text"] != "" or initial["rows"] != 0 or not initial["menusReady"]
                 or initial["fixtureApps"] != 60 or initial["appProviderWarm"]):
             raise ValueError(f"workload: not-bare-launcher facts={initial}")
-        baseline = settled(out / "blank.ppm")
+        blank_caret = caret_channels(initial.get("caretBox"), surface, crop)
+        baseline = settled(snap, out / "blank.ppm", blank_caret)
         blank = baseline["pixels"]
         for index in range(12):
             trialdir = out / f"trial-{index:03d}"
@@ -249,7 +286,7 @@ def measure(args):
             if index:
                 if invoke("latencyClear") != "cleared":
                     raise ValueError("ipc: clear-refused")
-                baseline = settled(trialdir / "blank.ppm", blank)
+                settled(snap, trialdir / "blank.ppm", blank_caret, blank)
             if invoke("latencyReset") != "reset":
                 raise ValueError("ipc: reset-refused")
             ready = read()
@@ -289,13 +326,15 @@ def measure(args):
             if keyboard.splitlines() != ["down 32", "up 32", "sync"]:
                 raise ValueError(f"workload: unexpected-input={keyboard!r}")
             facts = read()
-            final = settled(trialdir / "final.ppm")
+            final_caret = caret_channels(facts.get("caretBox"), surface, crop)
+            final = settled(snap, trialdir / "final.ppm", final_caret)
             advance = facts["firstGlyphAdvance"]
             if (type(advance) not in (int, float) or not math.isfinite(advance)
-                    or not 1 <= advance <= 12):
+                    or not 1 <= advance <= CAPTURE_WIDTH):
                 raise ValueError("capture: unread-first-glyph-advance")
             glyph_columns = math.floor(advance)
-            first, channels = first_glyph(blank, final["pixels"], captures, glyph_columns)
+            first, channels = first_glyph(blank, final["pixels"], captures, glyph_columns,
+                                          blank_caret | final_caret)
             visible = captures[first]
             prior_start = captures[first - 1]["start"] if first else send["down"]
             upper = visible["end"] - send["down"]
@@ -314,8 +353,8 @@ def measure(args):
                 raise ValueError("workload: not-ordinary-app-menu")
             trial = {"index": index, "providerCache": "cold" if index == 0 else "warm",
                      "geometry": geometry, "send": send, "holdMs": hold_ms,
-                     "fieldBox": json.loads(args.field),
-                     "surfaceBox": json.loads(args.surface),
+                     "fieldBox": field,
+                     "surfaceBox": surface,
                      "firstGlyphAdvance": advance, "glyphColumns": glyph_columns,
                      "keyboard": keyboard, "facts": facts,
                      "before": before, "after": after, "upperMs": upper, "bracketMs": bracket,
@@ -327,8 +366,8 @@ def measure(args):
             trials.append(trial)
         summary = {
             "trials": len(trials), "minUpperMs": min(t["upperMs"] for t in trials),
-            "geometry": geometry, "fieldBox": json.loads(args.field),
-            "surfaceBox": json.loads(args.surface),
+            "geometry": geometry, "fieldBox": field,
+            "surfaceBox": surface,
             "maxUpperMs": max(t["upperMs"] for t in trials),
             "maxBracketMs": max(t["bracketMs"] for t in trials),
             "maxCaptureMs": max(c["end"] - c["start"] for t in trials for c in t["captures"]),

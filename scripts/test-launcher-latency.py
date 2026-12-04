@@ -89,24 +89,24 @@ class Instrument(unittest.TestCase):
 
 class FirstChangedGlyph(unittest.TestCase):
     def test_capture_starts_at_the_plain_input_origin(self):
-        surface = "[100,200,1755,933]"
+        surface = [100, 200, 1755, 933]
         for field, expected in (
-                ("[10,20,300,40]", "110,220 12x40"),
-                ("[34,20,300,40]", "134,220 12x40"),
-                ("[42,20,300,40]", "142,220 12x40")):
+                ([10, 20, 300, 40], (110, 220, 40)),
+                ([34, 20, 300, 40], (134, 220, 40)),
+                ([42, 20, 300, 40], (142, 220, 40))):
             with self.subTest(field=field):
                 self.assertEqual(latency.glyph_geometry(field, surface), expected)
 
     def test_missing_or_invalid_text_origin_is_not_a_capture(self):
         for field, surface in (
-                ("absent", "[0,0,1755,933]"),
-                ("null", "[0,0,1755,933]"),
-                ("[0,0,300,40]", "absent"),
-                ("[0,null,300,40]", "[0,0,1755,933]"),
-                ("[0,true,300,40]", "[0,0,1755,933]"),
-                ("[0,NaN,300,40]", "[0,0,1755,933]"),
-                ("[0,0,11,40]", "[0,0,1755,933]"),
-                ("[0,0,300,0]", "[0,0,1755,933]")):
+                ("absent", [0, 0, 1755, 933]),
+                (None, [0, 0, 1755, 933]),
+                ([0, 0, 300, 40], "absent"),
+                ([0, None, 300, 40], [0, 0, 1755, 933]),
+                ([0, True, 300, 40], [0, 0, 1755, 933]),
+                ([0, float("nan"), 300, 40], [0, 0, 1755, 933]),
+                ([0, 0, 11, 40], [0, 0, 1755, 933]),
+                ([0, 0, 300, 0], [0, 0, 1755, 933])):
             with self.subTest(field=field, surface=surface):
                 with self.assertRaises(ValueError):
                     latency.glyph_geometry(field, surface)
@@ -124,6 +124,19 @@ class FirstChangedGlyph(unittest.TestCase):
         frames = [{"pixels": glyph}, {"pixels": final}]
         self.assertEqual(latency.first_glyph(blank, final, frames, 8), (0, 24))
 
+    def test_glyph_discriminator_excludes_both_caret_footprints(self):
+        surface = [100, 200, 1755, 933]
+        crop = (134, 220, 2)
+        blank_caret = latency.caret_channels([27, 20, 8, 2], surface, crop)
+        final_caret = latency.caret_channels([40, 20, 8, 2], surface, crop)
+        blank = bytes([180] * 3 + [0] * 33) * 2
+        caret_frame = bytes([0] * 18 + [180] * 6 + [0] * 12) * 2
+        glyph = bytes([0] * 3 + [200] * 15 + [0] * 18) * 2
+        final = bytes([0] * 3 + [200] * 15 + [180] * 6 + [0] * 12) * 2
+        frames = [{"pixels": caret_frame}, {"pixels": glyph}]
+        self.assertEqual(latency.first_glyph(blank, final, frames, 8, blank_caret | final_caret),
+                         (1, 30))
+
     def test_unread_first_character_width_refuses(self):
         for columns in (None, 0, 13, True, 8.5):
             with self.subTest(columns=columns), self.assertRaises(ValueError):
@@ -136,6 +149,39 @@ class FirstChangedGlyph(unittest.TestCase):
                 (bytes([200] * 24), [{"pixels": bytes([0] * 24)}])):
             with self.subTest(final=final), self.assertRaises(ValueError):
                 latency.first_glyph(bytes([0] * 24), final, frames, 8)
+
+
+class BlankRestoration(unittest.TestCase):
+    def test_blink_passes_but_persistent_pixels_outside_caret_fail(self):
+        # At 1x the idle halo reaches the first column of the capture, in
+        # rows one and two. This covers a fractional edge and a clipped box.
+        surface = [100, 200, 1755, 933]
+        crop = (134, 220, 4)
+        caret = latency.caret_channels([27.5, 21.25, 7, 1.5], surface, crop)
+        blank = bytes(144)
+        for changed_pixel in (None, (1, 1), (0, 3)):
+            with self.subTest(changed_pixel=changed_pixel):
+                frames = []
+                for blink in (180, 50, 0):
+                    pixels = bytearray(blank)
+                    for start in (36, 72):
+                        pixels[start:start + 3] = bytes([blink] * 3)
+                    if changed_pixel is not None:
+                        column, row = changed_pixel
+                        start = (row * 12 + column) * 3
+                        pixels[start:start + 3] = b"\xff\xff\xff"
+                    frames.append({"pixels": bytes(pixels)})
+                with patch.object(latency.time, "monotonic", side_effect=(0, 1, 5, 10)):
+                    captures = iter(frames)
+
+                    def settle():
+                        return latency.settled(lambda _: next(captures), Path("blank.ppm"), caret, blank)
+
+                    if changed_pixel is None:
+                        self.assertIs(settle(), frames[1])
+                    else:
+                        with self.assertRaises(TimeoutError):
+                            settle()
 
 
 if __name__ == "__main__":
