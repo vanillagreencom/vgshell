@@ -409,6 +409,20 @@ ROW
     printf 'ipc acme.widget open\n' >"$dir/scripts/smoke/rows/widget.sh"
     sed -i 's/^start-order$/widget\nstart-order/' "$dir/scripts/smoke/rows.list"
   fi
+  if [[ $variant == mutation* ]]; then
+    mkdir -p "$dir/shell/plugins/vgs.themes" "$dir/scripts/fixtures/jarvis" "$dir/bin/lib"
+    cp -- "$repo/scripts/smoke/rows/add-widget.sh" "$dir/scripts/smoke/rows/"
+    cp -- "$repo/scripts/smoke/mutate.py" "$repo/scripts/smoke/mutation_core.py" "$dir/scripts/smoke/"
+    cp -- "$repo/scripts/fixtures/jarvis/scripted.js" "$dir/scripts/fixtures/jarvis/"
+    cp -- "$repo/shell/plugins/vgs.themes/manifest.json" "$dir/shell/plugins/vgs.themes/"
+    printf 'import QtQuick\nItem {}\n' >"$dir/$themes_panel"
+    printf 'exports.load = file => require(require("path").resolve(file));\n' >"$dir/bin/lib/qml-library.js"
+    printf '%s\n' 'exports.CAPABILITIES = [];' 'exports.validateManifest = manifest => ({ ok: true, manifest });' >"$dir/shell/Core/PluginLogic.js"
+    if [[ $variant == mutation-started ]]; then
+      printf '\nexpect "Themes starts" ok ipc shell setPluginEnabled vgs.themes true\n' >>"$dir/scripts/smoke/rows/add-widget.sh"
+    fi
+    sed -i 's/^start-order$/add-widget\nstart-order/' "$dir/scripts/smoke/rows.list"
+  fi
   if [[ $variant == loader ]]; then
     printf 'import QtQuick\n\nLoader {\n    source: view + ".qml"\n}\n' >"$dir/shell/plugins/acme.launcher/Panel.qml"
   fi
@@ -432,6 +446,7 @@ smoke_tail='start-order,auth-sentinel'
 smoke_launcher="scripts/qml-smoke.sh --rows $smoke_core,launcher,$smoke_tail"
 smoke_notify="scripts/qml-smoke.sh --rows $smoke_core,notifications,$smoke_tail"
 smoke_both="scripts/qml-smoke.sh --rows $smoke_core,launcher,notifications,$smoke_tail"
+themes_panel="shell/plugins/vgs.themes/$(node -p 'require(process.argv[1]).entryPoints.panel' "$repo/shell/plugins/vgs.themes/manifest.json")"
 # name|changed path|wanted plan, empty for no nested smoke|fixture
 # variant|a line its stderr must hold, or empty
 smoke_cases=(
@@ -441,6 +456,8 @@ smoke_cases=(
   "a plugin's entry selects the row that names its id|shell/plugins/acme.widget/Panel.qml|scripts/qml-smoke.sh --rows $smoke_core,widget,$smoke_tail|plugin|"
   "a plugin's residue selects the row that names its id|shell/plugins/acme.widget/helper.py|scripts/qml-smoke.sh --rows $smoke_core,widget,$smoke_tail|plugin|"
   "a plugin file no entry loads selects no row that names its id|shell/plugins/acme.widget/Other.qml|scripts/qml-smoke.sh --rows $smoke_core,$smoke_tail|plugin|"
+  "a sandbox recipe for Themes does not select Add Widget|$themes_panel|scripts/qml-smoke.sh --rows $smoke_core,$smoke_tail|mutation|"
+  "starting Themes makes its panel select Add Widget|$themes_panel|scripts/qml-smoke.sh --rows $smoke_core,add-widget,$smoke_tail|mutation-started|"
   "a computed Loader source leaves the rows that load its file untraced|shell/plugins/acme.other/Panel.qml|scripts/qml-smoke.sh --rows $smoke_core,launcher,other,$smoke_tail|loader|validate: load-unread path=shell/plugins/acme.launcher/Panel.qml line=4 site=loader-source"
 )
 for i in "${!smoke_cases[@]}"; do

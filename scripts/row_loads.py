@@ -912,6 +912,17 @@ PY_BUILDERS = {"join", "dirname", "abspath", "realpath", "normpath", "expanduser
                "append", "add", "format", "get", "setdefault", "len", "sorted", "set", "list", "tuple", "assertEqual",
                "assertTrue", "assertIn", "assertFalse", "assertNotIn", "fail"}
 PY_READS = {"read_text", "read_bytes", "open", "iterdir", "glob", "rglob"}
+# These mutation_core constructors describe edits to a sandbox copy.
+# apply_tree_edits resolves their file field under the copy. The row's
+# copy command or loads directive supplies the original input.
+PY_MUTATION_RECIPES = {
+    "AddBinding", "AddChild", "AddImport", "AddMethod", "AddSignal", "AppendLoopStatement",
+    "AssignmentStatement", "Binding", "BindingFunction", "CallArgument", "CallStatement",
+    "FunctionBody", "FunctionName", "GlobalInitializer", "IfBody", "IfCondition", "Initializer",
+    "MoveChild", "ObjectType", "PrependStatement", "PropertyType", "PythonAssignment", "PythonExpression",
+    "RelativeImport", "RemoveChild", "RemoveGlobalArrayElement", "RemoveIfDisjunct", "ReturnStatement",
+    "ReturnedArrayElement", "ReturnedObjectProperty", "ShellInheritedLaunch", "ShellStartGuard", "SwitchCaseStatement",
+}
 
 
 def py_callee(node):
@@ -933,6 +944,7 @@ class PyFile:
         self.reading, self.path, self.text, self.offset = reading, path, text, offset
         self.here = os.path.dirname(path) if here is None else here
         self.env, self.roots = Bindings(), [self.here, "scripts"]
+        self.sandbox_operands = {}
 
     def value(self, node):
         if isinstance(node, ast.Constant):
@@ -1065,6 +1077,13 @@ class PyFile:
                     self.imported(node, alias.name, 0)
             elif isinstance(node, ast.ImportFrom):
                 target = self.imported(node, node.module or "", node.level)
+                if target == "scripts/smoke/mutation_core.py":
+                    for alias in node.names:
+                        if alias.name in PY_MUTATION_RECIPES:
+                            self.sandbox_operands[alias.asname or alias.name] = (0, "file")
+                        elif alias.name == "mutate_file":
+                            # Its relative operand is resolved under tree_parts.
+                            self.sandbox_operands[alias.asname or alias.name] = (2, "relative")
                 if isinstance(target, P) and target in reading.folders:
                     for alias in node.names:
                         self.imported(node, (node.module or "") + "." + alias.name, node.level, quiet=True)
@@ -1135,7 +1154,10 @@ class PyFile:
             mode = self.value(node.args[1])
             if isinstance(mode, Str) and set(mode) & set("wax"):
                 return
-        for argument in node.args:
+        sandbox_index, sandbox_keyword = self.sandbox_operands.get(name if not owner else "", (-1, None))
+        for index, argument in enumerate(node.args):
+            if index == sandbox_index:
+                continue
             reading.use(path, self.value(argument), line)
             # A list or tuple argument's elements are used too: a spawned
             # command's words, or the files a call reads.
@@ -1143,6 +1165,8 @@ class PyFile:
                 for element in argument.elts:
                     reading.use(path, self.value(element), line)
         for keyword in node.keywords:
+            if sandbox_keyword is not None and keyword.arg == sandbox_keyword:
+                continue
             value = self.value(keyword.value)
             if isinstance(value, P):
                 reading.edge(path, value)
