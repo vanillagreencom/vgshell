@@ -140,9 +140,23 @@ function ownerAskRows(rows, view, wire) {
     return accepted;
 }
 
+function ownerAsksKeys(value, wanted, name) {
+    var hasUnread = object(value) && Object.prototype.hasOwnProperty.call(value, "unread");
+    if (hasUnread) wanted.push("unread");
+    keys(value, wanted, name);
+    if (!hasUnread) return;
+
+    // KEN-6325 sends up to eight source summaries and one overflow summary.
+    if (!Array.isArray(value.unread) || value.unread.length === 0 || value.unread.length > 9) fail(name);
+    for (var source of value.unread) {
+        if (typeof source !== "string" || source.length === 0 || Array.from(source).length > 160
+                || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(source)) fail(name);
+    }
+}
+
 // Both the package reader and the two wire endpoints use these judges.
 function ownerAsksPage(page, view, cursor, wire) {
-    keys(page, ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"], "owner-asks-page");
+    ownerAsksKeys(page, ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"], "owner-asks-page");
     if (page.v !== 1 || !printable(page.homeId, 1, 128) || !printable(page.revision, 1, 128)
             || !instant(page.observedAt) || !Number.isSafeInteger(page.activeCount) || page.activeCount < 0
             || !Number.isSafeInteger(page.snoozedCount) || page.snoozedCount < 0
@@ -187,7 +201,7 @@ function ownerAsksSnapshot(value) {
         keys(value, ["kind", "cause"], "owner-asks-unavailable");
         if (!printable(value.cause, 1, 200)) fail("owner-asks-unavailable");
     } else if (value.kind === "ready") {
-        keys(value, ["kind", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "active", "snoozed",
+        ownerAsksKeys(value, ["kind", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "active", "snoozed",
             "activeCursor", "activeNextCursor", "snoozedCursor", "snoozedNextCursor"], "owner-asks-ready");
         for (var view of ["active", "snoozed"]) {
             if (!(value[view + "Cursor"] === null || printable(value[view + "Cursor"], 1, 200))) fail("owner-asks-cursor");

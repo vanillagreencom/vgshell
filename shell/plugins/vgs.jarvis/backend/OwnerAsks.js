@@ -193,10 +193,13 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         }
         firstReadRetries = 0;
         report(token, "list", null);
+        // Source summaries describe the shared collection, so publish them once.
+        const unread = a.unread ?? s.unread;
         show({ kind: "ready", homeId: a.homeId, revision: a.revision, observedAt: a.observedAt,
             activeCount: a.activeCount, snoozedCount: a.snoozedCount, active: a.rows, snoozed: s.rows,
             activeCursor: cursors.active, activeNextCursor: a.nextCursor,
-            snoozedCursor: cursors.snoozed, snoozedNextCursor: s.nextCursor });
+            snoozedCursor: cursors.snoozed, snoozedNextCursor: s.nextCursor,
+            ...(unread === undefined ? {} : { unread }) });
     }
 
     function refresh(first = true) {

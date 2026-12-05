@@ -1114,6 +1114,7 @@ FocusScope {
                     height: Math.max(askCount.implicitHeight, askControls.height)
                     Label {
                         id: askCount
+                        visible: !unreadNotice.visible || root.asksState.activeCount > 0
                         width: parent.width - askControls.width - Theme.stack.group
                         anchors.verticalCenter: parent.verticalCenter
                         role: "bodyStrong"
@@ -1158,6 +1159,16 @@ FocusScope {
                     text: visible ? root.asksState.cause : ""
                     linkText: "Refresh"
                     onActivated: root.refreshAsks()
+                }
+                Label {
+                    id: unreadNotice
+                    objectName: "askUnreadNotice"
+                    visible: root.asksReady && root.asksState.unread !== undefined
+                    width: parent.width
+                    role: "hint"
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: visible ? "Couldn't read: " + root.asksState.unread.join(", ") : ""
                 }
                 Callout {
                     visible: text !== ""

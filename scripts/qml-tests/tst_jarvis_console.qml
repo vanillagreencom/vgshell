@@ -153,6 +153,33 @@ Item {
             ShortcutLabels.names = root.savedShortcutNames;
         }
 
+        function test_needs_you_shows_partial_rows_data() {
+            return [
+                { tag: "complete-empty", partial: false, row: false },
+                { tag: "partial-empty", partial: true, row: false },
+                { tag: "partial-with-row", partial: true, row: true }
+            ];
+        }
+        function test_needs_you_shows_partial_rows(data) {
+            const source = "ssh:vg-control · project-list · registration-unreadable unreadable";
+            const rows = data.row ? [ask("partial-ask", "Choose a title for the reading shelf.")] : [];
+            showAsks(jarvisConsole, rows, shell => {
+                if (data.partial) shell.status.values.ownerAsks.unread = [source];
+            });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the list");
+            const notice = findChild(jarvisConsole, "askUnreadNotice");
+            compare(notice.visible, data.partial);
+            if (data.partial) {
+                compare(notice.textFormat, Text.PlainText);
+                verify(notice.text.includes(source));
+                compare(notice.lineCount, 1);
+            }
+            const words = displayedTextItems(jarvisConsole).map(displayedText);
+            compare(words.includes("0 waiting for you"), !data.partial);
+            verify(!words.includes("Your asks are unavailable"));
+            compare(askRow(jarvisConsole, "partial-ask") !== undefined, data.row);
+        }
+
         // An open from Jarvis's reply card names its answer: the console
         // puts the answer's top under the top fade band and marks it, not
         // at the end, where a newest answer taller than the view ends.

@@ -109,6 +109,20 @@ function client(extra = {}) {
     return { owner, snapshots, answers, logs, time, current: () => snapshots[snapshots.length - 1] };
 }
 (async () => {
+    // The partial page captured in KEN-6325.
+    const partialPage = { v: 1, homeId: "home-id", revision: "example-revision", observedAt: "2026-12-05T10:49:17+00:00",
+        activeCount: 0, snoozedCount: 0, rows: [], nextCursor: null, complete: true,
+        unread: ["ssh:vg-control · project-list · registration-unreadable unreadable"] };
+    assert.deepEqual(plain(Protocol.ownerAsksPage(partialPage, "active", null)), partialPage);
+    const { unread, ...clearPage } = partialPage;
+    assert.deepEqual(plain(Protocol.ownerAsksPage(clearPage, "active", null)), clearPage);
+    const summaries = [...Array(8).fill("🦉".repeat(160)), "1 more unread destinations"];
+    assert.deepEqual(plain(Protocol.ownerAsksPage({ ...partialPage, unread: summaries }, "active", null)).unread, summaries);
+    for (const malformed of [[], [3], ["🦉".repeat(161)], Array(10).fill("Unavailable source")]) {
+        assert.throws(() => Protocol.ownerAsksPage({ ...partialPage, unread: malformed }, "active", null), /protocol=owner-asks-page$/);
+    }
+    assert.throws(() => Protocol.ownerAsksPage({ ...partialPage, unknown: true }, "active", null), /protocol=shape-owner-asks-page$/);
+
     const folder = home("first", 7), c = client();
     await c.owner.setHome(folder);
     assert.equal(c.current().kind, "ready");
@@ -175,6 +189,22 @@ function client(extra = {}) {
     control("--mode", folder, "ready"); await c.owner.refresh();
     const accepted = c.current();
     const envelope = { v: 1, gen: 0, revision: "a".repeat(64) };
+    let packagePage = partialPage;
+    const partial = client({ run: async (_file, argv) => ({ kind: "exited", code: 0, stderr: "", stdout: JSON.stringify(
+        argv.includes("snoozed") ? { ...packagePage, rows: [] } : packagePage) }) });
+    try {
+        await partial.owner.setHome(folder);
+        for (const page of [partialPage, { ...clearPage, unread, activeCount: 1, rows: [accepted.active[0]] }, clearPage]) {
+            packagePage = page;
+            await partial.owner.refresh();
+            const frame = JSON.stringify({ ...envelope, type: "owner-asks", snapshot: partial.current() });
+            const snapshot = plain(Protocol.accept(frame, "daemon").snapshot);
+            assert.equal(snapshot.kind, "ready");
+            assert.deepEqual(snapshot.active, plain(page.rows));
+            assert.deepEqual(snapshot.unread, page.unread);
+        }
+    } finally { await partial.owner.close(); }
+
     for (const [direction, frame] of [
         ["shell", { type: "intent", intent: "owner-asks-refresh" }],
         ["shell", { type: "intent", intent: "owner-asks-page", view: "active", cursor: null, expectedRevision: accepted.revision }],
