@@ -408,7 +408,7 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
       ((packaging_status == 0)) || exit "$packaging_status"
       # Graphical runners own their output declarations before world entry.
       if [[ $1 == scripts/qml-smoke.sh ]]; then
-        VGS_OPEN_SPLIT_PATHS="$open_split_paths" "$@"
+        VGS_OPEN_SPLIT_PATHS="$open_split_paths" VGS_OPEN_SPLIT_BASE="$open_split_base" "$@"
       else
         "$@"
       fi
@@ -2578,7 +2578,7 @@ PY_COMMENT
 # The row records bind their inputs in it too, so --list reads it as well.
 pass_tree="$(worktree_tree)"
 unset VGS_VALIDATE_CHANGED
-open_split_paths=""
+open_split_paths="" open_split_base=""
 text_only=false
 comment_text=false
 comment_affected=()
@@ -2587,13 +2587,15 @@ smoke_scoped=false
 affected=()
 for i in "${!rows[@]}"; do affected[i]=true; done
 if [[ -n $change_base ]]; then
+  open_split_base=unread
+  [[ ! $base_commit =~ ^[0-9a-f]{40}$ ]] || open_split_base="$base_commit"
   paths_file="$(scratch_file)"
   if ! git diff --name-only --no-renames -z "$change_base" -- >"$paths_file" ||
      ! git ls-files -z --others --exclude-standard >>"$paths_file"; then
     echo 'validate: selection=full reason=diff-unreadable' >&2
   else
     mapfile -d '' -t changed_paths <"$paths_file"
-    if [[ $full_scope != true && $pass_tree != unreadable ]]; then open_split_paths="$paths_file"; fi
+    if [[ $pass_tree != unreadable ]]; then open_split_paths="$paths_file"; fi
     full=false
     # Classify the complete diff before a restack can narrow its paths.
     # D100 exempts documentation and displayed text from product checks.
@@ -2918,8 +2920,8 @@ smoke_digests_read() {
       [[ -n ${closure[$member]-} ]] || continue
       [[ -n ${smoke_row_globs[$member]+set} ]] || continue 2
       if [[ $member == open-split ]]; then
-        [[ -n $timing_scope ]] || continue 2
-        lines+="open-split-scope=$timing_scope"$'\n'
+        [[ -n $timing_scope && $open_split_base =~ ^[0-9a-f]{40}$ ]] || continue 2
+        lines+="open-split-scope=$timing_scope open-split-base=$open_split_base"$'\n'
       fi
       lines+="${direct[$member]-}"
     done

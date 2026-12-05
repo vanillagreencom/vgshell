@@ -196,6 +196,51 @@ class TimingScope(unittest.TestCase):
             self.assertEqual(split.timing_scope(Path(scratch), inputs), "unknown")
 
 
+class PowerPair(unittest.TestCase):
+    def test_the_sampled_base_sets_each_opening_budget(self):
+        def sample(sync, content, pressure="0.0"):
+            return {"missing": [], "cpu_some_pct": pressure, "open": {
+                "sync_ms": sync, "first_content_ms": content,
+            }}
+
+        before, after = sample(198, 59), sample(209, 62)
+        cases = (
+            ("first", 207, (227, 73)),
+            ("reopen-1", 226, (233, 111)),
+            ("reopen-2", 309, (233, 111)),
+        )
+        for phase, observed, expected in cases:
+            with self.subTest(phase=phase):
+                sync, content = split.power_pair(phase, "2.8", [before, sample(observed, 61, "0.1"), after])
+                self.assertEqual(sync, ("sync", observed, expected[0], 198, 209, "0.0", "0.1", "0.0"))
+                self.assertEqual(content, ("first_content", 61, expected[1], 59, 62, "0.0", "0.1", "0.0"))
+
+        wide_after = sample(238, 62)
+        sync, _ = split.power_pair("first", "2.8", [before, sample(230, 61), wide_after])
+        self.assertEqual(sync[2], 278)
+
+    def test_power_command_distinguishes_unmeasured_from_unread(self):
+        cases = (
+            (("2.8", "2.8", "2.8"), 202, 0),
+            (("2.9", "2.9", "2.9"), 202, 77),
+            (("0.0", "0.2", "0.0"), 202, 77),
+            (("0.0", "unread", "0.0"), 202, 2),
+            (("0.0", "0.0", "0.0"), None, 2),
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            paths = [Path(scratch) / name for name in ("before", "candidate", "after")]
+            for pressures, measured, status in cases:
+                with self.subTest(pressures=pressures, measured=measured):
+                    for path, pressure, sync in zip(paths, pressures, (198, measured, 209)):
+                        path.write_text(json.dumps({"missing": [], "cpu_some_pct": pressure,
+                                                    "open": {"sync_ms": sync, "first_content_ms": 59}}))
+                    result = subprocess.run(
+                        [sys.executable, "-B", str(ROOT / "scripts/smoke/open-split.py"), "power-pair", "first",
+                         "2.8", *map(str, paths)], capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+
+
 class Reading(unittest.TestCase):
     def test_a_summoned_window_splits_each_part(self):
         log = Log(self)

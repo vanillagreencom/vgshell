@@ -52,7 +52,13 @@
 # and first_content_ms, derived from the spread beside the table. harness.sh's
 # latency_pressure_check judges each figure by the world CPU pressure over
 # its open: an open above latency_pressure_limit is not measured, and one
-# whose pressure is unread fails. Add Widget with 50 ms added during its
+# whose pressure is unread fails. In scoped validation Power uses two
+# openings of the selected base around the candidate in the same world.
+# The matched Home trace VGS-2826-trace-1796436192-29813 at 1x and 0.0%
+# pressure passed unchanged Power and refused 100 ms planted in its
+# attachment on all three sync checks. A checkout without an explicit
+# validation base compares against HEAD. A bare export uses the table.
+# Add Widget with 50 ms added during its
 # first build must exceed its sync ceiling at or below that pressure. A
 # System copy whose FirstView builds every part before its first frame
 # must also exceed a ceiling. A System copy with 300 ms planted during
@@ -274,13 +280,6 @@ open_split_check_time() { # NAME MS CPU_SOME_PCT CEILING SCOPE
         $(latency_pressure_verdict "$ms" "$pressure" "$ceiling") == over ]]; then
     printf '  latency_%s_ms=%s budget_ms=%s cpu_some_pct=%s result=over-untouched\n' \
       "$name" "$ms" "$ceiling" "$pressure"
-  # Jarvis decision 1796411475-4172940-5614: main also exceeds the
-  # Power bounds. Preserve the figures while the base-relative judge
-  # replaces this temporary budget exception.
-  elif [[ $name == pane-power_* &&
-          $(latency_pressure_verdict "$ms" "$pressure" "$ceiling") == over ]]; then
-    printf '  latency_%s_ms=%s budget_ms=%s cpu_some_pct=%s result=over-power-advisory\n' \
-      "$name" "$ms" "$ceiling" "$pressure"
   else
     latency_pressure_check open-split "$name" "$ms" "$pressure" "$ceiling"
   fi
@@ -298,7 +297,7 @@ open_split_check_times() { # PLACE OPEN [READING_JSON [PATHS_FILE [PRESSURE]]]
   fi
   pressure="${5-}"
   if [[ -z $pressure ]]; then pressure="$(open_split_pressure "$reading")" || pressure=unread; fi
-  if [[ $pressure == 0.0 && -n $paths && ${#plugins[@]} -gt 4 ]]; then
+  if [[ $place != pane-power && $pressure == 0.0 && -n $paths && ${#plugins[@]} -gt 4 ]]; then
     plugins=("${plugins[@]:4}")
     scope="$(python3 -B "$open_split_py" timing-scope "$paths" \
       "${open_split_common_inputs[@]}" "${plugins[@]/#/shell/plugins/}")" || scope=unknown
@@ -373,7 +372,7 @@ CASES
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
   local place="$1" open="$2"
   if open_split_read "$place" "$open" "$3" "$4" "$5"; then
-    open_split_check_times "$place" "$open"
+    [[ ${open_split_power_capture:-false} == true ]] || open_split_check_times "$place" "$open"
   fi
   expect "open-split: $place $open: the first frame shows the settled content and its focus target" held \
     open_split_content "$open_split_offset" "$3" "$4" "$6"
@@ -487,6 +486,56 @@ open_split_pane() { # PLACE PANE HOLDER
   expect "open-split: $1: System closes" ok ipc shell hide window vgs.system
 }
 
+# Power starts a fresh shell for each leg in the same fixture world.
+# The candidate sits between two copies of the selected validation base.
+open_split_power() {
+  local archived="$qml_smoke_attempt/open-split-base" revision leg phase
+  local open_split_tree="$open_split_tree" open_split_power_capture=true
+  if [[ -z ${qml_smoke_power_base:-} ]]; then
+    printf 'open-split: place=pane-power comparison=unavailable\n'
+    open_split_power_capture=false
+    open_split_pane pane-power vgs.power vgs.vpn
+    return
+  fi
+  if ! read -r revision <"$archived/revision" || [[ $revision != "$qml_smoke_power_base" ]]; then
+    fail "open-split: pane-power: unread base $qml_smoke_power_base"
+    return 1
+  fi
+  for leg in power-base-before pane-power power-base-after; do
+    open_split_tree="$sandbox/tree-$leg"
+    if [[ $leg == pane-power ]]; then
+      copy_tree "$leg" || return 1
+    else
+      copy_tree "$leg" "$archived" &&
+        tree_smoke_observer "$source_repo" "$open_split_tree" || return 1
+    fi
+    python3 -B "$open_split_py" prepare "$open_split_tree" || return 1
+    printf 'open-split: power-leg=%s base=%s load1=%s\n' "$leg" "$revision" "$(load_average)"
+    open_split_pane "$leg" vgs.power vgs.vpn || return 1
+  done
+  for phase in first reopen-1 reopen-2; do
+    open_split_power_phase "$phase" "$revision"
+  done
+}
+
+open_split_power_phase() { # PHASE REVISION
+  local phase="$1" revision="$2" comparison metric ms budget before after pressure status=0
+  local before_pressure after_pressure
+  comparison="$(python3 -B "$open_split_py" power-pair "$phase" "$latency_pressure_limit" \
+      "$open_split_out/power-base-before-$phase.json" "$open_split_out/pane-power-$phase.json" \
+      "$open_split_out/power-base-after-$phase.json")" || status=$?
+  case "$status" in
+    0) ;;
+    77) not_measured open-split "pane-power-$phase-unmatched-pressure"; return ;;
+    *) fail "open-split: pane-power $phase: unread comparison against $revision"; return ;;
+  esac
+  while read -r metric ms budget before after before_pressure pressure after_pressure; do
+    printf 'open-split: place=pane-power open=%s metric=%s base=%s before_ms=%s after_ms=%s pressure=%s,%s,%s\n' \
+      "$phase" "$metric" "$revision" "$before" "$after" "$before_pressure" "$pressure" "$after_pressure"
+    latency_pressure_check open-split "pane-power_${phase}_$metric" "$ms" "$pressure" "$budget"
+  done <<<"$comparison"
+}
+
 # The fixture copies the harness tree, $repo, which carries the probe and
 # the Jarvis fixture world; $source_repo is the checkout and carries neither.
 open_split_jarvis() {
@@ -535,7 +584,7 @@ if open_split_shell system-displays "$open_split_tree"; then
   open_split_place system-displays window vgs.system window open_split_system_open open_split_system_close || true
 fi
 open_split_pane pane-vpn vgs.vpn vgs.displays || true
-open_split_pane pane-power vgs.power vgs.vpn || true
+open_split_power || fail "open-split: the Power pane comparison could not run"
 open_split_pane pane-displays vgs.displays vgs.power || true
 if open_split_shell add-widget "$open_split_tree"; then
   open_split_place add-widget window vgs.bar window open_split_widget_open open_split_widget_close || true

@@ -419,6 +419,29 @@ fi
 if [[ -z ${qml_smoke_attempt:-} ]]; then
   # smoke_outcomes reads the attempts' row records.
   source "$repo/scripts/smoke/row-inputs.sh"
+  # Power compares against the validation base in the same smoke world.
+  # Export outside the fence and use the attempt output already mounted.
+  qml_smoke_open_split_base() {
+    local stage top
+    qml_smoke_power_base="${VGS_OPEN_SPLIT_BASE:-}"
+    if [[ -z $qml_smoke_power_base ]]; then
+      # Full and standalone checkout runs use their own committed tree.
+      [[ $source_tree == "$repo" ]] || return 0
+      top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || return 0
+      [[ $top == "$repo" ]] || return 0
+      qml_smoke_power_base="$(git -C "$repo" rev-parse --verify HEAD)" || return 1
+    fi
+    [[ $qml_smoke_power_base =~ ^[0-9a-f]{40}$ ]] || return 1
+    source "$repo/scripts/smoke/tree.sh" || return 1
+    stage="$(mktemp -d "$qml_smoke_attempt/.open-split-base.XXXXXXXX")" || return 1
+    tree_export "$repo" "$qml_smoke_power_base" "$stage" || return 1
+    # The harness removes theme targets so they cannot reload host apps.
+    [[ -d $stage/themes && ! -L $stage/themes ]] || return 1
+    rm -rf -- "${stage:?}/themes/targets" &&
+      mkdir -- "$stage/themes/targets" &&
+      printf '%s\n' "$qml_smoke_power_base" >"$stage/revision" &&
+      mv -T -- "$stage" "$qml_smoke_attempt/open-split-base"
+  }
   # qml_smoke_end_world reads the attempt fence's owner through it.
   source "$repo/scripts/smoke/reap.sh"
   # Only private bookkeeping is written here. The world owns validation and
@@ -649,6 +672,13 @@ PY
         printf 'qml-smoke: open-split-scope=unreadable\n' >&2
       fi
     fi
+    qml_smoke_power_base=""
+    if [[ " ${qml_smoke_pending[*]} " == *" open-split "* ]] &&
+       ! qml_smoke_open_split_base; then
+      printf 'qml-smoke: open-split-base=unreadable base=%s\n' "${qml_smoke_power_base:-unread}" >&2
+      qml_smoke_status=1
+      break
+    fi
     smoke_hold_dir="$qml_smoke_attempt"
     if ! touch -- "$smoke_hold_dir/vgs-smoke-hold" "$smoke_hold_dir/vgs-smoke-turn"; then
       printf 'qml-smoke: status=not-measured missing=smoke-hold cause=create-failed path=%s\n' "$smoke_hold_dir" >&2
@@ -667,7 +697,7 @@ PY
     if ((qml_smoke_cancel_status == 0)); then
       printf '%s\n' "${EPOCHREALTIME/./}" >"$qml_smoke_attempt/started-us"
       env --default-signal=INT,QUIT "$repo/scripts/smoke/gpu-fence.sh" --fresh "${world_args[@]}" --out "$qml_smoke_attempt" \
-        "$BASH" -c 'qml_smoke_attempt=$1; qml_smoke_completion=$2; smoke_hold_dir=$3; qml_smoke_idle_secs=$4; shift 4; source "$@"' "$self" "$qml_smoke_attempt" "$qml_smoke_completion" "$smoke_hold_dir" "$qml_smoke_idle_secs" "$self" \
+        "$BASH" -c 'qml_smoke_attempt=$1; qml_smoke_completion=$2; smoke_hold_dir=$3; qml_smoke_idle_secs=$4; qml_smoke_power_base=$5; shift 5; source "$@"' "$self" "$qml_smoke_attempt" "$qml_smoke_completion" "$smoke_hold_dir" "$qml_smoke_idle_secs" "$qml_smoke_power_base" "$self" \
         "${argv[@]}" --rows "$qml_smoke_next" --log-dir "$smoke_log_dir" >&"$qml_smoke_log_fd" 2>&1 {qml_smoke_log_fd}>&- &
       qml_smoke_fence_pid=$!
       # The watcher holds no writer of the run log, whose reader ends at EOF.
