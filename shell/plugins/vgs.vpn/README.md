@@ -97,7 +97,7 @@ While the block holds after a drop, the flyout and the VPN section show a red no
 
 Reconnect, in the dropped profile's opened row, connects the profile again and keeps the block in place while it retries. Turn VPN off or the profile's switch ends the block.
 
-When your network asks you to sign in, the VPN pauses. Use **Sign in** in Network to open the network's page. The kill switch allows DNS, HTTP and HTTPS outside the VPN for up to five minutes. The VPN reconnects when NetworkManager confirms internet access or the five minutes end, whichever comes first.
+When your network asks you to sign in, the VPN pauses. Use **Sign in** in Network to open the network's page. The kill switch allows DNS, HTTP and HTTPS outside the VPN for up to five minutes. The VPN reconnects when NetworkManager confirms internet access or the five minutes end, whichever comes first. On a network that asks you to sign in and then reports Limited, the VPN does not pause: turn the VPN off with its switch, sign in, then turn it back on.
 
 Only the profile's switch in VGS, Turn VPN off in that notice and the kill switch's own off command turn the VPN off on purpose. A drop, nmcli in a terminal or nm-applet's switch leaves the block in place. So does a connect that NetworkManager does not complete: the block holds until the VPN connects or you turn it off in VGS.
 
