@@ -971,6 +971,9 @@ expect_poll "a later apply of that package that succeeds clears its failed targe
 # pointer and clicks nothing. The vgs item is the target: the scroll
 # leaves it drawn whole, and a click on it applies vgs.
 click_plant="$sandbox/click-plant"
+# The planted refusals need only a few readings of a deliberately
+# unreachable state. Shorten the control bound inside those fixtures.
+local themes_pointer_control_bound_ms=400
 planted_click() {
   scroll_themes 0 || return 1
   rm -f -- "$click_plant" || return 1
@@ -978,7 +981,9 @@ planted_click() {
     source "$sandbox/planted-hover.sh" || exit 1
     case "$1" in
       real) smoke_poll_scope=$((smoke_poll_scope + 1)) ;;
-      single-read) source "$sandbox/point-item-single-read.sh" || exit 1 ;;
+      single-read)
+        smoke_control_poll_bound_ms=$themes_pointer_control_bound_ms
+        source "$sandbox/point-item-single-read.sh" || exit 1 ;;
       *) echo "planted_click: refused: mode=$1" >&2; exit 1 ;;
     esac
     hover() {
@@ -1034,7 +1039,10 @@ fi
 if vgs_rect="$(ipc smoke itemGeometry panel vgs.themes NavigationRow vgs)" && [[ $vgs_rect != absent ]] \
   && smoke_rect="$(ipc smoke itemGeometry panel vgs.themes NavigationRow smoke)" && [[ $smoke_rect != absent ]]; then
   read -r vx vy < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); sx,sy=json.loads(sys.argv[2])[:2]; print(int(x+w/2-sx), int(y+h/2-sy))' "$vgs_rect" "$smoke_rect")
-  if (themes_click_item NavigationRow smoke "$vx" "$vy"); then
+  if (
+    smoke_control_poll_bound_ms=$themes_pointer_control_bound_ms
+    themes_click_item NavigationRow smoke "$vx" "$vy"
+  ); then
     fail "click_item clicked for the smoke row at the vgs row's centre"
   else
     ok "click_item clicks nothing at a point the smoke row does not report the pointer over"
@@ -1052,9 +1060,11 @@ fi
 # smoke_poll_scope, as a click's lookup scope does, so the click waits the
 # late readings out and clicks. With SHELL `control` it is a control's
 # subshell, where smoke_poll_tries gives the polls
-# smoke_control_poll_bound_ms, so the click stops first and clicks nothing.
-# Each reading appends one byte to $late_reads_file.
-late_reads=$((smoke_control_poll_bound_ms / 100 + 10))
+# the fixture's short control bound, so the click stops first and clicks
+# nothing. Keep the plant through the four 100 ms pointer polls and the
+# extra pointer read in themes_click_item's failure diagnostic. That
+# also covers the two 200 ms item polls. Each read appends one byte.
+late_reads=$((themes_pointer_control_bound_ms / 100 + 1))
 late_reads_file="$sandbox/late-reads"
 late_click() {
   case $1 in
@@ -1063,7 +1073,11 @@ late_click() {
   esac
   : >"$late_reads_file" || return 1
   (
-    if [[ $1 == row ]]; then smoke_poll_scope=$((smoke_poll_scope + 1)); fi
+    # A row with a missing scope must hit the same bound as the control.
+    smoke_control_poll_bound_ms=$themes_pointer_control_bound_ms
+    if [[ $1 == row ]]; then
+      smoke_poll_scope=$((smoke_poll_scope + 1))
+    fi
     eval "late_$(declare -f "$2")" || exit 1
     eval "$2() { printf . >>\"\$late_reads_file\"; if (( \$(stat -c %s -- \"\$late_reads_file\") <= late_reads )); then echo $3; else late_$2 \"\$@\"; fi; }" || exit 1
     click_row "$4"
