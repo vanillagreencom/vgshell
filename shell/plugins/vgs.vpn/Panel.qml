@@ -12,7 +12,7 @@ Item {
 
     property var shell: null
     property var payload: ({})
-    readonly property Item initialFocus: body.initialFocus
+    readonly property Item initialFocus: layout.scrollArea.focusProxy
 
     implicitWidth: Theme.size.panel.lg
     implicitHeight: layout.implicitHeight
@@ -37,6 +37,7 @@ Item {
         container: "panel"
         fitToContent: true
         maximumHeight: Theme.size.panel.maxHeight
+        Component.onCompleted: scrollArea.keyboardScroll = true
         title: "VPN"
         subtitle: [
             Label {

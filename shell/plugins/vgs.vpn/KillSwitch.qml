@@ -3,8 +3,8 @@ import qs.Commons
 import qs.Ui
 import "VpnLogic.js" as Logic
 
-// The kill switch (D129), in the flyout and in System Settings: Enabled
-// and, while it is on, Allow local network under
+// The kill switch (D129), in the flyout and in System Settings: block traffic
+// and, while it is on, Local network under
 // it, which the service writes into the state file as kill-switch=block,
 // block-lan or off over IPC. Until the `vpn-kill-switch` system step is
 // set up, Set up stands in the switch's place and runs the step through
@@ -34,10 +34,11 @@ Section {
         objectName: "vpn-kill-switch-field"
         width: parent.width
         inline: true
-        label: "Enabled"
-        info: "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nTurning the VPN off elsewhere keeps the block.\nThe block stays active when VGS closes and after a restart.\nIt works only with WireGuard profiles.\nTurn on Allow local network to use containers and virtual machines."
+        label: "Block on VPN drop"
+        info: "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nTurning the VPN off elsewhere keeps the block.\nThe block stays active when VGS closes and after a restart.\nIt works only with WireGuard profiles.\nTurn on Local network to use containers and virtual machines."
+            + (root.view.setup ? "\n" + root.view.hint + "." : "")
             + (root.view.countInfo === "" ? "" : "\n" + root.view.countInfo)
-        hint: root.view.tone === "" ? root.view.hint : ""
+        hint: !root.view.setup && root.view.tone === "" ? root.view.hint : ""
         error: root.view.tone === "danger" ? root.view.hint : ""
 
         RowAction {
@@ -65,8 +66,8 @@ Section {
         width: parent.width
         visible: root.view.lanShown
         inline: true
-        label: "Allow local network"
-        hint: Logic.KILL_LAN_HINT
+        label: "Local network"
+        info: Logic.KILL_LAN_HINT + "."
 
         Switch {
             objectName: "vpn-kill-switch-lan"

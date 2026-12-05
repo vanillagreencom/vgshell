@@ -147,13 +147,26 @@ Item {
             compare(row(root.home).iconName, "shield-check");
             compare(row(root.office).iconName, "shield");
             verify(named("vpn-updates") !== null, "the Updates section shows");
-            verify(named("vpn-import-hint") !== null, "the import hint shows");
+            verify(named("vpn-import-hint") === null, "the import explanation is not a separate hint");
             verify(named("vpn-empty") === null, "no empty state with profiles");
             const profilesSection = named("vpn-profiles");
             const info = semanticLabelItems(profilesSection).find(item => item.info !== "") || null;
             verify(info !== null, "the Profiles section has its info button");
+            verify(info.info.indexOf("WireGuard .conf") !== -1 && info.info.indexOf("OpenVPN .ovpn") !== -1);
             compare(info.title, profilesSection.infoTitle);
             verify(info.title !== profilesSection.title, "the dialog is titled apart from the section");
+        }
+
+        function test_nord_heading_accounts_for_the_import_actions() {
+            open(paneComponent, root.payload(root.standIn));
+            const heading = find(named("vpn-nord-section"), item => item instanceof SectionHeader);
+            verify(heading !== null);
+            const importRow = named("vpn-import").parent;
+            tryVerify(() => {
+                const actionBottom = importRow.mapToItem(view, 0, importRow.height).y - Math.floor(Theme.inkBelow(importRow));
+                const headingTop = heading.mapToItem(view, 0, heading.topPadding + Math.floor(heading.titleCapTop)).y;
+                return Math.abs(headingTop - actionBottom - Theme.stack.heading) <= 1;
+            }, 1000, "the NordVPN heading leaves the shared gap below the import actions");
         }
 
         // An expanded profile shows its details; connected, its address.
@@ -536,6 +549,20 @@ Item {
             keyClick(Qt.Key_Return);
             compare(lastIpc(), { kind: "profile-down", id: held });
             verify(named("vpn-profile-toggle:" + held).activeFocus, "the focus waits on the held profile's switch");
+        }
+
+        function test_flyout_keyboard_can_scroll_below_the_fold() {
+            open(panelComponent, root.payload(root.standIn));
+            view.height = 260;
+            const scroll = find(view, item => item instanceof ScrollArea);
+            verify(scroll !== null);
+            tryVerify(() => scroll.contentHeight > scroll.height);
+            const entry = view.panel.initialFocus;
+            entry.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_End);
+            tryVerify(() => scroll.contentY > 0);
+            keyClick(Qt.Key_Home);
+            tryCompare(scroll, "contentY", 0);
         }
 
         // The flyout: no Remove, no Updates, no empty state.

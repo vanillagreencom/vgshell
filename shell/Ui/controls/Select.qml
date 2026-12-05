@@ -72,6 +72,7 @@ T.AbstractButton {
     property var model: []
     property int currentIndex: 0
     property string textRole: ""
+    property bool searchable: false
     property string disabledReason: ""
     readonly property DisabledReason lock: lockState
     readonly property int count: Array.isArray(model) ? model.length : 0
@@ -109,6 +110,22 @@ T.AbstractButton {
     readonly property real sidePadding: Theme.controlPadding(Theme.textField.paddingX, Theme.textField.radius, Math.max(Theme.textField.height, height), shown.lineBox)
     // The open list's frame (MenuList).
     readonly property alias frame: listFrame
+    property string searchText: ""
+    readonly property var searchRows: {
+        if (!searchable) return [];
+        const query = searchText.trim().toLocaleLowerCase();
+        const rows = [];
+        for (let i = 0; i < count; ++i)
+            if (textAt(i).toLocaleLowerCase().indexOf(query) !== -1) rows.push(i);
+        return rows;
+    }
+    function sourceIndex(index) { return searchable ? (searchRows[index] ?? -1) : index; }
+    onSearchRowsChanged: {
+        if (!list.visible) return;
+        listFrame.plate.rebuilt();
+        entries.highlightIndex = searchRows.length > 0 ? 0 : -1;
+        entries.positionViewAtBeginning();
+    }
 
     // Whether the entry at INDEX draws the entry action's button.
     function actionAt(index) {
@@ -151,11 +168,13 @@ T.AbstractButton {
         listFrame.plate.snap();
         entries.actionFocused = false;
         entries.pressedAction = -1;
-        entries.highlightIndex = currentIndex;
+        if (searchable) searchText = "";
+        const index = searchable ? searchRows.indexOf(currentIndex) : currentIndex;
+        entries.highlightIndex = searchable && index < 0 ? 0 : index;
         list.visible = true;
-        if (currentIndex >= 0 && currentIndex < count) entries.positionViewAtIndex(currentIndex, ListView.Contain);
+        if (index >= 0 && index < entries.count) entries.positionViewAtIndex(index, ListView.Contain);
         else entries.positionViewAtBeginning();
-        entries.forceActiveFocus();
+        if (!searchable) entries.forceActiveFocus();
         opened();
     }
 
@@ -186,7 +205,7 @@ T.AbstractButton {
         count: root.count
         currentIndex: root.currentIndex
         wrap: false /* closed select */
-        labelAt: index => root.textAt(index)
+        labelAt: root.searchable ? null : index => root.textAt(index)
         onMoved: index => root.choose(index)
         onActivated: root.openList()
     }
@@ -237,7 +256,7 @@ T.AbstractButton {
         // The field's width, a quiet one's at least a plain one's, never wider
         // than the output's room.
         implicitWidth: Math.max(1, OverlayState.widthFor(root, root.quiet ? Math.max(root.width, Theme.size.panel.sm / 2) : root.width))
-        implicitHeight: Math.max(1, Math.min(Theme.menu.maxHeight, entries.contentHeight) + listFrame.chrome)
+        implicitHeight: Math.max(1, Math.min(Theme.menu.maxHeight, entries.contentHeight + searchHeader.height) + listFrame.chrome)
         onVisibleChanged: root.share(visible)
 
         DismissScope {
@@ -250,14 +269,14 @@ T.AbstractButton {
 
                 ListView {
                     id: entries
-                    model: root.model
+                    model: root.searchable ? root.searchRows : root.model
                     clip: true
                     // A vertical ListView sets each entry's x to 0; its side
                     // margins stand the entries at the frame's inset (a run
                     // under qmltestrunner, Qt 6.12).
                     leftMargin: listFrame.rowInset
                     rightMargin: listFrame.rowInset
-                    focus: true
+                    focus: !root.searchable
                     // openNav owns the keys.
                     keyNavigationEnabled: false
                     boundsBehavior: Flickable.StopAtBounds
@@ -288,11 +307,11 @@ T.AbstractButton {
                         // Up and Down take the keyboard back to the entry even
                         // at the list's end, where the highlight stays put.
                         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) entries.actionFocused = false;
-                        if (root.actionAt(entries.highlightIndex) && event.modifiers === Qt.NoModifier) {
+                        if (root.actionAt(root.sourceIndex(entries.highlightIndex)) && event.modifiers === Qt.NoModifier) {
                             if (event.key === Qt.Key_Right && !entries.actionFocused) { entries.actionFocused = true; event.accepted = true; return; }
                             if (event.key === Qt.Key_Left && entries.actionFocused) { entries.actionFocused = false; event.accepted = true; return; }
                             if (entries.actionFocused && [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(event.key) !== -1) {
-                                root.pressAction(entries.highlightIndex);
+                                root.pressAction(root.sourceIndex(entries.highlightIndex));
                                 event.accepted = true;
                                 return;
                             }
@@ -306,18 +325,19 @@ T.AbstractButton {
                         wrap: false /* open select */
                         viewHeight: entries.height
                         rowHeight: Theme.menu.item.height
-                        labelAt: index => root.textAt(index)
+                        labelAt: index => root.textAt(root.sourceIndex(index))
                         cursor: listFrame.plate
                         onMoved: index => {
                             entries.highlightIndex = index;
                             entries.positionViewAtIndex(index, ListView.Contain);
                         }
-                        onActivated: index => root.choose(index)
+                        onActivated: index => root.choose(root.sourceIndex(index))
                     }
 
                     delegate: MenuItem {
                         id: entry
                         required property int index
+                        readonly property int sourceIndex: root.sourceIndex(index)
 
                         // The scroll bar's strip. A delegate that outlives its
                         // list while it tears down reads none.
@@ -326,13 +346,13 @@ T.AbstractButton {
                         width: ListView.view.width - 2 * listFrame.rowInset
                         leftPadding: root.sidePadding - listFrame.inset
                         barRoom: entry.gutter + (action.visible ? action.width + spacing : 0)
-                        text: root.textAt(index)
-                        iconName: root.iconAt(index)
-                        checked: index === root.currentIndex
+                        text: root.textAt(sourceIndex)
+                        iconName: root.iconAt(sourceIndex)
+                        checked: sourceIndex === root.currentIndex
                         highlighted: index === entries.highlightIndex
                         cursor: listFrame.plate
                         onPointed: entries.highlightIndex = entry.index
-                        onClicked: root.choose(index)
+                        onClicked: root.choose(sourceIndex)
                         // The view gives its current item the focus, and a
                         // MenuItem takes Return and Enter as its own click, so an
                         // entry hands every key to the list's navigation first,
@@ -346,7 +366,7 @@ T.AbstractButton {
                         // offers the action builds one.
                         Loader {
                             id: action
-                            active: root.actionAt(entry.index)
+                            active: root.actionAt(entry.sourceIndex)
                             visible: active
                             y: entry.firstLineCentre - height / 2
                             x: entry.width - entry.gutter - width - Theme.border.thin
@@ -355,10 +375,10 @@ T.AbstractButton {
                                 size: "sm"
                                 iconName: root.entryAction === null ? "" : root.entryAction.iconName
                                 label: root.entryAction === null ? "" : root.entryAction.label + " " + entry.text
-                                checked: entries.pressedAction === entry.index
+                                checked: entries.pressedAction === entry.sourceIndex
                                 focusPreview: entry.highlighted && entries.actionFocused
                                 focusPolicy: Qt.NoFocus
-                                onClicked: root.pressAction(entry.index)
+                                onClicked: root.pressAction(entry.sourceIndex)
                             }
                         }
                     }
@@ -369,6 +389,59 @@ T.AbstractButton {
                         id: listBar
                         flickable: entries
                         hovered: listHover.hovered
+                    }
+                }
+            }
+            // MenuList parents the view to its masked interior on completion;
+            // keep its top inset and make room for the search header there.
+            Binding {
+                target: entries.anchors
+                property: "topMargin"
+                value: listFrame.rowInset + searchHeader.height
+                when: searchHeader.active
+            }
+            Loader {
+                id: searchHeader
+                active: root.searchable && list.visible
+                x: listFrame.inset
+                y: listFrame.inset
+                width: parent.width - 2 * listFrame.inset
+                height: item === null ? 0 : item.implicitHeight
+                // Loader creates the input only after its popup opens. Read
+                // the ready item in loaded, not while the Loader is inactive.
+                // https://doc.qt.io/qt-6/qml-qtquick-loader.html#loaded-signal
+                onLoaded: item.takeSearchFocus()
+                sourceComponent: Column {
+                    function takeSearchFocus() { search.forceActiveFocus(); }
+
+                    TextField {
+                        id: search
+                        objectName: "select-search"
+                        variant: "search"
+                        searchUnderline: false
+                        leadingIcon: "search"
+                        placeholderText: "Search"
+                        Accessible.name: placeholderText
+                        text: root.searchText
+                        // Qt emits textEdited only for user edits, not
+                        // when the picker resets or seeds the query.
+                        // https://doc.qt.io/qt-6/qml-qtquick-textinput.html#textEdited-signal
+                        onTextEdited: root.searchText = text
+                        Keys.onUpPressed: event => { event.accepted = entries.openNav.handle(event); }
+                        Keys.onDownPressed: event => { event.accepted = entries.openNav.handle(event); }
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
+                                event.accepted = entries.openNav.handle(event);
+                        }
+                        onAccepted: root.choose(root.sourceIndex(entries.highlightIndex))
+                    }
+                    Label {
+                        visible: root.searchRows.length === 0
+                        x: root.sidePadding
+                        height: Theme.menu.item.height
+                        verticalAlignment: Text.AlignVCenter
+                        role: "hint"
+                        text: "No matches"
                     }
                 }
             }

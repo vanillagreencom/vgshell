@@ -40,7 +40,7 @@
     "order": 40
   },
   "settings": {
-    "nordProfile": "",
+    "nordProfile": "automatic",
     "autoConnect": "",
     "trustedNetworks": [],
     "pollSeconds": 30
@@ -49,14 +49,13 @@
     "nordProfile": {
       "type": "string",
       "label": "Profile",
-      "description": "The account key stays in NetworkManager",
+      "info": "Automatic uses the only saved WireGuard profile with a NordVPN server. Choose a profile to override it, or None to turn this off.",
       "optionsFrom": "nordProfiles",
       "group": "NordVPN"
     },
     "autoConnect": {
       "type": "string",
-      "label": "Profile",
-      "description": "Connects on a network not on your trusted list",
+      "label": "VPN",
       "info": "VGS connects this profile when you join an untrusted network or start VGS on one.\nA wired network is trusted by its router and address range.\nWith the kill switch on, traffic is blocked before connecting.\nIf you turn the VPN off, it stays off until the computer changes networks.",
       "optionsFrom": "vpnChoices",
       "problem": "autoConnectProblem",
@@ -183,6 +182,8 @@
   ],
   "status": {
     "nordState": { "type": "data", "label": "NordVPN locations" },
+    "nordCountries": { "type": "data", "label": "NordVPN country catalog" },
+    "nordProfile": { "type": "data", "label": "NordVPN profile" },
     "nordProfiles": { "type": "choices", "label": "NordVPN profiles", "hidden": true },
     "connection": {
       "type": "state",

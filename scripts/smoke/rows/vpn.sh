@@ -165,6 +165,56 @@ vpn_nord_phase() {
 vpn_nord_problem() {
   ipc smoke readInstance service vgs.vpn nordState | py_reply 'import json,sys; v=json.load(sys.stdin); print(bool(v.get("problem")) if isinstance(v,dict) else "unpublished")'
 }
+vpn_nord_profile() { # KIND, UUID AND LOCATION AS JSON
+  ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; p=json.load(sys.stdin)["nordProfile"]; print(json.dumps([p["kind"],p["uuid"],p["location"]]))'
+}
+vpn_nord_status() { # KEY FIELD
+  ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]].get(sys.argv[2])))' "$@"
+}
+vpn_nord_suggested_city() {
+  vpn_nord_status nordState suggestion | py_reply 'import json,sys; print((json.load(sys.stdin) or {}).get("cityId","absent"))'
+}
+vpn_nord_first_view() {
+  ipc smoke descendantGeometry panel vgs.vpn | py_reply 'import json,sys
+items=json.load(sys.stdin)
+def in_view(name):
+    child=next((item for item in items if item["name"]==name and item["visible"]),None)
+    if child is None: return False
+    _, top, _, height=child["box"]; parent=child["parent"]
+    while parent>=0:
+        ancestor=items[parent]
+        if ancestor["type"]=="ScrollArea":
+            _, edge, _, room=ancestor["box"]
+            return height>0 and edge<=top and top+height<=edge+room
+        parent=ancestor["parent"]
+    return False
+print(json.dumps(all(in_view(name) for name in ("vpn-nord-section","vpn-kill-switch"))))'
+}
+vpn_nord_lease() { ipc vgs.vpn invoke lease "{\"id\":\"vpn-smoke-nord-discovery\",\"open\":$1}"; }
+# Replace only the named peer records in the saved-profile read. The list
+# and its UUID-sorted argv remain identical across the editor cases.
+vpn_nord_detail_reply() { # original|different-endpoint|second-match
+  local details
+  details="$(python3 - "$sandbox/vpn-details.txt" "$1" "$vpn_lab" "$vpn_home" "$vpn_nord_hostname" <<'PYVPNNORDDETAIL'
+import pathlib, sys
+path, mode, lab, home, hostname = sys.argv[1:]
+blocks = pathlib.Path(path).read_text().split("\n\n")
+if mode == "different-endpoint":
+    index = next(i for i, block in enumerate(blocks) if block.startswith("connection.uuid:" + lab + "\n"))
+    assert blocks[index].count("[2001:db8::1]:51820") == 1
+    blocks[index] = blocks[index].replace("[2001:db8::1]:51820", "192.0.2.19:51820")
+elif mode == "second-match":
+    index = next(i for i, block in enumerate(blocks) if block.startswith("connection.uuid:" + home + "\n"))
+    peer, _ = blocks[index].split(", ", 1)
+    assert peer.count("203.0.113.10:51820") == 1
+    blocks[index] = peer.replace("203.0.113.10:51820", hostname + ":51820")
+else:
+    assert mode == "original"
+print("\n\n".join(blocks))
+PYVPNNORDDETAIL
+)" || return 1
+  device_reply nmcli 0 "$details" "${vpn_nord_details_argv[@]}"
+}
 vpn_nord_profile_state() {
   ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles") or {}; print(next((r["state"] for r in v.get("rows",[]) if r["uuid"]==sys.argv[1]), "absent"))' "$vpn_lab"
 }
@@ -257,7 +307,7 @@ vpn_failure() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=js
 # Whether the published change in flight says a password went with it.
 vpn_action_password() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; a=(json.load(sys.stdin).get("profiles") or {}).get("action"); print(json.dumps(None if a is None else a.get("password")))'; }
 vpn_tooltip() { ipc smoke readDescendant "$(bar_key)" vgs.vpn BarItem tooltip; }
-vpn_flyout_shown() { [[ $(ipc smoke instanceGeometry panel vgs.vpn) != absent ]] && echo shown || echo hidden; }
+vpn_flyout_shown() { ipc_visibility shown hidden smoke instanceGeometry panel vgs.vpn; }
 # `pane` while the shown prompt and the shown Scrim are children of the
 # flyout's Pane and the Scrim covers the whole Pane, header and footer
 # included; else `elsewhere` with what was found.
@@ -270,6 +320,26 @@ print("pane" if placed else "elsewhere prompt=%s scrim=%s parent=%s" % (prompt, 
 # Adapt the dropdown's named switch lookup to the harness's one pointer
 # settling owner. The local lookup functions disappear with the subshell.
 vpn_flyout_press() ( # UUID
+  # Geometry says a row exists even when the ScrollArea clips its switch.
+  # Move the viewport with the same wheel input a user has before aiming.
+  switch_view() {
+    ipc smoke descendantGeometry panel vgs.vpn | py_reply 'import json,sys
+items=json.load(sys.stdin)
+switch=next((item for item in items if item["name"]==sys.argv[1] and item["visible"]),None)
+view=next((item for item in items if item["type"]=="ScrollArea" and item["visible"]),None)
+if not switch or not view: print("absent"); sys.exit()
+x,y,w,h=view["box"]; sx,sy,sw,sh=switch["box"]
+if y <= sy and sy+sh <= y+h: print("in-view")
+else: print(int(x+w/2),int(y+h/2),1 if sy>=y else -1)' "vpn-profile-toggle:$1"
+  }
+  local at x y direction
+  at="$(switch_view "$1")" || return 1
+  if [[ $at != in-view ]]; then
+    [[ $at != absent ]] && read -r x y direction <<<"$at" || return 1
+    wheel "$x" "$y" "$((3 * direction))" || return 1
+    expect_poll "wheel brings the profile switch inside the flyout viewport" in-view switch_view "$1"
+    [[ $(switch_view "$1") == in-view ]] || return 1
+  fi
   control_box() {
     ipc smoke descendantGeometry panel vgs.vpn | py_reply 'import json,sys; r=[i["box"] for i in json.load(sys.stdin) if i["name"] == sys.argv[1] and i["visible"]]; print(json.dumps(r[0]) if r else "absent")' "vpn-profile-toggle:$1"
   }
@@ -401,10 +471,10 @@ vpn_expand() { # LABEL UUID NAME
 vpn_dialog_press() { click_item "window:System Settings" window vgs.vpn Button "$1"; }
 vpn_pane_action_press() { # TEXT
   local shown
-  shown="$(ipc smoke revealText window vgs.system RowAction "$1")" || return 1
+  shown="$(ipc smoke revealText window vgs.system Button "$1")" || return 1
   [[ $shown =~ ^[0-9.]+$ ]] || return 1
   [[ $(view_at_rest window vgs.system "$1") == \{* ]] || return 1
-  click_item "window:System Settings" window vgs.vpn RowAction "$1"
+  click_item "window:System Settings" window vgs.vpn Button "$1"
 }
 vpn_import_press() { vpn_pane_action_press "Import a VPN file"; }
 vpn_editor_calls() { device_calls nm-connection-editor; }
@@ -629,7 +699,7 @@ vpn_restore_plugin_files() {
 vpn_clear_inputs() {
   local status=0 hold
   device_reply_clear nmcli || status=1
-  for hold in vpn-up-hold vpn-delete-hold vpn-nord-modify-hold vpn-nord-cancel-hold; do
+  for hold in vpn-up-hold vpn-delete-hold vpn-nord-modify-hold vpn-nord-cancel-hold vpn-nord-target-hold vpn-nord-suggestion-hold vpn-nord-refresh-hold; do
     vpn_unhold "$hold" || status=1
   done
   rm -f -- "${sandbox:?}"/vpn-{list,details}.txt || status=1
@@ -1178,6 +1248,16 @@ print(peer)
 print(replacement)
 print("https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp&filters%5Bcountry_city_id%5D=" + str(city["id"]) + "&limit=1")
 print(server["station"] + ":51820")
+print(server["hostname"])
+print(json.dumps({"servers":[{"station":server["station"],"ipv6_station":"2001:db8::1","hostname":server["hostname"],
+    "location_ids":[location["id"] for location in server["locations"]]}],"locations":server["locations"]}))
+# The country recommendation differs from the city the user chooses.
+# Use the catalog's Seattle IDs in the recorded recommendation shape.
+seattle = next(c for c in country["cities"] if c["name"] == "Seattle")
+washington = next(s for s in country["subdivisions"] if s["id"] == seattle["subdivision_id"])
+place = server["locations"][0]["country"]
+place["city"], place["subdivision"] = seattle, washington
+print(json.dumps([server]))
 PYVPNNORD
 )" || return 1
 mapfile -t vpn_nord_fields <<<"$vpn_nord_data"
@@ -1186,7 +1266,14 @@ vpn_nord_old_peer="${vpn_nord_fields[1]}"
 vpn_nord_peer="${vpn_nord_fields[2]}"
 vpn_nord_recommendation="${vpn_nord_fields[3]}"
 vpn_nord_endpoint="${vpn_nord_fields[4]}"
+vpn_nord_hostname="${vpn_nord_fields[5]}"
+vpn_nord_inventory_body="${vpn_nord_fields[6]}"
+vpn_nord_country_body="${vpn_nord_fields[7]}"
 vpn_nord_countries=https://api.nordvpn.com/v1/servers/countries
+vpn_nord_inventory='https://api.nordvpn.com/v2/servers?limit=20000&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1'
+vpn_nord_recommend='https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp'
+vpn_nord_country="$vpn_nord_recommend&filters%5Bcountry_id%5D=228&limit=1"
+vpn_nord_region="$vpn_nord_recommend&filters%5Bcountry_id%5D=228&filters%5Bcountry_subdivision_id%5D=44&limit=1"
 vpn_nord_fetch=(-q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152)
 vpn_nord_modify=(connection modify uuid "$vpn_lab" wireguard.peers "$vpn_nord_peer")
 vpn_nord_modify_only="$(vpn_nord_expected_effects "$vpn_nord_peer" "")" || return 1
@@ -1207,6 +1294,9 @@ chmod 755 "$shim/curl"
 device_reply curl 0 "curl fixture" --version
 device_reply curl 0 "$vpn_nord_countries_body" "${vpn_nord_fetch[@]}" "$vpn_nord_countries"
 device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
+device_reply curl 0 "$vpn_nord_country_body" "${vpn_nord_fetch[@]}" "$vpn_nord_country"
+device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_region"
+device_reply curl 28 "" "${vpn_nord_fetch[@]}" "$vpn_nord_inventory"
 # nmcli --get-values is terse/tabular; --escape no keeps this one field
 # raw, rather than backslash-escaping the endpoint's colons (nmcli(1)).
 # https://networkmanager.dev/docs/api/latest/nmcli.html
@@ -1214,12 +1304,111 @@ device_reply nmcli 0 "$vpn_nord_old_peer" --escape no -g wireguard.peers connect
 device_reply nmcli 0 "" "${vpn_nord_modify[@]}"
 device_reply nmcli 0 "" connection down uuid "$vpn_lab"
 device_reply nmcli 0 "" connection up uuid "$vpn_lab"
+vpn_kill_fixture_active=true
+devices_vpn_kill_tree needed || return 1
+device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
 rescan "Nord's recording downloader is discovered"
 expect "Nord resolves only the row's downloader" "$shim/curl" shell_resolves curl
 expect_poll "Nord's case starts without an installed kill switch" false ipc smoke readInstance service vgs.vpn killReady
 vpn_plant
 expect "Nord profiles refresh before designation" ok vpn_refresh
 expect_poll "Nord profiles are available for designation" '"available"' vpn_profiles state
+vpn_nord_automatic="[\"automatic\", \"$vpn_lab\", \"Phoenix, United States\"]"
+vpn_nord_open='{"kind":"open","id":"vpn-smoke-nord"}'
+vpn_nord_close='{"kind":"close","id":"vpn-smoke-nord"}'
+vpn_nord_country_choice='{"kind":"suggest","id":"vpn-smoke-nord","countryId":228,"regionId":0}'
+vpn_nord_region_choice='{"kind":"suggest","id":"vpn-smoke-nord","countryId":228,"regionId":44}'
+vpn_nord_details_argv=(-t -f connection.uuid,vpn.service-type,vpn.data,wireguard.peers connection show)
+while IFS= read -r vpn_nord_uuid; do vpn_nord_details_argv+=(uuid "$vpn_nord_uuid"); done \
+  < <(sed -n 's/^connection\.uuid://p' "$sandbox/vpn-details.txt")
+
+expect "Nord selects Automatic" ok vpn_nord '{"kind":"profile","uuid":"automatic"}'
+vpn_dropdown_open "Nord discovery"
+expect_poll "a timed-out inventory is unavailable, not no match" '["unavailable", "", ""]' vpn_nord_profile
+expect "the timeout publishes a diagnostic" '"timeout"' vpn_nord_status nordProfile reason
+device_reply curl 0 "$vpn_nord_inventory_body" "${vpn_nord_fetch[@]}" "$vpn_nord_inventory"
+expect "a refresh retries the inventory without closing the view" ok vpn_refresh
+expect_poll "the inventory retry finds the sole Nord peer and its location" "$vpn_nord_automatic" vpn_nord_profile
+expect_poll "the real flyout offers the location action" true vpn_named panel RowAction vpn-nord-location visible
+expect_poll "the flyout has the kill switch setup fixture" true vpn_named panel RowAction vpn-kill-switch-setup visible
+expect_poll "Nord location and the kill switch both fit in the unscrolled flyout" true vpn_nord_first_view
+expect "the flyout closes before the editor changes the profile" ok ipc shell hide panel vgs.vpn
+expect_poll "the old flyout has closed before its toggle is clicked again" hidden vpn_flyout_shown
+vpn_nord_detail_reply different-endpoint || return 1
+vpn_dropdown_open "Nord after the editor"
+expect_poll "reopening the flyout rereads a same-UUID endpoint" '"no-match"' vpn_nord_status nordProfile reason
+expect "the flyout closes" ok ipc shell hide panel vgs.vpn
+vpn_nord_detail_reply original || return 1
+
+expect "the Nord test leases the service" ok vpn_nord_lease true
+expect_poll "the original peer is inferred again" "$vpn_nord_automatic" vpn_nord_profile
+expect "None saves the empty setting" ok vpn_nord '{"kind":"profile","uuid":""}'
+expect_poll "saved None wins over the match" '"manual"' vpn_nord_status nordProfile reason
+expect "Home can be designated explicitly" ok vpn_nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_home\"}"
+expect_poll "a manual designation wins over Lab's match" "[\"manual\", \"$vpn_home\", \"\"]" vpn_nord_profile
+expect "Nord returns to Automatic" ok vpn_nord '{"kind":"profile","uuid":"automatic"}'
+expect_poll "Automatic returns to Lab" "$vpn_nord_automatic" vpn_nord_profile
+
+# Delay the city response until the saved details change, without
+# refreshing the cache. Only the write-time read can see these edits.
+for vpn_nord_edit in different-endpoint second-match; do
+  expect "automatic $vpn_nord_edit: open on the original match" ok vpn_nord "$vpn_nord_open"
+  expect_poll "automatic $vpn_nord_edit: catalog is ready" ready vpn_nord_phase
+  vpn_hold --tool curl vpn-nord-target-hold "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation" || return 1
+  read_count vpn_nord_before "automatic $vpn_nord_edit: calls are unreadable" vpn_call_count
+  expect "automatic $vpn_nord_edit: the picker accepts a city" ok vpn_nord "$vpn_nord_choice"
+  expect_poll "automatic $vpn_nord_edit: the city request is held" 1 vpn_marker "$devices_dir/vpn-nord-target-hold.waiting"
+  vpn_nord_detail_reply "$vpn_nord_edit" || return 1
+  if [[ $vpn_nord_edit == different-endpoint ]]; then
+    device_reply nmcli 0 "${vpn_nord_old_peer/\[2001:db8::1\]/192.0.2.19}" \
+      --escape no -g wireguard.peers connection show uuid "$vpn_lab" || return 1
+  fi
+  vpn_release vpn-nord-target-hold
+  expect_poll "automatic $vpn_nord_edit: fresh evidence refuses the target" true vpn_nord_status nordState targetRefused
+  expect "automatic $vpn_nord_edit: no write, reconnect or extra read" '[]' vpn_nord_effects "$vpn_nord_before"
+  vpn_nord_reason=no-match
+  [[ $vpn_nord_edit != second-match ]] || vpn_nord_reason=multiple
+  expect_poll "automatic $vpn_nord_edit: the normal refresh also sees the edit" "\"$vpn_nord_reason\"" vpn_nord_status nordProfile reason
+  expect "automatic $vpn_nord_edit: close the refused picker" ok vpn_nord "$vpn_nord_close"
+  vpn_unhold vpn-nord-target-hold
+  device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
+  device_reply nmcli 0 "$vpn_nord_old_peer" --escape no -g wireguard.peers connection show uuid "$vpn_lab"
+  vpn_nord_detail_reply original || return 1
+  expect "automatic $vpn_nord_edit: restore original profile details" ok vpn_refresh
+  expect_poll "automatic $vpn_nord_edit: the original match returns" "$vpn_nord_automatic" vpn_nord_profile
+done
+
+# Hold an in-place details refresh without clearing the published choice.
+# A manual city must cancel the optional country request and then pass
+# the independent fresh profile and peer checks.
+expect "the suggestion picker opens" ok vpn_nord "$vpn_nord_open"
+expect_poll "the suggestion picker has a catalog" ready vpn_nord_phase
+expect "Arizona asks for a scoped recommendation" ok vpn_nord "$vpn_nord_region_choice"
+expect_poll "the region reply suggests Phoenix" 8741960 vpn_nord_suggested_city
+vpn_hold vpn-nord-refresh-hold "${vpn_nord_details_argv[@]}" || return 1
+expect "the held details refresh starts" ok vpn_refresh
+expect_poll "the metadata read is held" 1 vpn_marker "$devices_dir/vpn-nord-refresh-hold.waiting"
+expect "the held metadata read retains Automatic" "$vpn_nord_automatic" vpn_nord_profile
+vpn_hold --tool curl vpn-nord-suggestion-hold "${vpn_nord_fetch[@]}" "$vpn_nord_country" || return 1
+read_count vpn_nord_http_before "suggestion: downloader calls are unreadable" vpn_nord_http_count
+read_count vpn_nord_before "suggestion: nmcli calls are unreadable" vpn_call_count
+expect "the country starts an optional recommendation" ok vpn_nord "$vpn_nord_country_choice"
+expect_poll "the country response is held" 1 vpn_marker "$devices_dir/vpn-nord-suggestion-hold.waiting"
+expect "manual Phoenix is accepted during both reads" ok vpn_nord "$vpn_nord_choice"
+expect_poll "manual Phoenix supersedes the country request" changing vpn_nord_phase
+vpn_release vpn-nord-refresh-hold
+expect_poll "manual Phoenix finishes without releasing the country reply" done vpn_nord_phase
+expect "only the requested city can replace the selected peer" "$vpn_nord_modify_only" vpn_nord_effects "$vpn_nord_before"
+vpn_nord_manual_http="$(python3 -c 'import json,sys; print(json.dumps([sys.argv[3:]+[url] for url in sys.argv[1:3]]))' \
+  "$vpn_nord_country" "$vpn_nord_recommendation" "${vpn_nord_fetch[@]}")" || return 1
+expect "manual submit requests only the held country and the chosen city" "$vpn_nord_manual_http" vpn_nord_http "$vpn_nord_http_before"
+expect "close the manual city picker" ok vpn_nord "$vpn_nord_close"
+vpn_unhold vpn-nord-suggestion-hold
+vpn_unhold vpn-nord-refresh-hold
+device_reply curl 0 "$vpn_nord_country_body" "${vpn_nord_fetch[@]}" "$vpn_nord_country"
+vpn_nord_detail_reply original || return 1
+expect "the Nord test releases its discovery lease" ok vpn_nord_lease false
+
 expect "the user explicitly designates the single-peer Lab UUID" ok vpn_nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_lab\"}"
 for vpn_nord_case in disconnected connected armed-close; do
   vpn_nord_initial=activated

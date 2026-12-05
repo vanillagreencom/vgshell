@@ -163,6 +163,14 @@ Item {
     property int chosen: 4
     Select { id: select; y: 40; model: ["one", "two", "three"] }
     Select { id: roled; y: 80; textRole: "name"; model: [{ name: "alpha" }, { name: "beta" }] }
+    Select {
+        id: searchable
+        x: 150
+        y: 80
+        searchable: true
+        model: ["Zeta", "Iris", "Echo", "Beta"]
+        onActivated: index => { root.triggered = index; }
+    }
     property int wanted: 0
     Select { id: bound; y: 120; model: ["one", "two", "three"]; currentIndex: root.wanted }
     Select { id: longSelect; y: 160; model: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"] }
@@ -1868,6 +1876,78 @@ Item {
             mouseMove(host, host.width / 2, host.height / 2);
             tryCompare(tip, "opened", true, 2000);
             mouseMove(root, root.width - 1, root.height - 1);
+        }
+
+        function searchInput(owner) {
+            const popup = windowOf(owner);
+            const named = child => child.objectName === "select-search";
+            return firstDescendant(popup.contentItem, named) || firstDescendant(popup.holder, named);
+        }
+
+        function openSearchableSelect() {
+            searchable.openList();
+            const popup = windowOf(searchable);
+            popup.requestActivate();
+            tryCompare(popup, "active", true);
+            tryVerify(() => searchInput(searchable)?.activeFocus === true);
+            return searchInput(searchable);
+        }
+
+        function test_select_builds_search_only_for_an_open_searchable_list() {
+            compare(searchInput(select), null);
+            compare(searchInput(searchable), null);
+            select.openList();
+            tryCompare(select, "listOpen", true);
+            compare(searchInput(select), null);
+            select.choose(select.currentIndex);
+            openSearchableSelect();
+            keyClick(Qt.Key_Escape);
+            tryCompare(searchable, "listOpen", false);
+            tryVerify(() => searchInput(searchable) === null);
+        }
+
+        function test_searchable_select_filters_in_model_order_and_activates_the_source_index() {
+            searchable.choose(0);
+            root.triggered = -1;
+            const input = openSearchableSelect();
+            const list = selectList(searchable);
+            compare(input.searchUnderline, false);
+            keyClick(Qt.Key_E);
+            tryCompare(list, "count", 3);
+            tryVerify(() => list.itemAtIndex(2) !== null);
+            compare([list.itemAtIndex(0).text, list.itemAtIndex(1).text, list.itemAtIndex(2).text], ["Zeta", "Echo", "Beta"]);
+            keyClick(Qt.Key_Down);
+            keyClick(Qt.Key_Down);
+            compare(root.triggered, -1);
+            verify(input.activeFocus);
+            keyClick(Qt.Key_Return);
+            tryCompare(searchable, "listOpen", false);
+            compare(root.triggered, 3);
+            compare(searchable.currentIndex, 3);
+        }
+
+        function test_searchable_select_keeps_its_choice_when_empty_and_resets_on_reopen() {
+            searchable.choose(1);
+            root.triggered = -1;
+            const input = openSearchableSelect();
+            searchable.searchText = "Et";
+            const list = selectList(searchable);
+            tryCompare(input, "text", "Et");
+            tryCompare(list, "count", 2);
+            input.selectAll();
+            keyClick(Qt.Key_X);
+            tryCompare(list, "count", 0);
+            keyClick(Qt.Key_Return);
+            compare(searchable.listOpen, true);
+            compare(root.triggered, -1);
+            keyClick(Qt.Key_Escape);
+            tryCompare(searchable, "listOpen", false);
+            compare(searchable.currentIndex, 1);
+            const reopened = openSearchableSelect();
+            compare(reopened.text, "");
+            tryCompare(list, "count", searchable.count);
+            keyClick(Qt.Key_Escape);
+            tryCompare(searchable, "listOpen", false);
         }
     }
 }

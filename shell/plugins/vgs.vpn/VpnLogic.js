@@ -17,6 +17,17 @@ var UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 // Nord's unauthenticated public responses are recorded under fixtures/vpn.
 // The catalog belongs to one open picker; no global catalog is retained.
 var NORD_MAX = 2097152;
+// The projected public inventory was 752845 bytes (6804 servers, 2026-12-03).
+// Reaching the request limit does not establish a complete inventory.
+var NORD_SERVER_LIMIT = 20000;
+var NORD_AUTOMATIC = "automatic";
+// The first offer is the plugin manager's unset row, which saves "".
+var NORD_NONE = "none";
+function nordChoicesForProfiles(profiles, profile) {
+    const automatic = profile.kind === "automatic" ? choiceLabel("Automatic: " + profile.name, "Automatic") : "Automatic";
+    return [{ label: "None", value: NORD_NONE }, { label: automatic, value: NORD_AUTOMATIC }]
+        .concat(profiles.rows.filter(row => row.type === "wireguard").map(row => ({ label: choiceLabel(row.name, "WireGuard"), value: row.uuid })));
+}
 function nordId(value) { return typeof value === "number" && Number.isSafeInteger(value) && value > 0; }
 function nordCatalog(code, text) {
     let rows;
@@ -41,14 +52,111 @@ function nordChoices(catalog, route) {
         if (country.subdivisions.length > 0 && route.length === 1) { rows = country.subdivisions; level = "subdivision"; }
         else { rows = country.cities.filter(city => country.subdivisions.length === 0 || city.subdivision_id === route[1]); level = "city"; }
     }
-    return { kind: "ready", level: level, rows: rows.map(row => ({ id: row.id, name: row.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+    return { kind: "ready", level: level, rows: rows.map(row => ({ id: row.id, name: row.name })).sort((a, b) =>
+        level === "country" && (a.id === 228 || b.id === 228) ? Number(b.id === 228) - Number(a.id === 228) : a.name.localeCompare(b.name)) };
 }
-function nordUrl(city) {
-    if (city === undefined) return "https://api.nordvpn.com/v1/servers/countries";
-    return nordId(city) ? "https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp&filters%5Bcountry_city_id%5D=" + city + "&limit=1" : null;
+function nordUrl(city, scope) {
+    if (city === undefined && scope === undefined) return "https://api.nordvpn.com/v1/servers/countries";
+    let filter;
+    if (scope === undefined) {
+        if (!nordId(city)) return null;
+        filter = "&filters%5Bcountry_city_id%5D=" + city;
+    } else {
+        if (!nordId(scope.countryId) || (scope.regionId !== 0 && !nordId(scope.regionId))) return null;
+        filter = "&filters%5Bcountry_id%5D=" + scope.countryId;
+        if (scope.regionId !== 0) filter += "&filters%5Bcountry_subdivision_id%5D=" + scope.regionId;
+    }
+    return "https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp" + filter + "&limit=1";
 }
-function nordFetchArgv(city) {
-    return ["curl", "-q", "--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--connect-timeout", "5", "--max-time", "10", "--max-filesize", String(NORD_MAX), nordUrl(city)];
+function nordHttpArgv(url) {
+    return ["curl", "-q", "--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--connect-timeout", "5", "--max-time", "10", "--max-filesize", String(NORD_MAX), url];
+}
+function nordFetchArgv(city, scope) { return nordHttpArgv(nordUrl(city, scope)); }
+function nordInventoryArgv() {
+    return nordHttpArgv("https://api.nordvpn.com/v2/servers?limit=" + NORD_SERVER_LIMIT
+        + "&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1");
+}
+function nordInventory(code, text) {
+    if (code !== 0) return nordLookupFailure(code);
+    let inventory;
+    try { if (text.length <= NORD_MAX) inventory = JSON.parse(text); } catch (error) { inventory = null; }
+    if (!isPlain(inventory) || !Array.isArray(inventory.servers) || inventory.servers.length === 0
+        || inventory.servers.length >= NORD_SERVER_LIMIT || !Array.isArray(inventory.locations)) return nordLookupFailure(0);
+    const locations = Object.create(null);
+    for (const row of inventory.locations) {
+        const country = row?.country;
+        const city = placeName(country?.city?.name);
+        const name = placeName(country?.name);
+        if (nordId(row?.id) && nordId(country?.id) && city && name)
+            locations[row.id] = { text: city + ", " + name, countryId: country.id,
+                cityId: nordId(country.city.id) ? country.city.id : 0 };
+    }
+    const byHost = Object.create(null);
+    for (const row of inventory.servers) {
+        if (!isPlain(row) || !nordAddress(row.station) || typeof row.hostname !== "string"
+            || typeof row.ipv6_station !== "string" || (row.ipv6_station !== "" && !nordAddress(row.ipv6_station))
+            || !Array.isArray(row.location_ids)) return nordLookupFailure(0);
+        const places = row.location_ids.map(id => locations[id]);
+        const first = places[0];
+        const samePlace = (a, b) => a?.countryId === b?.countryId && a?.cityId === b?.cityId && a?.text === b?.text;
+        const place = first && places.every(p => samePlace(p, first)) ? first : null;
+        for (const host of [row.station, row.ipv6_station, row.hostname]) {
+            if (host === "") continue;
+            const key = host.toLowerCase();
+            const previous = byHost[key];
+            if (previous === undefined) byHost[key] = place;
+            else if (!samePlace(previous, place)) byHost[key] = null;
+        }
+    }
+    return { kind: "ready", hosts: byHost };
+}
+// REVISIT(D150): require a complete local read, one match and no saved override.
+function nordProfile(profiles, details, saved, inventory) {
+    const rows = profiles.rows.filter(row => row.type === "wireguard");
+    const match = row => inventory.kind === "ready" ? inventory.hosts[details?.[row.uuid]?.nordHost || ""] : undefined;
+    const empty = (kind, reason) => ({ kind, reason, uuid: "", name: "", location: "" });
+    const found = (kind, row) => {
+        const place = match(row);
+        return { kind, uuid: row.uuid, name: row.name, location: place?.text || "", countryId: place?.countryId || 0, cityId: place?.cityId || 0 };
+    };
+    if (saved === "") return empty("none", "manual");
+    if (saved !== NORD_AUTOMATIC) {
+        const row = rows.find(candidate => candidate.uuid === saved);
+        return row === undefined ? empty("none", "manual-missing") : found("manual", row);
+    }
+    if (inventory.kind === "unavailable") return empty("unavailable", inventory.reason);
+    if (profiles.state !== "available" || profiles.count !== profiles.rows.length) return empty("unavailable", "profiles");
+    if (rows.length === 0) return empty("none", "no-match");
+    if (inventory.kind !== "ready") return empty("checking", "");
+    if (!rows.every(candidate => typeof details?.[candidate.uuid]?.nordHost === "string"))
+        return empty("unavailable", "profiles");
+    const matches = rows.filter(candidate => match(candidate) !== undefined);
+    return matches.length === 1 ? found("automatic", matches[0]) : empty("none", matches.length === 0 ? "no-match" : "multiple");
+}
+function nordLookupFailure(code) {
+    return { kind: "unavailable", reason: code === 0 ? "response" : code === 28 ? "timeout" : "transport" };
+}
+function nordLookupProblem(lookup, subject) {
+    if (lookup.kind !== "unavailable") return "";
+    if (lookup.reason === "profiles") return "VGS could not check all saved VPN profiles.";
+    if (lookup.reason === "tool") return "Install curl to look up NordVPN servers.";
+    if (lookup.reason === "timeout") return "NordVPN did not answer in time.";
+    if (lookup.reason === "response") return "NordVPN did not send usable " + subject + ".";
+    return "VGS could not reach NordVPN.";
+}
+function nordSuggestedCity(code, text, catalog, scope) {
+    if (code !== 0) return nordLookupFailure(code);
+    if (/^\s*\[\s*\]\s*$/.test(text)) return { kind: "none" };
+    if (nordServer(code, text).kind !== "ready") return nordLookupFailure(0);
+    const country = catalog.rows.find(row => row.id === scope.countryId);
+    const locations = JSON.parse(text)[0].locations;
+    if (country === undefined || !Array.isArray(locations)) return nordLookupFailure(0);
+    const matches = locations.filter(row => row?.country?.id === scope.countryId);
+    const city = country.cities.find(row => matches.some(location =>
+        location.country.city?.id === row.id
+        && (country.subdivisions.length === 0 || location.country.subdivision?.id === row.subdivision_id)
+        && (scope.regionId === 0 || row.subdivision_id === scope.regionId)));
+    return city === undefined ? nordLookupFailure(0) : { kind: "ready", countryId: country.id, regionId: city.subdivision_id || 0, cityId: city.id };
 }
 // A WireGuard public key is exactly 32 bytes in canonical base64. Its last
 // sextet has two zero bits; rejecting noncanonical padding avoids accepting
@@ -79,6 +187,17 @@ function nordServer(code, text) {
 function nordPeerArgv(uuid) {
     return typeof uuid === "string" && UUID.test(uuid) ? ["nmcli", "--escape", "no", "-g", "wireguard.peers", "connection", "show", "uuid", uuid] : null;
 }
+function nordPeer(text) {
+    const peers = text.replace(/\n$/, "");
+    const key = /^[A-Za-z0-9+/]{43}=/.exec(peers);
+    const endpoint = /(?:^| )endpoint=(\[[0-9a-fA-F:]+\]|[^ ,]+):([0-9]{1,5})(?= |$)/.exec(peers);
+    if (key === null || !nordPublicKey(key[0]) || peers.indexOf(",") !== -1 || endpoint === null
+        || Number(endpoint[2]) < 1 || Number(endpoint[2]) > 65535 || /[\r\n]/.test(peers)
+        || /(?:^| )preshared-key=/.test(peers)) return null;
+    const start = endpoint.index + endpoint[0].length - endpoint[1].length - endpoint[2].length - 1;
+    return { key: key[0], host: endpoint[1].replace(/^\[|\]$/g, "").toLowerCase(), endpoint: endpoint[1] + ":" + endpoint[2], port: endpoint[2],
+        start: start, end: endpoint.index + endpoint[0].length, text: peers };
+}
 // REVISIT(D130): the saved profile owns the account key. This exception
 // replaces only its one peer's public identity, never profile credentials.
 // nmcli peer grammar: https://networkmanager.dev/docs/api/latest/nm-settings-nmcli.html
@@ -88,15 +207,25 @@ function nordPlan(uuid, profile, server, killOn) {
     if (!nordAddress(server.address)) return { kind: "refused", reason: "address" };
     if (typeof uuid !== "string" || !UUID.test(uuid) || !profile || profile.uuid !== uuid || profile.type !== "wireguard"
         || ["", "activated"].indexOf(profile.state) === -1 || typeof profile.peers !== "string") return { kind: "refused", reason: "profile" };
-    const peers = profile.peers.replace(/\n$/, "");
-    const key = /^[A-Za-z0-9+/]{43}=/.exec(peers);
-    const endpoint = /(?:^| )endpoint=(\[[0-9a-fA-F:]+\]|[^ ,]+):([0-9]{1,5})(?= |$)/.exec(peers);
-    if (key === null || !nordPublicKey(key[0]) || peers.indexOf(",") !== -1 || endpoint === null
-        || Number(endpoint[2]) < 1 || Number(endpoint[2]) > 65535 || /[\r\n]/.test(peers)
-        || /(?:^| )preshared-key=/.test(peers)) return { kind: "refused", reason: "profile" };
+    const peer = nordPeer(profile.peers);
+    if (peer === null) return { kind: "refused", reason: "profile" };
     const address = server.address.indexOf(":") === -1 ? server.address : "[" + server.address + "]";
-    const replaced = server.publicKey + peers.slice(key[0].length).replace(/endpoint=(\[[0-9a-fA-F:]+\]|[^ ,]+):([0-9]{1,5})(?= |$)/, "endpoint=" + address + ":" + endpoint[2]);
+    const replaced = server.publicKey + peer.text.slice(peer.key.length, peer.start) + address + ":" + peer.port + peer.text.slice(peer.end);
     return { kind: "ready", argv: ["nmcli", "connection", "modify", "uuid", uuid, "wireguard.peers", replaced], reconnect: profile.state === "activated", refreshAllowance: killOn === true };
+}
+// Cached discovery identifies the picker target, never the write target.
+function nordWritePlan(target, saved, fresh, peers, server, killOn, inventory) {
+    if (target.saved !== saved) return { kind: "refused", reason: "target" };
+    let profile = target;
+    if (saved === NORD_AUTOMATIC) {
+        const resolved = fresh === null ? null : nordProfile(fresh.listing, fresh.details, saved, inventory);
+        const peer = nordPeer(peers);
+        if (resolved === null || resolved.uuid !== target.uuid || peer === null
+            || fresh.details[target.uuid].server !== peer.endpoint) return { kind: "refused", reason: "target" };
+        profile = fresh.listing.rows.find(row => row.uuid === target.uuid);
+        if (profile.state !== target.state) return { kind: "refused", reason: "target" };
+    }
+    return nordPlan(target.uuid, Object.assign({}, profile, { peers }), server, killOn);
 }
 function nordRefreshOutcome(status, target) {
     const outcome = armOutcome(status, target.uuid);
@@ -111,6 +240,7 @@ function nordProblem(phase) {
     case "catalog": return "NordVPN did not send its locations. Close this window and try again.";
     case "recommendation": return "NordVPN did not send a usable server. Try another city.";
     case "peer": return "VGS cannot change this profile's server. Check it in the connection editor.";
+    case "target": return "The NordVPN profile changed or could not be confirmed. Reopen the location picker.";
     case "modify": return "NetworkManager could not save the new server. Try again.";
     case "protection": return "VGS could not check the kill switch. The server was not changed.";
     case "allowance": return "The kill switch did not confirm the new server. The VPN was not reconnected.";
@@ -182,6 +312,7 @@ function emptyProfiles(state) { return { state: state, rows: [], count: 0, activ
 // fields escape `:` and `\` (Commons.Nmcli.fields).
 // https://networkmanager.dev/docs/api/latest/nmcli.html#exit_status
 var STATES = ["activated", "activating", "deactivating", ""];
+var PROFILE_LIST_ARGV = ["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"];
 function list(code, text) {
     if (code === 8) return emptyProfiles("not-running");
     if (code !== 0) return emptyProfiles("no-answer");
@@ -257,10 +388,11 @@ function details(code, text, key) {
     let uuid = "";
     let service = "";
     let data = "";
-    let peers = "";
+    let peers = null;
     function close() {
         if (uuid === "" || asked.indexOf(uuid) === -1) return;
-        out[uuid] = { service: service, server: peers !== "" ? endpointOf(peers) : serverOf(service, data) };
+        out[uuid] = { service: service, server: peers ? endpointOf(peers) : serverOf(service, data) };
+        if (peers !== null) out[uuid].nordHost = nordPeer(peers)?.host || "";
     }
     for (const raw of String(text).split(/\r?\n/)) {
         const split = raw.indexOf(":");
@@ -272,7 +404,7 @@ function details(code, text, key) {
             uuid = value.toLowerCase();
             service = "";
             data = "";
-            peers = "";
+            peers = null;
         } else if (name === "vpn.service-type") {
             service = value.indexOf(SERVICE_PREFIX) === 0 ? value.slice(SERVICE_PREFIX.length) : "";
             if (!/^[A-Za-z0-9_-]{1,32}$/.test(service)) service = "";

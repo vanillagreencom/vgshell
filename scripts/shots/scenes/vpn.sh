@@ -133,7 +133,9 @@ scene_vpn() { # MODE
   expect_poll "the gone profile takes its problem line" '[null, ""]' vpn_shot_action
   expect "VPN's pane summons with no profile" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
   expect_poll "the pane shows the no-profile state" true vpn_shot_read window EmptyState vpn-empty visible
-  expect_poll "the empty pane offers its connection editor" true vpn_shot_read window RowAction vpn-editor-add-empty visible
+  local editor_action=RowAction
+  if tree_has shell/plugins/vgs.vpn/VpnBody.qml 'id: importAction' && tree_has shell/plugins/vgs.vpn/VpnBody.qml 'variant: "secondary"'; then editor_action=Button; fi
+  expect_poll "the empty pane offers its connection editor" true vpn_shot_read window "$editor_action" vpn-editor-add-empty visible
   expect_poll "the VPN widget hides with no profile" false ipc smoke readInstance "$(bar_key)" vgs.vpn visible
   park_pointer
   vpn_shot_record "vpn-$1-pane-empty" "$1"

@@ -83,9 +83,9 @@ The first time, Set up in the kill switch row opens a terminal that shows the se
 
 With the kill switch on, VGS connects a profile only after the block is in place. When the block does not start within two seconds, VGS does not connect the profile and says why. VGS also does not connect a profile the kill switch cannot use, such as one that is not WireGuard.
 
-Allow local network keeps printers, shared folders and other devices on your network reachable while the block holds. Name lookups still go through the VPN only.
+Local network keeps printers, shared folders and other devices on your network reachable while the block holds. Name lookups still go through the VPN only.
 
-Containers and virtual machines on this computer work only with Allow local network on. Without it, the block also refuses the traffic between this computer and its own containers and virtual machines, so a virtual machine on libvirt's default NAT network gets no address and no name lookups.
+Containers and virtual machines on this computer work only with Local network on. Without it, the block also refuses the traffic between this computer and its own containers and virtual machines, so a virtual machine on libvirt's default NAT network gets no address and no name lookups.
 
 The block also covers a virtual machine or container attached at layer 2: on macvtap, macvlan or ipvlan, or on a bridge that holds this computer's network connection. The network card refuses its traffic. Traffic that is not IPv4 or IPv6, such as ARP, still passes.
 

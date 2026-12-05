@@ -52,7 +52,6 @@ Column {
             inline: true
             label: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.label
             info: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.info
-            hint: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.description
             error: typeof root.values.autoConnectProblem === "string" ? root.values.autoConnectProblem : ""
 
             Select {
@@ -75,7 +74,6 @@ Column {
         objectName: "vpn-trusted-networks"
         width: root.width
         title: root.schema.trustedNetworks === undefined ? "" : root.schema.trustedNetworks.label
-        description: root.schema.trustedNetworks === undefined ? "" : root.schema.trustedNetworks.description
         info: root.schema.trustedNetworks === undefined ? "" : root.schema.trustedNetworks.info
 
         Label {
