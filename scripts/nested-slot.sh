@@ -67,7 +67,7 @@ if [[ ${NESTED_FULL_LOCK:-} == 1 ]]; then
 fi
 
 # Keys omit the run ID and log destination, which vary between runs of the
-# same tests. Only the digest names a duration file.
+# same tests.
 digest=
 if [[ -n $tests ]]; then
   digest=$(printf '%s' "$tests" | sha256sum) || exit 2
@@ -176,6 +176,7 @@ select_ticket() {
   local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
+  clock
   if [[ -e $dir/hold ]]; then
     held=1
     mapfile -t paths < "$dir/hold" || exit 2
@@ -211,6 +212,18 @@ select_ticket() {
       fi
       if [[ $record_kind == exclusive ]]; then return 1; fi
       if (( record_full )); then active_full=1; fi
+      if (( end < 0 )); then
+        # Runs admitted during a drain have a fixed forecast. They cannot
+        # extend the drain after the running work they fit beside finishes.
+        end=$(( -end ))
+      elif (( end <= now )); then
+        if [[ $record_key == validation: ]]; then
+          duration_for validation
+        else
+          duration_for "$record_key"
+        fi
+        if (( duration )); then end=$(( now + duration )); fi
+      fi
       if (( end > longest_end )); then longest_end=$end; fi
       continue
     fi
@@ -243,7 +256,6 @@ select_ticket() {
   fi
   # Keep the other slots in queue order so short runs cannot crowd out long ones.
   reserved=$(( n > 1 && i == n ))
-  clock
   for candidate in "${faults[@]}" "${waiting[@]}"; do
     mapfile -d '' -t record < "$candidate" || exit 2
     record_item=${record[0]} record_kind=${record[1]} record_full=${record[2]} record_key=${record[3]}
@@ -284,8 +296,10 @@ while :; do
         duration_for "$digest"
         # The load check and lock acquisition can move a run across its deadline.
         if (( ! short_before || got + duration < short_before )); then
+          if [[ -z $digest && $run_kind == validation ]]; then duration_for validation; fi
           end=0
           if (( duration )); then end=$(( got + duration )); fi
+          if (( short_before )); then end=$(( -end )); fi
           printf '%s\0' "$end" >&"$lease" || exit 2
           break
         fi
@@ -321,11 +335,22 @@ clock
 elapsed=$(( now - got ))
 if (( elapsed < 1 )); then elapsed=1; fi
 
-flock "$gate" || exit 2
-if (( rc == 0 && ! stopped )) && [[ -n $digest ]]; then
-  if ! printf '%s\n' "$elapsed" > "$durations/sample" || ! mv -f -- "$durations/sample" "$durations/$digest"; then
+save_duration() {
+  local key=$1
+  if ! printf '%s\n' "$elapsed" > "$durations/sample" || ! mv -f -- "$durations/sample" "$durations/$key"; then
     rm -f -- "$durations/sample"
-    printf 'nested-slot: estimate=write-failed key=%s\n' "$digest" >&2
+    printf 'nested-slot: estimate=write-failed key=%s\n' "$key" >&2
+  fi
+}
+
+flock "$gate" || exit 2
+if (( rc == 0 && ! stopped )); then
+  if [[ -n $digest ]]; then save_duration "$digest"; fi
+  # Scoped validations have no test key. Keep the longest successful sample
+  # so a short validation cannot erase the estimate for a longer one.
+  if [[ $run_kind == validation ]]; then
+    duration_for validation
+    if (( elapsed > duration )); then save_duration validation; fi
   fi
 fi
 echo "nested-slot: slot=$i released rc=$rc secs=$(( now - got )) at=$(date -u +%FT%TZ) pid=$$" >> "$dir/log"

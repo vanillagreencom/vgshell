@@ -392,14 +392,58 @@ def predict():
         world.clock(246)
         world.release("unrecorded")
         world.expect("unrecorded", "waiting")
+        world.release("equal")
+        world.expect("equal", "started")
         world.finish("long")
+        # The admitted run outlasts its own forecast. It must not admit near,
+        # even though near's sample is shorter.
+        world.clock(268)
+        world.release("near")
+        world.expect("near", "waiting")
+        world.finish("equal")
         world.release("exclusive")
         world.expect("exclusive", "started")
         world.finish("exclusive")
-        for key in ("unrecorded", "equal", "near"):
+        for key in ("unrecorded", "near"):
             world.release(key)
             world.expect(key, "started")
             world.finish(key)
+        world.finish_cleanly()
+
+
+def capture_during_overrun(*, queue_unrecorded=False, source=SOURCE):
+    with fixture(source, width=2) as world:
+        for start, end in ((100, 700), (700, 760)):
+            world.clock(start)
+            name = f"training-{start}"
+            world.start(name, "--run-kind", "validation")
+            world.expect(name, "started")
+            world.clock(end)
+            world.finish(name)
+        world.record_duration("gallery", 760, 1000)
+
+        world.clock(1000)
+        world.start("validation", "--run-kind", "validation")
+        world.expect("validation", "started")
+        world.start("exclusive", "--exclusive")
+        world.expect("exclusive", "waiting")
+        world.clock(1601)
+        if queue_unrecorded:
+            world.start("unrecorded", "--run-kind", "capture", "--tests", "settings")
+            world.expect("unrecorded", "waiting")
+        world.start("capture", "--run-kind", "capture", "--tests", "gallery")
+        world.expect("capture", "started")
+        world.clock(1841)
+        world.finish("capture")
+
+        world.finish("validation")
+        world.release("exclusive")
+        world.expect("exclusive", "started")
+        world.finish("exclusive")
+        if queue_unrecorded:
+            world.release("unrecorded")
+            world.expect("unrecorded", "started")
+            world.finish("unrecorded")
         world.finish_cleanly()
 
 
@@ -453,6 +497,11 @@ for name, reading, held, rise_at_slot in [
     admission(SOURCE, reading, held, rise_at_slot)
     print("  ok    admission " + name)
 
+capture_during_overrun()
+print("  ok    admission recorded 240-second capture fits beside an overrunning validation")
+capture_during_overrun(queue_unrecorded=True)
+print("  ok    admission unrecorded capture waits while a recorded capture fits")
+
 for case in (
     exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
@@ -483,6 +532,19 @@ except AssertionError as error:
     print("  ok    control: first-come first-served without exclusivity fails admission")
 else:
     raise AssertionError("first-come first-served without exclusivity passed admission")
+
+mutant = replace_once(
+    SOURCE,
+    "duration > 0 && now + duration < longest_end",
+    "now + duration < longest_end",
+)
+try:
+    capture_during_overrun(queue_unrecorded=True, source=mutant)
+except AssertionError as error:
+    assert str(error) == "unrecorded: expected waiting, observed started", error
+    print("  ok    control: treating a missing sample as zero admits an unrecorded capture")
+else:
+    raise AssertionError("an unrecorded capture passed the drain control")
 
 ITEM = "VGS-2831"
 REFUSED = "requires-other-row"
