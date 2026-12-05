@@ -174,7 +174,24 @@ Item {
     function rowItemAt(index) {
         if (index < 0 || index >= rowKeys.length) return null;
         if (index < packages.length) return themeBody.ensure(installedRows, index);
-        return themeBody.ensure(catalogRows, index - packages.length);
+        const slot = themeBody.ensure(catalogRows, index - packages.length);
+        return slot === null ? null : slot.row;
+    }
+
+    function catalogRowFits(slot) {
+        if (layout === null) return false;
+        const viewport = layout.scrollArea;
+        if (viewport === null) return false;
+        const inset = viewport.focusInset + viewport.clipPadding;
+        const room = viewport.height - 2 * inset;
+        // Track relayout and scrolling through the same offsets as ScrollArea.
+        let top = 0;
+        for (let item = slot; item !== viewport; item = item.parent) {
+            if (item === null) return false;
+            top += item.y;
+        }
+        // A row taller than the viewport must remain readable by scrolling.
+        return room > 0 && (slot.height > room || (top >= inset && top + slot.height <= viewport.height - inset));
     }
 
     function activateRow(index) {
@@ -337,7 +354,7 @@ Item {
                 Section {
             id: wallpaperSection
             title: "Wallpaper"
-            description: "The applied theme's background image; the buttons step through its package's images"
+            description: "Use the arrows to change to another wallpaper from this theme."
 
             Item {
                 width: wallpaperSection.width
@@ -389,7 +406,7 @@ Item {
         Section {
             id: installedSection
             title: "Installed"
-            description: "Every theme package; a click applies one to the shell and every application target"
+            description: "Applies to VGS and the apps you theme with it."
 
             Label {
                 role: "hint"
@@ -446,7 +463,7 @@ Item {
         Section {
             id: catalogSection
             title: "Catalog"
-            description: "Themes VGS ships in its catalog; install a definition first, then download its wallpapers"
+            description: "Install a theme before downloading its wallpapers."
 
             Label {
                 role: "hint"
@@ -463,31 +480,48 @@ Item {
                 objectProp: "name"
                 target: themeNav.currentIndex - root.packages.length
 
-                ThemeRow {
+                Item {
+                    id: catalogSlot
                     required property var modelData
+                    readonly property alias row: catalogRow
                     width: catalogSection.width
-                    rowKey: root.keyOf("catalog", modelData)
-                    currentKey: root.currentKey
-                    cursor: themeCursor
-                    listActiveFocus: themeList.activeFocus
-                    name: modelData.name
-                    source: modelData.mode + ", " + root.wallpaperText(modelData)
-                    packageState: "catalog"
-                    swatch: root.catalogSwatch(modelData)
-                    // The rows lie over the panel's surface, not inside it.
-                    hintGround: panelSurface.hintGround
-                    installed: modelData.installed
-                    displayed: modelData.installed && modelData.name === Theme.name
-                    definitionUpdate: modelData.definitionUpdate
-                    imageryUpdate: modelData.imageryUpdate
-                    applicable: modelData.installed && root.last.applying === null
-                    applying: root.last.applying === modelData.name
-                    actionLabel: root.catalogActionLabel(modelData)
-                    actionEnabled: root.catalogAction === "" && root.last.applying === null
-                    lines: root.catalogLines(modelData)
-                    busyText: root.catalogBusyLabel(modelData)
-                    onActivated: root.apply(modelData.name)
-                    onActionRequested: modelData.installed ? root.downloadCatalogWallpapers(modelData.name) : root.installCatalog(modelData.name)
+                    implicitHeight: catalogRow.height
+
+                    // Keep the row's full layout height when its contents are clipped.
+                    // FirstView builds the same row prefix.
+                    Item {
+                        width: catalogSlot.width
+                        height: root !== null && catalogSlot !== null && root.catalogRowFits(catalogSlot) ? catalogSlot.height : 0
+                        clip: height === 0
+
+                        ThemeRow {
+                            id: catalogRow
+                            readonly property var entry: catalogSlot.modelData
+                            width: catalogSlot.width
+                            rowKey: root.keyOf("catalog", entry)
+                            currentKey: root.currentKey
+                            cursor: themeCursor
+                            listActiveFocus: themeList.activeFocus
+                            name: entry.name
+                            source: entry.mode + ", " + root.wallpaperText(entry)
+                            packageState: "catalog"
+                            swatch: root.catalogSwatch(entry)
+                            // The rows lie over the panel's surface, not inside it.
+                            hintGround: panelSurface.hintGround
+                            installed: entry.installed
+                            displayed: entry.installed && entry.name === Theme.name
+                            definitionUpdate: entry.definitionUpdate
+                            imageryUpdate: entry.imageryUpdate
+                            applicable: entry.installed && root.last.applying === null
+                            applying: root.last.applying === entry.name
+                            actionLabel: root.catalogActionLabel(entry)
+                            actionEnabled: root.catalogAction === "" && root.last.applying === null
+                            lines: root.catalogLines(entry)
+                            busyText: root.catalogBusyLabel(entry)
+                            onActivated: root.apply(entry.name)
+                            onActionRequested: entry.installed ? root.downloadCatalogWallpapers(entry.name) : root.installCatalog(entry.name)
+                        }
+                    }
                 }
             }
         }

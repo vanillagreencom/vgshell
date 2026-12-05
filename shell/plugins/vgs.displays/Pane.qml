@@ -280,7 +280,6 @@ FocusScope {
             SectionHeader {
                 width: parent.width
                 text: "Display"
-                description: "Set the mode, scale, orientation and colour of one screen."
             }
 
             Arrangement {
