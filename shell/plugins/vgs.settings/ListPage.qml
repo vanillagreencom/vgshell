@@ -176,7 +176,6 @@ FocusScope {
                 // Judged once per row the manager publishes; the search
                 // filter and the cursor leave a kept row's data as it was.
                 readonly property bool needsSetup: SetupState.setupNeeds(modelData.status, modelData.requirements, modelData.setupLifecycle)
-                readonly property var problemLines: modelData.errors.map(line => Reply.line(line, page.panel.plugins, ShortcutLabels.shortcutText))
                 width: layout.contentWidth
                 text: modelData.name
                 secondary: modelData.version + "  " + (modelData.source === "bundled" ? "Included" : "Installed")
@@ -185,21 +184,40 @@ FocusScope {
                 cursor: plate
                 onClicked: page.panel.openRow(modelData.id, Qt.MouseFocusReason)
                 accessories: [
-                    Badge {
-                        tone: SetupState.problemTone(entry.modelData.errors)
-                        iconName: "circle-alert"
-                        text: String(entry.modelData.errors.length)
-                        tooltip: entry.problemLines[0] || ""
-                        tooltipDetails: entry.problemLines.slice(1)
-                        onTooltipPageActivated: (id, tab) => page.panel.openPage(id, tab)
-                        visible: entry.modelData.errors.length > 0
+                    // The loaders build only badges the row shows. A Loader
+                    // takes its item's size and loads local components
+                    // synchronously by default; the badge keeps its Tab stop.
+                    // https://doc.qt.io/qt-6/qml-qtquick-loader.html
+                    Loader {
+                        readonly property bool shown: entry.modelData.errors.length > 0
+                        property bool built: false
+
+                        // When the last error clears, keep the badge in its
+                        // focus scope so it can still consume activation keys
+                        // if it held focus. The Row skips the hidden loader.
+                        // https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop
+                        active: shown || built
+                        visible: shown
                         anchors.verticalCenter: parent.verticalCenter
+                        onLoaded: built = true
+                        sourceComponent: Badge {
+                            readonly property var problemLines: entry.modelData.errors.map(line => Reply.line(line, page.panel.plugins, ShortcutLabels.shortcutText))
+                            tone: SetupState.problemTone(entry.modelData.errors)
+                            iconName: "circle-alert"
+                            text: String(entry.modelData.errors.length)
+                            tooltip: problemLines[0] || ""
+                            tooltipDetails: problemLines.slice(1)
+                            onTooltipPageActivated: (id, tab) => page.panel.openPage(id, tab)
+                        }
                     },
-                    Badge {
-                        tone: "warning"
-                        text: "Setup needed"
-                        visible: entry.needsSetup
+                    Loader {
+                        active: entry.needsSetup
+                        visible: active
                         anchors.verticalCenter: parent.verticalCenter
+                        sourceComponent: Badge {
+                            tone: "warning"
+                            text: "Setup needed"
+                        }
                     },
                     // keyboard-path: open the row and use the plugin page's Enabled switch
                     Switch {

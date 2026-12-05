@@ -85,6 +85,7 @@ FocusScope {
     property string page: ""
     // The plugin page drawn, kept while it slides out on a pop.
     property string drawn: ""
+    property PluginPage detail: null
     // A line the list shows over the search field, such as a deep link to
     // an id no plugin has.
     property string notice: ""
@@ -100,7 +101,7 @@ FocusScope {
     property Item askedFrom: null
     property int askedReason: Qt.OtherFocusReason
 
-    readonly property var current: rowOf(drawn)
+    readonly property var current: drawn === "" ? null : rowOf(drawn)
     // The Keys row whose user line waits on the removal prompt, and that
     // line, as { field, row }, or null.
     property var removal: null
@@ -241,7 +242,7 @@ FocusScope {
     // holds no unsaved edit, else once the prompt is answered Save or
     // Discard. A waiting summon can report why its continuation did not run.
     function leave(then, cancelled) {
-        if (!detail.dirty) {
+        if (detail === null || !detail.dirty) {
             cancelLeave();
             then();
             return true;
@@ -330,7 +331,7 @@ FocusScope {
     // The window host asks before it hides the window: true keeps it open
     // while the prompt asks about the page's unsaved edit.
     function holdsHide() {
-        if (!detail.dirty) return false;
+        if (detail === null || !detail.dirty) return false;
         leave(() => Qt.callLater(() => root.shell.surfaces.hide("window")));
         return true;
     }
@@ -407,6 +408,14 @@ FocusScope {
     }
 
     function show(id, reason, tab) {
+        // Build the detail page on its first visit. createObject parents it
+        // alongside the list, so it stays available for slides and focus
+        // until the window closes.
+        // https://doc.qt.io/qt-6/qml-qtqml-component.html#createObject-method
+        if (detail === null) {
+            detail = detailComponent.createObject(pages);
+            if (detail === null) throw new Error("could not build the plugin page");
+        }
         notice = "";
         drawn = id;
         page = id;
@@ -696,16 +705,19 @@ FocusScope {
                 focus: root.page === ""
             }
 
-            PluginPage {
-                id: detail
-                panel: root
-                maximumHeight: root.maxHeight
-                row: root.current
-                x: root.width
-                width: root.width
-                height: root.height
-                visible: root.page !== "" || slide.running
-                focus: root.page !== ""
+            Component {
+                id: detailComponent
+
+                PluginPage {
+                    panel: root
+                    maximumHeight: root.maxHeight
+                    row: root.current
+                    x: root.width
+                    width: root.width
+                    height: root.height
+                    visible: root.page !== "" || slide.running
+                    focus: root.page !== ""
+                }
             }
         }
     }
