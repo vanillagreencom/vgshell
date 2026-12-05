@@ -931,10 +931,50 @@ Scope {
     Connections {
         target: Registry
         function onScanFinished() {
+            root.observeScanFinished();
             root.traceRun("scan-end", Registry.requirementsRevision);
             root.note(["scan"]);
             Qt.callLater(() => root.note(["scan-turn-end"]));
         }
+    }
+
+    // Keep both possible completions until the product IPC reply identifies
+    // the requested revision. The running scan can end inside the request,
+    // or it can finish before the queued scan the reply names.
+    property var scanObservation: null
+    Timer {
+        id: scanObservationDeadline
+        onTriggered: root.scanObservation = null
+    }
+    // FileView publishes the complete file atomically. Block only for the small
+    // receipt in the test's runtime so the next arm can reuse the writer.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/FileView/
+    FileView {
+        id: scanReceiptFile
+        preload: false
+        atomicWrites: true
+        blockWrites: true
+        onSaveFailed: error => console.warn("smoke: scan receipt write failed: " + error)
+    }
+    function observeScanFinished() {
+        const observation = scanObservation;
+        if (observation === null) return;
+        const revision = Registry.requirementsRevision;
+        if (revision <= observation.base || revision > observation.base + 2) return;
+        observation.completed[revision] = {
+            token: observation.token, pid: Quickshell.processId, generation: notificationGeneration,
+            revision: revision, completedMs: Date.now(), error: Registry.scanError
+        };
+        publishScanReceipt();
+    }
+    function publishScanReceipt() {
+        const observation = scanObservation;
+        const record = observation.completed[observation.revision];
+        if (record === undefined) return;
+        scanObservation = null;
+        scanObservationDeadline.stop();
+        scanReceiptFile.path = Quickshell.env("XDG_RUNTIME_DIR") + "/" + observation.token + "/ready";
+        scanReceiptFile.setText(JSON.stringify(record));
     }
     Connections {
         target: ServiceGate
@@ -2227,6 +2267,33 @@ Scope {
 
     IpcHandler {
         target: "smoke"
+        function scanObserve(token: string, boundMs: int): string {
+            if (root.archivedTree || !root.productShell.guarded) return "refused: scan-observe=unguarded";
+            if (!/^scan-receipt\.[A-Za-z0-9]{6}$/.test(token) || boundMs <= 0)
+                return "refused: scan-observe=invalid";
+            if (root.scanObservation !== null) return "refused: scan-observe=busy";
+            const base = Registry.requirementsRevision;
+            root.scanObservation = { token: token, base: base, revision: null, completed: {} };
+            scanObservationDeadline.interval = boundMs;
+            scanObservationDeadline.restart();
+            return `armed ${Quickshell.processId} ${root.notificationGeneration} ${base}`;
+        }
+        function scanBind(token: string, revision: int): string {
+            const observation = root.scanObservation;
+            if (observation === null || observation.token !== token) return "refused: scan-bind=unarmed";
+            if (revision <= observation.base) return "refused: scan-bind=stale";
+            if (revision > observation.base + 2) return "refused: scan-bind=revision";
+            observation.revision = revision;
+            root.publishScanReceipt();
+            return "ok";
+        }
+        function scanCancel(token: string): string {
+            if (root.scanObservation?.token === token) {
+                root.scanObservation = null;
+                scanObservationDeadline.stop();
+            }
+            return "ok";
+        }
         function notificationReloadGeneration(): string { return String(root.notificationGeneration); }
         // Return the receipt before the soft reload replaces this handler.
         // https://quickshell.org/docs/v0.3.1/types/Quickshell/Quickshell/

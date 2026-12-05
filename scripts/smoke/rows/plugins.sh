@@ -7,15 +7,17 @@
 # answers IPC calls that drive the rest. The rows read the fixture's own
 # properties back through readInstance, never the build records.
 # A rescan answers with the scan revision its scan ends at, and the
-# harness's rescan reads the shell's state only once that scan has landed.
+# requirements reads follow a completion receipt for that revision.
 # Its controls hold a scan behind a gate: the revision stays short of the
 # one named and the listing keeps the last scan's state until the gate
-# opens; a copy of rescan that does not wait reads that old state; a
+# opens; a read without the receipt fails on that old state; a
 # rescan queued behind a held scan that read the files before a change
 # names the revision after it and reads the change; and a copy of the
 # tree whose Registry names the revision before its scan, run as the
-# guarded shell, lets rescan read the last scan's state. That copy stops
-# the row's shell and the row starts the sandbox's tree again after it.
+# guarded shell, is refused for naming the pre-request revision. A failed
+# scan that ends before its reply is bound returns its scanner error.
+# The stale-revision copy stops the row's shell and the row starts the
+# sandbox's tree again after it.
 # A disable calls the service's turnedOff() once; a rebuild after a source
 # change and a shell stop call it never. Its control is a copy of the tree
 # whose core calls it for every destroyed instance: the rebuild then leaves
@@ -55,6 +57,18 @@ expect "enabling the bare fixture is allowed" ok ipc shell setPluginEnabled acme
 # states and `vgshell plugin list` names the missing one. It is optional, so
 # enabling the fixture raises no requirement notice over the later rows.
 bare_requirements() { ipc shell listPlugins | py_reply 'import json,sys; print(json.dumps([[r["name"], r["state"]] for p in json.load(sys.stdin)["plugins"] if p["id"] == "acme.bare" for r in p["requirements"]]))'; }
+plugins_rescan() { # LABEL [REQUEST]
+  local result
+  local smoke_check_owner="$BASHPID" smoke_check_kind=scan-receipt smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
+  if result="$(scan_receipt "$1" "${2:-ipc}")"; then
+    ok "$1"
+  else
+    fail "$1: $result"
+    return 1
+  fi
+}
+bare_present='[["sh", "present"], ["vgs-smoke-absent", "present"]]'
+bare_absent='[["sh", "present"], ["vgs-smoke-absent", "missing"]]'
 expect_poll "listPlugins reports each declared command's state" '[["sh", "present"], ["vgs-smoke-absent", "missing"]]' bare_requirements
 bare_missing_line() { "${shell_env[@]}" "$repo/bin/vgshell" plugin list | grep -F 'missing acme.bare ' || true; }
 expect "vgshell plugin list names the missing command" "missing acme.bare vgs-smoke-absent optional" bare_missing_line
@@ -91,11 +105,13 @@ plugins_abandon_tool() {
 smoke_row_abandon=(plugins_abandon_tool)
 if before="$(builds)"; then
   plant_absent
-  rescan "a rescan after the command appears starts"
-  expect "the command on PATH is reported present after the rescan" '[["sh", "present"], ["vgs-smoke-absent", "present"]]' bare_requirements
+  if plugins_rescan "a rescan after the command appears starts"; then
+    expect "the command on PATH is reported present after the rescan" "$bare_present" bare_requirements
+  fi
   plugins_remove_absent
-  rescan "a rescan after the command goes starts"
-  expect "the removed command is reported missing after the rescan" '[["sh", "present"], ["vgs-smoke-absent", "missing"]]' bare_requirements
+  if plugins_rescan "a rescan after the command goes starts"; then
+    expect "the removed command is reported missing after the rescan" "$bare_absent" bare_requirements
+  fi
   expect "a requirement's state change rebuilds nothing" "$before" builds
 else
   fail "buildCount unreadable before the requirement rescan rows"
@@ -195,8 +211,9 @@ fi
 # gated_scanner PATH MODE makes PATH a vgshell-scan that touches
 # $scan_started and then waits for $scan_gate, up to 60 s: before it scans
 # when MODE is `before`, so the held scan reads the files the gate opens
-# on, and after it scans when MODE is `after`, so it hands over what it
-# read before the gate opened. The real scanner is kept in $scan_real,
+# on. In `after`, the first scan reads before its gate opens and the
+# queued scan waits for the row to read the state it inherited.
+# The real scanner is kept in $scan_real,
 # beside a link to the bin/lib it imports.
 scan_bin="$repo/bin/vgshell-scan"
 scan_real="$sandbox/plugins-scan-kept/vgshell-scan"
@@ -206,19 +223,23 @@ scan_gate="${sandbox:?}/plugins-scan-gate"
 scan_started="${sandbox:?}/plugins-scan-started"
 scan_asked="${sandbox:?}/plugins-scan-asked"
 scan_opened="${sandbox:?}/plugins-scan-opened"
-bare_present='[["sh", "present"], ["vgs-smoke-absent", "present"]]'
-bare_absent='[["sh", "present"], ["vgs-smoke-absent", "missing"]]'
+scan_queue_ready="${sandbox:?}/plugins-scan-queue-ready"
+scan_queue_release="${sandbox:?}/plugins-scan-queue-release"
 cp -p -- "$scan_bin" "$scan_real"
 gated_scanner() { # PATH MODE
   local hold
   hold="$(printf ': >%q\nn=0\nwhile [ ! -e %q ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done' "$scan_started" "$scan_gate")"
   case $2 in
     before) printf '#!/bin/sh\n%s\nexec %q "$@"\n' "$hold" "$scan_real" >"$1" ;;
-    after) printf '#!/bin/sh\nout="$(%q "$@")"\nstatus=$?\n%s\nprintf "%%s\\n" "$out"\nexit "$status"\n' "$scan_real" "$hold" >"$1" ;;
+    after)
+      printf '#!/usr/bin/env bash\nif [[ $1 != --core ]]; then exec %q "$@"; fi\n' "$scan_real" >"$1"
+      printf 'if [[ -e %q ]]; then\n  printf "started\\n" >%q\n  IFS= read -r -t %d release <>%q && [[ $release == open ]] || exit 2\n  exec %q "$@"\nfi\n' \
+        "$scan_started" "$scan_queue_ready" "$((smoke_poll_bound_ms / 1000))" "$scan_queue_release" "$scan_real" >>"$1"
+      printf 'out="$(%q "$@")"\nstatus=$?\n%s\nprintf "%%s\\n" "$out"\nexit "$status"\n' "$scan_real" "$hold" >>"$1" ;;
     *) fail "gated_scanner: refused: mode=$2 want=before|after"; return 1 ;;
   esac
 }
-scan_hold() { rm -f -- "${sandbox:?}/plugins-scan-gate" "${sandbox:?}/plugins-scan-started" "${sandbox:?}/plugins-scan-asked" "${sandbox:?}/plugins-scan-opened"; }
+scan_hold() { rm -f -- "${sandbox:?}/plugins-scan-gate" "${sandbox:?}/plugins-scan-started" "${sandbox:?}/plugins-scan-asked" "${sandbox:?}/plugins-scan-opened" "$scan_queue_ready" "$scan_queue_release"; }
 scan_started_seen() { if [[ -e $scan_started ]]; then echo started; else echo waiting; fi; }
 # true when the opener read the named scan unreached, else what it read.
 scan_opened_short() { local read; read="$(cat -- "$scan_opened")" || return; if [[ $read == scan=* ]]; then echo true; else echo "read=$read"; fi; }
@@ -236,29 +257,38 @@ plugins_scan_ipc() {
   printf '%s\n' "$reply"
   return "$status"
 }
-# Keep the harness's rescan body and change only the private IPC caller
-# that records the scan reply for the opener.
-scan_ipc_call='$(ipc shell rescanPlugins)'
-if scan_helper="$(declare -f rescan)" && [[ $scan_helper == "rescan ()"* && ${scan_helper#*"$scan_ipc_call"} != "$scan_helper" && ${scan_helper#*"$scan_ipc_call"} != *"$scan_ipc_call"* ]]; then
-  scan_helper="plugins_rescan ()${scan_helper#rescan ()}"
-  eval "${scan_helper/"$scan_ipc_call"/\$(plugins_scan_ipc shell rescanPlugins)}"
-else
-  fail "the harness's rescan does not call ipc shell rescanPlugins once"
-  return 1
-fi
+# Keep the real reply private until the failed attempt has advanced the
+# revision. The observer must retain an outcome before scanBind can run.
+plugins_scan_after_completion() {
+  local reply failures=0
+  if ! reply="$(ipc "$@")" || [[ ! $reply =~ $scan_reply_pattern || ${BASH_REMATCH[1]} != ok ]]; then
+    printf 'failed scan request could not start: %s\n' "$reply"
+    return 1
+  fi
+  expect_poll "control: the failed scan advanced its revision before binding" landed scan_landed "${BASH_REMATCH[2]}" >&2 || return
+  if ((failures != 0)); then echo 'failed scan did not complete before binding'; return 1; fi
+  printf '%s\n' "$reply"
+}
 scan_open_when_asked() {
-  local reply short
+  local reply short queued
   for _ in $(seq 1 200); do
-    if [[ -s $scan_asked ]] && reply="$(cat -- "$scan_asked")" && [[ $reply =~ ^(ok|busy)\ scan=([0-9]+)$ ]]; then
+    if [[ -s $scan_asked ]] && reply="$(cat -- "$scan_asked")" && [[ $reply =~ $scan_reply_pattern ]]; then
       short="$(scan_landed "${BASH_REMATCH[2]}")" || short=unread
       printf '%s\n' "$short" >"$scan_opened"
       : >"$scan_gate"
+      if [[ ${1:-} == queued ]]; then
+        if IFS= read -r -t "$((smoke_poll_bound_ms / 1000))" -u "$scan_queue_ready_fd" queued && [[ $queued == started ]]; then
+          (expect "the queued scan lists the planted command" "$bare_present" bare_requirements) >"$sandbox/plugins-queued-first.log" 2>&1
+        fi
+        printf 'open\n' >&"$scan_queue_release_fd"
+      fi
       return
     fi
     sleep 0.05
   done
   echo unasked >"$scan_opened"
   : >"$scan_gate"
+  if [[ ${1:-} == queued ]]; then printf 'open\n' >&"$scan_queue_release_fd"; fi
 }
 
 # The reply names the next revision, which stays unreached, and the
@@ -279,60 +309,84 @@ else
   fail "control held scan: scanRevision unreadable: ${held_before:-}"
 fi
 
-# The harness's rescan with its wait taken out, from its own text, reads
-# the last scan's state while the scan is held; rescan itself, its gate
-# opened only once its reply is in and the scan it names is unreached,
-# reads the new one.
+# An unwaited assertion reads the last scan's state while the scan is held.
+# Then a receipt for a request queued behind that scan releases the same
+# assertion. The opener verifies the requested revision was still pending.
 scan_hold
 plugins_remove_absent
-scan_poll='expect_poll "$1" landed scan_landed'
-if scan_helper="$(declare -f plugins_rescan)" && [[ $scan_helper == "plugins_rescan ()"* && ${scan_helper#*"$scan_poll"} != "$scan_helper" && ${scan_helper#*"$scan_poll"} != *"$scan_poll"* ]]; then
-  scan_helper="rescan_unwaited ()${scan_helper#plugins_rescan ()}"
-  eval "${scan_helper/"$scan_poll"/ok \"\$1\"; :}"
-  rescan_unwaited "control unwaited: the rescan without its wait is accepted"
-  expect "control: a rescan that does not wait reads the last scan's state while the scan is held" "$bare_present" bare_requirements
-  unset -f rescan_unwaited
+if scan_unwaited="$(plugins_scan_ipc shell rescanPlugins)" && [[ $scan_unwaited =~ $scan_reply_pattern && ${BASH_REMATCH[1]} == ok ]]; then
+  ok "control unwaited: the rescan without its wait is accepted"
+  (expect "the waited rescan lists the removed command missing" "$bare_absent" bare_requirements) >"$sandbox/plugins-unwaited.log" 2>&1
+  expect "control: a rescan that does not wait reads the last scan's state while the scan is held" \
+    "  FAIL  the waited rescan lists the removed command missing: got $bare_present" \
+    grep -Fx -- "  FAIL  the waited rescan lists the removed command missing: got $bare_present" "$sandbox/plugins-unwaited.log"
+  control_output "$sandbox/plugins-unwaited.log"
 else
-  fail "control unwaited: the harness's rescan does not poll once with: $scan_poll"
+  fail "control unwaited: rescanPlugins answered $scan_unwaited"
 fi
 rm -f -- "${sandbox:?}/plugins-scan-asked"
 scan_open_when_asked &
 scan_opener=$!
-plugins_rescan "a rescan over a held scan waits for it"
+if plugins_rescan "a rescan over a held scan waits for it" plugins_scan_ipc; then
+  expect "the waited rescan lists the removed command missing" "$bare_absent" bare_requirements
+fi
 wait "$scan_opener" || true
 expect "the gate opened while the scan the rescan named was unreached" true scan_opened_short
-expect "the waited rescan lists the removed command missing" "$bare_absent" bare_requirements
 
 # A rescan asked for while a held scan runs is queued, and the scan that
 # lands it is the queued one: the held scan here read the files before the
 # command was planted, so a reply naming the held scan's end reads the
 # command missing.
 scan_hold
+mkfifo -- "$scan_queue_ready" "$scan_queue_release"
+exec {scan_queue_ready_fd}<>"$scan_queue_ready" {scan_queue_release_fd}<>"$scan_queue_release"
 gated_scanner "$scan_bin" after
 if busy_before="$(ipc shell scanRevision)" && [[ $busy_before =~ ^[0-9]+$ ]]; then
   expect "control busy: the held scan's reply names the next scan revision" "ok scan=$((busy_before + 1))" plugins_scan_ipc shell rescanPlugins
   expect_poll "control busy: the held scan has read the files" started scan_started_seen
   plant_absent
   rm -f -- "${sandbox:?}/plugins-scan-asked"
-  scan_open_when_asked &
+  scan_open_when_asked queued &
   scan_opener=$!
-  plugins_rescan "a rescan behind a held scan waits for the queued scan"
+  if plugins_rescan "a rescan behind a held scan waits for the queued scan" plugins_scan_ipc; then
+    expect "the queued scan lists the planted command" "$bare_present" bare_requirements
+  fi
   wait "$scan_opener" || true
   expect "the rescan behind the held scan was queued for the revision after it" "busy scan=$((busy_before + 2))" cat -- "$scan_asked"
   expect "the gate opened while the queued scan was unreached" true scan_opened_short
-  expect "the queued scan lists the planted command" "$bare_present" bare_requirements
+  expect "control: reading the first completion instead of the queued one fails" \
+    "  FAIL  the queued scan lists the planted command: got $bare_absent" \
+    grep -Fx -- "  FAIL  the queued scan lists the planted command: got $bare_absent" "$sandbox/plugins-queued-first.log"
+  if [[ -f $sandbox/plugins-queued-first.log ]]; then control_output "$sandbox/plugins-queued-first.log"; fi
 else
   fail "control busy: scanRevision unreadable: ${busy_before:-}"
 fi
+exec {scan_queue_ready_fd}>&- {scan_queue_release_fd}>&-
+
+# Fail one requirements scan while leaving auxiliary scanner calls alone.
+# It still advances the revision. The receipt must carry the producer's
+# error even when the request reply reaches the waiter after completion.
+scan_failed_error='vgshell-scan exited 42 status=0'
+expected_errors+=("ERROR qml: plugins: $scan_failed_error\$")
+printf '#!/bin/sh\nif [ "$1" = --core ]; then exit 42; fi\nexec %q "$@"\n' "$scan_real" >"$scan_bin"
+if scan_failed_before="$(ipc shell scanRevision)" && [[ $scan_failed_before =~ ^[0-9]+$ ]]; then
+  scan_failed_status=0
+  scan_failed_read="$(scan_receipt "control: completed failed scan" plugins_scan_after_completion)" || scan_failed_status=$?
+  expect "control: the matched failed scan reports its producer error" \
+    "1:scan $((scan_failed_before + 1)) failed: \"$scan_failed_error\"" printf '%s:%s\n' "$scan_failed_status" "$scan_failed_read"
+else
+  fail "failed scan control: scanRevision unreadable: $scan_failed_before"
+fi
 plugins_restore_scanner
 plugins_remove_absent
-plugins_rescan "a rescan after the busy control's command goes"
-expect "the busy control's command reads missing again" "$bare_absent" bare_requirements
+if plugins_rescan "a rescan after the busy control's command goes"; then
+  expect "the busy control's command reads missing again" "$bare_absent" bare_requirements
+fi
 
 # Control: a copy of the tree whose Registry names, for a scan it starts,
 # the revision before that scan ends, run as the guarded shell over the
-# held scanner, its gate open while it starts. rescan then takes the
-# scan as landed at once and reads the last scan's state.
+# held scanner, its gate open while it starts. The receipt observer must
+# refuse the stale reply while the requirements still show the old state.
 copy_tree rescan-current
 if python3 -B "$repo/scripts/smoke/mutate.py" rescan-current "$sandbox"; then
   ok "the rescan control uses the current revision in its copy"
@@ -345,8 +399,11 @@ if python3 -B "$repo/scripts/smoke/mutate.py" rescan-current "$sandbox"; then
     expect "control rescan-current: the copy's first scan reads the command missing" "$bare_absent" bare_requirements
     scan_hold
     plant_absent
-    plugins_rescan "control rescan-current: the copy's rescan is accepted"
-    expect "control: a Registry naming the revision before its scan lets rescan read the last scan's state" "$bare_absent" bare_requirements
+    scan_current_status=0
+    scan_current_read="$(scan_receipt "control rescan-current: the copy's rescan is accepted" plugins_scan_ipc)" || scan_current_status=$?
+    expect "control: a Registry naming the revision before its scan is refused as stale" \
+      '1:scanBind: refused: scan-bind=stale' printf '%s:%s\n' "$scan_current_status" "$scan_current_read"
+    expect "control: a Registry naming the revision before its scan still lists the last scan's state" "$bare_absent" bare_requirements
     : >"$scan_gate"
     expect_poll "control rescan-current: the held scan lists the planted command once let end" "$bare_present" bare_requirements
   fi
@@ -359,8 +416,9 @@ else
 fi
 plugins_remove_absent
 smoke_row_abandon=()
-plugins_rescan "a rescan after the controls' command goes"
-expect "the controls' command reads missing again" "$bare_absent" bare_requirements
+if plugins_rescan "a rescan after the controls' command goes"; then
+  expect "the controls' command reads missing again" "$bare_absent" bare_requirements
+fi
 scan_hold
 unset -f plugins_rescan
 

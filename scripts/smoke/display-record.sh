@@ -46,6 +46,8 @@ PREFIX = b"VGS_DISPLAY_EVENT "
 IN_MODIFY = 0x00000002
 IN_ATTRIB = 0x00000004
 IN_CLOSE_WRITE = 0x00000008
+IN_MOVED_TO = 0x00000080
+IN_CREATE = 0x00000100
 IN_MOVE_SELF = 0x00000800
 IN_DELETE_SELF = 0x00000400
 IN_UNMOUNT = 0x00002000
@@ -65,6 +67,47 @@ def checked(value):
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error))
     return value
+
+def wait_scan_receipt(directory, pid, bound_ms):
+    # The caller owns the empty directory and pid. The watcher uses the
+    # same inotify delivery as the recorder, with the shell's pidfd and
+    # the caller's pipe lifetime keeping the wait inside this request.
+    deadline = time.monotonic() + int(bound_ms) / 1000
+    ready = pathlib.Path(directory) / "ready"
+    with contextlib.ExitStack() as stack, selectors.DefaultSelector() as selector:
+        notify = checked(LIBC.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK))
+        stack.callback(os.close, notify)
+        # Qt can link an unnamed temporary file into a fresh destination
+        # or rename a named temporary file. The event only wakes the
+        # reader, which opens the completed ready path below.
+        # https://github.com/qt/qtbase/blob/v6.12.1/src/corelib/io/qtemporaryfile.cpp
+        checked(LIBC.inotify_add_watch(notify, os.fsencode(directory), IN_CREATE | IN_MOVED_TO))
+        owner = os.pidfd_open(int(pid))
+        stack.callback(os.close, owner)
+        selector.register(notify, selectors.EVENT_READ, "ready")
+        selector.register(owner, selectors.EVENT_READ, "shell-exited")
+        selector.register(sys.stdin, selectors.EVENT_READ, "caller-ended")
+        print("armed", flush=True)
+        while True:
+            events = {key.data for key, _ in selector.select(max(0, deadline - time.monotonic()))}
+            if not events or time.monotonic() >= deadline:
+                raise ValueError("completion-deadline")
+            if "caller-ended" in events:
+                return
+            if "shell-exited" in events:
+                raise ValueError("shell-exited")
+            os.read(notify, 65536)
+            try:
+                record = json.loads(ready.read_bytes())
+            except FileNotFoundError:
+                continue
+            if (record["token"] != ready.parent.name or str(record["pid"]) != pid
+                    or any(type(record[key]) is not int for key in ("generation", "revision", "completedMs"))
+                    or not isinstance(record["error"], str)):
+                raise ValueError("completion-unbound")
+            print("ready", record["token"], pid, record["generation"], record["revision"],
+                  record["completedMs"], time.time_ns() // 1000, json.dumps(record["error"]), flush=True)
+            return
 
 def finite_number(value):
     return type(value) in (int, float) and (type(value) is int or math.isfinite(value))
@@ -1996,6 +2039,12 @@ if __name__ == "__main__":
         retain_record(*sys.argv[2:])
     elif sys.argv[1] == "complete":
         complete_record(*sys.argv[2:])
+    elif sys.argv[1] == "wait-scan":
+        try:
+            wait_scan_receipt(*sys.argv[2:])
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print("failed", str(error), flush=True)
+            sys.exit(1)
     else:
         try:
             print(request(sys.argv[2], *sys.argv[3:]))

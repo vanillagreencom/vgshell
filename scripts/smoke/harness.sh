@@ -3360,6 +3360,70 @@ rescan() { # LABEL [--allow-plain-ok]
   expect_poll "$1" landed scan_landed "${BASH_REMATCH[2]}"
 }
 
+# Product replies read by the receipt pilot and its fixture controls.
+scan_reply_pattern='^(ok|busy) scan=([0-9]+)$'
+# scan_receipt LABEL REQUEST: wait for the requirements scan named by the
+# product reply. REQUEST is the row's IPC caller. A success releases the
+# row's separate assertion; the receipt itself carries only the outcome.
+scan_receipt() (
+  local label="$1" request="$2" dir token armed=false reply status
+  local scan_in="" scan_out scan_waiter="" pid generation base revision
+  local kind received_token received_pid received_generation received_revision completed_ms delivered_us error
+  dir="$(mktemp -d -- "${rt_dir:?}/scan-receipt.XXXXXX")" || { echo 'receipt-directory unavailable'; return 1; }
+  token="${dir##*/}"
+  trap '
+    if [[ -n $scan_in ]]; then exec {scan_in}>&-; fi
+    if [[ -n $scan_waiter ]]; then wait "$scan_waiter" || :; fi
+    if [[ $armed == true ]]; then ipc smoke scanCancel "$token" >/dev/null || :; fi
+    if [[ -f $dir/ready ]]; then unlink -- "$dir/ready"; fi
+    rmdir -- "$dir" || :
+  ' EXIT
+  coproc SCAN_RECEIPT { exec python3 "$display_record_dir/recorder.py" wait-scan "$dir" "$shell_qs_pid" "$smoke_poll_bound_ms"; }
+  scan_waiter=${SCAN_RECEIPT_PID:-}
+  scan_in=${SCAN_RECEIPT[1]:-}
+  if [[ -z $scan_waiter || -z $scan_in || -z ${SCAN_RECEIPT[0]:-} ]] || ! exec {scan_out}<&"${SCAN_RECEIPT[0]}"; then
+    echo 'receipt watcher exited before arm'
+    return 1
+  fi
+  if ! IFS= read -r -u "$scan_out" reply || [[ $reply != armed ]]; then
+    printf 'receipt watcher did not arm: %s\n' "$reply"
+    return 1
+  fi
+  if ! reply="$(ipc smoke scanObserve "$token" "$smoke_poll_bound_ms")" || [[ ! $reply =~ ^armed\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    printf 'scan observer did not arm: %s\n' "$reply"
+    return 1
+  fi
+  armed=true
+  pid="${BASH_REMATCH[1]}" generation="${BASH_REMATCH[2]}" base="${BASH_REMATCH[3]}"
+  if [[ $pid != "$shell_qs_pid" ]]; then printf 'scan observer belongs to shell %s\n' "$pid"; return 1; fi
+  printf 'qml-smoke: scan-timing phase=arm token=%s shell_pid=%s generation=%s base=%s us=%s label=%q\n' \
+    "$token" "$pid" "$generation" "$base" "${EPOCHREALTIME/./}" "$label" >&"$smoke_check_fd"
+  printf 'qml-smoke: scan-timing phase=request token=%s shell_pid=%s base=%s us=%s label=%q\n' \
+    "$token" "$pid" "$base" "${EPOCHREALTIME/./}" "$label" >&"$smoke_check_fd"
+  if ! reply="$("$request" shell rescanPlugins)" || [[ ! $reply =~ $scan_reply_pattern ]]; then
+    printf 'rescanPlugins: %s\n' "$reply"
+    return 1
+  fi
+  status="${BASH_REMATCH[1]}" revision="${BASH_REMATCH[2]}"
+  printf 'qml-smoke: scan-timing phase=reply token=%s shell_pid=%s revision=%s answer=%s us=%s label=%q\n' \
+    "$token" "$pid" "$revision" "$status" "${EPOCHREALTIME/./}" "$label" >&"$smoke_check_fd"
+  if ! reply="$(ipc smoke scanBind "$token" "$revision")" || [[ $reply != ok ]]; then
+    printf 'scanBind: %s\n' "$reply"
+    return 1
+  fi
+  if ! IFS= read -r -u "$scan_out" reply; then echo 'scan receipt stream closed'; return 1; fi
+  IFS=' ' read -r kind received_token received_pid received_generation received_revision completed_ms delivered_us error <<<"$reply"
+  if [[ $kind != ready ]]; then printf 'scan receipt: %s\n' "$reply"; return 1; fi
+  armed=false
+  if [[ $received_token != "$token" || $received_pid != "$pid" || $received_generation != "$generation" || $received_revision != "$revision" ]]; then
+    echo 'scan receipt does not match the armed shell and requested revision'
+    return 1
+  fi
+  printf 'qml-smoke: scan-timing phase=delivery token=%s shell_pid=%s revision=%s completed_ms=%s us=%s label=%q\n' \
+    "$token" "$pid" "$revision" "$completed_ms" "$delivered_us" "$label" >&"$smoke_check_fd"
+  if [[ $error != '""' ]]; then printf 'scan %s failed: %s\n' "$revision" "$error"; return 1; fi
+)
+
 
 # Live bar surfaces the nested compositor lists. A layer whose client is
 # gone stays in the list with pid -1 until the compositor drops it, so only
