@@ -2532,7 +2532,7 @@ teardown.write_text(function("cleanup", teardown_source) + "\n" +
 assertions = root / "assertions.sh"
 assertions.write_text("\n".join(function(name) for name in ("reader_stderr", "expect", "expect_poll", "smoke_poll_tries", "py_reply")) + "\n" +
                       "\n".join(next(line for line in harness.splitlines() if line.startswith(name + "() {"))
-                                for name in ("ok", "settings_act", "settings_open_tui")) + "\n")
+                                for name in ("ok", "now_ms", "settings_act", "settings_open_tui")) + "\n")
 driver = root / "driver.sh"
 driver.write_text(r'''
 set -euo pipefail
@@ -2557,7 +2557,7 @@ source "${12}"
 source "${13}"
 source "${15}"
 source "${16}"
-unmeasured=0 smoke_poll_scope=0 smoke_poll_bound_ms=200
+unmeasured=0 smoke_poll_scope=0 smoke_poll_bound_ms=200 smoke_control_poll_bound_ms=200
 if [[ $kind == interrupted ]]; then
   pgids=() display_record_pid=fixture
   display_record_close() { [[ $* == '143 cleanup' ]]; }
@@ -2589,6 +2589,11 @@ reading() {
     reader) printf 'Traceback (most recent call last):\n' >&2 ;;
     *) printf '%s' "$got_fixture" ;;
   esac
+}
+planted_reader() { python3 -c 'raise ValueError("planted polled reader")'; }
+polled_value() {
+  : "$(expect_poll "inner value" "$want_fixture" planted_reader)"
+  printf '%s' "$want_fixture"
 }
 ipc() {
   [[ $dependency != ipc && ( $dependency != scroll || $2 != scrollAreas ) ]] ||
@@ -2634,6 +2639,7 @@ probe() {
     interrupted) kill -TERM "$BASHPID" ;;
     timeout) : >"$ipc_timeout_log"; printf 'latched\n' >"$ipc_timeout_log"; expect_poll "$label" "$want_fixture" reading ;;
     poll) expect_poll "$label" "$want_fixture" reading ;;
+    poll-nested-reader) expect_poll "$label" "$want_fixture" polled_value ;;
     safety) shots_baseline_safety expect "$label" "$want_fixture" reading ;;
     acknowledgement) expect "$label" "$want_fixture" ipc shell summon ;;
     observation) expect "$label" "$want_fixture" ipc smoke "$label" ;;
@@ -2924,6 +2930,16 @@ for marker, replacement, requested, dependency in (
         print("baseline control: missing %s dependency detected" % dependency)
     else:
         raise AssertionError("omitted scene dependency survived: " + dependency)
+
+pair = prepare(source, "traceback")
+ledger = root / "traceback.jsonl"
+result = run(pair, "before", ledger, kind="poll-nested-reader", label="planted check")
+assert result.returncode == 1 and not ledger.read_bytes(), ("polled-reader-verdict", result)
+failure = "  FAIL  planted check: the reader raised a Python traceback\n"
+traceback_start = "        Traceback (most recent call last):\n"
+assert result.stdout.count("  FAIL  ") == 1 and failure + traceback_start in result.stdout, (
+    "polled-reader-traceback-location", result)
+assert '        ValueError: planted polled reader\n' in result.stdout, ("polled-reader-cause", result)
 
 suite(source, "production")
 print("baseline: recorded continuation, exact pair, empty seal, integrity and ordinary failures pass")

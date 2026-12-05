@@ -3256,10 +3256,11 @@ service_release() {
 # `absent` before a record exists, so a Python traceback on its stderr is
 # a reader defect, never a state to retry past. reader_stderr LABEL
 # ERR_FILE: when ERR_FILE, a reader's stderr, holds a traceback, the row
-# LABEL fails with the traceback printed under it, and it returns 1;
-# otherwise the file's text goes on to stderr and it returns 0. The pollers below send each read's stderr to a
-# file named for the process that reads, since a row can nest a poller
-# inside another's command substitution.
+# LABEL fails and it returns 1. A check inside a polled reader sends the
+# traceback to the enclosing poll's stderr capture so that poll can fail
+# and print it under its own label. Other stderr passes through unchanged.
+# Each poller's capture belongs to the process that reads, since a reader
+# can nest a poll inside its command substitution.
 reader_stderr() { # LABEL ERR_FILE
   local label="$1" err="$2" status=0
   # The common read writes no stderr and costs no fork here; its empty
@@ -3269,7 +3270,11 @@ reader_stderr() { # LABEL ERR_FILE
     local row_class="$row_class"
     [[ ${coordinate_scope:-false} != true ]] || row_class=operation
     fail "$label: the reader raised a Python traceback"
-    sed 's/^/        /' -- "$err"
+    if [[ ${smoke_poll_reading:-false} == true ]]; then
+      cat -- "$err" >&2
+    else
+      sed 's/^/        /' -- "$err"
+    fi
     status=1
   else
     cat -- "$err" >&2
@@ -3314,7 +3319,7 @@ expect_poll() { # LABEL WANT CMD...
     if (( attempt > 1 && deadline > 0 )) && (( $(now_ms) >= deadline )); then break; fi
     matched=false status=0
     smoke_check_read_started="${EPOCHREALTIME/./}"
-    got="$("$@" 2>"$err")" || status=$?
+    got="$(smoke_poll_reading=true "$@" 2>"$err")" || status=$?
     [[ ! -s $ipc_timeout_log ]] || return 124
     [[ $status != 0 || $got != "$want" ]] || matched=true
     reader_stderr "$label" "$err" || return 0
