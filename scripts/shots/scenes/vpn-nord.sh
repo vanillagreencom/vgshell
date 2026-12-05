@@ -115,10 +115,9 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   vpn_shot_record "vpn-$mode-nord-city" "$mode"
   take "vpn-$mode-nord-city"
   type_keys -k Escape || fail "closing the Nord picker by Escape failed"
-  shots_baseline_safety expect_poll "the Nord picker closes without applying a city" closed vpn_nord_picker_closed
+  vpn_nord_expect_picker_closed "the Nord picker closes without applying a city" || return 1
   shots_baseline_safety expect_poll "Change location remains visible after Escape" true vpn_shot_read window RowAction vpn-nord-location visible
   shots_baseline_safety expect_poll "focus returns to Change location after Escape" true vpn_shot_read window RowAction vpn-nord-location activeFocus
-  vpn_nord_record_before_close
   expect "System closes before the Nord flyout shot" ok ipc shell hide window vgs.system
   settings_open=false
   click_centre "$(bar_key)" vgs.vpn || { fail "the VPN widget could not be pressed"; return 1; }
@@ -139,24 +138,36 @@ print(json.dumps({"servers":[{"station":s["station"],"ipv6_station":"2001:db8::1
   fi
 }
 
-vpn_nord_picker_closed() {
+vpn_nord_picker_closed() { # [BEFORE_RECORD]
   local observed
   observed="$(vpn_shot_read window Dialog vpn-nord-picker visible)" || return 1
-  if [[ $observed == absent || ( ${baseline_side:-} == before && $observed == false ) ]]; then
+  if [[ $observed == absent || ( -n ${1:-} && $observed == false ) ]]; then
+    if [[ -n ${1:-} ]]; then printf '%s\n' "$observed" >"$1" || return 1; fi
     echo closed
   else
     printf '%s\n' "$observed"
   fi
 }
 
-vpn_nord_record_before_close() {
-  [[ ${baseline_side:-} == before ]] || return 0
-  local observed
-  observed="$(vpn_shot_read window Dialog vpn-nord-picker visible)" || return 1
+vpn_nord_expect_picker_closed() { # LABEL
+  if [[ ${baseline_side:-} != before ]]; then
+    shots_baseline_safety expect_poll "$1" closed vpn_nord_picker_closed
+    return
+  fi
+  local record observed="" status=0
+  record="$(mktemp "$sandbox/nord-close.XXXXXX")" || { fail "the before Nord picker close record could not be created"; return 1; }
+  # The poll runs the reader in a subshell. Save that same successful
+  # observation before it reports closed; never make a second IPC read.
+  shots_baseline_safety expect_poll "$1" closed vpn_nord_picker_closed "$record" || status=$?
+  IFS= read -r observed <"$record" || observed=""
+  rm -f -- "$record" || status=1
   case "$observed" in
-    absent|false) printf 'sandbox-shots: %s before picker-closed=%s\n' "$scene" "$observed" ;;
-    *) fail "the before Nord picker close state is unreadable"; return 1 ;;
+    absent|false)
+      printf 'sandbox-shots: %s before picker-closed=%s\n' "$scene" "$observed" ||
+        { fail "the before Nord picker close observation could not be logged"; return 1; } ;;
+    *) fail "the before Nord picker close poll recorded no observation"; return 1 ;;
   esac
+  return "$status"
 }
 
 vpn_nord_shot_phase() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("nordState"); print(v.get("phase", "unpublished") if isinstance(v,dict) else "unpublished")'; }

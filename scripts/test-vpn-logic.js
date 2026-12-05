@@ -529,7 +529,15 @@ function nordCatalogLifetime(logic, source = nordSectionSource) {
     owner.profile = { uuid: HOME, countryId: 228, cityId: savedCity.id };
     owner.syncPicker();
     assert.equal(owner.cityId, savedCity.id);
-    owner.chooseCity(chosenCity.id);
+    // The test runner cannot instantiate the popup; execute the City
+    // Select's shipped signal binding against its real catalog model.
+    const activation = /id: citiesField\n[\s\S]*?\n\s*onActivated: (.+)\n/.exec(source);
+    assert.ok(activation, "City Select activation");
+    const cityModel = logic.nordChoices(snapshot, [owner.countryId, owner.regionId]).rows;
+    const chosenIndex = cityModel.findIndex(row => row.id === chosenCity.id);
+    assert.ok(chosenIndex >= 0);
+    const selectCity = new Function("root", "Qt", "model", "currentIndex", "return (" + activation[1] + ");");
+    selectCity(owner, { binding: getter => getter }, cityModel, -1)(chosenIndex);
     for (const phase of ["changing", "failed"]) {
         owner.state = { phase };
         owner.syncPicker();
