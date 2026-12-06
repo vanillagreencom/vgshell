@@ -55,6 +55,8 @@ FocusScope {
     readonly property string paused: shell === null ? "" : Logic.pausedProfile(shell.status.values.killSwitchState)
     readonly property bool answering: profiles.state === "available"
     readonly property bool listed: answering && profileRows.length > 0
+    readonly property NordSection nordSection: nordLoader.item
+    readonly property bool nordOpen: nordSection !== null && nordSection.opened
     readonly property var pollChoices: [10, 30, 60]
     readonly property Item list: expanded ? paneList.item : flyoutList.item
     readonly property Item initialFocus: list !== null && list.rowAt(0) !== null ? list.rowAt(0).focusItem : root
@@ -84,7 +86,7 @@ FocusScope {
     // unless the host names its cap (FirstView `cap`).
     property alias cap: content.cap
 
-    implicitHeight: Math.max(content.implicitHeight, nordSection.opened ? nordSection.dialogHeight + 2 * Theme.dialog.margin : 0, confirming ? confirm.implicitHeight + 2 * Theme.dialog.margin : 0,
+    implicitHeight: Math.max(content.implicitHeight, nordOpen ? nordSection.dialogHeight + 2 * Theme.dialog.margin : 0, confirming ? confirm.implicitHeight + 2 * Theme.dialog.margin : 0,
         prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0)
 
     // Qt starts Tab traversal at the window's first stop from a body
@@ -101,7 +103,7 @@ FocusScope {
         }
     }
     function close() {
-        nordSection.close(false);
+        nordSection?.close(false);
         prompt.clear();
         dialogTarget = null;
         watchUuid = "";
@@ -343,7 +345,7 @@ FocusScope {
     FirstView {
         id: content
         width: root.width
-        enabled: !root.confirming && !root.prompting && !nordSection.opened
+        enabled: !root.confirming && !root.prompting && !root.nordOpen
         spacing: Theme.stack.group
         // While the kill switch holds the block for a dropped profile, the
         // danger notice says so first (VpnLogic.blockedNotice), above the
@@ -366,7 +368,7 @@ FocusScope {
         Callout {
             objectName: "vpn-problem"
             width: parent.width
-            visible: text !== "" && !root.prompting && !nordSection.opened && root.profiles.state !== "no-answer"
+            visible: text !== "" && !root.prompting && !root.nordOpen && root.profiles.state !== "no-answer"
             tone: "danger"
             plain: true
             text: root.localProblem !== "" ? root.localProblem : root.profiles.problem
@@ -451,23 +453,35 @@ FocusScope {
 
             Column {
                 id: locationAndProtection
-                readonly property bool showNord: root.listed && (root.expanded || nordSection.opened || nordSection.profile.uuid !== "" || nordSection.profile.problem !== "")
+                readonly property bool showNord: root.listed && root.nordSection !== null
+                    && (root.expanded || root.nordOpen || root.nordSection.profile.uuid !== "" || root.nordSection.profile.problem !== "")
                 readonly property bool showProtection: root.listed && killSwitch.view.shown
                 readonly property bool inFlyout: !root.expanded && showNord
                 parent: inFlyout ? flyoutStatus : usualStatus
                 width: parent.width
                 spacing: content.spacing
 
-                NordSection {
-                    id: nordSection
+                Loader {
+                    id: nordLoader
+                    property bool loadedOnce: false
                     width: parent.width
+                    // The empty and NetworkManager-error pages have no NordVPN
+                    // controls to show. Build them when profiles become available.
+                    // SectionHeader looks through the Loader to the same column.
+                    // Keep the section after its first load so hiding it can
+                    // close an open picker before the Loader clears its context.
+                    // Qt 6.12.1 QQuickLoader::setActive clears before hiding.
+                    active: root.listed || loadedOnce
+                    onLoaded: loadedOnce = true
                     visible: locationAndProtection.showNord
-                    showProfile: root.expanded
-                    shell: root.shell
-                    requestProblem: root.localProblem
-                    overlayHost: root.promptHost
-                    overlayCorner: root.promptCorner
-                    onReplied: (reply, refusal) => root.answered(reply, refusal)
+                    sourceComponent: NordSection {
+                        showProfile: root.expanded
+                        shell: root.shell
+                        requestProblem: root.localProblem
+                        overlayHost: root.promptHost
+                        overlayCorner: root.promptCorner
+                        onReplied: (reply, refusal) => root.answered(reply, refusal)
+                    }
                 }
                 KillSwitch {
                     id: killSwitch
