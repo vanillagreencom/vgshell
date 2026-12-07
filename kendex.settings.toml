@@ -38,8 +38,9 @@ REVIEW_GATE_MODE = "off"
 # carrying none of them is refused: such an issue is invisible to routing.
 LINEAR_AGENT_LABELS = "agent:frontend, agent:runtime, agent:maintainer, agent:multi, agent:human, agent:researcher"
 
-# Timed owner reports every two hours.
-ORCH_REPORT_EVERY_MINUTES = "120"
+# No timed owner reports: the overseer writes one when Jarvis asks, before the
+# owner's 8 am, 1 pm, 5 pm and 9 pm reads (Jarvis notes 1796667171, 1796670571).
+ORCH_REPORT_EVERY_MINUTES = "0"
 
 # The owner's quiet hours are 9 pm to 8 am Pacific (owner Slack
 # 1792183764, 2026-10-16; Jarvis decision, 2026-11-13). The 23-8 owner-message
