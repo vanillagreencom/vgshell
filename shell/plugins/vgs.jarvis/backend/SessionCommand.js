@@ -49,8 +49,9 @@ function place(setting, user) {
  * a terminal the shell was restarted from.
  */
 function environment(from) {
-    const { TMUX, TMUX_PANE, HC_TERMINAL_ID, HC_TERMINAL_SOCKET, VGSHELL_RUNNER_PID, ...kept } = from;
-    return kept;
+    const { TMUX, TMUX_PANE, VGSHELL_RUNNER_PID, ...kept } = from;
+    const { HC_TERMINAL_ID, HC_TERMINAL_SOCKET, ...session } = kept;
+    return session;
 }
 
 // What a content-bearing call of the command reads: the user's home and
