@@ -530,6 +530,20 @@ for (const [name, client, expectedSize, want] of [
     check("floating fit: " + name, ctx.floatingFitBox(state, 123, "0xabc", expectedSize), want);
 }
 
+// DP-1 is where the window opened. Its answer must not bind a window
+// moved to DP-2, and DP-2's local room must be translated by its origin.
+const fitOutputs = [
+    { name: "DP-1", y: 0, room: { y: 50, height: 1000 }, cap: { height: 600 } },
+    { name: "DP-2", y: 1080, room: { y: 50, height: 1350 }, cap: { height: 864 } }
+];
+for (const [name, top, content, want] of [
+    ["uses the current output's cap, not the opening output's", 1140, 1000, 864],
+    ["uses only the room below a dragged window", 1970, 800, 510],
+]) {
+    check("floating fit height: " + name,
+        ctx.floatingFitHeight({ ...fitBox, at: [70, top] }, content, fitOutputs, s => s.room, s => s.cap), want);
+}
+
 // A window's place: the resize and the move of one window as one hyprctl
 // batch in each dialect, each half refused by its own dispatcher's rule,
 // no `;` or `[` in either half, which hyprctl's batch splitter reads, and
@@ -549,6 +563,9 @@ function verifyPlace(lib, report) {
         const r = lib.placeWindowRequest("0xabc", 660, 216, 600, 648, lua);
         const halves = r.ok ? r.argv[2].split(" ; ") : [];
         row("place: " + (lua ? "lua" : "classic") + " halves hold no batch separator or bracket", halves.length === 2 && halves.every(h => !/[;[\]]/.test(h)), true);
+        const fitted = lib.placeWindowRequest("0xabc", 660, 216, 600, 648, lua, true);
+        row("place: " + (lua ? "lua" : "classic") + " reads the result after both dispatches in the same batch",
+            fitted.argv, ["hyprctl", "--batch", r.argv[2] + " ; j/clients;j/monitors"]);
     }
     // rows: [name, args, want]
     const refusals = [
@@ -572,6 +589,16 @@ function verifyPlace(lib, report) {
         ["a transport that did not start", "dispatch-start=failed", 'refused: place="dispatch-start=failed"']
     ];
     for (const [name, answer, want] of answers) row("place answer: " + name, lib.placeWindowAnswer(answer), want);
+    const clients = [{ ...fitClient, at: [-120, -411], size: [600, 402] }];
+    const monitors = [{ id: 7, name: "DP-2" }];
+    for (const [name, parts, want] of [
+        ["readback keeps the rounded height from Hyprland", ["ok", "ok", JSON.stringify(clients), JSON.stringify(monitors)], true],
+        ["readback refuses a rejected move", ["ok", "error: no window", "[]", "[]"], false],
+        ["readback refuses missing monitor state", ["ok", "ok", "[]"], false],
+    ]) {
+        const state = lib.placeWindowState(parts.join("\n\n\n"));
+        row("place answer: " + name, state.ok ? state.clients[0].size : null, want ? [600, 402] : null);
+    }
     row("place: a window's place is no plugin dispatcher", lib.PLUGIN_DISPATCHERS.indexOf("placeWindow"), -1);
     return bad;
 }
@@ -703,7 +730,7 @@ try {
     // Each place control removes one rule from a copy; verifyPlace must
     // fail on every copy.
     const placeControls = [
-        ["the halves are one batch", 'argv: ["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request]', 'argv: ["hyprctl", "dispatch", resize.request]'],
+        ["the halves are one batch", '["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request', '["hyprctl", "dispatch", resize.request'],
         ["the resize runs before the move", '"dispatch " + resize.request + " ; dispatch " + move.request', '"dispatch " + move.request + " ; dispatch " + resize.request'],
         ["the resize is judged", "if (!resize.ok) return resize;", ""],
         ["the move is judged", "if (!move.ok) return move;", ""],
