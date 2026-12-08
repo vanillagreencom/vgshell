@@ -14,8 +14,6 @@
 # JARVIS_TEST_SCRATCH_ROOT selects the parent directory for fresh worlds.
 # Default: the caller's TMPDIR, else /tmp. The launcher resolves it physically;
 # this parent setting and the caller's TMPDIR never enter the child.
-# JARVIS_TEST_NO_TMUX_PATH=1 omits the private PATH wrapper. Tests of the
-# explicit tmux backend can still reach the bootstrap binary by its path.
 # The world's runtime directory, which holds its private Unix sockets, is a
 # fresh directory under the caller's XDG_RUNTIME_DIR, else /tmp, so no
 # checkout path lengthens a socket path. Only that directory enters the child.
@@ -136,8 +134,7 @@ PY
   # Force the socket and an empty config even when the caller uses tmux
   # directly. getopts follows tmux 3.7c tmux.c::main's global syntax, including
   # clusters and c/T values. Unknown global syntax fails closed.
-  if [[ ${JARVIS_TEST_NO_TMUX_PATH:-0} != 1 ]]; then
-    printf '%s\n' '#!/bin/bash' 'set -euo pipefail' \
+  printf '%s\n' '#!/bin/bash' 'set -euo pipefail' \
     'while getopts ":2c:CDdf:hlL:NqS:T:uUvV" option; do' \
     '  case "$option" in' \
     '    S|L|f|\?|:) echo "jarvis-env: tmux=override-refused" >&2; exit 2 ;;' \
@@ -145,9 +142,8 @@ PY
     '  esac' \
     'done' \
     'exec "$JARVIS_TEST_ROOT/bootstrap/tmux" -f /dev/null -S "$JARVIS_TEST_TMUX_SOCKET" "$@"' \
-      >"$root/tools/tmux" || exit 1
-    chmod 700 "$root/tools/tmux" || exit 1
-  fi
+    >"$root/tools/tmux" || exit 1
+  chmod 700 "$root/tools/tmux" || exit 1
   local clean_env=(/usr/bin/env -i
     PATH="$root/standins:$root/tools" HOME="$root/home"
     XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"

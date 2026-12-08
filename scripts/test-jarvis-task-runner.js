@@ -4,6 +4,9 @@
 // scripts/fixtures/jarvis/task-agent.py and tmux on a private -S socket, all
 // inside the J09 world. No vendor agent, account, terminal, network or live
 // session. Every signal targets a group this suite recorded, never a name.
+// --engine ABSOLUTE_HC_BINARY also starts two tasks in a scratch engine
+// server whose configured shell is a receipt-writing stand-in, with no tmux
+// on PATH, and stops that server at the end.
 // loads: shell/plugins/vgs.jarvis/backend/* -- the controls read and run the backend files they list
 "use strict";
 const assert = require("node:assert/strict");
@@ -58,6 +61,8 @@ function spawnFixture(file, args, { env, input }) {
 async function inside() {
     const root = process.env.JARVIS_TEST_ROOT;
     process.chdir(root);
+    // The engine run takes tmux off PATH; explicit tmux cases use bootstrap/tmux by path.
+    if (process.argv[3] === "--engine") fs.rmSync(path.join(root, "tools/tmux"));
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8" };
     const spawnSyncTool = (file, args) => cp.spawnSync(file, args, { encoding: "utf8", timeout: 20000 });
     const Tasks = require(path.join(backend, "Tasks.js"));
@@ -1215,7 +1220,7 @@ function main() {
         const result = cp.spawnSync("/bin/bash", [path.join(tree, "scripts/lib/jarvis-env.sh"), standins,
             "--", "node", __filename, "--inside", ...(engine ? ["--engine"] : [])], {
             env: { PATH: "/usr/bin:/bin", HOME: root, JARVIS_TEST_SCRATCH_ROOT: root,
-                ...(engine ? { XDG_RUNTIME_DIR: parent, JARVIS_TEST_NO_TMUX_PATH: "1" } : {}) },
+                ...(engine ? { XDG_RUNTIME_DIR: parent } : {}) },
             encoding: "utf8", timeout: 300000
         });
         process.stdout.write(result.stdout || "");
