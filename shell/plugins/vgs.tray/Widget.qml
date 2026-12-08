@@ -14,7 +14,10 @@ import "TrayLogic.js" as TrayLogic
 // arrow or on an icon whose app has no menu, adds Manage tray icons, a
 // popover that lists every icon with its Pin and Hide toggles. The toggles
 // ask the service, the plugin's one writer, through its IPC calls; the
-// widget only reads its settings. It shows nothing while no icon would.
+// widget only reads its settings. Every icon, pinned, in the drawer or in
+// the manage popup, draws with the tint setting's reading
+// (TrayLogic.tint): in the bar, Theme is the bar's own icon colour, and in
+// the popup its text colour. It shows nothing while no icon would.
 BarWidget {
     id: widget
 
@@ -26,6 +29,9 @@ BarWidget {
     // itself, so a delegate never reads trayItems past an app that quit.
     readonly property var buckets: TrayLogic.buckets(entries, pinnedIds, hiddenIds)
     readonly property bool shown: buckets.pinned.length + buckets.drawer.length > 0
+    readonly property color barColor: bar ? bar.foreground : Theme.bar.foreground
+    readonly property var barTint: TrayLogic.tint(setting("tint", "theme"), barColor, setting("tintColor", ""))
+    readonly property var popupTint: TrayLogic.tint(setting("tint", "theme"), Theme.color.text, setting("tintColor", ""))
 
     // The drawer is held open by a click on the arrow, and stays open while
     // an icon's menu in it is open, so the menu keeps its anchor in view.
@@ -73,7 +79,8 @@ BarWidget {
                     TrayButton {
                         required property var modelData
                         trayItem: modelData.item
-                        tint: widget.bar ? widget.bar.foreground : Theme.bar.foreground
+                        tint: widget.barTint.color
+                        fullColor: widget.barTint.fullColor
                         onMenuOpenChanged: widget.drawerMenuOpen = menuOpen
                         Component.onDestruction: if (menuOpen) widget.drawerMenuOpen = false
                     }
@@ -87,7 +94,7 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             label: "Tray icons"
             iconName: widget.expanded ? "chevron-right" : "chevron-left"
-            tone: widget.bar ? widget.bar.foreground : Theme.bar.foreground
+            tone: widget.barColor
             active: widget.held
             onClicked: widget.held = !widget.held
         }
@@ -104,7 +111,8 @@ BarWidget {
             TrayButton {
                 required property var modelData
                 trayItem: modelData.item
-                tint: widget.bar ? widget.bar.foreground : Theme.bar.foreground
+                tint: widget.barTint.color
+                fullColor: widget.barTint.fullColor
             }
         }
     }
@@ -131,6 +139,8 @@ BarWidget {
                 icon: modelData.item ? modelData.item.icon : ""
                 pinned: widget.pinnedIds.indexOf(modelData.id) !== -1
                 hidden: widget.hiddenIds.indexOf(modelData.id) !== -1
+                tint: widget.popupTint.color
+                fullColor: widget.popupTint.fullColor
                 onPinToggled: widget.ask("pin", modelData.id)
                 onHideToggled: widget.ask("hide", modelData.id)
             }

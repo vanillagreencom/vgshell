@@ -264,6 +264,19 @@ Item {
         onApply: wanted => { root.applied.push(wanted); if (acceptWrites) value = wanted; }
     }
 
+    // A colour setting: its field writes the code its picker's Done
+    // returns, and nothing on Cancel or on Done with the held code.
+    SettingField {
+        id: colored
+        x: 480
+        y: 440
+        width: 420
+        key: "tintColor"
+        spec: ({ type: "color", label: "Tint colour" })
+        value: "#3b82f6"
+        onApply: wanted => root.applied.push(wanted)
+    }
+
     // A Settings page over the rest of the window, so its image holds only
     // its own ink on the surface colour.
     Item {
@@ -569,6 +582,8 @@ Item {
             languages.editable = true;
             languages.value = "eng";
             languages.customChosen = false;
+            colored.value = "#3b82f6";
+            colored.editable = true;
             Time.now = new Date(2026, 8, 30, 20, 34, 0);
         }
 
@@ -663,6 +678,50 @@ Item {
             const link = linkOf(erred);
             compare(link.text, "The key page refused that key.");
             verify(!link.linked, "the error line draws no link");
+        }
+
+        // The colour field `owner` draws, and its picker's hex field and
+        // Cancel button once the picker opens.
+        function colorParts(owner) {
+            const box = descendants(owner).find(child => child instanceof ColorField);
+            const picker = descendants(box).find(child => child instanceof ColorPicker);
+            let window = null;
+            for (let i = 0; i < picker.resources.length; i++)
+                if (picker.resources[i].anchor !== undefined) window = picker.resources[i];
+            const items = descendants(window.contentItem);
+            return { box: box, picker: picker, hex: items.find(item => item instanceof TextField),
+                cancel: items.find(item => item instanceof Button && item.text === "Cancel") };
+        }
+
+        function test_a_colour_setting_writes_the_picked_code_data() {
+            return [
+                { tag: "a new code", typed: "a0b1c2", applied: ["#a0b1c2"] },
+                { tag: "the held code", typed: "3b82f6", applied: [] },
+                { tag: "cancel", typed: "a0b1c2", cancel: true, applied: [] }
+            ];
+        }
+        function test_a_colour_setting_writes_the_picked_code(data) {
+            const parts = colorParts(colored);
+            verify(parts.box !== undefined, "a colour entry draws a colour field");
+            compare(parts.box.code, "#3b82f6", "the field shows the stored code");
+            parts.box.openPicker();
+            tryCompare(parts.picker, "opened", true);
+            parts.hex.Window.window.requestActivate();
+            tryCompare(parts.hex, "activeFocus", true);
+            tryCompare(parts.hex, "selectedText", "#3b82f6");
+            for (const letter of data.typed) keyClick(letter);
+            if (data.cancel) parts.cancel.clicked();
+            else keyClick(Qt.Key_Return);
+            tryCompare(parts.picker, "opened", false);
+            compare(root.applied, data.applied);
+        }
+
+        function test_a_read_only_colour_setting_opens_nothing() {
+            colored.editable = false;
+            const parts = colorParts(colored);
+            compare(parts.box.enabled, false);
+            parts.box.openPicker();
+            compare(parts.picker.opened, false);
         }
 
         function selectOf(item) {

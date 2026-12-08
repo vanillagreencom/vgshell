@@ -423,6 +423,18 @@ Item {
                     }
                 }
                 Field { label: "Date"; hint: "A keyboard picker"; width: parent.width; DateField { date: "2026-01-05" } }
+                // ColorField opens ColorPicker; Done writes the sample's
+                // code. A disabled field opens nothing.
+                Field { label: "Colour"; hint: "A hue and shade picker with a hex code"; width: parent.width; ColorField { id: colorSample; width: parent.width; value: "#3b82f6"; onPicked: value => colorSample.value = value } }
+                Field { label: "Colour off"; hint: "Disabled"; width: parent.width; ColorField { width: parent.width; value: "#3b82f6"; enabled: false } }
+                SettingField {
+                    id: schemaColor
+                    width: parent.width
+                    key: "color"
+                    spec: ({ type: "color", label: "Schema colour" })
+                    value: "#e08a3c"
+                    onApply: value => schemaColor.value = value
+                }
                 Field { label: "Time"; hint: "Use Up and Down to change the minutes"; width: parent.width; TimeField { text: "09:00" } }
                 Field { label: "Folder"; hint: "A directory picker"; width: parent.width; PathField { width: parent.width; path: ""; placeholderText: "No folder" } }
                 Field { label: "Shortcut"; hint: "Key caps and a typed combo; the Settings Keys rows also capture pressed keys"; width: parent.width; ShortcutField { id: shortcutSample; width: parent.width; keys: ["SUPER+SPACE"]; onTyped: text => shortcutSample.keys = text === "" ? [] : [text.toUpperCase()]; onCleared: shortcutSample.keys = [] } }
@@ -1208,6 +1220,11 @@ Item {
                                 property string focusExample: "TextField"
                                 property bool focusPreview: true
                                 text: "Focused text"
+                            }
+                            ColorField {
+                                property string focusExample: "ColorField"
+                                property bool focusPreview: true
+                                value: "#3b82f6"
                             }
                             ShortcutField {
                                 property string focusExample: "ShortcutField"

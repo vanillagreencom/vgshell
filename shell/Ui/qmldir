@@ -34,6 +34,8 @@ WeekdayChipGroup 1.0 controls/WeekdayChipGroup.qml
 TimeChipList 1.0 controls/TimeChipList.qml
 TimeField 1.0 controls/TimeField.qml
 DateField 1.0 controls/DateField.qml
+ColorPicker 1.0 controls/ColorPicker.qml
+ColorField 1.0 controls/ColorField.qml
 PathField 1.0 controls/PathField.qml
 ShortcutField 1.0 controls/ShortcutField.qml
 BindField 1.0 controls/BindField.qml

@@ -1,9 +1,10 @@
 .pragma library
 // Pure decisions for the tray: which bucket each tray item takes, the edits
 // the pin and hide toggles make to the two setting lists, the Settings
-// choices the service publishes, and the names, tooltips and menu rows the
-// widget draws. Widget.qml and Service.qml both decide through here, so the
-// bar, the manage popup and the Settings page agree. Each tray item reaches
+// choices the service publishes, the names, tooltips and menu rows the
+// widget draws, and how the tint setting colours each icon. Widget.qml and
+// Service.qml both decide through here, so the bar, the manage popup and
+// the Settings page agree. Each tray item reaches
 // these functions as a plain { id, title, tooltipTitle, passive } record.
 
 // The longest status choice label and value the core accepts
@@ -107,6 +108,38 @@ function tooltipOf(entry) {
 // recolour: the freedesktop `-symbolic` name suffix, before any query.
 function isSymbolic(icon) {
     return String(icon || "").split("?")[0].slice(-9) === "-symbolic";
+}
+
+// How the `tint` setting draws the icons, MODE one of its options, THEME
+// the colour the bar or the popup draws its own icons in and CUSTOM the
+// `tintColor` setting: { color, fullColor }, `color` the one colour a
+// tinted icon draws in and `fullColor` whether full-colour icons take it
+// too. A symbolic icon always takes it: its fill is a placeholder the
+// host is meant to recolour, so it has no colour of its own to keep, and
+// "off" keeps the app's own colours only where an icon has them.
+function tint(mode, theme, custom) {
+    if (mode === "theme") return { color: theme, fullColor: true };
+    if (mode === "custom") return { color: custom, fullColor: true };
+    if (mode === "off") return { color: theme, fullColor: false };
+    throw new Error("tint: mode " + JSON.stringify(mode) + " is no option of the tint setting");
+}
+
+// The brightness of a full-colour icon is lifted into FULL_COLOR_FLOOR to
+// 1 before the tint colours it. MultiEffect's colorization draws each
+// pixel as its brightness times the colour (Qt 6.12 multieffect.frag:
+// `gray * colorizationColor.rgb`), so a dark part of an app's icon would
+// otherwise draw near black and sink into a dark bar, leaving only a
+// silhouette of its bright parts; lifted, its dark and bright parts both
+// draw and keep their difference.
+var FULL_COLOR_FLOOR = 0.5;
+
+// The MultiEffect contrast and brightness that draw an icon's pixels at
+// brightness FLOOR + (1 - FLOOR) * c for a source brightness c, from the
+// effect's own steps, (c - 0.5) * (1 + contrast) + 0.5 + brightness, per
+// premultiplied channel (multieffect.frag); a symbolic icon keeps its
+// fill's brightness, as it drew before the tint reached full-colour icons.
+function lift(symbolic) {
+    return symbolic ? { contrast: 0, brightness: 0 } : { contrast: -FULL_COLOR_FLOOR, brightness: FULL_COLOR_FLOOR / 2 };
 }
 
 // The `items` choices the service publishes for the Settings page: one

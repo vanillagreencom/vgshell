@@ -88,6 +88,24 @@ function suite(logic) {
         ["", false]
     ]) assert.equal(logic.isSymbolic(icon), want, icon);
 
+    // The tint setting, one row per option: the colour a tinted icon draws
+    // in and whether full-colour icons take it. Under Off a symbolic icon
+    // still takes the theme's colour.
+    for (const [mode, want] of [
+        ["theme", { color: "#ddeeff", fullColor: true }],
+        ["custom", { color: "#3b82f6", fullColor: true }],
+        ["off", { color: "#ddeeff", fullColor: false }]
+    ]) assert.deepEqual(plain(logic.tint(mode, "#ddeeff", "#3b82f6")), want, "tint " + mode);
+    assert.throws(() => logic.tint("", "#ddeeff", "#3b82f6"), /no option of the tint setting/);
+    // The lift: a symbolic icon keeps its fill's brightness; a full-colour
+    // icon's darkest pixel draws at half the tint and its brightest at all
+    // of it, through MultiEffect's contrast and brightness steps on a
+    // premultiplied channel c of alpha a.
+    assert.deepEqual(plain(logic.lift(true)), { contrast: 0, brightness: 0 });
+    const drawn = (c, a, step) => (c * a - 0.5 * a) * (1 + step.contrast) + 0.5 * a + step.brightness * a;
+    for (const [c, a, want] of [[0, 1, 0.5], [1, 1, 1], [0.5, 1, 0.75], [0, 0.5, 0.25], [1, 0, 0]])
+        assert.equal(drawn(c, a, logic.lift(false)), want, "lifted " + c + " at alpha " + a);
+
     // The Settings choices: one per item that is not passive, each id once.
     assert.deepEqual(plain(logic.choices([item("a", { title: "Chat" }), item("b", { passive: true }), item("a", { title: "Twin" }), item("c")])),
         [{ label: "Chat", value: "a" }, { label: "c", value: "c" }]);

@@ -12,10 +12,27 @@
   "capabilities": ["configure", "ipc", "status"],
   "defaultSection": "right",
   "settings": {
+    "tint": "theme",
+    "tintColor": "#3b82f6",
     "pinned": [],
     "hidden": []
   },
   "schema": {
+    "tint": {
+      "type": "enum",
+      "label": "Icon tint",
+      "description": "Theme matches the other bar icons, and Off keeps each app's own colours",
+      "options": [
+        { "value": "theme", "label": "Theme" },
+        { "value": "custom", "label": "Custom" },
+        { "value": "off", "label": "Off" }
+      ]
+    },
+    "tintColor": {
+      "type": "color",
+      "label": "Tint colour",
+      "shownWhen": { "setting": "tint", "in": ["custom"] }
+    },
     "pinned": {
       "type": "list",
       "label": "Pinned icons",

@@ -17,7 +17,8 @@ import qs.Ui
 // list with that entry, led by the plus mark, which asks the page to open
 // the plugin's screen that adds an offer and stores nothing; one that
 // declares `preview` draws a speaker button beside each offer, which asks
-// the plugin to play it.
+// the plugin to play it. A colour uses ColorField, which writes the code
+// its picker's Done returns.
 //
 // Every editor but a text one writes at once. A text editor keeps what is
 // typed until it is saved: Enter in it writes it, a loss of focus writes
@@ -262,6 +263,7 @@ Column {
             sourceComponent: root.numeric ? null
                 : root.spec.type === "boolean" ? toggle
                 : root.spec.type === "enum" || root.spec.optionsFrom !== undefined ? choice
+                : root.spec.type === "color" ? colorChoice
                 : root.multiple ? multipleChoice
                 : root.hasPresets ? presetChoice
                 : text
@@ -394,6 +396,15 @@ Column {
                 if (row.value === root.value) return;
                 root.apply(row.value);
             }
+        }
+    }
+
+    Component {
+        id: colorChoice
+        ColorField {
+            value: root.heldText
+            enabled: root.editable
+            onPicked: value => { if (value !== root.value) root.apply(value); }
         }
     }
 

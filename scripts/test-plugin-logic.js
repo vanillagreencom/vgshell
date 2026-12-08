@@ -527,7 +527,7 @@ function suite(ctx, configLogic, check) {
     for (const [name, plant, refusal] of [
         ["the stored key list beside its field and the action on Details", m => m, ""],
         ["a status entry beside a field", m => { m.status.health.setting = "mode"; }, "status.health.setting needs a stored key list"],
-        ["a schema field of type action", m => { m.schema.feature = { type: "action", label: "Feature" }; }, "schema.feature.type must be one of string, number, boolean, enum, list, got \"action\""],
+        ["a schema field of type action", m => { m.schema.feature = { type: "action", label: "Feature" }; }, "schema.feature.type must be one of string, number, boolean, enum, color, list, got \"action\""],
         ["a requirement beside a field", m => { m.requirements[0].setting = "mode"; }, "requirements.0 has unknown key \"setting\""],
         ["a listed screen beside a field", m => { m.tui.fix.entry.setting = "mode"; }, "tui.fix.entry has unknown key \"setting\""],
         ["a field's hint read from a status entry", m => { m.schema.mode.hintFrom = "health"; }, "schema.mode has unknown key \"hintFrom\""]
@@ -1113,7 +1113,7 @@ function suite(ctx, configLogic, check) {
         ["a default under its min", { settings: { a: 1 }, schema: { a: { type: "number", label: "A", min: 2, max: 30 } } }, "settings.a does not fit its schema: want=at-least:2"],
         ["a default over its max", { settings: { a: 31 }, schema: { a: { type: "number", label: "A", min: 2, max: 30 } } }, "settings.a does not fit its schema: want=at-most:30"],
         ["a default off its step fits", { settings: { a: 2.5 }, schema: { a: { type: "number", label: "A", min: 2, max: 30, step: 1 } } }, null],
-        ["schema entry with an unknown type", { settings: { a: "x" }, schema: { a: { type: "color", label: "A" } } }, "schema.a.type must be one of"],
+        ["schema entry with an unknown type", { settings: { a: "x" }, schema: { a: { type: "colour", label: "A" } } }, "schema.a.type must be one of"],
         ["schema entry without a label", { settings: { a: "x" }, schema: { a: { type: "string", presets: [{ value: "x" }] } } }, "schema.a.label must be a non-empty string"],
         ["schema entry with a non-string description", { settings: { a: "x" }, schema: { a: { type: "string", label: "A", presets: [{ value: "x" }], description: 1 } } }, "schema.a.description must be a string"],
         ["a one-sentence description with a full stop is refused", { settings: { a: true }, schema: { a: { type: "boolean", label: "A", description: "Shows the clock." } } }, "schema.a.description must end with no full stop"],
@@ -1259,6 +1259,9 @@ function suite(ctx, configLogic, check) {
         ["unit is known", { settings: { a: 2 }, schema: { a: { type: "number", label: "A", unit: "weeks" } } }, "schema.a.unit must be one of seconds, minutes, hours, days, %"],
         ["schema entry without a default", { schema: { a: { type: "string", label: "A", presets: [{ value: "x" }] } } }, "schema.a has no default in settings"],
         ["default of the wrong type", { settings: { a: 3 }, schema: { a: { type: "string", label: "A", presets: [{ value: "x" }] } } }, "settings.a does not fit its schema: want=string"],
+        ["a colour entry", { settings: { a: "#3b82f6" }, schema: { a: { type: "color", label: "A" } } }, null],
+        ["a colour default that is no code", { settings: { a: "blue" }, schema: { a: { type: "color", label: "A" } } }, "settings.a does not fit its schema: want=color-code"],
+        ["a colour entry takes no presets", { settings: { a: "#3b82f6" }, schema: { a: { type: "color", label: "A", presets: [{ value: "#3b82f6" }] } } }, "schema.a.presets needs type string or number"],
         ["enum default outside its options", { settings: { a: "z" }, schema: { a: { type: "enum", label: "A", options: [{ value: "x", label: "X" }, { value: "y", label: "Y" }] } } }, "settings.a does not fit its schema: want=one-of:x|y"],
         ["configure without a schema", { capabilities: ["configure"] }, "capability configure needs a schema"],
         ["configure with a schema", { capabilities: ["configure"], settings: { a: true }, schema: { a: { type: "boolean", label: "A" } } }, null],
@@ -2971,8 +2974,8 @@ function suite(ctx, configLogic, check) {
 
     // A plugin with a settings schema, for the setting rows.
     const tunable = ctx.validateManifest({ schemaVersion: 1, id: "acme.tune", name: "T", version: "1", author: "a", description: "d", kinds: ["service", "bar-widget"], entryPoints: { service: "S.qml", "bar-widget": "W.qml" },
-        settings: { label: "x", size: 2, on: true, mode: "a", free: 1, limit: 8, box: { a: 1 } },
-        schema: { label: { type: "string", label: "Label", presets: [{ value: "x" }], allowCustom: true }, size: { type: "number", label: "Size" }, on: { type: "boolean", label: "On" }, mode: { type: "enum", label: "Mode", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }, limit: { type: "number", label: "Limit", min: 2, max: 30, step: 1, group: "Timing" } } }, "/p").manifest;
+        settings: { label: "x", size: 2, on: true, mode: "a", free: 1, limit: 8, box: { a: 1 }, tint: "#3b82f6" },
+        schema: { label: { type: "string", label: "Label", presets: [{ value: "x" }], allowCustom: true }, size: { type: "number", label: "Size" }, on: { type: "boolean", label: "On" }, mode: { type: "enum", label: "Mode", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }, limit: { type: "number", label: "Limit", min: 2, max: 30, step: 1, group: "Timing" }, tint: { type: "color", label: "Tint" } } }, "/p").manifest;
     if (tunable === undefined) throw new Error("fixture manifest refused: acme.tune");
 
     // settingRefusal rows: [name, key, value, want]
@@ -3111,6 +3114,13 @@ function suite(ctx, configLogic, check) {
         ["a number under the min is refused", "limit", 1, "refused: setting=limit want=at-least:2"],
         ["a number over the max is refused", "limit", 31, "refused: setting=limit want=at-most:30"],
         ["a bounded entry still wants a number", "limit", "8", "refused: setting=limit want=number"],
+        ["a colour code fits a colour entry", "tint", "#a0b1c2", ""],
+        ["a colour code in capitals fits", "tint", "#A0B1C2", ""],
+        ["a colour code without its # is refused", "tint", "a0b1c2", "refused: setting=tint want=color-code"],
+        ["a short colour code is refused", "tint", "#abc", "refused: setting=tint want=color-code"],
+        ["a colour code with opacity is refused", "tint", "#a0b1c2ff", "refused: setting=tint want=color-code"],
+        ["a colour name is refused", "tint", "red", "refused: setting=tint want=color-code"],
+        ["a colour entry wants a string", "tint", 0xa0b1c2, "refused: setting=tint want=color-code"],
     ];
     for (const [name, key, value, want] of refusalRows) {
         check("settingRefusal: " + name, ctx.settingRefusal(tunable, key, value), want);
@@ -3984,7 +3994,7 @@ const CONTROLS = [
     ["a key list's row carries no source", "sourceAction: entry.sourceAction === undefined ? null : { label: entry.sourceAction.label, tui: entry.sourceAction.tui },", "sourceAction: null,"],
     ["a row action runs on a row that does not offer it", "return published.id === row && published.actions !== undefined && published.actions.indexOf(rowAction) !== -1;", "return true;"],
     ["a plain state that needs the user draws as text", 'var STATUS_ROW_CHIP_TONES = ["warning", "danger"];', "var STATUS_ROW_CHIP_TONES = [];"],
-    ["a schema field may be an action", 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "list"];', 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "list", "action"];'],
+    ["a schema field may be an action", 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];', 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list", "action"];'],
     ["a requirement may sit beside a field", 'var REQUIREMENT_KEYS = [', 'var REQUIREMENT_KEYS = ["setting", '],
     ["a listed screen may sit beside a field", 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "settings"];', 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "setting", "settings"];'],
     ["a field may read its hint from a status entry", 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info",', 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "hintFrom", "info",'],
@@ -4354,7 +4364,7 @@ const CONTROLS = [
     ["a bar being built maps its surface", "return instance === null || instance.shown !== false;", "return instance !== null && instance.shown !== false;"],
     ["a list entry's keys are judged", "var listBad = Pads.listEntryError(entry, at, status, schemaError);", "var listBad = \"\";"],
     ["a list value is judged", "if (entry.type === \"list\") return Pads.listValueError(entry, value, settingError, ConfigLogic.NAME_PATTERN);", "if (entry.type === \"list\") return \"\";"],
-    ["list is a setting type", "\"enum\", \"list\"];", "\"enum\"];"],
+    ["list is a setting type", "\"color\", \"list\"];", "\"color\"];"],
     ["items and defaults are schema entry keys", ", \"items\", \"defaults\", \"placeholder\", \"hideEmpty\",", ", \"placeholder\", \"hideEmpty\","],
     ["placeholder is a schema entry key", ", \"defaults\", \"placeholder\", \"hideEmpty\",", ", \"defaults\", \"hideEmpty\","],
     ["tooltip is a schema entry key", "\"info\", \"tooltip\", \"link\"", "\"info\", \"link\""],

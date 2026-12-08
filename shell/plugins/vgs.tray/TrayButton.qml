@@ -9,12 +9,14 @@ import "TrayLogic.js" as TrayLogic
 // scrolls it, as a volume icon turns its volume. A right click opens the
 // app's menu under the icon (TrayMenu), built on the click and released
 // once it closes. An app without a menu leaves the right click to the
-// widget's frame menu.
+// widget's frame menu. `tint` and `fullColor` are the tint setting's
+// reading (TrayLogic.tint), which the icon draws with.
 BarItem {
     id: root
 
     property var trayItem: null
     property color tint: Theme.bar.foreground
+    property bool fullColor: true
     // An app that quits takes its item away before the bar drops its icon;
     // until then the icon draws nothing and takes no input.
     readonly property bool live: trayItem !== null && trayItem !== undefined
@@ -45,6 +47,7 @@ BarItem {
         source: root.live ? root.trayItem.icon : ""
         size: Theme.bar.item.icon
         tint: root.tint
+        fullColor: root.fullColor
     }
 
     // keyboard-path: the bar takes no keyboard focus (design-system.md § Keyboard); a focused icon opens its menu on Shift+F10 or the Menu key, and the app's own window and keys carry its other actions

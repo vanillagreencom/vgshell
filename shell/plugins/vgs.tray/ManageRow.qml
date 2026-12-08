@@ -5,7 +5,9 @@ import qs.Ui
 // One tray icon in the manage popup: the app's icon and name, then its Pin
 // and Hide toggles, each checked while the setting names the app. A toggle
 // asks its owner to change the setting and draws the setting again, so it
-// never shows a choice the setting does not hold.
+// never shows a choice the setting does not hold. The icon draws with the
+// tint setting's reading for the popup, `tint` and `fullColor`
+// (TrayLogic.tint).
 Item {
     id: root
 
@@ -13,6 +15,8 @@ Item {
     property string icon: ""
     property bool pinned: false
     property bool hidden: false
+    property color tint: Theme.color.text
+    property bool fullColor: true
 
     signal pinToggled()
     signal hideToggled()
@@ -24,7 +28,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         source: root.icon
         size: Theme.icon.size.md
-        tint: Theme.color.text
+        tint: root.tint
+        fullColor: root.fullColor
     }
 
     Label {

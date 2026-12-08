@@ -27,7 +27,10 @@
 # DBUS_SESSION_BUS_ADDRESS names, which the row that starts it sets to
 # the nested sandbox's private bus and nothing else. Each is a
 # StatusNotifierItem, Id vgs-smoke-tray-a and vgs-smoke-tray-b, titled
-# Smoke Tray A and Smoke Tray B, with a drawn icon and a dbusmenu tree:
+# Smoke Tray A and Smoke Tray B, each with a drawn full-colour icon, a
+# square in the item's colour around a centre square in a second tone,
+# light for A and dark for B, the inner detail a tint must keep, and a
+# dbusmenu tree:
 # Open, a separator, Accounts with one entry Sign in, and Quit, ids 1 to 5,
 # Sign in 4. GetLayout answers the subtree under its parent id down to its
 # recursion depth, -1 for all of it. Each call a row reads appends one line
@@ -46,7 +49,8 @@ from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 
 WATCHER = "org.kde.StatusNotifierWatcher"
-ITEMS = (("a", "vgs-smoke-tray-a", "Smoke Tray A", (0xff, 0x4c, 0x9a, 0xe0)), ("b", "vgs-smoke-tray-b", "Smoke Tray B", (0xff, 0xe0, 0x8a, 0x3c)))
+ITEMS = (("a", "vgs-smoke-tray-a", "Smoke Tray A", ((0xff, 0x4c, 0x9a, 0xe0), (0xff, 0xf4, 0xf4, 0xf4))),
+         ("b", "vgs-smoke-tray-b", "Smoke Tray B", ((0xff, 0xe0, 0x8a, 0x3c), (0xff, 0x2a, 0x1a, 0x10))))
 # The menu: id -> (properties, child ids).
 MENU = {
     0: ({"children-display": "submenu"}, [1, 2, 3, 5]),
@@ -64,9 +68,13 @@ def record(path, line):
         out.write(line + "\n")
 
 
-def icon(argb):
-    # One ICON_SIZE square in the item's colour, ARGB32 in network order.
-    return dbus.Array([dbus.Struct((dbus.Int32(ICON_SIZE), dbus.Int32(ICON_SIZE), dbus.ByteArray(bytes(argb) * ICON_SIZE * ICON_SIZE)), signature="iiay")], signature="(iiay)")
+def icon(tones):
+    # One ICON_SIZE square in the item's colour around a centre square
+    # half as wide in its second tone, ARGB32 in network order.
+    outer, inner = tones
+    low, high = ICON_SIZE // 4, ICON_SIZE - ICON_SIZE // 4
+    pixels = b"".join(bytes(inner if low <= x < high and low <= y < high else outer) for y in range(ICON_SIZE) for x in range(ICON_SIZE))
+    return dbus.Array([dbus.Struct((dbus.Int32(ICON_SIZE), dbus.Int32(ICON_SIZE), dbus.ByteArray(pixels)), signature="iiay")], signature="(iiay)")
 
 
 class Item(dbus.service.Object):

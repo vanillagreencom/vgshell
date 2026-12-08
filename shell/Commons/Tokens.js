@@ -742,6 +742,22 @@ var TOKENS = {
         handleBorder: color("{color.background}")
     },
 
+    // The colour picker (ColorPicker, ColorField): the shade area's
+    // height, the hue strip's thickness, the swatch inside a closed colour
+    // field, and the line around every swatch, which keeps a swatch whose
+    // colour matches its ground in view. Its markers are the slider's
+    // handle.
+    colorPicker: {
+        area: length(160),
+        strip: length(12),
+        chip: length(16),
+        areaRadius: rounded("{colorPicker.area}"),
+        stripRadius: rounded("{colorPicker.strip}"),
+        chipRadius: rounded("{colorPicker.chip}"),
+        swatchRadius: rounded("{size.control.md}"),
+        outline: color("{color.borderControl}")
+    },
+
     textField: {
         height: length("{size.control.md}"),
         radius: rounded("{textField.height}"),

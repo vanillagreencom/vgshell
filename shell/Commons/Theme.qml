@@ -153,6 +153,7 @@ Singleton {
     readonly property var checkbox: published.checkbox
     readonly property var radio: published.radio
     readonly property var slider: published.slider
+    readonly property var colorPicker: published.colorPicker
     readonly property var textField: published.textField
     readonly property var field: published.field
     readonly property var spinner: published.spinner

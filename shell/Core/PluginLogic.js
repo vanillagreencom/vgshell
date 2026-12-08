@@ -49,7 +49,8 @@ var NOTIFY_RUNS_MAX = 8;
 var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];
 
 // The types a settings schema entry may declare, and the keys an entry may
-// carry. `presets`, `separator`, `allowCustom`, `format` and `unit` choose the Settings
+// carry. A `color` entry stores one colour as its `#rrggbb` code, which
+// the Settings page picks through the shared colour field. `presets`, `separator`, `allowCustom`, `format` and `unit` choose the Settings
 // editor, `allowCustom` a Custom… row after a presets or `optionsFrom`
 // select's choices; `separator` joins independently checked string presets,
 // with custom values preserved; `min`, `max` and `step` bound a number's control;
@@ -63,7 +64,9 @@ var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];
 // makes part of the description open an https address or another plugin's
 // page; `tooltip` is the short explanation joined to the label's
 // click-open help. Pads.js judges a `list`.
-var SETTING_TYPES = ["string", "number", "boolean", "enum", "list"];
+var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];
+// The stored form of a `color` setting, the code the colour field writes.
+var COLOR_CODE = /^#[0-9a-fA-F]{6}$/;
 var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup"];
 // A status-fed select's last entry, which opens the plugin's own screen
 // that adds an offer, such as a key, and stores nothing itself.
@@ -451,6 +454,7 @@ function settingError(entry, value) {
     }
     if (entry.type === "boolean") return typeof value === "boolean" ? "" : "want=boolean";
     if (entry.type === "enum") return optionValues(entry).indexOf(value) !== -1 ? "" : "want=one-of:" + optionValues(entry).join("|");
+    if (entry.type === "color") return typeof value === "string" && COLOR_CODE.test(value) ? "" : "want=color-code";
     if (entry.type === "list") return Pads.listValueError(entry, value, settingError, ConfigLogic.NAME_PATTERN);
     throw new Error("settingError: schema entry type " + JSON.stringify(entry.type) + " passed validation but has no rule");
 }
