@@ -43,7 +43,11 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-timeout --kill-after=2s 12s cryptsetup open --type luks2 --batch-mode \
+# The bound only turns a hung TPM into the passphrase prompt, so a slow
+# working one must finish: the unseal took 31 s in the emulated proof VM
+# (QEMU TCG with swtpm, VGS-2860, 2026-12-08). A oneshot unit has no start
+# timeout of its own (systemd.service(5), TimeoutStartSec=).
+timeout --kill-after=5s 120s cryptsetup open --type luks2 --batch-mode \
     --token-only --token-id "$token" --key-slot "$slot" "$device" "$name" \
     </dev/null >/dev/null 2>&1 || exit 0
 
