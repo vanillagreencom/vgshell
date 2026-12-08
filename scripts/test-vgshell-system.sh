@@ -923,41 +923,67 @@ check "replacing an armed choice names its state" out_has "vgs-system: refused: 
 check "a refused replacement authorizes no sudo" no_sudo
 cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
 
-# Every Limine entry that names the root disk must be one of the two images
-# apply rebuilds; any other would boot a stock image that unlocks with the
-# TPM key without using it up. The owner's own classifier reads each menu:
-# the two managed entries, then one more entry from the table.
-unattended_entries() { # MENU_FILE: the classifier's pair, or its refusal key
-  python3 -I - "$unattended_lib" "$1" <<'PYENTRIES'
-import importlib.util, sys
+# Every Limine entry that names the root disk, and every initramfs and UKI
+# on the ESP, must be one of the two images apply rebuilds; any other would
+# boot a stock image that unlocks with the TPM key without using it up, and
+# what the check cannot read refuses. The owner's own classifier reads a
+# scratch ESP: the base files and the two managed entries, then one row's
+# global lines, entry and files. A file with :uki is a PE program with a
+# .linux section, as a unified kernel image is; other .efi files are PE
+# programs without one.
+unattended_entries() { # MENU_FILE FILE[:uki]...: the classifier's pair, or its refusal
+  python3 -I - "$unattended_lib" "$@" <<'PYENTRIES'
+import importlib.util, sys, tempfile
+from pathlib import Path
 spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
 owner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(owner)
-try:
-    kernel, image, fallback = owner.boot_entries(open(sys.argv[2]).read(), "11111111-2222-3333-4444-555555555555", "root")
-    print("ok", kernel.name, image.name, fallback.name)
-except owner.Refusal as refusal:
-    print("refused", refusal)
+def pe(section):
+    # Microsoft PE format: e_lfanew at 0x3c, then the signature, a 20-byte
+    # COFF header with no optional header, and one 40-byte section record.
+    head = bytearray(64)
+    head[:2], head[60:64] = b"MZ", (64).to_bytes(4, "little")
+    coff = b"PE\0\0" + (0x8664).to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(16)
+    return bytes(head) + coff + section.ljust(8, b"\0") + bytes(32)
+with tempfile.TemporaryDirectory() as esp:
+    (Path(esp) / "limine.conf").write_bytes(Path(sys.argv[2]).read_bytes())
+    for spec in sys.argv[3:]:
+        name, _, kind = spec.partition(":")
+        path = Path(esp, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(pe(b".linux" if kind == "uki" else b".text") if name.lower().endswith(".efi") else b"")
+    try:
+        kernel, image, fallback = owner.boot_entries(Path(esp), Path.read_bytes, "11111111-2222-3333-4444-555555555555", "root")
+        print("ok", kernel.name, image.name, fallback.name)
+    except owner.Refusal as refusal:
+        print("refused", refusal)
 PYENTRIES
 }
 root_args='rd.luks.name=11111111-2222-3333-4444-555555555555=root rd.luks.uuid=11111111-2222-3333-4444-555555555555 root=/dev/mapper/root rw'
-menu_entry() { # TITLE KERNEL MODULE_LINES CMDLINE
-  printf '/%s\n    protocol: linux\n    kernel_path: boot():/%s\n%b    cmdline: %s\n' "$1" "$2" "$3" "$4"
+esp_base=(vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img amd-ucode.img EFI/BOOT/BOOTX64.EFI)
+menu_entry() { # TITLE MODULE CMDLINE
+  printf '/%s\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/%s\n    cmdline: %s\n' "$1" "$2" "$3"
 }
-while IFS='|' read -r name kernel modules args want; do
+while IFS='|' read -r name global entry files want; do
   {
-    printf 'timeout: 2\n'
-    menu_entry main vmlinuz-linux '    module_path: boot():/initramfs-linux.img\n' "$root_args"
-    menu_entry recovery vmlinuz-linux '    module_path: boot():/initramfs-linux-fallback.img\n' "$root_args"
-    [[ -z $kernel ]] || menu_entry extra "$kernel" "$modules" "${args//ROOT/$root_args}"
+    printf 'timeout: 2\n%b' "${global//ROOT/$root_args}"
+    menu_entry main initramfs-linux.img "$root_args"
+    menu_entry recovery initramfs-linux-fallback.img "$root_args"
+    printf '%b' "${entry//ROOT/$root_args}"
   } >"$tmp/limine.conf"
-  check "boot menu with $name reads $want" test "$(unattended_entries "$tmp/limine.conf")" == "$want"
+  read -ra extra <<<"$files"
+  check "boot menu with $name reads $want" test "$(unattended_entries "$tmp/limine.conf" "${esp_base[@]}" "${extra[@]}")" == "$want"
 done <<'MENUS'
 the two managed entries only||||ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
-another disk's entry|vmlinuz-linux|    module_path: boot():/other.img\n|rd.luks.uuid=99999999-8888-7777-6666-555555555555 rw|ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
-a same-root entry with a microcode module|vmlinuz-linux|    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n|ROOT|refused boot-entry-unmanaged
-a same-root entry with rd.luks.options|vmlinuz-linux|    module_path: boot():/initramfs-linux.img\n|ROOT rd.luks.options=discard|refused boot-entry-unmanaged
-a same-root fallback of another kernel|vmlinuz-linux-lts|    module_path: boot():/initramfs-linux-lts-fallback.img\n|ROOT|refused boot-entry-unmanaged
+another disk's entry||/other\n    protocol: linux\n    kernel_path: fslabel(other):/vmlinuz-linux\n    module_path: fslabel(other):/initramfs-linux.img\n    cmdline: rd.luks.uuid=99999999-8888-7777-6666-555555555555 rw\n||ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
+a same-root entry with a microcode module||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged found=entry
+a same-root entry with rd.luks.options||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT rd.luks.options=discard\n||refused boot-entry-unmanaged found=entry
+a same-root fallback of another kernel||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux-lts\n    module_path: boot():/initramfs-linux-lts-fallback.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged found=entry
+a same-root entry behind a macro|${ARGS}=ROOT\n|/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ${ARGS}\n||refused boot-entry-unmanaged found=macro
+a UKI entry||/uki\n    protocol: efi\n    path: boot():/EFI/Linux/arch-linux.efi\n|EFI/Linux/arch-linux.efi:uki|refused boot-entry-unmanaged found=uki path="EFI/Linux/arch-linux.efi"
+a UKI no entry names|||arch.efi:uki|refused boot-entry-unmanaged found=uki path="arch.efi"
+another initramfs on the ESP|||initramfs-linux-old.img|refused boot-entry-unmanaged found=image path="initramfs-linux-old.img"
+a second limine.conf|||EFI/BOOT/limine.conf|refused boot-entry-unmanaged found=config path="EFI/BOOT/limine.conf"
 MENUS
 
 # status: each probe reads real access, in table order.

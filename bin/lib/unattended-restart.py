@@ -225,9 +225,18 @@ def root_mapping():
 
 def journal_disk(rec):
     # Off names the disk from its journal, so a later edit of the boot
-    # arguments cannot strand the key it added.
+    # arguments cannot strand the key it added. A block copy of the disk
+    # shares its LUKS UUID and can take the by-uuid link, so the device must
+    # also back the open mapping of that UUID: libcryptsetup names it
+    # CRYPT-LUKS2-<uuid without dashes>-<name> (lib/libdevmapper.c
+    # dm_prepare_uuid; read as dm/uuid in the proof VM, VGS-2860).
     device = (Path("/dev/disk/by-uuid") / rec["uuid"]).resolve(strict=True)
-    require(stat.S_ISBLK(device.stat().st_mode)
+    prefix = f"CRYPT-LUKS2-{rec['uuid'].replace('-', '')}-"
+    mappings = [mapping for mapping in Path("/sys/block").glob("dm-*")
+                if (mapping / "dm/uuid").read_text().startswith(prefix)]
+    require(len(mappings) == 1, "wrong-disk")
+    slaves = list((mappings[0] / "slaves").iterdir())
+    require(len(slaves) == 1 and slaves[0].name == device.name and stat.S_ISBLK(device.stat().st_mode)
             and run("cryptsetup", "luksUUID", device).decode().strip() == rec["uuid"], "wrong-disk")
     return device
 
@@ -370,7 +379,42 @@ def managed_entry(section, identity, name):
     return Path("/boot") / kernel[0].split("/")[-1], Path("/boot") / modules[0].split("/")[-1]
 
 
-def boot_entries(text, identity, name):
+def unmanaged(found, path=None):
+    # JSON quoting keeps a file name's control characters off the terminal.
+    shown = f" path={json.dumps(path.as_posix())}" if path else ""
+    return Refusal(f"boot-entry-unmanaged found={found}{shown}")
+
+
+def carries_kernel(path):
+    """Whether an EFI program carries a Linux kernel, as a unified kernel image does."""
+    # A UKI holds its kernel in a .linux PE section (UAPI Unified Kernel
+    # Image specification); the PE header names each section in a 40-byte
+    # record after the optional header (Microsoft PE format, Section Table).
+    with path.open("rb") as handle:
+        head = handle.read(65536)
+    offset = int.from_bytes(head[60:64], "little") if head[:2] == b"MZ" else len(head)
+    count = int.from_bytes(head[offset + 6:offset + 8], "little")
+    table = offset + 24 + int.from_bytes(head[offset + 20:offset + 22], "little")
+    if head[offset:offset + 4] != b"PE\0\0" or table + 40 * count > len(head):
+        raise unmanaged("efi-unreadable", path)
+    return any(head[start:start + 8].rstrip(b"\0") == b".linux" for start in range(table, table + 40 * count, 40))
+
+
+def boot_entries(root, menu, identity, name):
+    """The kernel and the two images apply rebuilds, from the ESP at root; refuse anything else that can boot."""
+    files = [Path(directory, file) for directory, _, names in os.walk(root) for file in names]
+    # Limine takes the first limine.conf of several places on this volume,
+    # matched case-insensitively (Limine CONFIG.md v12.x, Location of the
+    # config file), so with two the one read here may not be the one shown.
+    configs = [path for path in files if path.name.lower() == "limine.conf"]
+    require(configs, "boot-menu-unsupported")
+    if len(configs) > 1:
+        raise unmanaged("config", configs[1].relative_to(root))
+    text = menu(configs[0]).decode()
+    # Limine expands ${NAME} anywhere in the file (CONFIG.md, Macros); this
+    # reading does not.
+    if "${" in text:
+        raise unmanaged("macro")
     # Every entry that names this root must be one of the two images apply
     # rebuilds: any other boots a stock image whose systemd-cryptsetup would
     # use the TPM token without using up the grant.
@@ -380,14 +424,26 @@ def boot_entries(text, identity, name):
         if entry is not None:
             matches.append(entry)
         elif identity in section.lower():
-            raise Refusal("boot-entry-unmanaged")
+            raise unmanaged("entry")
     main = {(kernel, image) for kernel, image in matches if "fallback" not in image.name}
     require(len(main) == 1, "boot-entry-ambiguous")
     kernel, image = main.pop()
     fallback = {other for candidate, other in matches if candidate == kernel and other != image}
     require(len(fallback) == 1, "passphrase-boot-entry-missing")
     fallback = fallback.pop()
-    require(set(matches) <= {(kernel, image), (kernel, fallback)}, "boot-entry-unmanaged")
+    if not set(matches) <= {(kernel, image), (kernel, fallback)}:
+        raise unmanaged("entry")
+    # The firmware's own boot entries and other loaders start what the menu
+    # does not name, so every initramfs and UKI on the ESP must be one of
+    # the two images apply rebuilds.
+    for path in files:
+        relative = path.relative_to(root)
+        lower = relative.as_posix().lower()
+        if lower.endswith(".img") and not lower.endswith("-ucode.img"):
+            if relative.as_posix() not in {image.name, fallback.name}:
+                raise unmanaged("image", relative)
+        elif lower.endswith(".efi") and carries_kernel(path):
+            raise unmanaged("uki", relative)
     return kernel, image, fallback
 
 
@@ -406,10 +462,12 @@ def boot_image(identity, name):
         entries = [line.split() for line in read(path).decode().splitlines()
                    if line.strip() and not line.lstrip().startswith("#")]
         require(not entries, "foreign-unlock-policy")
-    config_paths = [path for path in (Path("/boot/limine.conf"), Path("/boot/limine/limine.conf"))
-                    if exists(path)]
-    require(len(config_paths) == 1, "boot-menu-unsupported")
-    kernel, image, fallback = boot_entries(read(config_paths[0]).decode(), identity, name)
+    # Limine takes a config from an SMBIOS OEM string before any file
+    # (Limine CONFIG.md v12.x, Config via SMBIOS).
+    for entry in Path("/sys/firmware/dmi/entries").glob("11-*"):
+        if b"limine:config:" in (entry / "raw").read_bytes():
+            raise unmanaged("smbios-config")
+    kernel, image, fallback = boot_entries(Path("/boot"), read, identity, name)
     require(fallback.is_file(), "passphrase-boot-entry-missing")
     kernel_image = Path("/usr/lib/modules") / os.uname().release / "vmlinuz"
     require(file_hash(kernel) == file_hash(kernel_image), "running-kernel-mismatch")
@@ -510,11 +568,14 @@ def rollback(rec):
     # leaves an inert old hook in any previous image, with no matching token.
     for kind, image in rec.get("images", {}).items():
         path, backup = Path(image["path"]), IMAGES[kind][0]
+        # A later mkinitcpio run supersedes the published image, and a kernel
+        # removal deletes it with its kernel; a superseded hook is inert once
+        # the token is revoked, so either stays as it is and cleanup checks
+        # the backup. A power cut can leave vfat's /boot with an empty or
+        # truncated image, which the backup replaces.
+        if not exists(path):
+            continue
         current = file_hash(path)
-        # A later mkinitcpio run supersedes the published image; its hook is
-        # inert once the token is revoked, so it stays. A power cut can leave
-        # vfat's /boot with an empty or truncated image, which the backup
-        # replaces.
         if current == image["old"] or (current != image["new"] and loadable(path)):
             continue
         require(exists(backup) and file_hash(backup) == image["old"], "boot-backup-changed")
@@ -630,14 +691,16 @@ def greeter_login():
                 return config
             line = f"{BOOT_ID.read_text().strip()} {rec['generation']} {rec['mode']}\n"
             proof = read(PROOF).decode() if exists(PROOF) else ""
-            identity, _, device = root_mapping()
-            require(identity == rec["uuid"], "wrong-disk")
+            # The boot step reads its disk from boot.conf, not the boot
+            # arguments, so a used grant is recorded whatever they say; only
+            # the sign-in below needs the root they name.
             if rec["mode"] == "next":
-                metadata = header(device)
-                if set(metadata["keyslots"]) == {rec["recovery"]} and not metadata["tokens"]:
-                    save(rec, "spent")
-                else:
+                metadata = header(journal_disk(rec))
+                if set(metadata["keyslots"]) != {rec["recovery"]} or metadata["tokens"]:
                     return config
+                save(rec, "spent")
+            identity, _, _ = root_mapping()
+            require(identity == rec["uuid"], "wrong-disk")
             if proof != line or exists(CONSUMED):
                 return config
             already = os.open(CONSUMED, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -649,8 +712,10 @@ def greeter_login():
             session = f'\n[initial_session]\nuser = "{user}"\ncommand = "/usr/bin/start-hyprland"\n'
             put(LOGIN_CONFIG, base + session.encode(), 0o600)
             config = LOGIN_CONFIG
-    except (Refusal, OSError, ValueError, KeyError):
-        print(f"{TAG}: normal login", file=sys.stderr)
+    except Refusal as problem:
+        print(f"{TAG}: normal login reason={problem}", file=sys.stderr)
+    except (OSError, ValueError, KeyError):
+        print(f"{TAG}: normal login reason=incomplete-operation", file=sys.stderr)
     return config
 
 
