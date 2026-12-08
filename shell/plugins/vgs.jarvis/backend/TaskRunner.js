@@ -32,13 +32,15 @@ function fail(reason) {
     throw new Error("jarvis: task=" + reason);
 }
 
+/** The first executable `command` on `search`, or null. */
 function onPath(command, search) {
     for (const directory of (search || "").split(":")) {
         if (!path.isAbsolute(directory)) continue;
-        try { fs.accessSync(path.join(directory, command), fs.constants.X_OK); return true; }
+        const file = path.join(directory, command);
+        try { fs.accessSync(file, fs.constants.X_OK); return file; }
         catch (error) { if (!["ENOENT", "EACCES", "ENOTDIR"].includes(error.code)) throw error; }
     }
-    return false;
+    return null;
 }
 
 function spawnProcess(file, args, { env, input, timeout }) {
@@ -337,7 +339,10 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
     }
 
     async function showEngine(id, cwd, file) {
-        const argv = ["python3", path.join(backend, "task-run.py"), "--spec", file];
+        // The engine server's PATH may differ from the daemon's.
+        const python = onPath("python3", environment.PATH);
+        if (python === null) return "engine-failed";
+        const argv = [python, path.join(backend, "task-run.py"), "--spec", file];
         if (argv.some(arg => /[\x00-\x1f\x7f]/.test(arg))) return "engine-failed";
         // No positional program: hc starts its configured guarded shell.
         // The shell then execs the launcher. Only paths to shipped code and
