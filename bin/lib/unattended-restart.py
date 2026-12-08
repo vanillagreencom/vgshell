@@ -93,8 +93,12 @@ def file_hash(path):
 
 
 def sync_dir(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_DIRECTORY), "rb") as handle:
-        os.fsync(handle.fileno())
+    # io.open refuses a directory descriptor, so keep the raw one.
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def atomic(path, mode, writer):
