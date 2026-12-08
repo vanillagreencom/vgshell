@@ -933,7 +933,8 @@ async function loadingTalk(server, ending = "ready", edits = []) {
         if (ending === "ready") {
             const body = await requested({ server }, before + 1, "one held utterance reaches the real wire brain",
                 () => starts().length > 1);
-            assert.deepEqual(user(body), ["Captured once."]);
+            // The shipped daemon hands each turn this computer's clock first (VGS-2861).
+            assert.deepEqual(user(body).map(text => text.replace(/^\[clock\] It is [^\n]* on this computer\.\n\n/, "")), ["Captured once."]);
             const readyIndex = rows.findIndex(row => row.type === "status" && row.causes.length === 0);
             const readyState = rows.slice(readyIndex + 1).find(row => row.type === "state").state;
             assert.equal(readyState.turn.kind, "collecting");

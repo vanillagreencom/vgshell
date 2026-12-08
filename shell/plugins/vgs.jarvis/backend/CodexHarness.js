@@ -205,7 +205,7 @@ function create({ model, effort, recipients, account, gen, harness }) {
                     turn.text.set(e.item.id, { value: e.item.text, completed: true });
                     if (e.item.commentary && (held || prior.value === "")) {
                         const step = e.item.text.replace(/[<>]/g, " ").trim();
-                        if (step !== "") turn.push({ kind: "text", text: "<step>" + step + "</step>" });
+                        if (step !== "") turn.push({ kind: "text", text: "".concat("<step>", step, "</step>") });
                     } else if (held) {
                         if (e.item.text !== "") turn.push({ kind: "text", text: e.item.text });
                     } else if (remainder !== "") turn.push({ kind: "text", text: remainder });
