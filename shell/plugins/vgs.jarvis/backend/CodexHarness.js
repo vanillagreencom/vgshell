@@ -184,7 +184,8 @@ function create({ model, effort, recipients, account, gen, harness }) {
             if (!prior.completed && e.delta !== "") {
                 prior.value += e.delta;
                 turn.text.set(e.itemId, prior);
-                turn.push({ kind: "text", text: e.delta });
+                // Commentary speaks as one step once whole, never as the answer.
+                if (turn.items.get(e.itemId)?.commentary !== true) turn.push({ kind: "text", text: e.delta });
             }
             break;
         }
@@ -200,8 +201,14 @@ function create({ model, effort, recipients, account, gen, harness }) {
                         return;
                     }
                     const remainder = e.item.text.slice(prior.value.length);
+                    const held = turn.items.get(e.item.id)?.commentary === true;
                     turn.text.set(e.item.id, { value: e.item.text, completed: true });
-                    if (remainder !== "") turn.push({ kind: "text", text: remainder });
+                    if (e.item.commentary && (held || prior.value === "")) {
+                        const step = e.item.text.replace(/[<>]/g, " ").trim();
+                        if (step !== "") turn.push({ kind: "text", text: "<step>" + step + "</step>" });
+                    } else if (held) {
+                        if (e.item.text !== "") turn.push({ kind: "text", text: e.item.text });
+                    } else if (remainder !== "") turn.push({ kind: "text", text: remainder });
                 }
             }
             turn.items.set(e.item.id, e.item);

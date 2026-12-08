@@ -283,7 +283,9 @@ function item(value) {
     switch (value.type) {
     case "agentMessage":
         if (!string(value.text)) fail("item");
-        return { kind: "message", id: value.id, text: value.text };
+        // Codex marks a message it writes before its answer, which narrates
+        // its next action, as commentary; null and other phases are answer text.
+        return { kind: "message", id: value.id, text: value.text, commentary: value.phase === "commentary" };
     case "fileChange": {
         if (!Array.isArray(value.changes) || value.changes.length === 0
                 || !["inProgress", "completed", "failed", "declined"].includes(value.status)) fail("item");

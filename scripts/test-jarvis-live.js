@@ -11,6 +11,7 @@
 // Excerpts and scripts: scripts/fixtures/jarvis-live/. The key is the
 // keys-world stand-in's fixture value; no network or account.
 "use strict";
+const CLOCK_ITEM = /\[clock\] It is [^\n]* on this computer\.\n\n/;
 const { assert, fs, path, tree, world, mutant } = require("./fixtures/jarvis/policy.js");
 const { standins } = require("./fixtures/jarvis/keys-world.js");
 const Ws = require("./fixtures/jarvis/websocket.js");
@@ -3180,7 +3181,10 @@ world(async () => {
                 // The newest user message of the brain's request, by its index.
                 const asked = async index => {
                     await wait(() => server.requests.length > index && server.requests[index].body !== null, "brain request " + index);
-                    return server.requests[index].body.messages.filter(value => value.role === "user").at(-1).content;
+                    const content = server.requests[index].body.messages.filter(value => value.role === "user").at(-1).content;
+                    // The shipped daemon hands each turn this computer's clock (VGS-2861).
+                    assert.match(content, CLOCK_ITEM, "the turn carries the clock");
+                    return content.replace(CLOCK_ITEM, "");
                 };
                 const playing = () => messages.some(value => value.type === "state" && value.state.playback.kind === "playing");
                 // An uninterrupted reply: both responses play out, the user

@@ -3,6 +3,8 @@
 // cases and controls run in J09's private network/PID world.
 // loads: shell/plugins/vgs.jarvis/* -- the controls copy the plugin files they list
 "use strict";
+// The shipped daemon hands each user turn this computer's clock first (VGS-2861).
+const CLOCK_ITEM = /^\[clock\] It is [^\n]* on this computer\.\n\n/;
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
 const fs = require("node:fs");
@@ -2617,7 +2619,8 @@ async function inside() {
             assert.deepEqual(order.slice().sort((a, b) => a - b), order, "phases advance in order: " + phases.join(","));
             assert.equal(loopback.requests.length, before + 1);
             assert.deepEqual(loopback.requests.at(-1).body.messages.filter(message => message.role === "user")
-                .map(message => message.content), [said], "the original final reaches the loopback brain");
+                .map(message => { assert.match(message.content, CLOCK_ITEM, "the turn carries the clock");
+                    return message.content.replace(CLOCK_ITEM, ""); }), [said], "the original final reaches the loopback brain");
             const gen = states.at(-1).state.gen;
             const userCaption = captions.find(message => message.role === "user");
             assert.equal(userCaption?.text, caption, "the user final caption keeps the sanitized tail");
@@ -2634,7 +2637,8 @@ async function inside() {
                 await wait(() => loopback.requests.length === before + 2 && loopback.requests.at(-1).body !== null,
                     "the next request keeps the earlier conversation history");
                 const history = loopback.requests.at(-1).body.messages;
-                assert.deepEqual(history.filter(message => message.role === "user").map(message => message.content), [said, "Follow up."]);
+                assert.deepEqual(history.filter(message => message.role === "user").map(message => message.content.replace(CLOCK_ITEM, "")),
+                    [said, "Follow up."]);
                 assert.ok(history.some(message => message.role === "assistant" && message.content?.includes("It is noon.")));
                 await wait(m => m.phase === "idle" && m.state.turn.kind === "none", "the follow-up completes");
             }

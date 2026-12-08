@@ -196,6 +196,22 @@ world(async () => {
                 await w.brain.close();
             }
         },
+        // A message Codex marks as commentary narrates its next action: it
+        // speaks as one step once whole, never as the answer (VGS-2861).
+        async commentaryStep(folder) {
+            const message = (method, id, text, phase) => ({ notify: method, params: { threadId: "$THREAD", turnId: "$TURN",
+                [method === "item/started" ? "startedAtMs" : "completedAtMs"]: 1,
+                item: { type: "agentMessage", id, text, phase, memoryCitation: null, delivery: null, questions: null } } });
+            const said = (id, text) => ({ notify: "item/agentMessage/delta", params: { threadId: "$THREAD", turnId: "$TURN", itemId: id, delta: text } });
+            scenario({ turns: [[message("item/started", "c1", "", "commentary"), said("c1", "I'll load the <guidance> "),
+                said("c1", "first."), message("item/completed", "c1", "I'll load the <guidance> first.", "commentary"),
+                message("item/started", "f1", "", "final_answer"), said("f1", "Four."),
+                message("item/completed", "f1", "Four.", "final_answer"), { complete: "completed" }]] });
+            const w = make(folder);
+            assert.deepEqual(await drain(w.say("what is two plus two")), [{ kind: "text", text: "<step>I'll load the  guidance  first.</step>" },
+                { kind: "text", text: "Four." }, { kind: "done", reason: "stop" }]);
+            await w.brain.close();
+        },
         async completionConflict(folder) {
             scenario({ turns: [[delta("Wrong."), { notify: "item/completed", params: {
                 threadId: "$THREAD", turnId: "$TURN", completedAtMs: 1,

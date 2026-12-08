@@ -227,6 +227,14 @@ function failoverLine(from, to, resend) {
     return start + (resend ? " It has not heard what we said before." : " It has not heard what we said before. Please say your request again.");
 }
 
+// The clock item a user turn carries, for DATE on this computer's clock: no
+// tool reads the time, so without it "what time is it" needs a command the
+// user must confirm (VGS-2861).
+function clockLine(date) {
+    return "[clock] It is " + date.toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long",
+        day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }) + " on this computer.";
+}
+
 // A test run's record of what a brain wrote: one {gen, op, text} line for
 // each text event, before Speakable reads it. trace is {marker, file}, the
 // daemon's VGS_TEST_RUN and VGS_JARVIS_TRACE. Only the test-run marker with a
@@ -481,7 +489,7 @@ function selectBrain(settings, accounts, models) {
  * daemon's shell request port, ShellRequests' send, which a dictation row's
  * utterances record through.
  */
-function create({ session, state, audit, router, accounts, policy, fault, captionLimit, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, replies = () => null, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
+function create({ session, state, audit, router, accounts, policy, fault, captionLimit, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, replies = () => null, localTime = null, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
     if (!Number.isSafeInteger(captionLimit) || captionLimit < 1) fail("caption-limit");
     const brainText = tracer(trace);
     let plan = unconfigured("engine=starting");
@@ -1616,7 +1624,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         turn.phase = "streaming";
                         // The new brain's history holds the resent turn.
                         c.turns++;
-                        void respond(c, turn, { kind: "user", items: [Policy.item(turn.resendText, ["speech"])] });
+                        void respond(c, turn, { kind: "user", items: [
+                            ...(localTime === null ? [] : [Policy.item(clockLine(localTime()), ["desktop"])]),
+                            Policy.item(turn.resendText, ["speech"])] });
                     } else {
                         turn.phase = "done";
                         c.turn = null;
@@ -1967,6 +1977,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     c.heard = null;
                     items.push(...c.results);
                     c.results = [];
+                    if (localTime !== null) items.push(Policy.item(clockLine(localTime()), ["desktop"]));
                     items.push(Policy.item(e.text, ["speech"]));
                     c.turns++;
                     turn.phase = "streaming";
@@ -2474,4 +2485,4 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     });
 }
 
-module.exports = { create, failoverCause, restartOf };
+module.exports = { clockLine, create, failoverCause, restartOf };

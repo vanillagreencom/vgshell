@@ -199,6 +199,7 @@ function rig(kit, server, options = {}) {
         ...(options.home === undefined ? {} : { home: options.home }),
         ...(options.replies === undefined ? {} : { replies: options.replies }),
         ...(options.log === undefined ? {} : { log: options.log }),
+        ...(options.localTime === undefined ? {} : { localTime: options.localTime }),
         ...(options.trace === undefined ? {} : { trace: options.trace }),
         ...(options.rejudge === undefined ? {} : { rejudge: options.rejudge }) });
     if (daemon !== null) daemon.engine = engine;
@@ -1731,6 +1732,20 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(user(body), ["Show me the windows.", INTERRUPTED + "\n\nEnough."], "the held reply was heard not at all");
         assert.deepEqual(w.faults, []);
     });
+
+    // Each user turn carries this computer's clock, so a time question
+    // needs no command the user must confirm (VGS-2861).
+    const clockAt = new Date(Date.UTC(2026, 11, 8, 7, 45));
+    await run("clock-item", async w => {
+        const first = await say(w, utterance("What time is it?"));
+        server.replies.push(text("It is a quarter to eight."));
+        const body = await requested(w, first + 1, "the request reaches the brain");
+        const line = kit.Engine.clockLine(clockAt);
+        assert.match(line, /^\[clock\] It is (?:Monday, December 7|Tuesday, December 8), 2026.* on this computer\.$/,
+            "the clock line names the day, date and time");
+        assert.deepEqual(user(body), [line + "\n\nWhat time is it?"], "the turn carries the clock before the words");
+        assert.deepEqual(w.faults, []);
+    }, { localTime: () => clockAt });
 
     await run("spoken-lines-secret", async w => {
         const held = gate();
