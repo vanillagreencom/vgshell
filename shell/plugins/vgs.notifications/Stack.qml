@@ -18,9 +18,9 @@ Item {
     // when it closes.
     readonly property bool underInbox: service !== null && service.panelOpen
     readonly property var inputItems: underInbox ? [] : [column]
-    readonly property string position: service !== null ? service.position : ""
-    readonly property bool fromBottom: position.startsWith("bottom")
-    readonly property string side: position.endsWith("-left") ? "left" : position.endsWith("-right") ? "right" : "center"
+    readonly property var edges: Logic.placementEdges(service !== null ? service.placement : "")
+    readonly property bool fromBottom: edges.vertical === "bottom"
+    readonly property string side: edges.side
     // The visible gap between the nearest card and each edge the stack is
     // placed at, the same at the top, the bottom and the sides: the top
     // gap the stack keeps plus the gap a slot keeps beside its card. The

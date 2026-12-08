@@ -42,6 +42,8 @@ devtools
 notifications
 # After notifications, whose readers and helpers it uses.
 notifications-keys
+# After notifications, whose readers and helpers it uses.
+notifications-bell
 # The device fakes the System rows build on; they stay up after it.
 device-fakes
 system-steps

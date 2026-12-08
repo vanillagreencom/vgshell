@@ -63,7 +63,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 8 moves a former built-in and its settings to its own plugin.
 // Version 9 updates a saved copy of the previous default bar layout.
 // Version 10 moves the glass choices to the Glass page's keys.
-var CONFIG_VERSION = 10;
+// Version 11 moves a plugin's saved setting to another key.
+var CONFIG_VERSION = 11;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -161,6 +162,20 @@ function configError(config) {
         if (!isPlainObject(glass.rows) || Object.keys(glass.rows).length === 0
             || Object.keys(glass.rows).some(function (id) { return !PLUGIN_ID_PATTERN.test(id) || GLASS_ROW_SURFACES.indexOf(glass.rows[id]) === -1; }))
             return "glassSettingsMigration.rows must map plugin ids to " + GLASS_ROW_SURFACES.join(" or ");
+    }
+    if (config.settingRenameV11 !== undefined) {
+        var rename = config.settingRenameV11;
+        if (!isPlainObject(rename) || typeof rename.id !== "string" || !PLUGIN_ID_PATTERN.test(rename.id))
+            return "settingRenameV11 must name a plugin id";
+        var renamed = [rename.from, rename.to];
+        for (var r = 0; r < renamed.length; r++) {
+            if (typeof renamed[r] !== "string" || !SETTING_KEY_PATTERN.test(renamed[r]) || renamed[r] === "id" || renamed[r] === "keys")
+                return "settingRenameV11.from and settingRenameV11.to must name fields";
+        }
+        if (rename.from === rename.to)
+            return "settingRenameV11.from and settingRenameV11.to must name two fields";
+        if (!isPlainObject(rename.values) || Object.keys(rename.values).some(function (value) { return typeof rename.values[value] !== "string"; }))
+            return "settingRenameV11.values must map saved values to strings";
     }
     var bad;
     if (config.defaultBarV8 !== undefined) {
@@ -483,12 +498,33 @@ function migrateGlassV10(out, migration) {
     return { moved: moved };
 }
 
+// Version 11: in each plugins[] row of the plugin shipped
+// `settingRenameV11` names, the saved `from` setting moves to `to`, its
+// value mapped through `values`; a value the map leaves out moves as it
+// stands. A row that already holds `to` keeps it, and the old key goes
+// either way. A source that is no string refuses the conversion.
+function migrateSettingRenameV11(out, rename) {
+    var moved = false;
+    if (rename === undefined || !Array.isArray(out.plugins)) return { moved: false };
+    for (var i = 0; i < out.plugins.length; i++) {
+        var row = out.plugins[i];
+        if (!isPlainObject(row) || row.id !== rename.id || !hasOwn(row, rename.from)) continue;
+        var value = row[rename.from];
+        if (typeof value !== "string")
+            return { error: "setting-rename-source-type field=" + row.id + "." + rename.from };
+        if (!hasOwn(row, rename.to)) row[rename.to] = hasOwn(rename.values, value) ? rename.values[value] : value;
+        delete row[rename.from];
+        moved = true;
+    }
+    return { moved: moved };
+}
+
 // Select the retained chain by the saved version, since its converters
 // stamp CONFIG_VERSION. Only shipped data grants authority over a row.
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].indexOf(config.version) === -1)) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -551,9 +587,15 @@ function migrateConfig(config, shipped) {
         out.bar.layout = clone(shipped.bar.layout);
         moved = true;
     }
-    var glass = migrateGlassV10(out, shipped.glassSettingsMigration);
-    if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
-    if (config.version === undefined && !moved && !glass.moved) return same;
+    if (config.version === undefined || config.version < 10) {
+        var glass = migrateGlassV10(out, shipped.glassSettingsMigration);
+        if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
+        moved = moved || glass.moved;
+    }
+    var setting = migrateSettingRenameV11(out, shipped.settingRenameV11);
+    if (setting.error !== undefined) return { config: config, migrated: false, error: setting.error };
+    moved = moved || setting.moved;
+    if (config.version === undefined && !moved) return same;
     out.version = CONFIG_VERSION;
     return { config: out, migrated: true };
 }

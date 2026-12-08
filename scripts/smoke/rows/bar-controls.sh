@@ -301,7 +301,7 @@ else
 fi
 
 # The independent default contract covers all three sections and every mount.
-fresh_want='{"left":["vgs.launcher","vgs.workspaces","vgs.tray","vgs.capture","vgs.local-sync","vgs.google-drive","vgs.ai-usage","vgs.settings"],"center":["vgs.agent-warden","vgs.clock","vgs.sudo"],"right":["vgs.sysmon","vgs.traffic","vgs.jarvis","vgs.voice","vgs.displays","vgs.bluetooth","vgs.sound","vgs.tailscale","vgs.network","vgs.updates"]}'
+fresh_want='{"left":["vgs.launcher","vgs.workspaces","vgs.tray","vgs.capture","vgs.local-sync","vgs.google-drive","vgs.ai-usage","vgs.settings"],"center":["vgs.agent-warden","vgs.clock","vgs.sudo"],"right":["vgs.sysmon","vgs.traffic","vgs.jarvis","vgs.voice","vgs.displays","vgs.bluetooth","vgs.sound","vgs.tailscale","vgs.network","vgs.updates","vgs.notifications"]}'
 fresh_bar_declared() {
   py_reply 'import json,sys
 config=json.load(sys.stdin); want=json.loads(sys.argv[1])

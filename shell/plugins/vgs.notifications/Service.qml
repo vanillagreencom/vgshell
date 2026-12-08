@@ -18,9 +18,14 @@ Item {
     // seconds; the manifest's default and the schema's bounds make it a
     // number from 2 to 30.
     readonly property int normalLifetime: shell === null ? 0 : shell.settings.duration * 1000
-    // Where every screen's stack sits, the `position` setting: one of the
-    // schema's options, top or bottom, then -left, -center or -right.
-    readonly property string position: shell === null ? "" : shell.settings.position
+    // Where every screen's stack and the inbox sit, the `placement`
+    // setting, which the core reads too to place the inbox
+    // (NotificationLogic.placementEdges).
+    readonly property string placement: shell === null ? "" : shell.settings.placement
+    onPlacementChanged: {
+        const edges = Logic.placementEdges(placement);
+        if (shell !== null && edges.error !== "") console.error("notifications: " + edges.error);
+    }
     // The boxes bar widgets draw below their bar, such as Jarvis's reply
     // card under its J, which a top stack stands clear of (Stack.qml).
     readonly property var barCovers: shell === null ? [] : shell.layers.barCovers
@@ -96,6 +101,7 @@ Item {
     readonly property bool soundChosen: shell !== null && shell.sounds.choices.notification !== ""
     onSoundChosenChanged: bumpPanel()
     property int panelRevision: 0
+    onPanelRevisionChanged: publishBell()
 
     // The exit's and the entrance's whole length, as CardSlot.qml plays
     // them with glass or without (NotificationLogic.toastMotion).
@@ -198,6 +204,17 @@ Item {
         }
     }
 
+    // What the bar bell shows (Widget.qml): the store's Do Not Disturb and
+    // Sound, and how many notifications the Inbox lists. Everything that
+    // changes one of them bumps the panel's revision.
+    function publishBell() {
+        if (shell === null || !registered) return;
+        const value = { dnd: store.dnd, sound: store.sound, unread: panelEntries("inbox").length };
+        if (JSON.stringify(shell.status.values.bell) === JSON.stringify(value)) return;
+        const reply = shell.status.set("bell", value);
+        if (!shell.status.isOk(reply)) console.error("notifications: bell " + reply);
+    }
+
     // The workspace a card of `enrichment` belongs to, the one its summary
     // names or, for Slack, the one its list and photos resolve.
     function workspaceOf(enrichment) {
@@ -298,6 +315,7 @@ Item {
         const tracked = shell.notifications.tracked;
         if (tracked !== null)
             for (const n of Array.from(tracked.values)) reconnect(n);
+        publishBell();
     }
 
     function syncLayer() {
@@ -1063,20 +1081,21 @@ Item {
         bumpPanel();
     }
 
-    // Every row the open panel lists, newest first: the toasts on screen and
-    // the stored entries its mode shows (NotificationLogic.panelRows).
-    function panelEntries() {
+    // Every row the panel lists in MODE, the service's panelMode or
+    // "inbox", newest first: the toasts on screen and the stored entries
+    // that mode shows (NotificationLogic.panelRows).
+    function panelEntries(mode) {
         const entries = [];
         const present = {};
         for (let i = 0; i < rowModel.count; i++) {
             const row = rowModel.get(i);
             if (row.leaving !== "") continue;
-            if (panelMode === "history" || Logic.unread(row, store.readBefore)) {
+            if (mode === "history" || Logic.unread(row, store.readBefore)) {
                 entries.push(row);
                 present[row.key] = true;
             }
         }
-        const stored = Logic.panelRows(store.history, panelMode, store.readBefore, Date.now());
+        const stored = Logic.panelRows(store.history, mode, store.readBefore, Date.now());
         for (const entry of stored) {
             if (present[entry.key]) continue;
             // historyChanged publishes before the image helper finishes.
@@ -1105,7 +1124,7 @@ Item {
     }
 
     function panelSnapshot() {
-        const entries = panelEntries();
+        const entries = panelEntries(panelMode);
         return {
             mode: panelMode === "history" ? "history" : "inbox",
             subtitle: Logic.panelSubtitle(panelMode === "" ? "inbox" : panelMode, entries.length, store.status),
@@ -1141,7 +1160,7 @@ Item {
             // `left` when the row left the panel's list, `kept` when the
             // choice ran and its entry stays listed, `held` when it did not
             // run.
-            const reply = !chosen ? "held" : panelEntries().some(e => e.key === request.key) ? "kept" : "left";
+            const reply = !chosen ? "held" : panelEntries(panelMode).some(e => e.key === request.key) ? "kept" : "left";
             if (panelOpen) showPanel(mode);
             return reply;
         } catch (e) {

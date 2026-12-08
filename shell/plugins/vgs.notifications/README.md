@@ -9,6 +9,7 @@ Notifications shows application notifications on each screen and keeps them in a
 ## Features
 
 - `SUPER+N` opens and closes the panel of notifications you have not read.
+- The bell on the bar shows the number of unread notifications. It changes when Do Not Disturb is on or Sound is off. A click on it opens and closes the panel.
 - `SUPER+SHIFT+N` runs the action of your newest notification, also after it leaves the screen.
 - `SUPER+CTRL+N` marks every notification as read and closes their popups.
 - History keeps notifications for 24 hours, at most the newest 100. Clear history or a restart of the computer empties it.
@@ -27,7 +28,7 @@ Notifications draw as glass. Turn it off, or choose its style, in System Setting
 | Setting | What it changes |
 | --- | --- |
 | Notification duration | The minimum time a normal notification stays on screen. A critical one stays until you close it. |
-| Position | Where notifications show on each screen. |
+| Position | Where notifications and the panel show on each screen. |
 | Slack photos | Whether sender photos load from Slack workspaces. |
 | Slack custom emoji | Whether custom emoji show in Slack notifications. |
 

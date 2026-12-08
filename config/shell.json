@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "packageReviewSettingsSource": "vgs.updates",
   "glassSettingsMigration": {
     "field": "glass",
@@ -13,6 +13,12 @@
     "voiceProvider": "voiceProvider",
     "voiceAccount": "voiceAccount",
     "retiredKey": "mute"
+  },
+  "settingRenameV11": {
+    "id": "vgs.notifications",
+    "from": "position",
+    "to": "placement",
+    "values": { "top-center": "top", "bottom-center": "bottom" }
   },
   "builtinWidgetMigration": {
     "formerId": "vgs.bar/center-clock",
@@ -69,7 +75,8 @@
         { "id": "vgs.sound" },
         { "id": "vgs.tailscale" },
         { "id": "vgs.network" },
-        { "id": "vgs.updates" }
+        { "id": "vgs.updates" },
+        { "id": "vgs.notifications" }
       ]
     }
   },

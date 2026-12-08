@@ -1445,6 +1445,35 @@ function verify(logic) {
     for (const [arg, current, want] of [["on", false, { ok: true, on: true }], ["OFF", true, { ok: true, on: false }], ["toggle", true, { ok: true, on: false }], ["toggle", false, { ok: true, on: true }], ["", true, { ok: true, on: true }], ["", false, { ok: true, on: false }], ["loud", false, { ok: false }]])
         same(logic.switchArgument(arg, current), want, "switch " + JSON.stringify(arg) + " from " + current);
 
+    // The bar bell: [Do Not Disturb, Sound, unread, its view]. The label
+    // is the item's accessible name, which a screen reader and the bar's
+    // probe read, and the only place the count is named.
+    for (const [dnd, sound, unread, want] of [
+        [false, true, 0, { icon: "bell", held: false, label: "Notifications" }],
+        [true, true, 0, { icon: "bell-off", held: true, label: "Notifications, Do Not Disturb on" }],
+        [false, false, 0, { icon: "volume-off", held: true, label: "Notifications, sound off" }],
+        [true, false, 0, { icon: "bell-off", held: true, label: "Notifications, Do Not Disturb on, sound off" }],
+        [true, false, 3, { icon: "bell-off", held: true, label: "Notifications, Do Not Disturb on, sound off, 3 unread" }],
+        [false, true, 12, { icon: "bell", held: false, label: "Notifications, 12 unread" }]
+    ]) same(logic.bellView(dnd, sound, unread), want, "bell " + JSON.stringify([dnd, sound, unread]));
+    for (const [unread, want] of [[0, ""], [1, "1"], [9, "9"], [10, "10"], [120, "120"]])
+        assert.equal(logic.bellCount(unread), want, "bell count " + unread);
+
+    // Placement: the six values the manifest offers, by the names the
+    // core places the inbox with, and a value only a hand edit saves.
+    for (const [placement, want] of [
+        ["top-left", { vertical: "top", side: "left", error: "" }],
+        ["top", { vertical: "top", side: "center", error: "" }],
+        ["top-right", { vertical: "top", side: "right", error: "" }],
+        ["bottom-left", { vertical: "bottom", side: "left", error: "" }],
+        ["bottom", { vertical: "bottom", side: "center", error: "" }],
+        ["bottom-right", { vertical: "bottom", side: "right", error: "" }],
+        ["top-center", { vertical: "top", side: "center", error: 'placement="top-center" unknown' }],
+        ["", { vertical: "top", side: "center", error: 'placement="" unknown' }]
+    ]) same(logic.placementEdges(placement), want, "placement " + JSON.stringify(placement));
+    same(logic.PLACEMENTS.filter(value => pluginLogic.PLACEMENTS.indexOf(value) === -1), [], "every placement is one the core places a panel at");
+
+
     // Enrichment: what a card draws for a sender a rule reads.
     for (const [label, app, entry, summary, body, want] of ENRICHED)
         same(logic.enrich(app, entry, "", summary, body), want, "enrich: " + label);

@@ -281,12 +281,55 @@ function glassMigration(configLogic, check) {
             check(label, [got.migrated, got.error, got.config], [false, want, user]);
             continue;
         }
-        const expected = { ...user, version: 10, plugins: stripped };
+        const expected = { ...user, version: configLogic.CONFIG_VERSION, plugins: stripped };
         if (want !== undefined) expected.appearance = want;
         check(label, ordered(got), ordered({ migrated: true, config: expected }));
         check(label + " passes the current judge", configLogic.configError(got.config), "");
         check(label + " runs once", migrate(got.config), { config: got.config, migrated: false });
     }
+}
+
+// Version 11: the notifications' saved Position moves to `placement`, the
+// key the core places the inbox by, with the two centred values renamed.
+function settingRename(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const descriptor = shipped.settingRenameV11;
+    const migrate = config => configLogic.migrateConfig(config, shipped);
+    for (const [name, value, accepted] of [
+        ["shipped", descriptor, true],
+        ["not object", null, false],
+        ["no plugin id", { ...descriptor, id: "notifications" }, false],
+        ["no source field", { ...descriptor, from: "" }, false],
+        ["the id field", { ...descriptor, to: "id" }, false],
+        ["one field twice", { ...descriptor, to: descriptor.from }, false],
+        ["a value that is no string", { ...descriptor, values: { "top-center": 1 } }, false]
+    ]) check("setting rename: descriptor " + name, configLogic.configError({ settingRenameV11: value }) === "", accepted);
+    const other = { id: "acme.other", position: "top-center" };
+    for (const [name, version, row, want] of [
+        ["a corner keeps its value", 10, { position: "top-right" }, { placement: "top-right" }],
+        ["top center is top", 10, { position: "top-center" }, { placement: "top" }],
+        ["bottom center is bottom", 10, { position: "bottom-center" }, { placement: "bottom" }],
+        ["bottom left keeps its value", 10, { position: "bottom-left" }, { placement: "bottom-left" }],
+        ["a skipped release converts", 3, { position: "top-center" }, { placement: "top" }],
+        ["an unversioned file converts", undefined, { position: "bottom-center" }, { placement: "bottom" }],
+        ["a saved placement stays", 10, { position: "bottom-right", placement: "top-left" }, { placement: "top-left" }],
+        ["no saved Position", 10, {}, {}]
+    ]) {
+        const user = { plugins: [{ id: "vgs.notifications", duration: 5, ...row }, { ...other }], unrelated: { keep: true } };
+        if (version !== undefined) user.version = version;
+        const before = JSON.stringify(user), got = migrate(user);
+        const label = "setting rename: " + name;
+        check(label, [got.migrated, got.error, got.config.version, got.config.plugins[0]], [true, undefined, configLogic.CONFIG_VERSION, { id: "vgs.notifications", duration: 5, ...want }]);
+        check(label + " leaves other rows", [got.config.plugins[1], got.config.unrelated], [other, { keep: true }]);
+        check(label + " leaves the input intact", JSON.stringify(user), before);
+        check(label + " passes the current judge", configLogic.configError(got.config), "");
+        check(label + " runs once", migrate(got.config), { config: got.config, migrated: false });
+    }
+    const damaged = { version: 10, plugins: [{ id: "vgs.notifications", position: 3 }] };
+    const refused = migrate(damaged);
+    check("setting rename: a damaged source refuses the write", [refused.migrated, refused.error, refused.config], [false, "setting-rename-source-type field=vgs.notifications.position", damaged]);
+    const injected = { version: 10, settingRenameV11: { ...descriptor, id: "acme.other" }, plugins: [{ ...other }] };
+    check("setting rename: the user file cannot redirect it", migrate(injected).config.plugins, [other]);
 }
 
 function keyClashResets(ctx, check) {
@@ -416,6 +459,7 @@ function suite(ctx, configLogic, check) {
     keyClashResets(ctx, check);
     conversationMigration(configLogic, check);
     glassMigration(configLogic, check);
+    settingRename(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     drmDriverRequirements(ctx, check);
@@ -2897,7 +2941,7 @@ function suite(ctx, configLogic, check) {
         ["vgs.jarvis", "taskTerminal", null, ["auto", "tmux", "floating"]],
         ["vgs.jarvis", "cloudVision", null, ["ask", "allow", "never"]],
         ["vgs.mouse", "accelProfile", null, ["adaptive", "flat"]],
-        ["vgs.notifications", "position", null, ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"]],
+        ["vgs.notifications", "placement", null, ["top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"]],
         ["vgs.power", "chargerProfile", null, ["power-saver", "balanced", "performance"]],
         ["vgs.power", "batteryProfile", null, ["power-saver", "balanced", "performance"]],
         ["vgs.scratchpads", "pads", "position", ["center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"]],

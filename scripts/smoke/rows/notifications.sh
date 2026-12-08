@@ -3822,6 +3822,7 @@ want, cards, windows = sys.argv[1], json.load(open(sys.argv[2])), json.load(open
 gap = float(sys.argv[4])
 screens, newest, older = int(sys.argv[5]), sys.argv[6], sys.argv[7]
 vertical, _, across = want.partition("-")
+across = across or "center"
 bad = set()
 sizes = {w["screen"]: (w["width"], w["height"]) for w in windows}
 if len(sizes) != screens:
@@ -3865,6 +3866,7 @@ import json, sys
 want, side, edge, windows, width_card = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), json.load(open(sys.argv[4])), float(sys.argv[5])
 newest, older = sys.argv[6], sys.argv[7]
 vertical, _, across = want.partition("-")
+across = across or "center"
 h, step = 60, 70
 out = []
 for win in windows:
@@ -3903,9 +3905,9 @@ place_bar_room() {
   place_bars >"$place_dir/bars.json" && place_windows >"$place_dir/windows.json" || return
   place_bar_verdict "$place_dir/bars.json" "$place_dir/windows.json"
 }
-position_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"vgs.notifications","key":"position"}'; }
+position_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"vgs.notifications","key":"placement"}'; }
 position_read() { position_field | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]]))' "$1"; }
-choose_position() { ipc smoke invokeInstance window vgs.settings chooseField "{\"id\":\"vgs.notifications\",\"key\":\"position\",\"index\":$1}"; }
+choose_position() { ipc smoke invokeInstance window vgs.settings chooseField "{\"id\":\"vgs.notifications\",\"key\":\"placement\",\"index\":$1}"; }
 overflowing_screens() { ipc smoke layerItems vgs.notifications QQuickFlickable contentHeight,height | py_reply 'import json,sys; print(len({s for s, r, v in json.load(sys.stdin) if v["contentHeight"] > v["height"] + 0.5}))'; }
 notes dismiss-all >/dev/null
 expect_poll "no toast is left before the Position checks" 0 layer_count vgs:layer
@@ -3916,8 +3918,8 @@ expect_poll "the nineteen Place toasts show" "$place_count" note_status onScreen
 expect_poll "every screen's stack runs past its screen" "$monitors" overflowing_screens
 hover 1 1 || fail "resting the pointer on the bar failed"
 expect "the notifications' Settings page opens for Position" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
-expect_poll "the page draws Position as a list of the six edges, each in words" '[{"value": "top-left", "label": "Top left"}, {"value": "top-center", "label": "Top center"}, {"value": "top-right", "label": "Top right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom-center", "label": "Bottom center"}, {"value": "bottom-right", "label": "Bottom right"}]' position_read model
-expect "Position starts at the top center" '"top-center"' position_read value
+expect_poll "the page draws Position as a list of the six edges, each in words" '[{"value": "top-left", "label": "Top left"}, {"value": "top", "label": "Top center"}, {"value": "top-right", "label": "Top right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom", "label": "Bottom center"}, {"value": "bottom-right", "label": "Bottom right"}]' position_read model
+expect "Position starts at the top center" '"top"' position_read value
 # The page can bring the whole Slack section into view after its settings
 # and tools are attached. slack_group_verdict
 # reads the page's items, as descendantGeometry gives them, and answers
@@ -3976,7 +3978,7 @@ PY
 ipc smoke descendantGeometry window vgs.settings >"$place_dir/page-kept.json" || fail "the Notifications page's items are unreadable"
 slack_group_below "$place_dir/page-kept.json" >"$place_dir/page-below.json" || fail "planting the Slack group below the view failed"
 expect "control: a Slack group whose last row ends one pixel past the view reads below" below slack_group_verdict "$place_dir/page-below.json"
-geometry expect_poll "the default stack sits at the top center, $place_gap px under the bar, the newest card first" placed placed_at top-center "${place_last[@]}"
+geometry expect_poll "the default stack sits at the top center, $place_gap px under the bar, the newest card first" placed placed_at top "${place_last[@]}"
 # The control: the default stack, fixed at the top centre, fails every
 # other position's verdict for the rule that position changes.
 place_kept_cards="$place_dir/kept-cards.json"
@@ -3986,7 +3988,7 @@ place_controls=(
   "top-left|across"
   "top-right|across"
   "bottom-left|across edge order"
-  "bottom-center|edge order"
+  "bottom|edge order"
   "bottom-right|across edge order"
 )
 for control in "${place_controls[@]}"; do
@@ -3999,7 +4001,7 @@ done
 # shadow room (stack.edge plus stack.pad) from a side and past the scroll
 # tail and the slot's gap from the bottom, fails each position whose gap
 # it widened.
-place_names=(top-left top-center top-right bottom-left bottom-center bottom-right)
+place_names=(top-left top top-right bottom-left bottom bottom-right)
 for place in "${place_names[@]}"; do
   place_planted "$place" "$place_gap" "$place_gap" "$place_kept_windows" >"$place_dir/planted.json" || fail "planting a card $place_gap px from each edge at $place failed"
   expect "control: a card $place_gap px from each edge passes $place" placed place_verdict "$place" "${place_last[@]}" "$place_dir/planted.json" "$place_kept_windows"
@@ -4010,7 +4012,7 @@ place_wide_controls=(
   "top-left|$place_gap|across"
   "top-right|$place_gap|across"
   "bottom-left|$place_wide_bottom|across edge"
-  "bottom-center|$place_wide_bottom|edge"
+  "bottom|$place_wide_bottom|edge"
   "bottom-right|$place_wide_bottom|across edge"
 )
 for control in "${place_wide_controls[@]}"; do
@@ -4058,8 +4060,8 @@ expect_poll "the restored scroll frame is built" True record_exists vgs.notifica
 geometry expect_poll "the restored bottom stack holds the newest card at the edge" placed placed_at bottom-right "${place_last[@]}"
 expect "the Settings page opens again for Position" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
 expect_poll "the page shows Position bottom-right" '"bottom-right"' position_read value
-expect "choosing Position top-center again is allowed" chosen choose_position 1
-geometry expect_poll "the stack is back at the top center with the newest card in view" placed placed_at top-center "${place_last[@]}"
+expect "choosing Position top again is allowed" chosen choose_position 1
+geometry expect_poll "the stack is back at the top center with the newest card in view" placed placed_at top "${place_last[@]}"
 expect "the Settings window closes after the Position checks" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone after the Position checks" 0 window_count Plugins
 notes dismiss-all >/dev/null

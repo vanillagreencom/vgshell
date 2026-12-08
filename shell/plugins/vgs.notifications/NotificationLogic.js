@@ -1767,6 +1767,41 @@ function panelSubtitle(mode, count, storeState) {
     return count + (count === 1 ? " notification" : " notifications");
 }
 
+// The bar bell for the store's Do Not Disturb and Sound and UNREAD, the
+// number of notifications the Inbox lists: the panel header's icon for a
+// state that is on, Do Not Disturb's before Sound's, `held` while either
+// is on, which the bar draws in its active colour, and `label`, the
+// accessible name and tooltip, which names every state that is on and the
+// count, since the corner badge is not read.
+function bellView(dnd, sound, unread) {
+    var parts = ["Notifications"];
+    if (dnd) parts.push("Do Not Disturb on");
+    if (!sound) parts.push("sound off");
+    if (unread > 0) parts.push(unread + " unread");
+    return { icon: dnd ? "bell-off" : sound ? "bell" : "volume-off", held: dnd || !sound, label: parts.join(", ") };
+}
+
+// The bell's corner badge text for UNREAD: none at zero, else the whole
+// number, which the bar's corner badge draws as 9+ above 9 (Badge.qml).
+function bellCount(unread) {
+    return unread > 0 ? String(unread) : "";
+}
+
+// The `placement` setting's values, by the names the core's panel host
+// places the inbox with (PluginLogic.surfacePlacement): "top" and
+// "bottom" are centred.
+var PLACEMENTS = ["top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"];
+
+// The screen edges PLACEMENT puts the banners and the inbox at: `vertical`
+// "top" or "bottom", and `side` "left", "center" or "right". Any other
+// value, which only a hand edit of the configuration can save, places at
+// the top centre and is named in `error`.
+function placementEdges(placement) {
+    var known = PLACEMENTS.indexOf(placement) !== -1;
+    var parts = (known ? placement : "top").split("-");
+    return { vertical: parts[0], side: parts.length > 1 ? parts[1] : "center", error: known ? "" : "placement=" + JSON.stringify(placement) + " unknown" };
+}
+
 // The key of the toast a full stack lets go for a new one: the oldest that is
 // not critical, or the oldest of all when every one is. `rows` are the live
 // toasts on screen, oldest last, as { key, urgency }.

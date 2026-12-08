@@ -19,7 +19,7 @@ import "../../shell/plugins/vgs.settings"
 // or danger mark, not its box, and under the last row of a passive list
 // or of a plain column of rows, not its box. The settings of no group draw no
 // heading: they follow the
-// Enabled switch at the space rows of one list leave. A
+// last switch at the space rows of one list leave. A
 // section spaced by its box, as before `stack.heading`, is the control the
 // reading must refuse.
 Item {
@@ -421,9 +421,10 @@ Item {
             return inkRows(img, lower)[0] - inkRows(img, upper)[1] - 1;
         }
 
-        // Ungrouped settings follow Enabled at list spacing. An empty
-        // section heading used to leave its full heading gap here.
-        function test_ungrouped_settings_follow_the_enabled_row() {
+        // Ungrouped settings follow the last switch at list spacing: Enabled,
+        // or Show in bar where a widget plugin draws it. An empty section
+        // heading used to leave its full heading gap here.
+        function test_ungrouped_settings_follow_the_switches() {
             const row = rowOf("vgs.notifications");
             listRows.durationSpec = row.schema.duration;
             listRows.durationValue = row.settings.duration;
@@ -443,8 +444,10 @@ Item {
             verify(enabled !== undefined && duration !== undefined, "the page draws Enabled and the ungrouped setting");
             tryVerify(() => duration.height > 0, 2000);
             verify(renderedFrame(page));
-            const gap = gapBetween(grabImage(root), enabled, duration);
-            verify(Math.abs(gap - list) <= root.tolerance, "the setting sits " + gap + " px under Enabled, not " + list + " as rows of a list");
+            // The switches are Enabled's siblings; the lowest one drawn ends them.
+            const last = fields.filter(item => item instanceof Field && item.visible && item.parent === enabled.parent).reduce((a, b) => b.y > a.y ? b : a);
+            const gap = gapBetween(grabImage(root), last, duration);
+            verify(Math.abs(gap - list) <= root.tolerance, "the setting sits " + gap + " px under " + last.label + ", not " + list + " as rows of a list");
         }
 
         // A field's stored key list whose line ends in a hint leaves the
