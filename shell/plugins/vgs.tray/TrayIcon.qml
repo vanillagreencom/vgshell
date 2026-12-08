@@ -21,8 +21,10 @@ Item {
     property bool fullColor: true
     readonly property bool symbolic: TrayLogic.isSymbolic(source)
     readonly property bool tinted: symbolic || fullColor
-    // White contrasts more with a dark tint (Theme.contrastOf).
-    readonly property bool darkTint: Theme.contrastOf(tint).r > 0.5
+    // White contrasts more with a dark tint. Theme.contrastOf answers a
+    // colour code (Theme.toColor), so it is read as a colour here.
+    readonly property color tintContrast: Theme.contrastOf(tint)
+    readonly property bool darkTint: tintContrast.r > 0.5
     readonly property var lift: TrayLogic.lift(symbolic, tint, darkTint)
 
     implicitWidth: size

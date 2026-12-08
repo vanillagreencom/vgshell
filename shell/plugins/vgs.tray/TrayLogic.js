@@ -125,48 +125,48 @@ function tint(mode, theme, custom) {
 }
 
 // How a tinted icon's brightness maps onto the tint. MultiEffect draws a
-// pixel in four steps (Qt 6.10 multieffect.frag): contrast and brightness,
+// pixel in four steps (Qt 6.12 multieffect.frag): contrast and brightness,
 // (c - 0.5) * (1 + contrast) + 0.5 + brightness per premultiplied channel;
 // its luma, 0.299 r + 0.587 g + 0.114 b; colorization, that luma times the
 // tint; and saturation, a mix from the luma to that product by
-// 1 + saturation. The steps multiply, so a pixel never draws lighter than
-// the colour the effect ends on, and an unlifted dark part of an app's icon
-// draws near black.
+// 1 + saturation. The steps multiply, so under a near-black tint every
+// unmapped brightness draws near black and an icon's detail is lost.
 //
 // A full-colour icon's detail stays readable at any tint lightness:
 // - a light tint, one black contrasts with more (Theme.contrastOf), draws
 //   the icon's brightest pixel in the tint and its darkest at
-//   LIGHT_TINT_FLOOR of it, detail as darker shades of the tint;
+//   LIGHT_TINT_FLOOR of it: detail as darker shades of the tint;
 // - a dark tint, one white contrasts with more, such as a light theme's
 //   foreground, ends on the tint mixed DARK_TINT_DETAIL toward white
-//   (saturation -DARK_TINT_DETAIL) and draws the icon's darkest pixel at
-//   the tint's own luma, detail as lighter shades of the tint.
+//   (saturation -DARK_TINT_DETAIL) and stretches the icon's lumas from
+//   DARK_TINT_LOW to 1 onto the tint's own luma up to white, a luma
+//   below DARK_TINT_LOW drawing at most the tint's: detail as lighter
+//   shades of the tint. An app icon's body is a mid tone, so the stretch
+//   holds the body dark enough to stand off a light bar while its light
+//   detail goes to white.
 // Either way an icon's light parts stay lighter than its dark parts. A
 // symbolic icon keeps its fill's brightness: it draws in the tint, as it
 // did before the tint reached full-colour icons.
 var LIGHT_TINT_FLOOR = 0.5;
 var DARK_TINT_DETAIL = 0.5;
-
-// MultiEffect's contrast and brightness that draw a source luma c at
-// FLOOR + (1 - FLOOR) * c, from the first step above.
-function floorStep(floor) {
-    return { contrast: -floor, brightness: floor / 2 };
-}
+var DARK_TINT_LOW = 0.3;
 
 // The MultiEffect { contrast, brightness, saturation } for an icon drawn in
 // TINT, a colour with r, g and b from 0 to 1, DARK whether the tint is dark
 // by the rule above.
 function lift(symbolic, tint, dark) {
     if (symbolic) return { contrast: 0, brightness: 0, saturation: 0 };
-    if (!dark) {
-        var light = floorStep(LIGHT_TINT_FLOOR);
-        return { contrast: light.contrast, brightness: light.brightness, saturation: 0 };
-    }
-    // The effect ends on mix(tint, white, DETAIL), whose luma is
-    // y (1 - DETAIL) + DETAIL; the floor brings a black pixel to y.
+    // A light tint: luma c draws at FLOOR + (1 - FLOOR) * c of the tint.
+    if (!dark) return { contrast: -LIGHT_TINT_FLOOR, brightness: LIGHT_TINT_FLOOR / 2, saturation: 0 };
+    // A dark tint: the drawn luma is the stepped luma times the end
+    // colour's luma, END; luma c is to draw at y + (c - LOW) * (1 - y) /
+    // (1 - LOW), so the step's slope and its value at 0.5 are that line's
+    // divided by END.
     var y = 0.299 * tint.r + 0.587 * tint.g + 0.114 * tint.b;
-    var step = floorStep(y / (y * (1 - DARK_TINT_DETAIL) + DARK_TINT_DETAIL));
-    return { contrast: step.contrast, brightness: step.brightness, saturation: -DARK_TINT_DETAIL };
+    var end = y * (1 - DARK_TINT_DETAIL) + DARK_TINT_DETAIL;
+    var slope = (1 - y) / (1 - DARK_TINT_LOW);
+    var middle = y + (0.5 - DARK_TINT_LOW) * slope;
+    return { contrast: slope / end - 1, brightness: middle / end - 0.5, saturation: -DARK_TINT_DETAIL };
 }
 
 // The `items` choices the service publishes for the Settings page: one

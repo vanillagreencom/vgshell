@@ -11,6 +11,8 @@ const path = require("path");
 const assert = require("node:assert/strict");
 const { load } = require("../bin/lib/qml-library.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.tray/TrayLogic.js");
+// The theme's WCAG judge, which the dark-tint rows read their ratios from.
+const theme = load(path.join(__dirname, "../shell/Commons/ThemeLogic.js"));
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function suite(logic) {
@@ -97,34 +99,45 @@ function suite(logic) {
         ["off", { color: "#ddeeff", fullColor: false }]
     ]) assert.deepEqual(plain(logic.tint(mode, "#ddeeff", "#3b82f6")), want, "tint " + mode);
     assert.throws(() => logic.tint("", "#ddeeff", "#3b82f6"), /no option of the tint setting/);
-    // The lift, one row per tint: the colour MultiEffect draws a grey
-    // source pixel of luma c and alpha a in, by the shader's four steps
-    // (Qt 6.10 multieffect.frag): contrast and brightness per premultiplied
-    // channel, the luma, colorization by the tint, then the saturation mix.
-    // A light tint draws white in the tint and black at half of it; a dark
-    // tint draws black at the tint's luma and white halfway from the tint
-    // to white; a symbolic icon draws in the tint at any tint. Every row
-    // keeps an icon's light parts lighter than its dark parts.
-    const drawn = (c, a, tint, step) => {
-        const lifted = (c * a - 0.5 * a) * (1 + step.contrast) + 0.5 * a + step.brightness * a;
-        return [tint.r, tint.g, tint.b].map(t => lifted + (lifted * t - lifted) * (1 + step.saturation));
+    // The lift, one row per tint and icon: the colour MultiEffect draws
+    // each tone of a stand-in icon in (scripts/smoke/fixtures/tray), by the
+    // shader's four steps (Qt 6.12 multieffect.frag): contrast and
+    // brightness per channel, the luma, colorization by the tint, then the
+    // saturation mix, rounded to bytes. A light tint draws an icon's
+    // brightest tone in the tint and its darkest at half of it: the dark
+    // theme's rows are the bytes its sandbox shot drew. A dark tint, the
+    // light theme's foreground, stretches lumas 0.3 to 1 onto the tint's
+    // luma up to white. Under it each icon's two tones differ by at least
+    // 3:1 and its outer tone stands at least 3:1 off the light bar, WCAG
+    // ratios by the theme's judge.
+    const hex = text => ({ r: parseInt(text.slice(1, 3), 16) / 255, g: parseInt(text.slice(3, 5), 16) / 255, b: parseInt(text.slice(5, 7), 16) / 255, a: 1 });
+    const byteOf = v => Math.round(Math.max(0, Math.min(1, v)) * 255);
+    const drawn = (source, tint, step) => {
+        const c = [source.r, source.g, source.b].map(v => (v - 0.5) * (1 + step.contrast) + 0.5 + step.brightness);
+        const gray = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        return [tint.r, tint.g, tint.b].map(t => byteOf(gray + (gray * t - gray) * (1 + step.saturation)));
     };
-    const light = { r: 0.8, g: 0.9, b: 1 };
-    const dark = { r: 0.1, g: 0.1, b: 0.1 };
-    const black = { r: 0, g: 0, b: 0 };
-    for (const [name, tint, isDark, symbolic, rows] of [
-        ["a light tint", light, false, false, [[1, 1, [0.8, 0.9, 1]], [0, 1, [0.4, 0.45, 0.5]], [0.5, 1, [0.6, 0.675, 0.75]], [1, 0, [0, 0, 0]]]],
-        ["a dark tint", dark, true, false, [[0, 1, [0.1, 0.1, 0.1]], [1, 1, [0.55, 0.55, 0.55]], [0.5, 1, [0.325, 0.325, 0.325]], [1, 0, [0, 0, 0]]]],
-        ["a black tint", black, true, false, [[0, 1, [0, 0, 0]], [1, 1, [0.5, 0.5, 0.5]]]],
-        ["a symbolic icon on a light tint", light, false, true, [[1, 1, [0.8, 0.9, 1]]]],
-        ["a symbolic icon on a dark tint", dark, true, true, [[1, 1, [0.1, 0.1, 0.1]]]]
+    const bytes = text => [hex(text).r, hex(text).g, hex(text).b].map(byteOf);
+    const colour = rgb => ({ r: rgb[0] / 255, g: rgb[1] / 255, b: rgb[2] / 255, a: 1 });
+    const iconA = ["#4c9ae0", "#f4f4f4"];
+    const iconB = ["#e08a3c", "#2a1a10"];
+    for (const [name, tint, isDark, symbolic, icon, want, bar] of [
+        ["light theme, icon A", "#100f0f", true, false, iconA, ["#636363", "#f1f0f0"], "#fffcf0"],
+        ["light theme, icon B", "#100f0f", true, false, iconB, ["#797878", "#000000"], "#fffcf0"],
+        ["dark theme, icon A", "#d7d7d9", false, false, iconA, ["#a6a6a7", "#d2d2d4"], null],
+        ["dark theme, icon B", "#d7d7d9", false, false, iconB, ["#adadae", "#787879"], null],
+        ["custom, icon A", "#3b82f6", false, false, iconA, ["#2e64be", "#3a7ff1"], null],
+        ["custom, icon B", "#3b82f6", false, false, iconB, ["#2f68c6", "#214989"], null],
+        ["a symbolic icon on the light theme", "#100f0f", true, true, ["#ffffff", "#ffffff"], ["#100f0f", "#100f0f"], null],
+        ["a symbolic icon on the dark theme", "#d7d7d9", false, true, ["#ffffff", "#ffffff"], ["#d7d7d9", "#d7d7d9"], null]
     ]) {
-        const step = logic.lift(symbolic, tint, isDark);
-        for (const [c, a, want] of rows) {
-            const got = drawn(c, a, tint, step);
-            for (let i = 0; i < 3; i++)
-                assert.ok(Math.abs(got[i] - want[i]) < 1e-9, name + ": luma " + c + " at alpha " + a + " draws " + got + ", want " + want);
-        }
+        const step = logic.lift(symbolic, hex(tint), isDark);
+        const tones = icon.map(tone => drawn(hex(tone), hex(tint), step));
+        for (let i = 0; i < 2; i++)
+            assert.deepEqual(tones[i], bytes(want[i]), name + ": " + icon[i] + " draws " + tones[i] + ", want " + want[i]);
+        if (bar === null) continue;
+        assert.ok(theme.contrastRatio(colour(tones[0]), colour(tones[1])) >= 3, name + ": its tones differ under 3:1");
+        assert.ok(theme.contrastRatio(colour(tones[0]), hex(bar)) >= 3, name + ": its outer tone is under 3:1 on the bar");
     }
 
     // The Settings choices: one per item that is not passive, each id once.
