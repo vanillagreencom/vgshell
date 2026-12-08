@@ -2172,13 +2172,11 @@ vpn_shot_scanner() {
 # vpn_shot_plant: the list, the one detail read of the four profiles in the
 # sorted uuid order the service asks for, and Home tunnel's address, from
 # the fixtures.
-vpn_shot_plant() { # [nord]: also include Lab tunnel's single-peer profile
+vpn_shot_plant() {
   local fixtures="$repo/scripts/fixtures/vpn" list details uuid argv=() names='Home tunnel|Office VPN|Travel L2TP|Campus AnyConnect'
-  [[ ${1:-} != nord ]] || names+='|Lab tunnel'
   list="$(grep -E "^($names):" "$fixtures/list.txt")" || return 1
   device_reply nmcli 0 "$list" -t -f NAME,UUID,TYPE,STATE connection show
   local uuids=("$vpn_shot_home" "$vpn_shot_office" "$vpn_shot_travel" "$vpn_shot_campus")
-  [[ ${1:-} != nord ]] || uuids+=("$vpn_shot_unlisted")
   for uuid in $(printf '%s\n' "${uuids[@]}" | sort); do argv+=(uuid "$uuid"); done
   details="$(python3 - "$fixtures/details.txt" "${argv[@]}" <<'PY'
 import sys

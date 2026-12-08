@@ -15,7 +15,6 @@ VPN connects your saved NetworkManager VPN and WireGuard profiles. It has its ow
 - For a connected WireGuard profile, the public address, country and city that sites see, and a leak check for IPv4, IPv6 and name lookups.
 - Import a VPN file imports WireGuard (.conf) and OpenVPN (.ovpn) files.
 - NetworkManager's connection editor to add or edit a profile.
-- NordVPN locations, by country, region or state, then city, for one saved WireGuard profile.
 - Remove profile deletes a profile after you confirm.
 - A kill switch that blocks traffic outside the VPN when the VPN drops and lets you sign in to hotel and airport Wi-Fi.
 - Reconnect: a WireGuard VPN you turned on comes back by itself after a drop and after this computer wakes.
@@ -41,21 +40,15 @@ Check every, in the Updates section, sets how often VGS reads your profiles whil
 
 An open connected WireGuard profile shows the public IPv4 address that sites see, with its country and city, and a leak check. VGS checks once after you connect the profile here, and again each time you press Check. It never checks on a timer. Other VPN profiles have no check: NetworkManager does not tell VGS which network their tunnel uses.
 
-The leak check asks no outside service. It reads this computer's own settings first:
+The leak check starts with this computer's own settings.
 
 - **IPv4 and IPv6:** which network traffic to the internet leaves by. In the VPN passes. A route out of another network is a leak, unless the kill switch blocks it.
 - **DNS:** where systemd-resolved sends name lookups and which networks reach any DNS servers that programs ask directly through `/etc/resolv.conf`. Lookups that stay in the VPN pass. A lookup that can go outside the VPN is a leak unless the kill switch blocks it. Tailscale's own names, its MagicDNS names and the reverse names of its addresses can go to Tailscale. Other domains sent to Tailscale's DNS server count as leaks. DNS reads Could not check if VGS cannot read the DNS settings or a listed server's route.
 - **Kill switch:** while it is on, how many times it refused traffic. When the VPN drops while the kill switch is on, Check on the dropped profile reads Holding with the count, and the count at the last check when it rose since then.
 
-Then, for the public address, VGS asks one outside service, `api.nordvpn.com`, NordVPN's own. It asks through the VPN only, and only when the lookup of the service's own name stays in the VPN or the kill switch blocks it everywhere else. It never asks while no profile is connected. The service learns the address the question comes from, which is the address every site you open sees. When VGS does not ask, the row reads Not checked and says why. When the service does not answer or sends an answer VGS cannot read, the row reads Could not check and says why.
+VGS uses `api.nordvpn.com` as the public IPv4 address source for any connected WireGuard profile. It asks through the VPN when the service's name lookup stays in the tunnel or the kill switch blocks lookups on other connections. The service sees the same public address as the sites you open. When VGS skips the request, the row reads Not checked and says why. When a request fails or the answer is unreadable, the row reads Could not check and says why.
 
 A reading VGS cannot take reads Could not check, never a pass. A connection that ends during a check stops its question to the service. A connection that ends after a check clears its result.
-
-## NordVPN locations
-
-In System Settings › VPN, set Profile under NordVPN to your saved Nord WireGuard profile. Change location lists Nord's countries, regions or states where available, then cities. Change saves the recommended server and reconnects the profile if it was connected. Other profiles stay as they were.
-
-The profile's account key stays in NetworkManager. VGS reads no private key or Nord access token and creates no profile. The list is fetched once each time the location window opens. With the kill switch armed for this profile, VGS confirms the new server is allowed before it reconnects; the block stays in place if that confirmation fails.
 
 ## Connect automatically
 
@@ -120,7 +113,7 @@ sudo vgs-kill-switch off
 
 Once the kill switch is set up, on or off, a WireGuard VPN you turned on in VGS reconnects by itself after it drops and after this computer wakes. NetworkManager does the reconnecting: turning a profile on in VGS sets it to connect automatically in NetworkManager, and turning it off in VGS clears that. NetworkManager tries four times, then again after a pause. While the VPN is down, the kill switch, if on, blocks traffic until it is back.
 
-A VPN you turn off in VGS stays off. One you turn off with nmcli or nm-applet stays off until this computer restarts or you change its NordVPN location in VGS, when NetworkManager connects it again; the kill switch holds the block meanwhile.
+Turning a WireGuard VPN off in VGS clears its reconnect setting. Turning it off with NetworkManager pauses reconnect until you activate or edit the profile, or restart the computer. The kill switch holds the block meanwhile.
 
 Without the kill switch set up, turning a profile on in VGS does not set it to connect automatically, so a VPN that drops stays off until you turn it on again. Turning it off in VGS still clears the setting. VPN profiles other than WireGuard never reconnect by themselves, because NetworkManager does not connect them automatically.
 

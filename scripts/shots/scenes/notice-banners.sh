@@ -7,7 +7,7 @@ scene_notice-banners_ships() {
 }
 
 scene_notice-banners_plan() {
-  scene_use updates-flyout vpn-nord
+  scene_use updates-flyout vpn
 }
 
 notice_banner_text() { # HOST ID PROPERTY VALUE
@@ -50,7 +50,7 @@ notice_banner_settings_conflict() {
   ipc smoke itemValues window vgs.settings Callout visible,text | py_reply '
 import json, re, sys
 rows = json.load(sys.stdin)
-pattern = r"Key Hints already uses [^.]+\.?\. Change this shortcut in \[Settings/Keys\]\(page:vgs\.launcher/Settings/Keys\)\."
+pattern = r"Key Hints already uses [^\n]+\.\n\[Change shortcut\]\(page:vgs\.launcher/Settings/Keys\)"
 print(str(any(row["visible"] and re.fullmatch(pattern, row["text"]) for row in rows)).lower())'
 }
 
@@ -148,40 +148,39 @@ notice_banner_reveal() { # HOST ID TYPE TEXT
   reply="$(ipc smoke revealText "$@")" && [[ $reply == unscrolled || $reply =~ ^[0-9]+([.][0-9]+)?$ ]]
 }
 
-notice_banner_vpn() {
-  local message='NordVPN did not send its locations. Close this window and try again.'
-  local before="$failures"
-  vpn_shot_plant nord || { fail "the VPN profile fixture is unreadable"; return 1; }
-  device_reply nmcli 4 "$(<"$repo/scripts/fixtures/vpn/up-failed.txt")" connection up uuid "$vpn_shot_unlisted"
-  notice_banner_curl || { fail "the Nord catalog stand-in could not be written"; return 1; }
-  notice_banner_enable vgs.vpn
-  expect_poll "VPN publishes the five fixture profiles" 5 vpn_shot_status count
-  expect "VPN designates the fixture WireGuard profile" ok ipc vgs.vpn invoke nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_shot_unlisted\"}"
-  notice_banner_pane vgs.vpn
-  expect "VPN attempts the fixture WireGuard connection" ok ipc vgs.vpn invoke action "{\"kind\":\"profile-up\",\"id\":\"$vpn_shot_unlisted\"}"
-  notice_banner_show vpn window vgs.vpn 'NetworkManager could not connect Lab tunnel.' 'window:System Settings'
-
-  notice_banner_reveal window vgs.system RowAction 'Change location' || { fail "the Nord location action is unreadable"; return 1; }
-  click_item 'window:System Settings' window vgs.vpn RowAction 'Change location' || { fail "the Nord location action could not be pressed"; return 1; }
-  expect_poll "the Nord picker is visible" true vpn_shot_read window Dialog vpn-nord-picker visible
-  [[ $failures == "$before" ]] || return 1
-  notice_banner_show nord-dialog window vgs.vpn "$message" 'window:System Settings'
-  type_keys -k Escape || { fail "Escape did not close the Nord picker"; return 1; }
-  vpn_nord_expect_picker_closed "the Nord picker closes" || return 1
-  shots_baseline_safety expect_poll "the VPN pane remains open after Escape" true vpn_shot_read window RowAction vpn-nord-location visible
-  notice_banner_reveal window vgs.system Callout "$message" || { fail "the Nord section banner is unreadable"; return 1; }
-  notice_banner_show nord-section window vgs.vpn "$message" 'window:System Settings'
-  expect "System Settings closes after the VPN notices" ok ipc shell hide window vgs.system
+notice_banner_vpn_ready() {
+  vpn_shot_status rows | py_reply '
+import json, sys
+reply = sys.stdin.read().strip()
+rows = [] if reply == "unpublished" else json.loads(reply)
+print(str(any(row["uuid"] == sys.argv[1] and row["details"] == "available" for row in rows)).lower())' "$vpn_shot_travel"
 }
 
-notice_banner_curl() {
-  local python
-  python="$(command -v python3)" || return
-  printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$devices_dir" >"$shim/curl.notice-banners" &&
-    chmod 755 "$shim/curl.notice-banners" &&
-    mv -T -- "$shim/curl.notice-banners" "$shim/curl" &&
-    device_reply curl 0 'curl fixture' --version &&
-    device_reply --stderr 'fixture catalog unavailable' curl 22 "" -q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152 https://api.nordvpn.com/v1/servers/countries
+notice_banner_vpn() {
+  local message='NetworkManager could not connect Travel L2TP.'
+  local before="$failures" deletes
+  vpn_shot_plant || { fail "the VPN profile fixture is unreadable"; return 1; }
+  device_reply nmcli 4 "$(<"$repo/scripts/fixtures/vpn/up-failed.txt")" connection up uuid "$vpn_shot_travel" || return 1
+  notice_banner_enable vgs.vpn
+  expect_poll "VPN reads the fixture profile details" true notice_banner_vpn_ready
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_pane vgs.vpn
+  expect "VPN attempts the fixture connection" ok ipc vgs.vpn invoke action "{\"kind\":\"profile-up\",\"id\":\"$vpn_shot_travel\"}"
+  notice_banner_show vpn window vgs.vpn "$message" 'window:System Settings' || return 1
+
+  deletes="$(vpn_shot_deletes)" || { fail "the VPN fixture's delete calls are unreadable"; return 1; }
+  vpn_shot_expand window 'window:System Settings' 'Office VPN' "$vpn_shot_office" true || return 1
+  click_item 'window:System Settings' window vgs.vpn RowAction 'Remove profile' || { fail "the profile removal action could not be pressed"; return 1; }
+  expect_poll "VPN's removal confirmation is visible" true vpn_shot_read window Dialog vpn-remove-confirm visible
+  expect_poll "the removal confirmation focuses Cancel" '["Button", "Cancel"]' vpn_shot_focus
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_show vpn-dialog window vgs.vpn "$message" 'window:System Settings' || return 1
+  type_keys -k Escape || { fail "Escape did not close the removal confirmation"; return 1; }
+  shots_baseline_safety expect_poll "Escape closes the VPN removal confirmation" false vpn_shot_read window Dialog vpn-remove-confirm visible
+  shots_baseline_safety expect_poll "focus returns to the profile removal action" true vpn_shot_read window RowAction "vpn-remove:$vpn_shot_office" activeFocus
+  expect "Escape leaves the saved profile alone" "$deletes" vpn_shot_deletes
+  expect_poll "the VPN banner remains after Escape" true notice_banner_text window vgs.vpn text "$message"
+  expect "System Settings closes after the VPN notices" ok ipc shell hide window vgs.system
 }
 
 notice_banner_tailscale_state() {
@@ -336,8 +335,8 @@ scene_notice-banners() { # MODE
   local mode="$1" keep result=0 before="$failures"
   local -a notice_banner_shim_tools=()
   local config="$home/.config/vgshell/shell.json" updates_dir="$home/.local/state/vgshell/updates"
-  local fixtures=("$devices_dir/replies/"{nmcli,systemctl,curl,tailscale}".json" "$devices_dir/rfkill.json"
-    "$shim/"{curl,hyprctl,ss} "$updates_dir/"{outcome,status}".json" "$devices_system_root/usr/bin/tailscale")
+  local fixtures=("$devices_dir/replies/"{nmcli,systemctl,tailscale}".json" "$devices_dir/rfkill.json"
+    "$shim/"{hyprctl,ss} "$updates_dir/"{outcome,status}".json" "$devices_system_root/usr/bin/tailscale")
   devices_ready notice-banners || return 0
   keep="$(mktemp -d "$sandbox/notice-banners.XXXXXX")" &&
     cp -- "$config" "$keep/shell.json" &&

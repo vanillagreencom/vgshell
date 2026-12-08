@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 12,
   "packageReviewSettingsSource": "vgs.updates",
   "glassSettingsMigration": {
     "field": "glass",
@@ -19,6 +19,10 @@
     "from": "position",
     "to": "placement",
     "values": { "top-center": "top", "bottom-center": "bottom" }
+  },
+  "settingRemovalV12": {
+    "id": "vgs.vpn",
+    "field": "nordProfile"
   },
   "builtinWidgetMigration": {
     "formerId": "vgs.bar/center-clock",

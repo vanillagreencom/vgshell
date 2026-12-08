@@ -31,14 +31,6 @@
 # Trusted networks row; its switch saves the network by its router, read
 # through the nmcli and ip stand-ins, and the cable connecting again
 # connects nothing with the same router and Lab tunnel with another.
-# A Nord city choice uses the complete recorded public catalog and
-# recommendation, with curl and NetworkManager stood in. Its designated
-# single-peer UUID receives one peer replacement, retaining allowed IPs
-# and port; only an initially connected profile receives down/up.
-# An armed rewrite waits for its new endpoint acknowledgement while keeping
-# intent. Closing after the write lets it finish; closing before it writes
-# cancels it. Failed writes and unavailable allowances release the change
-# without reconnecting.
 # Controls on a disposable installed copy reverse the toggle
 # route, remove on Cancel, remove without the confirmation, break the
 # Import callback, drop Import's availability guard and put the password
@@ -81,8 +73,8 @@ vpn_changes() { # FROM
 # NetworkManager's autoconnect rule for UUID, played over the nmcli calls
 # recorded from index FROM on: `activated` when its last
 # connection.autoconnect write is yes and no `connection down` came after
-# its last up or modify, else "". It starts at no, as px13's Nord profile
-# reads. A profile comes back by itself only while autoconnect is yes
+# its last up or modify, else "". The stand-in starts with autoconnect
+# off. A profile comes back by itself only while autoconnect is yes
 # (nm-settings-nmcli(5) connection.autoconnect), and one deactivated on
 # request is blocked from autoconnecting until it is modified or
 # activated (nmcli(1) connection down).
@@ -139,13 +131,11 @@ PY
   device_reply nmcli 0 "$(cat -- "$sandbox/vpn-list.txt")" "${vpn_list_argv[@]}"
   device_reply nmcli 0 "$(cat -- "$sandbox/vpn-details.txt")" "${argv[@]}"
 }
-# vpn_hold [--tool NAME] MARKER ARGV...: the planted nmcli reply for ARGV waits for
+# vpn_hold MARKER ARGV...: the planted nmcli reply for ARGV waits for
 # $devices_dir/MARKER, recording MARKER.waiting once the call arrives.
-vpn_hold() { # [--tool NAME] MARKER ARGV...
-  local tool=nmcli
-  if [[ $1 == --tool ]]; then tool="$2"; shift 2; fi
+vpn_hold() {
   rm -f -- "${devices_dir:?}/$1" "${devices_dir:?}/$1.waiting"
-  python3 - "$devices_dir/replies/$tool.json" "$@" <<'PY'
+  python3 - "$devices_dir/replies/nmcli.json" "$@" <<'PY'
 import json, os, sys
 path, marker, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
 rows = json.load(open(path))
@@ -157,94 +147,9 @@ PY
 vpn_release() { : >"$devices_dir/$1"; }
 vpn_unhold() { rm -f -- "${devices_dir:?}/$1" "${devices_dir:?}/$1.waiting"; }
 
-# The service's location operation and its published phase.
-vpn_nord() { ipc vgs.vpn invoke nord "$1"; }
-vpn_nord_phase() {
-  ipc smoke readInstance service vgs.vpn nordState | py_reply 'import json,sys; v=json.load(sys.stdin); print(v.get("phase", "unpublished") if isinstance(v,dict) else "unpublished")'
-}
-vpn_nord_problem() {
-  ipc smoke readInstance service vgs.vpn nordState | py_reply 'import json,sys; v=json.load(sys.stdin); print(bool(v.get("problem")) if isinstance(v,dict) else "unpublished")'
-}
-vpn_nord_profile() { # KIND, UUID AND LOCATION AS JSON
-  ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; p=json.load(sys.stdin)["nordProfile"]; print(json.dumps([p["kind"],p["uuid"],p["location"]]))'
-}
-vpn_nord_status() { # KEY FIELD
-  ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]].get(sys.argv[2])))' "$@"
-}
-vpn_nord_suggested_city() {
-  vpn_nord_status nordState suggestion | py_reply 'import json,sys; print((json.load(sys.stdin) or {}).get("cityId","absent"))'
-}
-vpn_nord_first_view() {
-  ipc smoke descendantGeometry panel vgs.vpn | py_reply 'import json,sys
-items=json.load(sys.stdin)
-def in_view(name):
-    child=next((item for item in items if item["name"]==name and item["visible"]),None)
-    if child is None: return False
-    _, top, _, height=child["box"]; parent=child["parent"]
-    while parent>=0:
-        ancestor=items[parent]
-        if ancestor["type"]=="ScrollArea":
-            _, edge, _, room=ancestor["box"]
-            return height>0 and edge<=top and top+height<=edge+room
-        parent=ancestor["parent"]
-    return False
-print(json.dumps(all(in_view(name) for name in ("vpn-nord-section","vpn-kill-switch"))))'
-}
-vpn_nord_lease() { ipc vgs.vpn invoke lease "{\"id\":\"vpn-smoke-nord-discovery\",\"open\":$1}"; }
-# Replace only the named peer records in the saved-profile read. The list
-# and its UUID-sorted argv remain identical across the editor cases.
-vpn_nord_detail_reply() { # original|different-endpoint|second-match
-  local details
-  details="$(python3 - "$sandbox/vpn-details.txt" "$1" "$vpn_lab" "$vpn_home" "$vpn_nord_hostname" <<'PYVPNNORDDETAIL'
-import pathlib, sys
-path, mode, lab, home, hostname = sys.argv[1:]
-blocks = pathlib.Path(path).read_text().split("\n\n")
-if mode == "different-endpoint":
-    index = next(i for i, block in enumerate(blocks) if block.startswith("connection.uuid:" + lab + "\n"))
-    assert blocks[index].count("[2001:db8::1]:51820") == 1
-    blocks[index] = blocks[index].replace("[2001:db8::1]:51820", "192.0.2.19:51820")
-elif mode == "second-match":
-    index = next(i for i, block in enumerate(blocks) if block.startswith("connection.uuid:" + home + "\n"))
-    peer, _ = blocks[index].split(", ", 1)
-    assert peer.count("203.0.113.10:51820") == 1
-    blocks[index] = peer.replace("203.0.113.10:51820", hostname + ":51820")
-else:
-    assert mode == "original"
-print("\n\n".join(blocks))
-PYVPNNORDDETAIL
-)" || return 1
-  device_reply nmcli 0 "$details" "${vpn_nord_details_argv[@]}"
-}
-vpn_nord_profile_state() {
+vpn_lab_state() {
   ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles") or {}; print(next((r["state"] for r in v.get("rows",[]) if r["uuid"]==sys.argv[1]), "absent"))' "$vpn_lab"
 }
-# Every nmcli call except a narrowly scoped public read is an effect.
-# An extra property write or a broad/secret read therefore remains in the
-# transcript compared below instead of disappearing behind a verb filter.
-vpn_nord_effects() { # FROM
-  device_calls nmcli | py_reply 'import json,sys
-rows=json.load(sys.stdin)[int(sys.argv[1]):]; uuid=sys.argv[2]
-def public_read(c):
-    if c == ["--escape","no","-g","wireguard.peers","connection","show","uuid",uuid]:
-        return True
-    if c == ["-t","-f","NAME,UUID,TYPE,STATE","connection","show"]:
-        return True
-    fields=("connection.uuid,vpn.service-type,vpn.data,wireguard.peers","GENERAL.STATE,IP4.ADDRESS")
-    return (len(c)>5 and c[:2]==["-t","-f"] and c[2] in fields and c[3:5]==["connection","show"]
-            and len(c[5:])%2==0 and all(part=="uuid" for part in c[5::2])
-            and all(not part.startswith("-") for part in c[6::2]))
-print(json.dumps([c for c in rows if not public_read(c)]))' "$1" "$vpn_lab"
-}
-vpn_nord_expected_effects() { # PEER STATE
-  python3 -c 'import json,sys; uuid,peer,state=sys.argv[1:]; calls=[["connection","modify","uuid",uuid,"wireguard.peers",peer]]; calls += [["connection","down","uuid",uuid],["connection","up","uuid",uuid],["-t","-f","GENERAL.STATE,GENERAL.IP-IFACE","connection","show","uuid",uuid]] if state=="activated" else []; print(json.dumps(calls))' "$vpn_lab" "$1" "$2"
-}
-vpn_nord_http_count() { device_calls curl | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'; }
-vpn_nord_http() { device_calls curl | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[int(sys.argv[1]):]))' "$1"; } # FROM
-vpn_nord_root_count() { device_calls vgs-kill-switch | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'; }
-vpn_nord_retried() { # FROM: a second read follows the stale endpoint answer
-  device_calls vgs-kill-switch | py_reply 'import json,sys; print(len(json.load(sys.stdin))-int(sys.argv[1]) >= 2)' "$1"
-}
-
 # A profile row as drawn, `KEY|CHECKED|LOCKED|SPINNER|TONE`: the state key
 # VpnLogic.rowView gave it, whether its switch is on and holds a disabled
 # reason, whether its spinner shows and its secondary line's tone;
@@ -623,8 +528,6 @@ expected_errors+=('vpn: refused: profile=state' 'vpn: operation=profile-up compl
   'vpn: operation=profile-up completion=failed code=2$')
 vpn_scan_kept="$sandbox/vgshell-scan.vpn-kept"
 vpn_editor_kept="$sandbox/vpn-editor-kept"
-vpn_nord_curl_kept="$sandbox/vpn-nord-curl-kept"
-vpn_nord_curl_active=false
 vpn_wake_active=false
 vpn_kill_fixture_active=false
 vpn_portal_checks_active=false
@@ -653,20 +556,6 @@ vpn_restore_nmcli() {
     rm -f -- "${shim:?}/nmcli.next" || status=1
     if ((status == 0)); then vpn_connect_owned=false; fi
   fi
-  return "$status"
-}
-
-vpn_restore_nord_curl() {
-  local status=0
-  if [[ $vpn_nord_curl_active == true ]]; then
-    device_reply_clear curl || status=1
-  fi
-  if [[ -e $vpn_nord_curl_kept || -L $vpn_nord_curl_kept ]]; then
-    mv -T -- "$vpn_nord_curl_kept" "$shim/curl" || return
-  elif [[ $vpn_nord_curl_active == true ]]; then
-    rm -f -- "${shim:?}/curl" || return
-  fi
-  vpn_nord_curl_active=false
   return "$status"
 }
 
@@ -699,7 +588,7 @@ vpn_restore_plugin_files() {
 vpn_clear_inputs() {
   local status=0 hold
   device_reply_clear nmcli || status=1
-  for hold in vpn-up-hold vpn-delete-hold vpn-nord-modify-hold vpn-nord-cancel-hold vpn-nord-target-hold vpn-nord-suggestion-hold vpn-nord-refresh-hold; do
+  for hold in vpn-up-hold vpn-delete-hold; do
     vpn_unhold "$hold" || status=1
   done
   rm -f -- "${sandbox:?}"/vpn-{list,details}.txt || status=1
@@ -713,10 +602,6 @@ vpn_restore_row() {
   fi
   vpn_restore_editor || status=1
   vpn_restore_nmcli || status=1
-  vpn_restore_nord_curl || status=1
-  if [[ -e $sandbox/vpn-nord-recover.timer ]]; then
-    mv -T -- "$sandbox/vpn-nord-recover.timer" "$repo/config/system/kill-switch/vgs-kill-switch-recover.timer" || status=1
-  fi
   if [[ $vpn_kill_fixture_active == true ]]; then
     vpn_kill_fixture remove || status=1
   fi
@@ -1194,7 +1079,7 @@ vpn_reconnect_steps() { # LABEL
   vpn_kill_write "" block 0
   vpn_plant
   expect "$1: VPN reads Lab tunnel off" ok vpn_refresh
-  expect_poll "$1: Lab tunnel reads off" "" vpn_nord_profile_state
+  expect_poll "$1: Lab tunnel reads off" "" vpn_lab_state
   read_count vpn_reconnect_from "$1: nmcli calls are unreadable" vpn_call_count
   expect "$1: Lab tunnel is asked to connect once the table arms" ok vpn_act profile-up "$vpn_lab"
   expect_poll "$1: a table armed for Lab tunnel runs the connect after autoconnect yes" \
@@ -1203,14 +1088,14 @@ vpn_reconnect_steps() { # LABEL
   expect "$1: the file names Lab tunnel before the connect" "$(vpn_kill_text "$vpn_lab" block 0)" vpn_kill_file
   vpn_plant "$vpn_lab=activated"
   expect "$1: VPN reads Lab tunnel connected" ok vpn_refresh
-  expect_poll "$1: Lab tunnel reads connected" activated vpn_nord_profile_state
+  expect_poll "$1: Lab tunnel reads connected" activated vpn_lab_state
   vpn_plant "$vpn_lab="
   expect "$1: VPN reads Lab tunnel dropped" ok vpn_refresh
-  expect_poll "$1: Lab tunnel reads dropped" "" vpn_nord_profile_state
+  expect_poll "$1: Lab tunnel reads dropped" "" vpn_lab_state
   expect "$1: the dropped profile stays meant on, so the block holds" "$(vpn_kill_text "$vpn_lab" block 0)" vpn_kill_file
   vpn_plant "$vpn_lab=$(vpn_nm_autoconnect "$vpn_lab" "$vpn_reconnect_from")"
   expect "$1: VPN reads NetworkManager's answer to the drop" ok vpn_refresh
-  expect_poll "$1: Lab tunnel is back with no press" activated vpn_nord_profile_state
+  expect_poll "$1: Lab tunnel is back with no press" activated vpn_lab_state
 }
 vpn_wake_restore() {
   ipc shell setPluginEnabled vgs.power false >/dev/null || true
@@ -1223,333 +1108,6 @@ vpn_wake_restore() {
   fi
   vpn_wake_active=false
 }
-
-# Nord: explicit designation, then one recorded Phoenix choice, over the
-# same single-peer profile disconnected, connected, and connected behind
-# the kill switch. Home stays connected and is never the target.
-vpn_nord_data="$(python3 - "$vpn_fixtures" "$vpn_lab" <<'PYVPNNORD'
-import json, pathlib, sys
-root, uuid = pathlib.Path(sys.argv[1]), sys.argv[2]
-country = next(c for c in json.loads((root / "nord-countries.json").read_text()) if c["code"] == "US")
-city = next(c for c in country["cities"] if c["name"] == "Phoenix")
-subdivision = next(s for s in country["subdivisions"] if s["id"] == city["subdivision_id"])
-server, = json.loads((root / "nord-recommendation-phoenix.json").read_text())
-technology = next(t for t in server["technologies"] if t["identifier"] == "wireguard_udp")
-key = next(m["value"] for m in technology["metadata"] if m["name"] == "public_key")
-block = next(b for b in (root / "details.txt").read_text().split("\n\n") if b.startswith("connection.uuid:" + uuid + "\n"))
-peer = next(line.removeprefix("wireguard.peers:") for line in block.splitlines() if line.startswith("wireguard.peers:"))
-# This fixture has one peer and one endpoint; do not model a peer parser.
-assert ", " not in peer
-attrs = peer.split(" ", 1)[1]
-assert attrs.count("endpoint=[2001:db8::1]:51820") == 1
-replacement = key + " " + attrs.replace("endpoint=[2001:db8::1]:51820", "endpoint=" + server["station"] + ":51820")
-print(json.dumps({"kind":"city","countryId":country["id"],"subdivisionId":subdivision["id"],"cityId":city["id"]}, separators=(",",":")))
-print(peer)
-print(replacement)
-print("https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp&filters%5Bcountry_city_id%5D=" + str(city["id"]) + "&limit=1")
-print(server["station"] + ":51820")
-print(server["hostname"])
-print(json.dumps({"servers":[{"station":server["station"],"ipv6_station":"2001:db8::1","hostname":server["hostname"],
-    "location_ids":[location["id"] for location in server["locations"]]}],"locations":server["locations"]}))
-# The country recommendation differs from the city the user chooses.
-# Use the catalog's Seattle IDs in the recorded recommendation shape.
-seattle = next(c for c in country["cities"] if c["name"] == "Seattle")
-washington = next(s for s in country["subdivisions"] if s["id"] == seattle["subdivision_id"])
-place = server["locations"][0]["country"]
-place["city"], place["subdivision"] = seattle, washington
-print(json.dumps([server]))
-PYVPNNORD
-)" || return 1
-mapfile -t vpn_nord_fields <<<"$vpn_nord_data"
-vpn_nord_choice="${vpn_nord_fields[0]}"
-vpn_nord_old_peer="${vpn_nord_fields[1]}"
-vpn_nord_peer="${vpn_nord_fields[2]}"
-vpn_nord_recommendation="${vpn_nord_fields[3]}"
-vpn_nord_endpoint="${vpn_nord_fields[4]}"
-vpn_nord_hostname="${vpn_nord_fields[5]}"
-vpn_nord_inventory_body="${vpn_nord_fields[6]}"
-vpn_nord_country_body="${vpn_nord_fields[7]}"
-vpn_nord_countries=https://api.nordvpn.com/v1/servers/countries
-vpn_nord_inventory='https://api.nordvpn.com/v2/servers?limit=20000&fields%5Bstation%5D=1&fields%5Bipv6_station%5D=1&fields%5Bhostname%5D=1&fields%5Blocation_ids%5D=1&fields%5Blocations%5D=1'
-vpn_nord_recommend='https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bidentifier%5D=wireguard_udp'
-vpn_nord_country="$vpn_nord_recommend&filters%5Bcountry_id%5D=228&limit=1"
-vpn_nord_region="$vpn_nord_recommend&filters%5Bcountry_id%5D=228&filters%5Bcountry_subdivision_id%5D=44&limit=1"
-vpn_nord_fetch=(-q --fail --silent --show-error --globoff --proto =https --connect-timeout 5 --max-time 10 --max-filesize 2097152)
-vpn_nord_modify=(connection modify uuid "$vpn_lab" wireguard.peers "$vpn_nord_peer")
-vpn_nord_modify_only="$(vpn_nord_expected_effects "$vpn_nord_peer" "")" || return 1
-vpn_nord_expected_http="$(python3 -c 'import json,sys; prefix=sys.argv[3:]; print(json.dumps([prefix+[sys.argv[1]],prefix+[sys.argv[2]]]))' \
-  "$vpn_nord_countries" "$vpn_nord_recommendation" "${vpn_nord_fetch[@]}")" || return 1
-vpn_nord_python="$(command -v python3)" || return 1
-vpn_nord_countries_body="$(cat -- "$vpn_fixtures/nord-countries.json")" || return 1
-vpn_nord_recommendation_body="$(cat -- "$vpn_fixtures/nord-recommendation-phoenix.json")" || return 1
-if [[ -e $shim/curl || -L $shim/curl ]]; then
-  mv -T -- "$shim/curl" "$vpn_nord_curl_kept"
-fi
-vpn_nord_curl_active=true
-# curl is not a device fake. Reuse the generic exact-argv recorder; it
-# answers no unplanted command and never delegates to the host downloader.
-printf '#!/usr/bin/env bash\nexec %q %q curl %q "$@"\n' \
-  "$vpn_nord_python" "$devices_fixtures/stand-in.py" "$devices_dir" >"$shim/curl"
-chmod 755 "$shim/curl"
-device_reply curl 0 "curl fixture" --version
-device_reply curl 0 "$vpn_nord_countries_body" "${vpn_nord_fetch[@]}" "$vpn_nord_countries"
-device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
-device_reply curl 0 "$vpn_nord_country_body" "${vpn_nord_fetch[@]}" "$vpn_nord_country"
-device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_region"
-device_reply curl 28 "" "${vpn_nord_fetch[@]}" "$vpn_nord_inventory"
-# nmcli --get-values is terse/tabular; --escape no keeps this one field
-# raw, rather than backslash-escaping the endpoint's colons (nmcli(1)).
-# https://networkmanager.dev/docs/api/latest/nmcli.html
-device_reply nmcli 0 "$vpn_nord_old_peer" --escape no -g wireguard.peers connection show uuid "$vpn_lab"
-device_reply nmcli 0 "" "${vpn_nord_modify[@]}"
-device_reply nmcli 0 "" connection down uuid "$vpn_lab"
-device_reply nmcli 0 "" connection up uuid "$vpn_lab"
-vpn_kill_fixture_active=true
-devices_vpn_kill_tree needed || return 1
-device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
-rescan "Nord's recording downloader is discovered"
-expect "Nord resolves only the row's downloader" "$shim/curl" shell_resolves curl
-expect_poll "Nord's case starts without an installed kill switch" false ipc smoke readInstance service vgs.vpn killReady
-vpn_plant
-expect "Nord profiles refresh before designation" ok vpn_refresh
-expect_poll "Nord profiles are available for designation" '"available"' vpn_profiles state
-vpn_nord_automatic="[\"automatic\", \"$vpn_lab\", \"Phoenix, United States\"]"
-vpn_nord_open='{"kind":"open","id":"vpn-smoke-nord"}'
-vpn_nord_close='{"kind":"close","id":"vpn-smoke-nord"}'
-vpn_nord_country_choice='{"kind":"suggest","id":"vpn-smoke-nord","countryId":228,"regionId":0}'
-vpn_nord_region_choice='{"kind":"suggest","id":"vpn-smoke-nord","countryId":228,"regionId":44}'
-vpn_nord_details_argv=(-t -f connection.uuid,vpn.service-type,vpn.data,wireguard.peers connection show)
-while IFS= read -r vpn_nord_uuid; do vpn_nord_details_argv+=(uuid "$vpn_nord_uuid"); done \
-  < <(sed -n 's/^connection\.uuid://p' "$sandbox/vpn-details.txt")
-
-expect "Nord selects Automatic" ok vpn_nord '{"kind":"profile","uuid":"automatic"}'
-vpn_dropdown_open "Nord discovery"
-expect_poll "a timed-out inventory is unavailable, not no match" '["unavailable", "", ""]' vpn_nord_profile
-expect "the timeout publishes a diagnostic" '"timeout"' vpn_nord_status nordProfile reason
-device_reply curl 0 "$vpn_nord_inventory_body" "${vpn_nord_fetch[@]}" "$vpn_nord_inventory"
-expect "a refresh retries the inventory without closing the view" ok vpn_refresh
-expect_poll "the inventory retry finds the sole Nord peer and its location" "$vpn_nord_automatic" vpn_nord_profile
-expect_poll "the real flyout offers the location action" true vpn_named panel RowAction vpn-nord-location visible
-expect_poll "the flyout has the kill switch setup fixture" true vpn_named panel RowAction vpn-kill-switch-setup visible
-expect_poll "Nord location and the kill switch both fit in the unscrolled flyout" true vpn_nord_first_view
-expect "the flyout closes before the editor changes the profile" ok ipc shell hide panel vgs.vpn
-expect_poll "the old flyout has closed before its toggle is clicked again" hidden vpn_flyout_shown
-vpn_nord_detail_reply different-endpoint || return 1
-vpn_dropdown_open "Nord after the editor"
-expect_poll "reopening the flyout rereads a same-UUID endpoint" '"no-match"' vpn_nord_status nordProfile reason
-expect "the flyout closes" ok ipc shell hide panel vgs.vpn
-vpn_nord_detail_reply original || return 1
-
-expect "the Nord test leases the service" ok vpn_nord_lease true
-expect_poll "the original peer is inferred again" "$vpn_nord_automatic" vpn_nord_profile
-expect "None saves the empty setting" ok vpn_nord '{"kind":"profile","uuid":""}'
-expect_poll "saved None wins over the match" '"manual"' vpn_nord_status nordProfile reason
-expect "Home can be designated explicitly" ok vpn_nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_home\"}"
-expect_poll "a manual designation wins over Lab's match" "[\"manual\", \"$vpn_home\", \"\"]" vpn_nord_profile
-expect "Nord returns to Automatic" ok vpn_nord '{"kind":"profile","uuid":"automatic"}'
-expect_poll "Automatic returns to Lab" "$vpn_nord_automatic" vpn_nord_profile
-
-# Delay the city response until the saved details change, without
-# refreshing the cache. Only the write-time read can see these edits.
-for vpn_nord_edit in different-endpoint second-match; do
-  expect "automatic $vpn_nord_edit: open on the original match" ok vpn_nord "$vpn_nord_open"
-  expect_poll "automatic $vpn_nord_edit: catalog is ready" ready vpn_nord_phase
-  vpn_hold --tool curl vpn-nord-target-hold "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation" || return 1
-  read_count vpn_nord_before "automatic $vpn_nord_edit: calls are unreadable" vpn_call_count
-  expect "automatic $vpn_nord_edit: the picker accepts a city" ok vpn_nord "$vpn_nord_choice"
-  expect_poll "automatic $vpn_nord_edit: the city request is held" 1 vpn_marker "$devices_dir/vpn-nord-target-hold.waiting"
-  vpn_nord_detail_reply "$vpn_nord_edit" || return 1
-  if [[ $vpn_nord_edit == different-endpoint ]]; then
-    device_reply nmcli 0 "${vpn_nord_old_peer/\[2001:db8::1\]/192.0.2.19}" \
-      --escape no -g wireguard.peers connection show uuid "$vpn_lab" || return 1
-  fi
-  vpn_release vpn-nord-target-hold
-  expect_poll "automatic $vpn_nord_edit: fresh evidence refuses the target" true vpn_nord_status nordState targetRefused
-  expect "automatic $vpn_nord_edit: no write, reconnect or extra read" '[]' vpn_nord_effects "$vpn_nord_before"
-  vpn_nord_reason=no-match
-  [[ $vpn_nord_edit != second-match ]] || vpn_nord_reason=multiple
-  expect_poll "automatic $vpn_nord_edit: the normal refresh also sees the edit" "\"$vpn_nord_reason\"" vpn_nord_status nordProfile reason
-  expect "automatic $vpn_nord_edit: close the refused picker" ok vpn_nord "$vpn_nord_close"
-  vpn_unhold vpn-nord-target-hold
-  device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
-  device_reply nmcli 0 "$vpn_nord_old_peer" --escape no -g wireguard.peers connection show uuid "$vpn_lab"
-  vpn_nord_detail_reply original || return 1
-  expect "automatic $vpn_nord_edit: restore original profile details" ok vpn_refresh
-  expect_poll "automatic $vpn_nord_edit: the original match returns" "$vpn_nord_automatic" vpn_nord_profile
-done
-
-# Hold an in-place details refresh without clearing the published choice.
-# A manual city must cancel the optional country request and then pass
-# the independent fresh profile and peer checks.
-expect "the suggestion picker opens" ok vpn_nord "$vpn_nord_open"
-expect_poll "the suggestion picker has a catalog" ready vpn_nord_phase
-expect "Arizona asks for a scoped recommendation" ok vpn_nord "$vpn_nord_region_choice"
-expect_poll "the region reply suggests Phoenix" 8741960 vpn_nord_suggested_city
-vpn_hold vpn-nord-refresh-hold "${vpn_nord_details_argv[@]}" || return 1
-expect "the held details refresh starts" ok vpn_refresh
-expect_poll "the metadata read is held" 1 vpn_marker "$devices_dir/vpn-nord-refresh-hold.waiting"
-expect "the held metadata read retains Automatic" "$vpn_nord_automatic" vpn_nord_profile
-vpn_hold --tool curl vpn-nord-suggestion-hold "${vpn_nord_fetch[@]}" "$vpn_nord_country" || return 1
-read_count vpn_nord_http_before "suggestion: downloader calls are unreadable" vpn_nord_http_count
-read_count vpn_nord_before "suggestion: nmcli calls are unreadable" vpn_call_count
-expect "the country starts an optional recommendation" ok vpn_nord "$vpn_nord_country_choice"
-expect_poll "the country response is held" 1 vpn_marker "$devices_dir/vpn-nord-suggestion-hold.waiting"
-expect "manual Phoenix is accepted during both reads" ok vpn_nord "$vpn_nord_choice"
-expect_poll "manual Phoenix supersedes the country request" changing vpn_nord_phase
-vpn_release vpn-nord-refresh-hold
-expect_poll "manual Phoenix finishes without releasing the country reply" done vpn_nord_phase
-expect "only the requested city can replace the selected peer" "$vpn_nord_modify_only" vpn_nord_effects "$vpn_nord_before"
-vpn_nord_manual_http="$(python3 -c 'import json,sys; print(json.dumps([sys.argv[3:]+[url] for url in sys.argv[1:3]]))' \
-  "$vpn_nord_country" "$vpn_nord_recommendation" "${vpn_nord_fetch[@]}")" || return 1
-expect "manual submit requests only the held country and the chosen city" "$vpn_nord_manual_http" vpn_nord_http "$vpn_nord_http_before"
-expect "close the manual city picker" ok vpn_nord "$vpn_nord_close"
-vpn_unhold vpn-nord-suggestion-hold
-vpn_unhold vpn-nord-refresh-hold
-device_reply curl 0 "$vpn_nord_country_body" "${vpn_nord_fetch[@]}" "$vpn_nord_country"
-vpn_nord_detail_reply original || return 1
-expect "the Nord test releases its discovery lease" ok vpn_nord_lease false
-
-expect "the user explicitly designates the single-peer Lab UUID" ok vpn_nord "{\"kind\":\"profile\",\"uuid\":\"$vpn_lab\"}"
-for vpn_nord_case in disconnected connected armed-close; do
-  vpn_nord_initial=activated
-  vpn_nord_end=done
-  if [[ $vpn_nord_case == disconnected ]]; then vpn_nord_initial=""; fi
-  if [[ $vpn_nord_case == armed-close ]]; then
-    vpn_kill_fixture ready
-    vpn_kill_write "$vpn_lab" block-lan 1794203888
-    device_reply vgs-kill-switch 0 "state=passing reason=tunnel-up blocked=7 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
-    rescan "Nord's armed case probes the installed kill switch"
-    expect_poll "Nord's armed case reads the kill switch ready" true ipc smoke readInstance service vgs.vpn killReady
-    vpn_nord_end=closed
-  else
-    device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
-  fi
-  vpn_nord_completed_effects="$(vpn_nord_expected_effects "$vpn_nord_peer" "$vpn_nord_initial")" || return 1
-  vpn_plant "$vpn_lab=$vpn_nord_initial"
-  expect "Nord reads the profile's initial connection state" ok vpn_refresh
-  expect_poll "Nord sees the designated UUID's initial state" "$vpn_nord_initial" vpn_nord_profile_state
-  read_count vpn_nord_before "Nord: nmcli calls are unreadable" vpn_call_count
-  read_count vpn_nord_http_before "Nord: downloader calls are unreadable" vpn_nord_http_count
-  expect "the location picker opens" ok vpn_nord '{"kind":"open","id":"vpn-smoke-nord"}'
-  expect_poll "the recorded catalog is ready for a city choice" ready vpn_nord_phase
-  vpn_hold vpn-nord-modify-hold "${vpn_nord_modify[@]}"
-  expect "the picker chooses the recorded country, subdivision and city" ok vpn_nord "$vpn_nord_choice"
-  expect_poll "the city choice reaches NetworkManager's held peer replacement" 1 vpn_marker "$devices_dir/vpn-nord-modify-hold.waiting"
-  expect "one UUID-targeted peer argv is the only effect before modify completes" \
-    "$vpn_nord_modify_only" vpn_nord_effects "$vpn_nord_before"
-  vpn_release vpn-nord-modify-hold
-  if [[ $vpn_nord_case == armed-close ]]; then
-    expect_poll "the peer rewrite nudges the existing root sync" present vpn_kill_pending
-    read_count vpn_nord_root_before "Nord: root status calls are unreadable" vpn_nord_root_count
-    expect_poll "the old same-UUID allowance triggers another status read" True vpn_nord_retried "$vpn_nord_root_before"
-    expect "the old endpoint acknowledgement runs no reconnect" "$vpn_nord_modify_only" vpn_nord_effects "$vpn_nord_before"
-    expect "the allowance wait preserves meant-on, local allowance and sign-in time" "$(vpn_kill_text "$vpn_lab" block-lan 1794203888)" vpn_kill_file
-    expect "closing the picker after modify lets the committed operation settle" ok vpn_nord '{"kind":"close","id":"vpn-smoke-nord"}'
-    expect "the closed picker still waits on the new allowance" changing vpn_nord_phase
-    device_reply vgs-kill-switch 0 "state=passing reason=tunnel-up blocked=7 tunnel=wg-lab profile=$vpn_lab peers=$vpn_nord_endpoint" status
-  fi
-  expect_poll "the whole location change completes" "$vpn_nord_end" vpn_nord_phase
-  expect "only an initially connected profile reconnects, and no other setting or secret is accessed" \
-    "$vpn_nord_completed_effects" vpn_nord_effects "$vpn_nord_before"
-  expect "the open uses only the public catalog and city recommendation, with no credential argv" \
-    "$vpn_nord_expected_http" vpn_nord_http "$vpn_nord_http_before"
-  expect "the location picker closes" ok vpn_nord '{"kind":"close","id":"vpn-smoke-nord"}'
-  expect_poll "the closed picker releases its operation" closed vpn_nord_phase
-  vpn_unhold vpn-nord-modify-hold
-  if [[ $vpn_nord_case == armed-close ]]; then
-    expect "the completed reconnect preserves kill-switch intent" "$(vpn_kill_text "$vpn_lab" block-lan 1794203888)" vpn_kill_file
-    vpn_kill_fixture remove
-    rescan "Nord's armed case releases its kill-switch world"
-    expect_poll "the kill switch is no longer set up after Nord's armed case" false ipc smoke readInstance service vgs.vpn killReady
-  fi
-done
-# Each failure reaches the real serialized operation at a distinct side
-# effect boundary. Protection and cancel refuse before the write; an
-# allowance failure after it must keep intent and never reconnect.
-for vpn_nord_case in recommendation-cancel modify-failed allowance-failed protection-needed-armed protection-unknown-armed protection-unreadable; do
-  vpn_nord_want_phase=failed
-  vpn_nord_want_effects="$vpn_nord_modify_only"
-  if [[ $vpn_nord_case == allowance-failed || $vpn_nord_case == protection-* ]]; then
-    vpn_kill_fixture ready
-    vpn_kill_write "$vpn_lab" block-lan 1794203888
-    device_reply vgs-kill-switch 0 "state=passing reason=tunnel-up blocked=7 tunnel=wg-lab profile=$vpn_lab peers=[2001:db8::1]:51820" status
-    vpn_nord_want_step=ready
-    case $vpn_nord_case in
-      protection-needed-armed|protection-unreadable)
-        device_reply systemctl 1 "" is-enabled --quiet vgs-kill-switch.path
-        vpn_nord_want_step=setup
-        ;;
-      protection-unknown-armed)
-        # Missing shipped source makes the setup probe unknown while the
-        # installed helper and its kernel table can remain in place.
-        mv -T -- "$repo/config/system/kill-switch/vgs-kill-switch-recover.timer" "$sandbox/vpn-nord-recover.timer"
-        vpn_nord_want_step=unknown
-        ;;
-    esac
-    rescan "Nord's failure case probes the installed kill switch"
-    expect_poll "Nord's $vpn_nord_case reads its setup state" "\"$vpn_nord_want_step\"" vpn_kill_read step
-    # Planted only once the step reads setup: a status read the shell makes
-    # while it still reads ready logs the refusal as its own failure.
-    if [[ $vpn_nord_case == protection-unreadable ]]; then
-      device_reply --stderr "vgs-kill-switch: refused: status=unreadable" vgs-kill-switch 1 "" status
-    fi
-    if [[ $vpn_nord_case == protection-* ]]; then vpn_nord_want_effects='[]'; fi
-  else
-    device_reply vgs-kill-switch 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" status
-  fi
-  vpn_plant "$vpn_lab=activated"
-  expect "Nord's $vpn_nord_case reads its connected profile" ok vpn_refresh
-  expect_poll "Nord's $vpn_nord_case publishes its connected profile" activated vpn_nord_profile_state
-  expect "Nord's $vpn_nord_case opens its picker" ok vpn_nord '{"kind":"open","id":"vpn-smoke-nord"}'
-  expect_poll "Nord's $vpn_nord_case reads the catalog" ready vpn_nord_phase
-  read_count vpn_nord_before "Nord: failure-case nmcli calls are unreadable" vpn_call_count
-  if [[ $vpn_nord_case == recommendation-cancel ]]; then
-    vpn_nord_want_phase=closed
-    vpn_nord_want_effects='[]'
-    vpn_hold --tool curl vpn-nord-cancel-hold "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
-  elif [[ $vpn_nord_case == modify-failed ]]; then
-    device_reply nmcli 1 "" "${vpn_nord_modify[@]}"
-  elif [[ $vpn_nord_case == allowance-failed ]]; then
-    vpn_hold vpn-nord-modify-hold "${vpn_nord_modify[@]}"
-  fi
-  expect "Nord's $vpn_nord_case starts the city choice" ok vpn_nord "$vpn_nord_choice"
-  if [[ $vpn_nord_case == recommendation-cancel ]]; then
-    expect_poll "the recommendation is in flight before Cancel" 1 vpn_marker "$devices_dir/vpn-nord-cancel-hold.waiting"
-    expect "Cancel closes the picker before any profile write" ok vpn_nord '{"kind":"close","id":"vpn-smoke-nord"}'
-  elif [[ $vpn_nord_case == allowance-failed ]]; then
-    expect_poll "the old allowance admits the held peer replacement" 1 vpn_marker "$devices_dir/vpn-nord-modify-hold.waiting"
-    vpn_release vpn-nord-modify-hold
-    device_reply vgs-kill-switch 0 "state=unavailable reason=profile-unread blocked=7 tunnel= profile=$vpn_lab peers=" status
-  fi
-  expect_poll "Nord's $vpn_nord_case finishes its operation" "$vpn_nord_want_phase" vpn_nord_phase
-  expect "Nord's $vpn_nord_case releases the shared profile action" null vpn_profiles action
-  expect "Nord's $vpn_nord_case reconnects nothing and accesses no extra setting" "$vpn_nord_want_effects" vpn_nord_effects "$vpn_nord_before"
-  if [[ $vpn_nord_case != recommendation-cancel ]]; then
-    expect "Nord's $vpn_nord_case publishes its failure" True vpn_nord_problem
-    expect "Nord's failed picker closes" ok vpn_nord '{"kind":"close","id":"vpn-smoke-nord"}'
-    expect_poll "Nord's failed picker releases its open" closed vpn_nord_phase
-  fi
-  if [[ $vpn_nord_case == recommendation-cancel ]]; then
-    vpn_release vpn-nord-cancel-hold
-    device_reply curl 0 "$vpn_nord_recommendation_body" "${vpn_nord_fetch[@]}" "$vpn_nord_recommendation"
-    vpn_unhold vpn-nord-cancel-hold
-  elif [[ $vpn_nord_case == modify-failed ]]; then
-    device_reply nmcli 0 "" "${vpn_nord_modify[@]}"
-  else
-    expect "Nord's $vpn_nord_case preserves all kill-switch intent" "$(vpn_kill_text "$vpn_lab" block-lan 1794203888)" vpn_kill_file
-    if [[ $vpn_nord_case == allowance-failed ]]; then
-      device_reply nmcli 0 "" "${vpn_nord_modify[@]}"
-      vpn_unhold vpn-nord-modify-hold
-    elif [[ $vpn_nord_case == protection-unknown-armed ]]; then
-      mv -T -- "$sandbox/vpn-nord-recover.timer" "$repo/config/system/kill-switch/vgs-kill-switch-recover.timer"
-    fi
-    vpn_kill_fixture remove
-    rescan "Nord's failure case releases its kill-switch world"
-    expect_poll "the kill switch is not set up after Nord's failure case" false ipc smoke readInstance service vgs.vpn killReady
-  fi
-done
-expect "the row clears its Nord designation" ok vpn_nord '{"kind":"profile","uuid":""}'
-vpn_restore_nord_curl
 
 # The kill switch (D129), with the vpn-kill-switch step's world set up in
 # the fakes' tree (devices_vpn_kill_tree) and the state file in the world's
@@ -1621,14 +1179,14 @@ if [[ $vpn_kill_declared == true ]]; then
   read_count vpn_before "wake: nmcli calls are unreadable" vpn_call_count
   vpn_plant "$vpn_lab="
   expect "wake: VPN reads Lab tunnel down for sleep" ok vpn_refresh
-  expect_poll "wake: Lab tunnel reads down" "" vpn_nord_profile_state
+  expect_poll "wake: Lab tunnel reads down" "" vpn_lab_state
   : >"$power_prepare_sleep_signals"
   : >"$power_prepare_sleep_1"
   expect_poll "wake: the logind stand-in sends PrepareForSleep(false)" 1 grep -c . "$power_prepare_sleep_signals"
   expect "wake: the state file keeps Lab tunnel meant on until it is back" "$(vpn_kill_text "$vpn_lab" block 0)" vpn_kill_file
   vpn_plant "$vpn_lab=$(vpn_nm_autoconnect "$vpn_lab" "$vpn_reconnect_from")"
   expect "wake: VPN reads NetworkManager's answer to the wake" ok vpn_refresh
-  expect_poll "wake: Lab tunnel is back with no press" activated vpn_nord_profile_state
+  expect_poll "wake: Lab tunnel is back with no press" activated vpn_lab_state
   expect "wake: the shell made no change across the wake" '[]' vpn_reconnect_calls "$vpn_before"
   vpn_wake_restore
   # The user turns the profile off while the list reads it dropped: the
@@ -1639,7 +1197,7 @@ if [[ $vpn_kill_declared == true ]]; then
   vpn_plant "$vpn_lab="
   device_reply nmcli 10 "" connection down uuid "$vpn_lab"
   expect "off: VPN reads Lab tunnel dropped" ok vpn_refresh
-  expect_poll "off: Lab tunnel reads down" "" vpn_nord_profile_state
+  expect_poll "off: Lab tunnel reads down" "" vpn_lab_state
   expect "off: Lab tunnel's switch turns the dropped VPN off" ok vpn_act profile-down "$vpn_lab"
   expect_poll "off: the off writes autoconnect no, then asks for the down" \
     "[[\"connection\", \"modify\", \"uuid\", \"$vpn_lab\", \"connection.autoconnect\", \"no\"], [\"connection\", \"down\", \"uuid\", \"$vpn_lab\"]]" vpn_reconnect_calls "$vpn_before"
@@ -1819,10 +1377,9 @@ if [[ $vpn_kill_declared == true ]]; then
   control_output "$sandbox/vpn-reconnect-control.log"
   vpn_kill_fixture remove
   rescan "the reconnect control's kill switch world is gone"
-  # Nord's protection-unreadable case plants its refused status once the
-  # step reads setup. Planted while the step reads ready, a status read
-  # logs the refusal, and the row's own shell-log judge holds that line as
-  # an error. The copy marks the line, so the excuse below covers only it.
+  # If a status refusal arrives while the step still reads ready, the
+  # service logs it and the shell-log judge treats it as an error. The
+  # control marks its diagnostic so only that copy's refusal is excused.
   expect "VPN disables before its status-order control" ok ipc shell setPluginEnabled vgs.vpn false
   expect_poll "the reconnect control's service is gone" False record_exists vgs.vpn
   vpn_install_control vpn-status-order

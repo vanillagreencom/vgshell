@@ -34,7 +34,7 @@ Item {
         DBUS_SESSION_BUS_ADDRESS: Quickshell.env("DBUS_SESSION_BUS_ADDRESS") || null, XDG_RUNTIME_DIR: Quickshell.env("XDG_RUNTIME_DIR") })
     readonly property bool profilesMissing: shell === null || shell.requirements.missing.indexOf("nmcli") !== -1
     property var listing: Logic.emptyProfiles("reading")
-    // Per uuid: { service, server, nordHost? } from the one detail read, or null
+    // Per uuid: { service, server } from the one detail read, or null
     // after a failed read with no previous metadata. An absent entry
     // has not answered yet. This is separate from a read's empty service.
     // The other maps hold the address while activated and the failure the
@@ -52,27 +52,6 @@ Item {
     property var addressQueue: []
     property var profileAction: null
     property var profileProblem: null
-    readonly property var nordState: nord.value
-    readonly property bool nordWantsStatus: nord.wantsStatus
-    property var nordInventory: ({ kind: "idle" })
-    property var nordInventoryReader: null
-    readonly property var nordProfile: Logic.nordProfile(profiles,
-        detailsRead === Logic.detailsKey(listing) ? detailMap : null, shell === null ? "" : shell.settings.nordProfile, nordInventory)
-    onNordProfileChanged: publishNordProfiles()
-    onLeaseCountChanged: {
-        if (leaseCount === 0) {
-            const reader = nordInventoryReader;
-            nordInventoryReader = null;
-            if (reader !== null) reader.destroy();
-            nordInventory = { kind: "idle" };
-        } else readNordInventory(true);
-    }
-    NordLocation {
-        id: nord
-        controller: root
-    }
-    function nordRequest(request) { return request.kind === "city" && portalSignIn.blocksConnect ? "busy" : nord.request(request); }
-    function nordStatusRead(status, started) { nord.statusRead(Logic.checkKillStatus(killReady, status, started)); }
     // The password connect's stdin closure until its run starts or ends.
     property var connectFeed: null
     // While a profile's autoconnect write runs before its change (launch),
@@ -119,8 +98,7 @@ Item {
     // A kill switch change in flight: a state write, a profile change
     // waiting on its write or table, or the switch waiting for its table.
     readonly property bool killBusy: stateWrite !== null || stage !== null || killArm !== null
-    // Any change in flight, since one runs at a time: a profile change, a
-    // Nord change, which holds profileAction, or a kill switch change.
+    // Only one profile, kill switch or network sign-in change runs at a time.
     readonly property bool changeBusy: profileAction !== null || killBusy || portalSignIn.actuating
     PortalSignIn {
         id: portalSignIn
@@ -184,7 +162,7 @@ Item {
         onSettled: root.wiredSettled()
     }
 
-    readonly property var killSwitch: Logic.killSwitchState(killStep, killFile, killStatus, killChanging || stage !== null || nord.changing, killProblem, killSettling)
+    readonly property var killSwitch: Logic.killSwitchState(killStep, killFile, killStatus, killChanging || stage !== null, killProblem, killSettling)
     readonly property var killSetup: Logic.killSwitchSetup(killStep)
     onKillSwitchChanged: publish()
     onKillSetupChanged: publish()
@@ -214,26 +192,20 @@ Item {
         }
     }
     onConnectionChanged: publish()
-    onProfilesChanged: { publish(); publishNordProfiles(); readNordInventory(false); }
-    function publishNordProfiles() {
-        const lookup = nordProfile.kind === "manual" ? nordInventory : nordProfile;
-        report("nordProfile", Object.assign({}, nordProfile, { problem: Logic.nordLookupProblem(lookup, "server information") }));
-        report("nordProfiles", Logic.nordChoicesForProfiles(profiles, nordProfile));
-    }
+    onProfilesChanged: publish()
     // Connect automatically's entries, each written only when its value
     // changed, since the list read builds new ones at every poll.
     property var reported: ({})
     function report(key, value) {
-        if (shell === null) return false;
+        if (shell === null) return;
         const text = JSON.stringify(value);
-        if (reported[key] === text) return true;
+        if (reported[key] === text) return;
         const reply = shell.status.set(key, value);
         if (!shell.status.isOk(reply)) {
             console.warn("vpn: status " + key + " " + reply);
-            return false;
+            return;
         }
         reported = Object.assign({}, reported, { [key]: text });
-        return true;
     }
     function publishAuto() {
         report("autoConnectProblem", autoProblem === "" ? null : autoProblem);
@@ -258,13 +230,10 @@ Item {
             shell.ipc.handle("open", arg => shell.surfaces.summon("panel", arg || "{}"));
             shell.ipc.handle("kill-switch", arg => root.setKillSwitch(arg));
             shell.ipc.handle("trust-wired", () => root.trustWired());
-            shell.ipc.handle("nord", arg => root.nordRequest(JSON.parse(arg)));
             refresh();
         }
         publish();
         publishAuto();
-        report("nordState", nordState);
-        publishNordProfiles();
     }
     onScansChanged: refresh()
     onProfilesMissingChanged: {
@@ -284,11 +253,10 @@ Item {
         failures = Logic.afterRescan(failures, editedUuid);
         profileProblem = Logic.problemAfter(profileProblem, listing.rows, failures);
         // Keep the last complete metadata for the same UUID set until
-        // this forced read answers. Automatic writes recheck independently.
+        // this forced read answers.
         readDetails();
         readProfiles();
         readKillSwitch();
-        readNordInventory(true);
         return "ok";
     }
 
@@ -302,43 +270,6 @@ Item {
         else delete next[request.id];
         leases = next;
         return request.open ? refresh("") : "ok";
-    }
-
-    // Read one bounded public inventory while a VPN view is open. No
-    // local endpoint, profile name or key is sent to Nord.
-    function readNordInventory(retry) {
-        if (!registered || leaseCount === 0 || nordInventoryReader !== null || nordInventory.kind === "ready"
-            || (!retry && nordInventory.kind !== "idle")
-            || shell === null
-            || !profiles.rows.some(row => row.type === "wireguard")) return;
-        if (shell.requirements.missing.indexOf("curl") !== -1) {
-            nordInventory = { kind: "unavailable", reason: "tool" };
-            return;
-        }
-        nordInventoryReader = nordInventoryProcess.createObject(root);
-        nordInventory = nordInventoryReader === null ? Logic.nordLookupFailure(-1) : { kind: "loading" };
-        if (nordInventoryReader !== null) nordInventoryReader.running = true;
-    }
-    // The collector retains its bytes until destroyed, so it belongs to
-    // one request, not the service. Process owns the child on destruction.
-    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
-    Component {
-        id: nordInventoryProcess
-        Process {
-            id: reader
-            property var completion: null
-            command: Logic.nordInventoryArgv()
-            clearEnvironment: true
-            environment: ({ PATH: Quickshell.env("PATH"), LC_ALL: "C" })
-            stdout: StdioCollector { id: nordInventoryText; waitForEnd: true }
-            onExited: (code, status) => { completion = { code: code, status: status }; }
-            onRunningChanged: {
-                if (running || root.nordInventoryReader !== reader) return;
-                root.nordInventory = Logic.nordInventory(root.codeOf(completion), nordInventoryText.text);
-                root.nordInventoryReader = null;
-                reader.destroy();
-            }
-        }
     }
 
     // The exit code of a run that ended on its own, -1 for one a signal
@@ -830,7 +761,6 @@ Item {
     // shows. A press while the step does not read set up asks for a fresh
     // probe, so a setup run outside VGS reads on the next press.
     function setKillSwitch(mode) {
-        if (profileAction !== null && profileAction.kind === "nord") return "busy";
         if (Logic.KILL_MODES.indexOf(mode) === -1) return "refused: kill-switch=mode";
         if (!killReady) {
             probeSystem();
@@ -921,7 +851,7 @@ Item {
     function readKillStatus() {
         // A failed path unit stops changes even though the existing rule
         // and status socket can still be in place (probe_vpn_kill_switch).
-        if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus || root.nordWantsStatus === true)) return;
+        if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus)) return;
         if (killReader.running) { killReader.again = true; return; }
         killReader.forCheck = checkWantsStatus;
         checkWantsStatus = false;
@@ -1106,9 +1036,7 @@ Item {
             root.connectFeed = null;
             profileActionDeadline.stop();
             const code = root.codeOf(completion);
-            // The autoconnect write before a change succeeded: the change
-            // runs. RunningChanged permits the next launch, as NordLocation's
-            // worker relies on.
+            // A successful autoconnect write lets the queued change run.
             const queued = root.actionNext;
             root.actionNext = null;
             if (queued !== null && code === 0) {
@@ -1268,8 +1196,7 @@ Item {
             killDeadline.stop();
             const code = root.codeOf(completion);
             const next = Logic.killStatus(code, killText.text, killErrors.text);
-            if (root.nordWantsStatus === true) root.nordStatusRead(next, completion !== null);
-            // Reads requested by the leak check or Nord alone do not
+            // Reads requested by the leak check alone do not
             // publish the rule unless the installed step owns this read.
             if (root.killReady || root.killStep?.reason === "units-failed") {
                 const failed = next.state === "unreachable" || next.state === "unreadable";

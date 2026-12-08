@@ -25,8 +25,6 @@ const core = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/manifest.json"), "utf8"));
 const serviceSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
 const bodySource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
-const nordSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/NordLocation.qml"), "utf8");
-const nordSectionSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/NordSection.qml"), "utf8");
 const leakSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/LeakCheck.qml"), "utf8");
 const portalSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/PortalSignIn.qml"), "utf8");
 const wiredSource = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/WiredIdentity.qml"), "utf8");
@@ -83,11 +81,11 @@ const STATE_TABLE = [
 const STATUS_TABLE = [
     [0, "state=off reason=disarmed blocked=0 tunnel= profile= peers=\n", { state: "off", reason: "disarmed", blocked: "0", tunnel: "", profile: "", peers: [] }],
     [1, "state=off reason=disarmed blocked=0 tunnel= profile= peers=\n", "unreachable"],
-    [0, "state=holding reason=tunnel-down blocked=0 tunnel=wgnord profile=" + HOME + " peers=45.86.210.42:443,[2001:db8::8]:51820\n",
-        { state: "holding", reason: "tunnel-down", blocked: "0", tunnel: "wgnord", profile: HOME, peers: ["45.86.210.42:443", "[2001:db8::8]:51820"] }],
-    [0, "state=holding reason=tunnel-down blocked=0 tunnel=wgnord profile=" + HOME + "\n", "unreachable"],
-    [0, "state=holding reason=tunnel-down blocked=0042 tunnel=wgnord profile=" + HOME + " peers=\n",
-        { state: "holding", reason: "tunnel-down", blocked: "42", tunnel: "wgnord", profile: HOME, peers: [] }],
+    [0, "state=holding reason=tunnel-down blocked=0 tunnel=wg-home profile=" + HOME + " peers=203.0.113.10:443,[2001:db8::8]:51820\n",
+        { state: "holding", reason: "tunnel-down", blocked: "0", tunnel: "wg-home", profile: HOME, peers: ["203.0.113.10:443", "[2001:db8::8]:51820"] }],
+    [0, "state=holding reason=tunnel-down blocked=0 tunnel=wg-home profile=" + HOME + "\n", "unreachable"],
+    [0, "state=holding reason=tunnel-down blocked=0042 tunnel=wg-home profile=" + HOME + " peers=\n",
+        { state: "holding", reason: "tunnel-down", blocked: "42", tunnel: "wg-home", profile: HOME, peers: [] }],
     [0, "state=passing reason=tunnel-up blocked=18446744073709551615 tunnel=wg.home-0 profile=" + HOME.toUpperCase() + " peers=\n",
         { state: "passing", reason: "tunnel-up", blocked: "18446744073709551615", tunnel: "wg.home-0", profile: HOME, peers: [] }],
     [0, "state=unavailable reason=profile-not-wireguard blocked=3 tunnel= profile=" + OFFICE + " peers=\n",
@@ -168,416 +166,6 @@ function vpnReadinessSuite(logic) {
     }
 }
 
-// Nord's complete recorded public answers drive the shipped decisions.
-// Fixture provenance is retained on VGS-2402.
-function nordLocationSuite(logic) {
-    const countries = JSON.parse(text("nord-countries.json"));
-    const catalog = logic.nordCatalog(0, text("nord-countries.json"));
-    const checkedManifest = core.validateManifest(manifest, "/p").manifest;
-    const catalogStatus = core.statusWrite(checkedManifest, {}, "nordCountries", plain(catalog.rows));
-    assert.equal(catalogStatus.ok, true, catalogStatus.error);
-    assert.equal(catalog.kind, "ready");
-    const identities = rows => rows.map(row => [row.id, row.name]).sort((a, b) => a[0] - b[0]);
-    const choices = (route, level, source) => {
-        const got = plain(logic.nordChoices(catalog, route));
-        assert.equal(got.kind, "ready", JSON.stringify(route));
-        assert.equal(got.level, level, JSON.stringify(route));
-        assert.deepEqual(identities(got.rows), identities(source), JSON.stringify(route));
-        return got.rows;
-    };
-    // Discovery comes from the entire recording, not a second catalog.
-    // Required members make an extractor that silently returns [] fail.
-    assert.ok(countries.some(country => country.code === "AF" && country.cities.some(city => city.name === "Kabul")));
-    const us = countries.find(country => country.code === "US");
-    assert.equal(us.id, 228);
-    assert.ok(us.subdivisions.some(subdivision => subdivision.id === 44 && subdivision.name === "Arizona"));
-    assert.ok(us.cities.some(city => city.id === 8741960 && city.subdivision_id === 44 && city.name === "Phoenix"));
-    assert.equal(choices([], "country", countries)[0].id, us.id);
-    const reached = [];
-    for (const country of countries) {
-        if (country.subdivisions.length === 0) {
-            for (const city of choices([country.id], "city", country.cities)) reached.push([country.id, city.id]);
-        } else {
-            choices([country.id], "subdivision", country.subdivisions);
-            for (const subdivision of country.subdivisions) {
-                const source = country.cities.filter(city => city.subdivision_id === subdivision.id);
-                for (const city of choices([country.id, subdivision.id], "city", source)) reached.push([country.id, city.id]);
-            }
-
-        }
-    }
-    const cityIds = rows => rows.map(row => row.join(":")).sort();
-    assert.deepEqual(cityIds(reached), cityIds(countries.flatMap(country => country.cities.map(city => [country.id, city.id]))),
-        "every recorded city is reachable exactly once, including countries with no subdivisions");
-    for (const [name, code, body] of [
-        ["failed countries read", 22, text("nord-countries.json")],
-        ["countries deadline", -1, ""], ["empty answer", 0, ""],
-        ["broken JSON", 0, "["], ["wrong top level", 0, "{}"], ["missing country data", 0, "[{}]"]
-    ]) assert.equal(logic.nordCatalog(code, body).kind, "refused", name);
-
-    assert.equal(logic.nordUrl(), "https://api.nordvpn.com/v1/servers/countries");
-    for (const city of countries.flatMap(country => country.cities)) {
-        const url = new URL(logic.nordUrl(city.id));
-        assert.equal(url.origin + url.pathname, "https://api.nordvpn.com/v1/servers/recommendations");
-        assert.equal(url.username + url.password + url.hash, "");
-        assert.deepEqual([...url.searchParams].sort(), [
-            ["filters[country_city_id]", String(city.id)],
-            ["filters[servers_technologies][identifier]", "wireguard_udp"], ["limit", "1"]
-        ].sort(), city.name);
-    }
-    for (const id of ["8741960&limit=100", "8741960;echo bad", -1, 0, 1.5, null])
-        assert.equal(logic.nordUrl(id), null, "an API city id stays numeric data");
-
-    const recommendation = JSON.parse(text("nord-recommendation-phoenix.json"));
-    const recorded = recommendation[0];
-    const inventory = logic.nordInventory(0, JSON.stringify({
-        servers: [{ station: recorded.station, hostname: recorded.hostname, ipv6_station: "", location_ids: recorded.locations.map(row => row.id) }],
-        locations: recorded.locations
-    }));
-    const first = { uuid: HOME, name: "First", type: "wireguard", state: "activated" };
-    const other = { uuid: LAB, name: "Other", type: "wireguard", state: "" };
-    const auto = logic.NORD_AUTOMATIC;
-    const peerPrefix = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw= endpoint=";
-    const detail = (row, host, another) => "connection.uuid:" + row.uuid + "\nwireguard.peers:" + peerPrefix + host + ":51820"
-        + (another ? ", " + peerPrefix + "192.0.2.2:51820" : "") + "\n";
-    for (const [name, otherHost, saved, unread, multi, omitted, source, expected] of [
-        ["unique while the other endpoint is not Nord", "192.0.2.1", auto, false, false, false, inventory, ["automatic", HOME]],
-        ["two Nord peers", recorded.hostname.toUpperCase(), auto, false, false, false, inventory, ["none", "", "multiple"]],
-        ["none", "192.0.2.1", auto, false, true, false, inventory, ["none", "", "no-match"]],
-        ["unread profile", "192.0.2.1", auto, true, false, false, inventory, ["unavailable", "", "profiles"]],
-        ["profile not covered by the inventory read", "192.0.2.1", auto, false, false, true, inventory, ["unavailable", "", "profiles"]],
-        ["failed download is not no match", "192.0.2.1", auto, false, false, false, logic.nordInventory(28, ""), ["unavailable", "", "timeout"]],
-        ["unusable download is not no match", "192.0.2.1", auto, false, false, false, logic.nordInventory(0, "{}"), ["unavailable", "", "response"]],
-        ["manual profile wins even if discovery fails", "192.0.2.1", LAB, false, false, false, logic.nordInventory(28, ""), ["manual", LAB]],
-        ["manual none wins", "192.0.2.1", "", false, false, false, inventory, ["none", "", "manual"]]
-    ]) {
-        const listing = { state: "available", rows: [first, other], count: omitted ? 3 : 2 };
-        const details = logic.details(0, detail(first, recorded.station, multi) + detail(other, otherHost), logic.detailsKey(listing));
-        if (unread) delete details[LAB];
-        const resolved = logic.nordProfile(listing, details, saved, source);
-        assert.deepEqual([resolved.kind, resolved.uuid, resolved.reason].slice(0, expected.length), expected, name);
-        assert.equal(resolved.location, resolved.uuid === HOME ? "Phoenix, United States" : "", name);
-        if (resolved.uuid) assert.equal(resolved.countryId, resolved.uuid === HOME ? 228 : 0, name);
-        if (resolved.uuid) assert.equal(resolved.cityId, resolved.uuid === HOME ? 8741960 : 0, name);
-    }
-    // Both shipped settings surfaces start with the service's offers. The
-    // manager's first offer is the empty setting; None must come first.
-    const supplied = { rows: [first, other], state: "available", count: 2 };
-    const byKey = core.statusWrite(checkedManifest, {}, "nordProfiles",
-        plain(logic.nordChoicesForProfiles(supplied, { kind: "automatic", name: "x".repeat(64) })));
-    assert.equal(byKey.ok, true, byKey.error);
-    for (const [stored, effective] of [[undefined, auto], ["", ""], [LAB, LAB]]) {
-        const cfg = stored === undefined ? {} : core.withSetting({}, checkedManifest, "nordProfile", stored, {});
-        const settings = core.settingsFor(cfg, checkedManifest);
-        assert.equal(settings.nordProfile, effective);
-        const offered = core.settingChoices(checkedManifest, byKey.values, settings).nordProfile;
-        assert.deepEqual(plain(offered.map(row => row.value)), ["", auto, HOME, LAB]);
-    }
-    for (const [countryId, regionId, expected] of [
-        [228, 0, { kind: "ready", countryId: 228, regionId: 44, cityId: 8741960 }],
-        [228, 44, { kind: "ready", countryId: 228, regionId: 44, cityId: 8741960 }],
-        [228, 88, { kind: "unavailable", reason: "response" }],
-        [227, 0, { kind: "unavailable", reason: "response" }]
-    ]) {
-        const scope = { countryId, regionId };
-        const url = new URL(logic.nordUrl(undefined, scope));
-        assert.equal(url.searchParams.get("filters[country_id]"), String(countryId));
-        assert.equal(url.searchParams.get("filters[country_subdivision_id]"), regionId === 0 ? null : String(regionId));
-        assert.deepEqual(plain(logic.nordSuggestedCity(0, JSON.stringify(recommendation), catalog, scope)), expected);
-    }
-    const publicKey = "jiKqgiOst4UvgejfB1U4BlS0dlXoPohz+VM69G9TSDg=";
-    const server = { kind: "ready", publicKey, address: "45.86.210.42" };
-    const scope = { countryId: 228, regionId: 0 };
-    assert.deepEqual(plain(logic.nordSuggestedCity(28, "", catalog, scope)), { kind: "unavailable", reason: "timeout" });
-    assert.deepEqual(plain(logic.nordSuggestedCity(0, "[]", catalog, scope)), { kind: "none" });
-    // Keep the UUIDs fixed while the NetworkManager editor, final peer
-    // read, or Plugin Settings changes the write's authority.
-    for (const [name, firstHost, otherHost, currentHost, saved, started, incomplete, expected] of [
-        ["same unique match", recorded.station, "192.0.2.1", recorded.station, auto, auto, false, "ready"],
-        ["same UUID was edited", "192.0.2.2", "192.0.2.1", "192.0.2.2", auto, auto, false, "refused"],
-        ["another UUID now matches", "192.0.2.2", recorded.hostname, "192.0.2.2", auto, auto, false, "refused"],
-        ["second matching profile", recorded.station, recorded.hostname, recorded.station, auto, auto, false, "refused"],
-        ["last peer differs", recorded.station, "192.0.2.1", recorded.hostname, auto, auto, false, "refused"],
-        ["missing peer details", recorded.station, "192.0.2.1", recorded.station, auto, auto, true, "refused"],
-        ["saved override changed after open", recorded.station, "192.0.2.1", recorded.station, "", auto, false, "refused"],
-        ["manual override may target a non-Nord peer", "192.0.2.2", "192.0.2.1", "192.0.2.2", HOME, HOME, true, "ready"]
-    ]) {
-        const details = logic.details(0, detail(first, firstHost) + detail(other, otherHost), logic.detailsKey(supplied));
-        if (incomplete) delete details[LAB];
-        const target = { ...first, saved: started };
-        const got = logic.nordWritePlan(target, saved, { listing: supplied, details }, peerPrefix + currentHost + ":51820\n", server, true, inventory);
-        assert.equal(got.kind, expected, name);
-        if (expected === "ready") assert.deepEqual(plain(got.argv.slice(1, 6)), ["connection", "modify", "uuid", HOME, "wireguard.peers"], name);
-        else assert.equal(got.reason, "target", name);
-    }
-    assert.deepEqual(plain(logic.nordServer(0, text("nord-recommendation-phoenix.json"))), server);
-    const changed = edit => {
-        const rows = structuredClone(recommendation);
-        edit(rows[0]);
-        return JSON.stringify(rows);
-    };
-    const keyOf = row => row.technologies.find(technology => technology.identifier === "wireguard_udp")
-        .metadata.find(entry => entry.name === "public_key");
-    // The returned WireGuard technology and station supply the peer,
-    // independent of technology order and unused hostname/load metadata.
-    assert.deepEqual(plain(logic.nordServer(0, changed(row => {
-        row.technologies.reverse();
-        row.hostname = "not-used.example";
-        row.load = 99;
-    }))), server);
-    for (const address of ["192.0.2.8", "2001:db8::8"])
-        assert.deepEqual(plain(logic.nordServer(0, changed(row => { row.station = address; }))),
-            { ...server, address });
-    // API metadata and station text cross into nmcli peer syntax. All
-    // malformed variants must stop before any argv exists.
-    const refusedServers = [
-        ["failed recommendation", 22, text("nord-recommendation-phoenix.json"), "transport"],
-        ["recommendation deadline", -1, "", "transport"],
-        ["empty recommendation", 0, "[]", "recommendation"],
-        ["broken recommendation JSON", 0, "[", "recommendation"],
-        ["missing WireGuard technology", 0, changed(row => { row.technologies = []; }), "public-key"],
-        ["malformed technology member", 0, changed(row => { row.technologies = [null]; }), "public-key"],
-        ["missing key metadata", 0, changed(row => { keyOf(row).name = "unrelated"; }), "public-key"]
-    ];
-    for (const key of ["", null, 42, "not-base64", "A".repeat(44) + "=", "A".repeat(42) + "==",
-        publicKey.slice(0, -1), publicKey + "\n", publicKey + " endpoint=192.0.2.9:1", "$(echo bad)"])
-        refusedServers.push(["malformed public key " + JSON.stringify(key), 0,
-            changed(row => { keyOf(row).value = key; }), "public-key"]);
-    for (const address of ["", null, 42, "us9561.nordvpn.com", "256.1.1.1", "1.2.3", "1.2.3.4:51820",
-        "[2001:db8::8]", "2001:::8", "2001:db8::8%eth0", "45.86.210.42\n", "45.86.210.42;echo bad",
-        "45.86.210.42 allowed-ips=0.0.0.0/0"])
-        refusedServers.push(["malformed station " + JSON.stringify(address), 0,
-            changed(row => { row.station = address; }), "address"]);
-    const refused = [];
-    for (const [name, code, body, reason] of refusedServers) {
-        const got = plain(logic.nordServer(code, body));
-        assert.deepEqual(got, { kind: "refused", reason }, name);
-        refused.push([name, got]);
-    }
-
-    // NetworkManager's documented peer syntax, including non-default port
-    // and attributes, is preserved except for public key and address:
-    // https://networkmanager.dev/docs/api/latest/nm-settings-nmcli.html
-    // -g is terse tabular output, whose default escapes ':' and '\':
-    // https://networkmanager.dev/docs/api/latest/nmcli.html
-    assert.deepEqual(plain(logic.nordPeerArgv(HOME)),
-        ["nmcli", "--escape", "no", "-g", "wireguard.peers", "connection", "show", "uuid", HOME],
-        "read only the chosen profile's peer; no private-key field, whole profile or --show-secrets");
-    for (const uuid of ["", "NordVPN (saved)", HOME + ";echo bad"])
-        assert.equal(logic.nordPeerArgv(uuid), null, "peer reads require a UUID");
-    const oldKey = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=";
-    const peer = oldKey + " allowed-ips=0.0.0.0/0;::/0 endpoint=203.0.113.10:443 persistent-keepalive=37 preshared-key-flags=4";
-    const profile = Object.freeze({
-        uuid: HOME, name: "NordVPN (saved)", type: "wireguard", state: "activated", peers: peer,
-        interfaceName: "wgnord", mtu: 1380, dns: "192.0.2.53", autoconnect: false,
-        get privateKey() { throw new Error("location change read the account private key"); },
-        get ["wireguard.private-key"]() { throw new Error("location change read the NM private-key field"); },
-        get secrets() { throw new Error("location change requested profile secrets"); }
-    });
-    const expectedPeer = publicKey + " allowed-ips=0.0.0.0/0;::/0 endpoint=45.86.210.42:443 persistent-keepalive=37 preshared-key-flags=4";
-    for (const [state, killSwitchOn, reconnect, refreshAllowance] of [
-        ["activated", false, true, false], ["", false, false, false],
-        ["activated", true, true, true], ["", true, false, true]
-    ]) {
-        const descriptors = Object.getOwnPropertyDescriptors(profile);
-        descriptors.state = { value: state, enumerable: true };
-        // Avoid evaluating secret getters while constructing the input.
-        const selected = Object.freeze(Object.create(Object.prototype, descriptors));
-        const got = plain(logic.nordPlan(HOME, selected, server, killSwitchOn));
-        assert.deepEqual(got, {
-            kind: "ready", argv: ["nmcli", "connection", "modify", "uuid", HOME, "wireguard.peers", expectedPeer],
-            reconnect, refreshAllowance
-        }, "one UUID-targeted peer write; reconnect only when previously active");
-        assert.equal(selected.peers, peer);
-        assert.deepEqual([selected.interfaceName, selected.mtu, selected.dns, selected.autoconnect], ["wgnord", 1380, "192.0.2.53", false]);
-    }
-    const ipv6 = { ...server, address: "2001:db8::8" };
-    assert.equal(logic.nordPlan(HOME, profile, ipv6, false).argv[6],
-        expectedPeer.replace("45.86.210.42:443", "[2001:db8::8]:443"), "IPv6 endpoint brackets keep the original port");
-    for (const [name, input] of [
-        ["no designated UUID", ""], ["another designated UUID", LAB], ["profile name instead of UUID", "NordVPN (saved)"]
-    ]) assert.deepEqual(plain(logic.nordPlan(input, profile, server, false)), { kind: "refused", reason: "profile" }, name);
-    const publicProfile = { uuid: HOME, name: profile.name, type: profile.type, state: profile.state, peers: peer };
-    for (const [name, patch] of [
-        ["another profile", { uuid: LAB }], ["non-WireGuard profile", { type: "vpn" }],
-        ["connecting", { state: "activating" }], ["disconnecting", { state: "deactivating" }],
-        ["missing peer", { peers: "" }], ["multiple peers", { peers: peer + ", " + peer }],
-        ["missing endpoint", { peers: oldKey + " allowed-ips=0.0.0.0/0" }],
-        ["a peer secret cannot be preserved unread", { peers: peer + " preshared-key=(hidden)" }]
-    ]) assert.deepEqual(plain(logic.nordPlan(HOME, { ...publicProfile, ...patch }, server, false)),
-        { kind: "refused", reason: "profile" }, name);
-    for (const [name, failed] of refused)
-        assert.deepEqual(plain(logic.nordPlan(HOME, profile, failed, true)), failed, name + " causes no profile write");
-    for (const [patch, reason] of [[{ publicKey: "bad" }, "public-key"], [{ address: "bad" }, "address"]])
-        assert.deepEqual(plain(logic.nordPlan(HOME, profile, { ...server, ...patch }, false)), { kind: "refused", reason });
-    nordAllowanceSuite(logic);
-}
-// Drive the picker's request and completion handlers, with only the
-// process signals and plugin status writer replaced by stand-ins.
-function nordHandlers(logic, source = nordSource) {
-    const calls = [];
-    const owner = {
-        opened: "fixture-picker", target: { uuid: HOME, saved: HOME },
-        catalog: logic.nordCatalog(0, text("nord-countries.json")), value: {},
-        operation: null, step: "", scope: null, pendingScope: null, suggestion: null, suggestionProblem: "", canceled: false,
-        get changing() { return this.operation !== null; },
-        worker: { running: false, signal(value) { assert.equal(value, 9); calls.push("cancel"); } },
-        controller: {
-            shell: { settings: { nordProfile: HOME }, requirements: { missing: [] } }, nordProfile: { uuid: HOME },
-            profiles: { rows: [{ uuid: HOME, type: "wireguard", state: "", name: "Fixture" }] },
-            changeBusy: false, killReady: false, killStep: { state: "absent" },
-            report(key, value) { calls.push([key, plain(value)]); return true; }
-        },
-        deadline: { stop() {} }, retry: { stop() {} }, allowanceDeadline: { stop() {} },
-        run(next, argv) { owner.step = next; owner.worker.running = true; calls.push([next, new URL(argv.at(-1)).search]); }
-    };
-    for (const [name, params] of [["publish", "phase, problem"], ["request", "request"], ["suggest", "next"],
-        ["ended", "code, text"], ["beginChange", ""], ["refuseTarget", ""], ["finish", "problem"]]) {
-        const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
-        assert.ok(body);
-        const run = new Function("Logic", "owner", "args",
-            "with (owner) { return (function(" + params + ") {" + body[1] + "})(...args); }");
-        owner[name] = (...args) => run(logic, owner, args);
-    }
-    return { owner, calls };
-}
-function nordSuggestionLifetime(logic, source = nordSource) {
-    const { owner, calls } = nordHandlers(logic, source);
-    const suggest = regionId => owner.request({ kind: "suggest", id: owner.opened, countryId: 228, regionId });
-    const complete = (code, body) => { owner.worker.running = false; owner.ended(code, body); };
-    assert.equal(suggest(0), "ok");
-    complete(28, "");
-    assert.equal(owner.value.phase, "ready");
-    assert.equal(suggest(0), "ok");
-    assert.equal(suggest(44), "ok");
-    assert.equal(owner.request({ kind: "city", countryId: 228, subdivisionId: 44, cityId: 8741960 }), "ok");
-    assert.equal(owner.value.phase, "changing");
-    complete(-1, "");
-    const effects = calls.filter(value => value === "cancel" || ["suggestion", "recommendation"].includes(value[0]));
-    assert.deepEqual(effects.map(value => value === "cancel" ? value : value[0]), ["suggestion", "suggestion", "cancel", "cancel", "recommendation"]);
-    assert.equal(new URLSearchParams(effects.at(-1)[1]).get("filters[country_city_id]"), "8741960");
-    assert.ok(calls.filter(Array.isArray).every(value => value[0] !== "nordCountries"), "scope changes never publish the catalog");
-}
-
-function nordRefusalLifetime(logic, source = nordSource) {
-    const { owner, calls } = nordHandlers(logic, source);
-    const suggest = regionId => owner.request({ kind: "suggest", id: owner.opened, countryId: 228, regionId });
-    const change = () => owner.request({ kind: "city", countryId: 228, subdivisionId: 44, cityId: 8741960 });
-    assert.equal(suggest(0), "ok");
-    assert.equal(suggest(44), "ok");
-    owner.controller.shell.settings.nordProfile = LAB;
-    assert.equal(change(), "ok");
-    const failure = owner.value;
-    assert.equal(failure.targetRefused, true);
-    assert.notEqual(failure.problem, "");
-    assert.equal(owner.pendingScope, null);
-    owner.worker.running = false;
-    owner.ended(0, text("nord-recommendation-phoenix.json"));
-    assert.equal(owner.value, failure, "a late success must not publish after target refusal");
-    assert.deepEqual(calls.filter(row => Array.isArray(row) && row[0] === "suggestion").length, 1);
-    owner.controller.shell.settings.nordProfile = HOME;
-    assert.equal(change(), "refused: nord=state", "restoring the choice must not rearm the open picker");
-    assert.equal(suggest(44), "refused: nord=state");
-    assert.equal(owner.request({ kind: "close", id: owner.opened }), "ok");
-    assert.equal(owner.request({ kind: "open", id: "next-picker" }), "ok");
-    assert.equal(owner.value.targetRefused, false);
-    assert.equal(owner.value.phase, "loading");
-}
-
-function nordCatalogLifetime(logic, source = nordSectionSource) {
-    const base = logic.nordCatalog(0, text("nord-countries.json")).rows;
-    let reads = 0;
-    const calls = [];
-    const owner = {
-        get shell() { return { status: { get values() { return { get nordCountries() { reads++; return plain(base); } }; } } }; },
-        opened: false, catalog: null, state: { phase: "ready" }, openId: "view",
-        openingProfile: HOME, scopeChosen: false, profile: { uuid: HOME }, countryId: 0, regionId: 0, cityId: 0,
-        replied() {}, call(request) { calls.push(request); return "ok"; }
-    };
-    for (const [name, params] of [["syncPicker", ""], ["close", "restore"], ["chooseScope", "country, region"], ["chooseCity", "city"]]) {
-        const body = source.match(new RegExp("function " + name + "\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}(?=\\n|$)"));
-        assert.ok(body);
-        const run = new Function("owner", "args", "with (owner) { return (function(" + params + ") {" + body[1] + "})(...args); }");
-        owner[name] = (...args) => run(owner, args);
-    }
-    owner.syncPicker();
-    assert.equal(reads, 0);
-    owner.opened = true;
-    owner.state = { phase: "loading" };
-    owner.syncPicker();
-    assert.equal(reads, 0);
-    owner.state = { phase: "ready" };
-    owner.syncPicker();
-    const snapshot = owner.catalog;
-    assert.equal(reads, 1);
-    assert.equal(owner.countryId, 0);
-    owner.profile = { uuid: LAB, countryId: 228, cityId: 8741960 };
-    owner.syncPicker();
-    assert.equal(owner.countryId, 0, "a different profile cannot seed this opening");
-    owner.profile = { uuid: HOME, countryId: 228, cityId: 8741960 };
-    owner.syncPicker();
-    assert.equal(owner.countryId, 228, "the picker starts on the saved peer's country");
-    assert.deepEqual([owner.regionId, owner.cityId], [44, 8741960], "late city comes from inventory");
-    assert.deepEqual(calls, [], "opening sends no profile-derived country");
-    assert.equal(logic.nordChoices(snapshot, []).rows[0].id, 228);
-    // Los Angeles and San Francisco share a subdivision. Feed a normal
-    // change and failure after a direct City choice on the default scope.
-    const california = snapshot.rows.find(row => row.id === 228).cities;
-    const savedCity = california.find(row => row.name === "Los Angeles");
-    const chosenCity = california.find(row => row.name === "San Francisco");
-    assert.equal(savedCity.subdivision_id, chosenCity.subdivision_id);
-    owner.profile = { uuid: HOME, countryId: 228, cityId: savedCity.id };
-    owner.syncPicker();
-    assert.equal(owner.cityId, savedCity.id);
-    // The test runner cannot instantiate the popup; execute the City
-    // Select's shipped signal binding against its real catalog model.
-    const activation = /id: citiesField\n[\s\S]*?\n\s*onActivated: (.+)\n/.exec(source);
-    assert.ok(activation, "City Select activation");
-    const cityModel = logic.nordChoices(snapshot, [owner.countryId, owner.regionId]).rows;
-    const chosenIndex = cityModel.findIndex(row => row.id === chosenCity.id);
-    assert.ok(chosenIndex >= 0);
-    const selectCity = new Function("root", "Qt", "model", "currentIndex", "return (" + activation[1] + ");");
-    selectCity(owner, { binding: getter => getter }, cityModel, -1)(chosenIndex);
-    for (const phase of ["changing", "failed"]) {
-        owner.state = { phase };
-        owner.syncPicker();
-        assert.equal(owner.cityId, chosenCity.id, "status changes keep a direct city choice");
-    }
-    assert.deepEqual(calls, [], "a direct city choice sends no recommendation");
-    owner.chooseScope(228, 0);
-    assert.deepEqual(calls, [{ kind: "suggest", id: "view", countryId: 228, regionId: 0 }]);
-    owner.syncPicker();
-    assert.equal(owner.cityId, 0, "the saved city does not overwrite the user's scope");
-    owner.state = { phase: "ready", suggestion: { countryId: 228, requestedRegion: 0, regionId: 44, cityId: 8741960 } };
-    owner.syncPicker();
-    assert.equal(owner.cityId, 8741960);
-    owner.state = { phase: "ready", suggestionProblem: "fixture" };
-    owner.syncPicker();
-    assert.equal(reads, 1);
-    assert.equal(owner.catalog, snapshot);
-    owner.close(false);
-    assert.equal(owner.catalog, null);
-    owner.opened = true;
-    owner.syncPicker();
-    assert.equal(reads, 2);
-}
-
-function nordAllowanceSuite(logic) {
-    // The installed allowance, rather than the UUID alone, authorizes
-    // reconnect. An old same-UUID endpoint remains a waiting observation.
-    const endpoint = "45.86.210.42:443";
-    const target = { uuid: HOME, endpoint };
-    for (const [name, observation, outcome] of [
-        ["no completion", null, "waiting"],
-        ["old same-UUID armed allowance", { state: "passing", profile: HOME, peers: ["203.0.113.10:443"] }, "waiting"],
-        ["another profile's allowance", { state: "passing", profile: LAB, peers: [endpoint] }, "waiting"],
-        ["a sync between cache removal and publication", { state: "unavailable", reason: "cache-unreadable", profile: "", peers: [] }, "waiting"],
-        ["this endpoint's allowance", { state: "holding", profile: HOME, peers: [endpoint] }, "armed"],
-        ["an uncovered device cannot acknowledge the endpoint", { state: "unavailable", reason: "device-uncovered", profile: HOME, peers: [endpoint] }, "failed"],
-        ["allowance refresh failed", { state: "unavailable", profile: HOME, peers: [] }, "failed"]
-    ]) assert.equal(logic.nordRefreshOutcome(observation, target), outcome, name);
-}
-
 // SOURCE's readonly property NAME as a getter on OWNER, its binding read
 // over OWNER's fields at each read, as QML keeps it current.
 function bindProperty(source, owner, name) {
@@ -624,8 +212,8 @@ function suite(logic, service = serviceSource) {
         [TRAVEL]: { service: "l2tp", server: "l2tp.example.net" },
         [BRANCH]: { service: "vpnc", server: "ipsec.example.net" },
         [OFFICE]: { service: "openvpn", server: "vpn.example.com" },
-        [HOME]: { service: "", server: "203.0.113.10:51820", nordHost: "" },
-        [LAB]: { service: "", server: "[2001:db8::1]:51820", nordHost: "2001:db8::1" }
+        [HOME]: { service: "", server: "203.0.113.10:51820" },
+        [LAB]: { service: "", server: "[2001:db8::1]:51820" }
     });
     holdsNothingPrivate(details, "details");
     // A record starts at its uuid line, not at the blank line.
@@ -1042,34 +630,7 @@ function suite(logic, service = serviceSource) {
         const found = bodyNamed(name);
         const params = found[1].split(",").map(param => param.trim()).filter(param => param !== "");
         owner[name] = new Function("Logic", "owner", ...params, "with (owner) {" + found[2] + "}").bind(null, logic, owner);
-        if (name === "refresh" && owner.readNordInventory === undefined) owner.readNordInventory = () => {};
     };
-    // A failed download is retried by a new lease or explicit refresh,
-    // not by a routine profile update while the same view stays open.
-    {
-        let starts = 0;
-        const discovery = {
-            registered: true, leaseCount: 0, nordInventoryReader: null, nordInventory: { kind: "idle" },
-            shell: { requirements: { missing: [] } }, profiles, root: {},
-            nordInventoryProcess: { createObject() { starts++; return { running: false }; } }
-        };
-        method(discovery, "readNordInventory");
-        discovery.readNordInventory(false);
-        assert.equal(starts, 0);
-        discovery.leaseCount = 1;
-        discovery.readNordInventory(false);
-        assert.equal(starts, 1);
-        assert.equal(discovery.nordInventoryReader.running, true);
-        discovery.readNordInventory(true);
-        assert.equal(starts, 1);
-        discovery.nordInventoryReader = null;
-        discovery.nordInventory = logic.nordInventory(28, "");
-        discovery.readNordInventory(false);
-        assert.equal(starts, 1);
-        discovery.readNordInventory(true);
-        assert.equal(starts, 2);
-        assert.equal(discovery.nordInventoryReader.running, true);
-    }
     const feed = () => {};
     // The window between a connect's exit 0 and the next list: the list
     // still reads the profile as before the run, and the kill switch's
@@ -1248,35 +809,6 @@ function suite(logic, service = serviceSource) {
     }
     const finishDetails = new Function("root", "Logic", "detailsText", "detailsDeadline", "console", "reader",
         "with (reader) {" + bodyOf("detailsReader", "details") + "}");
-    // The view's refresh must not unpublish the known Automatic target
-    // before the forced read finishes. The picker still runs write checks.
-    {
-        const owner = detailOwner();
-        const recordedServer = JSON.parse(text("nord-recommendation-phoenix.json"))[0];
-        Object.assign(owner, {
-            Logic: logic, profiles: listing, shell: { settings: { nordProfile: logic.NORD_AUTOMATIC } },
-            nordInventory: logic.nordInventory(0, JSON.stringify({
-                servers: [{ station: recordedServer.station, hostname: recordedServer.hostname, ipv6_station: "2001:db8::1",
-                    location_ids: recordedServer.locations.map(row => row.id) }], locations: recordedServer.locations
-            }))
-        });
-        bindProperty(service, owner, "nordProfile");
-        assert.equal(owner.nordProfile.uuid, LAB);
-        owner.refresh("");
-        assert.equal(owner.detailsReader.running, true);
-        assert.equal(owner.nordProfile.uuid, LAB, "Automatic profile stays published during refresh");
-        const { owner: picker } = nordHandlers(logic);
-        picker.target = { uuid: LAB, saved: logic.NORD_AUTOMATIC };
-        picker.controller.shell.settings.nordProfile = logic.NORD_AUTOMATIC;
-        picker.controller.nordProfile = owner.nordProfile;
-        picker.controller.profiles = listing;
-        assert.equal(picker.request({ kind: "city", countryId: 228, subdivisionId: 44, cityId: 8741960 }), "ok");
-        assert.equal(picker.value.phase, "changing");
-        owner.detailsReader.running = false;
-        owner.detailsReader.completion = { code: 10, status: 0 };
-        finishDetails(owner, logic, { text: "" }, owner.detailsDeadline, logs(), owner.detailsReader);
-        assert.equal(owner.nordProfile.kind, "unavailable", "a completed read failure is not retained as a match");
-    }
     const edited = detailOwner(true);
     assert.equal(edited.refresh(), "ok");
     assert.deepEqual([edited.detailsReader.again, edited.starts, edited.refreshed], [true, 0, 1]);
@@ -1537,7 +1069,7 @@ function killSwitchSuite(logic, service, profiles) {
     assert.notEqual(row(ready, file(HOME, "block"), logic.killStatus(1, "")).hint, "", "a failed status read says so");
     // The blocked-traffic notice shows only while the status read says
     // holding for the profile the file names with the switch on, and that
-    // profile is not connected, connecting or changing: holding is also
+    // profile is not connected or connecting: holding is also
     // a connect's state between the table arming and its tunnel coming up.
     // It offers the disconnect only for a listed profile.
     const droppedRows = { rows: [{ uuid: HOME, name: "Home tunnel", state: "" }, { uuid: OFFICE, name: "Office VPN", state: "" }], action: null };
@@ -3295,10 +2827,6 @@ killRuleWarningSuite(load(file, commons));
 portalLifetimeSuite(load(file, commons));
 editorSuite(load(file, commons));
 leakCheckSuite(load(file, commons));
-nordLocationSuite(load(file, commons));
-nordSuggestionLifetime(load(file, commons));
-nordRefusalLifetime(load(file, commons));
-nordCatalogLifetime(load(file, commons));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vpn-logic-"));
 try {
     const source = fs.readFileSync(file, "utf8");
@@ -3314,12 +2842,6 @@ try {
     fs.writeFileSync(warningControl, mainWarnings);
     assert.throws(() => killRuleWarningSuite(load(warningControl, commons)), { code: "ERR_ASSERTION" }, "control: main's warnings miss the absent rule");
     console.log("vpn-logic: control=main kill-switch warning behavior red");
-    const endpointGuard = "status.peers.indexOf(target.endpoint) !== -1";
-    assert.equal(source.split(endpointGuard).length - 1, 1);
-    const nordControl = path.join(scratch, "nord-control.js");
-    fs.writeFileSync(nordControl, source.replace(endpointGuard, "true"));
-    assert.throws(() => nordAllowanceSuite(load(nordControl, commons)), undefined, "control: old endpoint cannot authorize reconnect");
-    console.log("vpn-logic: control=old endpoint cannot authorize reconnect red");
     for (const [name, needle, replacement] of [
         ["pending details block connect", 'row.details === "reading"', 'false'],
         ["failed details block connect", 'row.details === "no-answer"', 'false']
@@ -3690,7 +3212,7 @@ try {
     }
     for (const [name, needle, replacement] of [
         ["a connect's check starts for WireGuard alone", "if (!Logic.checkReads(profiles.rows.find", "if (false && !Logic.checkReads(profiles.rows.find"],
-        ["the check's status read runs while the step is not set up", 'if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus || root.nordWantsStatus === true)) return;', 'if (!registered || !(killReady || killStep?.reason === "units-failed" || root.nordWantsStatus === true)) return;'],
+        ["the check's status read runs while the step is not set up", 'if (!registered || !(killReady || killStep?.reason === "units-failed" || checkWantsStatus)) return;', 'if (!registered || !(killReady || killStep?.reason === "units-failed")) return;'],
         ["a step that rules out a table hands none", 'if (Logic.checkKillPlan(killStep) === "none") {', "if (!killReady) {"],
         ["the check's own read leaves the switch's reading", '            if (root.killReady || root.killStep?.reason === "units-failed") {\n                const failed', "            if (true) {\n                const failed"],
         ["the status read hands the check its reading", "leakCheck.statusRead(Logic.checkKillStatus(root.killReady, next, completion !== null));", "leakCheck.statusRead(next);"],

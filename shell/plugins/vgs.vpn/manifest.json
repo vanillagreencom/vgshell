@@ -40,19 +40,11 @@
     "order": 40
   },
   "settings": {
-    "nordProfile": "automatic",
     "autoConnect": "",
     "trustedNetworks": [],
     "pollSeconds": 30
   },
   "schema": {
-    "nordProfile": {
-      "type": "string",
-      "label": "Profile",
-      "info": "Automatic uses the only saved WireGuard profile with a NordVPN server. Choose a profile to override it, or None to turn this off.",
-      "optionsFrom": "nordProfiles",
-      "group": "NordVPN"
-    },
     "autoConnect": {
       "type": "string",
       "label": "VPN",
@@ -177,14 +169,10 @@
         "nix": "curl"
       },
       "optional": true,
-      "purpose": "Reads NordVPN locations and recommendations, and checks the VPN's public address"
+      "purpose": "Checks the VPN's public address"
     }
   ],
   "status": {
-    "nordState": { "type": "data", "label": "NordVPN locations" },
-    "nordCountries": { "type": "data", "label": "NordVPN country catalog" },
-    "nordProfile": { "type": "data", "label": "NordVPN profile" },
-    "nordProfiles": { "type": "choices", "label": "NordVPN profiles", "hidden": true },
     "connection": {
       "type": "state",
       "label": "Connection"

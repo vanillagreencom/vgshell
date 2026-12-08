@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-12
 
-**Status**: Active (profile designation → D150)
+**Status**: Superseded by D151
 
 **Research**: [VGS-2402](https://linear.app/vanillagreen/issue/VGS-2402/vpn-nordvpn-location-picker-country-then-region-or-state-then-city), owner approval of answer A to ask 1794310584.
 

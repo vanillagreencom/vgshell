@@ -157,18 +157,6 @@ Item {
             verify(info.title !== profilesSection.title, "the dialog is titled apart from the section");
         }
 
-        function test_nord_heading_accounts_for_the_import_actions() {
-            open(paneComponent, root.payload(root.standIn));
-            const heading = find(named("vpn-nord-section"), item => item instanceof SectionHeader);
-            verify(heading !== null);
-            const importRow = named("vpn-import").parent;
-            tryVerify(() => {
-                const actionBottom = importRow.mapToItem(view, 0, importRow.height).y - Math.floor(Theme.inkBelow(importRow));
-                const headingTop = heading.mapToItem(view, 0, heading.topPadding + Math.floor(heading.titleCapTop)).y;
-                return Math.abs(headingTop - actionBottom - Theme.stack.heading) <= 1;
-            }, 1000, "the NordVPN heading leaves the shared gap below the import actions");
-        }
-
         // An expanded profile shows its details; connected, its address.
         function test_expanded_profile_shows_details() {
             open(paneComponent, root.payload(root.standIn));

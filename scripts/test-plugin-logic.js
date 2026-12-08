@@ -332,6 +332,44 @@ function settingRename(configLogic, check) {
     check("setting rename: the user file cannot redirect it", migrate(injected).config.plugins, [other]);
 }
 
+function settingRemoval(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const descriptor = shipped.settingRemovalV12;
+    const migrate = config => configLogic.migrateConfig(config, shipped);
+    for (const [name, value, accepted] of [
+        ["shipped", descriptor, true],
+        ["no plugin id", { ...descriptor, id: "vpn" }, false],
+        ["no field", { ...descriptor, field: "" }, false],
+        ["reserved row id", { ...descriptor, field: "id" }, false],
+        ["reserved shortcut map", { ...descriptor, field: "keys" }, false]
+    ]) check("setting removal: descriptor " + name, configLogic.configError({ settingRemovalV12: value }) === "", accepted);
+
+    const profile = "03ae577b-581a-42ef-9cbb-03f872bd921c";
+    const vpn = { id: "vgs.vpn", autoConnect: profile, trustedNetworks: [{ network: "Home" }], pollSeconds: 10 };
+    const other = { id: "acme.other", nordProfile: "keep" };
+    const notifications = { id: "vgs.notifications", position: "top-center" };
+    for (const [name, version, selection] of [
+        ["automatic", 11, "automatic"],
+        ["explicit None", 11, ""],
+        ["skipped release", 10, profile],
+        ["unversioned", undefined, profile]
+    ]) {
+        const user = { plugins: [{ ...vpn, nordProfile: selection }, { id: "vgs.vpn", nordProfile: "" }, other, notifications],
+            settingRemovalV12: { ...descriptor, id: other.id }, disabledPlugins: ["vgs.vpn"] };
+        if (version !== undefined) user.version = version;
+        const before = JSON.stringify(user), got = migrate(user);
+        const label = "setting removal: " + name;
+        const expected = { ...user, version: configLogic.CONFIG_VERSION,
+            plugins: [vpn, { id: "vgs.vpn" }, other, version === 11 ? notifications : { id: notifications.id, placement: "top" }] };
+        check(label, [got.migrated, got.config], [true, expected]);
+        check(label + " leaves the input intact", JSON.stringify(user), before);
+        check(label + " passes the current judge", configLogic.configError(got.config), "");
+        check(label + " runs once", migrate(got.config), { config: got.config, migrated: false });
+    }
+    const untouched = { plugins: [vpn, other] };
+    check("setting removal: unrelated unversioned file needs no rewrite", migrate(untouched), { config: untouched, migrated: false });
+}
+
 function keyClashResets(ctx, check) {
     const key = "SUPER+COMMA";
     const manifest = (id, name, defaults) => ctx.validateManifest({
@@ -460,6 +498,7 @@ function suite(ctx, configLogic, check) {
     conversationMigration(configLogic, check);
     glassMigration(configLogic, check);
     settingRename(configLogic, check);
+    settingRemoval(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     drmDriverRequirements(ctx, check);

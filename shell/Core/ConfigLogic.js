@@ -64,7 +64,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 9 updates a saved copy of the previous default bar layout.
 // Version 10 moves the glass choices to the Glass page's keys.
 // Version 11 moves a plugin's saved setting to another key.
-var CONFIG_VERSION = 11;
+// Version 12 removes the retired NordVPN profile choice (D151).
+var CONFIG_VERSION = 12;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -176,6 +177,13 @@ function configError(config) {
             return "settingRenameV11.from and settingRenameV11.to must name two fields";
         if (!isPlainObject(rename.values) || Object.keys(rename.values).some(function (value) { return typeof rename.values[value] !== "string"; }))
             return "settingRenameV11.values must map saved values to strings";
+    }
+    if (config.settingRemovalV12 !== undefined) {
+        var removal = config.settingRemovalV12;
+        if (!isPlainObject(removal) || typeof removal.id !== "string" || !PLUGIN_ID_PATTERN.test(removal.id))
+            return "settingRemovalV12 must name a plugin id";
+        if (typeof removal.field !== "string" || !SETTING_KEY_PATTERN.test(removal.field) || removal.field === "id" || removal.field === "keys")
+            return "settingRemovalV12.field must name a setting";
     }
     var bad;
     if (config.defaultBarV8 !== undefined) {
@@ -524,7 +532,7 @@ function migrateSettingRenameV11(out, rename) {
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].indexOf(config.version) === -1)) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -592,9 +600,21 @@ function migrateConfig(config, shipped) {
         if (glass.error !== undefined) return { config: config, migrated: false, error: glass.error };
         moved = moved || glass.moved;
     }
-    var setting = migrateSettingRenameV11(out, shipped.settingRenameV11);
-    if (setting.error !== undefined) return { config: config, migrated: false, error: setting.error };
-    moved = moved || setting.moved;
+    if (config.version === undefined || config.version < 11) {
+        var setting = migrateSettingRenameV11(out, shipped.settingRenameV11);
+        if (setting.error !== undefined) return { config: config, migrated: false, error: setting.error };
+        moved = moved || setting.moved;
+    }
+    // The effective layer uses the last matching row, but the saved file
+    // must also lose the setting from the rows that one hides.
+    var removal = shipped.settingRemovalV12;
+    if (removal !== undefined && Array.isArray(out.plugins)) {
+        out.plugins.forEach(function (row) {
+            if (!isPlainObject(row) || row.id !== removal.id || !hasOwn(row, removal.field)) return;
+            delete row[removal.field];
+            moved = true;
+        });
+    }
     if (config.version === undefined && !moved) return same;
     out.version = CONFIG_VERSION;
     return { config: out, migrated: true };

@@ -4,7 +4,7 @@
 
 **Date**: 2026-12-03
 
-**Status**: Active
+**Status**: Superseded by D151
 
 **Research**: [VGS-2822](https://linear.app/vanillagreen/issue/VGS-2822), owner request relayed in Jarvis note 1796272145.
 
