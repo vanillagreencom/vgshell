@@ -173,6 +173,11 @@ const CAUSES = Object.freeze([
     [/^net=request$/, () => cause("transient", "connection", true, { needs: "remote" })],
     [/^brain=(?:harness-api-error|codex-turn-failed|http) status=([0-9]+)$/, ([, status]) => Number(status) === 408 || Number(status) >= 500 ? SERVICE
         : [401, 402, 403, 429].includes(Number(status)) ? ACCOUNT : UNKNOWN],
+    // CodexErrorInfo's plain codes (CodexAppServer ERROR_CODES): a limit
+    // or refusal of the account, a service fault, a model the account lacks.
+    [/^brain=codex-turn-failed code=(?:usageLimitExceeded|rateLimitExceeded|unauthorized|apiKeySpendLimitExceeded|projectSpendLimitExceeded|organizationSpendLimitExceeded)$/, () => ACCOUNT],
+    [/^brain=codex-turn-failed code=(?:serverOverloaded|internalServerError)$/, () => SERVICE],
+    [/^brain=codex-turn-failed code=modelNotFound$/, () => cause("refused-model", "model", true)],
     [/^brain=([a-z-]+) status=([0-9]+)$/, ([, name, status]) => WIRE_CAUSES.get(name + " " + status) ?? PERMANENT],
     [/^brain=harness-model-refused(?: |$)/, () => cause("refused-model", "model", true)],
     [/^brain=copilot-signed-out(?: |$)/, () => ACCOUNT],

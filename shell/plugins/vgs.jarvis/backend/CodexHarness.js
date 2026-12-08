@@ -23,6 +23,10 @@ const PROBE_MS = 60000;
 const PROBE_INSTRUCTIONS = "Answer in one word.";
 
 function fail(code) { throw new Error("jarvis: brain=codex-" + code); }
+function turnFault(status, httpStatus, errorCode) {
+    return "jarvis: brain=codex-turn-" + status + (httpStatus === null ? "" : " status=" + httpStatus)
+        + (errorCode === null ? "" : " code=" + errorCode);
+}
 
 // The account's own model catalog, as its program reads it: the cached or
 // fetched list of the account's provider, the binary's bundled list as the
@@ -264,10 +268,9 @@ function create({ model, effort, recipients, account, gen, harness }) {
                 current.waiters.clear();
             } });
         Object.assign(current, { push: handle.push, fault: handle.fault, cancel: handle.cancel,
-            complete({ status, httpStatus }) {
+            complete({ status, httpStatus, errorCode }) {
                 handle.finish(status === "completed" ? { kind: "complete" } : status === "interrupted" ? { kind: "cancelled" }
-                    : { kind: "failed", error: new Error("jarvis: brain=codex-turn-" + status
-                        + (httpStatus === null ? "" : " status=" + httpStatus)) });
+                    : { kind: "failed", error: new Error(turnFault(status, httpStatus, errorCode)) });
             } });
 
         async function run() {
@@ -337,8 +340,7 @@ async function probe({ directory, env, runtime, model, text }) {
             if (e.kind === "delta") reply += e.delta;
             else if (e.kind === "item-completed" && e.item.kind === "message") reply = e.item.text;
             else if (e.kind === "turn-completed")
-                if (e.status === "completed") settle.resolve(); else settle.reject(new Error("jarvis: brain=codex-turn-" + e.status
-                    + (e.httpStatus === null ? "" : " status=" + e.httpStatus)));
+                if (e.status === "completed") settle.resolve(); else settle.reject(new Error(turnFault(e.status, e.httpStatus, e.errorCode)));
         },
         // A probe thread offers no tool, so it admits no request.
         request(id, value, current) { current?.program.write(Codex.answer(id, value, false)); },

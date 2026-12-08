@@ -435,17 +435,20 @@ world(async () => {
             // CodexErrorInfo's upstream structured variants, never the text
             // that a provider can fill with content or credentials.
             const note = "fixture-secret-private status=503";
-            for (const [info, status] of [
-                [{ httpConnectionFailed: { httpStatusCode: 408 } }, 408],
-                [{ responseStreamConnectionFailed: { httpStatusCode: 401 } }, 401],
-                [{ responseStreamDisconnected: { httpStatusCode: 429 } }, 429],
-                [{ responseTooManyFailedAttempts: { httpStatusCode: 503 } }, 503],
-                [{ responseStreamDisconnected: { httpStatusCode: null } }, null],
-                ["usageLimitExceeded", null], [null, null]
+            // A plain variant that names the cause travels as its code
+            // (VGS-2861: a used-up account read as an unknown fault).
+            for (const [info, suffix] of [
+                [{ httpConnectionFailed: { httpStatusCode: 408 } }, " status=408"],
+                [{ responseStreamConnectionFailed: { httpStatusCode: 401 } }, " status=401"],
+                [{ responseStreamDisconnected: { httpStatusCode: 429 } }, " status=429"],
+                [{ responseTooManyFailedAttempts: { httpStatusCode: 503 } }, " status=503"],
+                [{ responseStreamDisconnected: { httpStatusCode: null } }, ""],
+                ["usageLimitExceeded", " code=usageLimitExceeded"], ["serverOverloaded", " code=serverOverloaded"],
+                ["modelNotFound", " code=modelNotFound"], ["contextWindowExceeded", ""], ["fixture-secret-private", ""], [null, ""]
             ]) {
                 scenario({ turns: [[{ complete: "failed", error: { message: note, additionalDetails: note, codexErrorInfo: info } }]] });
                 const w = make(folder);
-                const message = "jarvis: brain=codex-turn-failed" + (status === null ? "" : " status=" + status);
+                const message = "jarvis: brain=codex-turn-failed" + suffix;
                 await assert.rejects(drain(w.say("x")), { message });
                 validWrites();
                 w.brain.close();

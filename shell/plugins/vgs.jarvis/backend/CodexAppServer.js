@@ -325,6 +325,16 @@ function httpStatus(error) {
     return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null;
 }
 
+// The plain CodexErrorInfo variants whose word names the turn's cause: an
+// account limit or refusal, a service fault or a model the account lacks
+// (ChainedEngine CAUSES). Another variant carries no code.
+const ERROR_CODES = new Set(["usageLimitExceeded", "rateLimitExceeded", "unauthorized", "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "serverOverloaded", "internalServerError", "modelNotFound"]);
+function errorCode(error) {
+    const info = error?.codexErrorInfo;
+    return string(info) && ERROR_CODES.has(info) ? info : null;
+}
+
 function notification(method, params) {
     switch (method) {
     case "turn/started": case "turn/completed": {
@@ -334,7 +344,8 @@ function notification(method, params) {
         if (!["completed", "interrupted", "failed"].includes(status)) fail("turn-status");
         const error = params.turn.error;
         if (error !== undefined && error !== null && (!plain(error) || !string(error.message))) fail("message");
-        return { kind: "turn-completed", threadId: params.threadId, turnId: params.turn.id, status, httpStatus: httpStatus(error) };
+        return { kind: "turn-completed", threadId: params.threadId, turnId: params.turn.id, status, httpStatus: httpStatus(error),
+            errorCode: errorCode(error) };
     }
     case "item/started": case "item/completed":
         return { kind: method === "item/started" ? "item-started" : "item-completed", ...scope(params), item: item(params.item) };

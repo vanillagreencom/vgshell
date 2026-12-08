@@ -3776,6 +3776,12 @@ function restartTable(Engine) {
         ["brain=harness-api-error status=401", clean, "none", "account"],
         ["brain=codex-turn-failed status=401", clean, "none", "account"],
         ["brain=codex-turn-failed status=429", clean, "none", "account"],
+        // Codex's plain error codes (VGS-2861: a used-up account read as unknown).
+        ["brain=codex-turn-failed code=usageLimitExceeded", clean, "none", "account"],
+        ["brain=codex-turn-failed code=rateLimitExceeded", clean, "none", "account"],
+        ["brain=codex-turn-failed code=unauthorized", clean, "none", "account"],
+        ["brain=codex-turn-failed code=modelNotFound", clean, "none", "model"],
+        ["brain=codex-turn-failed code=serverOverloaded", clean, "restart", "service"],
         ["brain=copilot-signed-out", clean, "none", "account"],
         ["brain=harness-model-refused model=fable", clean, "none", "model"],
         ["brain=not-found status=404", clean, "none", "model"],
@@ -3828,7 +3834,8 @@ function failoverTable(Engine) {
         "brain=harness-api-error status=429", "brain=harness-model-refused model=fable",
         "brain=harness-exit code=1", "brain=codex-exited code=1 signal=null", "brain=copilot-signed-out",
         "brain=harness-exit code=127", "brain=harness-exit cause=ENOENT", "brain=pi-exited code=127 signal=null", "brain=harness-ended",
-        "brain=rate-limited status=429", "brain=overloaded status=529"])
+        "brain=rate-limited status=429", "brain=overloaded status=529",
+        "brain=codex-turn-failed code=usageLimitExceeded", "brain=codex-turn-failed code=modelNotFound"])
         assert.equal(Engine.failoverCause(cause), true, cause);
     for (const cause of ["brain=refusal", "brain=finish reason=content-filter",
         "brain=context-limit", "brain=harness-tool name=bad", "brain=not-found status=404", "brain=http status=400",
