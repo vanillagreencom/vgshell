@@ -158,4 +158,4 @@ function environment(value, account, source) {
     return env;
 }
 
-module.exports = { TABLE, table, available, brief, command, base, environment };
+module.exports = { TABLE, table, available, brief, command, base, environment, quote };

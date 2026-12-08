@@ -2,7 +2,7 @@
 // session-control.js --tree ABSOLUTE_VGS_TREE VERB ARGS..., the one caller
 // of the Jarvis package's session command, `jarvis-session` in the home
 // folder (Home.sessionCommand). The package owns the user's Jarvis session:
-// its record, its tmux session, resume and hand-over. This file starts no
+// its record, its terminal, resume and hand-over. This file starts no
 // program but that command, and reads no answer but its contract's.
 // HOME is the plugin's `home` setting, MODE "resume" or "new". A start
 // passes the record's harness and no account while the home's session

@@ -1299,8 +1299,9 @@ Item {
 
     function taskOpened(message) {
         if (locked) return;
-        if (message.answer === "tmux") {
-            const reply = shell.tui.run("task-view", [message.task], result => {
+        if (message.answer === "tmux" || message.answer === "engine") {
+            const view = message.answer === "engine" ? "task-engine-view" : "task-view";
+            const reply = shell.tui.run(view, [message.task], result => {
                 if (result.code !== 0 || result.reason !== null)
                     taskOpenFailed(message.task, result.reason === null ? "exit-" + result.code : result.reason);
             });

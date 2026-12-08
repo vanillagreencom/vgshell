@@ -46,10 +46,10 @@ function place(setting, user) {
  * The environment the command takes: the session is the user's own
  * program, so it takes the user's session environment, XDG_SESSION_ID for
  * its boot receipt among it, less what marks the shell's own processes and
- * a tmux pane the shell was restarted from.
+ * a terminal the shell was restarted from.
  */
 function environment(from) {
-    const { TMUX, TMUX_PANE, VGSHELL_RUNNER_PID, ...kept } = from;
+    const { TMUX, TMUX_PANE, HC_TERMINAL_ID, HC_TERMINAL_SOCKET, VGSHELL_RUNNER_PID, ...kept } = from;
     return kept;
 }
 

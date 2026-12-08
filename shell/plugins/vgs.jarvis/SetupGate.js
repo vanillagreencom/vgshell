@@ -998,7 +998,7 @@ function fleetRoute(value, homeReady, main) {
 // the owner's (VGS-1439, 2026-10-12; the no-home one, which links the Home
 // folder field as the Instructions row does and leaves that row's badge the
 // one place the Home group says no folder is chosen, VGS-1785).
-var SESSION_BOOT = "When VGS starts after you sign in, a tmux session starts Jarvis in your selected home folder";
+var SESSION_BOOT = "When VGS starts after you sign in, a terminal starts Jarvis in your selected home folder";
 // Each block of session-control.js, by its row: { text, hint, action },
 // `action` the row's action, absent where the hint's link is the way on.
 // A home kendex installed lacks its session program until Repair restores

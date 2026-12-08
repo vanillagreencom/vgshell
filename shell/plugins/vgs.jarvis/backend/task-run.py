@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Coding-task launcher: python3 task-run.py --spec PATH.
 
-The terminal (a private tmux pane or the plugin's floating TUI) runs this.
+The terminal (engine, private tmux or the plugin's floating TUI) runs this.
 It reads and removes the daemon's one-shot launch spec, forks the agent as
 the leader of a new process group, holds it on a pipe, records `started`
 with the group's identity, and only then lets it exec. It records `exited`
