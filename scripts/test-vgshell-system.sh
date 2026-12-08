@@ -612,7 +612,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -871,7 +871,7 @@ run "a step name with a path is refused" 2 "vgs-system: refused: step=../apple-d
 run "status takes only --json" 2 "vgs-system: refused: argument=x" status x
 check "a refused invocation runs no sudo" no_sudo
 check "a refused invocation asks nothing" test ! -e "$tmp/gum.log"
-for value_step in power-key lid-switch; do
+for value_step in power-key lid-switch unattended-restart; do
   run "a value step requires its value: $value_step" 2 "vgs-system: refused: count=1 verb=apply" apply "$value_step"
   run "a value step rejects extra arguments: $value_step" 2 "vgs-system: refused: count=3 verb=apply" apply "$value_step" ignore extra
   for invalid in "" reboot 'suspend; true' $'ignore\npoweroff'; do
@@ -879,8 +879,23 @@ for value_step in power-key lid-switch; do
   done
 done
 run "lid has no poweroff choice" 2 "vgs-system: refused: value=poweroff step=lid-switch" apply lid-switch poweroff
+run "turning unattended restart off takes no value" 2 "vgs-system: refused: count=2 verb=undo" undo unattended-restart always
 check "invalid values never authorize sudo" no_sudo
 check "invalid values never ask a root question" test ! -e "$tmp/gum.log"
+
+# The scratch tree has no UEFI boot setup. Both accepted choices reach that
+# refusal, even if the caller supplies a terminal that would approve Apply.
+tree_snapshot >"$tmp/before-tree"
+for mode in next always; do
+  run_tty "unattended restart $mode refuses an unsupported boot setup" 1 apply unattended-restart "$mode"
+  check "$mode names the unsupported boot setup" out_has "vgs-system: refused: state=absent reason=boot-setup-unsupported step=unattended-restart"
+done
+run "undo without an unattended restart record succeeds" 0 "" undo unattended-restart
+check "undo without a record reports the untouched state" out_is "ok system=unattended-restart state=untouched"
+tree_snapshot >"$tmp/after-tree"
+check "the unsupported boot setup and untouched undo write nothing" untouched
+check "no unsupported boot operation authorizes sudo" no_sudo
+check "no unsupported boot operation asks for consent" test ! -e "$tmp/gum.log"
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json

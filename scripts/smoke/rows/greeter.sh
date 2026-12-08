@@ -4,11 +4,10 @@
 # row enables it over the device fakes' system tree, where
 # rows/system-steps.sh's stand-in systemctl answers greetd.service's load
 # state, so the core's step probe reaches no host unit. The row reads the
-# lending record name vgs.greeter the one holder of `system` and lend it
-# the greeter step alone, and the `greeter` status its service publishes
-# from that reading, by its kinds, tone, action and availability, never
-# its words, then plants a masked greetd, rescans, and reads both
-# follow it, its control: the status is the step's reading, not a constant.
+# greeter and unattended restart steps the `system` capability lends to
+# vgs.greeter, and the `greeter` status its service publishes from that
+# reading, by tone, action and availability. It then plants a masked greetd,
+# rescans and checks that both greeter readings follow that change.
 # Disabling the plugin drops its status record and its hold.
 #
 # The core's greeter host: the row starts bin/vgshell greeter, which makes
@@ -58,18 +57,21 @@ greeter_holders() { ipc shell lent | py_reply 'import json,sys; print(json.dumps
 greeter_record() { ipc shell lent | py_reply 'import json,sys; r=json.load(sys.stdin)["status"].get("vgs.greeter"); print(json.dumps(r if r is None else sorted(r["keys"])))'; }
 
 if devices_ready greeter; then
+  greeter_restart_lent='"unattended-restart": {"present": false, "reason": "boot-setup-unsupported", "state": "absent", "value": null, "values": ["next", "always"]}'
   device_reply systemctl 0 not-found show --property=LoadState --value greetd.service
   expect "the greeter plugin starts disabled in the sandbox" False plugin_enabled vgs.greeter
   expect "enabling the greeter plugin is allowed" ok ipc shell setPluginEnabled vgs.greeter true
   expect_poll "the greeter service is built" True record_exists vgs.greeter
   expect_poll "vgs.greeter holds the system capability" '["vgs.greeter"]' greeter_holders
-  expect_poll "the capability lends the greeter step alone" '{"greeter": {"reason": "greetd-missing", "state": "absent"}}' greeter_lent
+  expect_poll "the capability lends only the greeter plugin's declared steps" \
+    '{"greeter": {"reason": "greetd-missing", "state": "absent"}, '"$greeter_restart_lent"'}' greeter_lent
   expect_poll "the service publishes the step's reading" '["warning", "tools", null]' greeter_status
-  expect_poll "the lending record holds the plugin's status keys" '["greeter", "theme"]' greeter_record
+  expect_poll "the lending record holds the plugin's status keys" '["greeter", "theme", "unattendedRestart", "unattendedRestartChoices"]' greeter_record
   # Control: the status follows the step's reading.
   device_reply systemctl 0 masked show --property=LoadState --value greetd.service
   rescan "a rescan with greetd masked answers ok"
-  expect_poll "a masked greetd reads denied in the lending record" '{"greeter": {"reason": "unit-masked", "state": "denied"}}' greeter_lent
+  expect_poll "a masked greetd reads denied in the lending record" \
+    '{"greeter": {"reason": "unit-masked", "state": "denied"}, '"$greeter_restart_lent"'}' greeter_lent
   expect_poll "the service publishes the masked reading" '["info", false, false]' greeter_status
   expect "disabling the greeter plugin is allowed" ok ipc shell setPluginEnabled vgs.greeter false
   expect_poll "the greeter releases system when disabled" '[]' greeter_holders

@@ -10,9 +10,33 @@
   "kinds": ["service"],
   "entryPoints": { "service": "Service.qml" },
   "capabilities": ["status", "system"],
-  "systemSteps": ["greeter"],
+  "systemSteps": ["greeter", "unattended-restart"],
+  "settings": {
+    "unattendedRestartMode": ""
+  },
+  "schema": {
+    "unattendedRestartMode": {
+      "type": "string",
+      "label": "Unattended restart",
+      "description": "Save a choice, then turn it on in [Setup](page:vgs.greeter/Setup/unattendedRestart)",
+      "info": "The computer can unlock the disk and sign you in when it starts. Your disk passphrase still works.\nWhile this is on, someone with the whole computer can start their own system and read the disk.",
+      "optionsFrom": "unattendedRestartChoices",
+      "hideEmpty": true
+    }
+  },
   "status": {
     "greeter": {"type": "state", "label": "Login screen", "hint": "To use the login screen from a folder your account owns, install VGS for all users", "link": {"text": "install VGS for all users", "url": "https://github.com/vanillagreencom/vgshell#install"}, "action": {"label": "Set up", "system": "greeter"}, "setup": true},
+    "unattendedRestartChoices": { "type": "choices", "label": "Unattended restart choices" },
+    "unattendedRestart": {
+      "type": "state",
+      "label": "Unattended restart",
+      "setup": "optional",
+      "actions": {
+        "next": { "label": "Turn on for next restart", "system": "unattended-restart" },
+        "always": { "label": "Turn on for every restart", "system": "unattended-restart" },
+        "off": { "label": "Turn off", "undo": "unattended-restart", "tone": "danger", "icon": "lock" }
+      }
+    },
     "theme": {"type": "state", "label": "Login screen theme"}
   },
   "requirements": [

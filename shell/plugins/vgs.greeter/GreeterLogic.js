@@ -489,6 +489,43 @@ function stepState(step) {
     throw new Error("greeter: step state " + JSON.stringify(state) + " is not one of " + STEP_STATES.join(", "));
 }
 
+var RESTART_LABELS = { next: "Next restart only", always: "Always" };
+var RESTART_RISK = "While this is on, someone with the whole computer can start their own system and read the disk";
+
+// Settings reads the first offer as its default. A report without "next"
+// must not make "always" the implicit choice.
+function unattendedRestartChoices(step) {
+    if (!step || !step.values || step.values.indexOf("next") === -1
+        || (step.reason !== "off" && step.reason !== "armed")) return [];
+    return Object.keys(RESTART_LABELS)
+        .filter(function (mode) { return step.values.indexOf(mode) !== -1; })
+        .map(function (mode) { return { value: mode, label: RESTART_LABELS[mode] }; });
+}
+
+function unattendedRestartState(step, choices, saved) {
+    if (!step) return null;
+    if (step.reason === "reconcile")
+        return { tone: "danger", text: "Setup interrupted", hint: "Turn this off to restore both password prompts", action: "off" };
+    if (step.state === "ready" && step.reason === "armed" && Object.prototype.hasOwnProperty.call(RESTART_LABELS, step.value))
+        return { tone: "ok", text: step.value === "next" ? "Set for next restart" : "Set for every restart",
+            hint: RESTART_RISK, action: "off" };
+    var reading = ["Not checked", "VGS could not check the disk and login setup"];
+    if (step.state === "needed" && step.reason === "off") {
+        var mode = saved === "" ? "next" : saved;
+        if (choices.some(function (choice) { return choice.value === mode; })) {
+            return { tone: "info", text: "Off",
+                hint: mode === "always" ? RESTART_RISK : "The next restart can skip both password prompts",
+                action: mode, actionValue: mode };
+        }
+        reading = ["Choice unavailable", "Pick a different duration in [Settings](page:vgs.greeter/Settings/unattendedRestartMode)"];
+    } else if (step.state === "absent" || step.state === "nixos") {
+        reading = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
+    } else if (step.state === "denied") {
+        reading = ["Setup blocked", "VGS leaves the existing disk or login setup unchanged"];
+    }
+    return { tone: "info", text: reading[0], hint: reading[1], available: false };
+}
+
 // bin/copy-theme's arguments for a copy now: the theme file under
 // CONFIGDIR, the background link under STATEDIR and THEME_DIR, in that
 // order; null while the step does not read READY, since the directory is

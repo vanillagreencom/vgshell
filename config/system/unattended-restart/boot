@@ -1,0 +1,62 @@
+#!/usr/bin/bash -p
+# Runs only inside the initramfs. Never show reenrollment token metadata.
+set -uo pipefail
+export PATH=/usr/bin
+umask 077
+
+read -r uuid name </etc/vgs-unattended-restart || exit 0
+[[ $uuid =~ ^[0-9a-f-]{36}$ && $name =~ ^[a-zA-Z0-9_-]+$ ]] || exit 0
+device="/dev/disk/by-uuid/$uuid"
+mapper="/dev/mapper/$name"
+[[ -b $device && ! -e $mapper ]] || exit 0
+
+grant_fields() {
+    cryptsetup luksDump --dump-json-metadata "$device" 2>/dev/null |
+        jq -er '
+            select((.tokens | length) == 1 and (.keyslots | length) == 2)
+            | . as $header
+            | .tokens | to_entries[0]
+            | select(.value.type == "systemd-tpm2")
+            | select(.value.keyslots | length == 1)
+            | .key as $token | .value.keyslots[0] as $slot
+            | .value["vgs-unattended-restart"] as $grant
+            | select($grant.mode == "next" or $grant.mode == "always")
+            | select($grant.generation | test("^[0-9a-f]{32}$"))
+            | select($grant.recovery != $slot)
+            | select($header.keyslots[$grant.recovery].type == "luks2")
+            | select($header.keyslots[$slot].type == "luks2")
+            | [$token, $slot, $grant.generation, $grant.mode] | @tsv
+        ' 2>/dev/null
+}
+fields=$(grant_fields) || exit 0
+IFS=$'\t' read -r token slot generation mode <<<"$fields"
+[[ $token =~ ^[0-9]{1,2}$ && $slot =~ ^[0-9]{1,2}$ ]] || exit 0
+
+# sysroot.mount and the normal cryptsetup unit both wait for this service.
+# A failed token attempt leaves that unit to ask for the passphrase.
+opened=0
+cleanup() {
+    if ((opened == 0)) && [[ -b $mapper ]]; then
+        cryptsetup close "$name" >/dev/null 2>&1 || exit 1
+    fi
+}
+trap cleanup EXIT
+timeout --kill-after=2s 12s cryptsetup open --type luks2 --batch-mode \
+    --token-only --token-id "$token" --key-slot "$slot" "$device" "$name" \
+    </dev/null >/dev/null 2>&1 || exit 0
+
+if [[ $mode == next ]]; then
+    # A second header read protects against drift before deleting a numeric slot.
+    [[ $(grant_fields) == "$fields" ]] || exit 0
+    systemd-cryptenroll --wipe-slot="$slot" "$device" </dev/null >/dev/null 2>&1 || exit 0
+    sync "$device" || exit 0
+    cryptsetup luksDump --dump-json-metadata "$device" 2>/dev/null |
+        jq -e --arg slot "$slot" --arg token "$token" '
+            (.keyslots | has($slot) | not) and (.tokens | has($token) | not)
+        ' >/dev/null 2>&1 || exit 0
+fi
+
+# /run survives switch-root. Only this successful open can create a grant.
+read -r boot_id </proc/sys/kernel/random/boot_id || exit 0
+printf '%s %s %s\n' "$boot_id" "$generation" "$mode" >/run/vgs-unattended-restart || exit 0
+opened=1

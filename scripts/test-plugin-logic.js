@@ -5,6 +5,7 @@
 // judge, one rule at a time, and the suite must fail on every copy. Exit 1 when any
 // row or control fails.
 // loads: shell/plugins/*/manifest.json scripts/smoke/fixtures/plugins/*/manifest.json -- the cases read the manifests of the plugins they name
+// loads: shell/plugins/vgs.greeter/GreeterLogic.js -- the unattended restart cases load the status publisher's logic
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -25,6 +26,8 @@ const CORE_REQUIREMENTS = path.join(__dirname, "..", "config", "requirements.jso
 // The bundled plugins, whose manifests' formerIds build the rename map the
 // shell reads.
 const PLUGINS_DIR = path.join(__dirname, "..", "shell", "plugins");
+const GREETER_DIR = path.join(PLUGINS_DIR, "vgs.greeter");
+const GREETER = load(path.join(GREETER_DIR, "GreeterLogic.js"));
 // The sounds the core ships, which PluginLogic.SOUNDS names.
 const SOUND_DIR = path.join(__dirname, "..", "shell", "assets", "sounds");
 // The capability providers, whose providersFor the suite runs over the judge.
@@ -491,9 +494,42 @@ function systemValueActions(ctx, check) {
     check("system action after a failed report is refused", ctx.systemActionRequest(["apply", "power-key"], ctx.systemUnknown("probe-failed")).ok, false);
 }
 
+function unattendedRestartActions(ctx, check) {
+    const raw = JSON.parse(fs.readFileSync(path.join(GREETER_DIR, "manifest.json"), "utf8"));
+    const result = ctx.validateManifest(raw, "/greeter");
+    check("the login screen declares its unattended restart step", result.ok, true);
+    if (!result.ok) return;
+    const manifest = result.manifest;
+    const values = ["next", "always"];
+    const off = { state: "needed", reason: "off", value: null, present: true, values };
+    const armed = { state: "ready", reason: "armed", value: "next", present: true, values };
+    for (const [name, step, saved, want] of [
+        ["the default is one restart", off, manifest.settings.unattendedRestartMode, ["apply", "unattended-restart", "next"]],
+        ["always needs a saved choice and an apply", off, "always", ["apply", "unattended-restart", "always"]],
+        ["an active grant offers Off", armed, "always", ["undo", "unattended-restart"]],
+        ["an interrupted transaction offers Off", { ...armed, reason: "reconcile", value: null }, "", ["undo", "unattended-restart"]],
+        ["an unlisted choice opens nothing", off, "three", null],
+        ["an unsupported boot opens nothing", { ...off, state: "absent", reason: "unsupported" }, "", null],
+        ["always never becomes the implicit default", { ...off, values: ["always"] }, "", null]
+    ]) {
+        const choices = GREETER.unattendedRestartChoices(step);
+        const status = GREETER.unattendedRestartState(step, choices, saved);
+        const write = ctx.statusWrite(manifest, {}, "unattendedRestart", status);
+        check("unattended restart publishes a usable state: " + name, write.ok, true);
+        if (!write.ok) continue;
+        const request = ctx.statusActionRequest(manifest, manifest.id, true, write.values, "unattendedRestart");
+        const accepted = request.ok && ctx.systemActionRequest(request.args, { "unattended-restart": step }).ok;
+        check("unattended restart action: " + name, accepted ? request.args : null, want);
+    }
+    const choices = { unattendedRestartChoices: GREETER.unattendedRestartChoices(off) };
+    const settings = ctx.settingChoices(manifest, choices, manifest.settings);
+    check("unattended restart shows a deliberate Always choice beside the default", settings.unattendedRestartMode.map(row => row.value), ["", "always"]);
+}
+
 function suite(ctx, configLogic, check) {
     const currentVersion = configLogic.CONFIG_VERSION;
     systemValueActions(ctx, check);
+    unattendedRestartActions(ctx, check);
     keyClashResets(ctx, check);
     conversationMigration(configLogic, check);
     glassMigration(configLogic, check);
@@ -1886,7 +1922,7 @@ function suite(ctx, configLogic, check) {
     check("validateManifest normalizes absent requirements to a list", ctx.validateManifest(bar, "/p").manifest.requirements, []);
     check("validateManifest normalizes an absent systemSteps to a list", ctx.validateManifest(bar, "/p").manifest.systemSteps, []);
     check("validateManifest keeps the declared systemSteps", ctx.validateManifest(Object.assign({}, bar, { capabilities: ["system"], systemSteps: ["i2c-dev", "apple-displays"] }), "/p").manifest.systemSteps, ["i2c-dev", "apple-displays"]);
-    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "voxtype-engine", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot"]);
+    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "voxtype-engine", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "unattended-restart"]);
     const trafficManifest = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.traffic/manifest.json"), "utf8")), "/traffic");
     check("traffic declares its judged capture system step", trafficManifest.ok, true);
     if (trafficManifest.ok) {

@@ -1,0 +1,580 @@
+#!/usr/bin/python3 -I
+"""Own the disk enrollment and greetd handoff for the closed system step."""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+import uuid
+
+
+STEP = "unattended-restart"
+TAG = "vgs-unattended-restart"
+RECORD_DIR = Path("/var/lib/vgshell/system")
+RECORD = RECORD_DIR / "unattended-restart.json"
+BACKUP = RECORD_DIR / "unattended-restart.img"
+GATE = Path("/etc/initcpio/vgs-unattended-restart")
+HOOK = Path("/etc/initcpio/install/vgs-unattended-restart")
+CONFIG = Path("/etc/mkinitcpio.conf.d/99-vgs-unattended-restart.conf")
+GREETER_DIR = Path("/etc/systemd/system/greetd.service.d")
+GREETER_DROP = GREETER_DIR / "90-vgs-unattended-restart.conf"
+GREETER_CONFIG = Path("/etc/greetd/vgshell.toml")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+PROOF = Path("/run/vgs-unattended-restart")
+CONSUMED = Path("/run/vgs-unattended-restart-consumed")
+LOGIN_CONFIG = Path("/run/vgs-unattended-restart.toml")
+SOURCE = Path(__file__).resolve().parents[2] / "config/system/unattended-restart"
+ENV = {"PATH": "/usr/bin", "LC_ALL": "C"}
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+NAME = re.compile(r"[a-zA-Z0-9_-]+")
+NUMBER = re.compile(r"[0-9]{1,2}")
+HASH = re.compile(r"[0-9a-f]{64}")
+MODE = {"next", "always"}
+
+
+class Refusal(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refusal(reason)
+
+
+def run(*args, data=None, prompt=False):
+    result = subprocess.run(
+        args, input=data, env=ENV, check=False,
+        stdin=None if prompt or data is not None else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if prompt else subprocess.PIPE,
+        stderr=None if prompt else subprocess.DEVNULL,
+    )
+    require(result.returncode == 0, f"{Path(args[0]).name}-failed")
+    return result.stdout
+
+
+def exists(path):
+    return os.path.lexists(path)
+
+
+def trusted(path):
+    for part in (path, *path.parents):
+        info = part.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o022
+                and not stat.S_ISLNK(info.st_mode), "untrusted-file")
+
+
+def read(path):
+    trusted(path)
+    require(path.is_file(), "file-not-regular")
+    return path.read_bytes()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_hash(path):
+    trusted(path)
+    require(path.is_file(), "file-not-regular")
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def sync_dir(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_DIRECTORY), "rb") as handle:
+        os.fsync(handle.fileno())
+
+
+def atomic(path, mode, writer):
+    trusted(path.parent)
+    fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            writer(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+        sync_dir(path.parent)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
+
+
+def put(path, data, mode=0o644):
+    atomic(path, mode, lambda handle: handle.write(data))
+
+
+def copy(path, source):
+    trusted(source)
+    with source.open("rb") as original:
+        atomic(path, 0o600, lambda handle: shutil.copyfileobj(original, handle))
+
+
+def remove(path):
+    path.unlink()
+    sync_dir(path.parent)
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def load():
+    if not exists(RECORD):
+        return None
+    rec = json.loads(read(RECORD))
+    require(rec["mode"] in MODE and type(rec["uid"]) is int and rec["uid"] > 0
+            and UUID.fullmatch(rec["uuid"]) and NUMBER.fullmatch(rec["recovery"])
+            and rec["phase"] in {"installing", "enrolling", "armed", "disarming", "spent"}
+            and re.fullmatch(r"[0-9a-f]{32}", rec["generation"]), "journal-invalid")
+    return rec
+
+
+def save(rec, phase):
+    rec["phase"] = phase
+    put(RECORD, encode(rec))
+
+
+@contextlib.contextmanager
+def transaction():
+    for path in (RECORD_DIR.parent, RECORD_DIR):
+        if not exists(path):
+            path.mkdir(mode=0o755)
+        trusted(path)
+    lock = os.open(RECORD_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+def status(prefix, uid):
+    # Scratch-root callers exercise the admission boundary without probing
+    # the running host, even if its own TPM and boot entry match.
+    root = Path(prefix or "/")
+    if (not (root / "sys/firmware/efi").is_dir()
+            or not (root / "sys/class/tpm/tpm0/tpm_version_major").is_file()
+            or not (root / "etc/mkinitcpio.conf").is_file()):
+        return "absent boot-setup-unsupported - false"
+    if prefix:
+        return "unknown boot-setup-unverified - false"
+    rec = load()
+    if rec is None:
+        return "needed off - true"
+    if rec["uid"] != uid:
+        return "denied other-account - true"
+    if rec["phase"] == "spent":
+        return "needed off - true"
+    reason = "armed" if rec["phase"] == "armed" else "reconcile"
+    return f"ready {reason} {rec['mode']} true"
+
+
+def cmdline(words):
+    uuids = [word.removeprefix("rd.luks.uuid=") for word in words
+             if word.startswith("rd.luks.uuid=")]
+    names = [word.removeprefix("rd.luks.name=") for word in words
+             if word.startswith("rd.luks.name=")]
+    other = [word for word in words if word.startswith(("rd.luks", "luks", "cryptdevice=", "cryptkey="))
+             and not word.startswith(("rd.luks.uuid=", "rd.luks.name="))]
+    require(len(uuids) == 1 and UUID.fullmatch(uuids[0]) and not other and len(names) <= 1,
+            "boot-arguments-unsupported")
+    name = f"luks-{uuids[0]}"
+    if names:
+        value, separator, name = names[0].partition("=")
+        require(separator and value == uuids[0] and NAME.fullmatch(name), "boot-arguments-unsupported")
+    return uuids[0], name
+
+
+def root_mapping():
+    identity, name = cmdline(shlex.split(Path("/proc/cmdline").read_text()))
+    source = run("findmnt", "-rn", "--mountpoint", "/", "-o", "SOURCE").decode().strip()
+    mapper = Path("/dev/mapper") / name
+    mapped = mapper.resolve(strict=True)
+    require(Path(source.split("[", 1)[0]).resolve(strict=True) == mapped, "root-mapping-unsupported")
+    device = (Path("/dev/disk/by-uuid") / identity).resolve(strict=True)
+    slaves = list((Path("/sys/class/block") / mapped.name / "slaves").iterdir())
+    require(len(slaves) == 1 and slaves[0].name == device.name
+            and stat.S_ISBLK(device.stat().st_mode), "root-mapping-unsupported")
+    require(run("cryptsetup", "luksUUID", device).decode().strip() == identity, "wrong-disk")
+    return identity, name, device
+
+
+def header(device):
+    # The caller only emits a stable refusal, never subprocess output or JSON.
+    value = json.loads(run("cryptsetup", "luksDump", "--dump-json-metadata", device))
+    require(isinstance(value["keyslots"], dict) and isinstance(value["tokens"], dict),
+            "luks2-header-unreadable")
+    return value
+
+
+def recovery_slot(device, metadata):
+    slots = metadata["keyslots"]
+    require(len(slots) == 1 and not metadata["tokens"], "foreign-unlock-policy")
+    slot, info = next(iter(slots.items()))
+    require(NUMBER.fullmatch(slot) and info["type"] == "luks2", "recovery-slot-unverified")
+    verify_passphrase(device, slot)
+    return slot
+
+
+def verify_passphrase(device, slot):
+    # This is also required for Off, independent of the system's sudo policy.
+    run("cryptsetup", "open", "--type", "luks2", "--disable-external-tokens", "--tries", "1",
+        "--test-passphrase", "--key-slot", slot, device, prompt=True)
+
+
+def eligible(uid):
+    passwd = Path("/etc/passwd").read_text().splitlines()
+    local = [line.split(":") for line in passwd if line.split(":")[2] == str(uid)]
+    require(len(local) == 1 and uid >= 1000 and uid != 65534, "account-unsupported")
+    user = local[0][0]
+    require(re.fullmatch(r"[a-z_][a-z0-9_-]*", user)
+            and local[0][6] in {"/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/usr/bin/fish"},
+            "account-unsupported")
+    if os.geteuid() == 0:
+        shadow = Path("/etc/shadow").read_text().splitlines()
+        credentials = [line.split(":") for line in shadow if line.split(":", 1)[0] == user]
+        require(len(credentials) == 1 and credentials[0][1].startswith("$"), "account-locked")
+    trusted(Path("/usr/bin/start-hyprland"))
+    return user
+
+
+def greeter_base():
+    source = read(GREETER_CONFIG)
+    config = tomllib.loads(source.decode())
+    require("initial_session" not in config and "default_session" in config
+            and config["general"]["service"] == "vgs-greeter", "greeter-unsupported")
+    ownership = dict(line.split("=", 1) for line in read(RECORD_DIR / "greeter").decode().splitlines())
+    require(digest(source) == ownership.get("config")
+            and file_hash(GREETER_DIR / "vgs.conf") == ownership.get("dropin"), "greeter-foreign")
+    require(Path("/etc/systemd/system/display-manager.service").resolve()
+            == Path("/usr/lib/systemd/system/greetd.service"), "greeter-unsupported")
+    return source
+
+
+def installed_paths(identity, name):
+    unit = "vgs-unattended-restart.service"
+    crypt = run("systemd-escape", "--template=systemd-cryptsetup@.service", name).decode().strip()
+    device = run("systemd-escape", "--path", "--suffix=device", f"/dev/disk/by-uuid/{identity}").decode().strip()
+    return {
+        HOOK: read(SOURCE / "mkinitcpio"),
+        CONFIG: b"HOOKS+=(vgs-unattended-restart)\n",
+        GATE / "boot": read(SOURCE / "boot"),
+        GATE / "boot.conf": f"{identity} {name}\n".encode(),
+        GATE / "restart.service": (
+            "[Unit]\nDefaultDependencies=no\n"
+            f"After={device} systemd-tpm2-setup-early.service\n"
+            f"Requires={device}\nBefore={crypt} sysroot.mount\n"
+            "[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+            "ExecStart=/usr/bin/bash -p /usr/lib/vgs-unattended-restart\n"
+        ).encode(),
+        GATE / "before-root.conf": f"[Unit]\nRequires={unit}\nAfter={unit}\n".encode(),
+        GATE / "before-cryptsetup.conf": f"[Unit]\nRequires={unit}\nAfter={unit}\n".encode(),
+        GATE / "cryptsetup-dropin": f"/etc/systemd/system/{crypt}.d/{TAG}.conf\n".encode(),
+        GREETER_DROP: (
+            "[Service]\nExecStart=\n"
+            f"ExecStart=/usr/bin/python3 -I {Path(__file__).resolve()} greetd\n"
+        ).encode(),
+    }
+
+
+def clean_files(rec):
+    for pathname, expected in rec["files"].items():
+        path = Path(pathname)
+        require(path in {HOOK, CONFIG, GREETER_DROP, *(GATE.iterdir() if exists(GATE) else [])}
+                or path.parent == GATE, "journal-invalid")
+        if exists(path):
+            require(file_hash(path) == expected, "system-file-changed")
+            remove(path)
+    if exists(GATE):
+        GATE.rmdir()
+        sync_dir(GATE.parent)
+
+
+def inspect_image(path):
+    return run("lsinitcpio", "-l", path).decode().splitlines()
+
+
+def boot_image(identity, name):
+    require(Path("/sys/firmware/efi").is_dir()
+            and Path("/sys/class/tpm/tpm0/tpm_version_major").read_text().strip() == "2",
+            "boot-setup-unsupported")
+    loader = run("bootctl", "status", "--no-pager").decode()
+    require(re.search(r"^\s*Product:\s+Limine(?:\s|$)", loader, re.MULTILINE),
+            "boot-loader-unsupported")
+    filesystem = run("findmnt", "-rn", "--mountpoint", "/boot", "-o", "FSTYPE").decode().strip()
+    require(filesystem == "vfat", "boot-mount-unsupported")
+    for path in (Path("/etc/crypttab.initramfs"), Path("/etc/crypttab")):
+        if not exists(path):
+            continue
+        entries = [line.split() for line in read(path).decode().splitlines()
+                   if line.strip() and not line.lstrip().startswith("#")]
+        require(not entries, "foreign-unlock-policy")
+    config_paths = [path for path in (Path("/boot/limine.conf"), Path("/boot/limine/limine.conf"))
+                    if exists(path)]
+    require(len(config_paths) == 1, "boot-menu-unsupported")
+    sections = re.split(r"(?m)^/+[^\n]+\n", read(config_paths[0]).decode())
+    matches = []
+    for section in sections[1:]:
+        options = {}
+        for line in section.splitlines():
+            key, separator, value = line.strip().partition(":")
+            if separator:
+                options.setdefault(key.lower(), []).append(value.strip())
+        if options.get("protocol") != ["linux"]:
+            continue
+        parameters = options.get("cmdline", options.get("kernel_cmdline", []))
+        if len(parameters) != 1:
+            continue
+        try:
+            if cmdline(shlex.split(parameters[0])) != (identity, name):
+                continue
+        except (Refusal, ValueError):
+            continue
+        kernel = options.get("path", options.get("kernel_path", []))
+        images = [value for value in options.get("module_path", [])
+                  if re.fullmatch(r"boot\(\):/[a-zA-Z0-9_.+-]+\.img", value)]
+        if (len(kernel) != 1 or not re.fullmatch(r"boot\(\):/vmlinuz-[a-zA-Z0-9_.+-]+", kernel[0])
+                or len(images) != 1):
+            continue
+        matches.append((Path("/boot") / kernel[0].split("/")[-1], Path("/boot") / images[0].split("/")[-1]))
+    main = {(kernel, image) for kernel, image in matches if "fallback" not in image.name}
+    require(len(main) == 1, "boot-entry-ambiguous")
+    kernel, image = main.pop()
+    fallback = {other for candidate, other in matches if candidate == kernel and other != image}
+    require(len(fallback) == 1, "passphrase-boot-entry-missing")
+    fallback = fallback.pop()
+    require(not any(TAG in line for line in inspect_image(fallback)), "passphrase-boot-entry-unverified")
+    kernel_image = Path("/usr/lib/modules") / os.uname().release / "vmlinuz"
+    require(file_hash(kernel) == file_hash(kernel_image), "running-kernel-mismatch")
+    return kernel, image
+
+
+def install_bridge(rec, paths, kernel, image):
+    for path in paths:
+        require(not exists(path), "system-file-foreign")
+    require(not exists(GATE) and not exists(BACKUP), "system-file-foreign")
+    for directory in (HOOK.parent, CONFIG.parent):
+        if not exists(directory):
+            directory.mkdir(mode=0o755)
+        trusted(directory)
+    GATE.mkdir(mode=0o755)
+    sync_dir(GATE.parent)
+    # Future normal mkinitcpio builds use this hook. Build this image in
+    # private staging before replacing the one the loader already uses.
+    for path, data in paths.items():
+        put(path, data)
+    with tempfile.TemporaryDirectory(prefix=".vgs-unattended-", dir=RECORD_DIR) as temp:
+        staged = Path(temp) / "initramfs.img"
+        run("mkinitcpio", "--kernel", kernel, "--generate", staged, "--nopost")
+        entries = inspect_image(staged)
+        require(any("systemd-cryptsetup-generator" in line for line in entries)
+                and any("usr/lib/vgs-unattended-restart" in line for line in entries),
+                "initramfs-bridge-missing")
+        copy(BACKUP, image)
+        rec["image_old"] = file_hash(image)
+        rec["image_new"] = file_hash(staged)
+        save(rec, "installing")
+        require(file_hash(image) == rec["image_old"], "boot-image-changed")
+        copy(image, staged)
+        require(file_hash(image) == rec["image_new"], "boot-image-publish-failed")
+    run("systemctl", "daemon-reload")
+
+
+def matches_enrollment(rec, metadata):
+    slot, token = rec.get("slot"), rec.get("token")
+    return (slot in metadata["keyslots"] and token in metadata["tokens"]
+            and NUMBER.fullmatch(slot) and NUMBER.fullmatch(token)
+            and slot != rec["recovery"]
+            and metadata["keyslots"].get(rec["recovery"], {}).get("type") == "luks2"
+            and metadata["tokens"][token].get("keyslots") == [slot]
+            and digest(encode(metadata["tokens"][token])) in (rec["token_orig"], rec["token_tagged"]))
+
+
+def revoke(rec, device):
+    metadata = header(device)
+    slot, token = rec.get("slot"), rec.get("token")
+    if metadata["tokens"] == {} and set(metadata["keyslots"]) == {rec["recovery"]}:
+        return
+    require(matches_enrollment(rec, metadata), "enrollment-ownership-uncertain")
+    run("systemd-cryptenroll", f"--wipe-slot={slot}", device)
+    run("sync", device)
+    metadata = header(device)
+    require(slot not in metadata["keyslots"] and token not in metadata["tokens"],
+            "enrollment-revocation-unverified")
+
+
+def rollback(rec):
+    # This is only for an uncommitted setup. Off after a committed setup
+    # leaves an inert old hook in any previous image, with no matching token.
+    if "image_new" in rec:
+        image = Path(rec["image"])
+        current = file_hash(image)
+        require(current in {rec["image_old"], rec["image_new"]}, "boot-image-changed")
+        if current == rec["image_new"]:
+            require(file_hash(BACKUP) == rec["image_old"], "boot-backup-changed")
+            copy(image, BACKUP)
+    cleanup(rec)
+
+
+def cleanup(rec):
+    clean_files(rec)
+    run("systemctl", "daemon-reload")
+    if exists(BACKUP):
+        require("image_old" in rec and file_hash(BACKUP) == rec["image_old"], "boot-backup-changed")
+        remove(BACKUP)
+    remove(RECORD)
+
+
+def apply(uid, mode):
+    require(mode in MODE, "mode-invalid")
+    username = eligible(uid)
+    source = greeter_base()
+    with transaction():
+        prior = load()
+        require(prior is None or prior["uid"] == uid, "other-account")
+        identity, name, device = root_mapping()
+        old = header(device)
+        slot = recovery_slot(device, old)
+        if prior is not None:
+            require(prior["phase"] == "spent" and prior["uuid"] == identity,
+                    "turn-off-before-rearming")
+            cleanup(prior)
+        kernel, image = boot_image(identity, name)
+        paths = installed_paths(identity, name)
+        rec = {
+            "uid": uid, "user": username, "mode": mode, "uuid": identity,
+            "generation": uuid.uuid4().hex, "recovery": slot, "image": str(image),
+            "greeter": digest(source), "files": {str(path): digest(data) for path, data in paths.items()},
+        }
+        save(rec, "installing")
+        try:
+            install_bridge(rec, paths, kernel, image)
+            require(header(device) == old, "luks-header-changed")
+            save(rec, "enrolling")
+            # The empty options explicitly disable the systemd 262 auto policy lookup.
+            run("systemd-cryptenroll", "--tpm2-device=auto", "--tpm2-pcrs=7:sha256",
+                "--tpm2-public-key=", "--tpm2-pcrlock=", "--tpm2-with-pin=no", device, prompt=True)
+            new = header(device)
+            added = set(new["keyslots"]) - {slot}
+            require(len(added) == 1 and len(new["tokens"]) == 1
+                    and new["keyslots"].get(slot) == old["keyslots"][slot], "enrollment-ownership-uncertain")
+            token_id, token = next(iter(new["tokens"].items()))
+            new_slot = added.pop()
+            require(NUMBER.fullmatch(new_slot) and NUMBER.fullmatch(token_id)
+                    and token["type"] == "systemd-tpm2" and token["keyslots"] == [new_slot],
+                    "enrollment-ownership-uncertain")
+            tagged = dict(token)
+            tagged[TAG] = {"generation": rec["generation"], "mode": mode, "recovery": slot}
+            rec.update(slot=new_slot, token=token_id, token_orig=digest(encode(token)),
+                       token_tagged=digest(encode(tagged)))
+            save(rec, "enrolling")
+            run("cryptsetup", "open", "--type", "luks2", "--batch-mode", "--test-passphrase",
+                "--token-only", "--token-id", token_id, "--key-slot", new_slot, device)
+            # Keep the journal ahead of the final, single LUKS commit.
+            save(rec, "armed")
+            run("cryptsetup", "token", "import", "--token-replace", "--token-id", token_id,
+                "--json-file", "-", device, data=encode(tagged))
+            run("sync", device)
+            require(header(device)["tokens"].get(token_id) == tagged, "enrollment-commit-unverified")
+        except (OSError, Refusal, ValueError, KeyError, KeyboardInterrupt):
+            save(rec, "enrolling" if "slot" in rec else rec["phase"])
+            revoke(rec, device)
+            rollback(rec)
+            raise
+
+
+def undo(uid):
+    with transaction():
+        rec = load()
+        if rec is None:
+            return
+        require(rec["uid"] == uid, "other-account")
+        identity, _, device = root_mapping()
+        require(identity == rec["uuid"], "wrong-disk")
+        verify_passphrase(device, rec["recovery"])
+        pending = rec["phase"] in {"installing", "enrolling"}
+        rec["restore"] = rec.get("restore", pending)
+        save(rec, "disarming")
+        revoke(rec, device)
+        if rec["restore"]:
+            rollback(rec)
+        else:
+            cleanup(rec)
+
+
+def greeter_login():
+    config = GREETER_CONFIG
+    try:
+        with transaction():
+            rec = load()
+            if rec is None or rec["phase"] != "armed":
+                return config
+            line = f"{BOOT_ID.read_text().strip()} {rec['generation']} {rec['mode']}\n"
+            proof = read(PROOF).decode() if exists(PROOF) else ""
+            identity, _, device = root_mapping()
+            require(identity == rec["uuid"], "wrong-disk")
+            if rec["mode"] == "next":
+                metadata = header(device)
+                if set(metadata["keyslots"]) == {rec["recovery"]} and not metadata["tokens"]:
+                    save(rec, "spent")
+                else:
+                    return config
+            if proof != line or exists(CONSUMED):
+                return config
+            already = os.open(CONSUMED, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            os.close(already)
+            remove(PROOF)
+            base = greeter_base()
+            user = eligible(rec["uid"])
+            require(digest(base) == rec["greeter"] and user == rec["user"], "greeter-changed")
+            session = f'\n[initial_session]\nuser = "{user}"\ncommand = "/usr/bin/start-hyprland"\n'
+            put(LOGIN_CONFIG, base + session.encode(), 0o600)
+            config = LOGIN_CONFIG
+    except (Refusal, OSError, ValueError, KeyError):
+        print(f"{TAG}: normal login", file=sys.stderr)
+    return config
+
+
+def main():
+    verb, *args = sys.argv[1:]
+    if verb == "status" and len(args) == 2:
+        try:
+            print(status(args[0], int(args[1])))
+        except (Refusal, OSError, ValueError, KeyError):
+            print("unknown journal-unreadable - false")
+        return
+    require(os.geteuid() == 0, "root-required")
+    if verb == "greetd" and not args:
+        config = greeter_login()
+        os.execve("/usr/bin/greetd", ("/usr/bin/greetd", "--config", str(config)), ENV)
+    require(verb in {"apply", "undo"} and len(args) == (2 if verb == "apply" else 1),
+            "request-invalid")
+    uid = int(args[0])
+    require(uid > 0 and os.isatty(0), "terminal-required")
+    if verb == "apply":
+        apply(uid, args[1])
+    else:
+        undo(uid)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refusal as problem:
+        print(f"{TAG}: refused: {problem}", file=sys.stderr)
+        sys.exit(1)
+    except (OSError, ValueError, KeyError, KeyboardInterrupt):
+        print(f"{TAG}: refused: incomplete-operation", file=sys.stderr)
+        sys.exit(1)
