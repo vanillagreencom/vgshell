@@ -508,6 +508,7 @@ function unattendedRestartActions(ctx, check) {
         ["always needs a saved choice and an apply", off, "always", ["apply", "unattended-restart", "always"]],
         ["an active grant offers Off", armed, "always", ["undo", "unattended-restart"]],
         ["an interrupted transaction offers Off", { ...armed, reason: "reconcile", value: null }, "", ["undo", "unattended-restart"]],
+        ["a used grant offers Off", { ...armed, reason: "spent" }, "", ["undo", "unattended-restart"]],
         ["an unlisted choice opens nothing", off, "three", null],
         ["an unsupported boot opens nothing", { ...off, state: "absent", reason: "unsupported" }, "", null],
         ["always never becomes the implicit default", { ...off, values: ["always"] }, "", null]

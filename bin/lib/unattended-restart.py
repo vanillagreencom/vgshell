@@ -182,13 +182,14 @@ def status(prefix, uid):
     rec = load()
     if rec is not None and rec["uid"] != uid:
         return "denied other-account - true"
-    if rec is None or rec["phase"] == "spent":
+    if rec is None:
         try:
             installed()
         except Refusal:
             return "denied install-untrusted - true"
         return "needed off - true"
-    reason = "armed" if rec["phase"] == "armed" else "reconcile"
+    # A used grant still leaves the greetd wrapper and the hook; Off removes them.
+    reason = {"armed": "armed", "spent": "spent"}.get(rec["phase"], "reconcile")
     return f"ready {reason} {rec['mode']} true"
 
 
@@ -220,6 +221,15 @@ def root_mapping():
             and stat.S_ISBLK(device.stat().st_mode), "root-mapping-unsupported")
     require(run("cryptsetup", "luksUUID", device).decode().strip() == identity, "wrong-disk")
     return identity, name, device
+
+
+def journal_disk(rec):
+    # Off names the disk from its journal, so a later edit of the boot
+    # arguments cannot strand the key it added.
+    device = (Path("/dev/disk/by-uuid") / rec["uuid"]).resolve(strict=True)
+    require(stat.S_ISBLK(device.stat().st_mode)
+            and run("cryptsetup", "luksUUID", device).decode().strip() == rec["uuid"], "wrong-disk")
+    return device
 
 
 def header(device):
@@ -337,6 +347,50 @@ def loadable(path):
         return False
 
 
+def managed_entry(section, identity, name):
+    """The (kernel, image) of a Limine entry in exactly the shape apply rebuilds, else None."""
+    options = {}
+    for line in section.splitlines():
+        key, separator, value = line.strip().partition(":")
+        if separator:
+            options.setdefault(key.lower(), []).append(value.strip())
+    parameters = options.get("cmdline", options.get("kernel_cmdline", []))
+    kernel = options.get("path", options.get("kernel_path", []))
+    modules = options.get("module_path", [])
+    if (options.get("protocol") != ["linux"] or len(parameters) != 1
+            or len(kernel) != 1 or len(modules) != 1
+            or not re.fullmatch(r"boot\(\):/vmlinuz-[a-zA-Z0-9_.+-]+", kernel[0])
+            or not re.fullmatch(r"boot\(\):/[a-zA-Z0-9_.+-]+\.img", modules[0])):
+        return None
+    try:
+        if cmdline(shlex.split(parameters[0])) != (identity, name):
+            return None
+    except (Refusal, ValueError):
+        return None
+    return Path("/boot") / kernel[0].split("/")[-1], Path("/boot") / modules[0].split("/")[-1]
+
+
+def boot_entries(text, identity, name):
+    # Every entry that names this root must be one of the two images apply
+    # rebuilds: any other boots a stock image whose systemd-cryptsetup would
+    # use the TPM token without using up the grant.
+    matches = []
+    for section in re.split(r"(?m)^/+[^\n]+\n", text)[1:]:
+        entry = managed_entry(section, identity, name)
+        if entry is not None:
+            matches.append(entry)
+        elif identity in section.lower():
+            raise Refusal("boot-entry-unmanaged")
+    main = {(kernel, image) for kernel, image in matches if "fallback" not in image.name}
+    require(len(main) == 1, "boot-entry-ambiguous")
+    kernel, image = main.pop()
+    fallback = {other for candidate, other in matches if candidate == kernel and other != image}
+    require(len(fallback) == 1, "passphrase-boot-entry-missing")
+    fallback = fallback.pop()
+    require(set(matches) <= {(kernel, image), (kernel, fallback)}, "boot-entry-unmanaged")
+    return kernel, image, fallback
+
+
 def boot_image(identity, name):
     require(Path("/sys/firmware/efi").is_dir()
             and Path("/sys/class/tpm/tpm0/tpm_version_major").read_text().strip() == "2",
@@ -355,37 +409,7 @@ def boot_image(identity, name):
     config_paths = [path for path in (Path("/boot/limine.conf"), Path("/boot/limine/limine.conf"))
                     if exists(path)]
     require(len(config_paths) == 1, "boot-menu-unsupported")
-    sections = re.split(r"(?m)^/+[^\n]+\n", read(config_paths[0]).decode())
-    matches = []
-    for section in sections[1:]:
-        options = {}
-        for line in section.splitlines():
-            key, separator, value = line.strip().partition(":")
-            if separator:
-                options.setdefault(key.lower(), []).append(value.strip())
-        if options.get("protocol") != ["linux"]:
-            continue
-        parameters = options.get("cmdline", options.get("kernel_cmdline", []))
-        if len(parameters) != 1:
-            continue
-        try:
-            if cmdline(shlex.split(parameters[0])) != (identity, name):
-                continue
-        except (Refusal, ValueError):
-            continue
-        kernel = options.get("path", options.get("kernel_path", []))
-        images = [value for value in options.get("module_path", [])
-                  if re.fullmatch(r"boot\(\):/[a-zA-Z0-9_.+-]+\.img", value)]
-        if (len(kernel) != 1 or not re.fullmatch(r"boot\(\):/vmlinuz-[a-zA-Z0-9_.+-]+", kernel[0])
-                or len(images) != 1):
-            continue
-        matches.append((Path("/boot") / kernel[0].split("/")[-1], Path("/boot") / images[0].split("/")[-1]))
-    main = {(kernel, image) for kernel, image in matches if "fallback" not in image.name}
-    require(len(main) == 1, "boot-entry-ambiguous")
-    kernel, image = main.pop()
-    fallback = {other for candidate, other in matches if candidate == kernel and other != image}
-    require(len(fallback) == 1, "passphrase-boot-entry-missing")
-    fallback = fallback.pop()
+    kernel, image, fallback = boot_entries(read(config_paths[0]).decode(), identity, name)
     require(fallback.is_file(), "passphrase-boot-entry-missing")
     kernel_image = Path("/usr/lib/modules") / os.uname().release / "vmlinuz"
     require(file_hash(kernel) == file_hash(kernel_image), "running-kernel-mismatch")
@@ -487,15 +511,15 @@ def rollback(rec):
     for kind, image in rec.get("images", {}).items():
         path, backup = Path(image["path"]), IMAGES[kind][0]
         current = file_hash(path)
-        if current not in {image["old"], image["new"]}:
-            # A power cut can leave vfat's /boot with an empty or truncated
-            # image at this path. Restoring the backup over one that no
-            # longer loads replaces no working image; any other image stops.
-            require(not loadable(path), "boot-image-changed")
-        if current != image["old"]:
-            require(file_hash(backup) == image["old"], "boot-backup-changed")
-            copy(path, backup)
-            os.sync()
+        # A later mkinitcpio run supersedes the published image; its hook is
+        # inert once the token is revoked, so it stays. A power cut can leave
+        # vfat's /boot with an empty or truncated image, which the backup
+        # replaces.
+        if current == image["old"] or (current != image["new"] and loadable(path)):
+            continue
+        require(exists(backup) and file_hash(backup) == image["old"], "boot-backup-changed")
+        copy(path, backup)
+        os.sync()
     cleanup(rec)
 
 
@@ -528,13 +552,10 @@ def apply(uid, mode):
     with transaction():
         prior = load()
         require(prior is None or prior["uid"] == uid, "other-account")
+        require(prior is None, "turn-off-before-rearming")
         identity, name, device = root_mapping()
         old = header(device)
         slot = recovery_slot(device, old)
-        if prior is not None:
-            require(prior["phase"] == "spent" and prior["uuid"] == identity,
-                    "turn-off-before-rearming")
-            cleanup(prior)
         kernel, images = boot_image(identity, name)
         paths = installed_paths(identity, name)
         rec = {
@@ -568,12 +589,13 @@ def apply(uid, mode):
             save(rec, "enrolling")
             run("cryptsetup", "open", "--type", "luks2", "--batch-mode", "--test-passphrase",
                 "--token-only", "--token-id", token_id, "--key-slot", new_slot, device)
-            # Keep the journal ahead of the final, single LUKS commit.
-            save(rec, "armed")
+            # The journal reads armed only once the header shows the tag the
+            # boot step needs; an interruption before that reads reconcile.
             run("cryptsetup", "token", "import", "--token-replace", "--token-id", token_id,
                 "--json-file", "-", device, data=encode(tagged))
             run("sync", device)
             require(header(device)["tokens"].get(token_id) == tagged, "enrollment-commit-unverified")
+            save(rec, "armed")
         except (OSError, Refusal, ValueError, KeyError, KeyboardInterrupt):
             save(rec, "enrolling" if "slot" in rec else rec["phase"])
             revoke(rec, device)
@@ -587,8 +609,7 @@ def undo(uid):
         if rec is None:
             return
         require(rec["uid"] == uid, "other-account")
-        identity, _, device = root_mapping()
-        require(identity == rec["uuid"], "wrong-disk")
+        device = journal_disk(rec)
         verify_passphrase(device, rec["recovery"])
         pending = rec["phase"] in {"installing", "enrolling"}
         rec["restore"] = rec.get("restore", pending)
@@ -644,7 +665,9 @@ def main():
     require(os.geteuid() == 0, "root-required")
     if verb == "greetd" and not args:
         config = greeter_login()
-        os.execve("/usr/bin/greetd", ("/usr/bin/greetd", "--config", str(config)), ENV)
+        # Without the greeter step's config greetd starts with its own.
+        options = ("--config", str(config)) if exists(config) else ()
+        os.execve("/usr/bin/greetd", ("/usr/bin/greetd", *options), ENV)
     require(verb in {"apply", "undo"} and len(args) == (2 if verb == "apply" else 1),
             "request-invalid")
     uid = int(args[0])

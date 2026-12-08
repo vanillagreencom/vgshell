@@ -132,7 +132,9 @@
 #                        choice or null, `values` and `present`, whether the
 #                        boot setup has UEFI, a TPM 2 and mkinitcpio. Its
 #                        reason `reconcile` means an interrupted apply or
-#                        undo that undo repairs
+#                        undo that undo repairs, and `spent` a used next
+#                        restart whose files undo removes. Undo of the
+#                        greeter refuses while this step's journal exists
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
 #   voxtype-engine       `voxtype setup onnx --enable`; undo disables ONNX
@@ -2229,6 +2231,9 @@ greeter_deferred_text="greetd still runs the VGS login screen, so /etc/pam.d/vgs
 
 undo_greeter() {
   local rm rmdir systemctl file dir entry key keep="" reload="" text
+  # unattended-restart's greetd drop-in names the greeter's configuration.
+  [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
+    refuse 1 "dependent=unattended-restart step=greeter" "Turn off unattended restart first"
   program rm rm
   program rmdir rmdir
   program systemctl systemctl

@@ -923,6 +923,43 @@ check "replacing an armed choice names its state" out_has "vgs-system: refused: 
 check "a refused replacement authorizes no sudo" no_sudo
 cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
 
+# Every Limine entry that names the root disk must be one of the two images
+# apply rebuilds; any other would boot a stock image that unlocks with the
+# TPM key without using it up. The owner's own classifier reads each menu:
+# the two managed entries, then one more entry from the table.
+unattended_entries() { # MENU_FILE: the classifier's pair, or its refusal key
+  python3 -I - "$unattended_lib" "$1" <<'PYENTRIES'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
+owner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(owner)
+try:
+    kernel, image, fallback = owner.boot_entries(open(sys.argv[2]).read(), "11111111-2222-3333-4444-555555555555", "root")
+    print("ok", kernel.name, image.name, fallback.name)
+except owner.Refusal as refusal:
+    print("refused", refusal)
+PYENTRIES
+}
+root_args='rd.luks.name=11111111-2222-3333-4444-555555555555=root rd.luks.uuid=11111111-2222-3333-4444-555555555555 root=/dev/mapper/root rw'
+menu_entry() { # TITLE KERNEL MODULE_LINES CMDLINE
+  printf '/%s\n    protocol: linux\n    kernel_path: boot():/%s\n%b    cmdline: %s\n' "$1" "$2" "$3" "$4"
+}
+while IFS='|' read -r name kernel modules args want; do
+  {
+    printf 'timeout: 2\n'
+    menu_entry main vmlinuz-linux '    module_path: boot():/initramfs-linux.img\n' "$root_args"
+    menu_entry recovery vmlinuz-linux '    module_path: boot():/initramfs-linux-fallback.img\n' "$root_args"
+    [[ -z $kernel ]] || menu_entry extra "$kernel" "$modules" "${args//ROOT/$root_args}"
+  } >"$tmp/limine.conf"
+  check "boot menu with $name reads $want" test "$(unattended_entries "$tmp/limine.conf")" == "$want"
+done <<'MENUS'
+the two managed entries only||||ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
+another disk's entry|vmlinuz-linux|    module_path: boot():/other.img\n|rd.luks.uuid=99999999-8888-7777-6666-555555555555 rw|ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
+a same-root entry with a microcode module|vmlinuz-linux|    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n|ROOT|refused boot-entry-unmanaged
+a same-root entry with rd.luks.options|vmlinuz-linux|    module_path: boot():/initramfs-linux.img\n|ROOT rd.luks.options=discard|refused boot-entry-unmanaged
+a same-root fallback of another kernel|vmlinuz-linux-lts|    module_path: boot():/initramfs-linux-lts-fallback.img\n|ROOT|refused boot-entry-unmanaged
+MENUS
+
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
 check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive absent unit-missing needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
@@ -1636,6 +1673,15 @@ check "the shipped PAM service holds the login stack and the keyring" test "$(gr
 # The plugin copies the theme into the directory the step makes.
 plugin_theme_dir() { "$node_bin" -e 'const { load } = require(process.argv[1]); process.stdout.write(load(process.argv[2]).THEME_DIR)' "$repo/bin/lib/qml-library.js" "$repo/shell/plugins/vgs.greeter/GreeterLogic.js"; }
 check "the plugin's theme directory is the step's" test "$(plugin_theme_dir)" == "/var/lib/vgshell/greeter/theme"
+
+# unattended-restart's greetd drop-in names the greeter's configuration, so
+# greeter undo waits for that step's Off.
+rm -f -- "${tmp:?}/sudo.log"
+printf '{}\n' >"$records/unattended-restart.json"
+run "greeter undo refuses while unattended restart is set up" 1 "vgs-system: refused: dependent=unattended-restart step=greeter" undo greeter
+check "the refused greeter undo authorizes no sudo" no_sudo
+check "the refused greeter undo keeps the greeter's configuration" test -f "$greeter_toml"
+rm -f -- "${records:?}/unattended-restart.json"
 
 # undo removes what VGS wrote and made, disables greetd it enabled, reloads.
 rm -f -- "${tmp:?}/sudo.log"

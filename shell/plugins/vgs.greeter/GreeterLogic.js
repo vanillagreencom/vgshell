@@ -506,6 +506,8 @@ function unattendedRestartState(step, choices, saved) {
     if (!step) return null;
     if (step.reason === "reconcile")
         return { tone: "danger", text: "Setup interrupted", hint: "Turn this off to restore both password prompts", action: "off" };
+    if (step.state === "ready" && step.reason === "spent")
+        return { tone: "info", text: "Used at a restart", hint: "Turn this off before choosing it again", action: "off" };
     if (step.state === "ready" && step.reason === "armed" && Object.prototype.hasOwnProperty.call(RESTART_LABELS, step.value))
         return { tone: "ok", text: step.value === "next" ? "Set for next restart" : "Set for every restart",
             hint: RESTART_RISK, action: "off" };
