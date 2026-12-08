@@ -116,6 +116,23 @@
 #                        session, and `systemctl set-default graphical.target` while
 #                        another target is the default, since only graphical.target
 #                        starts a display manager
+#   unattended-restart   `next` or `always`: lib/unattended-restart.py, root's
+#                        own transaction, enrolls a TPM 2 key bound to SHA-256
+#                        PCR 7 in a new LUKS2 slot of the root disk, adds an
+#                        initramfs hook that tries only that token before
+#                        the passphrase prompt, and wraps greetd so it signs
+#                        the caller in once after this boot's managed unlock.
+#                        `next` wipes the slot in the initramfs before root
+#                        mounts. It runs under a fresh sudo authorization and
+#                        asks for the disk passphrase, and never edits the
+#                        passphrase slot. Undo removes only the slot, token
+#                        and files its journal,
+#                        /var/lib/vgshell/system/unattended-restart.json,
+#                        names. The JSON reading adds `value`, the armed
+#                        choice or null, `values` and `present`, whether the
+#                        boot setup has UEFI, a TPM 2 and mkinitcpio. Its
+#                        reason `reconcile` means an interrupted apply or
+#                        undo that undo repairs
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
 #   voxtype-engine       `voxtype setup onnx --enable`; undo disables ONNX
@@ -424,10 +441,10 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
-declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
+declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore' [unattended-restart]='next always')
 declare -A logind_property=([power-key]=HandlePowerKey [lid-switch]=HandleLidSwitch)
 declare -A logind_default=([power-key]=poweroff [lid-switch]=suspend)
 action_value=
@@ -474,6 +491,9 @@ declare -A step_description=(
   [undo:dns-google]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:dns-custom]='Use the DNS servers you typed on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose them again.'
   [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
+  [apply:unattended-restart]='Unlock the disk with the security chip in this computer and sign you in at the next restart only. That start removes the chip key before the disk is used, so later restarts ask for both passwords again. Your disk passphrase keeps working.'
+  [apply:unattended-restart:always]='Unlock the disk with the security chip in this computer and sign you in at every restart until you turn this off. While this is on, someone with the whole computer can start their own system and read the disk. Your disk passphrase keeps working.'
+  [undo:unattended-restart]='Turn off unattended restart. This removes the security chip key and the automatic sign-in VGS added, so the disk passphrase and login prompts return. Your disk passphrase keeps working.'
   [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
   [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
 )
@@ -1659,12 +1679,35 @@ probe_hotspot() {
   esac
 }
 
+# The step's journal and boot setup belong to lib/unattended-restart.py,
+# whose one-line reading is `<state> <reason> <value|-> <present>`. Each
+# word is checked against the table, so no reading becomes a command.
+unattended_journal="$record_dir/unattended-restart.json"
+probe_unattended_restart() {
+  local python reading state reason value present extra
+  probe_value= probe_present=null
+  python="$(command -v python3)" || { set_probe absent python-missing; return; }
+  reading="$("$python" -I "$lib_dir/unattended-restart.py" status "$prefix" "$uid" 2>/dev/null)" ||
+    { set_probe unknown probe-failed; return; }
+  read -r state reason value present extra <<<"$reading"
+  case "$state" in ready|needed|denied|absent|unknown) ;; *) set_probe unknown probe-malformed; return ;; esac
+  if [[ ! $reason =~ ^$lower($lower|-){0,39}$ || -n $extra || ($present != true && $present != false) ]] ||
+    ! { [[ $value == - ]] || value_valid unattended-restart "$value"; }; then
+    set_probe unknown probe-malformed
+    return
+  fi
+  [[ $value == - ]] || probe_value="$value"
+  probe_present="$present"
+  set_probe "$state" "$reason"
+}
+
 probe() { # STEP
   case "$1" in
     apple-displays) probe_apple_displays ;;
     disk-sleep) probe_disk_sleep ;;
     wake-sources) probe_wake_sources ;;
     power-key|lid-switch) probe_logind "$1" ;;
+    unattended-restart) probe_unattended_restart ;;
     i2c-dev) probe_i2c_dev ;;
     service-bluetooth|service-tailscaled) unit_of "$1"; probe_service "$unit" ;;
     service-cups) probe_cups ;;
@@ -2926,6 +2969,82 @@ tailscale_transaction() { # apply|undo STEP
   return "$result"
 }
 
+# The disk and login change is one root transaction, owned by
+# lib/unattended-restart.py: it keeps its journal ahead of every write and
+# reads the disk passphrase itself, so it needs this terminal. The sudo
+# authorization is always fresh, never joined to an outer session's, since
+# Apply and Off change how the computer unlocks.
+unattended_transaction() { # apply|undo [MODE]
+  local verb="$1" choice="${2-}" python lib answer=0 result=0 lock key commands=()
+  program python python3
+  lib="$lib_dir/unattended-restart.py"
+  key="$verb:unattended-restart"
+  [[ $choice != always ]] || key+=":always"
+  if [[ $verb == apply ]]; then
+    commands=("sudo$(printf ' %q' "$python" -I "$lib" apply "$uid" "$choice")"
+      "It asks for the disk passphrase, then runs: cryptsetup open --test-passphrase on the passphrase slot,"
+      "mkinitcpio --generate of a staged boot image, kept beside a copy of the one it replaces,"
+      "systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7:sha256 on the root disk, cryptsetup token import, systemctl daemon-reload."
+      "On failure it removes the key it added and restores the boot image.")
+  else
+    commands=("sudo$(printf ' %q' "$python" -I "$lib" undo "$uid")"
+      "It asks for the disk passphrase, then runs: cryptsetup open --test-passphrase on the passphrase slot,"
+      "systemd-cryptenroll --wipe-slot=<the slot its journal names>, and removes only the files its journal names, then systemctl daemon-reload.")
+  fi
+  source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
+  vgs_tui_step "${step_description[$key]}"
+  vgs_tui_text 'This transaction runs as root:'
+  vgs_tui_commands "${commands[@]}"
+  VGS_TUI_UNATTENDED="" vgs_tui_confirm "Run this disk unlock change as root?" || answer=$?
+  case "$answer" in
+    0) ;;
+    1) refuse 1 "declined=$verb step=unattended-restart" "No change made." ;;
+    *) exit "$answer" ;;
+  esac
+  unset VGS_TUI_SUDO_SESSION
+  vgs_tui_sudo_session start || refuse 1 "sudo=not-authorized"
+  # A terminal signal reaches the transaction too, which rolls back or
+  # leaves its journal for undo; keep the sudo session until it ends.
+  trap ':' HUP INT TERM
+  if [[ $verb == apply ]]; then
+    sudo -- "$python" -I "$lib" apply "$uid" "$choice" </dev/tty || result=$?
+  else
+    sudo -- "$python" -I "$lib" undo "$uid" </dev/tty || result=$?
+  fi
+  trap - HUP INT TERM
+  vgs_tui_sudo_session end
+  ((result == 0)) || refuse 1 "transaction=failed step=unattended-restart verb=$verb exit=$result"
+}
+
+verb_apply_unattended() { # MODE
+  probe unattended-restart
+  case "$probe_state" in
+    needed) ;;
+    ready)
+      [[ $probe_reason == armed && $probe_value == "$1" ]] ||
+        refuse 1 "state=ready reason=$probe_reason step=unattended-restart" "turn unattended restart off before choosing again"
+      printf 'ok system=unattended-restart state=ready\n'
+      return ;;
+    *) refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart" ;;
+  esac
+  unattended_transaction apply "$1"
+  probe unattended-restart
+  [[ $probe_state == ready && $probe_reason == armed && $probe_value == "$1" ]] ||
+    refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart"
+  printf 'ok system=unattended-restart state=ready\n'
+}
+
+verb_undo_unattended() {
+  if [[ ! -e $unattended_journal && ! -L $unattended_journal ]]; then
+    printf 'ok system=unattended-restart state=untouched\n'
+    return
+  fi
+  unattended_transaction undo
+  [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
+    refuse 1 "state=reconcile reason=journal-kept step=unattended-restart"
+  printf 'ok system=unattended-restart state=undone\n'
+}
+
 # ---------------------------------------------------------------- verbs
 
 json_status() {
@@ -2953,8 +3072,8 @@ json_status() {
 # (nixos_snippet). NetworkManager's absence stays absent: the DNS lines do
 # not install it.
 nixos_grants() { # STEP
+  [[ $1 != tailscale-account-add && $1 != wifi-hotspot && $1 != unattended-restart ]] || return 1
   if [[ -n ${step_values[$1]-} && $probe_state == ready ]]; then return 0; fi
-  [[ $1 != tailscale-account-add && $1 != wifi-hotspot ]] || return 1
   [[ $probe_state != needed ]] || return 0
   case "$1 $probe_state $probe_reason" in
     "service-"*" absent unit-missing") return 0 ;;
@@ -2997,6 +3116,7 @@ verb_status() { # [--json]
 
 verb_apply() { # STEP [VALUE]
   local step="$1"
+  if [[ $step == unattended-restart ]]; then verb_apply_unattended "$2"; return; fi
   if [[ -n ${step_values[$step]-} ]]; then verb_apply_value "$step" "$2"; return; fi
   probe "$step"
   case "$probe_state" in
@@ -3078,6 +3198,7 @@ verb_apply_value() { # STEP VALUE
 
 verb_undo() { # STEP
   local step="$1"
+  if [[ $step == unattended-restart ]]; then verb_undo_unattended; return; fi
   detect_or_refuse
   if [[ $detected_system == nix ]]; then
     printf 'ok system=%s skipped=nixos-config\n' "$step"

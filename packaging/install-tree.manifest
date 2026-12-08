@@ -39,6 +39,7 @@ f share/vgshell/bin/lib/theme-render.js
 f share/vgshell/bin/lib/theme-select.js
 f share/vgshell/bin/lib/tmpfiles.d/vgs-sudo-grant.conf
 f share/vgshell/bin/lib/tui.sh
+f share/vgshell/bin/lib/unattended-restart.py
 f share/vgshell/bin/lib/voxtype.py
 f share/vgshell/bin/lib/voxtype.sh
 f share/vgshell/bin/lib/xkb-keys.py
@@ -75,6 +76,8 @@ f share/vgshell/config/system/kill-switch/vgs-kill-switch.service
 f share/vgshell/config/system/udev/60-vgs-apple-displays.rules
 f share/vgshell/config/system/udev/69-vgs-disk-sleep.rules
 f share/vgshell/config/system/udev/90-vgs-wake.rules
+f share/vgshell/config/system/unattended-restart/boot
+f share/vgshell/config/system/unattended-restart/mkinitcpio
 f share/vgshell/config/voxtype/config.toml
 f share/vgshell/config/voxtype/sounds/bloop/LICENSE
 f share/vgshell/config/voxtype/sounds/bloop/error.wav

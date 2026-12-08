@@ -27,7 +27,9 @@ GATE = Path("/etc/initcpio/vgs-unattended-restart")
 HOOK = Path("/etc/initcpio/install/vgs-unattended-restart")
 CONFIG = Path("/etc/mkinitcpio.conf.d/99-vgs-unattended-restart.conf")
 GREETER_DIR = Path("/etc/systemd/system/greetd.service.d")
-GREETER_DROP = GREETER_DIR / "90-vgs-unattended-restart.conf"
+# systemd applies drop-ins in file name order (systemd.unit(5)), so this
+# one replaces the ExecStart of the greeter step's vgs.conf.
+GREETER_DROP = GREETER_DIR / "zz-vgs-unattended-restart.conf"
 GREETER_CONFIG = Path("/etc/greetd/vgshell.toml")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 PROOF = Path("/run/vgs-unattended-restart")
@@ -171,11 +173,13 @@ def status(prefix, uid):
     if prefix:
         return "unknown boot-setup-unverified - false"
     rec = load()
-    if rec is None:
-        return "needed off - true"
-    if rec["uid"] != uid:
+    if rec is not None and rec["uid"] != uid:
         return "denied other-account - true"
-    if rec["phase"] == "spent":
+    if rec is None or rec["phase"] == "spent":
+        try:
+            installed()
+        except Refusal:
+            return "denied install-untrusted - true"
         return "needed off - true"
     reason = "armed" if rec["phase"] == "armed" else "reconcile"
     return f"ready {reason} {rec['mode']} true"
@@ -280,7 +284,15 @@ def installed_paths(identity, name):
             "ExecStart=/usr/bin/bash -p /usr/lib/vgs-unattended-restart\n"
         ).encode(),
         GATE / "before-root.conf": f"[Unit]\nRequires={unit}\nAfter={unit}\n".encode(),
-        GATE / "before-cryptsetup.conf": f"[Unit]\nRequires={unit}\nAfter={unit}\n".encode(),
+        # systemd-cryptsetup tries the LUKS2 token plugins before it asks
+        # unless this variable is off (src/cryptsetup/cryptsetup.c
+        # use_token_plugins and docs/ENVIRONMENT.md in systemd), so
+        # restart.service stays the only TPM unlock, and a declined or
+        # discarded attempt reaches the passphrase prompt.
+        GATE / "before-cryptsetup.conf": (
+            f"[Unit]\nRequires={unit}\nAfter={unit}\n"
+            "[Service]\nEnvironment=SYSTEMD_CRYPTSETUP_USE_TOKEN_MODULE=0\n"
+        ).encode(),
         GATE / "cryptsetup-dropin": f"/etc/systemd/system/{crypt}.d/{TAG}.conf\n".encode(),
         GREETER_DROP: (
             "[Service]\nExecStart=\n"
@@ -292,12 +304,16 @@ def installed_paths(identity, name):
 def clean_files(rec):
     for pathname, expected in rec["files"].items():
         path = Path(pathname)
-        require(path in {HOOK, CONFIG, GREETER_DROP, *(GATE.iterdir() if exists(GATE) else [])}
-                or path.parent == GATE, "journal-invalid")
+        require(path in {HOOK, CONFIG, GREETER_DROP} or path.parent == GATE, "journal-invalid")
         if exists(path):
             require(file_hash(path) == expected, "system-file-changed")
             remove(path)
     if exists(GATE):
+        # A power cut inside atomic() leaves its private temporary name.
+        staged = tuple(f".{Path(pathname).name}." for pathname in rec["files"])
+        for path in GATE.iterdir():
+            if path.name.startswith(staged) and path.is_file() and not path.is_symlink():
+                remove(path)
         GATE.rmdir()
         sync_dir(GATE.parent)
 
@@ -402,11 +418,34 @@ def matches_enrollment(rec, metadata):
             and digest(encode(metadata["tokens"][token])) in (rec["token_orig"], rec["token_tagged"]))
 
 
+def adopt_enrollment(rec, metadata):
+    # An interruption between systemd-cryptenroll and the journal write
+    # leaves one unrecorded slot. Adopt it only in the exact shape this
+    # enrollment makes, beside the unchanged passphrase slot.
+    added = set(metadata["keyslots"]) - {rec["recovery"]}
+    tokens = list(metadata["tokens"].items())
+    recovery = metadata["keyslots"].get(rec["recovery"])
+    require(rec.get("enrolling") is True and len(added) == 1 and len(tokens) == 1
+            and recovery is not None and digest(encode(recovery)) == rec["recovery_keyslot"],
+            "enrollment-ownership-uncertain")
+    slot = added.pop()
+    token_id, token = tokens[0]
+    require(NUMBER.fullmatch(slot) and NUMBER.fullmatch(token_id)
+            and token.get("type") == "systemd-tpm2" and token.get("keyslots") == [slot]
+            and token.get("tpm2-pcrs") == [7] and token.get("tpm2-pcr-bank") == "sha256"
+            and TAG not in token, "enrollment-ownership-uncertain")
+    rec.update(slot=slot, token=token_id, token_orig=digest(encode(token)),
+               token_tagged=digest(encode(token)))
+    save(rec, rec["phase"])
+
+
 def revoke(rec, device):
     metadata = header(device)
-    slot, token = rec.get("slot"), rec.get("token")
     if metadata["tokens"] == {} and set(metadata["keyslots"]) == {rec["recovery"]}:
         return
+    if "slot" not in rec:
+        adopt_enrollment(rec, metadata)
+    slot, token = rec["slot"], rec["token"]
     require(matches_enrollment(rec, metadata), "enrollment-ownership-uncertain")
     run("systemd-cryptenroll", f"--wipe-slot={slot}", device)
     run("sync", device)
@@ -437,8 +476,19 @@ def cleanup(rec):
     remove(RECORD)
 
 
+def installed():
+    # greetd runs this file as root at every start while the setting is on.
+    try:
+        trusted(Path(__file__).resolve())
+        for name in ("boot", "mkinitcpio"):
+            trusted(SOURCE / name)
+    except (OSError, Refusal):
+        raise Refusal("install-untrusted") from None
+
+
 def apply(uid, mode):
     require(mode in MODE, "mode-invalid")
+    installed()
     username = eligible(uid)
     source = greeter_base()
     with transaction():
@@ -456,12 +506,14 @@ def apply(uid, mode):
         rec = {
             "uid": uid, "user": username, "mode": mode, "uuid": identity,
             "generation": uuid.uuid4().hex, "recovery": slot, "image": str(image),
+            "recovery_keyslot": digest(encode(old["keyslots"][slot])),
             "greeter": digest(source), "files": {str(path): digest(data) for path, data in paths.items()},
         }
         save(rec, "installing")
         try:
             install_bridge(rec, paths, kernel, image)
             require(header(device) == old, "luks-header-changed")
+            rec["enrolling"] = True
             save(rec, "enrolling")
             # The empty options explicitly disable the systemd 262 auto policy lookup.
             run("systemd-cryptenroll", "--tpm2-device=auto", "--tpm2-pcrs=7:sha256",

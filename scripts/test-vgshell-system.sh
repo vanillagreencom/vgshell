@@ -897,6 +897,32 @@ check "the unsupported boot setup and untouched undo write nothing" untouched
 check "no unsupported boot operation authorizes sudo" no_sudo
 check "no unsupported boot operation asks for consent" test ! -e "$tmp/gum.log"
 
+# The step's reading from its root transaction's owner is data: each word
+# must be one the table names, or the step reads unknown and offers nothing.
+unattended_lib="$vgs/bin/lib/unattended-restart.py"
+cp -- "$unattended_lib" "$tmp/unattended-restart.py.orig"
+while IFS='|' read -r reading want; do
+  printf 'print(%s)\n' "$(python3 -c 'import sys; print(repr(sys.argv[1]))' "$reading")" >"$unattended_lib"
+  check "unattended restart reading [$reading] reads $want" test "$(step_state unattended-restart)" == "$want"
+done <<'READINGS'
+ready armed always true|ready armed
+needed off - true|needed off
+ready armed sometimes true|unknown probe-malformed
+ready armed next;true true|unknown probe-malformed
+ready Armed next true|unknown probe-malformed
+granted armed next true|unknown probe-malformed
+needed off - maybe|unknown probe-malformed
+needed off - true extra|unknown probe-malformed
+|unknown probe-malformed
+READINGS
+printf 'raise SystemExit(1)\n' >"$unattended_lib"
+check "a failed unattended restart reading reads unknown" test "$(step_state unattended-restart)" == "unknown probe-failed"
+printf 'print("ready armed next true")\n' >"$unattended_lib"
+run_tty "an armed restart choice cannot be replaced by another" 1 apply unattended-restart always
+check "replacing an armed choice names its state" out_has "vgs-system: refused: state=ready reason=armed step=unattended-restart"
+check "a refused replacement authorizes no sudo" no_sudo
+cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
+
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
 check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive absent unit-missing needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
