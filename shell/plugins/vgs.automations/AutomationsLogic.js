@@ -823,7 +823,8 @@ function isAbsolutePath(value) {
 //   schedule          scheduleError's model
 //   timeoutSeconds    TIMEOUT_MIN..TIMEOUT_MAX
 //   catchUp           run a missed occurrence at the next boot or trigger
-//   requiresNetwork   admit a command only after full internet connectivity
+//   requiresNetwork   admit a command only while NetworkManager reads online
+//                     (connectivityState in bin/lib/connectivity.js)
 //   workingDirectory  "" for the home directory, else an absolute path
 //   notifyEveryRun    notify each start and success, not only errors
 function automationError(a, where) {
@@ -1144,9 +1145,9 @@ function recordError(rec, kind) {
 
 // How long after its start a command's name-resolution failure counts as
 // the network not being ready yet. A requiresNetwork command starts as soon
-// as the runner's wait reads Connectivity FULL, so this is the window after
-// FULL as the runner saw it; NetworkManager's FULL can be stale just after
-// a resume, before the resolver answers (px13, 2026-10-30).
+// as the runner's wait reads Connectivity online, so this is the window
+// after that reading as the runner saw it; NetworkManager's reading can be
+// stale just after a resume, before the resolver answers (px13, 2026-10-30).
 var NETWORK_DNS_WINDOW_MS = 60000;
 // The resolver failures a command reports: curl's, which git prints as
 // "fatal: unable to access '<url>': Could not resolve host: github.com"
@@ -1154,29 +1155,28 @@ var NETWORK_DNS_WINDOW_MS = 60000;
 // gai_strerror(EAI_AGAIN).
 var NETWORK_DNS_PHRASES = ["Could not resolve host: ", "Could not resolve hostname ", "Temporary failure in name resolution"];
 
-// The Connectivity readings that prove the host has no internet: NONE,
-// PORTAL and LIMITED. UNKNOWN may mean checks are disabled and proves no
-// outage. https://networkmanager.dev/docs/api/latest/nm-dbus-types.html
-var NM_CONNECTIVITY_OFFLINE = [1, 2, 3];
-
 // A run's outcome and reason from how its command ended: `failed-start`
 // when it never ran, `timeout` when the runner's timer killed it,
 // `succeeded` on exit 0, else `failed`, each with the ending's reason.
 // `context` is { trigger, requiresNetwork, snippet, durationMs, previous,
 // connectivity }: `previous` the automation's newest ended run before this
 // one, or null, and `connectivity` a function that re-checks NetworkManager
-// and returns its Connectivity reading, or null when unreadable. A
+// and returns what its connectivity check saw, "passed", "failed" or
+// "unavailable" (connectivityCheck in bin/lib/connectivity.js). A
 // resolver failure is a failure of an automation that needs the network,
 // on the scheduled trigger (a person at Run now or Test run keeps the
 // failure to act on), whose command exited non-zero by itself within
 // NETWORK_DNS_WINDOW_MS of its start with a snippet line naming one of
 // NETWORK_DNS_PHRASES. A resolver failure is `skipped`: `network-dns` when
-// the newest ended run succeeded, since FULL can be stale just after a
-// resume, else `network-offline` when the re-check reads a value in
-// NM_CONNECTIVITY_OFFLINE. Only that second case calls `connectivity`, at
-// most once. With FULL, UNKNOWN or no reading the failure stands, so a
-// name that never resolves while the internet works alerts on every run
-// but the one after a success.
+// the newest ended run succeeded, since an online reading can be stale
+// just after a resume, else `network-offline` when the re-check failed:
+// NONE, PORTAL or LIMITED. LIMITED admits the run to start, as behind a VPN
+// firewall that blocks the check alone, but there the command's names
+// resolve; a resolver failure under it is an outage with the router up.
+// Only that second case calls `connectivity`, at most once. A check that
+// passed or an unavailable reading keeps the failure, so a name that never
+// resolves while the internet works alerts on every run but the one after
+// a success.
 function outcomeOf(ending, context) {
     if (ending.started !== true) return { outcome: "failed-start", reason: ending.reason };
     if (ending.timedOut === true) return { outcome: "timeout", reason: ending.reason };
@@ -1190,8 +1190,7 @@ function outcomeOf(ending, context) {
     if (!resolver) return failed;
     var previous = context.previous;
     if (previous !== null && previous.outcome === "succeeded") return { outcome: "skipped", reason: "network-dns" };
-    var reading = context.connectivity();
-    return NM_CONNECTIVITY_OFFLINE.indexOf(reading) !== -1 ? { outcome: "skipped", reason: "network-offline" } : failed;
+    return context.connectivity() === "failed" ? { outcome: "skipped", reason: "network-offline" } : failed;
 }
 
 // A run's snippet: the last stderr lines, or the last

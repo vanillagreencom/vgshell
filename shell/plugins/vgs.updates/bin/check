@@ -5,7 +5,10 @@
 # IDs, one source result as each completes, then a snapshot after status.json
 # is replaced. A source that is unused has a null row. A VGS result can also
 # correct an already published AUR count. A source retry keeps the full
-# check's timestamp and the other rows.
+# check's timestamp and the other rows. A whole check that reached no
+# server (UpdatesLogic.unreachedCheck) leaves status.json as it was,
+# publishes no snapshot and exits 1 with `updates-check: refused:
+# check=unreachable` on stderr.
 #
 # NormalizeCheck.js holds the check lock and owns probe processes. A stop
 # waits for the owned groups to end and publishes no terminal snapshot.

@@ -621,10 +621,18 @@ const CASES = {
             ...["", "u 4", '{"type":"u","data":[4]}', '{"type":"s","data":"4"}', '{"type":"u","data":4.5}', '{"type":"u","data":5}', '{"type":"u","data":-1}'].map(reply => [reply, null])
         ];
         for (const [reply, want] of replies) same(Connectivity.nmConnectivity(reply), want);
-        for (const value of [1, 4]) {
+        // The one online rule both consumers read, and what NetworkManager's
+        // own check saw: [reading, state, verdict]. LIMITED alone differs:
+        // it admits work, and its check failed.
+        for (const [value, state, check] of [[0, "unavailable", "unavailable"], [1, "offline", "failed"], [2, "offline", "failed"],
+            [3, "online", "failed"], [4, "online", "passed"], [null, "unavailable", "unavailable"]]) {
+            same(Connectivity.connectivityState(value), state, "the online rule for " + value);
+            same(Connectivity.connectivityCheck(value), check, "the check's verdict for " + value);
+        }
+        for (const [value, state] of [[1, "offline"], [3, "online"], [4, "online"]]) {
             const w = world();
             write(path.join(w.stub, "nm"), String(value));
-            const want = { connectivity: value, outcome: { operation: "get-property", command: "busctl", category: "connectivity", exit: 0, signal: null, timeoutMs: null, detail: "", connectivity: value } };
+            const want = { connectivity: value, state: state, outcome: { operation: "get-property", command: "busctl", category: "connectivity", exit: 0, signal: null, timeoutMs: null, detail: "", connectivity: value } };
             same(Connectivity.readConnectivity(w.env), want);
             const cli = childProcess.spawnSync(process.execPath, [path.join(repo, "bin/lib/connectivity.js")], { env: w.env, encoding: "utf8", timeout: 10000 });
             assert.equal(cli.status, 0, cli.stderr);
@@ -632,12 +640,11 @@ const CASES = {
         }
     },
 
-    "network requirements admit FULL alone and local commands bypass NM"(engine) {
+    "network requirements admit an online reading and local commands bypass NM"(engine) {
         const table = [
             ["0", "unavailable", "connectivity", 0, null, null],
             ["1", "grace", "connectivity", 0, null, null],
             ["2", "grace", "connectivity", 0, null, null],
-            ["3", "grace", "connectivity", 0, null, null],
             ["99", "unavailable", "invalid-reply", 0, null, null],
             ["", "unavailable", "exit", 1, null, null],
             ["kill", "unavailable", "signal", null, "SIGTERM", null],
@@ -649,7 +656,7 @@ const CASES = {
             const runner = startRunner(w, engine, id, "scheduled");
             try {
                 waitFor(() => {
-                    same(runFiles(w).filter(n => n.endsWith(".started.json")), [], "a non-FULL prerequisite never starts a command");
+                    same(runFiles(w).filter(n => n.endsWith(".started.json")), [], "a reading that is not online never starts a command");
                     return listed(w, engine, id).pending?.diagnostic === diagnostic;
                 }, "the pending diagnostic " + value);
                 // nm-reads is an acknowledgement that the production read
@@ -662,7 +669,7 @@ const CASES = {
                 if (category === "connectivity") same(cause.connectivity, Number(value));
                 if (category === "invalid-reply" || category === "exit") assert.ok(cause.detail.length > 0 && cause.detail.length <= 512);
 
-                same([runFiles(w).filter(n => n.includes("@")), calls(w, "notify-send")], [[], []], "non-FULL " + value + " starts and notifies nothing");
+                same([runFiles(w).filter(n => n.includes("@")), calls(w, "notify-send")], [[], []], "reading " + value + " starts and notifies nothing");
                 same([listed(w, engine, id).state, listed(w, engine, id).pending.dueAt], ["waiting", due]);
                 assert.equal(cli(w, engine, ["cancel", id]).stdout, "cancelled=" + id + "\n");
                 same([ended(w, id).outcome, ended(w, id).reason, ended(w, id).durationMs, ended(w, id).exitCode], ["skipped", "cancelled-before-start", 0, null]);
@@ -674,24 +681,29 @@ const CASES = {
             assert.equal(manual(local, engine, localId).status, 0);
             assert.equal(fs.existsSync(path.join(local.stub, "nm-reads")), false, "local work reads no NM property");
         }
-        for (const trigger of ["scheduled", "manual"]) {
-            const { w, id } = networkWorld(engine, { value: "4" });
-            const out = cli(w, engine, ["run", "--" + trigger, id]);
-            assert.equal(out.status, 0, out.stderr);
-            same([ended(w, id).trigger, ended(w, id).outcome], [trigger, "succeeded"]);
-            assert.equal(listed(w, engine, id).pending, null);
+        // FULL with CONNECTED_GLOBAL, and LIMITED, as behind a VPN app's
+        // firewall, with CONNECTED_SITE or GLOBAL: [reading, State].
+        for (const [value, state] of [["4", "70"], ["3", "60"], ["3", "70"]]) {
+            for (const trigger of ["scheduled", "manual"]) {
+                const { w, id } = networkWorld(engine, { value: value });
+                write(path.join(w.stub, "nm-state"), state);
+                const out = cli(w, engine, ["run", "--" + trigger, id]);
+                assert.equal(out.status, 0, out.stderr);
+                same([ended(w, id).trigger, ended(w, id).outcome], [trigger, "succeeded"], "reading " + value + " with State " + state + " admits");
+                assert.equal(listed(w, engine, id).pending, null);
+            }
         }
     },
 
     "network admission refreshes a stale FULL before starting"(engine) {
         const { w, id } = networkWorld(engine, { value: "4" });
-        write(path.join(w.stub, "nm-check"), "3");
+        write(path.join(w.stub, "nm-check"), "2");
         const runner = startRunner(w, engine, id, "scheduled");
         try {
             waitFor(() => {
                 same(runFiles(w).filter(n => n.endsWith(".started.json")), [], "stale FULL never starts a command");
                 return waits(w) >= 1;
-            }, "LIMITED waits after the fresh check");
+            }, "PORTAL waits after the fresh check");
             same([checks(w), listed(w, engine, id).state, calls(w, "notify-send")], [1, "waiting", []]);
             write(path.join(w.stub, "nm-check"), "4");
             write(path.join(w.stub, "nm"), "4");
@@ -813,7 +825,7 @@ const CASES = {
             waitFor(() => waits(w) >= 2, "the next property wait after the wall step");
             same(listed(w, engine, id).pending.diagnostic, "grace");
             clockAt(w, due + 6 * 60000, 60001);
-            write(path.join(w.stub, "nm"), "3");
+            write(path.join(w.stub, "nm"), "1");
             waitFor(() => listed(w, engine, id).pending?.diagnostic === "offline", "active grace expiry");
             same(runFiles(w).filter(n => n.includes("@")), [], "grace expiry grants no offline admission");
             const admittedAt = due + 6 * 60000;
@@ -1534,10 +1546,10 @@ function waits(w) {
 // [label, the case, text in bin/automations, its replacement].
 const CONTROLS = [
     ["readable State retains the wait diagnostic", "a wake timer waits through pre-lease FULL until NM is globally connected", "return outcome.category === \"state\" ? \"not-ready\" : \"unreadable\";", "return \"unreadable\";"],
-    ["wake admission waits for GLOBAL", "a wake timer waits through pre-lease FULL until NM is globally connected", "connectivity === 4 ? networkGlobal(env, reportNetwork)", "connectivity === 4 ? \"ready\""],
+    ["wake admission waits for GLOBAL", "a wake timer waits through pre-lease FULL until NM is globally connected", "state === \"online\" ? networkConnected(env, connectivity, reportNetwork)", "state === \"online\" ? \"ready\""],
     ["old stores acquire the network requirement", "a wake timer waits through pre-lease FULL until NM is globally connected", "converted.push(withKeys(old, { requiresNetwork: true }));", "converted.push(withKeys(old, { requiresNetwork: false }));", "AutomationsLogic.js"],
     ["admission refreshes cached FULL", "network admission refreshes a stale FULL before starting", "const connectivity = recheckConnectivity(id, env, reportNetwork);", "const connectivity = Connectivity.readConnectivity(env).connectivity;"],
-    ["FULL admission cannot be bypassed", "network requirements admit FULL alone and local commands bypass NM", "if (!admission.admit) {", "if (false && !admission.admit) {"],
+    ["FULL admission cannot be bypassed", "network requirements admit an online reading and local commands bypass NM", "if (!admission.admit) {", "if (false && !admission.admit) {"],
     ["sync starts nothing with nothing to schedule", "sync with nothing runs nothing", "if (store.automations.length === 0 && ownedUnits().length === 0 && !fs.existsSync(engineRoot)) {", "if (false) {"],
     ["sync reloads after a unit change", "add writes the units, reloads and enables the timer", "if (removed.length + changed.length > 0) systemctl([\"daemon-reload\"]);", ""],
     ["the units run a copy of the engine", "add writes the units, reloads and enables the timer", "if (fs.existsSync(path.join(dir, \"bin\", \"automations\"))) return dir;", "return PLUGIN_DIR;"],
@@ -1589,7 +1601,7 @@ const CONTROLS = [
     ["the runner judges a DNS failure", "a scheduled network run whose one name does not resolve with the internet up skips once after a success", "requiresNetwork: automation.requiresNetwork === true,", "requiresNetwork: false,"],
     ["a DNS skip ends its unit clean", "a scheduled network run whose one name does not resolve with the internet up skips once after a success", "outcome === \"succeeded\" || outcome === \"skipped\" ? 0 : 1", "outcome === \"succeeded\" ? 0 : 1"],
     ["the judge reads the previous run", "a scheduled network run whose one name does not resolve with the internet up skips once after a success", "previous: previousEnded(id),", "previous: null,"],
-    ["the judge reads connectivity after the command", "scheduled network runs that cannot resolve a name with no internet skip whatever ran before", "connectivity: () => recheckConnectivity(id, env) }", "connectivity: () => null }"],
+    ["the judge reads connectivity after the command", "scheduled network runs that cannot resolve a name with no internet skip whatever ran before", "connectivity: () => Connectivity.connectivityCheck(recheckConnectivity(id, env)) }", "connectivity: () => \"unavailable\" }"],
     ["the runner re-checks before it reads", "scheduled network runs that cannot resolve a name with no internet skip whatever ran before", "const check = Connectivity.networkCall(env, \"call\", ", "const check = { category: \"completed\" } || Connectivity.networkCall(env, \"call\", "],
     ["no scheduler refuses", "with neither scheduler sync refuses", "if (chosen === \"none\") refuse(\"scheduler=none\", \"neither a systemd user manager nor crontab answered\");", ""]
 ];
@@ -1634,8 +1646,8 @@ try {
         controls += 1;
         if (label === "readable State retains the wait diagnostic") console.log("control: readable State collapsed to unreadable rejected by pending-diagnostic assertion");
         if (["wake admission waits for GLOBAL", "old stores acquire the network requirement"].includes(label)) console.log("control: " + label + " rejected by pre-lease command-start assertion");
-        if (label === "admission refreshes cached FULL") console.log("control: cached FULL admission starts the command before the fresh LIMITED check");
-        if (label === "FULL admission cannot be bypassed") console.log("control: FULL admission bypass rejected by non-FULL command-start assertion");
+        if (label === "admission refreshes cached FULL") console.log("control: cached FULL admission starts the command before the fresh PORTAL check");
+        if (label === "FULL admission cannot be bypassed") console.log("control: online admission bypass rejected by the not-online command-start assertion");
         if (label === "cron admission precedes store mutation") console.log("control: late cron admission rejected by unchanged-store assertion after scheduler refusal");
         if (label === "cron add admits the whole prospective store") console.log("control: candidate-only add admission rejected by unchanged-store assertion after scheduler refusal");
     });

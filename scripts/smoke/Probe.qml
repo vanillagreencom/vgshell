@@ -4026,6 +4026,16 @@ Scope {
         function heldStatusSet(key: string, valueJson: string): string {
             return root.heldStatus === null ? "absent" : IpcPages.answer(root.heldStatus.set(key, JSON.parse(valueJson)));
         }
+        // Publish the value WRAPPED_JSON holds under `value`, as
+        // heldStatusSet does, or "no-value". A list goes this way: qs ipc
+        // call strips the brackets of an argument that opens with `[`
+        // (invokeInstanceArgs), so docs/architecture/runtime.md § Process
+        // sends a list inside an object.
+        function heldStatusSetWrapped(key: string, wrappedJson: string): string {
+            const wrapped = JSON.parse(wrappedJson);
+            if (wrapped === null || typeof wrapped !== "object" || !Object.prototype.hasOwnProperty.call(wrapped, "value")) return "no-value";
+            return root.heldStatus === null ? "absent" : IpcPages.answer(root.heldStatus.set(key, wrapped.value));
+        }
         // The first visible, enabled item named `type` under an instance
         // whose `text`, or `label` for an icon button, is `text`, as its
         // box in its window's coordinates, or "absent".

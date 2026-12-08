@@ -382,7 +382,10 @@ Item {
                     : done.code !== 0 ? "exit=" + done.code + " " + line
                     : stream?.error ?? "unparseable check completion";
                 if (checkSource === "") {
-                    if (stream !== null && stream.completed?.length > 0)
+                    // A check that reached no server (bin/check's refusal,
+                    // Logic.unreachedCheck) read nothing to show over the
+                    // kept results.
+                    if (stream !== null && stream.completed?.length > 0 && line !== "updates-check: refused: " + Logic.UNREACHED_CHECK)
                         partialReadings = Logic.completedReadings(stream);
                     checkFailure = failure;
                     failedAt = Date.now();

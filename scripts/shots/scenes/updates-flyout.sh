@@ -34,8 +34,32 @@ updates_flyout_admission() {
   ipc vgs.updates invoke status '' | py_reply 'import json,sys; v=json.load(sys.stdin); print("offline-idle" if v.get("admission")=="offline" and v.get("checking") is False else "pending")'
 }
 
+# The service writes only the status keys that differ from what it last
+# published (UpdatesLogic.statusWrites over its `reported` record), and the
+# flyout fixtures below write the held status behind it. After a mode's
+# fixtures the held status says admission "online" while the service's
+# record still says "offline", so the next mode's offline refresh writes no
+# admission and the status read never sees it. Put the service's own last
+# publication back first, so each key the refresh decides reaches the status.
+# Each value goes inside an object (Probe.qml heldStatusSetWrapped), as
+# docs/architecture/runtime.md § Process sends a list such as `sources` or
+# an empty `rebootNotices`. A failed publication fails the scene in either
+# baseline side, as heldStatusSet's does.
+updates_flyout_status_resync() {
+  local published key value
+  published="$(ipc smoke readInstance service vgs.updates reported | py_reply 'import json,sys
+v=json.load(sys.stdin)
+if not isinstance(v, dict) or not v: sys.exit("the service has published nothing")
+for key, value in v.items(): print(key + "\t" + json.dumps({"value": value}, separators=(",",":")))')" &&
+    [[ $published == *$'\t'* ]] || { fail "the Updates service's published status is unreadable: ${published:-empty}"; return 1; }
+  while IFS=$'\t' read -r key value; do
+    shots_baseline_safety expect "the held Updates status takes back the service's published $key" ok ipc smoke heldStatusSetWrapped "$key" "$value"
+  done <<<"$published"
+}
+
 updates_flyout_open_offline() {
   local connectivity stamp before="$failures" result=0
+  updates_flyout_status_resync && ((failures == before)) || return 1
   connectivity="$("${shell_env[@]}" busctl --system --json=short get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Connectivity | py_reply 'import json,sys; v=json.load(sys.stdin); print(v["data"] if v.get("type")=="u" else "unreadable")')" &&
     [[ $connectivity =~ ^[0-4]$ ]] || { fail "the Updates NetworkManager fixture's Connectivity is unreadable"; return 1; }
   stamp="$(updates_flyout_refresh_stamp)" &&

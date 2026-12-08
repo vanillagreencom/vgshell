@@ -610,8 +610,11 @@ function inputTarget(text, point, keyboardProtected, entries, lookup, executable
 }
 
 // Whether a client is on the screen: drawn (a background group tab is
-// not), on a special workspace some monitor shows, or on the regular
-// workspace its own monitor shows with no special workspace over it.
+// not, nor a window under a fullscreen or maximized one it is not allowed
+// over: Hyprland 0.57.2 lists `visible` as mapped, accepting input and of
+// non-zero alpha, and CWindow::isBlockedByFullscreen blocks input for any
+// fullscreen mode), on a special workspace some monitor shows, or on the
+// regular workspace its own monitor shows with no special workspace over it.
 function onScreen(client, monitors) {
     if (client.visible === false) return false;
     var ws = client.workspace || {};
@@ -653,9 +656,13 @@ function revealTarget(state, addresses, named) {
     return { state: focused && onScreen(target, state.monitors) ? "shown" : "reveal", address: address };
 }
 
-// Whether a raise would bring the floating window at ADDRESS in front, from
-// windowState's clients: another mapped floating client, not hidden, on its
-// workspace or pinned, overlaps it and draws above it. This judges stacking
+// Whether a bar click finds the window at ADDRESS in front, so its toggle
+// hides it, from windowState's clients and monitors: the window is on the
+// screen (onScreen) and no other mapped floating client, not hidden, on
+// its workspace or pinned, overlaps it and draws above it. A window on a
+// workspace no monitor shows, or under a special workspace, is not in
+// front: hiding it would answer the click with nothing to see, so the
+// toggle raises it as a summon does. This judges stacking
 // among windows that are not fullscreen. Hyprland v0.57.0 draws tiled
 // windows, then floating ones in its window list's order, then pinned ones
 // (src/render/Renderer.cpp renderWorkspaceWindows); j/clients prints that
@@ -668,8 +675,8 @@ function revealTarget(state, addresses, named) {
 // Quickshell 0.3.1's HyprlandToplevel
 // (https://quickshell.org/docs/v0.3.1/types/Quickshell.Hyprland/HyprlandToplevel/),
 // so this reads the list's order; revisit if Hyprland changes it.
-// { ok: true, covered } or { ok: false, error }.
-function windowCovered(clients, address) {
+// { ok: true, front } or { ok: false, error }.
+function windowInFront(clients, monitors, address) {
     var want = String(address).toLowerCase();
     var box = function (c) { return { x: c.at && c.at[0], y: c.at && c.at[1], w: c.size && c.size[0], h: c.size && c.size[1] }; };
     var index = -1;
@@ -681,7 +688,15 @@ function windowCovered(clients, address) {
     if (index === -1) return { ok: false, error: "refused: cover=unmapped address=" + want };
     var self = clients[index], own = box(self), key = workspaceKey(self.workspace || {});
     if (!rect(own)) return { ok: false, error: "refused: cover=window-shape address=" + want };
-    if (self.floating !== true) return { ok: true, covered: false };
+    // A pinned floating window follows its monitor and draws above an open
+    // special workspace (Hyprland v0.57.0 renders pinned windows last,
+    // src/render/Renderer.cpp renderWorkspaceWindows), so only its monitor
+    // and its own visibility decide whether it shows.
+    var shown = self.pinned === true
+        ? self.visible !== false && monitors.some(function (m) { return m.id === self.monitor; })
+        : onScreen(self, monitors);
+    if (!shown) return { ok: true, front: false };
+    if (self.floating !== true) return { ok: true, front: true };
     for (var j = 0; j < clients.length; j++) {
         var c = clients[j];
         if (j === index || !c || !c.mapped || c.hidden === true || c.floating !== true) continue;
@@ -691,9 +706,9 @@ function windowCovered(clients, address) {
         if (other.x >= own.x + own.w || own.x >= other.x + other.w || other.y >= own.y + own.h || own.y >= other.y + other.h) continue;
         var above = (c.pinned === true && self.pinned !== true)
             || (c.pinned === true) === (self.pinned === true) && j > index;
-        if (above) return { ok: true, covered: true };
+        if (above) return { ok: true, front: false };
     }
-    return { ok: true, covered: false };
+    return { ok: true, front: true };
 }
 
 // ------------------------------------------------------- keyboard layout

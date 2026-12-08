@@ -9,8 +9,7 @@ function firstLine(text) {
     return String(text || "").split("\n").find(line => line.trim() !== "") || "";
 }
 
-// busctl get-property --json=short emits a typed unsigned scalar. UNKNOWN
-// is a valid reading but grants no admission, as the consumers decide.
+// busctl get-property --json=short emits a typed unsigned scalar.
 // https://networkmanager.dev/docs/api/latest/nm-dbus-types.html
 function nmConnectivity(reply) {
     let doc;
@@ -18,6 +17,40 @@ function nmConnectivity(reply) {
     catch (_e) { return null; }
     return doc !== null && typeof doc === "object" && !Array.isArray(doc)
         && doc.type === "u" && Number.isInteger(doc.data) && doc.data >= 0 && doc.data <= 4 ? doc.data : null;
+}
+
+// The one online rule Updates and Automations read, from a Connectivity
+// reading (NMConnectivityState): "online" for FULL (4) and LIMITED (3),
+// "offline" for NONE (1) and PORTAL (2), and "unavailable" for UNKNOWN (0)
+// or no reading. LIMITED is NetworkManager's own probe failing, which a VPN
+// firewall can cause while the internet works (px13 under NordVPN's app
+// read LIMITED while a fetch of the same check URL answered 200), so it
+// does not prove an outage; a consumer's own reach failure reports a real
+// one. A portal answered that probe with its own page, so the internet is
+// not reachable yet. UNKNOWN may mean checks are off and proves nothing.
+// https://networkmanager.dev/docs/api/latest/nm-dbus-types.html#NMConnectivityState
+function connectivityState(connectivity) {
+    switch (connectivity) {
+    case 3: case 4: return "online";
+    case 1: case 2: return "offline";
+    default: return "unavailable";
+    }
+}
+
+// What NetworkManager's own connectivity check saw, from the same reading:
+// "passed" for FULL (4), "failed" for NONE (1), PORTAL (2) and LIMITED (3),
+// and "unavailable" for UNKNOWN (0) or no reading. It differs from
+// connectivityState in LIMITED alone: a check that failed admits work, since
+// a VPN firewall can block the check by itself, but a command whose own
+// name lookups also fail under it meets a real outage, as when a router is
+// up and its uplink down (Automations' resolver-failure judge, outcomeOf).
+// https://networkmanager.dev/docs/api/latest/nm-dbus-types.html#NMConnectivityState
+function connectivityCheck(connectivity) {
+    switch (connectivity) {
+    case 4: return "passed";
+    case 1: case 2: case 3: return "failed";
+    default: return "unavailable";
+    }
 }
 
 // busctl is the one producer for both the property read and Automations'
@@ -55,13 +88,13 @@ function readConnectivity(env) {
     // jarvis-mbp 0.001 to 0.002 s over three runs; px13 on 2026-11-13,
     // 0.001 s in each of three runs.
     const result = networkCall(env, "get-property", ["org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Connectivity"], 5000);
-    if (result.outcome.category !== "completed") return { connectivity: null, outcome: result.outcome };
+    if (result.outcome.category !== "completed") return { connectivity: null, state: connectivityState(null), outcome: result.outcome };
     const connectivity = nmConnectivity(result.stdout);
     result.outcome.category = connectivity === null ? "invalid-reply" : "connectivity";
     if (connectivity === null) result.outcome.detail = firstLine(result.stdout).slice(0, 512);
     else result.outcome.connectivity = connectivity;
-    return { connectivity, outcome: result.outcome };
+    return { connectivity, state: connectivityState(connectivity), outcome: result.outcome };
 }
 
-module.exports = { nmConnectivity, networkCall, readConnectivity };
+module.exports = { nmConnectivity, connectivityState, connectivityCheck, networkCall, readConnectivity };
 if (require.main === module) process.stdout.write(JSON.stringify(readConnectivity(process.env)) + "\n");

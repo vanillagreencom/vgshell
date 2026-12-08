@@ -4,14 +4,14 @@ import qs.Commons
 import qs.Ui
 import "UpdatesLogic.js" as Logic
 
-// The Updates window: where updates stand, how the last update run ended,
-// one row per source the service
-// published with its count, the packages it lists when opened and its own
-// Update when it has updates, unique details, and a footer with Update all,
-// Refresh and the last run's log. The heading keeps the check time beside
-// the summary, in Timestamp's wording. The title row ends with
-// Package review settings, which opens the Packages page, so
-// the link takes no height from the sources. It draws the
+// The Updates window: where updates stand, a notice banner for a check
+// that failed or could not reach the internet, how the last update run
+// ended, one row per source the service published with its count, the
+// packages it lists when opened and its own Update when it has updates,
+// unique details, and a footer with Update all, Refresh and the last run's
+// log. The heading keeps the check time beside the summary, in Timestamp's
+// wording. The title row ends with the gear that opens Package review
+// settings, so it takes no height from the sources. It draws the
 // status the service publishes and runs nothing itself: Refresh asks the
 // service's `check` through the plugin's own IPC. Retry checks the
 // one package source that timed out. Update all asks
@@ -84,11 +84,31 @@ FocusScope {
 
     implicitWidth: Math.floor(Math.min(Theme.size.panel.lg, OverlayState.room(screen).width))
     // Pane measures content; the native host requests that initial height
-    // and the pane fills the size the compositor gives it after mapping.
-    // Implicit size flows up, assigned size down:
+    // and the pane fills the size the compositor gives it after mapping
+    // (AppWindow). Implicit size flows up, assigned size down:
     // https://quickshell.org/docs/v0.3.1/guide/size-position/.
-    implicitHeight: Math.floor(layout.implicitHeight)
+    // Opening starts a check, so the window maps while one runs, and the
+    // check's notice, which a check that fails or cannot start draws only
+    // once it ends, would push the last sources under the scroll edge.
+    // While a check runs the window also asks for that notice's room, up to
+    // the pane's cap; until a notice fills it, the body keeps it below the
+    // sources. VGS-2863, an open floating window that grows to fit content
+    // arriving after it opens, removes this room.
+    implicitHeight: Math.floor(Math.min(layout.implicitHeight + (root.view.spinning ? noticeRoom.implicitHeight + summary.spacing : 0),
+        layout.maximumHeight))
     focus: true
+
+    // The room of a check notice with one title line and one text line,
+    // the shape of Logic.windowNotice's short titles and endings. Never
+    // shown.
+    Callout {
+        id: noticeRoom
+        visible: false
+        width: layout.contentWidth
+        tone: "warning"
+        title: " "
+        text: " "
+    }
 
     // The sources' cursor, in the body's scrolling content with the rows:
     // the plate under the pointer, as every list's (ListItem.lit).
@@ -110,26 +130,31 @@ FocusScope {
 
         title: "Updates"
         // The title slot's implicit height is its children's rect, and the
-        // row's height reads it: the holder takes the link's own height, so
-        // the link's centred place never feeds back into the row (an anchored
-        // centre was a binding loop in tst_list_hover).
+        // row's height reads it: the holder takes the gear's own height, so
+        // the gear's centred place never feeds back into the row (an anchored
+        // centre was a binding loop in tst_list_hover). The gear takes the
+        // size and look of Pane's Settings gear, but opens Package review
+        // settings, not this plugin's Settings page.
         titleContent: [
             Item {
                 width: parent.width
-                implicitWidth: reviewLink.implicitWidth
-                implicitHeight: reviewLink.implicitHeight
+                implicitWidth: reviewSettings.implicitWidth
+                implicitHeight: reviewSettings.implicitHeight
 
-                RowAction {
-                    id: reviewLink
+                IconButton {
+                    id: reviewSettings
                     anchors.right: parent.right
                     y: Math.round((layout.titleRowHeight - height) / 2)
-                    text: "Package review settings"
+                    size: "sm"
+                    iconName: "settings"
+                    label: "Package review settings"
                     onClicked: root.answered(shell.run.detached(["vgshell", "pkg", "review-settings"]))
                 }
             }
         ]
         subtitle: [
             Column {
+                id: summary
                 width: layout.contentWidth
                 spacing: layout.bodySpacing
 
@@ -147,7 +172,7 @@ FocusScope {
                             width: Math.min(implicitWidth, parent.width - checkedLabel.width)
                             role: "hint"
                             text: Logic.windowSummaryText(root.values)
-                            color: root.view.tone === "warning" ? Theme.color.warning : Theme.color.text
+                            color: Theme.color.text
                             wrapMode: Text.Wrap
                         }
                         Label {
@@ -160,12 +185,16 @@ FocusScope {
                         }
                     }
                 }
-                Label {
+                // Why the check did not finish; Refresh is its action.
+                Callout {
+                    objectName: "updates-check"
+                    readonly property var notice: Logic.windowNotice(root.values)
                     width: parent.width
-                    visible: root.rows.some(row => row.systemFirst === true)
-                    role: "hint"
-                    text: Logic.SYSTEM_FIRST_TEXT
-                    wrapMode: Text.Wrap
+                    visible: notice !== null
+                    tone: visible ? notice.tone : "warning"
+                    title: visible ? notice.title : ""
+                    text: visible ? notice.text : ""
+                    onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 }
                 // How the last update run failed or stopped. The service
                 // clears a restart-only result after the restart. Open last log
@@ -206,13 +235,6 @@ FocusScope {
             width: layout.contentWidth
             spacing: Theme.stack.row
 
-            Label {
-                width: parent.width
-                visible: Logic.lastKnown(root.values) && root.rows.length > 0
-                role: "hint"
-                text: "Last known results"
-            }
-
             Repeater {
                 id: rowsRepeater
                 model: ScriptModel {
@@ -230,6 +252,7 @@ FocusScope {
                     cursor: plate
                     text: modelData.label
                     iconName: modelData.icon
+                    chevron: false
                     expandable: modelData.detail !== "" || modelData.lines.length > 0 || modelData.more !== ""
                     Component.onCompleted: if (index === 0) sections.firstFocus = focusItem
                     // A source keeps its last count until its check answers.

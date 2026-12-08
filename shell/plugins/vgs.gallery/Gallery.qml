@@ -1644,6 +1644,16 @@ Item {
                             expandable: false
                             trailing: [ Badge { text: "ready"; tone: "success"; anchors.verticalCenter: parent.verticalCenter } ]
                         }
+                        Disclosure {
+                            width: parent.width
+                            cursor: listRowsCursor
+                            text: "No chevron"
+                            secondary: "Click the row to show its details"
+                            iconName: "info"
+                            chevron: false
+                            trailing: [ Badge { text: "2"; anchors.verticalCenter: parent.verticalCenter } ]
+                            Label { role: "hint"; text: "The row opens and closes without a chevron."; width: parent.width; wrapMode: Text.Wrap }
+                        }
                         Divider { width: parent.width }
                         MenuItem { text: "Menu entry"; iconName: "check"; shortcut: "Enter" }
                         MenuItem { text: "Selected menu entry"; iconName: "palette"; checked: true }

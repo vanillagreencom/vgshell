@@ -320,6 +320,49 @@ printf '{"current":"0.1.0.r2.gaaaaaaa","helper":"paru","exit":1,"conflict":"quic
 got_note="$(node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).sources.find(s => s.source === "vgs").note)' "$record_dir/status.json")"
 if [[ ! -e $record_dir/rebuild-failed.json ]]; then ok "the check deletes the old failed-rebuild record"; else fail "the check deletes the old failed-rebuild record"; fi
 if [[ $got_note == null ]]; then ok "the VGS row carries no note from the old record"; else fail "the VGS row carries no note from the old record: $got_note"; fi
+# A whole check that reached no server, as in an outage NetworkManager
+# reads LIMITED: the package sources and VGS fail to connect, and with no
+# plugin or theme installed those rows ask no server. The check refuses
+# and keeps the committed status file, so a later shell start reads the
+# last results. A plugin checkout that answers its fetch commits.
+cat >"$root/bin/vgshell" <<'VGSHELL'
+#!/usr/bin/env bash
+case "$1 $2" in
+  'pkg check')
+    printf '%s\n' '{"kind":"start","sources":["pacman","aur"]}' \
+      '{"kind":"source","source":"pacman","row":{"source":"pacman","count":null,"packages":[],"checkedAt":1234,"error":"exit=1 stderr==> ERROR: Cannot fetch updates"}}' \
+      '{"kind":"source","source":"aur","row":{"source":"aur","count":null,"packages":[],"checkedAt":1234,"error":"exit=1 stderr=error: error sending request for url (https://aur.archlinux.org/rpc)"}}' ;;
+  'self status') printf '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":null,"behind":null,"step":null,"reason":null,"error":"compare=unreachable url=https://api.github.com/repos/x/y/compare/a...b"}\n' ;;
+  'plugin outdated') printf '%s\n' "$TEST_PLUGINS" ;;
+  'theme outdated') printf '[]\n' ;;
+  *) exit 2 ;;
+esac
+VGSHELL
+chmod 755 "$root/bin/vgshell"
+# unreached_run PLUGINS: the check's exit, its first stderr line, whether
+# it published a snapshot frame and whether status.json changed, with
+# `plugin outdated --json` printing PLUGINS.
+unreached_run() { # PLUGINS
+  local status=0 before after snapshot=no changed=no
+  before="$(cat -- "$record_dir/status.json")"
+  "${run_env[@]}" TEST_PLUGINS="$1" "$check" --vgshell "$root/bin/vgshell" >"$root/unreached.out" 2>"$root/unreached.err" || status=$?
+  after="$(cat -- "$record_dir/status.json")"
+  ! grep -q '"kind":"snapshot"' "$root/unreached.out" || snapshot=yes
+  [[ $before == "$after" ]] || changed=yes
+  printf 'exit=%s stderr=%s snapshot=%s changed=%s\n' "$status" "$(head -n 1 "$root/unreached.err")" "$snapshot" "$changed"
+}
+got="$(unreached_run '[]')"
+if [[ $got == 'exit=1 stderr=updates-check: refused: check=unreachable snapshot=no changed=no' ]]; then
+  ok "a check that reached no server keeps the committed status"
+else
+  fail "a check that reached no server keeps the committed status: $got"
+fi
+got="$(unreached_run '[{"id":"acme.clock","behind":0,"head":"'"$(printf 'a%.0s' {1..40})"'","upstream":"'"$(printf 'a%.0s' {1..40})"'","error":null}]')"
+if [[ $got == 'exit=0 stderr= snapshot=yes changed=yes' ]]; then
+  ok "a plugin checkout that answers commits the check"
+else
+  fail "a plugin checkout that answers commits the check: $got"
+fi
 # Process groups: each probe's vgshell leaves a grandchild in its group. TERM
 # to bin/check must reach it. The private group owner also forwards a
 # parent-death signal, held by test-owned-group.py.

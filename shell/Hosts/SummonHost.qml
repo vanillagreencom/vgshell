@@ -136,37 +136,65 @@ Scope {
         }
     }
 
+    // Each toggle logs the branch it takes, once, as `summon host: toggle
+    // <id> <summon|hide|raise|refused|ignored> reason=<why>`, and a toggle
+    // that asks Hyprland for the stacking first logs `read` as it asks: the
+    // smoke rows read these to tell a judged hide or raise from a click that
+    // took another branch, a read that never answered, or a click that
+    // never reached the host.
+    function toggleDecision(id, action, reason) {
+        console.info("summon host: toggle " + id + " " + action + " reason=" + reason);
+    }
+
     function toggle(id, payloadJson, origin) {
-        if (PluginLogic.hasOwn(instances, id) && PluginLogic.hasOwn(closingReaders, id) && closingReaders[id]())
+        if (PluginLogic.hasOwn(instances, id) && PluginLogic.hasOwn(closingReaders, id) && closingReaders[id]()) {
+            toggleDecision(id, "summon", "closing");
             return summon(id, payloadJson, origin);
-        if (!PluginLogic.hasOwn(instances, id)) return summon(id, payloadJson, origin);
+        }
+        if (!PluginLogic.hasOwn(instances, id)) {
+            toggleDecision(id, "summon", "no-instance");
+            return summon(id, payloadJson, origin);
+        }
         // A window with no bound address, still mapping or refused by
         // Compositor, cannot be judged and hides as before, as do panels,
         // menus and layers.
         const address = PluginLogic.hasOwn(addressReaders, id) ? addressReaders[id]() : "";
-        if (address === "") return hide(id);
+        if (address === "") {
+            toggleDecision(id, "hide", "no-address");
+            return hide(id);
+        }
         const instance = instances[id];
         // A held window refuses at once, as hide() does, before any read.
-        if (typeof instance.holdsHide === "function" && instance.holdsHide()) return "refused: held=" + id;
+        if (typeof instance.holdsHide === "function" && instance.holdsHide()) {
+            toggleDecision(id, "refused", "held");
+            return "refused: held=" + id;
+        }
+        toggleDecision(id, "read", "stacking address=" + address);
         Compositor.readWindows(state => toggleRead(id, instance, address, state));
         return "ok";
     }
 
-    // An application window another floating window covers, such as a held
-    // task terminal, is raised with its page and edits kept; one in front
-    // hides (Dispatch.windowCovered). Keyboard focus alone is no proof:
+    // An application window out of view, on a workspace no monitor shows
+    // or under another floating window such as a held task terminal, is
+    // raised with its page and edits kept; one in front hides
+    // (Dispatch.windowInFront). Keyboard focus alone is no proof:
     // follow_mouse gives it to a tiled window the pointer crosses. An
     // unread stacking hides as before, so the click still acts, and the
     // line names the failed read. The toggle already answered ok, so a hold
     // that began during the read is the other fault this logs.
     function toggleRead(id, instance, address, state) {
-        if (instances[id] !== instance) return;
-        const cover = state.ok ? Dispatch.windowCovered(state.clients, address) : state;
-        if (cover.ok && cover.covered) {
+        if (instances[id] !== instance) {
+            toggleDecision(id, "ignored", "instance-replaced");
+            return;
+        }
+        const view = state.ok ? Dispatch.windowInFront(state.clients, state.monitors, address) : state;
+        if (view.ok && !view.front) {
+            toggleDecision(id, "raise", "not-in-front address=" + address);
             focusOpen(id);
             return;
         }
-        if (!cover.ok) console.warn("summon host: toggle " + id + " " + cover.error);
+        if (!view.ok) console.warn("summon host: toggle " + id + " hide reason=unread " + view.error);
+        else toggleDecision(id, "hide", "in-front address=" + address);
         const reply = hide(id);
         if (reply !== "ok") console.warn("summon host: toggle " + id + " " + reply);
     }

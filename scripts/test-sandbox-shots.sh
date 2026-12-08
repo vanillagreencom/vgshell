@@ -184,6 +184,69 @@ else
   fail "Jarvis cause producer failure propagation"
 fi
 
+# The Updates flyout's resync hands every key the service published back to
+# the held status whole, a list included. The stand-in probe reads each
+# value as Probe.qml does, and refuses a bare JSON list argument, which
+# docs/architecture/runtime.md § Process sends inside an object.
+if python3 - "$scenes_dir/updates-flyout.sh" "$BASH" <<'PYRESYNC'
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+text = Path(sys.argv[1]).read_text()
+start = text.index('updates_flyout_status_resync() {')
+resync = text[start:text.index('\n}\n', start) + 3]
+reported = {"sources": [{"source": "pacman", "label": "System", "count": 2}], "rebootNotices": [],
+            "checkState": {"tone": "ok", "text": "Updates available"}, "pending": 2, "checking": False, "lastRun": None}
+probe = """
+import json, sys
+name, key, arg, held = sys.argv[1:]
+value = json.loads(arg)
+if isinstance(value, list):
+    print("refused: bare-list")
+    sys.exit()
+if name == "heldStatusSetWrapped":
+    if not isinstance(value, dict) or "value" not in value:
+        print("no-value")
+        sys.exit()
+    value = value["value"]
+with open(held, "a") as out:
+    out.write(json.dumps([key, value]) + "\\n")
+print("ok")
+"""
+fixture = """
+set -euo pipefail
+failures=0
+fail() { failures=$((failures + 1)); printf '%s\\n' "$*" >&2; }
+py_reply() { python3 -c "$1" "${@:2}"; }
+shots_baseline_safety() { "$@"; }
+expect() { local label="$1" want="$2" got; shift 2; got="$("$@")" || got=failed; [[ $got == "$want" ]] || fail "$label: $got"; }
+ipc() {
+  case "$2" in
+    readInstance) printf '%s\\n' "$REPORTED" ;;
+    heldStatusSet|heldStatusSetWrapped) python3 -c "$PROBE" "$2" "$3" "$4" "$HELD" ;;
+    *) echo unknown ;;
+  esac
+}
+"""
+with tempfile.TemporaryDirectory() as scratch:
+    held = Path(scratch, "held")
+    result = subprocess.run([sys.argv[2], "-c", fixture + resync + '\nupdates_flyout_status_resync; exit "$failures"'],
+                            env={"PATH": "/usr/bin:/bin", "REPORTED": json.dumps(reported), "PROBE": probe, "HELD": str(held)},
+                            capture_output=True, text=True, timeout=30)
+    got = dict(json.loads(line) for line in held.read_text().splitlines()) if held.exists() else {}
+assert result.returncode == 0, result.stderr
+assert got == reported, got
+print("resync: keys=" + str(len(got)) + " lists=whole")
+PYRESYNC
+then
+  ok "the Updates flyout resync hands back every published key whole, lists inside an object"
+else
+  fail "the Updates flyout resync hands back every published key whole, lists inside an object"
+fi
+
 # Execute the Google Drive scene's confirmation fixture with the device
 # gum already present. Only confirmation sees the private answer; failure
 # and interruption leave the caller's PATH and command bytes unchanged.

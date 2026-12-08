@@ -7,7 +7,9 @@ import qs.Ui
 // `trailing` items as the row's accessories and then its chevron, which
 // points down while the content is hidden and up while it shows. A row
 // that cannot expand draws no chevron and keeps no chevron room, so
-// trailing items end on the row's content edge. The
+// trailing items end on the row's content edge. `chevron` false draws no
+// chevron and keeps no room on a row that can expand, which still takes
+// its click, plate, pointing hand and keys. The
 // content stacks under the row and takes no height while hidden. A control
 // among the trailing items or `secondaryActions` takes its own click,
 // so pressing it leaves the details alone. The secondary actions remain
@@ -33,6 +35,7 @@ Column {
     property alias trailing: row.accessories
     property bool expanded: false
     property bool expandable: true
+    property bool chevron: true
     property alias cursor: row.cursor
     readonly property alias focusItem: row
     default property alias content: body.data
@@ -41,7 +44,7 @@ Column {
     NavigationRow {
         id: row
         width: root.width
-        chevronName: !root.expandable ? "" : root.expanded ? "chevron-up" : "chevron-down"
+        chevronName: !root.expandable || !root.chevron ? "" : root.expanded ? "chevron-up" : "chevron-down"
         focusPolicy: Qt.StrongFocus
         clickable: root.expandable
         active: contentHover.hovered

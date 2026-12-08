@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { load } = require("../bin/lib/qml-library.js");
+const Connectivity = require("../bin/lib/connectivity.js");
 
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.updates", "UpdatesLogic.js");
 const commons = { "qs.Commons 1.0": { PageReference: load(path.join(__dirname, "../shell/Commons/PageReference.js")) } };
@@ -97,8 +98,11 @@ function verify(logic) {
     const { links } = PageReference.references(missingHint);
     same(links.map(link => [link.page, link.tab]), [["vgs.updates", "Setup"]], "the missing tool links to Updates Setup");
     assert.equal(missingState.hint, missingHint);
-    assert.equal(logic.windowSummaryText({ checkState: missingState }), PageReference.plain(missingHint),
-      "the missing-tool heading draws the link's words");
+    const missingNotice = logic.windowNotice({ checkState: missingState });
+    same([missingNotice.tone, missingNotice.title], ["danger", logic.summaryText({ checkState: missingState })],
+      "the missing-tool banner leads with the tooltip's short cause");
+    same(PageReference.references(missingNotice.text).links.map(link => [link.page, link.tab]), [["vgs.updates", "Setup"]],
+      "the missing-tool banner keeps its link to Updates Setup");
     // Producer diagnostics never cross the display boundary.
     for (const diagnostic of ["spawn=failed", "unparseable pkg", "timeout=120", "fetch=failed", "helper-missing=checkupdates", "unexpected: key=value"]) {
         const text = logic.errorText(diagnostic);
@@ -287,7 +291,7 @@ function verify(logic) {
   ]) same(logic.pendingOutcome(outcome, start, boot), visible ? outcome : null, "only a completed restart clears its remedy");
   for (const source of ["aur", "verified-file", "deb-file", "rpm-file"]) {
     const reading = logic.rowReading({ source, count: 1, error: null, packages: [] });
-    same([reading.systemFirst, reading.detail], [true, ""], "single-package update marks the shared system note");
+    assert.equal(reading.detail, "", "a single-package update adds no detail");
   }
   for (const text of ["", "{", JSON.stringify(Object.assign({}, stopped, { ended: "ended" })), JSON.stringify({ ended: "failed", text: "" })])
     assert.equal(logic.runOutcome(text), null, "a malformed outcome is refused: " + text);
@@ -379,7 +383,6 @@ function verifySelf(logic) {
     const row = Object.assign({ values: values }, logic.windowRows(values).find(r => r.source === "vgs"));
     same({ updatable: row.updatable, badgeTone: row.badgeTone }, want, name);
     assert.equal(Object.hasOwn(row, "secondary"), false, name);
-    assert.equal(row.systemFirst === true, want.updatable && status.package === "vgshell-git", name + ": a rebuild marks the shared system note");
     assert.equal(row.detail !== "", note?.kind === "installHelper" || note?.kind === "reason" || count === null, name + ": row-specific information has its detail");
     assert.equal(row.lines.length, count !== null && status.behind === true ? 1 : 0, name);
     const snapshotText = "This update takes a snapshot first if Snapper or Timeshift is set up.";
@@ -399,7 +402,6 @@ function verifySelf(logic) {
   assert.equal(setup.detail, "VGS needs an AUR helper to update. The update window asks for your password if needed.",
     "helper setup explains its own requirements");
   const unreached = seen["a compare GitHub cannot answer"];
-  assert.equal(seen["paru's tracked vgshell-git offers Update"].systemFirst, true, "the tracked VGS update marks the shared system note");
   // The `aurCommand` setting is read when the service publishes, not in the
   // snapshot. Each row: [name, package, aurCommand, published reason].
   const helperless = Object.assign({}, git, { behind: true, step: "none", reason: "no-aur-helper" });
@@ -454,48 +456,114 @@ function verifyView(logic) {
   for (const [name, values, hide, want] of widgetRows) same(logic.widgetView(values, hide), want, "widget " + name);
   assert.throws(() => logic.widgetView({ checkState: { tone: "loud", text: "x" } }, false), /checkState tone "loud"/);
 
+  // NetworkManager's Connectivity through the shared reader's one-shot
+  // JSON, its state decided by the reader's one rule: [name, exit, stdout,
+  // admission]. NONE and PORTAL skip the check; LIMITED is how px13 read
+  // NetworkManager's probe blocked by a VPN firewall while a fetch of the
+  // same URL answered, so it runs the check.
+  const ok0 = { code: 0, status: 0 };
+  const read = value => JSON.stringify({ connectivity: value, state: Connectivity.connectivityState(value) });
+  for (const [name, done, text, want] of [
+    ["unknown", ok0, read(0), "unavailable"],
+    ["none", ok0, read(1), "offline"],
+    ["portal", ok0, read(2), "offline"],
+    ["limited, behind a VPN firewall", ok0, read(3), "online"],
+    ["full", ok0, read(4), "online"],
+    ["unread connectivity", ok0, read(null), "unavailable"],
+    ["a reading with no state", ok0, '{"connectivity":4}', "unavailable"],
+    ["a helper that failed", { code: 1, status: 0 }, read(4), "unavailable"],
+    ["a helper that never ran", null, "", "unavailable"],
+    ["unparseable output", ok0, "not json", "unavailable"],
+    ["empty output", ok0, "", "unavailable"]
+  ]) assert.equal(logic.connectivityAdmission(done, text), want, "connectivity: " + name);
+
+  // A whole check that reached none of its servers is a failed check:
+  // [name, rows, plugin and theme outdated lists, unreached]. Every source
+  // that asked a server must have failed with a reach cause, a connection
+  // failure or a timeout; a source that asked none is left out. A row is
+  // [source, error], answered when error is null; the outdated lists are
+  // `vgshell plugin|theme outdated --json`'s, as the check's probes read them.
+  const reachRow = ([source, error]) => ({ source, label: source, count: error === null ? 0 : null, packages: [], checkedAt: 1, note: null, error });
+  const aurDown = ["aur", "exit=1 stderr=error: error sending request for url (https://aur.archlinux.org/rpc)"];
+  const pacmanDown = ["pacman", "exit=1 stderr==> ERROR: Cannot fetch updates"];
+  const vgsDown = ["vgs", "compare=unreachable url=https://api.github.com/repos/x/y/compare/a...b"];
+  const fetched = { id: "acme.clock", behind: 0, head: "a".repeat(40), upstream: "a".repeat(40), error: null };
+  const symlinked = { id: "acme.copy", behind: null, head: null, upstream: null, error: "symlink=/home/u/src/acme.copy" };
+  const handMade = { id: "acme.made", behind: null, head: null, upstream: null, error: "not-a-checkout=/home/u/.config/vgshell/plugins/acme.made" };
+  const catalogTheme = { id: "nord", behind: 0, head: "b".repeat(64), upstream: "b".repeat(64), error: null };
+  for (const [name, rows, lists, want] of [
+    ["every source unreachable", [pacmanDown, aurDown, ["flatpak", "timeout=120"]], null, true],
+    ["one source answered", [["pacman", "fetch=failed"], ["aur", null]], null, false],
+    ["a source failed for another cause", [["pacman", "fetch=failed"], ["aur", "helper-missing=checkupdates"]], null, false],
+    ["a source with an unknown failure", [["pacman", "fetch=failed"], ["aur", "exit=1 network down"]], null, false],
+    ["no sources", [], null, false],
+    ["a stock install: no plugin or theme installed", [pacmanDown, aurDown, vgsDown, ["plugins", null], ["themes", null]], { plugins: [], themes: [] }, true],
+    ["plugins copied or linked, a catalog theme", [pacmanDown, vgsDown, ["plugins", null], ["themes", null]], { plugins: [symlinked, handMade], themes: [catalogTheme] }, true],
+    ["a plugin checkout answered its fetch", [pacmanDown, vgsDown, ["plugins", null], ["themes", null]], { plugins: [symlinked, fetched], themes: [] }, false],
+    ["a package source with no query", [["nix", "skipped=no-check"], vgsDown, ["plugins", null], ["themes", null]], { plugins: [], themes: [] }, true],
+    ["no source asked a server", [["nix", "skipped=no-check"], ["plugins", null], ["themes", null]], { plugins: [], themes: [] }, false]
+  ]) {
+    const outdated = lists === null ? {} : { plugins: probe(lists.plugins), themes: probe(lists.themes) };
+    assert.equal(logic.unreachedCheck(rows.map(reachRow), outdated), want, "unreached: " + name);
+  }
+  same(logic.checkState(null, false, 0, 0, "exit=1 updates-check: refused: " + logic.UNREACHED_CHECK).hint, logic.errorText("fetch=failed"),
+    "an unreached check reads as a connection failure");
+
+
+  const old = { checkedAt: 0, sources: [], error: null };
+  const oldState = logic.checkState(old, false, 13, 6, "");
+  const failedState = logic.checkState(null, false, 0, 0, "timeout=120");
+  // rows: [values, the short summary, the window heading when it differs]
   const summaryRows = [
     [{ pending: 0, checkState: ok }, "Up to date"],
     [{ pending: 1, checkState: ok, sources: [{ source: "pacman", count: 1 }] }, "1 update"],
     [{ pending: 7, checkState: ok, sources: [{ source: "pacman", count: 7 }] }, "7 updates"],
     [{ pending: 0, checkState: ok, sources: [{ source: "vgs", count: 0, note: { kind: "reason", reason: "nix" } }] }, "New VGS version", "1 update"],
     [{ pending: 2, checkState: ok, sources: [{ source: "pacman", count: 2 }, { source: "vgs", count: 0, note: { kind: "reason", reason: "nix" } }] }, "2 updates", "3 updates"],
-    [{ pending: 7, checkState: { tone: "warning", text: "Check stale" } }, "Check stale"],
-    [{ pending: 7, checkState: { tone: "warning", text: "Check is old", hint: "stale recovery hint" } }, "stale recovery hint"],
-    [{ checkState: { tone: "danger", text: "Failed", hint: "failure recovery hint" } }, "failure recovery hint"],
+    [{ pending: 7, checkState: { tone: "warning", text: "Check stale" } }, "Check stale", "Not checked yet"],
+    [{ pending: 7, lastCheck: 0, checkState: oldState, sources: [{ source: "pacman", count: 7 }] }, "Last check is old", "7 updates"],
+    [{ checkState: failedState }, "Update check timed out", "Not checked yet"],
+    [{ pending: 7, lastCheck: 0, admission: "offline", checkState: ok, sources: [{ source: "pacman", count: 7 }] }, "No internet connection", "7 updates"],
+    [{ lastCheck: 0, admission: "unavailable", checkState: ok, sources: [] }, "Could not check internet access", "0 updates"],
     [{ checking: true }, "Checking for updates"],
     [{}, "Not checked yet"]
   ];
-  for (const [values, want] of summaryRows) assert.equal(logic.summaryText(values), want);
-  // The window counts the builds named by its chips; the widget counts pending work.
-  for (const [values, widget, heading = widget] of summaryRows.filter(([values]) => logic.widgetView(values, false).state !== "attention"))
+  for (const [values, want, heading = want] of summaryRows) {
+    assert.equal(logic.summaryText(values), want);
+    // The window counts the builds named by its chips; the widget counts
+    // pending work. A check that did not finish keeps the last known total.
     assert.equal(logic.windowSummaryText(values), heading);
+    const notice = logic.windowNotice(values);
+    assert.equal(notice === null, logic.widgetView(values, false).state !== "attention", "only a check that did not finish has a banner: " + want);
+  }
   const waitBeforeRefresh = /\bwait\b[^.]*\b(?:an|one|1) hour\b.*\bRefresh\b/i;
   for (const [name, reason, rateLimited] of [
     ["a failed check", "timeout=120", false],
     ["GitHub's limit", "compare=http status=429 url=u", true]
   ]) {
     const checkState = logic.checkState(null, false, 0, 0, reason);
-    const heading = logic.windowSummaryText({ checkState });
-    const cause = logic.errorText(reason, true);
+    const notice = logic.windowNotice({ checkState });
     assert.equal(checkState.tone, "danger", name + ": the whole check failed");
-    assert.ok(cause.length > 0 && heading.startsWith(cause + " "), name + ": the heading explains the cause first");
+    same([notice.tone, notice.title], ["danger", logic.summaryText({ checkState })], name + ": the banner leads with the tooltip's short cause");
     assert.match(checkState.hint, settingsRefreshPath, name + ": Settings tells the user where to refresh");
-    const recovery = heading.slice(cause.length);
-    assert.match(recovery, /\bRefresh\b/, name + ": the window points to its Refresh control");
-    assert.doesNotMatch(recovery, /\bOpen\b/, name + ": the window names no Open action");
+    assert.match(notice.text, /\bRefresh\b/, name + ": the banner points to the window's Refresh control");
+    assert.doesNotMatch(notice.text, /\bOpen\b/, name + ": the banner names no Open action");
     if (rateLimited) {
       assert.match(checkState.hint, waitBeforeRefresh, name + ": Settings keeps the wait before Refresh");
-      assert.match(recovery, waitBeforeRefresh, name + ": the window keeps the wait before Refresh");
+      assert.match(notice.text, waitBeforeRefresh, name + ": the banner keeps the wait before Refresh");
     } else {
-      assert.doesNotMatch(recovery, /\bwait\b.*\bRefresh\b/i, name + ": a timeout offers an immediate retry");
+      assert.doesNotMatch(notice.text, /\bwait\b.*\bRefresh\b/i, name + ": a timeout offers an immediate retry");
     }
   }
-  const old = { checkedAt: 0, sources: [], error: null };
-  const oldHeading = logic.windowSummaryText({ checkState: logic.checkState(old, false, 13, 6, "") });
-  assert.notEqual(oldHeading, logic.checkState(old, false, 13, 6, "").hint, "an old check's heading has the window's ending");
-  assert.doesNotMatch(oldHeading, /\bOpen\b/, "an old check's heading names no Open button");
-  assert.throws(() => logic.windowSummaryText({ checkState: { tone: "danger", text: "Failed", hint: "a hint from no table row" } }), /unknown check hint/);
+  const oldNotice = logic.windowNotice({ checkState: oldState });
+  assert.equal(oldNotice.tone, "warning", "an old check limits updates");
+  assert.doesNotMatch(oldNotice.text, /\bOpen\b/, "an old check's banner names no Open button");
+  for (const admission of ["offline", "unavailable"]) {
+    const notice = logic.windowNotice({ admission, lastCheck: 0, checkState: ok });
+    same([notice.tone, notice.title], ["warning", logic.summaryText({ admission })], admission + ": the banner leads with the tooltip's short cause");
+    assert.match(notice.text, /\bRefresh\b/, admission + ": the banner points to Refresh");
+  }
+  assert.throws(() => logic.windowNotice({ checkState: { tone: "danger", text: "Failed", hint: "a hint from no table row" } }), /unknown check hint/);
 
   const now = new Date(2026, 8, 29, 14, 30).getTime();
   const today = new Date(2026, 8, 29, 14, 2).getTime();
@@ -509,7 +577,8 @@ function verifyView(logic) {
     const values = { pending, lastCheck: today, checkState: ok, sources: [{ source: "pacman", count: pending }] };
     assert.equal(logic.windowSummaryText(values, now, when), summary + " · 28m ago");
     assert.equal(logic.windowSummaryText(Object.assign({}, values, { checking: true }), now, when), "Checking for updates");
-    assert.equal(logic.windowSummaryText(Object.assign({}, values, { admission: "offline" }), now, when), pending + " updates - No internet connection · 28m ago");
+    assert.equal(logic.windowSummaryText(Object.assign({}, values, { admission: "offline" }), now, when), pending + " updates · 28m ago",
+      "offline keeps the last known total and time; the banner says why");
     assert.equal(logic.widgetTooltip(values, now, when).title, summary);
   }
 
@@ -543,6 +612,13 @@ function verifyView(logic) {
       { secondary: "Checked 28m ago" }
     ]
   });
+  // A whole check that failed, or an offline one, reads in the shared
+  // tooltip order: the short cause, the counts, the check time.
+  for (const extra of [{ checkState: logic.checkState(null, false, 0, 0, "timeout=120") }, { checkState: ok, admission: "offline" }]) {
+    const tip = logic.widgetTooltip(Object.assign({ sources: [sources[0]], lastCheck: today }, extra), now, when);
+    same(tip, { title: logic.summaryText(extra), details: [{ label: "System", value: 2 }, { secondary: "Last checked 28m ago" }] },
+      "a failed or offline check's tooltip adds no line before its counts");
+  }
   same(logic.windowRows(values).map(row => { const made = Object.assign({}, row); delete made.spinning; return made; }), [
     { key: "pacman", source: "pacman", label: "System", icon: "package", badge: "2", badgeTone: "accent", updatable: true, detail: "", lines: ["linux 6.1 → 6.2", "mesa → 25.2"], more: "+3 more" },
     { key: "aur", source: "aur", label: "AUR", icon: "package-open", badge: "Failed", badgeTone: "warning", updatable: false, detail: logic.errorText(sources[1].error, true), lines: [], more: "" },
@@ -566,13 +642,14 @@ function verifyView(logic) {
     same(logic.windowRows(value)[0].lines, [line]);
     assert.equal(JSON.stringify(value), raw, "display formatting preserves the raw package versions");
   }
-  // Under a failed source, the heading repeats no row and counts the
+  // Under a failed source, the banner repeats no row and counts the
   // sources that could not be checked: here AUR and Plugins.
   const failedSource = Object.assign({}, values, { checkState: { tone: "warning", text: "AUR failed", hint: logic.errorText(sources[1].error) } });
-  const heading = logic.windowSummaryText(failedSource);
-  for (const row of logic.windowRows(failedSource)) assert.ok(!heading.includes(row.detail) || row.detail === "", "the heading repeats no row: " + row.key);
-  assert.notEqual(heading, logic.windowSummaryText(Object.assign({}, failedSource, { sources: sources.slice(0, 2) })), "the heading counts the failed sources");
-  assert.match(heading, /^2 /, "the heading counts the failed sources");
+  const banner = logic.windowNotice(failedSource);
+  for (const row of logic.windowRows(failedSource)) assert.ok(!(banner.title + banner.text).includes(row.detail) || row.detail === "", "the banner repeats no row: " + row.key);
+  assert.notEqual(banner.title, logic.windowNotice(Object.assign({}, failedSource, { sources: sources.slice(0, 2) })).title, "the banner counts the failed sources");
+  assert.match(banner.title, /^2 /, "the banner counts the failed sources");
+  assert.equal(banner.tone, "warning", "a failed source limits updates");
 
   same(logic.tuiRequest("all"), { name: "update", args: [] });
   same(logic.tuiRequest("source", "aur"), { name: "update-source", args: ["aur"] });
@@ -733,7 +810,7 @@ const controls = [
   ["source errors set warning", "if (source !== null) return { tone: \"warning\", text: ((source.label || source.source) + \" failed\").slice(0, 200), hint: errorText(source.error) };", "if (false) return { tone: \"warning\", text: \"\" };"] ,
   ["a failed source names what to do", "text: ((source.label || source.source) + \" failed\").slice(0, 200), hint: errorText(source.error) };", "text: ((source.label || source.source) + \" failed\").slice(0, 200) };"],
   ["a stale check names what to do", "text: \"Check is old\", hint:", "text: \"Check is old\", oldHint:"],
-  ["the attention summary reads the sentence", "return String(check.hint !== undefined ? check.hint : check.text);", "return String(check.text);"],
+  ["the attention summary reads the short cause", "return check.hint !== undefined ? checkHintRow(check.hint)[2] : String(check.text);", "return String(check.text);"],
   ["stale after twice the interval", "now - snapshot.checkedAt >= 2 * intervalMs", "now - snapshot.checkedAt > 3 * intervalMs"],
   ["a stale snapshot sets no stale timer", "return delay > 0 ? delay : null;", "return Math.max(0, delay);"],
   ["the timer wakes when the snapshot turns stale", "return delay > 0 ? delay : null;", "return null;"],
@@ -753,14 +830,14 @@ const controls = [
   ["the checked line reads the shared wording at now", "return \"Checked \" + timeText(lastCheck, now);", "return \"Checked \" + timeText(lastCheck, lastCheck);"],
   ["a source with no count reads failed in the tooltip", 'var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";', "var value = row.count;"],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
-  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });', 'return Object.assign(badge, { updatable: true, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });'],
+  ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: updatable, detail: updatable ? detail : "" });', 'return Object.assign(badge, { updatable: true, detail: updatable ? detail : "" });'],
   ["the VGS row discloses its automatic snapshot", 'vgs && rebuild && input.snapshotSetting === "auto"', 'vgs && rebuild && input.snapshotSetting === "off"'],
   ["a known failure cause is the row's detail", "detail: errorText(error, true) };", "detail: \"\" };"],
   ["a row's failure adds no recovery instructions", "detail: errorText(error, true) };", "detail: errorText(error) };"],
-  ["the window ending names Refresh, not Open", 'return cause + " " + RETRY_ENDINGS[ending][inWindow === true ? "window" : "hint"];', 'return cause + " " + RETRY_ENDINGS[ending].hint;'],
-  ["the heading counts failed sources", 'check.tone === "warning" && failing > 0 ?', "false ?"],
-  ["the heading reads the window's sentence", "Commons.PageReference.plain(windowHintText(check.hint)) : String(check.text);", "String(check.hint) : String(check.text);"],
-  ["the heading draws a page link's words alone", "Commons.PageReference.plain(windowHintText(check.hint))", "windowHintText(check.hint)"],
+  ["the banner's ending names Refresh, not Open", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].window", "RETRY_ENDINGS[checkHintRow(check.hint)[1]].hint"],
+  ["an unreached check needs every source unreached", "return requesting.length > 0 && requesting.every(", "return requesting.length > 0 && requesting.some("],
+  ["a timeout counts as unreached", '"Update check timed out", true],', '"Update check timed out"],'],
+  ["the banner counts failed sources", 'if (check.tone === "warning" && failing > 0) return', "if (false) return"],
   ["a hint from no table row is refused", 'throw new Error("updates: unknown check hint "', 'return [hint, "again"]; throw new Error("updates: unknown check hint "'],
   ["an AUR command updates the release package", '&& row.packages[0].name === "vgshell" && /\\S/.test(String(aurCommand || ""))', '&& row.packages[0].name === "vgshell" && false'],
   ["vgshell-git keeps its helper reason", '&& row.packages[0].name === "vgshell" &&', "&&"],

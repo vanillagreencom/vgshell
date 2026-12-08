@@ -58,7 +58,8 @@
 //       the runner, which the units, the crontab lines and run-now start
 //       under the automation's lock; a scheduled trigger runs only what
 //       AutomationsLogic.guard allows. A definition with requiresNetwork
-//       waits until NetworkManager Connectivity is FULL or it is cancelled
+//       waits until NetworkManager's Connectivity reads online (the shared
+//       reader's connectivityState) or it is cancelled
 //       or its ordinary schedule guard expires. Manual waits have no expiry.
 //
 // Files: the store is $XDG_CONFIG_HOME/vgshell/automations/automations.json;
@@ -1049,7 +1050,7 @@ function storeTransaction(request) {
     marker.phase = "admitted";
     savePending(marker);
     return { kind: "run", automation: automation, slot: decision.slot,
-        network: "network: full after " + Math.round(request.waitedMs / 1000) + "s; due " + new Date(marker.dueAt).toString()
+        network: "network: online after " + Math.round(request.waitedMs / 1000) + "s; due " + new Date(marker.dueAt).toString()
             + (decision.slot !== null && decision.slot !== marker.dueAt ? "; selected " + new Date(decision.slot).toString() : "") };
 }
 
@@ -1082,12 +1083,13 @@ function runVerb(words) {
     };
     while (answer.kind === "wait") {
         ownedPending = { id: id, owner: owner, token: token };
-        // Resume can leave the cached property FULL before the link works.
+        // Resume can leave the cached property online before the link works.
         const connectivity = recheckConnectivity(id, env, reportNetwork);
-        const readiness = connectivity === 4 ? networkGlobal(env, reportNetwork)
-            : connectivity === null || connectivity === 0 ? "unreadable" : "not-ready";
+        const state = Connectivity.connectivityState(connectivity);
+        const readiness = state === "online" ? networkConnected(env, connectivity, reportNetwork)
+            : state === "unavailable" ? "unreadable" : "not-ready";
         answer = transaction(Object.assign({}, request, { kind: "advance", readiness: readiness, waitedMs: Math.max(0, monotonicMs() - began) }));
-        if (answer.kind === "wait") reportNetwork(waitForNetwork(env, connectivity, Math.max(0, monotonicMs() - began)));
+        if (answer.kind === "wait") reportNetwork(waitForNetwork(env, state, Math.max(0, monotonicMs() - began)));
     }
     if (answer.kind === "run") return execute(answer.automation, trigger, answer.slot, Date.now(), "", answer.network);
     if (answer.kind === "refused") return execute(answer.automation, trigger, null, Date.now(), answer.refusal, null);
@@ -1101,17 +1103,20 @@ function monotonicMs() {
     return Number(process.hrtime.bigint() / 1000000n);
 }
 
-// FULL can survive suspend while NM is still reconnecting. Only its global
-// State admits that reading; PropertiesChanged wakes the existing wait.
+// An online Connectivity can survive suspend while NM is still
+// reconnecting. Only the State that goes with the reading admits it:
+// CONNECTED_GLOBAL (70) for FULL, and CONNECTED_SITE (60) or above for
+// LIMITED, which NetworkManager reports as site connectivity.
+// PropertiesChanged wakes the existing wait.
 // https://networkmanager.dev/docs/api/latest/nm-dbus-types.html#NMState
-function networkGlobal(env, report) {
+function networkConnected(env, connectivity, report) {
     const result = Connectivity.networkCall(env, "get-property", ["org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "State"], 5000);
     const outcome = Object.assign(result.outcome, { property: "State" });
     if (outcome.category === "completed") {
         let value;
         try { value = JSON.parse(result.stdout); } catch (_e) { value = null; }
         const state = value !== null && value.type === "u" && [0, 10, 20, 30, 40, 50, 60, 70].includes(value.data) ? value.data : null;
-        if (state === 70) return "ready";
+        if (state !== null && state >= (connectivity === 4 ? 70 : 60)) return "ready";
         outcome.category = state === null ? "invalid-reply" : "state";
         if (state === null) outcome.detail = firstLine(result.stdout).slice(0, 512);
         else outcome.state = state;
@@ -1120,14 +1125,14 @@ function networkGlobal(env, report) {
     return outcome.category === "state" ? "not-ready" : "unreadable";
 }
 
-function waitForNetwork(env, connectivity, waitedMs) {
+function waitForNetwork(env, state, waitedMs) {
     const seconds = Logic.networkWaitSeconds(waitedMs);
     const began = monotonicMs();
     // The manager's Connectivity is updated via PropertiesChanged, not its
     // StateChanged signal. busctl wait may also end on timeout: always read
     // again. https://www.freedesktop.org/software/systemd/man/latest/busctl.html
     let outcome = null;
-    if (connectivity !== null && connectivity !== 0)
+    if (state !== "unavailable")
         outcome = Connectivity.networkCall(env, "wait", ["--timeout=" + seconds, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.DBus.Properties", "PropertiesChanged"], seconds * 1000 + 1000).outcome;
     // Missing NM, invalid replies and unsupported/failed signal waits must
     // back off rather than fork in a tight loop. One bounded child at a time.
@@ -1209,7 +1214,7 @@ function execute(automation, trigger, slot, startedAt, refusal, network) {
         const endedAt = Math.max(Date.now(), startedAt);
         const snippet = Logic.snippetOf(stderrLines, stdoutLines);
         const { outcome, reason } = Logic.outcomeOf(ending, { trigger: trigger, requiresNetwork: automation.requiresNetwork === true,
-            snippet: snippet, durationMs: endedAt - startedAt, previous: previousEnded(id), connectivity: () => recheckConnectivity(id, env) });
+            snippet: snippet, durationMs: endedAt - startedAt, previous: previousEnded(id), connectivity: () => Connectivity.connectivityCheck(recheckConnectivity(id, env)) });
         const footer = [
             "ended: " + new Date(endedAt).toString(),
             "outcome: " + outcome + (ending.exitCode !== null ? " exit=" + ending.exitCode : "") + (ending.signal !== null ? " signal=" + ending.signal : "") + (reason !== "" ? " reason=" + reason : ""),

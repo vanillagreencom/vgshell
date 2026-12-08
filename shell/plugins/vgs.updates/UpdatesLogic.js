@@ -333,10 +333,10 @@ function firstSourceError(snapshot) {
     return null;
 }
 
-// How a sentence about a failed or old check ends, by where it shows:
-// `hint` on the Settings page, where the user must
-// open the Updates window to reach Refresh, and `window` in the Updates
-// window, where Refresh is in view.
+// How a failed or old check's recovery reads, by where it shows: `hint`
+// ends the Settings page's sentence, where the user must open the Updates
+// window to reach Refresh, and `window` is the Updates window banner's
+// text, where Refresh is in view.
 var RETRY_ENDINGS = {
     again: { hint: "Open Updates and press Refresh.", window: "Press Refresh." },
     checkAgain: { hint: "Open Updates and press Refresh.", window: "Press Refresh." },
@@ -349,27 +349,28 @@ var RETRY_ENDINGS = {
 
 // vgshell and bin/check keep these diagnostics in the snapshot. The status
 // line and source rows use words; the log keeps the source's full result.
-// Each row is [pattern, cause, ending, tooltip title], with ending from RETRY_ENDINGS,
-// including remedies other than Refresh. `KEY=http status=N` is GitHub's answer to `vgshell self
+// Each row is [pattern, cause, ending, tooltip title, reach], with ending from RETRY_ENDINGS,
+// including remedies other than Refresh. `reach` marks a source that got no
+// answer at all, which unreachedCheck counts. `KEY=http status=N` is GitHub's answer to `vgshell self
 // status`'s compare or release read (bin/lib/self.js): a server that
 // answered, so it never reads as a connection to check.
 var CHECK_ERRORS = [
     [/spawn=failed|start=failed|start-failed/, "The update check could not start.", "again", "Update check could not start"],
     [/unparseable|not-json|output-unreadable|=malformed|cache=|^sources|^checkedAt$/, "The update result could not be read.", "again", "Could not read update result"],
-    [/timeout/, "The update check took too long.", "again", "Update check timed out"],
+    [/timeout/, "The update check took too long.", "again", "Update check timed out", true],
     [/\bcompare=http status=404\b/, "GitHub no longer has the VGS version installed here, so VGS cannot tell what changed since.", "reinstall", "GitHub lacks this VGS version"],
     [/=http status=(?:403|429)\b/, "GitHub limits how often VGS may check.", "wait", "GitHub limited update checks"],
     [/=http status=/, "GitHub could not answer the update check.", "later", "GitHub could not check updates"],
-    [/fetch|remote|unreachable|could not resolve host|error sending request for url/i, "The update source could not be reached.", "connection", "Could not reach update source"],
+    [/fetch|remote|unreachable|could not resolve host|error sending request for url/i, "The update source could not be reached.", "connection", "Could not reach update source", true],
     [/missing|reason=absent/, "A tool needed for this check is missing.", "install", "Update check tool missing"]
 ];
 var CHECK_FAILED = ["The update check failed.", "again", "Update check failed"];
 var CHECK_OLD = ["The last check is old.", "checkAgain", "Last check is old"];
 
-// The sentence for CAUSE and ENDING, the last two fields of a CHECK_ERRORS
-// row, worded for the Updates window when IN_WINDOW is true.
-function checkText(cause, ending, inWindow) {
-    return cause + " " + RETRY_ENDINGS[ending][inWindow === true ? "window" : "hint"];
+// The Settings hint for CAUSE and ENDING, the cause and ending fields of a
+// CHECK_ERRORS row.
+function checkText(cause, ending) {
+    return cause + " " + RETRY_ENDINGS[ending].hint;
 }
 
 // The sentence for a check's diagnostic REASON: for the Settings hint,
@@ -377,8 +378,54 @@ function checkText(cause, ending, inWindow) {
 // shows Failed, so an unknown cause adds no detail or retry instruction.
 function errorText(reason, causeOnly) {
     for (var i = 0; i < CHECK_ERRORS.length; i++)
-        if (CHECK_ERRORS[i][0].test(String(reason))) return causeOnly === true ? CHECK_ERRORS[i][1] : checkText(CHECK_ERRORS[i][1], CHECK_ERRORS[i][2], false);
-    return causeOnly === true ? "" : checkText(CHECK_FAILED[0], CHECK_FAILED[1], false);
+        if (CHECK_ERRORS[i][0].test(String(reason))) return causeOnly === true ? CHECK_ERRORS[i][1] : checkText(CHECK_ERRORS[i][1], CHECK_ERRORS[i][2]);
+    return causeOnly === true ? "" : checkText(CHECK_FAILED[0], CHECK_FAILED[1]);
+}
+
+// Whether a whole check's SOURCES reached none of the servers they asked:
+// a source made a network request, and every source that made one failed
+// with a cause CHECK_ERRORS marks `reach`. Such a check found nothing out,
+// so bin/check refuses it as UNREACHED_CHECK before it replaces the
+// committed status file, and the service keeps the previous results and
+// retries soon, as for any failed check process: under a NetworkManager
+// LIMITED reading the check runs (connectivityState in
+// bin/lib/connectivity.js), and a real outage must not replace the last
+// counts with failures. OUTDATED holds the `plugins` and `themes` probes
+// of `vgshell plugin|theme outdated --json`, which say whether their row
+// made a request (requestFree).
+function unreachedCheck(sources, outdated) {
+    var requesting = sources.filter(function (row) { return !requestFree(row, outdated[row.source]); });
+    return requesting.length > 0 && requesting.every(function (row) {
+        if (row.error === null || row.error === "") return false;
+        var match = CHECK_ERRORS.find(function (entry) { return entry[0].test(String(row.error)); });
+        return match !== undefined && match[4] === true;
+    });
+}
+// The refusal of an unreached check; the connection row of CHECK_ERRORS
+// reads it, and the service keeps no partial readings from it.
+var UNREACHED_CHECK = "check=unreachable";
+
+// Whether ROW answered without asking a server, so its answer says nothing
+// about reach. A failed row is judged by its error, except a package
+// source with no read-only query (`skipped=no-check`, bin/vgshell-pkg
+// check), which asks nothing. An answered plugins row asked a server when
+// its outdated PROBE lists a checkout it fetched, one not refused as
+// untracked: `plugin outdated` fetches every other installed plugin. An
+// answered themes row proves no request: a catalog install answers from
+// the shipped catalog (theme_probe in bin/vgshell), and its list does not
+// say which rows are catalog installs. Every other answered source counts
+// as asking its server, apt included, though `apt list --upgradable` reads
+// the lists of its last `apt update`.
+function requestFree(row, probe) {
+    if (row.error === "skipped=no-check") return true;
+    if (row.error !== null) return false;
+    if (row.source === "themes") return true;
+    if (row.source !== "plugins") return false;
+    var parsed = parseProbeJson("plugins", probe);
+    if (!parsed.ok || !Array.isArray(parsed.value)) throw new Error("requestFree: an answered plugins row without its probe's list");
+    return !parsed.value.some(function (entry) {
+        return isPlainObject(entry) && typeof entry.id === "string" && !UNTRACKED_REFUSAL.test(String(entry.error));
+    });
 }
 
 function retryFailureText(reason) {
@@ -395,13 +442,8 @@ function retryFailureText(reason) {
 function checkHintRow(hint) {
     var rows = CHECK_ERRORS.map(function (row) { return row.slice(1); }).concat([CHECK_FAILED, CHECK_OLD]);
     for (var i = 0; i < rows.length; i++)
-        if (checkText(rows[i][0], rows[i][1], false) === hint) return rows[i];
+        if (checkText(rows[i][0], rows[i][1]) === hint) return rows[i];
     throw new Error("updates: unknown check hint " + JSON.stringify(hint));
-}
-
-function windowHintText(hint) {
-    var row = checkHintRow(hint);
-    return checkText(row[0], row[1], true);
 }
 
 // The check's `state` status value: `text` is the short state its badge
@@ -418,7 +460,7 @@ function checkState(snapshot, checking, now, intervalMs, checkFailure, admission
     if (snapshot.error !== null && snapshot.error !== "") return { tone: "danger", text: "Failed", hint: errorText(snapshot.error) };
     var source = firstSourceError(snapshot);
     if (source !== null) return { tone: "warning", text: ((source.label || source.source) + " failed").slice(0, 200), hint: errorText(source.error) };
-    if (typeof now === "number" && intervalMs > 0 && now - snapshot.checkedAt >= 2 * intervalMs) return { tone: "warning", text: "Check is old", hint: checkText(CHECK_OLD[0], CHECK_OLD[1], false) };
+    if (typeof now === "number" && intervalMs > 0 && now - snapshot.checkedAt >= 2 * intervalMs) return { tone: "warning", text: "Check is old", hint: checkText(CHECK_OLD[0], CHECK_OLD[1]) };
     if (pendingCount(snapshot) > 0) return { tone: "ok", text: "Updates available" };
     return { tone: "ok", text: newVersionNoted(snapshot.sources) ? "New VGS version" : "Up to date" };
 }
@@ -453,18 +495,16 @@ function publishValues(snapshot, checking, now, intervalMs, checkFailure, aurCom
         checkState: state, checking: checking === true, admission: admission, sources: sources };
 }
 
-// The shared helper already decodes NetworkManager's typed reply. Only
-// FULL admits a check; UNKNOWN and an unread result establish no outage.
+// Whether the check may run, from the shared reader's one-shot JSON:
+// bin/lib/connectivity.js decides online, offline or unavailable for every
+// consumer (connectivityState). A reader that failed or answered no state
+// establishes nothing.
 function connectivityAdmission(done, text) {
     if (done === null || done.code !== 0) return "unavailable";
     var reading;
     try { reading = JSON.parse(text); } catch (e) { return "unavailable"; }
     if (!isPlainObject(reading)) return "unavailable";
-    switch (reading.connectivity) {
-    case 4: return "online";
-    case 1: case 2: case 3: return "offline";
-    default: return "unavailable";
-    }
+    return ["online", "offline", "unavailable"].indexOf(reading.state) !== -1 ? reading.state : "unavailable";
 }
 
 // ROW's note as the service publishes it. The release `vgshell` package
@@ -923,14 +963,15 @@ function widgetView(values, hideWhenCurrent) {
         countLevel: countLevel(look.tone), hidden: hideWhenCurrent === true && state === "current" };
 }
 
-// The summary of the check. A tooltip uses the short cause for states
-// whose full hint gives recovery steps.
-function summaryText(values, tooltip) {
+// The summary of the check in one short line: the tooltip's title, and
+// the window banner's title for a check that did not finish. A state
+// whose hint gives recovery steps reads its short cause.
+function summaryText(values) {
     var state = widgetState(values);
     var v = valuesOf(values);
     if (state !== "checking") {
-        if (v.admission === "offline") return (tooltip !== true && typeof v.lastCheck === "number" ? countText(pendingOf(v), "update") + " - " : "") + "No internet connection";
-        if (v.admission === "unavailable") return tooltip === true ? "Could not check internet access" : "Could not check internet access. Press Refresh.";
+        if (v.admission === "offline") return "No internet connection";
+        if (v.admission === "unavailable") return "Could not check internet access";
     }
     switch (state) {
     case "current": return "Up to date";
@@ -938,20 +979,16 @@ function summaryText(values, tooltip) {
     case "newVersion": return "New VGS version";
     case "attention":
         var check = v.checkState;
-        if (tooltip === true && check.hint !== undefined) return checkHintRow(check.hint)[2];
-        return String(check.hint !== undefined ? check.hint : check.text);
+        return check.hint !== undefined ? checkHintRow(check.hint)[2] : String(check.text);
     case "checking": return "Checking for updates";
     case "unchecked": return "Not checked yet";
     default: throw new Error("updates: widget state " + JSON.stringify(state) + " has no summary");
     }
 }
 
-// The heading totals the source chips before their display cap. A source
-// that failed names its cause on its own row, so the heading counts failures rather than repeat a
-// row; a failed or old check as a whole reads its hint with the window's
-// ending, with a page link's words alone, since the heading is no link.
-// checkState gives a warning with a failed source only for that source,
-// before an old check.
+// The heading totals the source chips before their display cap. A failed
+// or offline check keeps the last known total in the heading and says what
+// went wrong in windowNotice's banner, not here.
 function windowSummaryText(values, now, timeText) {
     var v = valuesOf(values);
     if (v.checking === true) {
@@ -960,15 +997,30 @@ function windowSummaryText(values, now, timeText) {
         if (pending.length > 0) return "Checking " + pending.join(", ");
     }
     var total = sourcesOf(v).reduce(function (sum, row) { return sum + (sourceChipCount(row) ?? 0); }, 0);
-    var summary = summaryText(Object.assign({}, v, { pending: total }));
-    if (v.admission !== "offline" && v.admission !== "unavailable" && widgetState(values) === "attention") {
-        var check = v.checkState;
-        var failing = sourcesOf(values).filter(function (row) { return isPlainObject(row) && row.error !== null && row.error !== undefined && row.error !== ""; }).length;
-        summary = check.tone === "warning" && failing > 0 ? countText(failing, "check") + " failed"
-            : check.hint !== undefined ? Commons.PageReference.plain(windowHintText(check.hint)) : String(check.text);
-    }
+    var summary = widgetState(values) !== "attention" ? summaryText(Object.assign({}, v, { pending: total }))
+        : typeof v.lastCheck === "number" ? countText(total, "update") : "Not checked yet";
     return summary + (v.checking !== true && typeof v.lastCheck === "number" && typeof timeText === "function"
         ? " · " + timeText(v.lastCheck, now) : "");
+}
+
+// The window's notice banner for a check that did not finish, or null:
+// { tone, title, text } for Callout. The title is the tooltip's short
+// cause; the text is the window's recovery step, which may hold a page
+// link. A source that failed names its cause on its own row, so the
+// banner counts the failed sources rather than repeat a row. checkState
+// gives a warning with a failed source only for that source, before an
+// old check.
+function windowNotice(values) {
+    var v = valuesOf(values);
+    if (widgetState(values) !== "attention") return null;
+    var title = summaryText(values);
+    if (v.admission === "offline") return { tone: "warning", title: title, text: "Connect, then press Refresh." };
+    if (v.admission === "unavailable") return { tone: "warning", title: title, text: RETRY_ENDINGS.again.window };
+    var check = v.checkState;
+    var tone = check.tone === "danger" ? "danger" : "warning";
+    var failing = sourcesOf(values).filter(function (row) { return isPlainObject(row) && row.error !== null && row.error !== undefined && row.error !== ""; }).length;
+    if (check.tone === "warning" && failing > 0) return { tone: tone, title: countText(failing, "check") + " failed", text: "" };
+    return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
 }
 
 // `Checked <time>` for `lastCheck` at NOW, or `Never checked`. `timeText`
@@ -989,14 +1041,13 @@ function widgetTooltip(values, now, timeText) {
     var sources = sourcesOf(values);
     var checking = valuesOf(values).checking === true;
     var historical = lastKnown(values);
-    if (historical) details.push("Last known results");
     for (var i = 0; i < sources.length; i++) {
         var row = sources[i];
         var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";
         details.push({ label: row.label, value: value });
     }
     details.push({ secondary: checkedText(valuesOf(values).lastCheck, now, timeText, checking || historical) });
-    return { title: summaryText(values, true), details: details };
+    return { title: summaryText(values), details: details };
 }
 
 // One package of a source as the window lists it: `name old → new`, or
@@ -1141,25 +1192,24 @@ function rowReading(row, snapshotSetting) {
         : isGitPackage && row.count > 0 ? "rebuild" : "";
     var plan = updatePlan({ sources: [row.source], step: step, snapshotSetting: snapshotSetting });
     var updatable = row.count > 0;
-    var systemFirst = plan.systemText !== "";
     var detail = plan.snapshotDetail;
     if (note !== null) {
         switch (note.kind) {
-        case "installHelper": return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, actionText: "Install paru and update",
+        case "installHelper": return Object.assign(badge, { updatable: updatable, actionText: "Install paru and update",
             detail: ["VGS needs an AUR helper to update.", detail, "The update window asks for your password if needed."].filter(Boolean).join(" ") });
         case "reason":
             if (!hasOwn(SELF_REASON_TEXT, note.reason)) throw new Error("updates: self reason " + JSON.stringify(note.reason) + " has no text");
             return Object.assign(badge, { updatable: false, detail: SELF_REASON_TEXT[note.reason] });
-        case "aurUpgrade": return Object.assign(badge, { updatable: true, systemFirst: systemFirst, detail: detail });
+        case "aurUpgrade": return Object.assign(badge, { updatable: true, detail: detail });
         default: throw new Error("updates: row note " + JSON.stringify(note.kind) + " is not one of installHelper, aurUpgrade, reason");
         }
     }
-    return Object.assign(badge, { updatable: updatable, systemFirst: updatable && systemFirst, detail: updatable ? detail : "" });
+    return Object.assign(badge, { updatable: updatable, detail: updatable ? detail : "" });
 }
 
 // The window's rows, one per published source in the service's order:
 // { key, source, label, icon, badge, badgeTone, updatable, actionText,
-// detail, systemFirst, lines, more }. `detail` is rowReading's, `lines` the packages
+// detail, lines, more }. `detail` is rowReading's, `lines` the packages
 // the shared status lists, `more` the `+N more` it omitted, "" for none. A
 // source with an error keeps its row and names the error; only a source
 // with a count above zero offers its own Update, and the VGS row offers it
@@ -1188,7 +1238,6 @@ function windowRows(values, snapshotSetting) {
             retryable: row.retryBlocked === true ? false : reading.retryable,
             actionText: reading.actionText,
             detail: reading.detail,
-            systemFirst: reading.systemFirst || undefined,
             lines: packages.map(packageLine),
             more: typeof row.more === "number" && row.more > 0 ? "+" + row.more + " more" : ""
         });

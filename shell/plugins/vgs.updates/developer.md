@@ -4,7 +4,7 @@ Read when changing checks, cached status or update actions. The [manifest](manif
 
 ## Sources
 
-[bin/check](bin/check) defines the check's stdout protocol. [NormalizeCheck.js](NormalizeCheck.js) holds the check lock until its probe groups finish and the snapshot is committed. The VGS probe consumes the AUR result from the same check so it can choose the update step without starting another AUR query. The service publishes each result as it arrives. A failed stream leaves the last committed file in place.
+[bin/check](bin/check) defines the check's stdout protocol. [NormalizeCheck.js](NormalizeCheck.js) holds the check lock until its probe groups finish and the snapshot is committed. The VGS probe consumes the AUR result from the same check so it can choose the update step without starting another AUR query. The service publishes each result as it arrives. A failed stream leaves the last committed file in place. So does a whole check that reached no server, which `UpdatesLogic.unreachedCheck` judges before the write: the check refuses as `check=unreachable`, and the service keeps the last results on view and retries soon.
 
 [UpdatesLogic.js](UpdatesLogic.js) owns source validation, counts, notes and bounded shared status. A failed source keeps its own error and unknown count. Retry queries the timed-out package source. If its AUR result offers a VGS candidate, the runner asks the VGS installed-files judge about that result before publishing it. Retry replaces only the selected row and preserves the full check's timestamp.
 

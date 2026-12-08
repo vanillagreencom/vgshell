@@ -958,10 +958,16 @@ CLOSEPROMPT
   updates_click_terminal_count() { hypr -j clients | py_reply 'import json,sys; print(sum(c.get("class")=="org.vgs.tui" and c.get("title")=="Updates task" for c in json.load(sys.stdin)))'; }
   expect_poll "the close-prompt terminal is gone" 0 updates_click_terminal_count
 
-  # A tiled window holding the keyboard, as follow_mouse leaves it when the
-  # pointer crosses it on its way to the bar, covers no floating window:
-  # one click closes Updates. The keyboard reading proves the case reaches
-  # the state a focus-only judge takes for an obscured window.
+  # A tiled window beside the open Updates window, in two states. Maximized
+  # (fullscreen 1), it hides Updates: Hyprland lists Updates not visible
+  # (0.57.2 CWindow::isBlockedByFullscreen, for any fullscreen mode), so a
+  # bar click shows and focuses Updates rather than hiding a window no one
+  # can see. Not maximized and holding the keyboard, as follow_mouse leaves
+  # it when the pointer crosses it on its way to the bar, it covers no
+  # floating window: one click closes Updates. kitty asks to be maximized
+  # from the window state it remembers (fullscreenClient 1, as the
+  # TUI rules in shell/Core/HyprlandLayer.js note), so the row sets each
+  # state itself on the focused window rather than taking what kitty asks.
   open_updates
   cat >"$updates_state/tiled-task.sh" <<'TILEDTASK'
 #!/usr/bin/env bash
@@ -971,14 +977,67 @@ TILEDTASK
   spawn_display "$updates_state/tiled-task.log" "${shell_env[@]}" -- "$updates_click_kitty" --config NONE -o confirm_os_window_close=0 -o shell_integration=disabled --class org.vgs.smoke.tiled --title 'Tiled task' /usr/bin/bash "$updates_state/tiled-task.sh" "$updates_state/tiled-task.ready" || return 1
   updates_click_tiled() { [[ -f $updates_state/tiled-task.ready ]] && active_window || echo waiting; }
   expect_poll "the tiled window holds the keyboard beside the open Updates window" '["org.vgs.smoke.tiled", "Tiled task"]' updates_click_tiled
-  updates_click_tiled_floating() { hypr -j clients | py_reply 'import json,sys; v=[c for c in json.load(sys.stdin) if c.get("class")=="org.vgs.smoke.tiled"]; print(json.dumps(v[0]["floating"]) if len(v)==1 else "count=%d" % len(v))'; }
-  expect "the crossed window is tiled" false updates_click_tiled_floating
+  # FIELD of the one client of CLASS (and TITLE when given), as JSON.
+  updates_client_field() { # CLASS TITLE FIELD
+    hypr -j clients | py_reply 'import json,sys; v=[c for c in json.load(sys.stdin) if c.get("class")==sys.argv[1] and (sys.argv[2]=="" or c.get("title")==sys.argv[2])]; print(json.dumps(v[0][sys.argv[3]]) if len(v)==1 else "count=%d" % len(v))' "$1" "$2" "$3"
+  }
+  expect "the crossed window is tiled" false updates_client_field org.vgs.smoke.tiled '' floating
+  updates_click_address="$(updates_client_field org.vgs.smoke.tiled '' address | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1
+  [[ $updates_click_address == 0x* ]] || return 1
+
+  expect "the tiled window is maximized" ok hypr dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "set" })'
+  expect_poll "the maximized tiled window reads fullscreen 1" 1 updates_client_field org.vgs.smoke.tiled '' fullscreen
+  expect_poll "Hyprland lists Updates hidden under the maximized window" false updates_client_field "$shell_class" Updates visible
+  # The window host logs the branch each toggle takes (SummonHost
+  # toggleDecision), so a click that leaves the wrong state names it.
+  updates_toggle_raises="$(log_lines 'summon host: toggle vgs\.updates raise reason=not-in-front')" || return 1
+  click_centre "$widget_key" vgs.updates || return 1
+  expect_poll "the bar click's toggle raises the hidden Updates window" "$((updates_toggle_raises + 1))" log_lines 'summon host: toggle vgs\.updates raise reason=not-in-front'
+  expect_poll "one bar click shows Updates from under the maximized window" '["'"$shell_class"'", "Updates"]' active_window
+  expect "Updates stays open when it is shown" open updates_open
+  expect_poll "Hyprland lists the shown Updates window visible" true updates_client_field "$shell_class" Updates visible
+
+  expect "the tiled window takes the keyboard back" ok hypr dispatch "hl.dsp.focus({ window = \"address:$updates_click_address\" })"
+  expect_poll "the tiled window holds the keyboard again" '["org.vgs.smoke.tiled", "Tiled task"]' active_window
+  expect "the tiled window is no longer maximized" ok hypr dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "unset" })'
+  expect_poll "the tiled window reads fullscreen 0" 0 updates_client_field org.vgs.smoke.tiled '' fullscreen
+  expect_poll "Hyprland lists Updates visible beside the tiled window" true updates_client_field "$shell_class" Updates visible
   expect "Updates stays open under a tiled window's focus" open updates_open
   expect_poll "the shell reads the Updates window without the keyboard" false window_keyboard vgs.updates
-  click_centre "$widget_key" vgs.updates || return 1
+  # The shell's judge (Dispatch.windowInFront) over the clients and
+  # monitors Hyprland lists just before the click, both kept in the row's
+  # log folder; with the toggle's own line after the click, a click that
+  # leaves Updates open names whether the judge's input or the click's
+  # branch kept it.
+  # loads: shell/Core/Dispatch.js bin/lib/qml-library.js -- the judge runs under node over the row's reading
+  updates_tiled_judge() {
+    hypr -j clients >"$smoke_log_dir/updates-tiled-clients.json" && hypr -j monitors >"$smoke_log_dir/updates-tiled-monitors.json" || { echo unreadable; return; }
+    node - "$repo" "$smoke_log_dir/updates-tiled-clients.json" "$smoke_log_dir/updates-tiled-monitors.json" <<'TILEDJUDGE'
+const fs = require("node:fs");
+const path = require("node:path");
+const [repo, clientsFile, monitorsFile] = process.argv.slice(2);
+const Dispatch = require(path.join(repo, "bin/lib/qml-library.js")).load(path.join(repo, "shell/Core/Dispatch.js"));
+const clients = JSON.parse(fs.readFileSync(clientsFile, "utf8"));
+const updates = clients.filter(c => c.class === "org.vgs.shell" && c.title === "Updates");
+if (updates.length !== 1) console.log("updates-windows=" + updates.length);
+else console.log(JSON.stringify(Dispatch.windowInFront(clients, JSON.parse(fs.readFileSync(monitorsFile, "utf8")), updates[0].address)));
+TILEDJUDGE
+  }
+  expect "the shell's judge reads Updates in front beside the tiled window" '{"ok":true,"front":true}' updates_tiled_judge
+  updates_toggle_hides="$(log_lines 'summon host: toggle vgs\.updates hide reason=in-front')" || return 1
+  updates_toggle_reads="$(log_lines 'summon host: toggle vgs\.updates read reason=stacking')" || return 1
+  # Use a different pixel inside the widget for the second case. The focus
+  # warp leaves Hyprland's last motion pixel at the widget centre. An
+  # absolute move straight back to that pixel skips pointer refocus.
+  # https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/pointer/PointerController.cpp#L16-L29
+  # https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/managers/input/InputManager.cpp#L249-L260
+  local updates_click_point updates_click_x updates_click_y
+  updates_click_point="$(ipc smoke instanceGeometry "$widget_key" vgs.updates | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/4), int(y+h/2))')" || return 1
+  read -r updates_click_x updates_click_y <<<"$updates_click_point" || return 1
+  click "$updates_click_x" "$updates_click_y" || return 1
+  expect_poll "the bar click's toggle hides Updates as in front" "$((updates_toggle_hides + 1))" log_lines 'summon host: toggle vgs\.updates hide reason=in-front'
   expect_poll "one bar click closes Updates while a tiled window holds the keyboard" closed updates_open
-  updates_click_address="$(hypr -j clients | py_reply 'import json,sys; v=[c for c in json.load(sys.stdin) if c.get("class")=="org.vgs.smoke.tiled"]; print(v[0]["address"] if len(v)==1 else "none")')" || return 1
-  [[ $updates_click_address == 0x* ]] || return 1
+  expect "the bar click reached the window host's toggle exactly once" "$((updates_toggle_reads + 1))" log_lines 'summon host: toggle vgs\.updates read reason=stacking'
   expect "the owned tiled terminal closes" ok hypr dispatch "hl.dsp.window.close({ window = \"address:$updates_click_address\" })"
   updates_click_tiled_count() { hypr -j clients | py_reply 'import json,sys; print(sum(c.get("class")=="org.vgs.smoke.tiled" for c in json.load(sys.stdin)))'; }
   expect_poll "the tiled terminal is gone" 0 updates_click_tiled_count
@@ -1045,7 +1104,7 @@ expect_poll "the window draws one row per source" \
 click_in window:Updates window vgs.updates NavigationRow System || fail "the click on the window's System row failed"
 expect_poll "a click on a row lists its packages" 2 updates_package_lines System
 # The window's geometry with a row expanded: each source row's last
-# trailing item, the chevron, the Update button or the count badge, ends on
+# trailing item, the Update button or the count badge, ends on
 # that row's right content edge. The footer's buttons lie inside the
 # window, below its body, while the body scrolls. Each check holds within
 # one pixel. The footer's controls are the unit mutations of tst_pane (the
@@ -1213,12 +1272,20 @@ rows=[r for r in json.load(sys.stdin) if r.get("source")=="aur"]
 print(json.dumps([[r.get("badgeTone"), r.get("updatable"), bool(r.get("detail")), len(r.get("lines", []))] for r in rows]))'
 }
 updates_window_state() { ipc smoke readInstance window vgs.updates view | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("state")))'; }
+# Whether the window draws its check notice banner: the shown Callout named
+# updates-check, read from the built window.
+updates_check_banner() {
+  ipc smoke descendantGeometry window vgs.updates | py_reply 'import json,sys
+rows=json.load(sys.stdin)
+print(json.dumps([r["visible"] and r["box"][2] > 0 and r["box"][3] > 0 for r in rows if r.get("name") == "updates-check"]))'
+}
 touch "$updates_state/fail-paru"
 expect "a check with a failed AUR RPC starts" started ipc vgs.updates invoke check ''
 expect_poll "the shipped package probe keeps the AUR diagnostic and no count" '["warning", true]' updates_aur_failure
 open_updates
 expect_poll "the window cannot judge the failed AUR check current" '"attention"' updates_window_state
 expect_poll "the window draws the AUR failure with its reason and no update action" '[["warning", false, true, 0]]' updates_aur_window
+expect_poll "the window draws the failed check as its notice banner" '[true]' updates_check_banner
 rm -f -- "$updates_state/fail-paru"
 expect "a check after the AUR failure starts" started ipc vgs.updates invoke check ''
 expect_poll "the recovered AUR probe restores the pending state" '["pending", "refresh-cw", "accent", "7", "accent"]' widget_view
@@ -1306,6 +1373,7 @@ open_updates
 expect_poll "offline admission finishes without a check" '"offline"' updates_field admission
 expect "offline keeps the last known total" 7 updates_field pending
 expect_poll "offline opening starts no package check" STEADY checks_settle_at "$before"
+expect_poll "the offline window draws its notice banner" '[true]' updates_check_banner
 expect "the offline Updates window closes" ok ipc shell hide window vgs.updates
 expect "the Updates world reconnects" ok updates_nm_set 4
 

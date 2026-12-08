@@ -294,9 +294,9 @@ function verifyReveal(lib, report) {
 }
 failures += verifyReveal(ctx, true);
 
-// Whether another window covers an application window, which decides
-// whether a bar click raises it or closes it. Every value is written out by
-// hand; verifyCover answers how many rows failed, so the controls below can
+// Whether a bar click finds an application window in front, which decides
+// whether it closes it or raises it. Every value is written out by hand;
+// verifyCover answers how many rows failed, so the controls below can
 // require a mutant to fail it.
 function verifyCover(lib, report) {
     let bad = 0;
@@ -305,36 +305,68 @@ function verifyCover(lib, report) {
         if (!ok) bad += 1;
         if (report) check(name, got, want);
     };
-    // A mapped floating client on workspace 1, overlapping the window at
-    // 0xa1 unless placed elsewhere; the list is Hyprland's, bottom first.
+    // A mapped floating client on workspace 1 of monitor 0, overlapping the
+    // window at 0xa1 unless placed elsewhere; the list is Hyprland's, bottom
+    // first. Monitor 0 shows workspace 1 and monitor 1 shows workspace 3.
     const win = (address, extra) => Object.assign({ address: address, mapped: true, hidden: false, floating: true, pinned: false,
-        at: [400, 200], size: [800, 600], workspace: { id: 1, name: "1" }, focusHistoryID: 1 }, extra || {});
+        at: [400, 200], size: [800, 600], workspace: { id: 1, name: "1" }, monitor: 0, focusHistoryID: 1 }, extra || {});
     const self = win("0xa1");
-    // rows: [name, clients, want]
+    const shown = (special) => [{ id: 0, activeWorkspace: { id: 1, name: "1" }, specialWorkspace: { id: special ? -98 : 0, name: special || "" } },
+        { id: 1, activeWorkspace: { id: 3, name: "3" }, specialWorkspace: { id: 0, name: "" } }];
+    const front = { ok: true, front: true }, behind = { ok: true, front: false };
+    // rows: [name, clients, want, monitors]
     const covers = [
-        ["a held task terminal above it", [self, win("0xb2", { at: [500, 300], size: [600, 400], focusHistoryID: 0 })], { ok: true, covered: true }],
-        ["a tiled window holding the keyboard", [win("0xc3", { floating: false, at: [0, 40], size: [1920, 1040], focusHistoryID: 0 }), self], { ok: true, covered: false }],
-        ["the window itself holding the keyboard, on top", [win("0xb2", { focusHistoryID: 1 }), win("0xa1", { focusHistoryID: 0 })], { ok: true, covered: false }],
-        ["a floating window below it, unfocused", [win("0xb2", { focusHistoryID: 2 }), self], { ok: true, covered: false }],
-        ["a floating window below it holding the keyboard", [win("0xb2", { focusHistoryID: 0 }), self], { ok: true, covered: false }],
-        ["a tiled window listed after it", [self, win("0xc3", { floating: false, at: [0, 40], size: [1920, 1040], focusHistoryID: 0 })], { ok: true, covered: false }],
-        ["a floating window above it that does not overlap", [self, win("0xb2", { at: [1300, 200], size: [200, 200], focusHistoryID: 0 })], { ok: true, covered: false }],
-        ["a floating window touching its edge", [self, win("0xb2", { at: [1200, 200], size: [200, 200] })], { ok: true, covered: false }],
-        ["a floating window above it on another workspace", [self, win("0xb2", { workspace: { id: 2, name: "2" } })], { ok: true, covered: false }],
-        ["a pinned window from another workspace", [self, win("0xb2", { workspace: { id: 2, name: "2" }, pinned: true })], { ok: true, covered: true }],
-        ["a pinned window listed below it", [win("0xb2", { pinned: true }), self], { ok: true, covered: true }],
-        ["a window listed above a pinned one", [win("0xa1", { pinned: true }), win("0xb2")], { ok: true, covered: false }],
-        ["a hidden group member above it", [self, win("0xb2", { hidden: true })], { ok: true, covered: false }],
-        ["an unmapped window above it", [self, win("0xb2", { mapped: false })], { ok: true, covered: false }],
-        ["a tiled window under a floating one listed after it", [win("0xa1", { floating: false }), win("0xb2")], { ok: true, covered: false }],
-        ["a tiled window under a floating one listed before it", [win("0xb2"), win("0xa1", { floating: false })], { ok: true, covered: false }],
-        ["the window at an address in capitals", [win("0xA1"), win("0xb2")], { ok: true, covered: true }],
+        ["a held task terminal above it", [self, win("0xb2", { at: [500, 300], size: [600, 400], focusHistoryID: 0 })], behind],
+        ["a tiled window holding the keyboard", [win("0xc3", { floating: false, at: [0, 40], size: [1920, 1040], focusHistoryID: 0 }), self], front],
+        ["the window itself holding the keyboard, on top", [win("0xb2", { focusHistoryID: 1 }), win("0xa1", { focusHistoryID: 0 })], front],
+        ["a floating window below it, unfocused", [win("0xb2", { focusHistoryID: 2 }), self], front],
+        ["a floating window below it holding the keyboard", [win("0xb2", { focusHistoryID: 0 }), self], front],
+        ["a tiled window listed after it", [self, win("0xc3", { floating: false, at: [0, 40], size: [1920, 1040], focusHistoryID: 0 })], front],
+        ["a floating window above it that does not overlap", [self, win("0xb2", { at: [1300, 200], size: [200, 200], focusHistoryID: 0 })], front],
+        ["a floating window touching its edge", [self, win("0xb2", { at: [1200, 200], size: [200, 200] })], front],
+        ["a floating window above it on another workspace", [self, win("0xb2", { workspace: { id: 2, name: "2" } })], front],
+        ["a pinned window from another workspace", [self, win("0xb2", { workspace: { id: 2, name: "2" }, pinned: true })], behind],
+        ["a pinned window listed below it", [win("0xb2", { pinned: true }), self], behind],
+        ["a window listed above a pinned one", [win("0xa1", { pinned: true }), win("0xb2")], front],
+        ["a hidden group member above it", [self, win("0xb2", { hidden: true })], front],
+        ["an unmapped window above it", [self, win("0xb2", { mapped: false })], front],
+        ["a tiled window under a floating one listed after it", [win("0xa1", { floating: false }), win("0xb2")], front],
+        ["a tiled window under a floating one listed before it", [win("0xb2"), win("0xa1", { floating: false })], front],
+        ["the window at an address in capitals", [win("0xA1"), win("0xb2")], behind],
+        ["the window alone on a workspace no monitor shows", [win("0xa1", { workspace: { id: 2, name: "2" } })], behind],
+        ["a tiled window on a workspace no monitor shows", [win("0xa1", { floating: false, workspace: { id: 2, name: "2" } })], behind],
+        ["the window on the other monitor's shown workspace", [win("0xa1", { workspace: { id: 3, name: "3" }, monitor: 1 })], front],
+        ["the window under a special workspace its monitor shows", [self], behind, shown("special:magic")],
+        ["the window on the special workspace its monitor shows", [win("0xa1", { workspace: { id: -98, name: "special:magic" } })], front, shown("special:magic")],
+        ["the window on a special workspace no monitor shows", [win("0xa1", { workspace: { id: -98, name: "special:magic" } })], behind],
+        ["a pinned window over a special workspace its monitor shows", [win("0xa1", { pinned: true })], front, shown("special:magic")],
+        ["a pinned window on a monitor Hyprland no longer lists", [win("0xa1", { pinned: true, monitor: 7 })], behind],
         ["the window unmapped", [win("0xa1", { mapped: false })], { ok: false, error: "refused: cover=unmapped address=0xa1" }],
         ["the window listed twice", [self, self], { ok: false, error: "refused: cover=windows address=0xa1" }],
         ["the window with no size", [win("0xa1", { size: [0, 0] })], { ok: false, error: "refused: cover=window-shape address=0xa1" }],
         ["another window with no position", [self, win("0xb2", { at: null })], { ok: false, error: "refused: cover=window-shape address=0xb2" }]
     ];
-    for (const [name, clients, want] of covers) row("window cover: " + name, lib.windowCovered(clients, "0xa1"), want);
+    for (const [name, clients, want, monitors] of covers) row("window in front: " + name, lib.windowInFront(clients, monitors || shown(""), "0xa1"), want);
+    // The Updates smoke row's reading of Hyprland 0.57.2 (j/clients and
+    // j/monitors, fields the judge reads): Updates floating beside a tiled
+    // kitty on workspace 1. Maximized (fullscreen 1), the kitty hides it, and
+    // Hyprland lists Updates not visible (CWindow::isBlockedByFullscreen, for
+    // any fullscreen mode): a click raises it. Not maximized, Updates is
+    // drawn and in front, and a click hides it.
+    const captured = (maximized) => [
+        { address: "0x564ec9daf440", mapped: true, hidden: false, visible: !maximized, at: [638, 187], size: [480, 559],
+            workspace: { address: "1", id: 1, type: "normal", name: "1" }, floating: true, monitor: 0, pinned: false,
+            fullscreen: 0, allowedOverFullscreen: false, focusHistoryID: 1 },
+        { address: "0x564ecf1264e0", mapped: true, hidden: false, visible: true, at: [22, 50], size: [1711, 861],
+            workspace: { address: "1", id: 1, type: "normal", name: "1" }, floating: false, monitor: 0, pinned: false,
+            fullscreen: maximized ? 1 : 0, allowedOverFullscreen: true, focusHistoryID: 0 }
+    ];
+    const capturedMonitors = [{ id: 0, name: "WAYLAND-1", activeWorkspace: { address: "1", id: 1, type: "normal", name: "1" },
+        specialWorkspace: { address: "", type: "", name: "" } }];
+    for (const [name, maximized, want] of [
+        ["Updates under a maximized tiled window, as Hyprland 0.57.2 lists it", true, behind],
+        ["Updates beside the same tiled window not maximized", false, front]
+    ]) row("window in front: " + name, lib.windowInFront(captured(maximized), capturedMonitors, "0x564ec9daf440"), want);
     return bad;
 }
 failures += verifyCover(ctx, true);
@@ -778,15 +810,17 @@ try {
         check("control " + name + " fails the reveal rows", bad > 0, true);
     }
     const coverControls = [
-        ["the old rule: an inactive window is covered", "if (above) return { ok: true, covered: true };", "if (self.focusHistoryID !== 0) return { ok: true, covered: true };"],
+        ["the old rule: an inactive window is covered", "if (above) return { ok: true, front: false };", "if (self.focusHistoryID !== 0) return { ok: true, front: false };"],
         ["only floating windows cover", "c.hidden === true || c.floating !== true) continue;", "c.hidden === true) continue;"],
         ["the list's order is the stacking", "|| (c.pinned === true) === (self.pinned === true) && j > index;", "|| (c.pinned === true) === (self.pinned === true);"],
-        ["the keyboard's window counts as above", "if (above) return { ok: true, covered: true };", "if (above || c.focusHistoryID === 0) return { ok: true, covered: true };"],
-        ["a raise cannot lift a tiled window", "    if (self.floating !== true) return { ok: true, covered: false };\n", ""],
+        ["the keyboard's window counts as above", "if (above) return { ok: true, front: false };", "if (above || c.focusHistoryID === 0) return { ok: true, front: false };"],
+        ["a raise cannot lift a tiled window", "    if (self.floating !== true) return { ok: true, front: true };\n", ""],
         ["pinned windows draw last", "(c.pinned === true && self.pinned !== true)", "false"],
         ["only an overlap covers", "if (other.x >= own.x + own.w || own.x >= other.x + other.w || other.y >= own.y + own.h || own.y >= other.y + other.h) continue;", ""],
         ["only its workspace covers", "if (c.pinned !== true && (key === \"\" || workspaceKey(c.workspace || {}) !== key)) continue;", ""],
-        ["a hidden window covers nothing", "c.hidden === true || c.floating !== true) continue;", "c.floating !== true) continue;"]
+        ["a hidden window covers nothing", "c.hidden === true || c.floating !== true) continue;", "c.floating !== true) continue;"],
+        ["a window Hyprland lists not visible is not in front", "if (client.visible === false) return false;", ""],
+        ["a pinned window shows over a special workspace", "var shown = self.pinned === true\n        ? self.visible !== false && monitors.some(function (m) { return m.id === self.monitor; })\n        : onScreen(self, monitors);", "var shown = onScreen(self, monitors);"]
     ];
     for (const [name, needle, replacement] of coverControls) {
         if (source.split(needle).length !== 2) { failures += 1; console.log("  FAIL  control " + name + ": the text to replace must occur once"); continue; }

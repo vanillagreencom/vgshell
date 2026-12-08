@@ -164,10 +164,12 @@ async function check(statusFile) {
     if (!retrying && event.source === "aur") startSelf(event.row);
   }
 
-  const details = retrying ? [] : [
-    probe(["plugin", "outdated", "--json"]).then(result => complete("plugins", Logic.normalizeOutdated("plugins", result, Date.now()))),
-    probe(["theme", "outdated", "--json"]).then(result => complete("themes", Logic.normalizeOutdated("themes", result, Date.now())))
-  ];
+  const outdated = {};
+  const details = retrying ? [] : [["plugins", "plugin"], ["themes", "theme"]].map(([source, verb]) =>
+    probe([verb, "outdated", "--json"]).then(result => {
+      outdated[source] = result;
+      complete(source, Logic.normalizeOutdated(source, result, Date.now()));
+    }));
   const pkgArgs = ["pkg", "check", "--stream"];
   if (retrying) pkgArgs.push("--source", target);
   const pkg = await probe(pkgArgs, packageLine);
@@ -191,6 +193,9 @@ async function check(statusFile) {
   const sources = retrying
     ? previous.sources.map(row => row.source === target ? rows.get(target) : row).filter(row => row !== null)
     : packageIds.concat(otherSources).map(id => rows.get(id)).filter(row => row !== null);
+  // A whole check that reached no server found nothing out: it leaves the
+  // committed cache and its freshness as a failed package stream does.
+  if (!retrying && Logic.unreachedCheck(sources, outdated)) refuse(Logic.UNREACHED_CHECK);
   const snapshot = { checkedAt: retrying ? previous.checkedAt : Date.now(), sources, error: null };
   replaceFile(statusFile, JSON.stringify(snapshot) + "\n", "snapshot");
   emit({ kind: "snapshot", snapshot });

@@ -30,6 +30,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { load } = require("../bin/lib/qml-library.js");
+const Connectivity = require("../bin/lib/connectivity.js");
 const modules = { "qs.Commons 1.0": { Duration: load(path.join(__dirname, "..", "shell", "Commons", "Duration.js")) } };
 
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.automations", "AutomationsLogic.js");
@@ -472,7 +473,9 @@ function verify(logic) {
     // gives a reading; the context's own reader refuses.
     const dnsExit = { started: true, timedOut: false, exitCode: 128, signal: null, reason: "" };
     const unread = () => { throw new Error("connectivity read for a run that cannot skip on it"); };
-    const reads = value => () => value;
+    // A reading as the runner hands it: what NetworkManager's own check
+    // saw, by the shared reader (connectivityCheck).
+    const reads = value => () => Connectivity.connectivityCheck(value);
     const afterSuccess = { outcome: "succeeded", reason: "" };
     const afterDns = { outcome: "skipped", reason: "network-dns" };
     const dnsContext = { trigger: "scheduled", requiresNetwork: true, snippet: "Cloning\nfatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com", durationMs: 800, previous: afterSuccess, connectivity: unread };
@@ -493,7 +496,8 @@ function verify(logic) {
         ["at the window's end", {}, { durationMs: 60000 }, "network-dns"],
         ["no internet after a DNS skip", {}, { previous: afterDns, connectivity: reads(1) }, "network-offline"],
         ["a captive portal on a first run", {}, { previous: null, connectivity: reads(2) }, "network-offline"],
-        ["limited after a failure", {}, { previous: { outcome: "failed", reason: "" }, connectivity: reads(3) }, "network-offline"],
+        ["limited after a failure: an outage with the router up", {}, { previous: { outcome: "failed", reason: "" }, connectivity: reads(3) }, "network-offline"],
+        ["limited after a DNS skip", {}, { previous: afterDns, connectivity: reads(3) }, "network-offline"],
         ["no internet after an offline skip", {}, { previous: { outcome: "skipped", reason: "network-offline-late" }, connectivity: reads(1) }, "network-offline"],
         ["the internet up after a DNS skip", {}, { previous: afterDns, connectivity: reads(4) }, "failed"],
         ["the internet up on a first run", {}, { previous: null, connectivity: reads(4) }, "failed"],
@@ -678,14 +682,13 @@ function verify(logic) {
     ]) same(logic.replaceIdFor(notice, server), want, "replace: " + why);
     same(logic.replaceIdFor(null, SERVER), null, "no notice replaces none");
 
-    // The connectivity producer returns a uint enum; UNKNOWN and an unread
-    // result cannot establish connectivity. Grace expiry never admits.
-    for (const value of [0, 1, 2, 3, 4]) {
+    // The runner's readiness: only ready admits, an unreadable check waits
+    // as unavailable, and grace expiry never admits.
+    for (const readiness of ["ready", "not-ready", "unreadable"]) {
         for (const elapsed of [0, 59999, 60000, 900000]) {
-            const readiness = value === 4 ? "ready" : value === 0 ? "unreadable" : "not-ready";
             const result = logic.networkAdmission(true, readiness, elapsed);
-            same(result.admit, value === 4);
-            same(result.diagnostic, value === 4 ? null : value === 0 ? "unavailable" : elapsed < 60000 ? "grace" : "offline");
+            same(result.admit, readiness === "ready");
+            same(result.diagnostic, readiness === "ready" ? null : readiness === "unreadable" ? "unavailable" : elapsed < 60000 ? "grace" : "offline");
             same(logic.networkAdmission(false, readiness, elapsed), { admit: true, diagnostic: null });
         }
     }
@@ -1126,8 +1129,8 @@ const CONTROLS = [
     ["a DNS skip names a resolver failure", "return NETWORK_DNS_PHRASES.some(", "return true || NETWORK_DNS_PHRASES.some("],
     ["a resume skip needs a resolver failure", "    if (!resolver) return failed;\n", "    if (context.previous !== null && context.previous.outcome === \"succeeded\") return { outcome: \"skipped\", reason: \"network-dns\" };\n    if (!resolver) return failed;\n"],
     ["a resume skip follows a success alone", "previous.outcome === \"succeeded\") return", "previous.outcome !== \"failed\") return"],
-    ["a skip after a non-success reads connectivity", "var reading = context.connectivity();", "var reading = null;"],
-    ["a skip after a non-success needs no internet", "NM_CONNECTIVITY_OFFLINE.indexOf(reading) !== -1 ?", "reading !== null ?"],
+    ["a skip after a non-success reads connectivity", "return context.connectivity() === \"failed\" ?", "return null === \"failed\" ?"],
+    ["a skip after a non-success needs no internet", "context.connectivity() === \"failed\" ?", "context.connectivity() !== null ?"],
     ["a skipped command ends its start notice", "if (event !== \"end\" || automation.notifyEveryRun !== true) return null;", "return null;"],
     ["a skip names its reason", "return hasOwn(SKIP_TEXT, reason) ? SKIP_TEXT[reason] : \"\";", "return \"\";"],
     ["a list row's last run keeps its reason", "reason: last.reason, ", ""]

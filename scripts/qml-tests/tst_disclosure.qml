@@ -11,7 +11,9 @@ import qs.Unit
 // toggles nothing. Links below the secondary line remain available with
 // the details closed and have their own pointer and keyboard paths.
 // A row that cannot expand draws no chevron, keeps no
-// chevron room, and a click on it shows nothing.
+// chevron room, and a click on it shows nothing. A row with `chevron`
+// false draws none and keeps no room, and still toggles on a click or a
+// key.
 Item {
     id: root
     width: 400
@@ -65,6 +67,7 @@ Item {
             UnitTheme.reset();
             disclosure.expanded = false;
             disclosure.expandable = true;
+            disclosure.chevron = true;
             nested.visible = false;
             link.visible = false;
             cursor.disarm();
@@ -145,6 +148,22 @@ Item {
             mouseClick(row(), 20, row().height / 2);
             compare(disclosure.expanded, false);
             verify(!line.visible, "a row that cannot expand shows its content");
+        }
+
+        function test_a_row_without_its_chevron_still_toggles() {
+            disclosure.chevron = false;
+            compare(chevron().visible, false, "a row with chevron false draws its chevron");
+            // The row's trailing Row lays its children out at the next
+            // polish (Qt positioners), so read the edge after it.
+            verify(waitForPolish(row().Window.window), "the row lays out without its chevron");
+            compare(action.mapToItem(row(), action.width, 0).x, row().width - row().rightPadding,
+                "the trailing action ends on the row's content edge");
+            mouseClick(row(), 20, row().height / 2);
+            compare(disclosure.expanded, true);
+            verify(line.visible, "the content is hidden after a click");
+            row().forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            compare(disclosure.expanded, false);
         }
 
         function test_non_expandable_trailing_item_ends_on_the_row_edge() {

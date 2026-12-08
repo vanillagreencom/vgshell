@@ -80,9 +80,12 @@ Item {
             for (const row of result.sources) checkSource(check, row);
             checkComplete(check, result);
         }
-        function admission(value) { process("connectivity.js").finish(0, 0, JSON.stringify({ connectivity: value }), ""); }
-        function startup(bootSeconds, bootId, savedRestart) {
-            reader(service.statusPath).finishRead(snapshot(97));
+        // The shared reader's one-shot result carries its online rule's
+        // state (bin/lib/connectivity.js connectivityState); null answers
+        // no state.
+        function admission(state) { process("connectivity.js").finish(0, 0, JSON.stringify(state === null ? { connectivity: null } : { state: state }), ""); }
+        function startup(bootSeconds, bootId, savedRestart, cached) {
+            reader(service.statusPath).finishRead(cached ?? snapshot(97));
             reader(service.bootPath).finishRead("btime " + (bootSeconds ?? 1) + "\n");
             reader(service.bootIdPath).finishRead((bootId ?? fixtureBootId) + "\n");
             const marker = reader(service.restartMarkerPath);
@@ -111,20 +114,22 @@ Item {
         }
         // The production host's read-then-act phase over Hyprland client
         // fixtures: Updates floats; another floating window above it covers
-        // it, and a tiled one holding the keyboard does not. The control
-        // judges by keyboard activation, which a tiled window's focus
-        // leaves false, so it raises where one click must close.
-        function test_toggle_raises_only_a_covered_window_data() {
-            const updates = (focus) => ({ address: "0xa1", mapped: true, hidden: false, floating: true, pinned: false, at: [400, 200], size: [800, 600], workspace: { id: 1, name: "1" }, focusHistoryID: focus });
+        // it, a workspace the monitor does not show hides it, and a tiled
+        // one holding the keyboard does not. The control judges by keyboard
+        // activation, which a tiled window's focus leaves false, so it
+        // raises where one click must close.
+        function test_toggle_raises_only_a_window_out_of_view_data() {
+            const updates = (focus, workspace) => ({ address: "0xa1", mapped: true, hidden: false, floating: true, pinned: false, at: [400, 200], size: [800, 600], workspace: workspace || { id: 1, name: "1" }, monitor: 0, focusHistoryID: focus });
             const terminal = { address: "0xb2", mapped: true, hidden: false, floating: true, pinned: false, at: [500, 300], size: [600, 400], workspace: { id: 1, name: "1" }, focusHistoryID: 0 };
             const tiled = { address: "0xc3", mapped: true, hidden: false, floating: false, pinned: false, at: [0, 40], size: [1920, 1040], workspace: { id: 1, name: "1" }, focusHistoryID: 0 };
             return [
                 { tag: "held task terminal above", clients: [updates(1), terminal], raised: true, control: false },
+                { tag: "left open on another workspace", clients: [updates(0, { id: 2, name: "2" })], raised: true, control: false },
                 { tag: "tiled window holds the keyboard", clients: [tiled, updates(1)], raised: false, control: false },
                 { tag: "focus-check-control", clients: [tiled, updates(1)], raised: false, control: true }
             ];
         }
-        function test_toggle_raises_only_a_covered_window(data) {
+        function test_toggle_raises_only_a_window_out_of_view(data) {
             const request = new XMLHttpRequest();
             request.open("GET", Qt.resolvedUrl("../../shell/Hosts/SummonHost.qml"), false);
             request.send();
@@ -137,9 +142,9 @@ Item {
             const registration = "    Component.onCompleted: Plugins.registerHost(kind, host)";
             compare(methods.split(registration).length, 2);
             methods = methods.replace(registration, "");
-            const judge = "const cover = state.ok ? Dispatch.windowCovered(state.clients, address) : state;";
+            const judge = "const view = state.ok ? Dispatch.windowInFront(state.clients, state.monitors, address) : state;";
             compare(methods.split(judge).length, 2, "the control reaches the stacking judge");
-            if (data.control) methods = methods.replace(judge, "const cover = { ok: true, covered: !instance.Window.window.active };");
+            if (data.control) methods = methods.replace(judge, "const view = { ok: true, front: instance.Window.window.active };");
             const host = Qt.createQmlObject(methods.replace("required property string kind", 'property string kind: "window"') + "\n}", root,
                 Qt.resolvedUrl("../../shell/Hosts/SummonHost.qml"));
             // A hidden native window supplies Qt's real inactive attached
@@ -155,10 +160,11 @@ Item {
                 host.openIds = ["vgs.updates"];
                 let focused = 0;
                 host.rememberFocuser("vgs.updates", () => { focused += 1; });
-                host.toggleRead("vgs.updates", view, "0xa1", { ok: true, clients: data.clients });
+                host.toggleRead("vgs.updates", view, "0xa1", { ok: true, clients: data.clients,
+                    monitors: [{ id: 0, activeWorkspace: { id: 1, name: "1" }, specialWorkspace: { id: 0, name: "" } }] });
                 if (data.control) expectFailContinue("", "a focus-only judge raises a window no floating window covers");
                 compare([focused, host.openIds.indexOf("vgs.updates") !== -1], data.raised ? [1, true] : [0, false],
-                    data.raised ? "a covered window is raised and kept" : "a window in front closes");
+                    data.raised ? "a window out of view is raised and kept" : "a window in front closes");
                 if (data.raised) {
                     compare(host.instances["vgs.updates"], view);
                     compare([view.problem, view.requestState], ["Keep the current refusal visible.", "idle"], "raising keeps the open page's state");
@@ -231,8 +237,9 @@ Item {
             const countBottom = count.mapToItem(banner.parent, 0, count.height).y;
             verify(banner.y - countBottom >= Theme.stack.page, "the banner keeps the window's block spacing above it");
         }
-        // VGS-2622's product result: a short failed-check count beside an
-        // upright time in the shared muted ink.
+        // A failed check keeps the last known total beside an upright time
+        // in the shared muted ink, and the notice banner counts the failed
+        // checks.
         function test_failed_check_summary_data() {
             return [{ tag: "one", count: 1, summary: "1 check failed" },
                 { tag: "several", count: 2, summary: "2 checks failed" }];
@@ -250,8 +257,11 @@ Item {
             verify(Qt.colorEqual(time.color, Theme.color.textMuted));
             compare(time.font.italic, false);
             const summary = labels.find(item => item !== time && item.parent === time.parent);
-            compare(displayedText(summary), data.summary);
+            compare(displayedText(summary), "0 updates");
             compare(summary.lineCount, 1);
+            verify(Qt.colorEqual(summary.color, Theme.color.text), "the heading takes no warning tint");
+            const banner = descendants(view).find(item => item.objectName === "updates-check");
+            compare([banner.visible, banner.tone, banner.title], [true, "warning", data.summary]);
         }
         // The footer stays one keyboard path, and the ongoing check adds
         // its spinner beside the source's existing result.
@@ -278,7 +288,7 @@ Item {
                 reachedLog = reachedLog || log.activeFocus;
             }
             verify(reachedRefresh && reachedLog, "both icon actions take keyboard focus");
-            view.open("{}"); admission(4);
+            view.open("{}"); admission("online");
             checkStart(process("bin/check"), ["pacman"]);
             compare(refresh.lock.locked, true);
             verify(refresh.disabledReason !== "");
@@ -320,7 +330,7 @@ Item {
                 compare(details(), [data.detail]);
             }
         }
-        function test_system_first_note_is_shared() {
+        function test_source_rows_start_closed_and_open_without_a_chevron() {
             view.width = 700;
             const now = Date.now();
             const sources = [
@@ -332,21 +342,32 @@ Item {
             const rows = sourceRows();
             const noteCount = () => displayedTextItems(view).filter(item => displayedText(item) === Logic.SYSTEM_FIRST_TEXT).length;
             compare(rows.map(row => row.expanded), [false, false]);
-            compare(noteCount(), 1);
-            for (const row of rows) row.expanded = true;
+            compare(rows.map(row => row.chevron), [false, false]);
+            compare(noteCount(), 0, "the window draws no system-first note");
+            // The sources' Column places its rows at the next polish; until
+            // then every row stands at its top and the click lands on the
+            // last one built.
+            verify(waitForPolish(view.Window.window), "the sources are laid out");
+            mouseClick(rows[0].focusItem, 20, rows[0].focusItem.height / 2);
+            compare(rows[0].expanded, true, "a click still opens a row with no chevron");
             tryVerify(() => displayedTextItems(view).some(item => displayedText(item) === "sample-package 1 → 2"));
-            compare(noteCount(), 1);
+            compare(noteCount(), 0);
         }
         function test_flyout_fits_content_up_to_cap() {
             startup();
             view.width = 700;
             view.height = Qt.binding(() => view.implicitHeight);
             tryVerify(() => sourceRows().length === 1, 1000);
+            verify(waitForPolish(view.Window.window), "the collapsed window is laid out");
             const cap = Math.floor(Math.min(Theme.size.panel.maxHeight, OverlayState.windowRoom(view.screen).height));
             const footer = descendants(view).find(item => item.text === "Update all" && item.iconName === "download").parent;
             const compact = view.implicitHeight;
             verify(compact > 0 && compact < cap, "one collapsed source fits below the cap");
+            compare(view.view.spinning, false, "no check runs, so the window keeps no notice room");
+            verify(sourceRows()[0].expandable, "the package source can expand");
             sourceRows()[0].expanded = true;
+            tryVerify(() => displayedTextItems(view).some(item => displayedText(item) === "old-package 1 → 2"), 1000,
+                "the expanded source shows its package");
             tryVerify(() => view.implicitHeight > compact, 1000, "expanded package content grows the fitted window");
             const packages = Array.from({ length: 100 }, (unused, index) => ({ name: "package-" + index, old: "1", new: "2" }));
             // The service limits each published package list. Several
@@ -362,6 +383,30 @@ Item {
             const footerTop = footer.mapToItem(view, 0, 0).y;
             verify(footerTop >= 0 && footerTop + footer.height <= view.height, "the footer stays inside the capped window");
         }
+        // The window maps once, at the height it asks for while the check
+        // its opening starts runs; AppWindow requests no other. A check that
+        // then fails draws its notice, and with room on screen every one of
+        // seven sources, as the shots' fixture holds, still shows without
+        // scrolling.
+        function test_a_failed_check_keeps_every_source_in_the_opened_window() {
+            const now = Date.now();
+            const sources = ["pacman", "aur", "flatpak", "mise", "vgs", "plugins", "themes"].map(id => Logic.sourceRow(id, 1, [], now, null));
+            startup(undefined, undefined, undefined, JSON.stringify({ checkedAt: now, error: null, sources: sources }));
+            view.width = 700;
+            view.open("{}");
+            admission("online");
+            const check = process("bin/check");
+            compare(view.view.spinning, true, "the window opens while its check runs");
+            view.height = view.implicitHeight;
+            check.finish(1, 0, "", "updates-check: refused: pkg=exit=1\n");
+            tryVerify(() => !view.view.spinning, 1000);
+            const notice = descendants(view).find(item => item.objectName === "updates-check");
+            verify(notice.visible, "the failed check draws its notice");
+            tryVerify(() => sourceRows().length === sources.length, 1000);
+            const pane = descendants(view).find(item => item.scrollArea !== undefined && item.footerHeight !== undefined);
+            verify(pane.scrollArea.contentHeight <= pane.scrollArea.height + 0.5,
+                "every source shows without scrolling: content " + pane.scrollArea.contentHeight + ", room " + pane.scrollArea.height);
+        }
         function test_open_waits_for_startup_and_shows_each_source_as_it_answers() {
             view.open("{}");
             compare(view.view.state, "checking", "the opening frame is masked before startup reads answer");
@@ -371,7 +416,7 @@ Item {
                 0, "startup reads precede connectivity admission");
             startup();
             compare(checks().length, 0, "admission precedes every check");
-            admission(4);
+            admission("online");
             compare(service.requestCheck("ipc"), "queued", "open/manual requests join this refresh");
             const check = process("bin/check");
             checkStart(check, ["pacman", "aur"]);
@@ -404,7 +449,7 @@ Item {
         function test_retry_requires_a_committed_timeout() {
             startup();
             view.open("{}");
-            admission(4);
+            admission("online");
             const timedOut = { source: "pacman", count: null, packages: [], checkedAt: Date.now(), error: "timeout=120" };
             let check = process("bin/check");
             checkStart(check, ["pacman", "aur"]);
@@ -416,28 +461,28 @@ Item {
             compare(requests(), 0);
 
             view.refresh();
-            admission(4);
+            admission("online");
             check = process("bin/check");
             checkStart(check, ["pacman"]);
             checkSource(check, timedOut);
             checkComplete(check, { checkedAt: Date.now(), sources: [timedOut], error: null });
             compare(view.rows[0].retryable, true);
             compare(root.facade.ipc.call("retry", "pacman"), "started");
-            admission(4);
+            admission("online");
             compare(process("bin/check").command.slice(-2), ["--source", "pacman"]);
         }
         function test_failed_retry_keeps_the_committed_result_data() {
             return [
-                { tag: "missing executable", connectivity: 4, diagnostic: "reason=absent", detail: "A tool needed for this check is missing." },
-                { tag: "command failure", connectivity: 4, diagnostic: "unexpected", detail: "The retry failed." },
-                { tag: "offline", connectivity: 1, detail: "The retry could not start without an internet connection." },
-                { tag: "unreadable connectivity", connectivity: 0, detail: "VGS could not check internet access for the retry." }
+                { tag: "missing executable", state: "online", diagnostic: "reason=absent", detail: "A tool needed for this check is missing." },
+                { tag: "command failure", state: "online", diagnostic: "unexpected", detail: "The retry failed." },
+                { tag: "offline", state: "offline", detail: "The retry could not start without an internet connection." },
+                { tag: "unreadable connectivity", state: "unavailable", detail: "VGS could not check internet access for the retry." }
             ];
         }
         function test_failed_retry_keeps_the_committed_result(data) {
             startup();
             view.open("{}");
-            admission(4);
+            admission("online");
             const result = JSON.parse(snapshot(3));
             const timedOut = { source: "flatpak", count: null, packages: [], checkedAt: result.checkedAt, error: "timeout=120" };
             result.sources.push(timedOut);
@@ -451,8 +496,8 @@ Item {
 
             compare(root.facade.ipc.call("retry", "flatpak"), "started");
             compare(view.rows[0].updatable, true, "retry admission keeps System available");
-            admission(data.connectivity);
-            if (data.connectivity === 4) {
+            admission(data.state);
+            if (data.state === "online") {
                 check = process("bin/check");
                 checkStart(check, ["flatpak"]);
                 checkSource(check, Object.assign({}, timedOut, { error: data.diagnostic }));
@@ -472,7 +517,7 @@ Item {
             compare(view.rows[1].detail, "Flatpak did not answer within 2 minutes. " + data.detail);
 
             compare(root.facade.ipc.call("retry", "flatpak"), "started");
-            admission(4);
+            admission("online");
             check = process("bin/check");
             const repeated = Object.assign({}, timedOut, { error: "timeout=60" });
             checkStart(check, ["flatpak"]);
@@ -483,20 +528,51 @@ Item {
             compare(view.rows[0].updatable, true);
         }
         function test_offline_and_unavailable_never_start_a_check_data() {
-            return [{ tag: "none", value: 1, state: "offline" }, { tag: "portal", value: 2, state: "offline" },
-                { tag: "limited", value: 3, state: "offline" }, { tag: "unknown", value: 0, state: "unavailable" },
-                { tag: "unread", value: null, state: "unavailable" }];
+            return [{ tag: "offline", reader: "offline", state: "offline" }, { tag: "unavailable", reader: "unavailable", state: "unavailable" },
+                { tag: "no state", reader: null, state: "unavailable" }];
         }
         function test_offline_and_unavailable_never_start_a_check(data) {
-            startup(); view.open("{}"); admission(data.value);
+            startup(); view.open("{}"); admission(data.reader);
             compare(root.values.admission, data.state);
             compare(service.checking, false); compare(checks().length, 0);
             compare(root.values.pending, 97);
             verify(Logic.lastKnown(root.values));
             compare(Logic.windowRows(root.values)[0].updatable, false);
             verify(Logic.updateDisabledReason(root.values) !== "");
-            view.refresh(); admission(4);
+            view.refresh(); admission("online");
             compare(checks().length, 1, "Refresh retries the same admission path");
+        }
+        // A whole check that reached none of its sources, as under a real
+        // outage that NetworkManager read LIMITED, is refused by bin/check
+        // before it replaces status.json; the service keeps the last counts
+        // over the failed rows it streamed and takes the short retry. One
+        // source that answers commits the check.
+        function test_a_check_that_reached_no_source_keeps_the_results_data() {
+            return [{ tag: "every source unreachable", answered: false }, { tag: "one source answered", answered: true }];
+        }
+        function test_a_check_that_reached_no_source_keeps_the_results(data) {
+            startup(); view.open("{}"); admission("online");
+            finishCheck(3);
+            compare([root.values.pending, service.failedAt], [3, -1]);
+            compare(root.facade.ipc.call("check", ""), "started");
+            admission("online");
+            const check = process("bin/check");
+            const result = JSON.parse(snapshot(5));
+            result.sources = [Object.assign({}, result.sources[0], { count: data.answered ? 5 : null, packages: [], error: data.answered ? null : "fetch=failed" }),
+                { source: "aur", label: "AUR", count: null, packages: [], checkedAt: result.checkedAt, error: "exit=1 stderr=error: error sending request for url (https://aur.archlinux.org/rpc)" }];
+            checkStart(check, result.sources.map(row => row.source));
+            for (const row of result.sources) checkSource(check, row);
+            const before = Date.now();
+            if (data.answered) checkComplete(check, result);
+            else check.finish(1, 0, "", "updates-check: refused: check=unreachable\n");
+            compare(service.checking, false);
+            if (data.answered) {
+                compare([root.values.pending, service.failedAt], [5, -1], "a check that reached a source commits");
+            } else {
+                compare(root.values.pending, 3, "the last counts stay");
+                verify(service.failedAt >= before, "the short retry is scheduled");
+                compare(root.values.checkState.tone, "danger");
+            }
         }
         // A TUI run ends: the service reads its outcome, and starts the
         // run's check unless the run asked it.
@@ -504,12 +580,12 @@ Item {
             service.shell = Object.assign({}, root.facade, { tui: { state: { update: { running: false, endedAt: endedAt } } } });
         }
         function test_a_run_that_checked_starts_no_second_check() {
-            startup(); view.open("{}"); admission(4);
+            startup(); view.open("{}"); admission("online");
             compare(root.facade.ipc.call("check", "run"), "queued", "the run's own check joins the open's refresh");
             finishCheck(3);
             compare(root.values.checking, true);
             compare(root.values.pending, 97, "a refresh the run's check joined is replaced, never published");
-            admission(4); finishCheck(2);
+            admission("online"); finishCheck(2);
             compare(root.values.pending, 2);
             endRun(1);
             compare(service.checking, false, "the run's end starts no third check");
@@ -518,7 +594,7 @@ Item {
             process("outcome").finish(0, 0, JSON.stringify(outcome), "");
             compare(root.values.lastRun, outcome, "the run's outcome is published");
             endRun(2);
-            admission(4);
+            admission("online");
             compare(checks().length, 1, "a run that asked no check gets one at its end");
         }
         // The package log's two views: the watch keeps its path, and the
@@ -684,7 +760,7 @@ Item {
             compare(root.facade.ipc.call("check", "run"), "started");
             readPackageLog(mesaUpgrade());
             finishRestartJudge("upgrade mesa\n", "reboot mesa\n");
-            admission(4);
+            admission("online");
             finishCheck(1);
             endRun(1);
             const outcome = { version: 1, ended: "finished", title: "", text: "", remedy: "", endedAt: 1000 };
@@ -732,7 +808,7 @@ Item {
             log += completed(31);
             compare(root.facade.ipc.call("check", "run"), "started");
             readPackageLog(log);
-            admission(4); finishCheck(1);
+            admission("online"); finishCheck(1);
             compare(service.checking, false, "the run's transactions start no second check");
             endRun(1);
             compare(requests(), 0, "the run's end starts no check");
@@ -755,7 +831,7 @@ Item {
             endRun(1);
             readPackageLog(log);
             compare(requests(), 1, "the TUI's end checks once");
-            admission(4); finishCheck(1);
+            admission("online"); finishCheck(1);
             log += "[2026-11-21T05:50:40-0800] [PACMAN] synchronizing package lists\n";
             packageLogView(true).change();
             settle(true);
@@ -780,7 +856,7 @@ Item {
             if (data.ranCheck) {
                 compare(root.facade.ipc.call("check", "run"), "started");
                 readPackageLog(log);
-                admission(4); finishCheck(1);
+                admission("online"); finishCheck(1);
                 compare(service.checking, false);
             }
             log += completed(40);
@@ -800,13 +876,13 @@ Item {
             packageLogView(true).change();
             settle(true);
             readPackageLog(log);
-            admission(4); finishCheck(3);
+            admission("online"); finishCheck(3);
             compare(root.values.pending, 97, "the replaced result is never published");
             compare(requests(), 1, "the replacement starts");
         }
         // expected-log: updates: refused: status=test-unavailable -- planted publication failure
         function test_refused_publication_never_clears_the_mask() {
-            startup(); view.open("{}"); admission(4);
+            startup(); view.open("{}"); admission("online");
             const check = process("bin/check");
             const result = JSON.parse(snapshot(3));
             checkStart(check, ["pacman"]);
