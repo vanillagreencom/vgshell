@@ -107,54 +107,6 @@ Item {
         targetTiles.currentIndex = Qt.binding(() => root.currentTargetIndex);
     }
 
-    // Hyprland owns a mapped window's size, so a change of the options'
-    // height, such as another mode's options or the reason a press did not
-    // start, resizes the shown window to it as Settings does
-    // (vgs.settings Window.qml `fitWindow`): one placeWindow request keeps
-    // the client's top and width, up to the cap of the screen it is on
-    // (OverlayState.windowRoom) and the bottom of that screen's room. The
-    // window is the one client of the shell's app-id, `org.vgs.shell`,
-    // titled with this plugin's name, as the window host titles it.
-    // callLater runs one fit for the changes of one turn
-    // (https://doc.qt.io/qt-6/qml-qtqml-qt.html#callLater-method).
-    onImplicitHeightChanged: if (root.Window.window !== null && root.Window.window.visible) Qt.callLater(fitWindow)
-    function fitWindow() {
-        shell.compositor.readWindows(state => {
-            if (root.Window.window === null || !root.Window.window.visible) return;
-            if (!state.ok) {
-                console.warn("capture: resize " + state.error);
-                return;
-            }
-            const own = state.clients.filter(c => c.class === "org.vgs.shell" && c.title === shell.manifest.name && c.mapped);
-            if (own.length !== 1) {
-                console.warn("capture: resize clients=" + own.length);
-                return;
-            }
-            const client = own[0];
-            // A tiled or fullscreen window is the user's layout choice.
-            if (client.floating !== true || client.fullscreen !== 0) return;
-            const monitors = state.monitors.filter(m => m.id === client.monitor);
-            // Read by index, as Compositor.focusedScreen reads
-            // Quickshell.screens.
-            const all = shell.screens.all;
-            let screen = null;
-            for (let i = 0; i < all.length; i++)
-                if (monitors.length === 1 && all[i].name === monitors[0].name) screen = all[i];
-            if (screen === null) {
-                console.warn("capture: resize screen=none monitor=" + client.monitor);
-                return;
-            }
-            // A ShellScreen's y is its output's logical position, the space
-            // of a client's `at`.
-            const room = OverlayState.room(screen);
-            const bottom = Math.floor(screen.y + room.y + room.height);
-            const height = Math.min(Math.ceil(root.implicitHeight), OverlayState.windowRoom(screen).height, bottom - client.at[1]);
-            if (height < 1 || client.size[1] === height) return;
-            const placed = shell.compositor.placeWindow(client.address, client.at[0], client.at[1], client.size[0], height);
-            if (!Reply.isOk(placed)) console.warn("capture: place " + placed);
-        });
-    }
-
     implicitWidth: Theme.size.panel.lg
     implicitHeight: layout.implicitHeight
     Pane {

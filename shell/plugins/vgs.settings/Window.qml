@@ -11,11 +11,8 @@ import qs.Ui
 // shows, the list or a plugin page's shown tab, up to the one cap on a
 // shell window's height (OverlayState.windowRoom), read from the screen
 // its `screens` capability gives; each page's Pane takes the same cap, so
-// the window host maps it at that height. Once it shows, each
-// change of the shown page, the list, another plugin's page or another
-// tab, resizes it by the same rule through its `compositor` capability,
-// keeping its width and its top, so only its bottom edge moves. A change
-// inside a page, such as a rescan's rows, keeps the size.
+// the window host can follow the shown page's height without moving
+// the window or overriding a manual resize.
 // The pages fill whatever size the window has, and a page taller than it
 // scrolls, with the scroll area's edge cue. The list page and the plugin page
 // sit side by side and slide on `motion.duration.normal`, so a
@@ -114,28 +111,13 @@ FocusScope {
     // The tallest the window opens, which each page takes as its
     // maximumHeight, so the window host maps a long page at it too.
     readonly property real maxHeight: screen === null ? Theme.size.panel.maxHeight : OverlayState.windowRoom(screen).height
-    // The shown page's height. It sizes the window only as it maps: the
-    // window host calls open() before it shows the window, Quickshell 0.3.1
-    // polishes the item tree just before it maps (proxywindow.cpp
-    // setVisibleDirect, QTBUG-126704), and a FloatingWindow takes a new
-    // implicit size only while hidden (floatingwindow.cpp trySetHeight), so
-    // fitWindow() asks Hyprland for it after a page change.
     implicitHeight: Math.min(maxHeight, Math.ceil(page === "" ? list.fitHeight : detail.fitHeight))
-    // The page shown, as a page change resizes the window: the list, or a
-    // plugin id and its tab.
     readonly property string shownPage: page === "" ? "" : page + "/" + detail.tab
     focus: true
 
     function rowOf(id) { return plugins.find(p => p.id === id) || null; }
 
-    // A change while the window is hidden needs no resize, since the window
-    // maps at its implicit height. callLater runs one fit, and one report,
-    // for the changes of one turn, such as a page's id and its tab
-    // (https://doc.qt.io/qt-6/qml-qtqml-qt.html#callLater-method).
-    onShownPageChanged: {
-        Qt.callLater(reportPage);
-        if (root.Window.window !== null && root.Window.window.visible) Qt.callLater(fitWindow);
-    }
+    onShownPageChanged: Qt.callLater(reportPage)
     // The core tells each plugin while its page is the one shown, and the
     // tab it shows (shell.status.viewed and viewedTab), once both settle:
     // show() sets the page before the tab, and a new row keeps the last
@@ -146,86 +128,6 @@ FocusScope {
     property bool closed: false
     function reportPage() {
         if (!closed) shell.manager.viewPage(page, page === "" ? "" : detail.tab);
-    }
-
-    // Resize the shown window to the shown page's height once Hyprland
-    // answers and the page is laid out, so the last change wins. Hyprland
-    // owns a mapped window's size, and its floating resize keeps the
-    // window's centre, not its top (v0.56.2
-    // src/layout/algorithm/floating/default/DefaultFloatingAlgorithm.cpp:198-208,
-    // resizeTarget), so the resize and a move back to the client's own
-    // top-left go as one request through the `compositor` capability's
-    // placeWindow, and no frame draws the box between them: the top and
-    // the width stay and only the bottom edge moves. The height is the
-    // page's, up to the cap of the screen the client is on now
-    // (OverlayState.windowRoom), and up to the bottom of that screen's
-    // room (OverlayState.room) from the client's top, so a window the user
-    // dragged low keeps its top and its page scrolls. The settings smoke
-    // row reads the top and the height back. The window is the one client
-    // of the shell's app-id, `org.vgs.shell`, which shell.qml's AppId pragma
-    // and HyprlandLayer.APP_WINDOW own and a plugin cannot import, titled
-    // with this plugin's name, as the window host titles it.
-    function fitWindow() {
-        shell.compositor.readWindows(state => {
-            if (root.Window.window === null || !root.Window.window.visible) return;
-            if (!state.ok) {
-                console.warn("settings: resize " + state.error);
-                return;
-            }
-            settle(root.page === "" ? list : detail);
-            const own = state.clients.filter(c => c.class === "org.vgs.shell" && c.title === root.title && c.mapped);
-            if (own.length !== 1) {
-                console.warn("settings: resize clients=" + own.length + " title=" + root.title);
-                return;
-            }
-            const client = own[0];
-            // A tiled or fullscreen window is the user's layout choice.
-            if (client.floating !== true || client.fullscreen !== 0) return;
-            // The monitor the client is on now, which a drag may have
-            // changed since the window opened, as the screen of that name.
-            const monitors = state.monitors.filter(m => m.id === client.monitor);
-            if (monitors.length !== 1) {
-                console.warn("settings: resize monitors=" + monitors.length + " id=" + client.monitor);
-                return;
-            }
-            // Read by index, as Compositor.focusedScreen reads
-            // Quickshell.screens.
-            const all = shell.screens.all;
-            let screen = null;
-            for (let i = 0; i < all.length; i++)
-                if (all[i].name === monitors[0].name) screen = all[i];
-            if (screen === null) {
-                console.warn("settings: resize screen=none monitor=" + monitors[0].name);
-                return;
-            }
-            // The room's bottom in global logical pixels: a ShellScreen's y
-            // is its output's logical position, the space of a client's
-            // `at`. The room keeps `size.window.gutter` free inside the work
-            // area, since Hyprland draws the border outside the window's box.
-            const room = OverlayState.room(screen);
-            const bottom = Math.floor(screen.y + room.y + room.height);
-            const height = Math.min(Math.ceil(root.page === "" ? list.fitHeight : detail.fitHeight), OverlayState.windowRoom(screen).height, bottom - client.at[1]);
-            if (height < 1) {
-                console.warn("settings: resize top=" + client.at[1] + " bottom=" + bottom);
-                return;
-            }
-            if (client.size[1] === height) return;
-            const placed = shell.compositor.placeWindow(client.address, client.at[0], client.at[1], client.size[0], height);
-            if (!Reply.isOk(placed)) console.warn("settings: place " + placed);
-        });
-    }
-
-    // Lay out every positioner under ITEM, the deepest first, so its height
-    // holds the page now shown: a Column places its children once per frame
-    // (https://doc.qt.io/qt-6/qml-qtquick-column.html#forceLayout-method),
-    // and the settings smoke row read the Hyprland answer arrive before that
-    // frame after a tab change, with the old tab's height.
-    function settle(item) {
-        const found = [item];
-        for (let i = 0; i < found.length; i++)
-            for (const child of found[i].children) found.push(child);
-        for (let i = found.length - 1; i >= 0; i--)
-            if (typeof found[i].forceLayout === "function") found[i].forceLayout();
     }
 
     onPluginsChanged: {

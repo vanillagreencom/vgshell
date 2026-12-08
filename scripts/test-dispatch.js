@@ -514,6 +514,22 @@ end
 }
 failures += verifyPadAnswers(ctx, true);
 
+const fitClient = { mapped: true, pid: 123, address: "0xabc", floating: true, fullscreen: 0,
+    at: [-120, 75], size: [600, 400], monitor: 7 };
+const fitBox = { at: [-120, 75], size: [600, 400], output: "DP-2" };
+for (const [name, client, expectedSize, want] of [
+    ["a new map establishes the compositor's size", fitClient, null, fitBox],
+    ["a resize echo still permits fitting", fitClient, [600, 400], fitBox],
+    ["a manual height change stops fitting", { ...fitClient, size: [600, 500] }, [600, 400], null],
+    ["a manual width change stops fitting", { ...fitClient, size: [700, 400] }, [600, 400], null],
+    ["a tiled window is left alone", { ...fitClient, floating: false }, [600, 400], null],
+    ["a maximized window is left alone", { ...fitClient, fullscreen: 1 }, [600, 400], null],
+    ["a reused address from another process is left alone", { ...fitClient, pid: 456 }, [600, 400], null],
+]) {
+    const state = { ok: true, clients: [client], monitors: [{ id: 7, name: "DP-2" }] };
+    check("floating fit: " + name, ctx.floatingFitBox(state, 123, "0xabc", expectedSize), want);
+}
+
 // A window's place: the resize and the move of one window as one hyprctl
 // batch in each dialect, each half refused by its own dispatcher's rule,
 // no `;` or `[` in either half, which hyprctl's batch splitter reads, and

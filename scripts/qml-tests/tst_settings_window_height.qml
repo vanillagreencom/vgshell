@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import Quickshell.Hyprland
 import qs.Commons
 import qs.Core
 import qs.Ui
@@ -16,16 +15,8 @@ import "../../shell/plugins/vgs.settings"
 // below and no scroll, and a tab change takes the other tab's height; the
 // list is measured with its rows. A page past the cap takes the cap and
 // scrolls, and its Pane takes the cap too, so the window host maps it
-// there. While the window shows, a page change asks the compositor for
-// the window's client and places it, at its own top-left and width, at
-// that height in one request; the request's effect is read back in the
-// settings smoke row. The height keeps to the screen the client is on,
-// which a page change finds by the name of the client's monitor, and to
-// the room below the client's top. The shell here stands in for
-// the window's capabilities: a manager whose rows the test names, the
-// screen the window opened on, of a fixed size, beside the screen of the
-// client's monitor, a key capture and a compositor whose window reads the
-// test answers; the Hyprland stand-in reserves that monitor's top 40 px.
+// there. The Settings smoke row reads the host's resizing effect back
+// from Hyprland; this unit test checks the sizes the plugin publishes.
 Item {
     id: root
     width: 1200
@@ -35,7 +26,6 @@ Item {
     // and the screen of the client's monitor, which each window state the
     // test answers sets.
     readonly property var screen: ({ name: "DP-1", x: 0, y: 0, width: 1920, height: 1080 })
-    property var monitorScreen: null
 
     // One manager row, as the manager lists it, with FIELDS over a plugin
     // that has nothing to set, and the rows of its fields as the core
@@ -130,52 +120,10 @@ Item {
     }
 
     QtObject {
-        id: fakeCompositor
-        // The window reads waiting on an answer, and each place asked for,
-        // in order.
-        property var reads: []
-        property var calls: []
-        // A window state each read takes at once, or null to hold reads
-        // until answer().
-        property var sync: null
-        function readWindows(done) {
-            if (sync !== null) done(sync);
-            else reads = reads.concat([done]);
-        }
-        function placeWindow(address, x, y, width, height) {
-            calls = calls.concat([["place", address, x, y, width, height]]);
-            return "ok";
-        }
-        // The floating Plugins client, as one j/clients entry, with FIELDS
-        // over it.
-        function client(fields) {
-            return Object.assign({ class: "org.vgs.shell", title: "Plugins", mapped: true, address: "0xb", monitor: 3, floating: true, fullscreen: 0, at: [70, 60], size: [512, 300] }, fields);
-        }
-        // The state of CLIENTS, as Hyprland's j/clients, on monitor DP-3,
-        // whose screen is BOTTOM tall, 1000 unless given, with SCREEN's
-        // fields over it, and whose top 40 px are reserved: a work area from
-        // the screen's y + 40 to its y + BOTTOM. Quickshell hands the
-        // reserved list over as a Qt sequence, an array-like that is no
-        // Array.
-        function state(clients, bottom, screen) {
-            root.monitorScreen = Object.assign({ name: "DP-3", x: 0, y: 0, width: 1600, height: bottom === undefined ? 1000 : bottom }, screen);
-            Hyprland.monitors = { "DP-3": { lastIpcObject: { reserved: { length: 4, 0: 0, 1: 40, 2: 0, 3: 0 } } } };
-            return { ok: true, clients: clients, monitors: [{ id: 3, name: "DP-3" }] };
-        }
-        // Answer every waiting read with state(CLIENTS, BOTTOM, SCREEN).
-        function answer(clients, bottom, screen) {
-            const waiting = reads;
-            reads = [];
-            for (const done of waiting) done(state(clients, bottom, screen));
-        }
-    }
-
-    QtObject {
         id: fakeShell
         readonly property var manager: fakeManager
-        readonly property var compositor: fakeCompositor
         readonly property var manifest: ({ id: "vgs.settings", name: "Plugins" })
-        readonly property var screens: ({ current: root.screen, get all() { return root.monitorScreen === null ? [root.screen] : [root.screen, root.monitorScreen]; } })
+        readonly property var screens: ({ current: root.screen })
         readonly property var shortcut: ({ capture: null })
     }
 
@@ -207,11 +155,6 @@ Item {
             fakeManager.plugins = root.fewRows;
             fakeManager.viewed = [];
             fakeManager.panes = [];
-            fakeCompositor.reads = [];
-            fakeCompositor.calls = [];
-            fakeCompositor.sync = null;
-            root.monitorScreen = null;
-            Hyprland.monitors = {};
         }
 
         // The list page and its pane.
@@ -556,175 +499,15 @@ Item {
             const settingsChrome = p.pane.uncappedHeight - p.settings.height;
             compare(height, Math.ceil(p.pane.uncappedHeight), "the window is the pane's content and chrome on Settings");
             verify(fits(p.page.scrollArea), "Settings fills its view: view " + p.page.scrollArea.height + ", content " + p.page.scrollArea.contentHeight);
-            fakeCompositor.reads = [];
-            fakeCompositor.calls = [];
             p.tabs.currentIndex = 1;
             rendered(window);
-            // A mapped window publishes its size through fitWindow's
-            // compositor answer, which settles the nested positioners.
-            // One frame alone can still hold the departing tab's height.
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the tab change requests the mapped client");
-            fakeCompositor.answer([fakeCompositor.client({ size: [512, height] })], root.screen.height);
-            compare(window.implicitHeight, Math.ceil(settingsChrome + p.details.height), "Details takes the chrome and its own height");
-            compare(fakeCompositor.calls, [["place", "0xb", 70, 60, 512, window.implicitHeight]], "the mapped client takes the settled Details height");
+            tryCompare(window, "implicitHeight", Math.ceil(settingsChrome + p.details.height));
             verify(window.implicitHeight < cap(), "Details fits under the cap: " + window.implicitHeight + " < " + cap());
             verify(fits(p.page.scrollArea), "Details fills its view: view " + p.page.scrollArea.height + ", content " + p.page.scrollArea.contentHeight);
             verify(!p.page.scrollArea.overflowing, "Details that fits does not scroll");
-            const detailsHeight = window.implicitHeight;
-            fakeCompositor.calls = [];
             p.tabs.currentIndex = 0;
             rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the return requests the mapped client");
-            fakeCompositor.answer([fakeCompositor.client({ size: [512, detailsHeight] })], root.screen.height);
-            compare(window.implicitHeight, height, "a return to Settings takes the Settings height");
-            compare(fakeCompositor.calls, [["place", "0xb", 70, 60, 512, height]], "the mapped client returns to the settled Settings height");
-        }
-
-        // The one client of the shell's app-id titled Plugins is placed at
-        // the new page's height, at its own top-left and width, in one
-        // request; a client already that tall is left alone.
-        function test_a_page_change_while_shown_places_the_window_client() {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            const settingsHeight = window.implicitHeight;
-            fakeCompositor.reads = [];
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            const client = (title, appClass, address, height) => fakeCompositor.client({ class: appClass, title: title, address: address, size: [512, height] });
-            fakeCompositor.answer([client("Plugins", "kitty", "0xa", settingsHeight), client("Plugins", "org.vgs.shell", "0xb", settingsHeight), client("Other", "org.vgs.shell", "0xc", settingsHeight)], 2000);
-            verify(window.implicitHeight > settingsHeight, "Details is taller than Settings");
-            verify(window.implicitHeight <= Theme.size.window.tallHeightShare * 2000, "Details fits under the 2000 px monitor's cap");
-            compare(fakeCompositor.calls, [["place", "0xb", 70, 60, 512, window.implicitHeight]], "the Plugins client takes Details' height at its top-left and width");
-            p.tabs.currentIndex = 0;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the return asks for the windows once");
-            fakeCompositor.answer([client("Plugins", "org.vgs.shell", "0xb", window.implicitHeight)], 2000);
-            compare(fakeCompositor.calls.length, 1, "a client already at the page's height is not placed again");
-        }
-
-        // A page past the cap places the window at the cap of the screen
-        // the client is on, `size.window.tallHeightShare` of its height,
-        // and the page scrolls inside: the owner's directive of
-        // 2026-10-18 (VGS-1891) replaced the room as the bound.
-        function test_a_long_page_places_the_window_at_the_cap() {
-            const window = opened('{"plugin":"acme.short"}');
-            fakeCompositor.reads = [];
-            compare(window.openPlugin("acme.long", Qt.TabFocusReason), "ok");
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            const p = parts(window);
-            const share = Math.floor(Theme.size.window.tallHeightShare * 1000);
-            verify(Math.ceil(p.pane.uncappedHeight) > share, "the long page runs past the client screen's cap: " + p.pane.uncappedHeight + " > " + share);
-            verify(60 + share <= 1000 - Theme.size.window.gutter, "the cap fits below the client's top");
-            compare(window.implicitHeight, cap(), "the window's own request stays at the cap");
-            fakeCompositor.answer([fakeCompositor.client({ size: [512, 300] })]);
-            compare(fakeCompositor.calls, [["place", "0xb", 70, 60, 512, share]], "the window takes the cap, not the long page's height");
-        }
-
-        // The window keeps its top: a page change moves only its bottom
-        // edge. The room below the top bounds the height, so a window the
-        // user dragged low keeps its top and takes the room left under it,
-        // and one dragged above the room's top keeps that top too.
-        function test_a_window_keeps_its_top_data() {
-            // bottom: the monitor's bottom, its top 40 px reserved; at: the
-            // client's y; from: the client's height before, as a step from
-            // the page's height; low: whether the room under `at` is less
-            // than the page, so the height is that room; placed: whether a
-            // place is asked.
-            return [
-                { tag: "takes its page's height at its top", bottom: 2000, at: 480, from: -200, low: false, placed: true },
-                { tag: "keeps a top above the room's top", bottom: 2000, at: 10, from: -200, low: false, placed: true },
-                { tag: "dragged low takes the room under its top", bottom: 1000, at: 888, from: -40, low: true, placed: true },
-                { tag: "one pixel past its page is placed exactly", bottom: 2000, at: 480, from: 1, low: false, placed: true },
-                { tag: "at its page's height is left alone", bottom: 2000, at: 480, from: 0, low: false, placed: false }
-            ];
-        }
-        function test_a_window_keeps_its_top(data) {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            fakeCompositor.reads = [];
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            const page = window.implicitHeight;
-            const under = data.bottom - Theme.size.window.gutter - data.at;
-            compare(under < page, data.low, "the room under y " + data.at + ", " + under + ", against the page's " + page);
-            const height = data.low ? under : page;
-            fakeCompositor.answer([fakeCompositor.client({ at: [70, data.at], size: [512, height + data.from] })], data.bottom);
-            compare(fakeCompositor.calls, data.placed ? [["place", "0xb", 70, data.at, 512, height]] : []);
-        }
-
-        // The client's own monitor bounds it, not the screen the window
-        // opened on: a client dragged to a 1440 px monitor stacked below
-        // the 1080 px one keeps its place there.
-        function test_a_window_on_another_monitor_keeps_to_that_monitor() {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            fakeCompositor.reads = [];
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            const height = window.implicitHeight;
-            const at = 1080 + 60;
-            verify(at + height > 1080 - Theme.size.window.gutter, "Details at y " + at + " passes the opening screen's room: " + height);
-            verify(at + height <= 1080 + 1440 - Theme.size.window.gutter, "Details at y " + at + " fits the lower monitor's room: " + height);
-            fakeCompositor.answer([fakeCompositor.client({ at: [70, at], size: [512, height - 200] })], 1440, { y: 1080 });
-            compare(fakeCompositor.calls, [["place", "0xb", 70, at, 512, height]]);
-        }
-
-        // A client whose monitor no screen of the shell names is left alone,
-        // with a warning that names the monitor.
-        // expected-log: settings: resize screen=none monitor=DP-3 -- the test hands a monitor no screen names on purpose
-        function test_a_client_on_no_known_screen_is_left_alone() {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            fakeCompositor.reads = [];
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            fakeCompositor.answer([fakeCompositor.client({ size: [512, window.implicitHeight - 200] })], undefined, { name: "HDMI-A-1" });
-            compare(fakeCompositor.calls, []);
-        }
-
-        // A tiled or fullscreen Plugins window is the user's layout: a page
-        // change sends it nothing.
-        function test_a_tiled_or_fullscreen_window_is_left_alone_data() {
-            return [
-                { tag: "tiled", fields: { floating: false } },
-                { tag: "fullscreen", fields: { fullscreen: 1 } }
-            ];
-        }
-        function test_a_tiled_or_fullscreen_window_is_left_alone(data) {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            fakeCompositor.reads = [];
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            tryVerify(() => fakeCompositor.reads.length === 1, 1000, "the page change asks for the windows once");
-            fakeCompositor.answer([fakeCompositor.client(Object.assign({ size: [512, window.implicitHeight - 200] }, data.fields))]);
-            compare(fakeCompositor.calls, []);
-        }
-
-        // A read answered in the turn of the tab change, before a frame
-        // lays the page out, still takes the new tab's height: fitWindow
-        // lays the shown page out before it reads the height.
-        function test_a_read_in_the_tab_change_turn_takes_the_new_tab_height() {
-            const window = opened('{"plugin":"acme.detailed"}');
-            const p = parts(window);
-            p.tabs.currentIndex = 1;
-            rendered(window);
-            const details = window.implicitHeight;
-            p.tabs.currentIndex = 0;
-            rendered(window);
-            verify(window.implicitHeight < details, "Details is the taller tab: " + window.implicitHeight + " < " + details);
-            fakeCompositor.calls = [];
-            fakeCompositor.sync = fakeCompositor.state([fakeCompositor.client({ size: [512, details - 200] })], 2000);
-            p.tabs.currentIndex = 1;
-            window.fitWindow();
-            const calls = fakeCompositor.calls;
-            fakeCompositor.sync = null;
-            compare(calls, [["place", "0xb", 70, 60, 512, details]]);
+            tryCompare(window, "implicitHeight", height);
         }
 
         function test_a_short_list_takes_its_content_height() {

@@ -3,12 +3,12 @@ import Quickshell
 import qs.Core
 import qs.Commons
 import qs.Ui
+import "../Core/Dispatch.js" as Dispatch
 
 // Keep the shell app-id and plugin title available to window rules.
 // Hyprland owns the frame and placement; the host draws no decoration.
-// Quickshell's floating-window size is an initial request, so the plugin
-// must fill the size Hyprland gives it after mapping. Unaccepted keys climb
-// to the focused slot, which gives plugins without a key handler Escape.
+// Unaccepted keys climb to the focused slot, which gives plugins without
+// a key handler Escape.
 FloatingWindow {
     id: win
 
@@ -17,6 +17,17 @@ FloatingWindow {
     required property var request
     signal built(var instance)
     signal dismissed()
+
+    // Quickshell 0.3.1 ProxyFloatingWindow::trySetHeight applies implicit
+    // size only while hidden. Once shown, it takes native configure sizes.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
+    readonly property int contentHeight: slot.instance
+        ? Math.max(1, Math.min(Math.ceil(Math.max(slot.instance.implicitHeight, paneHeight(slot.instance))), OverlayState.windowRoom(screen).height))
+        : 1
+    readonly property var mappedWindow: Compositor.windowRecord(win)
+    readonly property var mappedState: mappedWindow === null ? null : mappedWindow.state
+    property int mapHeight
+    property var fit: ({ phase: "initial" })
 
     title: Registry.has(pluginId) ? Registry.manifests[pluginId].name : pluginId
     // Set only the initial output. A later payload replaces request, but
@@ -28,7 +39,13 @@ FloatingWindow {
     Component.onCompleted: screen = request.screen
     visible: false
     implicitWidth: slot.instance ? Math.max(1, slot.instance.implicitWidth) : 1
-    implicitHeight: slot.instance ? Math.max(1, Math.min(Math.max(slot.instance.implicitHeight, paneHeight(slot.instance)), OverlayState.windowRoom(screen).height)) : 1
+    implicitHeight: contentHeight
+    // callLater coalesces positioner changes and a configure's width and
+    // height signals. A size echo only releases an already pending fit.
+    onContentHeightChanged: Qt.callLater(fitContent)
+    onMappedStateChanged: Qt.callLater(fitContent)
+    onWidthChanged: Qt.callLater(fitApplied)
+    onHeightChanged: Qt.callLater(fitApplied)
     // The glass fill while window glass is on (ThemeLogic `hyprland.glass`),
     // so the window takes glass exactly when other windows do, in the
     // theme's hue under the theme's own text (Glass.js `themed`). The surface
@@ -43,10 +60,59 @@ FloatingWindow {
     // Request activation then; Compositor waits for its mapped client.
     // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
     onBackingWindowVisibleChanged: {
-        if (backingWindowVisible) focusInitial();
-        else Compositor.forgetWindow(win);
+        if (backingWindowVisible) {
+            focusInitial();
+            Qt.callLater(fitContent);
+        } else Compositor.forgetWindow(win);
     }
     Component.onDestruction: Compositor.forgetWindow(win)
+
+    function fitContent() {
+        const mapped = mappedState;
+        const last = fit;
+        if (!backingWindowVisible || mapped === null || mapped.phase !== "bound"
+            || (last.phase !== "initial" && (last.phase !== "ready" || last.content === contentHeight))) return;
+        const reading = { phase: "reading" };
+        fit = reading;
+        Compositor.readWindows(state => {
+            if (win === null || !win.backingWindowVisible || win.mappedState !== mapped || win.fit !== reading) return;
+            const box = Dispatch.floatingFitBox(state, Quickshell.processId, mapped.address, last.phase === "ready" ? last.size : null);
+            if (box === null) { fit = { phase: "stopped" }; return; }
+            const output = Array.from(Quickshell.screens).find(s => s.name === box.output);
+            if (!output) { fit = { phase: "stopped" }; return; }
+
+            const content = contentHeight;
+            const room = OverlayState.room(output);
+            const belowTop = Math.floor(output.y + room.y + room.height - box.at[1]);
+            const wanted = Math.min(content, OverlayState.windowRoom(output).height, belowTop);
+            const previousContent = last.phase === "ready" ? last.content : mapHeight;
+            if (content === previousContent || wanted < 1 || wanted === box.size[1]) {
+                fit = { phase: "ready", content: content, size: box.size, confirmed: width === box.size[0] && height === box.size[1] };
+                return;
+            }
+            fit = { phase: "configuring", content: content, size: [box.size[0], wanted] };
+            // A bare Hyprland resize moves the centre. Keep the current
+            // top-left (including any user move) in the same dispatch batch.
+            if (Compositor.placeWindow(mapped.address, box.at[0], box.at[1], box.size[0], wanted) !== "ok")
+                fit = { phase: "stopped" };
+        });
+    }
+
+    function fitApplied() {
+        const last = fit;
+        if (last.phase !== "ready" && last.phase !== "configuring") return;
+        const matches = width === last.size[0] && height === last.size[1];
+        if (last.phase === "ready" && last.confirmed) {
+            if (!matches) fit = { phase: "stopped" };
+            return;
+        }
+        // Initial mapping and our own dispatch can announce the goal in
+        // j/clients before Qt receives that size. Ignore those old sizes.
+        if (matches) {
+            fit = { phase: "ready", content: last.content, size: last.size, confirmed: true };
+            fitContent();
+        }
+    }
 
     function focusInitial() {
         slot.focusInitial();
@@ -97,6 +163,7 @@ FloatingWindow {
             // https://doc.qt.io/qt-6/qml-qtqml-qt.html#callLater-method
             Qt.callLater(() => {
                 if (win === null || slot === null || slot.instance !== instance) return;
+                win.mapHeight = win.contentHeight;
                 Compositor.showWindow(win);
                 slot.focusInitial();
             });
