@@ -1521,6 +1521,9 @@ JSON
   default) default_set_prepare '[]' ;;
   *) printf 'qml-smoke: refused: plugin-set=%s\n' "$plugin_set"; exit 2 ;;
 esac
+# A row that starts another revision's shell needs the seed from before
+# any shell migrated it.
+cp -p -- "$home/.config/vgshell/shell.json" "$sandbox/seed-shell.json"
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 # CPU pressure is read from the run's own processes: the cgroup this

@@ -158,16 +158,22 @@ smoke_row_abandon=(open_split_restore)
 
 # The nested Hyprland writes a 1x scale as the integer 1 in its monitors JSON.
 open_split_scale() { hypr -j monitors | py_reply 'import json,sys; s={m["scale"] for m in json.load(sys.stdin)}; print("1x" if s == {1} else json.dumps(sorted(s)))'; }
-# open_split_shell PLACE TREE: a fresh shell of TREE for PLACE, behind the
-# device guard, with the plugins the places open enabled, once, as the user
-# file then keeps them, and their services built.
+# open_split_shell PLACE TREE [CONFIG]: a fresh shell of TREE for PLACE,
+# behind the device guard, with the plugins the places open enabled, once,
+# as the user file then keeps them, and their services built. CONFIG
+# replaces the user file while no shell runs, since a running shell reads
+# and migrates it, and the plugins are enabled again in it.
 open_split_plugins=(vgs.vpn vgs.system vgs.displays vgs.power vgs.themes)
 open_split_enabled=false
-open_split_shell() { # PLACE TREE
+open_split_shell() { # PLACE TREE [CONFIG]
   local id
   [[ -z $open_split_own ]] || row_log_read "open-split: $open_split_own shell log" "$instance_log"
   open_split_own=""
   stop_shell || return 1
+  if [[ -n ${3-} ]]; then
+    user_config_restore "$3" || { fail "open-split: $1: the configuration $3 is not restored"; return 1; }
+    open_split_enabled=false
+  fi
   start_shell "$2" "$smoke_log_dir/open-split-$1.log" || return 1
   open_split_own="$1"
   devices_ready "open-split: $1" || return 1
@@ -474,10 +480,11 @@ open_split_pane_holder=""
 open_split_pane_open() { open_split_enter "$open_split_pane_target"; }
 open_split_pane_close() { open_split_enter "$open_split_pane_holder"; }
 
-# open_split_pane PLACE PANE HOLDER: PANE selected three times in a System
-# window opened on HOLDER, which each close selects again.
-open_split_pane() { # PLACE PANE HOLDER
-  open_split_shell "$1" "$open_split_tree" || return 1
+# open_split_pane PLACE PANE HOLDER [CONFIG]: PANE selected three times in a
+# System window opened on HOLDER, which each close selects again, on a shell
+# open_split_shell starts with CONFIG.
+open_split_pane() { # PLACE PANE HOLDER [CONFIG]
+  open_split_shell "$1" "$open_split_tree" "${4-}" || return 1
   expect "open-split: $1: System opens on $3" ok ipc shell summon window vgs.system "{\"pane\":\"$3\"}"
   expect_poll "open-split: $1: System mounts $3" "[\"$3\"]" window_panes
   open_split_pane_target="$2"
@@ -488,6 +495,8 @@ open_split_pane() { # PLACE PANE HOLDER
 
 # Power starts a fresh shell for each leg in the same fixture world.
 # The candidate sits between two copies of the selected validation base.
+# Each leg starts from the world's seed configuration, which its own shell
+# migrates.
 open_split_power() {
   local archived="$qml_smoke_attempt/open-split-base" revision leg phase
   local open_split_tree="$open_split_tree" open_split_power_capture=true
@@ -511,7 +520,7 @@ open_split_power() {
     fi
     python3 -B "$open_split_py" prepare "$open_split_tree" || return 1
     printf 'open-split: power-leg=%s base=%s load1=%s\n' "$leg" "$revision" "$(load_average)"
-    open_split_pane "$leg" vgs.power vgs.vpn || return 1
+    open_split_pane "$leg" vgs.power vgs.vpn "$sandbox/seed-shell.json" || return 1
   done
   for phase in first reopen-1 reopen-2; do
     open_split_power_phase "$phase" "$revision"
@@ -585,7 +594,9 @@ if open_split_shell system-displays "$open_split_tree"; then
 fi
 open_split_pane pane-vpn vgs.vpn vgs.displays || true
 open_split_power || fail "open-split: the Power pane comparison could not run"
-open_split_pane pane-displays vgs.displays vgs.power || true
+# The Power legs leave the seed's configuration under a base shell, which
+# cannot read the row's own, so the next shell restores it.
+open_split_pane pane-displays vgs.displays vgs.power "$open_split_config" || true
 if open_split_shell add-widget "$open_split_tree"; then
   open_split_place add-widget window vgs.bar window open_split_widget_open open_split_widget_close || true
 fi
