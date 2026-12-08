@@ -88,6 +88,9 @@
 # them. A surface added later comes under the sweep with no row edit, and
 # its first reading is its before reading. Since the sweep opens what the
 # listing holds, the input line names the plugin tree.
+# On the candidate tree, a pane switch must tear the previous pane's
+# FirstView down only after the new pane's first frame, so that frame never
+# waits on the teardown.
 # Figures are the shell's own GUI-thread Date.now() stamps in integer ms.
 # The row waits for each frame and settle stamp with expect_poll's 200 ms
 # interval, which enters no figure. A frame is Qt queueing it, not the compositor
@@ -373,12 +376,50 @@ unread shell/plugins/vgs.clock/Widget.qml unread 2[[:space:]]0
 CASES
 }
 
+# open_split_teardown MODE PANE_ID: the previous pane's teardown in the
+# shell log after `open_split_offset`, read in line order since stamps share
+# milliseconds. A previous view is one that is `gone` with no `view` stamp
+# after the offset. MODE torn prints `torn` once one is gone, else
+# `pending`; MODE after prints `after` when the first such `gone` follows
+# PANE_ID's first pane `frame`, `before` when it precedes it, and `unread`
+# when either is missing.
+open_split_teardown() { # MODE PANE_ID
+  python3 - "$instance_log" "$open_split_offset" "$1" "$2" <<'PY'
+import json, re, sys
+log, offset, mode, pane = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+with open(log, "rb") as source:
+    source.seek(offset)
+    text = source.read().decode(errors="replace")
+events = []
+for line in text.splitlines():
+    found = re.search(r"open-split: (.*?)\s*$", line)
+    if found is not None:
+        events.append(json.loads(found.group(1)))
+born = {e["id"] for e in events if e["kind"] == "view" and e["e"] == "view"}
+gone = next((at for at, e in enumerate(events)
+             if e["kind"] == "view" and e["e"] == "gone" and e["id"] not in born), None)
+if mode == "torn":
+    print("pending" if gone is None else "torn")
+else:
+    frame = next((at for at, e in enumerate(events)
+                  if e["e"] == "frame" and (e["kind"], e["id"]) == ("pane", pane)), None)
+    print("unread" if gone is None or frame is None else "after" if gone > frame else "before")
+PY
+}
 # open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY: judge this
-# place's timing and first-frame content.
+# place's timing and first-frame content; a pane on the candidate tree,
+# always opened by a switch from a holder pane, also its predecessor's
+# teardown. The Power comparison's base legs run the base revision's
+# PaneHost, so they take no teardown check.
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
   local place="$1" open="$2"
   if open_split_read "$place" "$open" "$3" "$4" "$5"; then
     [[ ${open_split_power_capture:-false} == true ]] || open_split_check_times "$place" "$open"
+  fi
+  if [[ $3 == pane && $place != power-base-before && $place != power-base-after ]]; then
+    expect_poll "open-split: $place $open: the previous pane is torn down" torn open_split_teardown torn "$4"
+    expect "open-split: $place $open: the previous pane is torn down after the new pane's first frame" after \
+      open_split_teardown after "$4"
   fi
   expect "open-split: $place $open: the first frame shows the settled content and its focus target" held \
     open_split_content "$open_split_offset" "$3" "$4" "$6"
