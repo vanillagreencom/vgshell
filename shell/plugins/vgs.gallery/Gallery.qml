@@ -424,15 +424,18 @@ Item {
                 }
                 Field { label: "Date"; hint: "A keyboard picker"; width: parent.width; DateField { date: "2026-01-05" } }
                 // ColorField opens ColorPicker; Done writes the sample's
-                // code. A disabled field opens nothing.
-                Field { label: "Colour"; hint: "A hue and shade picker with a hex code"; width: parent.width; ColorField { id: colorSample; width: parent.width; value: "#3b82f6"; onPicked: value => colorSample.value = value } }
-                Field { label: "Colour off"; hint: "Disabled"; width: parent.width; ColorField { width: parent.width; value: "#3b82f6"; enabled: false } }
+                // code. A disabled field opens nothing. The samples start on
+                // theme colours: a QML colour's toString() is its #rrggbb
+                // code while it is opaque (Qt 6.10 qquickvaluetypes.cpp,
+                // QQuickColorValueType::toString).
+                Field { label: "Colour"; hint: "A hue and shade picker with a hex code"; width: parent.width; ColorField { id: colorSample; width: parent.width; value: Theme.color.accent.toString(); onPicked: value => colorSample.value = value } }
+                Field { label: "Colour off"; hint: "Disabled"; width: parent.width; ColorField { width: parent.width; value: Theme.color.accent.toString(); enabled: false } }
                 SettingField {
                     id: schemaColor
                     width: parent.width
                     key: "color"
                     spec: ({ type: "color", label: "Schema colour" })
-                    value: "#e08a3c"
+                    value: Theme.color.warning.toString()
                     onApply: value => schemaColor.value = value
                 }
                 Field { label: "Time"; hint: "Use Up and Down to change the minutes"; width: parent.width; TimeField { text: "09:00" } }
@@ -1224,7 +1227,7 @@ Item {
                             ColorField {
                                 property string focusExample: "ColorField"
                                 property bool focusPreview: true
-                                value: "#3b82f6"
+                                value: Theme.color.accent.toString()
                             }
                             ShortcutField {
                                 property string focusExample: "ShortcutField"
