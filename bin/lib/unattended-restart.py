@@ -22,7 +22,10 @@ STEP = "unattended-restart"
 TAG = "vgs-unattended-restart"
 RECORD_DIR = Path("/var/lib/vgshell/system")
 RECORD = RECORD_DIR / "unattended-restart.json"
-BACKUP = RECORD_DIR / "unattended-restart.img"
+# Each boot image the loader names, with its backup and the mkinitcpio
+# options Arch's linux.preset builds it with: the fallback skips autodetect.
+IMAGES = {"default": (RECORD_DIR / "unattended-restart.img", ()),
+          "fallback": (RECORD_DIR / "unattended-restart-fallback.img", ("--skiphooks", "autodetect"))}
 GATE = Path("/etc/initcpio/vgs-unattended-restart")
 HOOK = Path("/etc/initcpio/install/vgs-unattended-restart")
 CONFIG = Path("/etc/mkinitcpio.conf.d/99-vgs-unattended-restart.conf")
@@ -383,44 +386,52 @@ def boot_image(identity, name):
     fallback = {other for candidate, other in matches if candidate == kernel and other != image}
     require(len(fallback) == 1, "passphrase-boot-entry-missing")
     fallback = fallback.pop()
-    require(not any(TAG in line for line in inspect_image(fallback)), "passphrase-boot-entry-unverified")
+    require(fallback.is_file(), "passphrase-boot-entry-missing")
     kernel_image = Path("/usr/lib/modules") / os.uname().release / "vmlinuz"
     require(file_hash(kernel) == file_hash(kernel_image), "running-kernel-mismatch")
-    return kernel, image
+    return kernel, {"default": image, "fallback": fallback}
 
 
-def install_bridge(rec, paths, kernel, image):
+def install_bridge(rec, paths, kernel, images):
     for path in paths:
         require(not exists(path), "system-file-foreign")
-    require(not exists(GATE) and not exists(BACKUP), "system-file-foreign")
+    require(not exists(GATE) and not any(exists(backup) for backup, _ in IMAGES.values()),
+            "system-file-foreign")
     for directory in (HOOK.parent, CONFIG.parent):
         if not exists(directory):
             directory.mkdir(mode=0o755)
         trusted(directory)
     GATE.mkdir(mode=0o755)
     sync_dir(GATE.parent)
-    # Future normal mkinitcpio builds use this hook. Build this image in
-    # private staging before replacing the one the loader already uses.
+    # Future normal mkinitcpio builds use this hook for both images, so the
+    # fallback entry cannot unlock with the TPM key without using it up.
+    # Build both in private staging before replacing the ones the loader uses.
     for path, data in paths.items():
         put(path, data)
     with tempfile.TemporaryDirectory(prefix=".vgs-unattended-", dir=RECORD_DIR) as temp:
-        staged = Path(temp) / "initramfs.img"
-        run("mkinitcpio", "--kernel", kernel, "--generate", staged, "--nopost")
-        entries = inspect_image(staged)
-        require(any("systemd-cryptsetup-generator" in line for line in entries)
-                and any("usr/lib/vgs-unattended-restart" in line for line in entries),
-                "initramfs-bridge-missing")
-        copy(BACKUP, image)
-        rec["image_old"] = file_hash(image)
-        rec["image_new"] = file_hash(staged)
+        staged = {}
+        for kind, (_, options) in IMAGES.items():
+            staged[kind] = Path(temp) / f"{kind}.img"
+            run("mkinitcpio", "--kernel", kernel, *options, "--generate", staged[kind], "--nopost")
+            entries = inspect_image(staged[kind])
+            require(any("systemd-cryptsetup-generator" in line for line in entries)
+                    and any("usr/lib/vgs-unattended-restart" in line for line in entries),
+                    "initramfs-bridge-missing")
+        # The journal names both hashes before any backup exists, so cleanup
+        # can verify a backup an interruption leaves.
+        rec["images"] = {kind: {"path": str(images[kind]), "old": file_hash(images[kind]),
+                                "new": file_hash(staged[kind])} for kind in IMAGES}
         save(rec, "installing")
-        require(file_hash(image) == rec["image_old"], "boot-image-changed")
-        copy(image, staged)
-        # The file and directory fsyncs did not keep the replaced image on
-        # the proof VM's vfat /boot across a later power cut, so sync the
-        # whole system as well before anything depends on the new image.
-        os.sync()
-        require(file_hash(image) == rec["image_new"], "boot-image-publish-failed")
+        for kind, image in rec["images"].items():
+            path = Path(image["path"])
+            copy(IMAGES[kind][0], path)
+            require(file_hash(IMAGES[kind][0]) == image["old"], "boot-image-changed")
+            copy(path, staged[kind])
+            # The file and directory fsyncs did not keep the replaced image on
+            # the proof VM's vfat /boot across a later power cut, so sync the
+            # whole system as well before anything depends on the new image.
+            os.sync()
+            require(file_hash(path) == image["new"], "boot-image-publish-failed")
     run("systemctl", "daemon-reload")
 
 
@@ -473,17 +484,17 @@ def revoke(rec, device):
 def rollback(rec):
     # This is only for an uncommitted setup. Off after a committed setup
     # leaves an inert old hook in any previous image, with no matching token.
-    if "image_new" in rec:
-        image = Path(rec["image"])
-        current = file_hash(image)
-        if current not in {rec["image_old"], rec["image_new"]}:
+    for kind, image in rec.get("images", {}).items():
+        path, backup = Path(image["path"]), IMAGES[kind][0]
+        current = file_hash(path)
+        if current not in {image["old"], image["new"]}:
             # A power cut can leave vfat's /boot with an empty or truncated
             # image at this path. Restoring the backup over one that no
             # longer loads replaces no working image; any other image stops.
-            require(not loadable(image), "boot-image-changed")
-        if current != rec["image_old"]:
-            require(file_hash(BACKUP) == rec["image_old"], "boot-backup-changed")
-            copy(image, BACKUP)
+            require(not loadable(path), "boot-image-changed")
+        if current != image["old"]:
+            require(file_hash(backup) == image["old"], "boot-backup-changed")
+            copy(path, backup)
             os.sync()
     cleanup(rec)
 
@@ -491,9 +502,11 @@ def rollback(rec):
 def cleanup(rec):
     clean_files(rec)
     run("systemctl", "daemon-reload")
-    if exists(BACKUP):
-        require("image_old" in rec and file_hash(BACKUP) == rec["image_old"], "boot-backup-changed")
-        remove(BACKUP)
+    for kind, (backup, _) in IMAGES.items():
+        if exists(backup):
+            require(file_hash(backup) == rec.get("images", {}).get(kind, {}).get("old"),
+                    "boot-backup-changed")
+            remove(backup)
     remove(RECORD)
 
 
@@ -522,17 +535,17 @@ def apply(uid, mode):
             require(prior["phase"] == "spent" and prior["uuid"] == identity,
                     "turn-off-before-rearming")
             cleanup(prior)
-        kernel, image = boot_image(identity, name)
+        kernel, images = boot_image(identity, name)
         paths = installed_paths(identity, name)
         rec = {
             "uid": uid, "user": username, "mode": mode, "uuid": identity,
-            "generation": uuid.uuid4().hex, "recovery": slot, "image": str(image),
+            "generation": uuid.uuid4().hex, "recovery": slot,
             "recovery_keyslot": digest(encode(old["keyslots"][slot])),
             "greeter": digest(source), "files": {str(path): digest(data) for path, data in paths.items()},
         }
         save(rec, "installing")
         try:
-            install_bridge(rec, paths, kernel, image)
+            install_bridge(rec, paths, kernel, images)
             require(header(device) == old, "luks-header-changed")
             rec["enrolling"] = True
             save(rec, "enrolling")
