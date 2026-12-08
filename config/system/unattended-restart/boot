@@ -1,6 +1,8 @@
 #!/usr/bin/bash -p
 # Runs only inside the initramfs. Never show reenrollment token metadata.
-set -uo pipefail
+# Every failure below declines with exit 0, so the ordinary unit asks for
+# the passphrase; only a mapping that cannot be discarded fails the unit.
+set -euo pipefail
 export PATH=/usr/bin
 umask 077
 

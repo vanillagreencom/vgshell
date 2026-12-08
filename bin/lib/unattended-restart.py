@@ -286,7 +286,8 @@ def installed_paths(identity, name):
         GATE / "before-root.conf": f"[Unit]\nRequires={unit}\nAfter={unit}\n".encode(),
         # systemd-cryptsetup tries the LUKS2 token plugins before it asks
         # unless this variable is off (src/cryptsetup/cryptsetup.c
-        # use_token_plugins and docs/ENVIRONMENT.md in systemd), so
+        # use_token_plugins and
+        # https://github.com/systemd/systemd/blob/main/docs/ENVIRONMENT.md), so
         # restart.service stays the only TPM unlock, and a declined or
         # discarded attempt reaches the passphrase prompt.
         GATE / "before-cryptsetup.conf": (

@@ -1,4 +1,5 @@
-# Sourced by scripts/sandbox-shots.sh.
+# Sourced by scripts/sandbox-shots.sh, whose mode this repeats.
+set -euo pipefail
 
 scene_unattended-restart_ships() {
   [[ $manager_scene == settings ]] && ships_plugin vgs.greeter
@@ -49,7 +50,9 @@ unattended_restart_shot() { # NAME MODE
 scene_unattended-restart() { # MODE
   local name="unattended-restart-$1" fixture probe="$repo/bin/vgshell-system" was feature=false
   devices_require_system_tree || return 1
-  fixture="$(mktemp -d -- "$sandbox/unattended-restart.XXXXXX")" || return 1
+  # The sandbox's teardown removes this exclusively created directory.
+  fixture="$sandbox/unattended-restart-$1"
+  mkdir -m 0700 -- "$fixture" || return 1
   device_fixture_keep "$fixture" "$probe" "$shim/greetd" || return 1
   unattended_restart_report "$fixture/report.json" off || return 1
   {
