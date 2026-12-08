@@ -5,11 +5,13 @@
 # release on `secure`, `refused`, the budget's end and a closed stdin, the
 # hook kept without ready when preparation is unknown or unreadable and
 # its ready once a later read is false, its
-# refusals when dbus-monitor stays silent or ends, and TERM ending its
+# refusals when dbus-monitor stays silent, ends, or ends at once before the
+# hook reads its pipe, and TERM ending its
 # dbus-monitor with it. Stand-in busctl and
 # dbus-monitor, first on PATH, answer from STUB_WINDOW and STUB_PREPARING;
 # the monitor prints the bus's NameAcquired, then one PrepareForSleep
-# unless STUB_NO_SIGNAL or STUB_QUIET is set, nothing with STUB_SILENT. No
+# unless STUB_NO_SIGNAL or STUB_QUIET is set, nothing with STUB_SILENT, and
+# exits 4 at once with STUB_EXIT_AT_ONCE. No
 # row reaches logind or the system bus. Expected values are computed by
 # hand from the budget rule below.
 set -euo pipefail
@@ -38,6 +40,7 @@ SH
 cat >"$stub/dbus-monitor" <<'SH'
 #!/usr/bin/env bash
 [[ -n ${STUB_SILENT:-} ]] && exec sleep 3
+[[ -n ${STUB_EXIT_AT_ONCE:-} ]] && exit 4
 echo "signal time=1 sender=org.freedesktop.DBus -> destination=:1.9 serial=4294967295 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired"
 # A resume, PrepareForSleep(false), is no sleep.
 [[ -n ${STUB_QUIET:-} ]] && { echo "   boolean false"; exit 3; }
@@ -146,6 +149,37 @@ watch_row "the budget's end releases the sleep" 0 "ready budget_ms=250|sleep bud
 watch_row "a closed stdin releases the sleep" 0 "ready budget_ms=4000|sleep budget_ms=4000|released reason=closed" "" closed STUB_WINDOW=5000000
 watch_row "dbus-monitor ending is refused" 1 "ready budget_ms=4000" "sleep-watch: refused: monitor=exited status=3" closed STUB_WINDOW=5000000 STUB_QUIET=1
 
+# A dbus-monitor that ends at once, before the hook's first read of the
+# coprocess's variables: a launcher sources the hook with a DEBUG trap
+# that holds that read until the hook's child has ended, or 2 s, so the
+# load-dependent order is forced. Prints `<exit>|<first stderr line>`.
+late_reader_row() { # SCRIPT
+  local launcher="$TMP_ROOT/late-reader" status=0 err=""
+  cat >"$launcher" <<SH
+#!/usr/bin/env bash
+set -T
+late_held=""
+hold_late() {
+  local pid=\$1 n=0 state
+  while ((n < 100)); do
+    state="\$(ps -o stat= -p "\$pid" 2>/dev/null || :)"
+    [[ -z \$state || \$state == Z* ]] && return 0
+    sleep 0.02
+    n=\$((n + 1))
+  done
+}
+trap '[[ \$BASHPID == "\$\$" && -z \$late_held && \$BASH_COMMAND == *MONITOR* ]] && { late_held=1; hold_late "\${MONITOR_PID:-0}"; }; :' DEBUG
+. $(printf '%q' "$1")
+SH
+  chmod 755 "$launcher"
+  env -i PATH="$stub:/usr/bin:/bin" STUB_WINDOW=5000000 STUB_EXIT_AT_ONCE=1 "$launcher" </dev/null >/dev/null 2>"$TMP_ROOT/late.err" || status=$?
+  [[ -s $TMP_ROOT/late.err ]] && IFS= read -r err <"$TMP_ROOT/late.err"
+  echo "$status|$err"
+}
+want_late="1|sleep-watch: refused: monitor=exited status=4"
+got="$(late_reader_row "$script")"
+if [[ $got == "$want_late" ]]; then ok "dbus-monitor ending at once is refused"; else fail "dbus-monitor ending at once is refused: got [$got] want [$want_late]"; fi
+
 # TERM to the hook, as setpriv delivers when systemd-inhibit is stopped,
 # ends its dbus-monitor with it: `gone`, or `alive` when the monitor
 # outlived it. The monitor is found as the hook's child by its pid.
@@ -215,7 +249,7 @@ control unknown-exit '  *) unconfirmed=true; echo "unconfirmed budget_ms=$budget
 control_row "a copy that drops the inhibitor on unknown preparation" "unconfirmed budget_ms=4000|sleep budget_ms=4000|released reason=secure" secure STUB_WINDOW=5000000 STUB_PREPARING=unknown
 control no-recheck '      "b false") unconfirmed=false; echo "ready budget_ms=$budget_ms" ;;' '      "b false") ;;'
 control_row "a copy that never reads an unconfirmed state again" "unconfirmed budget_ms=4000|ready budget_ms=4000|sleep budget_ms=4000|released reason=closed" closed STUB_WINDOW=5000000 STUB_PREPARING_LATER="$TMP_ROOT/later-control" STUB_SIGNAL_AFTER=12
-control no-subscribe-wait 'if ! IFS= read -r -t 2 line <&"$monitor_fd"; then' 'if false; then'
+control no-subscribe-wait 'IFS= read -r -t 2 line <&"$monitor_fd" || status=$?' ':'
 control_row "a copy that reports ready before the listener answers" "" closed STUB_WINDOW=5000000 STUB_SILENT=1
 control no-refused '      refused) echo "released reason=refused" ;;' '      refused) echo "released reason=timeout" ;;'
 control_row "a copy that takes a refusal for a timeout" "ready budget_ms=4000|sleep budget_ms=4000|released reason=refused" refused STUB_WINDOW=5000000
@@ -224,6 +258,10 @@ control_row "a copy that takes any bus line for a sleep" "ready budget_ms=4000" 
 control no-exit-trap "trap 'builtin kill -TERM -- %+ 2>/dev/null || :' EXIT" ':'
 got="$(term_row "$WATCH_CONTROL")"
 if [[ $got == alive ]]; then ok "control: a copy whose monitor outlives TERM"; else fail "control: a copy whose monitor outlives TERM got $got"; fi
+
+control watcher-race 'coproc MONITOR { IFS= read -r _ || :; exec dbus-monitor' 'coproc MONITOR { exec dbus-monitor'
+got="$(late_reader_row "$WATCH_CONTROL")"
+if [[ $got != "$want_late" ]]; then ok "control: a copy whose dbus-monitor starts before the hook holds its pipe"; else fail "control: a copy whose dbus-monitor starts before the hook holds its pipe passed the row"; fi
 
 if ((failures > 0)); then echo "test-lock-sleep-watch: failed=$failures"; exit 1; fi
 echo "test-lock-sleep-watch: ok"

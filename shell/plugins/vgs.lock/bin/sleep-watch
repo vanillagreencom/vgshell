@@ -92,18 +92,25 @@ sleep_once() {
   exit 0
 }
 
-coproc MONITOR { exec dbus-monitor --system "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"; }
+# Bash unsets MONITOR and MONITOR_PID once it reaps the coprocess, so the
+# coprocess starts dbus-monitor only when the hook, holding its copies,
+# closes the coprocess's stdin. A dbus-monitor that ends at once is then
+# read as the pipe's end.
+coproc MONITOR { IFS= read -r _ || :; exec dbus-monitor --system "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"; }
 monitor_pid=$MONITOR_PID
-# Bash unsets MONITOR when the coprocess ends, so the reads use a copy.
 exec {monitor_fd}<&"${MONITOR[0]}"
+monitor_gate=${MONITOR[1]}
+exec {monitor_gate}>&-
 # MONITOR is this hook's only asynchronous job. Startup's foreground
 # busctl may still be returning after group TERM ended and Bash reaped it.
 trap 'builtin kill -TERM -- %+ 2>/dev/null || :' EXIT
-if ! IFS= read -r -t 2 line <&"$monitor_fd"; then
-  kill -0 "$monitor_pid" 2>/dev/null || monitor_exit
+status=0
+IFS= read -r -t 2 line <&"$monitor_fd" || status=$?
+if ((status > 128)); then
   printf 'sleep-watch: refused: monitor=silent\n' >&2
   exit 1
 fi
+((status == 0)) || monitor_exit
 preparing="$(read_preparing)"
 budget_ms="$(derive_budget_ms)"
 printf -v budget_s '%d.%03d' $((budget_ms / 1000)) $((budget_ms % 1000))
