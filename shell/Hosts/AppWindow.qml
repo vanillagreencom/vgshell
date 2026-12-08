@@ -78,23 +78,32 @@ FloatingWindow {
             if (win === null || !win.backingWindowVisible || win.mappedState !== mapped || win.fit !== reading) return;
             const box = Dispatch.floatingFitBox(state, Quickshell.processId, mapped.address, last.phase === "ready" ? last.size : null);
             if (box === null) { fit = { phase: "stopped" }; return; }
-            const output = Array.from(Quickshell.screens).find(s => s.name === box.output);
-            if (!output) { fit = { phase: "stopped" }; return; }
-
             const content = contentHeight;
-            const room = OverlayState.room(output);
-            const belowTop = Math.floor(output.y + room.y + room.height - box.at[1]);
-            const wanted = Math.min(content, OverlayState.windowRoom(output).height, belowTop);
+            const wanted = Dispatch.floatingFitHeight(box, content, Array.from(Quickshell.screens),
+                output => OverlayState.room(output), output => OverlayState.windowRoom(output));
+            if (wanted === null) { fit = { phase: "stopped" }; return; }
             const previousContent = last.phase === "ready" ? last.content : mapHeight;
             if (content === previousContent || wanted < 1 || wanted === box.size[1]) {
                 fit = { phase: "ready", content: content, size: box.size, confirmed: width === box.size[0] && height === box.size[1] };
                 return;
             }
-            fit = { phase: "configuring", content: content, size: [box.size[0], wanted] };
-            // A bare Hyprland resize moves the centre. Keep the current
-            // top-left (including any user move) in the same dispatch batch.
-            if (Compositor.placeWindow(mapped.address, box.at[0], box.at[1], box.size[0], wanted) !== "ok")
-                fit = { phase: "stopped" };
+            const placing = { phase: "placing" };
+            fit = placing;
+            if (placeFitWindow(mapped, box, wanted, content, placing) !== "ok") fit = { phase: "stopped" };
+        });
+    }
+
+    function placeFitWindow(mapped, box, wanted, content, placing) {
+        // Resize around the centre, then restore the top-left. Hyprland
+        // 0.57.2 rounds the intermediate box (DefaultFloatingAlgorithm
+        // resizeTarget and ITarget::setPositionGlobal), so the batch's
+        // readback supplies the size to expect from Qt, not the request.
+        return Compositor.placeWindow(mapped.address, box.at[0], box.at[1], box.size[0], wanted, state => {
+            if (win === null || !win.backingWindowVisible || win.mappedState !== mapped || win.fit !== placing) return;
+            const applied = Dispatch.floatingFitBox(state, Quickshell.processId, mapped.address, null);
+            if (applied === null) { fit = { phase: "stopped" }; return; }
+            fit = { phase: "configuring", content: content, size: applied.size };
+            fitApplied();
         });
     }
 

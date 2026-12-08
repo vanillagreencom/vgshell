@@ -37,8 +37,10 @@
 # visible while the newly finished AUR result draws and only System spins.
 # A timed-out System check draws Retry, whose press reruns System alone.
 # The window is read as every application window is
-# (app_window_rows, scripts/smoke/app-window.sh). The pending, checking and
-# failed values come from real
+# (app_window_rows, scripts/smoke/app-window.sh).
+# The mapped growth assertion is also run against a disposable AppWindow
+# that measures the expanded row but does not send the placement.
+# The pending, checking and failed values come from real
 # checks; the stale and current ones are written through the service's own
 # status provider, since the service marks a snapshot stale only after
 # twice the interval, and a rebuild of the plugin publishes the real ones
@@ -226,8 +228,8 @@ mv -T -- "$updates_check" "$updates_check.stock" || return
 {
   printf '#!/usr/bin/env bash\nset -euo pipefail\n'
   # The per-widget control already passes the fixture path.
-  printf '[[ ${1:-} == --vgshell && ( ${2:-} == %q || ${2:-} == %q ) ]] || { echo "updates-check: refused: unexpected vgshell argument" >&2; exit 2; }\n' \
-    "$repo/shell/../bin/vgshell" "$updates_vgshell"
+  printf '[[ ${1:-} == --vgshell && ( ${2:-} == %q || ${2:-} == %q || ${2:-} == %q ) ]] || { echo "updates-check: refused: unexpected vgshell argument" >&2; exit 2; }\n' \
+    "$repo/shell/../bin/vgshell" "$updates_vgshell" "$sandbox/tree-updates-no-post-map-fit/shell/../bin/vgshell"
   printf '%s\n' 'stock="$(readlink -f -- "${BASH_SOURCE[0]}")".stock' 'shift 2'
   printf 'exec "$stock" --vgshell %q "$@"\n' "$updates_vgshell"
 } >"$updates_check" || return
@@ -1112,11 +1114,14 @@ updates_fit_grew() { # BEFORE
 after, before = json.load(sys.stdin), json.loads(sys.argv[1])
 print(after[:3] == before[:3] and after[3] > before[3])' "$1"
 }
+updates_expect_growth() { # BEFORE
+  geometry expect_poll "a row expanding after map grows the window at its original top and width" True updates_fit_grew "$1"
+}
 geometry expect_poll "the mapped Updates window starts without scrolling" True updates_unscrolled
 updates_before_expand="$(one_window Updates)" || fail "the collapsed Updates box is unreadable"
 click_in window:Updates window vgs.updates NavigationRow System || fail "the click on the window's System row failed"
 expect_poll "a click on a row lists its packages" 2 updates_package_lines System
-geometry expect_poll "a row expanding after map grows the window at its original top and width" True updates_fit_grew "$updates_before_expand"
+updates_expect_growth "$updates_before_expand"
 geometry expect_poll "the grown window shows every source without scrolling" True updates_unscrolled
 # The window's geometry with a row expanded: each source row's last
 # trailing item, the Update button or the count badge, ends on
@@ -1510,6 +1515,33 @@ before="$(checks)"
 expect "a check with no package manager starts" started ipc vgs.updates invoke check ''
 expect_poll "with no manager detected only the VGS rows remain" '["vgs", "plugins", "themes"]' updates_source_names
 expect_poll "no package query ran" STEADY checks_settle_at "$before"
+
+# Reuse the positive assertion, not a different predicate for the mutant.
+# The packages must appear and the native box must still be readable.
+if ! copy_tree updates-no-post-map-fit ||
+   ! python3 -B "$source_repo/scripts/smoke/mutate.py" updates-no-post-map-fit "$sandbox"; then
+  fail "the Updates growth control could not prepare its copy"
+  return 1
+fi
+use_identity arch
+stop_shell
+start_shell "$sandbox/tree-updates-no-post-map-fit" "$smoke_log_dir/updates-fit-mutant-shell.log" || return 1
+expect "the growth control opens Updates" ok ipc shell summon window vgs.updates '{}'
+expect_poll "the growth control maps a real client" 1 window_count Updates
+expect_poll "the growth control's package check ends" idle updates_idle
+updates_mutant_before="$(one_window Updates)" || { fail "the control's initial box is unreadable"; return 1; }
+click_in window:Updates window vgs.updates NavigationRow System || { fail "the growth control could not expand System"; return 1; }
+expect_poll "System packages actually appear in the growth control" 2 updates_package_lines System
+updates_growth_control() (
+  failures=0 behaviour_failures=0
+  updates_expect_growth "$updates_mutant_before" >"$smoke_log_dir/updates-fit-mutant-assertion.log"
+  grep -Fc -- 'a row expanding after map grows the window at its original top and width: got False want True' \
+    "$smoke_log_dir/updates-fit-mutant-assertion.log"
+)
+expect "control: with post-map placement disabled, the same growth assertion fails" 1 updates_growth_control
+control_output "$smoke_log_dir/updates-fit-mutant-assertion.log"
+stop_shell
+start_shell "$repo" "$smoke_log_dir/updates-fit-restored-shell.log" || return 1
 
 updates_abandon
 smoke_row_abandon=()

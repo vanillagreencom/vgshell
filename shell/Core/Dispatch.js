@@ -156,12 +156,13 @@ function displayPowerState(text) {
 // setting. dispatchBatch splits the text at each `;` outside `[]`, which
 // neither dispatcher's text holds. { ok: true, argv } or { ok: false,
 // error } with the refusing dispatcher's keyed line.
-function placeWindowRequest(address, x, y, width, height, usingLua) {
+function placeWindowRequest(address, x, y, width, height, usingLua, readBack) {
     var resize = request("resizeWindow", [address, width, height], usingLua);
     if (!resize.ok) return resize;
     var move = request("moveWindow", [address, x, y], usingLua);
     if (!move.ok) return move;
-    return { ok: true, argv: ["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request] };
+    return { ok: true, argv: ["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request
+        + (readBack ? " ; " + WINDOW_STATE_REQUEST : "")] };
 }
 
 // The queue's answer to a place: `ok` when the batch answered `ok` to the
@@ -172,6 +173,16 @@ function placeWindowAnswer(answer) {
     var replies = batchReplies(answer, 2, "place");
     if (replies.ok && replies.parts[0] === "ok" && replies.parts[1] === "ok") return "ok";
     return "refused: place=" + JSON.stringify(String(answer));
+}
+
+// Keep the readback in the dispatch's own socket callback. A later client
+// read can include a user's resize instead of the box these commands set.
+function placeWindowState(answer) {
+    var replies = batchReplies(answer, 4, "place");
+    if (!replies.ok) return replies;
+    var applied = placeWindowAnswer(replies.parts.slice(0, 2).join("\n\n\n"));
+    if (applied !== "ok") return { ok: false, error: applied };
+    return windowState(replies.parts.slice(2).join("\n\n\n"));
 }
 
 // ---------------------------------------------------- key pass-through
@@ -444,6 +455,15 @@ function floatingFitBox(state, pid, address, expectedSize) {
     var monitor = state.monitors.find(function (m) { return m && m.id === client.monitor; });
     if (!monitor || typeof monitor.name !== "string") return null;
     return { at: client.at, size: client.size, output: monitor.name };
+}
+
+function floatingFitHeight(box, content, outputs, roomFor, capFor) {
+    var output = outputs.find(function (screen) { return screen.name === box.output; });
+    if (!output) return null;
+    var room = roomFor(output);
+    // The client top is in global logical pixels, not output-local pixels.
+    var belowTop = Math.floor(output.y + room.y + room.height - box.at[1]);
+    return Math.min(content, capFor(output).height, belowTop);
 }
 
 var ACTIVATION_STATE_REQUEST = "j/clients;j/getoption cursor:no_warps";

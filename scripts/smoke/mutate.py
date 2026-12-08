@@ -1775,6 +1775,9 @@ MUTATIONS = {
     "window-pane-request": FunctionBody(
         "shell/Hosts/AppWindow.qml", "FloatingWindow", "paneHeight", "return 0;", "win",
     ),
+    "updates-no-post-map-fit": FunctionBody(
+        "shell/Hosts/AppWindow.qml", "FloatingWindow", "placeFitWindow", 'return "ok";', "win",
+    ),
     "capture-group-tab-visible": FunctionBody(
         "shell/plugins/vgs.capture/Service.qml", "Item", "windowRectangles",
         "return clients.filter(window => window.mapped && !window.hidden && !optionsWindow(window)"

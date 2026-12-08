@@ -446,15 +446,22 @@ Singleton {
 
     // Size and place a floating window in one request
     // (Dispatch.placeWindowRequest). Returns `ok` once the request is
-    // accepted, or the keyed refusal; once it ran, an answer other than
-    // `ok` to either half is logged as Dispatch.placeWindowAnswer words it.
-    function placeWindow(address, x, y, width, height) {
-        const r = Dispatch.placeWindowRequest(address, x, y, width, height, Hyprland.usingLua);
+    // accepted, or the keyed refusal. AppWindow supplies DONE to read the
+    // resulting window state from that same batch after both dispatches.
+    function placeWindow(address, x, y, width, height, done) {
+        const readBack = typeof done === "function";
+        const r = Dispatch.placeWindowRequest(address, x, y, width, height, Hyprland.usingLua, readBack);
         if (!r.ok) {
             console.error("compositor: " + r.error);
             return r.error;
         }
         return enqueue(r.argv, answer => {
+            if (readBack) {
+                const state = Dispatch.placeWindowState(answer);
+                if (!state.ok) console.error("compositor: " + state.error);
+                done(state);
+                return;
+            }
             const judged = Dispatch.placeWindowAnswer(answer);
             if (judged !== "ok") console.error("compositor: " + judged);
         }, true);
