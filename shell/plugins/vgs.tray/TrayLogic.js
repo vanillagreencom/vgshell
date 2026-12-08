@@ -124,22 +124,49 @@ function tint(mode, theme, custom) {
     throw new Error("tint: mode " + JSON.stringify(mode) + " is no option of the tint setting");
 }
 
-// The brightness of a full-colour icon is lifted into FULL_COLOR_FLOOR to
-// 1 before the tint colours it. MultiEffect's colorization draws each
-// pixel as its brightness times the colour (Qt 6.12 multieffect.frag:
-// `gray * colorizationColor.rgb`), so a dark part of an app's icon would
-// otherwise draw near black and sink into a dark bar, leaving only a
-// silhouette of its bright parts; lifted, its dark and bright parts both
-// draw and keep their difference.
-var FULL_COLOR_FLOOR = 0.5;
+// How a tinted icon's brightness maps onto the tint. MultiEffect draws a
+// pixel in four steps (Qt 6.10 multieffect.frag): contrast and brightness,
+// (c - 0.5) * (1 + contrast) + 0.5 + brightness per premultiplied channel;
+// its luma, 0.299 r + 0.587 g + 0.114 b; colorization, that luma times the
+// tint; and saturation, a mix from the luma to that product by
+// 1 + saturation. The steps multiply, so a pixel never draws lighter than
+// the colour the effect ends on, and an unlifted dark part of an app's icon
+// draws near black.
+//
+// A full-colour icon's detail stays readable at any tint lightness:
+// - a light tint, one black contrasts with more (Theme.contrastOf), draws
+//   the icon's brightest pixel in the tint and its darkest at
+//   LIGHT_TINT_FLOOR of it, detail as darker shades of the tint;
+// - a dark tint, one white contrasts with more, such as a light theme's
+//   foreground, ends on the tint mixed DARK_TINT_DETAIL toward white
+//   (saturation -DARK_TINT_DETAIL) and draws the icon's darkest pixel at
+//   the tint's own luma, detail as lighter shades of the tint.
+// Either way an icon's light parts stay lighter than its dark parts. A
+// symbolic icon keeps its fill's brightness: it draws in the tint, as it
+// did before the tint reached full-colour icons.
+var LIGHT_TINT_FLOOR = 0.5;
+var DARK_TINT_DETAIL = 0.5;
 
-// The MultiEffect contrast and brightness that draw an icon's pixels at
-// brightness FLOOR + (1 - FLOOR) * c for a source brightness c, from the
-// effect's own steps, (c - 0.5) * (1 + contrast) + 0.5 + brightness, per
-// premultiplied channel (multieffect.frag); a symbolic icon keeps its
-// fill's brightness, as it drew before the tint reached full-colour icons.
-function lift(symbolic) {
-    return symbolic ? { contrast: 0, brightness: 0 } : { contrast: -FULL_COLOR_FLOOR, brightness: FULL_COLOR_FLOOR / 2 };
+// MultiEffect's contrast and brightness that draw a source luma c at
+// FLOOR + (1 - FLOOR) * c, from the first step above.
+function floorStep(floor) {
+    return { contrast: -floor, brightness: floor / 2 };
+}
+
+// The MultiEffect { contrast, brightness, saturation } for an icon drawn in
+// TINT, a colour with r, g and b from 0 to 1, DARK whether the tint is dark
+// by the rule above.
+function lift(symbolic, tint, dark) {
+    if (symbolic) return { contrast: 0, brightness: 0, saturation: 0 };
+    if (!dark) {
+        var light = floorStep(LIGHT_TINT_FLOOR);
+        return { contrast: light.contrast, brightness: light.brightness, saturation: 0 };
+    }
+    // The effect ends on mix(tint, white, DETAIL), whose luma is
+    // y (1 - DETAIL) + DETAIL; the floor brings a black pixel to y.
+    var y = 0.299 * tint.r + 0.587 * tint.g + 0.114 * tint.b;
+    var step = floorStep(y / (y * (1 - DARK_TINT_DETAIL) + DARK_TINT_DETAIL));
+    return { contrast: step.contrast, brightness: step.brightness, saturation: -DARK_TINT_DETAIL };
 }
 
 // The `items` choices the service publishes for the Settings page: one

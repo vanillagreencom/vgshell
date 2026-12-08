@@ -97,14 +97,35 @@ function suite(logic) {
         ["off", { color: "#ddeeff", fullColor: false }]
     ]) assert.deepEqual(plain(logic.tint(mode, "#ddeeff", "#3b82f6")), want, "tint " + mode);
     assert.throws(() => logic.tint("", "#ddeeff", "#3b82f6"), /no option of the tint setting/);
-    // The lift: a symbolic icon keeps its fill's brightness; a full-colour
-    // icon's darkest pixel draws at half the tint and its brightest at all
-    // of it, through MultiEffect's contrast and brightness steps on a
-    // premultiplied channel c of alpha a.
-    assert.deepEqual(plain(logic.lift(true)), { contrast: 0, brightness: 0 });
-    const drawn = (c, a, step) => (c * a - 0.5 * a) * (1 + step.contrast) + 0.5 * a + step.brightness * a;
-    for (const [c, a, want] of [[0, 1, 0.5], [1, 1, 1], [0.5, 1, 0.75], [0, 0.5, 0.25], [1, 0, 0]])
-        assert.equal(drawn(c, a, logic.lift(false)), want, "lifted " + c + " at alpha " + a);
+    // The lift, one row per tint: the colour MultiEffect draws a grey
+    // source pixel of luma c and alpha a in, by the shader's four steps
+    // (Qt 6.10 multieffect.frag): contrast and brightness per premultiplied
+    // channel, the luma, colorization by the tint, then the saturation mix.
+    // A light tint draws white in the tint and black at half of it; a dark
+    // tint draws black at the tint's luma and white halfway from the tint
+    // to white; a symbolic icon draws in the tint at any tint. Every row
+    // keeps an icon's light parts lighter than its dark parts.
+    const drawn = (c, a, tint, step) => {
+        const lifted = (c * a - 0.5 * a) * (1 + step.contrast) + 0.5 * a + step.brightness * a;
+        return [tint.r, tint.g, tint.b].map(t => lifted + (lifted * t - lifted) * (1 + step.saturation));
+    };
+    const light = { r: 0.8, g: 0.9, b: 1 };
+    const dark = { r: 0.1, g: 0.1, b: 0.1 };
+    const black = { r: 0, g: 0, b: 0 };
+    for (const [name, tint, isDark, symbolic, rows] of [
+        ["a light tint", light, false, false, [[1, 1, [0.8, 0.9, 1]], [0, 1, [0.4, 0.45, 0.5]], [0.5, 1, [0.6, 0.675, 0.75]], [1, 0, [0, 0, 0]]]],
+        ["a dark tint", dark, true, false, [[0, 1, [0.1, 0.1, 0.1]], [1, 1, [0.55, 0.55, 0.55]], [0.5, 1, [0.325, 0.325, 0.325]], [1, 0, [0, 0, 0]]]],
+        ["a black tint", black, true, false, [[0, 1, [0, 0, 0]], [1, 1, [0.5, 0.5, 0.5]]]],
+        ["a symbolic icon on a light tint", light, false, true, [[1, 1, [0.8, 0.9, 1]]]],
+        ["a symbolic icon on a dark tint", dark, true, true, [[1, 1, [0.1, 0.1, 0.1]]]]
+    ]) {
+        const step = logic.lift(symbolic, tint, isDark);
+        for (const [c, a, want] of rows) {
+            const got = drawn(c, a, tint, step);
+            for (let i = 0; i < 3; i++)
+                assert.ok(Math.abs(got[i] - want[i]) < 1e-9, name + ": luma " + c + " at alpha " + a + " draws " + got + ", want " + want);
+        }
+    }
 
     // The Settings choices: one per item that is not passive, each id once.
     assert.deepEqual(plain(logic.choices([item("a", { title: "Chat" }), item("b", { passive: true }), item("a", { title: "Twin" }), item("c")])),

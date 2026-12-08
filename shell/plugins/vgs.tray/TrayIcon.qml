@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import Quickshell.Widgets
+import qs.Commons
 import "TrayLogic.js" as TrayLogic
 
 // One tray icon, `size` square, from the image source Quickshell resolves
@@ -8,8 +9,9 @@ import "TrayLogic.js" as TrayLogic
 // in `tint` through one MultiEffect, which samples the icon kept as a
 // hidden layer: a symbolic icon always, since it ships a fixed fill the
 // host is meant to recolour, and a full-colour icon while `fullColor`
-// holds, its brightness first lifted so its dark parts stay in view
-// (TrayLogic.lift). An untinted icon draws its own colours.
+// holds, its brightness first mapped onto the tint so its detail stays
+// in view on a light or a dark tint (TrayLogic.lift). An untinted icon
+// draws its own colours.
 Item {
     id: root
 
@@ -19,7 +21,9 @@ Item {
     property bool fullColor: true
     readonly property bool symbolic: TrayLogic.isSymbolic(source)
     readonly property bool tinted: symbolic || fullColor
-    readonly property var lift: TrayLogic.lift(symbolic)
+    // White contrasts more with a dark tint (Theme.contrastOf).
+    readonly property bool darkTint: Theme.contrastOf(tint).r > 0.5
+    readonly property var lift: TrayLogic.lift(symbolic, tint, darkTint)
 
     implicitWidth: size
     implicitHeight: size
@@ -40,5 +44,6 @@ Item {
         colorizationColor: root.tint
         contrast: root.lift.contrast
         brightness: root.lift.brightness
+        saturation: root.lift.saturation
     }
 }
