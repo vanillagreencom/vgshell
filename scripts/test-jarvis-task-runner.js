@@ -949,6 +949,24 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
     await refused({ answer: "refused: tui=task reason=busy" }, { agent: "fixture" }, "task-floating-display-busy", undefined, true);
     await refused({ answer: "refused: tui=task reason=launcher-missing" }, {}, "task-floating-launch-refused", undefined, true);
     await refused({ terminal: "tmux", tmux: path.join(root, "tools/false") }, { agent: "fixture" }, "task-tmux-failed", undefined, true);
+    async function engineLostStart(modules) {
+        const requests = [];
+        const w = world(modules, { terminal: "auto", tmuxPresent: false, hc: async args => {
+            requests.push(args);
+            return args[0] === "run" ? { code: null, signal: "SIGKILL", stdout: "", stderr: "" }
+                : { code: 0, signal: null, stdout: "{}", stderr: "" };
+        } });
+        try {
+            const answer = await w.start({ agent: "fixture" });
+            assert.equal(answer.outcome, "failed");
+            assert.equal(answer.result.reason, "task-engine-failed");
+            const name = requests[0][requests[0].indexOf("--name") + 1];
+            assert.deepEqual(requests.slice(1), [["kill", "--json", name]], "a timed-out start closes the terminal it may have made");
+        } finally { w.runner.close(); }
+    }
+    await engineLostStart(current);
+    await control("engine-lost-start", "TaskRunner.js", 'await hc(["kill", "--json", name]);', "", engineLostStart);
+    cases++;
     {
         const w = world(current, { terminal: "auto", tmuxPresent: false });
         const { task } = await w.started(await w.start({}));

@@ -116,7 +116,6 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
     const socket = path.join(runtime, "tmux.sock");
     const prompts = path.join(runtime, "prompts");
     const base = Profiles.base(environment);
-    const hcEnv = { ...base, HC_SOCKET: environment.HC_SOCKET, HC_SESSION: environment.HC_SESSION };
     const stopping = new Set();
     // The `task` TUI as the service last reported it; unknown until it does.
     // reports counts those reports, so a reply never overrides a later one.
@@ -241,7 +240,8 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
         catch (error) { if (error.code !== "ENOENT") throw error; }
     }
 
-    const hc = args => spawn("hc", args, { env: hcEnv, input: "", timeout: HC_TIMEOUT_MS });
+    // The service starts this daemon with no HC_* selector, so hc takes its default endpoint, as task-engine-view.sh does.
+    const hc = args => spawn("hc", args, { env: base, input: "", timeout: HC_TIMEOUT_MS });
     const hcName = id => id.replace(/-/g, ""); // hc permits at most 32 name characters.
 
     /** Display lookup only. Either backend may still host an already running task. */
@@ -346,10 +346,12 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
         const started = await hc(["run", "--json", "--bg", "--no-parent", "--rm", "--cwd", cwd,
             "--name", name, "--label", "vgs.task=" + id]);
         const terminal = json(started.stdout);
-        if (started.signal !== null || started.code !== 0 || terminal?.name !== name || terminal.state !== "live")
-            return "engine-failed";
-        const sent = await hc(["send", "--json", name, "exec " + argv.map(Profiles.quote).join(" ")]);
-        if (sent.signal === null && sent.code === 0) return null;
+        if (started.signal === null && started.code === 0 && terminal?.name === name && terminal.state === "live") {
+            // A failed exec leaves an interactive shell running; exit closes the --rm terminal.
+            const sent = await hc(["send", "--json", name, "exec " + argv.map(Profiles.quote).join(" ") + " || exit 127"]);
+            if (sent.signal === null && sent.code === 0) return null;
+        }
+        // A timed-out or unreadable start may still have made the terminal; its name is this task's alone.
         await hc(["kill", "--json", name]);
         return "engine-failed";
     }

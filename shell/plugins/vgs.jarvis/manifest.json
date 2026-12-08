@@ -95,6 +95,7 @@
     {"command": "pi", "packages": {"mise": "pi"}, "optional": true, "floor": "1.1.0", "purpose": "Runs your own Pi setup as the AI model and lists its models"},
     {"command": "agent-browser", "packages": {"aur": "agent-browser-bin", "mise": "npm:agent-browser"}, "optional": true, "floor": "0.38.1", "purpose": "Drives a private Jarvis browser; requires version 0.38.1 or later"},
     {"command": "chromium", "packages": {"pacman": "chromium", "apt": "chromium", "dnf": "chromium", "nix": "chromium"}, "optional": true, "purpose": "Provides the browser that Jarvis uses to open web pages for you"},
+    {"command": "hc", "optional": true, "purpose": "Runs several coding tasks at once, each in its own engine terminal"},
     {"command": "tmux", "packages": {"pacman": "tmux", "apt": "tmux", "dnf": "tmux", "nix": "tmux"}, "optional": true, "purpose": "Runs several coding tasks at once, each in its own session, and your Jarvis session"},
     {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Restarts or shuts down the computer after your Jarvis session saves its work"},
     {"command": "wtype", "packages": {"pacman": "wtype", "apt": "wtype", "dnf": "wtype", "nix": "wtype"}, "optional": true, "purpose": "Lets Jarvis type text and press keys for you"},
