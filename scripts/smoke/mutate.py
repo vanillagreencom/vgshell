@@ -1787,12 +1787,8 @@ MUTATIONS = {
         Binding("shell/plugins/vgs.capture/Options.qml", "TileGroup", "onActivated", "index => {}", "targetTiles"),
         CallArgument("shell/plugins/vgs.capture/Options.qml", "Button", "onClicked", "root.invoke", '"screenshot"', "primaryAction"),
     ),
-    "capture-options-focus": (
-        Binding("shell/plugins/vgs.capture/Options.qml", "Item", "initialFocus", "modeSwitch", "root"),
-        Binding(
-            "shell/plugins/vgs.capture/Options.qml", "Item", "onImplicitHeightChanged",
-            "if (false && root.Window.window !== null && root.Window.window.visible) Qt.callLater(fitWindow)", "root",
-        ),
+    "capture-options-focus": Binding(
+        "shell/plugins/vgs.capture/Options.qml", "Item", "initialFocus", "modeSwitch", "root",
     ),
     "capture-options-delay": CallStatement(
         "shell/plugins/vgs.capture/Options.qml", "Select", "onActivated", "root.save",

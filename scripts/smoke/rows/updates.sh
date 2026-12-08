@@ -1101,8 +1101,23 @@ app_window_rows Updates vgs.updates
 open_updates
 expect_poll "the window draws one row per source" \
   '[["pacman", true, 2, false], ["aur", true, 1, false], ["flatpak", true, 1, false], ["mise", true, 1, false], ["vgs", true, 1, false], ["plugins", true, 1, false], ["themes", false, 0, false]]' updates_rows
+updates_unscrolled() {
+  ipc smoke itemValues window vgs.updates ScrollArea visible,contentY,contentHeight,height | py_reply '
+import json,sys
+shown = [r for r in json.load(sys.stdin) if r["visible"]]
+print(len(shown) == 1 and shown[0]["contentY"] == 0 and shown[0]["contentHeight"] <= shown[0]["height"] + 1)'
+}
+updates_fit_grew() { # BEFORE
+  one_window Updates | py_reply 'import json,sys
+after, before = json.load(sys.stdin), json.loads(sys.argv[1])
+print(after[:3] == before[:3] and after[3] > before[3])' "$1"
+}
+geometry expect_poll "the mapped Updates window starts without scrolling" True updates_unscrolled
+updates_before_expand="$(one_window Updates)" || fail "the collapsed Updates box is unreadable"
 click_in window:Updates window vgs.updates NavigationRow System || fail "the click on the window's System row failed"
 expect_poll "a click on a row lists its packages" 2 updates_package_lines System
+geometry expect_poll "a row expanding after map grows the window at its original top and width" True updates_fit_grew "$updates_before_expand"
+geometry expect_poll "the grown window shows every source without scrolling" True updates_unscrolled
 # The window's geometry with a row expanded: each source row's last
 # trailing item, the Update button or the count badge, ends on
 # that row's right content edge. The footer's buttons lie inside the
@@ -1166,6 +1181,19 @@ updates_unscoped_package_control() {
   (failures=0 behaviour_failures=0; expect "the System package count" 2 updates_package_lines System all-control >"$smoke_log_dir/updates-unscoped-packages-control.log"; echo "$failures")
 }
 expect "control: counting another source fails the same System package assertion" 1 updates_unscoped_package_control
+
+updates_manual_address="$(window_address Updates)" || fail "the Updates address is unreadable"
+updates_wider="$(one_window Updates | py_reply 'import json,sys; _,_,w,h=json.load(sys.stdin); print(w+16,h)')" \
+  || fail "the expanded Updates size is unreadable"
+read -r updates_manual_w updates_manual_h <<<"$updates_wider"
+updates_manual_size="[[$updates_manual_w, $updates_manual_h]]"
+expect "the compositor accepts a manual width change on Updates" ok hypr dispatch \
+  "hl.dsp.window.resize({ x = $updates_manual_w, y = $updates_manual_h, relative = false, window = \"address:$updates_manual_address\" })"
+geometry expect_poll "Updates takes the manual size" "$updates_manual_size" window_of Updates size
+click_in window:Updates window vgs.updates NavigationRow System || fail "the click to collapse the System row failed"
+expect_poll "System collapses after the manual resize" 0 updates_package_lines System
+geometry expect_poll "the collapsed rows fit within the manual size" True updates_unscrolled
+geometry expect "a later content change keeps the manual size" "$updates_manual_size" window_of Updates size
 
 # A monitor too short and narrow for the window, 480 by 360: the window
 # asks for the work area less `size.window.gutter` a side, lays out at that
@@ -1279,13 +1307,20 @@ updates_check_banner() {
 rows=json.load(sys.stdin)
 print(json.dumps([r["visible"] and r["box"][2] > 0 and r["box"][3] > 0 for r in rows if r.get("name") == "updates-check"]))'
 }
+open_updates
 touch "$updates_state/fail-paru"
 expect "a check with a failed AUR RPC starts" started ipc vgs.updates invoke check ''
 expect_poll "the shipped package probe keeps the AUR diagnostic and no count" '["warning", true]' updates_aur_failure
-open_updates
 expect_poll "the window cannot judge the failed AUR check current" '"attention"' updates_window_state
 expect_poll "the window draws the AUR failure with its reason and no update action" '[["warning", false, true, 0]]' updates_aur_window
 expect_poll "the window draws the failed check as its notice banner" '[true]' updates_check_banner
+updates_sources_drawn() {
+  ipc smoke descendantGeometry window vgs.updates | py_reply 'import json,sys
+print(json.dumps(sorted(r["text"] for r in json.load(sys.stdin) if r["type"] == "Disclosure" and r["visible"]
+                       and r.get("text") in ("Plugins", "Themes") and r["box"][3] > 0)))'
+}
+geometry expect_poll "the failed check leaves the Updates body unscrolled" True updates_unscrolled
+expect "Plugins and Themes are both drawn after the failed check" '["Plugins", "Themes"]' updates_sources_drawn
 rm -f -- "$updates_state/fail-paru"
 expect "a check after the AUR failure starts" started ipc vgs.updates invoke check ''
 expect_poll "the recovered AUR probe restores the pending state" '["pending", "refresh-cw", "accent", "7", "accent"]' widget_view

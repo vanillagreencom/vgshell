@@ -427,6 +427,25 @@ function windowState(text) {
     return { ok: true, clients: read.values[0], monitors: read.values[1] };
 }
 
+// j/clients reports the layout box, including the goal of an animated resize
+// (scripts/smoke/rows/settings.sh, pinned-top frames). Do not fit a window
+// the compositor has tiled or made fullscreen, or one whose size departed
+// from the host's last observed/requested box.
+function floatingFitBox(state, pid, address, expectedSize) {
+    if (!state.ok) return null;
+    var client = state.clients.find(function (c) {
+        return c && c.mapped && c.pid === pid && c.address === address;
+    });
+    if (!client || client.floating !== true || client.fullscreen !== 0
+        || !Array.isArray(client.at) || client.at.length !== 2 || !client.at.every(Number.isInteger)
+        || !Array.isArray(client.size) || client.size.length !== 2 || !client.size.every(function (n) { return Number.isInteger(n) && n > 0; }))
+        return null;
+    if (expectedSize !== null && (client.size[0] !== expectedSize[0] || client.size[1] !== expectedSize[1])) return null;
+    var monitor = state.monitors.find(function (m) { return m && m.id === client.monitor; });
+    if (!monitor || typeof monitor.name !== "string") return null;
+    return { at: client.at, size: client.size, output: monitor.name };
+}
+
 var ACTIVATION_STATE_REQUEST = "j/clients;j/getoption cursor:no_warps";
 
 // Associate a host's first map with its native address, excluding the
