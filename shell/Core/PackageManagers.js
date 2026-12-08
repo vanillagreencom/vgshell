@@ -179,8 +179,8 @@ var MANAGERS = [
     // system's own repositories. No repository is added. The check prints
     // `arrow` lines for an installed package older than its pin and exits 2
     // while none is installed; an installed one newer than the pin is left
-    // alone. kendex (D126): the v1.27.0 release assets, digests read from
-    // the release on 2026-12-07 and checked against the downloaded files.
+    // alone. kendex (D126): the v1.27.1 release assets, digests read from
+    // the release on 2026-12-08 and checked against the downloaded files.
     {
         id: "deb-file", role: "overlay", family: [], release: null, requires: "apt", binaries: ["apt-get"], elevate: true,
         check: [{ binary: null, argv: ["{pkg}", "file-check", "deb-file"], exits: { "0": "updates", "1": "none", "2": "unused" }, parser: "arrow", timeout: 120 }],
@@ -196,9 +196,9 @@ var MANAGERS = [
             older: "{name}_[^_/]+_[^_/]+\\.deb",
             prune: [["find", "{dir}", "-maxdepth", "1", "-type", "f", "-regextype", "posix-extended", "-regex", "{older}", "!", "-name", "{filename}", "-delete"]],
             releases: [
-                { name: "kendex", url: "https://github.com/vanillagreencom/kendex/releases/download/v1.27.0/", version: "1.27.0", assets: {
-                    amd64: { file: "kendex_1.27.0_amd64.deb", sha256: "68dd8a371d79af19765712ec7750e96784397b253fed91c0bc9790dae1aec5a0" },
-                    arm64: { file: "kendex_1.27.0_arm64.deb", sha256: "baa3a1deea252fb784ee80ece2178dd51a7776af078dd13db8a04761cd735cf3" } } }
+                { name: "kendex", url: "https://github.com/vanillagreencom/kendex/releases/download/v1.27.1/", version: "1.27.1", assets: {
+                    amd64: { file: "kendex_1.27.1_amd64.deb", sha256: "9ed475484dc438db7542bcea67837a02ab8bb39f866cdabb9d3b05cfbed48b79" },
+                    arm64: { file: "kendex_1.27.1_arm64.deb", sha256: "70ef851d668da8d8aa541e34b84027603825334ff85f4ffccd54f994794cfd09" } } }
             ]
         }
     },
@@ -217,9 +217,9 @@ var MANAGERS = [
             older: "{name}-[^-/]+-[^-/]+\\.[a-z0-9_]+\\.rpm",
             prune: [["find", "{dir}", "-maxdepth", "1", "-type", "f", "-regextype", "posix-extended", "-regex", "{older}", "!", "-name", "{filename}", "-delete"]],
             releases: [
-                { name: "kendex", url: "https://github.com/vanillagreencom/kendex/releases/download/v1.27.0/", version: "1.27.0", assets: {
-                    x86_64: { file: "kendex-1.27.0-1.x86_64.rpm", sha256: "56cbc54f5783cc7f44df41877ffafb292ae9fb8968e471417edded3156b5d9d2" },
-                    aarch64: { file: "kendex-1.27.0-1.aarch64.rpm", sha256: "437648bf1cd5a693fb1909e36a8185739bba9bc2e9f80fb6e523eb5c4cb6760b" } } }
+                { name: "kendex", url: "https://github.com/vanillagreencom/kendex/releases/download/v1.27.1/", version: "1.27.1", assets: {
+                    x86_64: { file: "kendex-1.27.1-1.x86_64.rpm", sha256: "cc6b3ea1aab1afc7c8d17905acd07358ec7125ea411c690a08895cdfab6957c7" },
+                    aarch64: { file: "kendex-1.27.1-1.aarch64.rpm", sha256: "61c5d963060679ef379916094e03084be3bc1139e0e5938a7910b22f04535351" } } }
             ]
         }
     },
