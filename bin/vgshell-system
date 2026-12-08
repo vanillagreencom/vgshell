@@ -133,7 +133,11 @@
 #                        boot setup has UEFI, a TPM 2 and mkinitcpio. Its
 #                        reason `reconcile` means an interrupted apply or
 #                        undo that undo repairs, and `spent` a used next
-#                        restart whose files undo removes. Undo of the
+#                        restart whose files undo removes. Each boot image
+#                        build and each boot judge the boot menu and boot
+#                        partition again; a refusal wipes the VGS slot and
+#                        reads as its cause, such as `boot-entry-unmanaged`,
+#                        whose files undo removes. Undo of the
 #                        greeter refuses while this step's journal exists
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
@@ -493,8 +497,8 @@ declare -A step_description=(
   [undo:dns-google]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:dns-custom]='Use the DNS servers you typed on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose them again.'
   [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
-  [apply:unattended-restart]='Unlock the disk with the security chip in this computer and sign you in at the next restart only. That start removes the chip key before the disk is used, so later restarts ask for both passwords again. Your disk passphrase keeps working.'
-  [apply:unattended-restart:always]='Unlock the disk with the security chip in this computer and sign you in at every restart until you turn this off. While this is on, someone with the whole computer can start their own system and read the disk. Your disk passphrase keeps working.'
+  [apply:unattended-restart]='Unlock the disk with the security chip in this computer and sign you in at the next restart only. That start removes the chip key before the disk is used, so later restarts ask for both passwords again. Until then, another system started from a USB stick or other disk with the same firmware settings can unlock the disk. Your disk passphrase keeps working.'
+  [apply:unattended-restart:always]='Unlock the disk with the security chip in this computer and sign you in at every restart until you turn this off. While this is on, someone with the whole computer can start their own system and read the disk, for example from a USB stick or other disk with the same firmware settings. Your disk passphrase keeps working.'
   [undo:unattended-restart]='Turn off unattended restart. This removes the security chip key and the automatic sign-in VGS added, so the disk passphrase and login prompts return. Your disk passphrase keeps working.'
   [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
   [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'

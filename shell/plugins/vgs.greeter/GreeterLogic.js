@@ -491,6 +491,23 @@ function stepState(step) {
 
 var RESTART_LABELS = { next: "Next restart only", always: "Always" };
 var RESTART_RISK = "While this is on, someone with the whole computer can start their own system and read the disk";
+// lib/unattended-restart.py's causes: a boot image build or a boot found
+// a boot setup that Enable refuses, and removed the security chip key. A
+// cause this table lacks still reads as stopped and offers Off.
+var RESTART_STOPPED = {
+    "boot-entry-unmanaged": "The boot menu has an entry that VGS does not manage",
+    "boot-entry-hashed": "The boot menu uses Limine path checksums",
+    "boot-menu-editor-enabled": "The boot menu editor is on",
+    "boot-menu-unsupported": "VGS cannot find the one boot menu that Limine reads",
+    "boot-entry-ambiguous": "The boot menu has no single main entry for the kernel",
+    "passphrase-boot-entry-missing": "The boot menu has no fallback entry for the kernel",
+    "boot-file-unmanaged": "The boot partition has a file that VGS does not manage",
+    "boot-file-unreadable": "VGS could not read a folder on the boot partition",
+    "boot-loader-differs": "The boot loader on the boot partition differs from the installed Limine",
+    "boot-volume-mismatch": "The computer started from a different boot partition",
+    "boot-mount-unsupported": "The boot partition is not a FAT partition",
+    "boot-setup-unreadable": "VGS could not read the boot setup"
+};
 
 // Settings reads the first offer as its default. A report without "next"
 // must not make "always" the implicit choice.
@@ -508,6 +525,11 @@ function unattendedRestartState(step, choices, saved) {
         return { tone: "danger", text: "Setup interrupted", hint: "Turn this off to restore both password prompts", action: "off" };
     if (step.state === "ready" && step.reason === "spent")
         return { tone: "info", text: "Used at a restart", hint: "Turn this off before choosing it again", action: "off" };
+    if (step.state === "ready" && step.reason !== "armed") {
+        var cause = Object.prototype.hasOwnProperty.call(RESTART_STOPPED, step.reason) ? step.reason : "boot-setup-unreadable";
+        return { tone: "warning", text: "Stopped by a boot change",
+            hint: RESTART_STOPPED[cause] + ". Turn this off to finish the cleanup.", action: "off" };
+    }
     if (step.state === "ready" && step.reason === "armed" && Object.prototype.hasOwnProperty.call(RESTART_LABELS, step.value))
         return { tone: "ok", text: step.value === "next" ? "Set for next restart" : "Set for every restart",
             hint: RESTART_RISK, action: "off" };

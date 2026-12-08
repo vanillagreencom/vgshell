@@ -923,68 +923,163 @@ check "replacing an armed choice names its state" out_has "vgs-system: refused: 
 check "a refused replacement authorizes no sudo" no_sudo
 cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
 
-# Every Limine entry that names the root disk, and every initramfs and UKI
-# on the ESP, must be one of the two images apply rebuilds; any other would
-# boot a stock image that unlocks with the TPM key without using it up, and
-# what the check cannot read refuses. The owner's own classifier reads a
-# scratch ESP: the base files and the two managed entries, then one row's
-# global lines, entry and files. A file with :uki is a PE program with a
-# .linux section, as a unified kernel image is; other .efi files are PE
-# programs without one.
-unattended_entries() { # MENU_FILE FILE[:uki]...: the classifier's pair, or its refusal
+# Enable, each boot image build and each boot accept a boot partition only
+# when its Limine menu holds the two entries apply rebuilds and every file
+# on it is one the step knows; anything else could boot a stock image that
+# unlocks with the TPM key without using it up. The owner's own judge reads
+# a scratch partition: the row's two managed entries under PREFIX, each path
+# ending in SUFFIX, the row's global lines and entries, and its files. FILE
+# is empty, FILE:limine holds the installed Limine's bytes, FILE:other other
+# bytes, DIR:locked is a directory no one can list, and FILE:menu moves the
+# menu there from the partition's top.
+unattended_entries() { # MENU_FILE FILE[:KIND]...: the judge's three files, or its refusal and text
   python3 -I - "$unattended_lib" "$@" <<'PYENTRIES'
 import importlib.util, sys, tempfile
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
 owner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(owner)
-def pe(section):
-    # Microsoft PE format: e_lfanew at 0x3c, then the signature, a 20-byte
-    # COFF header with no optional header, and one 40-byte section record.
-    head = bytearray(64)
-    head[:2], head[60:64] = b"MZ", (64).to_bytes(4, "little")
-    coff = b"PE\0\0" + (0x8664).to_bytes(2, "little") + (1).to_bytes(2, "little") + bytes(16)
-    return bytes(head) + coff + section.ljust(8, b"\0") + bytes(32)
-with tempfile.TemporaryDirectory() as esp:
-    (Path(esp) / "limine.conf").write_bytes(Path(sys.argv[2]).read_bytes())
+with tempfile.TemporaryDirectory() as esp, tempfile.TemporaryDirectory() as loaders:
+    (Path(loaders) / "BOOTX64.EFI").write_bytes(b"limine x64")
+    menu, locked = Path(esp, "limine.conf"), []
     for spec in sys.argv[3:]:
         name, _, kind = spec.partition(":")
         path = Path(esp, name)
+        if kind == "menu":
+            menu = path
+            continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(pe(b".linux" if kind == "uki" else b".text") if name.lower().endswith(".efi") else b"")
+        if kind == "locked":
+            path.mkdir()
+            (path / "file").write_bytes(b"")
+            locked.append(path)
+            continue
+        path.write_bytes({"limine": b"limine x64", "other": b"another loader"}.get(kind, b""))
+    menu.parent.mkdir(parents=True, exist_ok=True)
+    menu.write_bytes(Path(sys.argv[2]).read_bytes())
+    for path in locked:
+        path.chmod(0)
     try:
-        kernel, image, fallback = owner.boot_entries(Path(esp), Path.read_bytes, "11111111-2222-3333-4444-555555555555", "root")
-        print("ok", kernel.name, image.name, fallback.name)
+        files = owner.boot_entries(Path(esp), Path.read_bytes, "11111111-2222-3333-4444-555555555555", "root", Path(loaders))
+        print("ok", *(path.relative_to(esp).as_posix() for path in files))
     except owner.Refusal as refusal:
         print("refused", refusal)
+        print(refusal.text)
+    finally:
+        for path in locked:
+            path.chmod(0o700)
 PYENTRIES
 }
 root_args='rd.luks.name=11111111-2222-3333-4444-555555555555=root rd.luks.uuid=11111111-2222-3333-4444-555555555555 root=/dev/mapper/root rw'
-esp_base=(vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img amd-ucode.img EFI/BOOT/BOOTX64.EFI)
-menu_entry() { # TITLE MODULE CMDLINE
-  printf '/%s\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/%s\n    cmdline: %s\n' "$1" "$2" "$3"
+menu_entry() { # TITLE PREFIX IMAGE SUFFIX: an entry in the shape apply rebuilds
+  printf '/%s\n    protocol: linux\n    kernel_path: boot():/%s\n    module_path: boot():/%s\n    cmdline: %s\n' \
+    "$1" "$2vmlinuz-linux$4" "$2$3$4" "$root_args"
 }
-while IFS='|' read -r name global entry files want; do
+unattended_menu() { # PREFIX SUFFIX GLOBAL ENTRIES: write the row's menu to $tmp/limine.conf
   {
-    printf 'timeout: 2\n%b' "${global//ROOT/$root_args}"
-    menu_entry main initramfs-linux.img "$root_args"
-    menu_entry recovery initramfs-linux-fallback.img "$root_args"
-    printf '%b' "${entry//ROOT/$root_args}"
+    printf 'timeout: 2\neditor_enabled: no\n%b' "${3//ROOT/$root_args}"
+    menu_entry main "$1" initramfs-linux.img "$2"
+    menu_entry recovery "$1" initramfs-linux-fallback.img "$2"
+    printf '%b' "${4//ROOT/$root_args}"
   } >"$tmp/limine.conf"
+}
+while IFS='|' read -r name prefix suffix global entries files want; do
+  unattended_menu "$prefix" "$suffix" "$global" "$entries"
   read -ra extra <<<"$files"
-  check "boot menu with $name reads $want" test "$(unattended_entries "$tmp/limine.conf" "${esp_base[@]}" "${extra[@]}")" == "$want"
+  base=("${prefix}vmlinuz-linux" "${prefix}initramfs-linux.img" "${prefix}initramfs-linux-fallback.img" amd-ucode.img EFI/BOOT/BOOTX64.EFI:limine)
+  check "boot partition with $name reads $want" test "$(unattended_entries "$tmp/limine.conf" "${base[@]}" "${extra[@]}" | head -n 1)" == "$want"
 done <<'MENUS'
-the two managed entries only||||ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
-another disk's entry||/other\n    protocol: linux\n    kernel_path: fslabel(other):/vmlinuz-linux\n    module_path: fslabel(other):/initramfs-linux.img\n    cmdline: rd.luks.uuid=99999999-8888-7777-6666-555555555555 rw\n||ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
-a same-root entry with a microcode module||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged found=entry
-a same-root entry with rd.luks.options||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT rd.luks.options=discard\n||refused boot-entry-unmanaged found=entry
-a same-root fallback of another kernel||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux-lts\n    module_path: boot():/initramfs-linux-lts-fallback.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged found=entry
-a same-root entry behind a macro|${ARGS}=ROOT\n|/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ${ARGS}\n||refused boot-entry-unmanaged found=macro
-a UKI entry||/uki\n    protocol: efi\n    path: boot():/EFI/Linux/arch-linux.efi\n|EFI/Linux/arch-linux.efi:uki|refused boot-entry-unmanaged found=uki path="EFI/Linux/arch-linux.efi"
-a UKI no entry names|||arch.efi:uki|refused boot-entry-unmanaged found=uki path="arch.efi"
-another initramfs on the ESP|||initramfs-linux-old.img|refused boot-entry-unmanaged found=image path="initramfs-linux-old.img"
-a second limine.conf|||EFI/BOOT/limine.conf|refused boot-entry-unmanaged found=config path="EFI/BOOT/limine.conf"
+Limine, its menu, the kernel, two images, microcode and systemd's random seed|||||EFI/limine/BOOTX64.EFI:limine loader/random-seed|ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
+the managed files in a subdirectory|0123abcd/linux/||||EFI/limine/BOOTX64.EFI:limine|ok 0123abcd/linux/vmlinuz-linux 0123abcd/linux/initramfs-linux.img 0123abcd/linux/initramfs-linux-fallback.img
+a hashed managed path|0123abcd/linux/|#c0ffee||||refused boot-entry-hashed
+the menu editor on|||editor_enabled: yes\n|||refused boot-menu-editor-enabled
+an entry on another volume||||/other\n    protocol: linux\n    kernel_path: fslabel(other):/vmlinuz-linux\n    module_path: fslabel(other):/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged entry="other"
+a same-root entry with a microcode module||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged entry="extra"
+a same-root entry with rd.luks.options||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT rd.luks.options=discard\n||refused boot-entry-unmanaged entry="extra"
+a same-root fallback of another kernel||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux-lts\n    module_path: boot():/initramfs-linux-lts-fallback.img\n    cmdline: ROOT\n|vmlinuz-linux-lts initramfs-linux-lts-fallback.img|refused boot-entry-unmanaged entry="extra"
+a same-root entry behind a macro|||${ARGS}=ROOT\n|/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ${ARGS}\n||refused boot-entry-unmanaged found=macro
+a UKI entry under a custom name||||/uki\n    protocol: efi\n    path: boot():/arch-linux.uki\n|arch-linux.uki|refused boot-entry-unmanaged entry="uki"
+a UKI under a custom name no entry names|||||arch-linux.uki|refused boot-file-unmanaged path="arch-linux.uki"
+a kernel-install initrd and loader entry|||||arch/6.12.1/linux arch/6.12.1/initrd loader/entries/arch-6.12.1.conf|refused boot-file-unmanaged path="arch/6.12.1/initrd"
+another initramfs|||||initramfs-linux-old.img|refused boot-file-unmanaged path="initramfs-linux-old.img"
+another loader at the fallback path|||||EFI/BOOT/BOOTX64.EFI:other|refused boot-loader-differs path="EFI/BOOT/BOOTX64.EFI"
+a second limine.conf|||||EFI/BOOT/limine.conf|refused boot-menu-unsupported count=2
+a menu where Limine does not look|||||EFI/vendor/limine.conf:menu|refused boot-menu-unsupported path="EFI/vendor/limine.conf"
+a directory no one can list|||||EFI/vendor:locked|refused boot-file-unreadable path="EFI/vendor"
 MENUS
+# The refusal on a setup like limine-mkinitcpio-hook's names the two menu
+# options the owner turns off, since the step never edits the menu: the
+# words are the product's answer to the user.
+snapshot_entry='/Snapshots\n//1 2026-12-01\n    protocol: linux\n    kernel_path: boot():/0123abcd/limine_history/vmlinuz-linux#c0ffee\n    module_path: boot():/0123abcd/limine_history/initramfs-linux.img#c0ffee\n    cmdline: ROOT rootflags=subvol=/@/.snapshots/1/snapshot\n'
+unattended_menu 0123abcd/linux/ '#c0ffee' '' "$snapshot_entry"
+unattended_entries "$tmp/limine.conf" 0123abcd/linux/vmlinuz-linux 0123abcd/linux/initramfs-linux.img 0123abcd/linux/initramfs-linux-fallback.img \
+  0123abcd/limine_history/vmlinuz-linux 0123abcd/limine_history/initramfs-linux.img EFI/BOOT/BOOTX64.EFI:limine >"$tmp/hook-layout"
+check "the hook's layout refuses its snapshot entry" test "$(head -n 1 "$tmp/hook-layout")" == 'refused boot-entry-unmanaged entry="1 2026-12-01"'
+check "the hook's layout refusal names the path checksums option" grep -qF 'ENABLE_VERIFICATION in /etc/limine-entry-tool.conf' "$tmp/hook-layout"
+check "the hook's layout refusal names the snapshot entries option" grep -qF '(limine-snapper-sync)' "$tmp/hook-layout"
+
+# An armed setting is judged again at each boot image build and each boot.
+# A refusal there stops it: the journal names the cause before the header
+# changes, and only the VGS slot is wiped. The image build never waits on
+# the lock a transaction holds. The owner's own functions run against a
+# scratch journal; the disk, its header and the boot judge are stand-ins.
+unattended_rejudge() { # judge|greetd refuses|unreadable|passes|locked: phase, cause and the phase the wipe saw
+  # A judge that waited on the held lock would hold the image build.
+  timeout 20 python3 -I - "$unattended_lib" "$1" "$2" <<'PYREJUDGE'
+import contextlib, fcntl, importlib.util, os, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
+owner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(owner)
+moment, judged = sys.argv[2:]
+with tempfile.TemporaryDirectory() as scratch:
+    owner.RECORD_DIR = Path(scratch, "system")
+    owner.RECORD = owner.RECORD_DIR / "unattended-restart.json"
+    owner.PROOF = owner.CONSUMED = owner.LOGIN_CONFIG = Path(scratch, "absent")
+    owner.trusted = lambda path: None
+    token = {"type": "systemd-tpm2", "keyslots": ["1"], owner.TAG: {"mode": "always"}}
+    disk = {"keyslots": {"0": {"type": "luks2"}, "1": {"type": "luks2"}}, "tokens": {"0": token}}
+    seen = []
+    def run(*args, data=None, prompt=False):
+        if args[0] == "systemd-cryptenroll":
+            seen.append(owner.load()["phase"])
+            disk["keyslots"].pop("1"), disk["tokens"].pop("0")
+        return b""
+    def layout(identity, name):
+        if judged == "refuses":
+            raise owner.Refusal('boot-entry-unmanaged entry="Snapshots"', owner.SNAPSHOT_TEXT)
+        if judged == "unreadable":
+            raise PermissionError(13, "denied", "/boot/EFI")
+    owner.run, owner.boot_layout = run, layout
+    owner.header = lambda device: {"keyslots": dict(disk["keyslots"]), "tokens": dict(disk["tokens"])}
+    owner.journal_disk = lambda rec: Path("/dev/stand-in")
+    owner.RECORD_DIR.mkdir()
+    owner.save({"uid": 1000, "user": "user", "mode": "always", "uuid": "11111111-2222-3333-4444-555555555555",
+                "name": "root", "generation": "0" * 32, "recovery": "0", "recovery_keyslot": "", "greeter": "",
+                "files": {}, "slot": "1", "token": "0", "token_orig": "", "token_tagged": owner.digest(owner.encode(token))},
+               "armed")
+    with contextlib.ExitStack() as held:
+        if judged == "locked":
+            lock = os.open(owner.RECORD_DIR, os.O_RDONLY | os.O_DIRECTORY)
+            held.callback(os.close, lock)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if moment == "judge":
+            owner.judge_build()
+        else:
+            owner.greeter_login()
+    rec = owner.load()
+    print(rec["phase"], rec.get("cause", "-"), *(seen or ["-"]))
+PYREJUDGE
+}
+while IFS='|' read -r moment judged want; do
+  check "the $moment moment, boot judge $judged, reads $want" test "$(unattended_rejudge "$moment" "$judged" 2>/dev/null)" == "$want"
+done <<'REJUDGE'
+judge|refuses|disarmed boot-entry-unmanaged disarming
+judge|unreadable|disarmed boot-setup-unreadable disarming
+judge|passes|armed - -
+judge|locked|armed - -
+greetd|refuses|disarmed boot-entry-unmanaged disarming
+REJUDGE
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json

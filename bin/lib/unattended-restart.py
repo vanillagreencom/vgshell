@@ -3,10 +3,11 @@
 
 import contextlib
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
@@ -45,10 +46,41 @@ NAME = re.compile(r"[a-zA-Z0-9_-]+")
 NUMBER = re.compile(r"[0-9]{1,2}")
 HASH = re.compile(r"[0-9a-f]{64}")
 MODE = {"next", "always"}
+LIMINE = Path("/usr/share/limine")
+# The Boot Loader Interface's vendor GUID (https://systemd.io/BOOT_LOADER_INTERFACE/).
+LOADER_PARTITION = Path("/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f")
+# Where Limine looks for limine.conf on its volume besides its own
+# directory (Limine CONFIG.md v12.x, Location of the config file).
+CONFIG_HOMES = {"efi/boot", "boot/limine", "boot", "limine", "."}
+MANAGED_KEYS = {"protocol", "path", "kernel_path", "module_path", "cmdline", "kernel_cmdline", "comment"}
+MANAGED_PATH = r"boot\(\):/((?:[a-zA-Z0-9_][a-zA-Z0-9_.+-]*/)*{})"
+KERNEL = re.compile(MANAGED_PATH.format(r"vmlinuz-[a-zA-Z0-9_.+-]+"))
+IMAGE = re.compile(MANAGED_PATH.format(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*\.img"))
+# A refusal of the boot setup a later image build or boot finds stops the
+# setting, and status reads it as its reason; any other reads unreadable.
+CAUSES = {"boot-entry-unmanaged", "boot-entry-hashed", "boot-menu-editor-enabled", "boot-menu-unsupported",
+          "boot-entry-ambiguous", "passphrase-boot-entry-missing", "boot-file-unmanaged",
+          "boot-file-unreadable", "boot-loader-differs", "boot-volume-mismatch", "boot-mount-unsupported",
+          "boot-setup-unreadable"}
+MENU_TEXT = "Unattended restart needs a boot menu that VGS can check. VGS does not change the boot menu."
+MACRO_TEXT = "The boot menu uses Limine macros, which VGS cannot check."
+EDITOR_TEXT = ("Set editor_enabled: no in limine.conf. "
+               "While the boot menu editor is on, anyone at the menu can change an entry.")
+ENTRY_TEXT = "The boot menu has an entry that VGS does not manage."
+SNAPSHOT_TEXT = ("The boot menu has snapshot boot entries (limine-snapper-sync). "
+                 "If you turn them off, you cannot start an older snapshot from the menu.")
+HASHED_TEXT = ("The boot menu uses Limine path checksums (ENABLE_VERIFICATION in /etc/limine-entry-tool.conf). "
+               "If you turn them off, Limine does not find a damaged boot file at start.")
+PAIR_TEXT = "The boot menu needs one main entry and one fallback entry for the kernel."
+FILE_TEXT = ("Unattended restart needs a boot partition that holds only Limine, its menu, "
+             "the kernel, its two boot images and microcode.")
+LOADER_TEXT = "The boot loader on the boot partition differs from the installed Limine."
 
 
 class Refusal(Exception):
-    pass
+    def __init__(self, reason, text=""):
+        super().__init__(reason)
+        self.text = text
 
 
 def require(condition, reason):
@@ -144,8 +176,11 @@ def load():
         return None
     rec = json.loads(read(RECORD))
     require(rec["mode"] in MODE and type(rec["uid"]) is int and rec["uid"] > 0
-            and UUID.fullmatch(rec["uuid"]) and NUMBER.fullmatch(rec["recovery"])
-            and rec["phase"] in {"installing", "enrolling", "armed", "disarming", "spent"}
+            and UUID.fullmatch(rec["uuid"]) and NAME.fullmatch(rec["name"])
+            and NUMBER.fullmatch(rec["recovery"])
+            and rec["phase"] in {"installing", "enrolling", "armed", "disarming", "spent", "disarmed"}
+            and rec.get("cause", "boot-setup-unreadable") in CAUSES
+            and (rec["phase"] != "disarmed" or "cause" in rec)
             and re.fullmatch(r"[0-9a-f]{32}", rec["generation"]), "journal-invalid")
     return rec
 
@@ -156,15 +191,20 @@ def save(rec, phase):
 
 
 @contextlib.contextmanager
-def transaction():
+def transaction(wait=True):
+    """Hold the step's lock; without wait, yield False at once while another holds it."""
     for path in (RECORD_DIR.parent, RECORD_DIR):
         if not exists(path):
             path.mkdir(mode=0o755)
         trusted(path)
     lock = os.open(RECORD_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
     finally:
         os.close(lock)
 
@@ -188,8 +228,9 @@ def status(prefix, uid):
         except Refusal:
             return "denied install-untrusted - true"
         return "needed off - true"
-    # A used grant still leaves the greetd wrapper and the hook; Off removes them.
-    reason = {"armed": "armed", "spent": "spent"}.get(rec["phase"], "reconcile")
+    # A used or stopped grant still leaves the greetd wrapper and the hook;
+    # Off removes them.
+    reason = {"armed": "armed", "spent": "spent", "disarmed": rec.get("cause")}.get(rec["phase"], "reconcile")
     return f"ready {reason} {rec['mode']} true"
 
 
@@ -321,6 +362,7 @@ def installed_paths(identity, name):
             "[Service]\nEnvironment=SYSTEMD_CRYPTSETUP_USE_TOKEN_MODULE=0\n"
         ).encode(),
         GATE / "cryptsetup-dropin": f"/etc/systemd/system/{crypt}.d/{TAG}.conf\n".encode(),
+        GATE / "judge": f"{Path(__file__).resolve()}\n".encode(),
         GREETER_DROP: (
             "[Service]\nExecStart=\n"
             f"ExecStart=/usr/bin/python3 -I {Path(__file__).resolve()} greetd\n"
@@ -356,95 +398,174 @@ def loadable(path):
         return False
 
 
-def managed_entry(section, identity, name):
-    """The (kernel, image) of a Limine entry in exactly the shape apply rebuilds, else None."""
-    options = {}
-    for line in section.splitlines():
-        key, separator, value = line.strip().partition(":")
+def menu_sections(text):
+    """The global options, then each entry as (its title path, its options)."""
+    options = []
+    sections = [((), options)]
+    titles = []
+    for line in text.splitlines():
+        line = line.strip()
+        # Limine comments sit on their own lines (CONFIG.md v12.x, Structure).
+        if not line or line.startswith("#"):
+            continue
+        entry = re.fullmatch(r"(/+)\+?(.*)", line)
+        if entry:
+            titles = [*titles[:len(entry[1]) - 1], entry[2].strip()]
+            options = []
+            sections.append((tuple(titles), options))
+            continue
+        key, separator, value = line.partition(":")
         if separator:
-            options.setdefault(key.lower(), []).append(value.strip())
-    parameters = options.get("cmdline", options.get("kernel_cmdline", []))
-    kernel = options.get("path", options.get("kernel_path", []))
-    modules = options.get("module_path", [])
-    if (options.get("protocol") != ["linux"] or len(parameters) != 1
-            or len(kernel) != 1 or len(modules) != 1
-            or not re.fullmatch(r"boot\(\):/vmlinuz-[a-zA-Z0-9_.+-]+", kernel[0])
-            or not re.fullmatch(r"boot\(\):/[a-zA-Z0-9_.+-]+\.img", modules[0])):
+            # Option names are not case sensitive (CONFIG.md, Options).
+            options.append((key.strip().lower(), value.strip()))
+    return sections[0][1], sections[1:]
+
+
+def managed_entry(options, identity, name):
+    """The (kernel, image, hashed) of an entry in exactly the shape apply rebuilds, else None."""
+    def values(*keys):
+        return [value for key, value in options if key in keys]
+    kernel, modules = values("path", "kernel_path"), values("module_path")
+    parameters = values("cmdline", "kernel_cmdline")
+    if ({key for key, _ in options} - MANAGED_KEYS or values("protocol") != ["linux"]
+            or len(parameters) != 1 or len(kernel) != 1 or len(modules) != 1):
+        return None
+    # A Limine path may end in #<blake2b hash> (CONFIG.md, Paths).
+    files = [KERNEL.fullmatch(kernel[0].split("#", 1)[0]), IMAGE.fullmatch(modules[0].split("#", 1)[0])]
+    if not all(files):
         return None
     try:
         if cmdline(shlex.split(parameters[0])) != (identity, name):
             return None
     except (Refusal, ValueError):
         return None
-    return Path("/boot") / kernel[0].split("/")[-1], Path("/boot") / modules[0].split("/")[-1]
+    return files[0][1], files[1][1], "#" in kernel[0] + modules[0]
 
 
-def unmanaged(found, path=None):
-    # JSON quoting keeps a file name's control characters off the terminal.
-    shown = f" path={json.dumps(path.as_posix())}" if path else ""
-    return Refusal(f"boot-entry-unmanaged found={found}{shown}")
+def shown(value):
+    # JSON quoting keeps a file or entry name's control characters off the terminal.
+    return json.dumps(str(value))
 
 
-def carries_kernel(path):
-    """Whether an EFI program carries a Linux kernel, as a unified kernel image does."""
-    # A UKI holds its kernel in a .linux PE section (UAPI Unified Kernel
-    # Image specification); the PE header names each section in a 40-byte
-    # record after the optional header (Microsoft PE format, Section Table).
-    with path.open("rb") as handle:
-        head = handle.read(65536)
-    offset = int.from_bytes(head[60:64], "little") if head[:2] == b"MZ" else len(head)
-    count = int.from_bytes(head[offset + 6:offset + 8], "little")
-    table = offset + 24 + int.from_bytes(head[offset + 20:offset + 22], "little")
-    if head[offset:offset + 4] != b"PE\0\0" or table + 40 * count > len(head):
-        raise unmanaged("efi-unreadable", path)
-    return any(head[start:start + 8].rstrip(b"\0") == b".linux" for start in range(table, table + 40 * count, 40))
-
-
-def boot_entries(root, menu, identity, name):
-    """The kernel and the two images apply rebuilds, from the ESP at root; refuse anything else that can boot."""
-    files = [Path(directory, file) for directory, _, names in os.walk(root) for file in names]
-    # Limine takes the first limine.conf of several places on this volume,
-    # matched case-insensitively (Limine CONFIG.md v12.x, Location of the
-    # config file), so with two the one read here may not be the one shown.
-    configs = [path for path in files if path.name.lower() == "limine.conf"]
-    require(configs, "boot-menu-unsupported")
-    if len(configs) > 1:
-        raise unmanaged("config", configs[1].relative_to(root))
-    text = menu(configs[0]).decode()
+def boot_menu(text, identity, name):
+    """The managed kernel, image and fallback image, relative to the boot partition; refuse any other entry."""
+    options, sections = menu_sections(text)
+    entries, unmanaged, snapshots, others = [], [], False, False
+    for titles, local in sections:
+        # A directory entry holds only comments; its sub-entries follow it.
+        if all(key == "comment" for key, _ in local):
+            continue
+        # The refusal explains snapshot entries apart from other entries, so
+        # one under a Snapshots directory is never managed.
+        snapshot = any(title.lower() == "snapshots" for title in titles)
+        shape = None if snapshot else managed_entry(local, identity, name)
+        if shape is None:
+            unmanaged.append(titles[-1])
+            snapshots, others = snapshots or snapshot, others or not snapshot
+        else:
+            entries.append((titles[-1], *shape))
+    managed = set()
+    mains = {(kernel, image) for _, kernel, image, _ in entries if "fallback" not in PurePosixPath(image).name}
+    if len(mains) == 1:
+        kernel, image = next(iter(mains))
+        fallbacks = {other for _, candidate, other, _ in entries if candidate == kernel and other != image}
+        if len(fallbacks) == 1:
+            managed = {kernel, image, *fallbacks}
+            extra = [title for title, kernel_path, image_path, _ in entries
+                     if not {kernel_path, image_path} <= managed]
+            unmanaged += extra
+            others = others or bool(extra)
+    problems = []
     # Limine expands ${NAME} anywhere in the file (CONFIG.md, Macros); this
     # reading does not.
     if "${" in text:
-        raise unmanaged("macro")
-    # Every entry that names this root must be one of the two images apply
-    # rebuilds: any other boots a stock image whose systemd-cryptsetup would
-    # use the TPM token without using up the grant.
-    matches = []
-    for section in re.split(r"(?m)^/+[^\n]+\n", text)[1:]:
-        entry = managed_entry(section, identity, name)
-        if entry is not None:
-            matches.append(entry)
-        elif identity in section.lower():
-            raise unmanaged("entry")
-    main = {(kernel, image) for kernel, image in matches if "fallback" not in image.name}
-    require(len(main) == 1, "boot-entry-ambiguous")
-    kernel, image = main.pop()
-    fallback = {other for candidate, other in matches if candidate == kernel and other != image}
-    require(len(fallback) == 1, "passphrase-boot-entry-missing")
-    fallback = fallback.pop()
-    if not set(matches) <= {(kernel, image), (kernel, fallback)}:
-        raise unmanaged("entry")
-    # The firmware's own boot entries and other loaders start what the menu
-    # does not name, so every initramfs and UKI on the ESP must be one of
-    # the two images apply rebuilds.
-    for path in files:
-        relative = path.relative_to(root)
-        lower = relative.as_posix().lower()
-        if lower.endswith(".img") and not lower.endswith("-ucode.img"):
-            if relative.as_posix() not in {image.name, fallback.name}:
-                raise unmanaged("image", relative)
-        elif lower.endswith(".efi") and carries_kernel(path):
-            raise unmanaged("uki", relative)
-    return kernel, image, fallback
+        problems.append(("boot-entry-unmanaged found=macro", MACRO_TEXT))
+    # The editor changes an entry at the boot menu, past this check.
+    editor = [value for key, value in options if key == "editor_enabled"]
+    if set(editor) != {"no"}:
+        problems.append(("boot-menu-editor-enabled", EDITOR_TEXT))
+    if unmanaged:
+        problems.append((f"boot-entry-unmanaged entry={shown(unmanaged[0])}",
+                         "\n".join([ENTRY_TEXT] * others + [SNAPSHOT_TEXT] * snapshots)))
+    if any(hashed for *_, hashed in entries):
+        problems.append(("boot-entry-hashed", HASHED_TEXT))
+    if len(mains) != 1:
+        problems.append(("boot-entry-ambiguous", PAIR_TEXT))
+    elif not managed:
+        problems.append(("passphrase-boot-entry-missing", PAIR_TEXT))
+    if problems:
+        raise Refusal(problems[0][0], "\n".join([MENU_TEXT, *dict.fromkeys(text for _, text in problems)]))
+    return kernel, image, (managed - {kernel, image}).pop()
+
+
+def boot_entries(root, reader, identity, name, loaders):
+    """The kernel and the two images apply rebuilds, from the boot partition at root; refuse any other file."""
+    def unreadable(error):
+        raise Refusal(f"boot-file-unreadable path={shown(Path(error.filename).relative_to(root).as_posix())}")
+    files = sorted(Path(directory, file).relative_to(root).as_posix()
+                   for directory, _, names in os.walk(root, onerror=unreadable) for file in names)
+    # Limine reads the first limine.conf of several places, matched case
+    # insensitively (CONFIG.md, Location of the config file), so with two
+    # the one read here may not be the one shown.
+    configs = [file for file in files if PurePosixPath(file).name.lower() == "limine.conf"]
+    require(len(configs) == 1, f"boot-menu-unsupported count={len(configs)}")
+    # limine-mkinitcpio-hook rewrites limine.conf at each mkinitcpio run, so
+    # the next Enable, image build or boot judges a regenerated menu afresh;
+    # its snapshot entries and found loaders refuse as unmanaged entries.
+    kernel, image, fallback = boot_menu(reader(root / configs[0]).decode(), identity, name)
+    references = {digest(reader(path)) for path in loaders.glob("BOOT*.EFI")}
+    homes = set(CONFIG_HOMES)
+    for file in files:
+        # A microcode image is allowed by name alone, since no entry may
+        # name an image other than the two managed ones. systemd's
+        # systemd-boot-random-seed.service rewrites loader/random-seed at
+        # every boot because Limine sets LoaderFeatures, and Limine does not
+        # read it: bootctl status lists "Support for passing random seed to
+        # OS" as absent for Limine 12.11.3 (proof VM, VGS-2860).
+        if (file in {configs[0], kernel, image, fallback, "loader/random-seed"}
+                or file.lower().endswith("-ucode.img")):
+            continue
+        path = PurePosixPath(file)
+        if not fnmatch.fnmatchcase(path.name.upper(), "BOOT*.EFI"):
+            raise Refusal(f"boot-file-unmanaged path={shown(file)}", FILE_TEXT)
+        if digest((root / file).read_bytes()) not in references:
+            raise Refusal(f"boot-loader-differs path={shown(file)}", LOADER_TEXT)
+        # Limine looks first beside the program that started it.
+        homes.add(path.parent.as_posix().lower())
+    require(PurePosixPath(configs[0]).parent.as_posix().lower() in homes,
+            f"boot-menu-unsupported path={shown(configs[0])}")
+    return root / kernel, root / image, root / fallback
+
+
+def boot_volume():
+    # Limine sets the Boot Loader Interface variable LoaderDevicePartUUID to
+    # the partition it started from, as NUL-terminated UTF-16 after
+    # efivarfs's 4 attribute bytes (https://systemd.io/BOOT_LOADER_INTERFACE/;
+    # kernel Documentation/filesystems/efivarfs.rst). A missing one reads as
+    # a mismatch, since the menu read here may not be the one shown.
+    try:
+        started = LOADER_PARTITION.read_bytes()[4:].decode("utf-16-le").rstrip("\0").lower()
+    except (OSError, UnicodeDecodeError):
+        started = ""
+    filesystem, _, partition = run("findmnt", "-rn", "--mountpoint", "/boot", "-o",
+                                   "FSTYPE,PARTUUID").decode().strip().partition(" ")
+    require(filesystem == "vfat", "boot-mount-unsupported")
+    require(UUID.fullmatch(started) and started == partition.lower(), "boot-volume-mismatch")
+
+
+def boot_layout(identity, name):
+    """The boot partition's kernel and two images, judged at Enable, at each image build and at each boot."""
+    boot_volume()
+    # Limine takes a config from an SMBIOS OEM string before any file
+    # (CONFIG.md, Config via SMBIOS). The entries directory is the
+    # dmi-sysfs driver's, so without it the table goes unread.
+    entries = Path("/sys/firmware/dmi/entries")
+    if exists(Path("/sys/firmware/dmi/tables/DMI")) and not entries.is_dir():
+        raise Refusal("boot-entry-unmanaged found=smbios-unreadable")
+    for entry in entries.glob("11-*"):
+        if b"limine:config:" in (entry / "raw").read_bytes():
+            raise Refusal("boot-entry-unmanaged found=smbios-config")
+    return boot_entries(Path("/boot"), read, identity, name, LIMINE)
 
 
 def boot_image(identity, name):
@@ -454,20 +575,13 @@ def boot_image(identity, name):
     loader = run("bootctl", "status", "--no-pager").decode()
     require(re.search(r"^\s*Product:\s+Limine(?:\s|$)", loader, re.MULTILINE),
             "boot-loader-unsupported")
-    filesystem = run("findmnt", "-rn", "--mountpoint", "/boot", "-o", "FSTYPE").decode().strip()
-    require(filesystem == "vfat", "boot-mount-unsupported")
     for path in (Path("/etc/crypttab.initramfs"), Path("/etc/crypttab")):
         if not exists(path):
             continue
         entries = [line.split() for line in read(path).decode().splitlines()
                    if line.strip() and not line.lstrip().startswith("#")]
         require(not entries, "foreign-unlock-policy")
-    # Limine takes a config from an SMBIOS OEM string before any file
-    # (Limine CONFIG.md v12.x, Config via SMBIOS).
-    for entry in Path("/sys/firmware/dmi/entries").glob("11-*"):
-        if b"limine:config:" in (entry / "raw").read_bytes():
-            raise unmanaged("smbios-config")
-    kernel, image, fallback = boot_entries(Path("/boot"), read, identity, name)
+    kernel, image, fallback = boot_layout(identity, name)
     require(fallback.is_file(), "passphrase-boot-entry-missing")
     kernel_image = Path("/usr/lib/modules") / os.uname().release / "vmlinuz"
     require(file_hash(kernel) == file_hash(kernel_image), "running-kernel-mismatch")
@@ -620,7 +734,7 @@ def apply(uid, mode):
         kernel, images = boot_image(identity, name)
         paths = installed_paths(identity, name)
         rec = {
-            "uid": uid, "user": username, "mode": mode, "uuid": identity,
+            "uid": uid, "user": username, "mode": mode, "uuid": identity, "name": name,
             "generation": uuid.uuid4().hex, "recovery": slot,
             "recovery_keyslot": digest(encode(old["keyslots"][slot])),
             "greeter": digest(source), "files": {str(path): digest(data) for path, data in paths.items()},
@@ -682,6 +796,44 @@ def undo(uid):
             cleanup(rec)
 
 
+def rejudge(rec):
+    """The cause that stops an armed setting, or None while the boot setup still passes Enable's check."""
+    try:
+        boot_layout(rec["uuid"], rec["name"])
+    except Refusal as problem:
+        cause = str(problem).split()[0]
+        return cause if cause in CAUSES else "boot-setup-unreadable"
+    except (OSError, ValueError):
+        return "boot-setup-unreadable"
+    return None
+
+
+def disarm(rec, cause):
+    # The journal names the cause before the header changes, so an
+    # interruption reads reconcile and Off finishes from it. No passphrase
+    # can be asked here, and revoke wipes only the verified VGS slot.
+    rec["cause"] = cause
+    save(rec, "disarming")
+    revoke(rec, journal_disk(rec))
+    save(rec, "disarmed")
+    print(f"{TAG}: stopped reason={cause}", file=sys.stderr)
+
+
+def judge_build():
+    # The mkinitcpio hook runs this at each boot image build. It never holds
+    # the build: while apply or Off holds the lock, that transaction owns
+    # the state, and apply's own staged builds take this path.
+    with transaction(wait=False) as held:
+        if not held:
+            return
+        rec = load()
+        if rec is None or rec["phase"] != "armed":
+            return
+        cause = rejudge(rec)
+        if cause is not None:
+            disarm(rec, cause)
+
+
 def greeter_login():
     config = GREETER_CONFIG
     try:
@@ -694,11 +846,21 @@ def greeter_login():
             # The boot step reads its disk from boot.conf, not the boot
             # arguments, so a used grant is recorded whatever they say; only
             # the sign-in below needs the root they name.
+            sign_in = rec["mode"] == "always"
             if rec["mode"] == "next":
                 metadata = header(journal_disk(rec))
-                if set(metadata["keyslots"]) != {rec["recovery"]} or metadata["tokens"]:
-                    return config
-                save(rec, "spent")
+                sign_in = set(metadata["keyslots"]) == {rec["recovery"]} and not metadata["tokens"]
+                if sign_in:
+                    save(rec, "spent")
+            # An image build may run before a tool rewrites limine.conf, so
+            # each boot judges the menu again: the first boot after such a
+            # rewrite stops the setting.
+            cause = rejudge(rec)
+            if cause is not None:
+                disarm(rec, cause)
+                return config
+            if not sign_in:
+                return config
             identity, _, _ = root_mapping()
             require(identity == rec["uuid"], "wrong-disk")
             if proof != line or exists(CONSUMED):
@@ -728,6 +890,9 @@ def main():
             print("unknown journal-unreadable - false")
         return
     require(os.geteuid() == 0, "root-required")
+    if verb == "judge" and not args:
+        judge_build()
+        return
     if verb == "greetd" and not args:
         config = greeter_login()
         # Without the greeter step's config greetd starts with its own.
@@ -748,6 +913,8 @@ if __name__ == "__main__":
         main()
     except Refusal as problem:
         print(f"{TAG}: refused: {problem}", file=sys.stderr)
+        if problem.text:
+            print(problem.text, file=sys.stderr)
         sys.exit(1)
     except (OSError, ValueError, KeyError, KeyboardInterrupt):
         print(f"{TAG}: refused: incomplete-operation", file=sys.stderr)
