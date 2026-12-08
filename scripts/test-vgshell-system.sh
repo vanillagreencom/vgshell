@@ -1018,43 +1018,77 @@ check "the hook's layout refuses its snapshot entry" test "$(head -n 1 "$tmp/hoo
 check "the hook's layout refusal names the path checksums option" grep -qF 'ENABLE_VERIFICATION in /etc/limine-entry-tool.conf' "$tmp/hook-layout"
 check "the hook's layout refusal names the snapshot entries option" grep -qF '(limine-snapper-sync)' "$tmp/hook-layout"
 
-# An armed setting is judged again at each boot image build and each boot.
-# A refusal there stops it: the journal names the cause before the header
-# changes, and only the VGS slot is wiped. The image build never waits on
-# the lock a transaction holds. The owner's own functions run against a
-# scratch journal; the disk, its header and the boot judge are stand-ins.
-unattended_rejudge() { # judge|greetd refuses|unreadable|passes|locked: phase, cause and the phase the wipe saw
-  # A judge that waited on the held lock would hold the image build.
-  timeout 20 python3 -I - "$unattended_lib" "$1" "$2" <<'PYREJUDGE'
-import contextlib, fcntl, importlib.util, os, sys, tempfile
+# The judges run against a scratch journal and synthetic mount, package,
+# boot menu and disk inputs. A hook that waits on the lock fails this row.
+unattended_rejudge() { # MOMENT CASE: refusal, or phase, cause, phase at wipe and remaining slot ids
+  timeout 20 python3 -I - "$unattended_lib" "$1" "$2" "$tmp" <<'PYREJUDGE'
+import contextlib, fcntl, importlib.util, io, json, os, sys, tempfile
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
 owner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(owner)
-moment, judged = sys.argv[2:]
-with tempfile.TemporaryDirectory() as scratch:
+moment, judged, temp = sys.argv[2:]
+identity = "11111111-2222-3333-4444-555555555555"
+with tempfile.TemporaryDirectory(dir=temp) as scratch:
     owner.RECORD_DIR = Path(scratch, "system")
     owner.RECORD = owner.RECORD_DIR / "unattended-restart.json"
     owner.PROOF = owner.CONSUMED = owner.LOGIN_CONFIG = Path(scratch, "absent")
+    owner.DMI = Path(scratch, "dmi")
+    owner.BOOT_ID = Path(scratch, "boot-id")
+    owner.BOOT_ID.write_text(identity + "\n")
+    owner.LOADER_PARTITION = Path(scratch, "loader")
+    owner.LOADER_PARTITION.write_bytes(b"\0" * 4 + (identity + "\0").encode("utf-16-le"))
     owner.trusted = lambda path: None
+    device = Path(scratch, "stand-in")
     token = {"type": "systemd-tpm2", "keyslots": ["1"], owner.TAG: {"mode": "always"}}
     disk = {"keyslots": {"0": {"type": "luks2"}, "1": {"type": "luks2"}}, "tokens": {"0": token}}
     seen = []
     def run(*args, data=None, prompt=False):
-        if args[0] == "systemd-cryptenroll":
+        if args == ("pacman", "-Qq"):
+            return (judged + "\n").encode()
+        if args[0] == "findmnt":
+            if judged == "mount-unreadable":
+                raise PermissionError(13, "denied")
+            rows = [{"target": "/", "fsroot": "/", "fstype": "ext4", "partuuid": None},
+                    {"target": "/boot", "fsroot": "/inner" if judged == "subdirectory" else "/",
+                     "fstype": "vfat", "partuuid": identity},
+                    {"target": "/boot-backup", "fsroot": "/", "fstype": "ext4", "partuuid": None}]
+            if judged == "nested":
+                rows.append({"target": "/boot/EFI/old loader", "fsroot": "/", "fstype": "tmpfs", "partuuid": None})
+            return json.dumps({"filesystems": rows}).encode()
+        if args == ("systemd-cryptenroll", "--wipe-slot=1", device):
             seen.append(owner.load()["phase"])
             disk["keyslots"].pop("1"), disk["tokens"].pop("0")
-        return b""
-    def layout(identity, name):
+            return b""
+        if args == ("sync", device):
+            return b""
+        raise AssertionError(args)
+    def entries(*args):
         if judged == "refuses":
             raise owner.Refusal('boot-entry-unmanaged entry="Snapshots"', owner.SNAPSHOT_TEXT)
         if judged == "unreadable":
             raise PermissionError(13, "denied", "/boot/EFI")
-    owner.run, owner.boot_layout = run, layout
-    owner.header = lambda device: {"keyslots": dict(disk["keyslots"]), "tokens": dict(disk["tokens"])}
-    owner.journal_disk = lambda rec: Path("/dev/stand-in")
+        return {}
+    owner.run, owner.boot_entries = run, entries
+    owner.header = lambda _: {"keyslots": dict(disk["keyslots"]), "tokens": dict(disk["tokens"])}
+    owner.journal_disk = lambda rec: device
     owner.RECORD_DIR.mkdir()
-    owner.save({"uid": 1000, "user": "user", "mode": "always", "uuid": "11111111-2222-3333-4444-555555555555",
+    if moment == "enable":
+        owner.installed = lambda: None
+        owner.eligible = lambda uid: "user"
+        owner.greeter_base = lambda: b""
+        owner.root_mapping = lambda: (identity, "root", device)
+        owner.recovery_slot = lambda device, metadata: "0"
+        def image_probe(identity, name):
+            owner.boot_layout(identity, name)
+            raise owner.Refusal("image-check-reached")
+        owner.boot_image = image_probe
+        try:
+            owner.apply(1000, "always")
+        except owner.Refusal as refusal:
+            print(refusal, "untouched" if not owner.RECORD.exists() else "journal-written")
+        sys.exit()
+    owner.save({"uid": 1000, "user": "user", "mode": "always", "uuid": identity,
                 "name": "root", "generation": "0" * 32, "recovery": "0", "recovery_keyslot": "", "greeter": "",
                 "files": {}, "slot": "1", "token": "0", "token_orig": "", "token_tagged": owner.digest(owner.encode(token))},
                "armed")
@@ -1063,22 +1097,40 @@ with tempfile.TemporaryDirectory() as scratch:
             lock = os.open(owner.RECORD_DIR, os.O_RDONLY | os.O_DIRECTORY)
             held.callback(os.close, lock)
             fcntl.flock(lock, fcntl.LOCK_EX)
-        if moment == "judge":
-            owner.judge_build()
-        else:
+        if moment == "greetd":
             owner.greeter_login()
+        else:
+            sys.argv = [sys.argv[0], moment]
+            sys.stdin = io.StringIO(("limine-entry-tool" if judged == "locked" else judged) + "\n")
+            owner.os.geteuid = lambda: 0
+            owner.main()
     rec = owner.load()
-    print(rec["phase"], rec.get("cause", "-"), *(seen or ["-"]))
+    print(rec["phase"], rec.get("cause", "-"), *(seen or ["-"]),
+          ",".join(disk["keyslots"]), ",".join(disk["tokens"]) or "-")
 PYREJUDGE
 }
 while IFS='|' read -r moment judged want; do
-  check "the $moment moment, boot judge $judged, reads $want" test "$(unattended_rejudge "$moment" "$judged" 2>/dev/null)" == "$want"
+  reading=; read_ok=false
+  if reading="$(unattended_rejudge "$moment" "$judged")"; then read_ok=true; fi
+  check "unattended restart $moment with $judged reads $want" test "$read_ok:$reading" == "true:$want"
 done <<'REJUDGE'
-judge|refuses|disarmed boot-entry-unmanaged disarming
-judge|unreadable|disarmed boot-setup-unreadable disarming
-judge|passes|armed - -
-judge|locked|armed - -
-greetd|refuses|disarmed boot-entry-unmanaged disarming
+enable|nested|boot-mount-nested path="/boot/EFI/old loader" untouched
+enable|subdirectory|boot-mount-subdirectory root="/inner" untouched
+enable|mount-unreadable|boot-mount-unreadable untouched
+enable|limine-mkinitcpio-hook|boot-menu-tool-installed package=limine-mkinitcpio-hook untouched
+enable|limine-entry-tool|boot-menu-tool-installed package=limine-entry-tool untouched
+enable|limine-snapper-sync|boot-menu-tool-installed package=limine-snapper-sync untouched
+judge|passes|armed - - 0,1 0
+judge|refuses|disarmed boot-entry-unmanaged disarming 0 -
+judge|unreadable|disarmed boot-setup-unreadable disarming 0 -
+judge|locked|armed - - 0,1 0
+judge|nested|disarmed boot-mount-nested disarming 0 -
+judge|limine-mkinitcpio-hook|disarmed boot-menu-tool-installed disarming 0 -
+judge|limine-entry-tool|disarmed boot-menu-tool-installed disarming 0 -
+greetd|limine-snapper-sync|disarmed boot-menu-tool-installed disarming 0 -
+greetd|refuses|disarmed boot-entry-unmanaged disarming 0 -
+judge-packages|limine-entry-tool|disarmed boot-menu-tool-installed disarming 0 -
+judge-packages|locked|armed - - 0,1 0
 REJUDGE
 
 # status: each probe reads real access, in table order.

@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+@TARGETS@
+
+[Action]
+Description = Stop unattended restart when a boot menu tool is installed
+# Run after the package commits, not on a transaction that fails before installing it.
+When = PostTransaction
+NeedsTargets
+Exec = /usr/bin/bash -p -c 'if ((EUID == 0)); then /usr/bin/timeout -k 5s 120s /usr/bin/python3 -I "$(< /etc/initcpio/vgs-unattended-restart/judge)" judge-packages || :; fi'

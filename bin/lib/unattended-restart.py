@@ -30,6 +30,7 @@ IMAGES = {"default": (RECORD_DIR / "unattended-restart.img", ()),
 GATE = Path("/etc/initcpio/vgs-unattended-restart")
 HOOK = Path("/etc/initcpio/install/vgs-unattended-restart")
 CONFIG = Path("/etc/mkinitcpio.conf.d/99-vgs-unattended-restart.conf")
+PACMAN_HOOK = Path("/etc/pacman.d/hooks/00-vgs-unattended-restart.hook")
 GREETER_DIR = Path("/etc/systemd/system/greetd.service.d")
 # systemd applies drop-ins in file name order (systemd.unit(5)), so this
 # one replaces the ExecStart of the greeter step's vgs.conf.
@@ -47,8 +48,11 @@ NUMBER = re.compile(r"[0-9]{1,2}")
 HASH = re.compile(r"[0-9a-f]{64}")
 MODE = {"next", "always"}
 LIMINE = Path("/usr/share/limine")
+MENU_TOOLS = ("limine-mkinitcpio-hook", "limine-entry-tool", "limine-snapper-sync")
+MENU_TOOL_CAUSE = "boot-menu-tool-installed"
 # The Boot Loader Interface's vendor GUID (https://systemd.io/BOOT_LOADER_INTERFACE/).
 LOADER_PARTITION = Path("/sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f")
+DMI = Path("/sys/firmware/dmi")
 # Where Limine looks for limine.conf on its volume besides its own
 # directory (Limine CONFIG.md v12.x, Location of the config file).
 CONFIG_HOMES = {"efi/boot", "boot/limine", "boot", "limine", "."}
@@ -61,7 +65,8 @@ IMAGE = re.compile(MANAGED_PATH.format(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*\.img"))
 CAUSES = {"boot-entry-unmanaged", "boot-entry-hashed", "boot-menu-editor-enabled", "boot-menu-unsupported",
           "boot-entry-ambiguous", "passphrase-boot-entry-missing", "boot-file-unmanaged",
           "boot-file-unreadable", "boot-loader-differs", "boot-volume-mismatch", "boot-mount-unsupported",
-          "boot-setup-unreadable"}
+          "boot-mount-nested", "boot-mount-subdirectory", "boot-mount-unreadable",
+          MENU_TOOL_CAUSE, "boot-setup-unreadable"}
 MENU_TEXT = "Unattended restart needs a boot menu that VGS can check. VGS does not change the boot menu."
 MACRO_TEXT = "The boot menu uses Limine macros, which VGS cannot check."
 EDITOR_TEXT = ("Set editor_enabled: no in limine.conf. "
@@ -341,6 +346,8 @@ def installed_paths(identity, name):
     return {
         HOOK: read(SOURCE / "mkinitcpio"),
         CONFIG: b"HOOKS+=(vgs-unattended-restart)\n",
+        PACMAN_HOOK: read(SOURCE / "pacman.hook").replace(
+            b"@TARGETS@", "\n".join(f"Target = {package}" for package in MENU_TOOLS).encode()),
         GATE / "boot": read(SOURCE / "boot"),
         GATE / "boot.conf": f"{identity} {name}\n".encode(),
         GATE / "restart.service": (
@@ -373,7 +380,7 @@ def installed_paths(identity, name):
 def clean_files(rec):
     for pathname, expected in rec["files"].items():
         path = Path(pathname)
-        require(path in {HOOK, CONFIG, GREETER_DROP} or path.parent == GATE, "journal-invalid")
+        require(path in {HOOK, CONFIG, PACMAN_HOOK, GREETER_DROP} or path.parent == GATE, "journal-invalid")
         if exists(path):
             require(file_hash(path) == expected, "system-file-changed")
             remove(path)
@@ -537,7 +544,36 @@ def boot_entries(root, reader, identity, name, loaders):
     return root / kernel, root / image, root / fallback
 
 
+def boot_mount(data):
+    # findmnt(8) --kernel reads the mount namespace; --list keeps all rows
+    # flat, including mounts a subtree walk of /boot could miss.
+    try:
+        rows = json.loads(data)["filesystems"]
+        targets = [row["target"] for row in rows]
+        if not targets or not all(target.startswith("/") for target in targets):
+            raise ValueError
+        mounts = [row for row in rows if row["target"] == "/boot"]
+        if len(mounts) == 1:
+            root, filesystem, partition = (mounts[0][key] for key in ("fsroot", "fstype", "partuuid"))
+            if not isinstance(root, str) or not root.startswith("/") or not isinstance(filesystem, str):
+                raise ValueError
+            if partition is not None and not isinstance(partition, str):
+                raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise Refusal("boot-mount-unreadable") from None
+    for target in targets:
+        require(not target.startswith("/boot/"), f"boot-mount-nested path={shown(target)}")
+    require(len(mounts) == 1 and filesystem == "vfat", "boot-mount-unsupported")
+    require(root == "/", f"boot-mount-subdirectory root={shown(root)}")
+    return (partition or "").lower()
+
+
 def boot_volume():
+    try:
+        mounts = run("findmnt", "--kernel", "--list", "--json", "-o", "TARGET,FSROOT,FSTYPE,PARTUUID")
+    except (OSError, Refusal):
+        raise Refusal("boot-mount-unreadable") from None
+    partition = boot_mount(mounts)
     # Limine sets the Boot Loader Interface variable LoaderDevicePartUUID to
     # the partition it started from, as NUL-terminated UTF-16 after
     # efivarfs's 4 attribute bytes (https://systemd.io/BOOT_LOADER_INTERFACE/;
@@ -547,20 +583,25 @@ def boot_volume():
         started = LOADER_PARTITION.read_bytes()[4:].decode("utf-16-le").rstrip("\0").lower()
     except (OSError, UnicodeDecodeError):
         started = ""
-    filesystem, _, partition = run("findmnt", "-rn", "--mountpoint", "/boot", "-o",
-                                   "FSTYPE,PARTUUID").decode().strip().partition(" ")
-    require(filesystem == "vfat", "boot-mount-unsupported")
-    require(UUID.fullmatch(started) and started == partition.lower(), "boot-volume-mismatch")
+    require(UUID.fullmatch(started) and started == partition, "boot-volume-mismatch")
+
+
+def menu_tool(packages):
+    return next((package for package in MENU_TOOLS if package in packages), None)
 
 
 def boot_layout(identity, name):
     """The boot partition's kernel and two images, judged at Enable, at each image build and at each boot."""
+    package = menu_tool(set(run("pacman", "-Qq").decode().splitlines()))
+    if package is not None:
+        raise Refusal(f"{MENU_TOOL_CAUSE} package={package}",
+                      f"Unattended restart cannot follow boot menu changes made by {package}.")
     boot_volume()
     # Limine takes a config from an SMBIOS OEM string before any file
     # (CONFIG.md, Config via SMBIOS). The entries directory is the
     # dmi-sysfs driver's, so without it the table goes unread.
-    entries = Path("/sys/firmware/dmi/entries")
-    if exists(Path("/sys/firmware/dmi/tables/DMI")) and not entries.is_dir():
+    entries = DMI / "entries"
+    if exists(DMI / "tables/DMI") and not entries.is_dir():
         raise Refusal("boot-entry-unmanaged found=smbios-unreadable")
     for entry in entries.glob("11-*"):
         if b"limine:config:" in (entry / "raw").read_bytes():
@@ -593,7 +634,7 @@ def install_bridge(rec, paths, kernel, images):
         require(not exists(path), "system-file-foreign")
     require(not exists(GATE) and not any(exists(backup) for backup, _ in IMAGES.values()),
             "system-file-foreign")
-    for directory in (HOOK.parent, CONFIG.parent):
+    for directory in (HOOK.parent, CONFIG.parent, PACMAN_HOOK.parent):
         if not exists(directory):
             directory.mkdir(mode=0o755)
         trusted(directory)
@@ -713,7 +754,7 @@ def installed():
     # greetd runs this file as root at every start while the setting is on.
     try:
         trusted(Path(__file__).resolve())
-        for name in ("boot", "mkinitcpio"):
+        for name in ("boot", "mkinitcpio", "pacman.hook"):
             trusted(SOURCE / name)
     except (OSError, Refusal):
         raise Refusal("install-untrusted") from None
@@ -819,19 +860,24 @@ def disarm(rec, cause):
     print(f"{TAG}: stopped reason={cause}", file=sys.stderr)
 
 
-def judge_build():
-    # The mkinitcpio hook runs this at each boot image build. It never holds
-    # the build: while apply or Off holds the lock, that transaction owns
-    # the state, and apply's own staged builds take this path.
+def judge_armed(check):
+    # Image builds and package transactions never wait on Apply or Off.
     with transaction(wait=False) as held:
         if not held:
             return
         rec = load()
         if rec is None or rec["phase"] != "armed":
             return
-        cause = rejudge(rec)
+        cause = check(rec)
         if cause is not None:
             disarm(rec, cause)
+
+
+def package_change(_rec):
+    # alpm-hooks(5): NeedsTargets provides the matched package names on stdin.
+    if menu_tool(set(sys.stdin.read().splitlines())) is not None:
+        return MENU_TOOL_CAUSE
+    return None
 
 
 def greeter_login():
@@ -852,9 +898,8 @@ def greeter_login():
                 sign_in = set(metadata["keyslots"]) == {rec["recovery"]} and not metadata["tokens"]
                 if sign_in:
                     save(rec, "spent")
-            # An image build may run before a tool rewrites limine.conf, so
-            # each boot judges the menu again: the first boot after such a
-            # rewrite stops the setting.
+            # A boot-time refusal stops sign-in even if the earlier disk
+            # unlock already succeeded.
             cause = rejudge(rec)
             if cause is not None:
                 disarm(rec, cause)
@@ -890,8 +935,8 @@ def main():
             print("unknown journal-unreadable - false")
         return
     require(os.geteuid() == 0, "root-required")
-    if verb == "judge" and not args:
-        judge_build()
+    if verb in {"judge", "judge-packages"} and not args:
+        judge_armed(rejudge if verb == "judge" else package_change)
         return
     if verb == "greetd" and not args:
         config = greeter_login()
