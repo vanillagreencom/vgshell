@@ -327,6 +327,13 @@ def inspect_image(path):
     return run("lsinitcpio", "-l", path).decode().splitlines()
 
 
+def loadable(path):
+    try:
+        return path.stat().st_size > 0 and bool(inspect_image(path))
+    except (OSError, Refusal):
+        return False
+
+
 def boot_image(identity, name):
     require(Path("/sys/firmware/efi").is_dir()
             and Path("/sys/class/tpm/tpm0/tpm_version_major").read_text().strip() == "2",
@@ -409,6 +416,10 @@ def install_bridge(rec, paths, kernel, image):
         save(rec, "installing")
         require(file_hash(image) == rec["image_old"], "boot-image-changed")
         copy(image, staged)
+        # The file and directory fsyncs did not keep the replaced image on
+        # the proof VM's vfat /boot across a later power cut, so sync the
+        # whole system as well before anything depends on the new image.
+        os.sync()
         require(file_hash(image) == rec["image_new"], "boot-image-publish-failed")
     run("systemctl", "daemon-reload")
 
@@ -465,10 +476,15 @@ def rollback(rec):
     if "image_new" in rec:
         image = Path(rec["image"])
         current = file_hash(image)
-        require(current in {rec["image_old"], rec["image_new"]}, "boot-image-changed")
-        if current == rec["image_new"]:
+        if current not in {rec["image_old"], rec["image_new"]}:
+            # A power cut can leave vfat's /boot with an empty or truncated
+            # image at this path. Restoring the backup over one that no
+            # longer loads replaces no working image; any other image stops.
+            require(not loadable(image), "boot-image-changed")
+        if current != rec["image_old"]:
             require(file_hash(BACKUP) == rec["image_old"], "boot-backup-changed")
             copy(image, BACKUP)
+            os.sync()
     cleanup(rec)
 
 
