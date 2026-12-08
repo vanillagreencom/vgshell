@@ -178,6 +178,9 @@ f share/vgshell/shell/Ui/controls/BarItem.qml
 f share/vgshell/shell/Ui/controls/BindField.qml
 f share/vgshell/shell/Ui/controls/Button.qml
 f share/vgshell/shell/Ui/controls/Checkbox.qml
+f share/vgshell/shell/Ui/controls/ColorField.qml
+f share/vgshell/shell/Ui/controls/ColorLogic.js
+f share/vgshell/shell/Ui/controls/ColorPicker.qml
 f share/vgshell/shell/Ui/controls/DateField.qml
 f share/vgshell/shell/Ui/controls/DisabledReason.qml
 f share/vgshell/shell/Ui/controls/Field.qml

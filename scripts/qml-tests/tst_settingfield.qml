@@ -680,16 +680,20 @@ Item {
             verify(!link.linked, "the error line draws no link");
         }
 
-        // The colour field `owner` draws, and its picker's hex field and
-        // Cancel button once the picker opens.
+        // The colour field `owner` draws and its picker.
         function colorParts(owner) {
             const box = descendants(owner).find(child => child instanceof ColorField);
-            const picker = descendants(box).find(child => child instanceof ColorPicker);
+            return { box: box, picker: descendants(box).find(child => child instanceof ColorPicker) };
+        }
+        // The open picker's hex field and Cancel button. A hidden popup
+        // holds its items off its window until it shows
+        // (stand-ins/PopupWindow.qml), so they are found once it is open.
+        function pickerParts(picker) {
             let window = null;
             for (let i = 0; i < picker.resources.length; i++)
                 if (picker.resources[i].anchor !== undefined) window = picker.resources[i];
             const items = descendants(window.contentItem);
-            return { box: box, picker: picker, hex: items.find(item => item instanceof TextField),
+            return { hex: items.find(item => item instanceof TextField),
                 cancel: items.find(item => item instanceof Button && item.text === "Cancel") };
         }
 
@@ -704,16 +708,27 @@ Item {
             const parts = colorParts(colored);
             verify(parts.box !== undefined, "a colour entry draws a colour field");
             compare(parts.box.code, "#3b82f6", "the field shows the stored code");
-            parts.box.openPicker();
-            tryCompare(parts.picker, "opened", true);
-            parts.hex.Window.window.requestActivate();
-            tryCompare(parts.hex, "activeFocus", true);
-            tryCompare(parts.hex, "selectedText", "#3b82f6");
-            for (const letter of data.typed) keyClick(letter);
-            if (data.cancel) parts.cancel.clicked();
-            else keyClick(Qt.Key_Return);
-            tryCompare(parts.picker, "opened", false);
-            compare(root.applied, data.applied);
+            try {
+                parts.box.openPicker();
+                tryCompare(parts.picker, "opened", true);
+                const open = pickerParts(parts.picker);
+                open.hex.Window.window.requestActivate();
+                tryCompare(open.hex, "activeFocus", true);
+                tryCompare(open.hex, "selectedText", "#3b82f6");
+                for (const letter of data.typed) keyClick(letter);
+                if (data.cancel) open.cancel.clicked();
+                else keyClick(Qt.Key_Return);
+                tryCompare(parts.picker, "opened", false);
+                compare(root.applied, data.applied);
+            } finally {
+                // The offscreen platform gives the focus back to no window
+                // when the popup closes, and the owner's window the shell's
+                // Compositor activates is none here (stand-ins/QsWindow.qml),
+                // so the later keyboard cases need this window active.
+                if (parts.picker.opened) parts.picker.close();
+                root.Window.window.requestActivate();
+                tryCompare(root.Window.window, "active", true);
+            }
         }
 
         function test_a_read_only_colour_setting_opens_nothing() {

@@ -40,6 +40,14 @@ Item {
             const picker = pickerOf();
             if (picker.opened) picker.close();
         }
+        // The test's window takes the keys again. The offscreen platform
+        // gives the focus back to no window when a popup closes, and the
+        // owner's window the shell's Compositor activates on a close is
+        // none here (stand-ins/QsWindow.qml), so a test asks for it.
+        function activateRoot() {
+            root.Window.window.requestActivate();
+            tryCompare(root.Window.window, "active", true);
+        }
 
         function descendants(item) {
             const found = [item];
@@ -70,10 +78,13 @@ Item {
             };
         }
         function openPicker() {
+            activateRoot();
             field.forceActiveFocus();
+            tryCompare(field, "activeFocus", true);
             keyClick(Qt.Key_Space);
+            tryCompare(pickerOf(), "opened", true);
+            // A hidden popup holds its items off its window until it shows.
             const p = parts();
-            tryCompare(p.picker, "opened", true);
             p.hex.Window.window.requestActivate();
             tryCompare(p.hex, "activeFocus", true, 1000, "the hex field holds the keyboard as the picker opens");
             tryCompare(p.hex, "selectedText", p.hex.text, 1000, "a typed code replaces the shown one");
@@ -100,6 +111,7 @@ Item {
             tryCompare(p.picker, "opened", false);
             compare(root.picks, [data.want]);
             compare(field.value, "#3b82f6", "the field shows its owner's value until the owner writes");
+            activateRoot();
             tryCompare(field, "activeFocus", true, 1000, "the keyboard comes back to the field");
         }
 
@@ -123,6 +135,7 @@ Item {
             else p.cancel.clicked();
             tryCompare(p.picker, "opened", false);
             compare(root.picks, []);
+            activateRoot();
             tryCompare(field, "activeFocus", true, 1000, "the keyboard comes back to the field");
         }
 
