@@ -6,6 +6,8 @@
 # supplies the item, a stable key for the selected tests (when known), and
 # NESTED_SLOTS for the shared width. It marks bounded single-scene captures
 # and scoped validations because their worlds and outputs can coexist.
+# A standalone open-split run takes the exclusive slot. An ordinary run
+# can park its slot for an exclusive open-split row.
 # Only a fault the owner currently meets
 # gets --owner-fault. Queue time and failed or interrupted runs do not train
 # the duration estimate. The gate forwards TERM, INT and HUP as TERM and
@@ -49,6 +51,10 @@ done
 (( $# )) || { echo "nested-slot: no command" >&2; exit 2; }
 # An outer run-unit gate already owns the slot for a nested validate caller.
 if [[ ${NESTED_SLOT_HELD:-} == 1 ]]; then exec "$@"; fi
+
+case "$tests" in
+  rows:open-split|trace:open-split) kind=exclusive ;;
+esac
 
 dir=/home/method/dev/vgshell/tmp/nested-slots
 q="$dir/queue"
@@ -108,13 +114,26 @@ if (( ${#tickets[@]} )); then
   next=$(( 10#$last + 1 ))
 fi
 printf -v ticket '%s/ticket-%012d' "$q" "$next"
-warn=
+parked="$q/parked-${ticket##*/}"
+if [[ -d $parked ]]; then rmdir -- "$parked" || exit 2; fi
+warn= window_pid= window_control=
 cleanup() {
+  if [[ -n $window_pid ]]; then
+    if window_is_child "$window_pid" "$BASHPID"; then
+      kill -USR1 "$window_pid" 2>/dev/null || true
+    fi
+    wait "$window_pid" 2>/dev/null || true
+  fi
   if [[ -n $warn ]]; then kill "$warn" 2>/dev/null; fi
   if flock "$gate"; then
     if [[ -n ${fd:-} ]]; then exec {fd}>&-; fi
     if [[ -n ${ffd:-} ]]; then exec {ffd}>&-; fi
     rm -f -- "$ticket"
+    if [[ -d $parked ]]; then rmdir -- "$parked"; fi
+    if [[ -n $window_control ]]; then
+      rm -f -- "${window_control:?}/attempt"
+      rmdir -- "$window_control"
+    fi
   fi
 }
 trap cleanup EXIT
@@ -173,7 +192,7 @@ duration_for() {
 select_ticket() {
   short_before=0
   local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
-  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
+  local active=0 parked_active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
   clock
@@ -185,6 +204,7 @@ select_ticket() {
   for candidate in "$q/"ticket-*; do
     exec {probe}<"$candidate" || exit 2
     if flock -n -E 75 "$probe"; then
+      if [[ -d $q/parked-${candidate##*/} ]]; then rmdir -- "$q/parked-${candidate##*/}" || exit 2; fi
       rm -f -- "$candidate" || exit 2
       exec {probe}>&-
       continue
@@ -201,8 +221,6 @@ select_ticket() {
     record_key=${record[3]}
     cwd=${record[4]}
     if (( ${#record[@]} == 6 )); then
-      (( active += 1 ))
-      end=${record[5]}
       if [[ -n $record_item ]]; then
         if [[ $record_key == validation: && ! ${busy["$record_item"]+set} ]]; then
           busy["$record_item"]=validation
@@ -212,6 +230,15 @@ select_ticket() {
       fi
       if [[ $record_kind == exclusive ]]; then return 1; fi
       if (( record_full )); then active_full=1; fi
+      # A parked validation frees capacity for ordinary admissions. It
+      # still owns its reservations and can resume, so an exclusive
+      # ticket must wait for it to finish.
+      if [[ -d $q/parked-${candidate##*/} ]]; then
+        (( parked_active += 1 ))
+        continue
+      fi
+      (( active += 1 ))
+      end=${record[5]}
       if (( end < 0 )); then
         # Runs admitted during a drain have a fixed forecast. They cannot
         # extend the drain after the running work they fit beside finishes.
@@ -250,7 +277,7 @@ select_ticket() {
     unset fd
   done
   (( i <= n )) || return 1
-  if [[ -n $first_exclusive ]] && (( active == 0 )); then
+  if [[ -n $first_exclusive ]] && (( active == 0 && parked_active == 0 )); then
     [[ $ticket == "$first_exclusive" ]]
     return
   fi
@@ -320,11 +347,110 @@ printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss load=%s at=%s pid=
   "$i" "$full" "$(( got - start ))" "$(( got - start ))" "$(cut -d' ' -f1 /proc/loadavg)" "$(date -u +%FT%TZ)" "$$" "$PWD" |
   tee -a "$dir/log" >&2
 
+# The host driver registers the attempt. Its world requests the window and
+# waits for a grant before running the row. Park the ordinary slot before
+# probing so concurrent upgrades can drain one another. Probe all slots
+# without waiting under the admission lock. A missed probe gives the
+# partial locks back before admission resumes.
+window_loop() {
+  local owner=$1 attempt= served= lock admission status requested held heartbeat
+  local -a extra=()
+  trap - EXIT
+  # A unit stop reaches both the wrapper and its child. Keep the slots
+  # through the child's teardown until the wrapper ends this worker.
+  trap '' TERM INT HUP
+  trap 'exit 0' USR1
+  exec {admission}>"$dir/admission.lock" || return 2
+  while window_is_child "$BASHPID" "$owner"; do
+    if ! read -r attempt 2>/dev/null <"$window_control/attempt" ||
+       [[ $attempt == "$served" || ! -d $attempt/window-request ]]; then
+      window_pause 0.2
+      continue
+    fi
+    served=$attempt requested=${EPOCHREALTIME/./} heartbeat=$SECONDS
+    flock -u "$fd" || return 2
+    mkdir -- "$parked" "$attempt/window-queued" || return 2
+    until window_probe; do
+      status=$?
+      (( status == 1 )) || return 2
+      window_wait || return 2
+    done
+    held=
+    if [[ ! -d $attempt/window-done ]]; then
+      held=${EPOCHREALTIME/./}
+      mkdir -- "$attempt/window-held" || return 2
+      while [[ ! -d $attempt/window-done ]]; do window_wait || return 2; done
+    fi
+    rmdir -- "$parked" || return 2
+    for lock in "${extra[@]}"; do exec {lock}>&-; done
+    extra=()
+    if [[ -n $held ]]; then
+      printf 'nested-slot: window=open-split wait_ms=%s held_ms=%s\n' \
+        "$(((held - requested) / 1000))" "$(((${EPOCHREALTIME/./} - held) / 1000))" >&2
+    else
+      printf 'nested-slot: window=open-split status=cancelled-before-grant\n' >&2
+    fi
+    mkdir -- "$attempt/window-released" || return 2
+  done
+}
+
+window_probe() {
+  local lock slot_index status=1
+  flock -n "$admission" || return 1
+  if [[ -d $attempt/window-done ]]; then
+    # An abandoned row only needs its ordinary slot back.
+    if flock -n "$fd"; then status=0; fi
+  else
+    for ((slot_index=1; slot_index<=n; slot_index++)); do
+      [[ $slot_index != "$i" ]] || continue
+      exec {lock}>"$dir/slot-$slot_index.lock" || return 2
+      if ! flock -n "$lock"; then exec {lock}>&-; break; fi
+      extra+=("$lock")
+    done
+    if ((slot_index > n)) && flock -n "$fd"; then status=0; fi
+  fi
+  if (( status != 0 )); then
+    for lock in "${extra[@]}"; do exec {lock}>&-; done
+    extra=()
+  fi
+  flock -u "$admission" || return 2
+  return "$status"
+}
+
+# The world reports progress only while the live gate refreshes this marker.
+window_wait() {
+  window_is_child "$BASHPID" "$owner" || return 2
+  if ((SECONDS >= heartbeat)); then
+    touch -h -- "$attempt/window-queued" || return 2
+    heartbeat=$((SECONDS + 2))
+  fi
+  window_pause 0.2
+}
+
+window_pause() (
+  local lock
+  for lock in "$fd" "$admission" "${extra[@]}"; do exec {lock}>&-; done
+  exec /usr/bin/sleep "$1"
+)
+
+window_is_child() { # PID PARENT
+  local fields=()
+  read -r -a fields 2>/dev/null <"/proc/$1/stat" && [[ ${fields[3]-} == "$2" ]]
+}
+
+if [[ $kind != exclusive ]]; then
+  window_control="$(mktemp -d "$dir/window.XXXXXXXX")" || exit 2
+  : >"$window_control/attempt" || exit 2
+  window_owner=$BASHPID
+  window_loop "$window_owner" {gate}>&- {lease}>&- {ffd}>&- </dev/null &
+  window_pid=$!
+fi
+
 # Close all locks in the child. The foreground wrapper owns teardown and
 # keeps the slot until its command finishes, including after a stop signal.
 stopped=0 child=
 trap 'stopped=1; if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null; fi' TERM INT HUP
-env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
   "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
 child=$!
 if (( stopped )); then kill -TERM "$child" 2>/dev/null; fi

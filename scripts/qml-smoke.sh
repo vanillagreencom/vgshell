@@ -416,6 +416,23 @@ fi
 # completion boundary: it returns only after EXIT and namespace teardown.
 # The private source invocation selects one attempt without exporting state
 # or moving any of the harness's jobs, waits or descriptors to this driver.
+qml_smoke_window_wait() { # ACK
+  local heartbeat= seen= deadline=$((SECONDS + qml_smoke_idle_secs))
+  while [[ ! -d $qml_smoke_attempt/$1 ]]; do
+    [[ ${qml_smoke_window_stopping:-false} == false ]] || return 1
+    heartbeat="$(stat -c %y -- "$qml_smoke_attempt/window-queued" 2>/dev/null)" || heartbeat=
+    if [[ -n $heartbeat && $heartbeat != "$seen" ]]; then
+      seen=$heartbeat deadline=$((SECONDS + qml_smoke_idle_secs))
+      printf 'qml-smoke: open-split window waiting-for=%s\n' "$1"
+    fi
+    if ((SECONDS >= deadline)); then
+      printf 'qml-smoke: open-split window acknowledgement missing phase=%s\n' "$1" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+
 if [[ -z ${qml_smoke_attempt:-} ]]; then
   # smoke_outcomes reads the attempts' row records.
   source "$repo/scripts/smoke/row-inputs.sh"
@@ -568,6 +585,7 @@ if [[ -z ${qml_smoke_attempt:-} ]]; then
     qml_smoke_watch_pid=""
   }
   qml_smoke_cancel() {
+    if (($2 > 1)); then qml_smoke_window_stopping=true; fi
     ((qml_smoke_cancel_status != 0 || (qml_smoke_cancel_status=$2)))
     # The fleet caller normalizes every stop to TERM. A PID-only INT can
     # leave Bash's foreground child running, so use that same stop form.
@@ -686,6 +704,14 @@ PY
       break
     fi
     qml_smoke_next="$(IFS=,; printf '%s' "${qml_smoke_pending[*]}")"
+    if [[ ,$qml_smoke_next, == *,open-split,* && -n ${NESTED_SLOT_WINDOW:-} ]]; then
+      if ! printf '%s\n' "$qml_smoke_attempt" >"$NESTED_SLOT_WINDOW/attempt" ||
+         ! mkdir -- "$qml_smoke_attempt/window-enabled"; then
+        printf 'qml-smoke: open-split window registration failed\n' >&2
+        qml_smoke_status=1
+        break
+      fi
+    fi
     printf 'qml-smoke: attempt=%s targets=%s\n' "$qml_smoke_attempt" "$qml_smoke_next"
     ((qml_smoke_cancel_status == 0)) || break
     qml_smoke_phase=attempt
@@ -712,6 +738,16 @@ PY
       qml_smoke_fence_pid=""
     fi
     qml_smoke_watch_end
+    # A failed world can exit during the row. After its teardown, end the
+    # window before trying any remaining rows in a new world.
+    qml_smoke_window_failed=false
+    if [[ -d $qml_smoke_attempt/window-request && ! -d $qml_smoke_attempt/window-released ]]; then
+      if ! mkdir -p -- "$qml_smoke_attempt/window-done" ||
+         { ((qml_smoke_cancel_status <= 1)) && ! qml_smoke_window_wait window-released; }; then
+        qml_smoke_status=1
+        qml_smoke_window_failed=true
+      fi
+    fi
     if ((qml_smoke_cancel_status == 1)); then
       qml_smoke_hung_row="$(sed -n 's/^row=\([^ ]*\) .*/\1/p' -- "$qml_smoke_attempt/no-progress")" || qml_smoke_hung_row=""
       qml_smoke_status=1
@@ -762,7 +798,7 @@ PY
       qml_smoke_status=1
       break
     fi
-    ((qml_smoke_cancel_status == 0)) || break
+    ((qml_smoke_cancel_status == 0)) && [[ $qml_smoke_window_failed == false ]] || break
     qml_smoke_open=""
     [[ ! -f $qml_smoke_attempt/active ]] || read -r qml_smoke_open <"$qml_smoke_attempt/active"
     qml_smoke_diagnostic=""
@@ -906,9 +942,15 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
     smoke_outcome_journal
     printf '%s\n' "$qml_smoke_row" "${instance_log:-}" >"$sandbox/evidence/active" || printf 'qml-smoke: evidence=row-registration-unavailable row=%s\n' "$qml_smoke_row" >&2
     printf '%s\n' "$qml_smoke_row" >"$qml_smoke_attempt/active"
+    if [[ $qml_smoke_row == open-split && -d $qml_smoke_attempt/window-enabled ]]; then
+      mkdir -- "$qml_smoke_attempt/window-request" && qml_smoke_window_wait window-held || exit 1
+    fi
     qml_smoke_judge_reading "$qml_smoke_row" start
     smoke_row "$qml_smoke_row"
     qml_smoke_judge_reading "$qml_smoke_row" end
+    if [[ $qml_smoke_row == open-split && -d $qml_smoke_attempt/window-enabled ]]; then
+      mkdir -- "$qml_smoke_attempt/window-done" && qml_smoke_window_wait window-released || exit 1
+    fi
     qml_smoke_row_failures=$((qml_smoke_row_failures + failures - qml_smoke_failures_before))
     printf '%s\0' "$((failures - qml_smoke_failures_before))" "${not_measured_rows[@]:qml_smoke_not_measured_before}" >"$qml_smoke_attempt/results/$qml_smoke_row.new"
     mv -- "$qml_smoke_attempt/results/$qml_smoke_row.new" "$qml_smoke_attempt/results/$qml_smoke_row"

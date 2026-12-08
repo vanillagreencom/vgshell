@@ -8,6 +8,7 @@ No host load is generated or real slot taken. The copied wrapper keeps its
 admission logic. Its children wait on explicit release messages from the test.
 """
 from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -18,6 +19,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -90,12 +92,12 @@ class SlotFixture:
         new.write_text(value)
         new.replace(self.root / name)
 
-    def start(self, name, *options, full=False):
+    def start(self, name, *options, full=False, command=None):
         fifo = self.root / (name + ".fifo")
         os.mkfifo(fifo)
         env = self.env | {"SLOT_TEST_FIFO": str(fifo), "NESTED_FULL_LOCK": str(int(full))}
         self.processes[name] = subprocess.Popen(
-            ["/usr/bin/bash", str(self.wrapper), *options, "--", sys.executable, str(self.barrier)],
+            ["/usr/bin/bash", str(self.wrapper), *options, "--", *(command or [sys.executable, str(self.barrier)])],
             cwd=self.root, env=env, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, start_new_session=True,
         )
@@ -164,11 +166,11 @@ def admission(source, reading, held, rise_at_slot=False):
         world.finish_cleanly()
 
 
-def exclusive_order(source=SOURCE):
+def exclusive_order(source=SOURCE, options=("--exclusive",)):
     with fixture(source, width=3) as world:
         world.start("running")
         world.expect("running", "started")
-        world.start("exclusive", "--exclusive")
+        world.start("exclusive", *options)
         world.expect("exclusive", "waiting")
         world.start("later", "--tests", "rows:settings")
         world.expect("later", "waiting")
@@ -185,6 +187,88 @@ def exclusive_order(source=SOURCE):
         world.release("later")
         world.expect("later", "started")
         world.finish("later")
+        world.finish_cleanly()
+
+
+def wait_for_marker(path):
+    limit = time.monotonic() + 5
+    while not path.is_dir():
+        assert time.monotonic() < limit, f"missing {path.parent.name}/{path.name}"
+        time.sleep(0.02)
+
+
+def window_driver(world, attempt):
+    attempt.mkdir()
+    return [
+        "/usr/bin/bash", "-c",
+        'printf "%s\n" "$1" >"$NESTED_SLOT_WINDOW/attempt" && exec "$2"',
+        "fake-driver", str(attempt), str(world.barrier),
+    ]
+
+
+def open_split_upgrades(source=SOURCE):
+    with fixture(source, width=2) as world:
+        left, right = (world.root / name for name in ("left-attempt", "right-attempt"))
+        for name, attempt in (("left", left), ("right", right)):
+            world.start(name, "--tests", "rows:settings", command=window_driver(world, attempt))
+            world.expect(name, "started")
+        (left / "window-request").mkdir()
+        wait_for_marker(left / "window-queued")
+        assert not (left / "window-held").exists()
+
+        # The other validation still occupies slot 2. A new run must be
+        # able to take the parked validation's slot while it waits.
+        world.start("beside-wait")
+        world.expect("beside-wait", "started")
+        (right / "window-request").mkdir()
+        wait_for_marker(right / "window-queued")
+        world.finish("beside-wait")
+        contenders = (("left", left), ("right", right))
+        limit = time.monotonic() + 5
+        while not any((attempt / "window-held").is_dir() for _, attempt in contenders):
+            assert time.monotonic() < limit, "neither upgrade was granted"
+            time.sleep(0.02)
+        first, second = sorted(contenders, key=lambda run: not (run[1] / "window-held").is_dir())
+        assert not (second[1] / "window-held").exists()
+        world.start("after-window", "--tests", "rows:settings")
+        world.expect("after-window", "waiting")
+        (first[1] / "window-done").mkdir()
+        wait_for_marker(first[1] / "window-released")
+        assert not (second[1] / "window-held").exists()
+        world.finish(first[0])
+        wait_for_marker(second[1] / "window-held")
+        world.release("after-window")
+        world.expect("after-window", "waiting")
+        (second[1] / "window-done").mkdir()
+        wait_for_marker(second[1] / "window-released")
+        world.release("after-window")
+        world.expect("after-window", "started")
+        world.finish("after-window")
+        world.finish(second[0])
+        world.finish_cleanly()
+
+
+def exclusive_waits_for_parked(source=SOURCE):
+    with fixture(source, width=2) as world:
+        attempt = world.root / "parked-attempt"
+        world.start("validation", command=window_driver(world, attempt))
+        world.expect("validation", "started")
+        # Hold one slot without a ticket so the parked validation cannot
+        # take all slots, even though admission sees no ordinary holder.
+        with (world.root / "slots/slot-2.lock").open("w") as second_slot:
+            fcntl.flock(second_slot, fcntl.LOCK_EX)
+            (attempt / "window-request").mkdir()
+            wait_for_marker(attempt / "window-queued")
+            world.start("standalone", "--tests", "rows:open-split")
+            world.expect("standalone", "waiting")
+            (attempt / "window-done").mkdir()
+            wait_for_marker(attempt / "window-released")
+            world.release("standalone")
+            world.expect("standalone", "waiting")
+            world.finish("validation")
+        world.release("standalone")
+        world.expect("standalone", "started")
+        world.finish("standalone")
         world.finish_cleanly()
 
 
@@ -503,11 +587,33 @@ capture_during_overrun(queue_unrecorded=True)
 print("  ok    admission unrecorded capture waits while a recorded capture fits")
 
 for case in (
-    exclusive_order, owner_fault, owner_fault_at_next_slot, short_run_reserve,
+    exclusive_order, open_split_upgrades, exclusive_waits_for_parked, owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
     case()
     print("  ok    admission " + case.__name__)
+
+for key in ("rows:open-split", "trace:open-split"):
+    exclusive_order(options=("--tests", key))
+    print("  ok    admission exclusive " + key)
+
+mutant = replace_once(SOURCE, '    flock -u "$fd" || return 2', '    : # retain the ordinary slot')
+try:
+    open_split_upgrades(mutant)
+except AssertionError as error:
+    assert str(error) == "beside-wait: expected started, observed waiting", error
+    print("  ok    control: an upgrade that keeps its slot blocks new admissions")
+else:
+    raise AssertionError("an upgrade that keeps its ordinary slot passed")
+
+mutant = replace_once(SOURCE, "active == 0 && parked_active == 0", "active == 0")
+try:
+    exclusive_waits_for_parked(mutant)
+except AssertionError as error:
+    assert str(error) == "standalone: expected waiting, observed started", error
+    print("  ok    control: ignoring a parked validation admits a standalone exclusive run")
+else:
+    raise AssertionError("an exclusive run that ignores parked validations passed")
 
 mutant = replace_once(SOURCE, "load_ready() {", "load_ready() { return 0; ")
 try:
