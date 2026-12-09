@@ -20,6 +20,10 @@ Item {
     property var shell: null
     property var lifetime: ({ kind: "new" })
     property int retries: 0
+    // While the service's own hello check refused its settings
+    // (SetupGate.startRefusal): a retry would send the same hello, so the
+    // start stops at once and starts again once the setting changes.
+    property var startRefusal: null
     property int childSerial: 0
     property string outputTail: ""
     property string errorTail: ""
@@ -466,6 +470,7 @@ Item {
             shell.layers.show(bubble);
             start();
         }
+        else if (startRefusal !== null) restartRefused();
         else hello();
     }
     onLockedChanged: {
@@ -700,10 +705,10 @@ Item {
             keys: wireKeys
         };
         const wire = JSON.stringify(message);
-        try {
-            Protocol.accept(wire, "shell");
-            child.write(wire + "\n");
-        } catch (error) { broken(error.message); return; }
+        try { Protocol.accept(wire, "shell"); }
+        catch (error) { refuseStart(error.message); return; }
+        try { child.write(wire + "\n"); }
+        catch (error) { broken(error.message); return; }
         if (localSetupRelease !== "none" && localSetupChild !== childSerial) sendLocalSetup(true);
     }
 
@@ -1593,13 +1598,36 @@ Item {
         return reply;
     }
 
+    // The hello's refusal REASON, keyed by JarvisProtocol, names the
+    // setting to change where it names one.
+    function refuseStart(reason) {
+        console.warn(reason);
+        const key = Protocol.refusedSetting(reason);
+        const entry = key === "" ? undefined : shell.manifest.schema[key];
+        startRefusal = Gate.startRefusal(key, entry === undefined ? "" : entry.label, shell.settings);
+        broken(startRefusal.cause);
+    }
+
+    // A refused start whose setting has changed since starts again, with
+    // the whole retry allowance: the user changed what stopped it. The
+    // retry timer starts it, as for a retry, outside the caller's handler.
+    function restartRefused() {
+        if (startRefusal === null || lifetime.kind !== "problem" || Gate.refusalHolds(startRefusal, shell.settings)) return;
+        startRefusal = null;
+        retries = 0;
+        lifetime = { kind: "retry" };
+        retry.interval = 0;
+        retry.start();
+    }
+
     function broken(reason) {
         unconfirmOwnerAsk();
         cause = reason;
         console.warn(reason);
         if (shell !== null && lifetime.kind !== "stopped") {
-            publishDaemon(Gate.startStatus(cause, true));
-            publishSetup({ kind: "problem", cause, action: Gate.RETRYING_START });
+            const retrying = startRefusal === null;
+            publishDaemon(Gate.startStatus(cause, retrying));
+            publishSetup(retrying ? { kind: "problem", cause, action: Gate.RETRYING_START } : { kind: "problem", cause });
         }
         child.stdinEnabled = false;
         child.running = false;
@@ -1832,7 +1860,7 @@ Item {
         if (outputTail !== "") cause = "jarvis: protocol=unterminated-line";
         if (errorTail !== "") cause = errorTail;
         if (cause === "") cause = "jarvis: daemon=ended";
-        const permanent = completion !== null && completion.status === 0 && completion.code === 78;
+        const permanent = startRefusal !== null || completion !== null && completion.status === 0 && completion.code === 78;
         // The keyed cause goes to the log; the daemon row says what happened.
         console.warn("jarvis: ended cause=" + cause);
         pendingStart = null;
@@ -1854,6 +1882,8 @@ Item {
             publishDaemon(Gate.startStatus(cause, false));
             publishSetup({ kind: "problem", cause });
             notice(Gate.stoppedNotice(cause));
+            // The setting can change before the child is gone.
+            restartRefused();
             return;
         }
         // A successful hello does not reset the allowance: a daemon that

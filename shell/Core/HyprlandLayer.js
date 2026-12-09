@@ -1774,10 +1774,6 @@ function monitorOwner(sections, ownerId) {
 }
 
 function monitorLines(section, out) {
-    if (section.monitors.kind === "unfit") {
-        out.refusals.push({ id: section.id, setting: section.monitors.setting, error: section.monitors.error });
-        return ["-- monitor rules of " + section.id + " skipped: " + commentText(section.monitors.error)];
-    }
     var rendered = MonitorLogic.rulesLines(section.monitors.value || {});
     if (!rendered.ok) {
         out.refusals.push({ id: section.id, setting: section.monitors.setting, error: rendered.error });

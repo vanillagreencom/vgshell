@@ -628,7 +628,33 @@ var START_CAUSES = [
 var DAEMON_EXIT = { kind: "daemon-exit", title: "Jarvis daemon stopped", detail: "Jarvis stopped after a problem.", action: START_STOPPED };
 var RETRYING_START = "Jarvis is trying again by itself";
 
+// The service's start refused by its own hello check, which a retry
+// repeats: the cause and the refused value. KEY is the setting
+// JarvisProtocol.refusedSetting names, "" for a refusal that names none,
+// and LABEL its Settings field's label, "" for a setting with no field. A
+// refusal with no key holds every setting's value, since none is named.
+var SETTING_CAUSE = /^jarvis: setting=([A-Za-z][A-Za-z0-9]*) label=([^\[\]\x00-\x1f\x7f]{1,60})$/;
+var SETTINGS_REFUSED = "jarvis: settings=refused";
+function startRefusal(key, label, settings) {
+    var named = key !== "" && SETTING_CAUSE.test("jarvis: setting=" + key + " label=" + label);
+    return { cause: named ? "jarvis: setting=" + key + " label=" + label : SETTINGS_REFUSED,
+        key: key, value: JSON.stringify(key === "" ? settings : settings[key]) };
+}
+// Whether REFUSAL, startRefusal's record, still holds for SETTINGS: its
+// setting, or with no key every setting, keeps the refused value.
+function refusalHolds(refusal, settings) {
+    return JSON.stringify(refusal.key === "" ? settings : settings[refusal.key]) === refusal.value;
+}
+var SETTINGS_WORDS = { kind: "settings-refused", title: "Jarvis settings not usable", detail: "Jarvis cannot start with its saved settings.",
+    action: "Check [Jarvis settings](page:vgs.jarvis/Settings). Jarvis starts again when you change them." };
+
 function startCause(cause) {
+    var setting = SETTING_CAUSE.exec(cause);
+    if (setting !== null)
+        return { kind: "setting-refused", title: "Jarvis setting not usable", lines: ["Jarvis cannot start with its " + setting[2] + " setting."],
+            action: "Change [" + setting[2] + "](page:vgs.jarvis/Settings/" + setting[1] + "). Jarvis starts again when you change it." };
+    if (cause === SETTINGS_REFUSED)
+        return { kind: SETTINGS_WORDS.kind, title: SETTINGS_WORDS.title, action: SETTINGS_WORDS.action, lines: [SETTINGS_WORDS.detail] };
     for (var i = 0; i < START_CAUSES.length; i++) {
         if (START_CAUSES[i][0].test(cause)) {
             var words = START_CAUSES[i][1];

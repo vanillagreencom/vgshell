@@ -134,7 +134,7 @@ function configuredWorld(logic, enabled, replaced, saved, file) {
     const factory = CAPABILITIES_SOURCE.match(/^        configure: (ctx => \(\{\n[\s\S]*?^        \}\)),/m);
     if (!factory) throw new Error("production configure factory not found");
     world.shell.configure = vm.runInNewContext("(" + factory[1] + ")", { Plugins: plugins })({ id: world.shell.manifest.id });
-    Object.defineProperty(world.shell, "settings", { get: () => logic.settingsFor(config.effective, world.shell.manifest) });
+    Object.defineProperty(world.shell, "settings", { get: () => logic.deliveredSettings(config.effective, world.shell.manifest).settings });
     return Object.assign(world, { config });
 }
 
@@ -258,7 +258,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
             let retried = 0;
             const stoppedTimer = { stop: () => {} };
             root = loadReader({ ...SERVICE_IMPORTS, shell: world.shell, Gate: GATE, lifetime: { kind: "ready" },
-                cause: "", outputTail: "", errorTail: "", retries: 0,
+                cause: "", outputTail: "", errorTail: "", retries: 0, startRefusal: null,
                 helloDeadline: stoppedTimer, stopDeadline: stoppedTimer, startWait: stoppedTimer,
                 cancelDictation: () => {}, publishPreview: () => {}, shellStatus: () => {},
                 publishDaemon: () => {}, publishSetup: () => {}, console: { warn: () => {} },
@@ -1162,6 +1162,28 @@ function choiceChecks(logic, check, capabilities = CAPABILITIES_SOURCE) {
             check("choice: the plugin's own configure write tells nothing", [world.shell.configure.set("cloudVision", "never"), world.shell.settings.cloudVision, told.length], ["ok", "never", 1]);
             check("choice: another caller's setSetting tells nothing", [plugins.setSetting(id, "cloudVision", "ask"), world.shell.settings.cloudVision, told.length], ["ok", "ask", 1]);
             check("choice: the next choice names the value it replaced", [manager.managerChoose(id, "cloudVision", "never"), told[1]], ["ok", ["never", "ask", "never"]]);
+        }
+        // A stored value the plugin never received, as a hand edit leaves
+        // it (PluginLogic.deliveredSettings): the plugin has the default,
+        // so choosing the default changes nothing it sees, and another
+        // choice names the default as the value it replaced.
+        for (const [label, choice, want] of [
+            ["choosing the default of a withheld value tells nothing", "ask", []],
+            ["a choice over a withheld value names the default it replaced", "allow", [["allow", "ask"]]]
+        ]) {
+            const world = configuredWorld(logic, true, false, { cloudVision: "sometimes" }, path.join(scratch, "settings-withheld-" + choice + ".json"));
+            const plugins = { Logic: logic, Registry: world.state.Registry, Config: world.config };
+            vm.runInNewContext(["writeSetting", "setSetting"].map(name => qmlMethod(PLUGINS_SOURCE, name)).join("\n"), plugins);
+            const status = { choosers: {}, previewers: {}, refreshers: {}, Logic: logic };
+            status.root = status;
+            vm.runInNewContext(["holdHandler", "handleChoice", "chosen"].map(name => qmlMethod(STATUS_SOURCE, name)).join("\n"), status);
+            const manager = { Logic: logic, Registry: world.state.Registry, Config: world.config, Plugins: plugins, PluginStatus: status };
+            manager.root = manager;
+            vm.runInNewContext(qmlMethod(capabilities, "managerChoose"), manager);
+            const id = world.shell.manifest.id;
+            const told = [];
+            status.handleChoice({ id: id, manifest: world.shell.manifest, onDispose: () => {} }, "cloudVision", (value, previous) => told.push([value, previous]));
+            check("choice: " + label, [manager.managerChoose(id, "cloudVision", choice), told], ["ok", want]);
         }
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });

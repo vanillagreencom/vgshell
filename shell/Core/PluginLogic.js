@@ -4972,7 +4972,7 @@ function menuRows(manifests, enabledIds, config) {
         var ids = Object.keys(menu);
         if (ids.length === 0)
             return;
-        var settings = settingsFor(config, manifest);
+        var settings = deliveredSettings(config, manifest).settings;
         ids.forEach(function (id) {
             if (owners[id] !== undefined) {
                 conflicts.push({ id: id, plugin: plugin, heldBy: owners[id] });
@@ -4980,7 +4980,8 @@ function menuRows(manifests, enabledIds, config) {
             }
             owners[id] = plugin;
             var row = menu[id];
-            var on = row.toggle !== undefined && settings[row.toggle.setting] === true;
+            // A toggle names a boolean entry, and the delivered value fits it.
+            var on = row.toggle !== undefined && settings[row.toggle.setting];
             rows.push({
                 id: id,
                 plugin: plugin,
@@ -5071,10 +5072,10 @@ function idleSettingRowsError(rows, idleStages, capabilities) {
 // seconds, before } per stage a plugin of ENABLED_IDS that MANIFESTS holds
 // declares: `setting` the schema entry that holds its time, `seconds` its
 // effective value, 0 for Never and while its `enabled` setting is false,
-// and `before` idleStagesBefore's verdict. A stage two plugins declare is
-// the first's by id; each later declarer, and a stage whose stored value
-// does not fit its schema entry, is one of `problems`, { plugin, error },
-// and the stage's entry is left out for the latter.
+// and `before` idleStagesBefore's verdict, read from deliveredSettings, so
+// a stored time the writer would refuse runs at the manifest's default. A
+// stage two plugins declare is the first's by id; each later declarer is
+// one of `problems`, { plugin, error }.
 function idleStages(manifests, enabledIds, config) {
     var problems = [];
     var skipped = function (stage, plugin, why) {
@@ -5089,15 +5090,7 @@ function idleStages(manifests, enabledIds, config) {
         if (plugin === undefined) return;
         var manifest = manifests[plugin];
         var entry = manifest.idleStages[stage];
-        var settings = settingsFor(config, manifest);
-        var names = entry.enabled === undefined ? [entry.seconds] : [entry.seconds, entry.enabled];
-        for (var n = 0; n < names.length; n++) {
-            var unfit = settingError(manifest.schema[names[n]], settings[names[n]]);
-            if (unfit !== "") {
-                skipped(stage, plugin, names[n] + " " + unfit);
-                return;
-            }
-        }
+        var settings = deliveredSettings(config, manifest).settings;
         var on = entry.enabled === undefined || settings[entry.enabled] === true;
         stages.push({ stage: stage, plugin: plugin, setting: entry.seconds, seconds: on ? settings[entry.seconds] : 0 });
     });
@@ -5186,7 +5179,7 @@ function idleSettingFields(manifests, enabledIds, config, stages) {
             name: manifest.name,
             setting: setting,
             spec: spec,
-            value: settingsFor(config, manifest)[setting],
+            value: deliveredSettings(config, manifest).settings[setting],
             reason: enabled[stage] === plugin ? "" : "off",
             immediately: withRow !== null && settingError(spec, withRow.seconds) === "" ? withRow.seconds : 0,
             identity: JSON.stringify([plugin, setting, manifest.__sourceDir === undefined ? null : manifest.__sourceDir, manifest.__revision === undefined ? null : manifest.__revision])
@@ -5767,15 +5760,39 @@ function pluginRow(config, id) {
     })[0];
 }
 
-// The settings every instance of plugin MANIFEST receives, whatever its
-// kind, and the plugin manager shows: its manifest's `settings` under its
-// plugins[] row in CONFIG, the one place a plugin's settings live. Keys the
-// row sets win, but for the keys ENTRY_RESERVED_KEYS names, which are no
-// setting. The result holds only declared settings and is a fresh object.
+// The stored settings of plugin MANIFEST, as unjudged as the file holds
+// them: its manifest's `settings` under its plugins[] row in CONFIG, the one
+// place a plugin's settings live. Keys the row sets win, but for the keys
+// ENTRY_RESERVED_KEYS names, which are no setting. The result holds only
+// declared settings and is a fresh object. A plugin receives
+// deliveredSettings' judged copy, and so does every core reader of a
+// plugin's settings; `vgshell plugin settings`, which reports the stored
+// value itself, reads this.
 function settingsFor(config, manifest) {
     var out = {};
     Object.keys(manifest.settings).forEach(function (k) { out[k] = manifest.settings[k]; });
     return copyEntrySettings(clone(out), pluginRow(config, manifest.id), manifest, false);
+}
+
+// The settings every instance of plugin MANIFEST receives under CONFIG and
+// the plugin manager shows: settingsFor's, with each value its plugins[] row
+// stores that settingRefusal, the writer's judge, refuses replaced by the
+// manifest's default, and `withheld`, one keyed line per replaced value for
+// the plugin's errors: `settings: <key> of <id> withheld: <reason>`. A hand
+// edit of shell.json reaches a plugin through here and no writer, so this
+// is where the running shell refuses a value the writer would.
+function deliveredSettings(config, manifest) {
+    var settings = settingsFor(config, manifest);
+    var row = pluginRow(config, manifest.id);
+    var withheld = [];
+    Object.keys(settings).forEach(function (key) {
+        if (!hasOwn(row, key)) return;
+        var refusal = settingRefusal(manifest, key, settings[key]);
+        if (refusal === "") return;
+        settings[key] = clone(manifest.settings[key]);
+        withheld.push("settings: " + key + " of " + manifest.id + " withheld: " + refusal.replace(/^refused: setting=\S+ /, ""));
+    });
+    return { settings: settings, withheld: withheld };
 }
 
 // Copy declared settings without reading undeclared values. Stored entries
@@ -5803,11 +5820,13 @@ var ENTRY_RESERVED_KEYS = ["id", "keys"];
 // row gives null (the user unbinds it) or the manifest gives none.
 // `appearance` resolves each declared group to the boolean effective
 // setting the plugin receives.
+// Every setting value here is deliveredSettings', so a stored value the
+// writer would refuse is the manifest's default, as the plugin reads it.
 // `options` follows the manifest's `hyprland.options` in order, holding
 // only the settings its plugins row sets, so an option the user never set
-// is never written: { kind: "set", setting, path, value } for a value that
-// fits the setting's schema entry, { kind: "unfit", setting, path, error }
-// with settingError's reason for one that does not. Pads.expand gives
+// is never written: { kind: "set", setting, path, value }, or { kind:
+// "unfit", setting, path, error } for a value HyprlandLayer.optionLiteral
+// cannot write. Pads.expand gives
 // `pads`, `padRefusals` and the last binds. `permissions` is null, or the
 // declared `deny` list and `enforce`, whether the `enforceWhen` setting
 // holds its value now.
@@ -5837,13 +5856,13 @@ function hyprlandSection(config, manifest, outputs) {
         });
     });
     var names = declared.binds.map(function (bind) { return bind.shortcut; });
-    var settings = settingsFor(config, manifest);
+    var settings = deliveredSettings(config, manifest).settings;
     var appearance = {};
     Object.keys(declared.appearance || {}).forEach(function (group) {
         var setting = declared.appearance[group];
         appearance[group] = { setting: setting, enabled: settings[setting] === true };
     });
-    var pads = Pads.expand(declared.pads, manifest.schema, settings, keys, ConfigLogic.hyprlandKey, settingError);
+    var pads = Pads.expand(declared.pads, settings, keys, ConfigLogic.hyprlandKey);
     var options = [];
     Object.keys(declared.options).forEach(function (setting) {
         var path = declared.options[setting];
@@ -5853,12 +5872,7 @@ function hyprlandSection(config, manifest, outputs) {
         // Automatic HDR's core safety default is off, not a manifest
         // default. VGS-2095 explicitly owns it even before the first choice;
         // other unset options keep the user's Hyprland configuration.
-        var value = set ? row[setting] : false;
-        var unfit = settingError(manifest.schema[setting], value);
-        if (unfit !== "") {
-            options.push({ kind: "unfit", setting: setting, path: path, error: unfit });
-            return;
-        }
+        var value = set ? settings[setting] : false;
         // With saved opt-in, unread or candidate-free outputs veto automation without changing
         // the saved choice or forcing Hyprland's native capability flags.
         if (optionRow.hdr === true)
@@ -5868,9 +5882,7 @@ function hyprlandSection(config, manifest, outputs) {
     });
     var monitors = null;
     if (declared.monitors !== undefined) {
-        var monitorValue = clone(settings[declared.monitors] || {});
-        var monitorBad = MonitorLogic.rulesError(monitorValue, null);
-        monitors = monitorBad === "" ? { kind: "set", setting: declared.monitors, value: monitorValue } : { kind: "unfit", setting: declared.monitors, error: monitorBad };
+        monitors = { kind: "set", setting: declared.monitors, value: clone(settings[declared.monitors] || {}) };
     }
     var permissions = declared.permissions === undefined ? null
         : { deny: declared.permissions.deny.slice(), enforce: settings[declared.permissions.enforceWhen.setting] === declared.permissions.enforceWhen.is };
@@ -5881,7 +5893,7 @@ function hyprlandSection(config, manifest, outputs) {
         binds: binds.concat(pads.binds),
         layerRules: clone(declared.layerRules),
         appearance: appearance,
-        shadows: declared.shadows === undefined ? undefined : hyprlandShadows(declared.shadows, manifest.schema, settings),
+        shadows: declared.shadows === undefined ? undefined : hyprlandShadows(declared.shadows, settings),
         options: options,
         monitors: monitors,
         permissions: permissions,
@@ -5891,14 +5903,17 @@ function hyprlandSection(config, manifest, outputs) {
     };
 }
 
-function hyprlandShadows(declared, schema, settings) {
+// The shadow fields' delivered values, which fit their schema entries; the
+// two rules the schema cannot state, a whole number and a hex colour, still
+// refuse a value as `unfit`.
+function hyprlandShadows(declared, settings) {
     var values = {};
     for (var i = 0, fields = Object.keys(SHADOW_FIELDS); i < fields.length; i++) {
         var field = fields[i];
         var key = declared[field];
         var value = settings[key];
-        var error = settingError(schema[key], value);
-        if (error === "" && SHADOW_FIELDS[field].integer === true && !Number.isInteger(value))
+        var error = "";
+        if (SHADOW_FIELDS[field].integer === true && !Number.isInteger(value))
             error = "want=integer";
         if (error === "" && SHADOW_FIELDS[field].type === "string" && value !== "" && !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))
             error = "want=hex-colour";

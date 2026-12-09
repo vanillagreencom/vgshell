@@ -1169,7 +1169,7 @@ MUTATIONS = {
         "drop(Object.keys(holders).filter(id => !Logic.hasOwn(Registry.manifests, id)));", "root",
     ),
     "status-listing-reads": CallArgument(
-        "shell/Core/Registry.qml", "Singleton", "managerListing", "Logic.settingsFor",
+        "shell/Core/Registry.qml", "Singleton", "managerListing", "Logic.deliveredSettings",
         "(PluginStatus.valuesOf(id), m)", "root", argument_index=1,
     ),
     "status-repeated-write": IfCondition(

@@ -1419,7 +1419,7 @@ function verify(logic, configLogic, layer, shellText) {
         assertCurrentLua(out);
     same(monitorCalls(monitorOut), ['hl.monitor({ output = "DP-2", mode = "3840x2160@60", position = "0x0", scale = 2, transform = 0 })'], "the monitors section writes the judged rule");
     assert.ok(lines(monitorOut).indexOf("-- vgs.displays 1.0.0: monitor rules from its settings") > coreEnd(lines(monitorOut)), "the monitors section follows the core sections");
-    const refusedMonitor = Object.assign(section("vgs.displays", [], []), { monitors: { kind: "unfit", setting: "outputs", error: "refused: monitors.DP-2\" identifier refused" } });
+    const refusedMonitor = Object.assign(section("vgs.displays", [], []), { monitors: { kind: "set", setting: "outputs", value: { "DP-2\"": {} } } });
     same([monitorCalls(layer.render([refusedMonitor], theme, "vgs", 1, null, "", "vgs.displays")).length, layer.render([refusedMonitor], theme, "vgs", 1, null, "", "vgs.displays").monitorRefusals.length], [0, 1], "a refused monitor rule writes no hl.monitor");
     const otherMonitor = Object.assign(section("acme.monitors", [], []), { monitors: { kind: "set", setting: "outputs", value: { "DP-3": { scale: 1 } } } });
     const monitorConflict = layer.render([otherMonitor, monitorSection], theme, "vgs", 1, null, "", "vgs.displays");
@@ -1651,7 +1651,9 @@ function verify(logic, configLogic, layer, shellText) {
         [{ kind: "unfit", setting: "layouts", path: "input.kb_layout", error: "want=characters:^[A-Za-z0-9_.,:()+-]*$" }],
         "hyprlandSection judges an enum value through the Lua literal judge");
     same(logic.hyprlandSection({}, optionManifest).options, [], "a plugin with no plugins row sets no option");
-    same(logic.hyprlandSection(optionConfig({ sensitivity: 3 }), optionManifest).options, [{ kind: "unfit", setting: "sensitivity", path: "input.sensitivity", error: "want=at-most:1" }], "a set value outside its schema entry is unfit");
+    same(logic.hyprlandSection(optionConfig({ sensitivity: 3 }), optionManifest).options,
+        [{ kind: "set", setting: "sensitivity", path: "input.sensitivity", value: optionManifest.settings.sensitivity, lua: String(optionManifest.settings.sensitivity) }],
+        "a set value outside its schema entry writes the manifest default the plugin receives");
     const optionSection = row => logic.hyprlandSection(optionConfig(row), optionManifest);
     const optionText = (sections, touchpads) => layer.render(sections, theme, "vgs", 1, touchpads);
     const optionsOut = optionText([optionSection({ sensitivity: 0.35, tap: false, layouts: "us,de" })], null);
@@ -1694,7 +1696,6 @@ function verify(logic, configLogic, layer, shellText) {
     const optionRows = [
         ["a fractional int is refused", { rate: 2.5 }, null, ["-- skipped input.repeat_rate for acme.keys:rate: want=whole-number"], [{ id: "acme.keys", setting: "rate", path: "input.repeat_rate", error: "want=whole-number" }]],
         ["a string that would end the Lua string is refused", { layouts: "us\"), os.exit(" }, null, ["-- skipped input.kb_layout for acme.keys:layouts: want=characters:^[A-Za-z0-9_.,:()+-]*$"], [{ id: "acme.keys", setting: "layouts", path: "input.kb_layout", error: "want=characters:^[A-Za-z0-9_.,:()+-]*$" }]],
-        ["an unfit value is skipped with its reason", { sensitivity: 3 }, null, ["-- skipped input.sensitivity for acme.keys:sensitivity: want=at-most:1"], [{ id: "acme.keys", setting: "sensitivity", path: "input.sensitivity", error: "want=at-most:1" }]],
         ["the touchpad is written per touchpad Hyprland lists", { touchpad: false }, ["elan0676:00-04f3:3195-touchpad", "apple-trackpad\"x"], ["hl.device({ name = \"elan0676:00-04f3:3195-touchpad\", enabled = false })", "-- skipped touchpad apple-trackpad\"x for acme.keys:touchpad: its name holds a quote, a backslash or a control character"], [{ id: "acme.keys", setting: "touchpad", path: "device.touchpad.enabled", error: "touchpad name refused" }]],
         ["no touchpad listed writes none", { touchpad: false }, [], ["-- device.touchpad.enabled for acme.keys:touchpad: Hyprland lists no touchpad", "-- skipped device.touchpad.enabled for acme.keys:touchpad: Hyprland lists no touchpad"], [{ id: "acme.keys", setting: "touchpad", path: "device.touchpad.enabled", error: "Hyprland lists no touchpad" }]],
         ["unread touchpads write none", { touchpad: true }, null, ["-- device.touchpad.enabled for acme.keys:touchpad: Hyprland's touchpads are not read yet"], []]
@@ -2829,7 +2830,7 @@ const CONTROLS = [
     [layerFile, "user binds' recorder calls hl.bind at the user's call site", "local bind = call(binds.bind, ...)", "local bind = binds.bind(...)"],
     [layerFile, "monitor rules rendered", "return [\"-- \" + section.id + \" \" + commentText(section.version) + \": monitor rules from its settings\"].concat(rendered.lines);", "return [];"],
     [layerFile, "the monitors section drops the guard block", ": monitor rules from its settings\"].concat(rendered.lines);", ": monitor rules from its settings\"].concat(rendered.lines.filter(function (line) { return line.indexOf(\"hl.monitor\") === 0; }));"],
-    [layerFile, "refused monitor rules skipped", "if (section.monitors.kind === \"unfit\") {", "if (false) {"],
+    [layerFile, "refused monitor rules skipped", "if (!rendered.ok) {", "if (false) {"],
     [layerFile, "monitor rules use the shared owner", "var owner = owners.filter(function (section) { return section.id === ownerId; })[0] || null;", "var owner = owners[0] || null;"],
     [layerFile, "key pass-through written", "[\"\"], keyPassthroughLines(), [\"\"], sessionLockLines()", "[\"\"], sessionLockLines()"],
     [layerFile, "key pass-through before the lock restore", "[\"\"], overlayCaptureLines(plan), [\"\"], keyPassthroughLines(), [\"\"], sessionLockLines());", "[\"\"], overlayCaptureLines(plan), [\"\"], sessionLockLines(), [\"\"], keyPassthroughLines());"],
@@ -2899,7 +2900,7 @@ const CONTROLS = [
     [layerFile, "a render request starts when idle", "return state.phase === \"idle\" ? begin(queued, text) : { state: queued, action: \"none\" };", "return { state: queued, action: \"none\" };"],
     [layerFile, "a result out of its phase is refused", "if (state.phase !== phase)", "if (false)"],
     [logicFile, "only a set option is listed", "if (!set && optionRow.hdr !== true) return;", "if (!set && row === undefined) return;"],
-    [logicFile, "an option value is judged by its schema entry", "var unfit = settingError(manifest.schema[setting], value);", "var unfit = \"\";"],
+    [logicFile, "an option value is the delivered value", "var value = set ? settings[setting] : false;", "var value = set ? row[setting] : false;"],
     [logicFile, "an option value is judged by its Lua literal", "var literal = HyprlandLayer.optionLiteral(optionRow, value);", "var literal = { ok: true, lua: JSON.stringify(value) };"],
     [layerFile, "the options section is written", "if (section.options.length > 0) {", "if (false) {"],
     [layerFile, "the applied section is written", "appliedLines(applied, paths), lines", "lines"],

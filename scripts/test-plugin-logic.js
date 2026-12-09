@@ -1644,9 +1644,16 @@ function suite(ctx, configLogic, check) {
     check("idleStages: the later declarer of a stage is a problem", contested.problems.map(p => p.plugin), ["acme.b"]);
     check("idleStages: the record is frozen", Object.isFrozen(contested.stages) && Object.isFrozen(contested.stages[0]) && Object.isFrozen(contested.stages[0].before), true);
     check("idleStages: a plugin not enabled owns no stage", stageRows(ctx.idleStages({ "acme.a": stageOwner("acme.a", { lock: [60] }) }, [], { version: currentVersion, plugins: [] })), []);
-    const unfit = stageRecord([["acme.a", { dim: [60], lock: [120] }]], { version: currentVersion, plugins: [{ id: "acme.a", lockSeconds: "soon" }] });
-    check("idleStages: a stored time that does not fit leaves its stage out", stageRows(unfit), [["dim", "acme.a", 60, []]]);
-    check("idleStages: a stored time that does not fit is a problem", unfit.problems.map(p => p.plugin), ["acme.a"]);
+    // A stored value the writer would refuse is withheld (deliveredSettings):
+    // the stage runs at its default, as the withheld line on the plugin says.
+    for (const [name, stored, want] of [
+        ["a stored time that does not fit", { lockSeconds: "soon", lockOn: true }, [["dim", "acme.a", 60, []], ["lock", "acme.a", 120, []]]],
+        ["a stored switch that does not fit", { lockOn: "yes" }, [["dim", "acme.a", 60, []], ["lock", "acme.a", 0, []]]]
+    ]) {
+        const record = stageRecord([["acme.a", { dim: [60], lock: [120, false] }]], { version: currentVersion, plugins: [{ id: "acme.a", ...stored }] });
+        check("idleStages: " + name + " runs at the default", stageRows(record), want);
+        check("idleStages: " + name + " is no stage problem", record.problems, []);
+    }
     // The bundled owners, read from their shipped manifests: their defaults
     // fire in order, and the lock set to Never fires before none.
     const bundledStages = Object.create(null);
@@ -1720,6 +1727,8 @@ function suite(ctx, configLogic, check) {
             ["acme.lock", "", "lockSeconds", 300, 150]],
         ["a stored Never keeps its 0", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, true] }]], { version: currentVersion, plugins: [{ id: "acme.lock", lockSeconds: 0 }] }, "lock",
             ["acme.lock", "", "lockSeconds", 0, 150]],
+        ["a stored time that does not fit reads the default", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, true] }]], { version: currentVersion, plugins: [{ id: "acme.lock", lockSeconds: "soon" }] }, "lock",
+            ["acme.lock", "", "lockSeconds", 300, 150]],
         ["a screensaver turned off offers no Immediately", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [150, false] }]], null, "lock",
             ["acme.lock", "", "lockSeconds", 300, 0]],
         ["a screensaver at Never offers no Immediately", [["acme.lock", { lock: [300] }], ["acme.saver", { screensaver: [0] }]], null, "lock",
@@ -2707,6 +2716,27 @@ function suite(ctx, configLogic, check) {
     }
     const prototypeEntry = JSON.parse('{"id":"vgs.bar","constructor":1,"__proto__":2}');
     check("copyEntrySettings excludes inherited declaration names", ctx.copyEntrySettings({}, prototypeEntry, manifests["vgs.bar"], true), { id: "vgs.bar" });
+    // deliveredSettings: a value the plugins row stores that the writer's
+    // judge refuses, as a hand edit of the file can leave, reaches no
+    // plugin. The plugin gets the manifest default and the plugin's errors
+    // name the setting, in the keyed line Reply.js shows; settingsFor still
+    // reads the stored value. Rows: [label, stored values, key, delivered,
+    // withheld lines].
+    const jarvisManifest = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(PLUGINS_DIR, "vgs.jarvis", "manifest.json"), "utf8")), "/p").manifest;
+    const nameless = [{ brain: "cli:fixture", model: "" }];
+    const named = [{ name: "backup-1", brain: "cli:fixture", model: "" }];
+    for (const [label, stored, key, delivered, withheld] of [
+        ["a backup-model item without its name", { fallbacks: nameless, holdToTalk: true }, "fallbacks", [], ["settings: fallbacks of vgs.jarvis withheld: item=0 want=name"]],
+        ["a backup-model item with its name", { fallbacks: named, holdToTalk: true }, "fallbacks", named, []],
+        ["an option the setting does not offer", { cloudVision: "sometimes", holdToTalk: true }, "cloudVision", "ask", ["settings: cloudVision of vgs.jarvis withheld: want=one-of:ask|allow|never"]],
+        ["no stored value", { holdToTalk: true }, "fallbacks", [], []]
+    ]) {
+        const config = { plugins: [{ id: "vgs.jarvis", ...stored }] };
+        const got = ctx.deliveredSettings(config, jarvisManifest);
+        check("deliveredSettings: " + label + ": the plugin receives", [got.settings[key], got.settings.holdToTalk], [delivered, true]);
+        check("deliveredSettings: " + label + ": the errors name", got.withheld, withheld);
+        check("deliveredSettings: " + label + ": settingsFor reads the stored value", ctx.settingsFor(config, jarvisManifest)[key], key in stored ? stored[key] : jarvisManifest.settings[key]);
+    }
 
     const captureManifest = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(PLUGINS_DIR, "vgs.capture", "manifest.json"), "utf8")), "/p").manifest;
     const savedCapture = { version: shipped.version, plugins: [{ id: "vgs.capture", browser: "yazi %f", player: "mpv --loop %f" }] };
@@ -3980,7 +4010,7 @@ const CONTROLS = [
     ["a stage's enabled setting goes unjudged", "if (entry.enabled !== undefined && !(", "if (false && !("],
     ["the record takes the enabled ids in the order given", "ids.filter(function (id) { return hasOwn(manifests, id); }).sort().forEach(", "ids.filter(function (id) { return hasOwn(manifests, id); }).forEach("],
     ["a stage turned off keeps its time", "seconds: on ? settings[entry.seconds] : 0", "seconds: settings[entry.seconds]"],
-    ["a stored time that does not fit is lent", 'if (unfit !== "") {\n                skipped(', 'if (false) {\n                skipped('],
+    ["a stored time that does not fit is lent", "var settings = deliveredSettings(config, manifest).settings;\n        var on =", "var settings = settingsFor(config, manifest);\n        var on ="],
     ["two stages at one time fire one before the other", "earlier.seconds > entry.seconds", "earlier.seconds >= entry.seconds"],
     ["a Never stage fires before later ones", "var before = entry.seconds === 0 ? [] : stages", "var before = stages"],
     ["the record is not frozen", "stages: frozenJson(idleStagesBefore(stages))", "stages: idleStagesBefore(stages)"],
@@ -4455,7 +4485,7 @@ const CONTROLS = [
     ["pads are a hyprland key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "monitors", "permissions", "shadows"];'],
     ["pads are judged", "var padsBad = Pads.manifestError(hyprland.pads, capabilities, schema);", "var padsBad = \"\";"],
     ["a manifest carries its pads", "            pads: raw.hyprland.pads,\n", "            pads: undefined,\n"],
-    ["pads are expanded", "var pads = Pads.expand(declared.pads, manifest.schema, settings, keys, ConfigLogic.hyprlandKey, settingError);", "var pads = Pads.expand(undefined, manifest.schema, settings, keys, ConfigLogic.hyprlandKey, settingError);"],
+    ["pads are expanded", "var pads = Pads.expand(declared.pads, settings, keys, ConfigLogic.hyprlandKey);", "var pads = Pads.expand(undefined, settings, keys, ConfigLogic.hyprlandKey);"],
     ["pad binds end the binds", "binds: binds.concat(pads.binds),", "binds: binds,"],
     ["pad refusals are handed on", "padRefusals: pads.refusals,", "padRefusals: [],"],
     ["a pad's key is no unknown key", " && !Pads.isPadShortcut(declared, name, ConfigLogic.NAME_PATTERN); }).sort()", "; }).sort()"],

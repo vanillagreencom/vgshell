@@ -70,11 +70,10 @@ const CASES = [
     ["refused: page-open=unsaved", /could not be saved/],
     ["hyprland: appearance declaration ignored for acme.example: already owned by acme.other", /Another plugin controls the window appearance/],
     ["hyprland: input:scroll_factor for acme.example:speed skipped: already set by acme.other:speed", /Another plugin controls this setting/],
-    ["hyprland: input:scroll_factor for acme.example:speed skipped: want=at-most:2", /saved setting is invalid/],
+    ["hyprland: input:scroll_factor for acme.example:speed skipped: want=whole-number", /saved setting is invalid/],
     ["hyprland: shell.json keys.old names no bind of acme.example", /ignored a saved shortcut/],
     ["hyprland: pad 2 of vgs.scratchpads skipped: class=org.vgs.pad held by pad 1", /same window class/],
     ["hyprland: pad 2 of vgs.scratchpads skipped: class=\"org vgs\" want=^[A-Za-z0-9_.-]+$", /not an app-id/],
-    ["hyprland: pad list of vgs.scratchpads skipped: setting pads item=0 field=width want=at-least:10", /saved pad is invalid/],
     ["hyprland: pads of acme.pads skipped: already defined by vgs.scratchpads", /Another plugin holds the pads/],
     ["menu: style.bar for acme.example skipped: already listed by acme.other", /Another plugin adds this launcher row/]
 ];
@@ -100,12 +99,7 @@ const HYPRLAND = [
     ["touchpad", false, ["fixture-\\touchpad"], "", null, "touchpad name refused", /could not complete this action/],
     ["touchpad", false, ["fixture-\ntouchpad"], "", null, "touchpad name refused", /could not complete this action/],
     ["touchpad", false, ["fixture-touchpad"], "", "acme.other:touchpad", "already set by acme.other:touchpad", /Another plugin controls this setting/],
-    ["touchpad", "false", [], "", null, "want=boolean", /saved setting is invalid/],
-    ["repeatRate", "25", [], "", null, "want=number", /saved setting is invalid/],
-    ["repeatRate", 0, [], "", null, "want=at-least:1", /saved setting is invalid/],
-    ["repeatRate", 201, [], "", null, "want=at-most:200", /saved setting is invalid/],
     ["repeatRate", 25.5, [], "", null, "want=whole-number", /saved setting is invalid/],
-    ["layouts", false, [], "", null, "want=string", /saved setting is invalid/],
     ["layouts", 'us"', [], "", null, "want=characters:" + layer.OPTION_STRING.source, /saved setting is invalid/]
 ];
 for (const [setting, value, touchpads, failure, heldBy, reason, cause] of HYPRLAND) {
@@ -126,6 +120,14 @@ for (const [setting, value, touchpads, failure, heldBy, reason, cause] of HYPRLA
         CASES.push([errors[0].error, cause]);
     }
 }
+// The withheld-setting line, as PluginLogic.deliveredSettings states it for
+// a backup-model item a hand edit left without its name, the item list the
+// core's list type refuses.
+const jarvisDir = path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis");
+const jarvis = producer.validateManifest(JSON.parse(fs.readFileSync(path.join(jarvisDir, "manifest.json"), "utf8")), jarvisDir).manifest;
+const nameless = producer.deliveredSettings({ plugins: [{ id: jarvis.id, fallbacks: [{ brain: "cli:fixture", model: "" }] }] }, jarvis);
+assert.equal(nameless.withheld.length, 1, "the shipped producer must reach the display");
+CASES.push([nameless.withheld[0], /cannot use a saved setting/]);
 // The permission block's problems, as HyprlandLayer.permissionLines states
 // them: a withheld block and a loaded one withheld each name their cause
 // under the declaring plugin, a later declaring plugin is a conflict, and a
@@ -185,6 +187,10 @@ function verify(logic) {
         const reference = pages.parse(text);
         same([reference.page, reference.tab], ["acme.example", "Settings/Keys"]);
     }
+    // A withheld setting is named by its Settings label and links its field.
+    const withheld = logic.line(nameless.withheld[0], [{ id: jarvis.id, name: jarvis.name, schema: jarvis.schema }], shortcutText);
+    assert.ok(pages.plain(withheld).includes(jarvis.schema.fallbacks.label), "the withheld setting is named by its label");
+    same([pages.parse(withheld).page, pages.parse(withheld).tab], [jarvis.id, "Settings/fallbacks"]);
 }
 
 // Like the Dev Tools handler test, execute the QML source under Node with

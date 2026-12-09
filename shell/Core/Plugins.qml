@@ -297,7 +297,7 @@ Singleton {
             instance.destroy();
             return failed(kind + " not built: entry point must be an Item");
         }
-        const settings = Logic.settingsFor(Config.effective, manifest);
+        const settings = Logic.deliveredSettings(Config.effective, manifest).settings;
         const onScreen = screen !== undefined && screen !== null ? screen : null;
         const row = { id: id, kind: kind, origin: "core", revision: manifest.__revision, instance: instance, capabilities: Logic.instanceCapabilities(manifest, kind), settingsKey: JSON.stringify(settings), providers: {}, lifetime: Lifetime.create(e => console.error("plugins: " + id + " disposer failed: " + e.message)), screen: onScreen };
         try {
@@ -882,7 +882,7 @@ Singleton {
     // holds, when they changed.
     function refreshRow(row) {
         const manifest = Registry.manifests[row.id];
-        const settings = Logic.settingsFor(Config.effective, manifest);
+        const settings = Logic.deliveredSettings(Config.effective, manifest).settings;
         const key = JSON.stringify(settings);
         if (key === row.settingsKey) return;
         row.settingsKey = key;

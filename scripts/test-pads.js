@@ -130,9 +130,8 @@ function suite(pads, check) {
         check("isPadShortcut: " + name, pads.isPadShortcut(declared, shortcut, logic.ConfigLogic.NAME_PATTERN), want);
 
     // expand: what the pads ask of the layer.
-    const schema = { pads: entry };
-    const expand = (value, keys) => plain(pads.expand("pads", schema, { pads: value }, keys || {}, logic.ConfigLogic.hyprlandKey, logic.settingError));
-    check("expand: a manifest without pads asks nothing", plain(pads.expand(undefined, schema, {}, {}, logic.ConfigLogic.hyprlandKey, logic.settingError)), { binds: [], pads: null, refusals: [] });
+    const expand = (value, keys) => plain(pads.expand("pads", { pads: value }, keys || {}, logic.ConfigLogic.hyprlandKey));
+    check("expand: a manifest without pads asks nothing", plain(pads.expand(undefined, {}, {}, logic.ConfigLogic.hyprlandKey)), { binds: [], pads: null, refusals: [] });
     check("expand: no pads ask an empty list", expand([]), { binds: [], pads: [], refusals: [] });
     check("expand: a pad's bind takes its key, normalised, and its anchors come from its position", expand([pad("1", { position: "bottom-right" })], { "pad-1": "alt+super+p" }), {
         binds: [{ shortcut: "pad-1", key: "SUPER+ALT+P" }],
@@ -144,7 +143,6 @@ function suite(pads, check) {
     check("expand: a pad unbound in the row is unbound", expand([pad("1")], { "pad-1": null }).binds, [{ shortcut: "pad-1", key: null }]);
     check("expand: a centred pad is centred both ways", expand([pad("1", { position: "center" })]).pads.map(p => [p.x, p.y]), [["center", "center"]]);
     check("expand: a top pad is centred across and starts down", expand([pad("1")]).pads.map(p => [p.x, p.y]), [["center", "start"]]);
-    check("expand: an unfit list gives no pad and one refusal", expand([pad("1", { width: 5 })]), { binds: [], pads: [], refusals: [{ name: "", error: "setting pads item=0 field=width want=at-least:10" }] });
     check("expand: a class outside the app-id characters is refused alone", expand([pad("1", { "class": "org.acme\"pad" }), pad("2", { "class": "other" })]), {
         binds: [{ shortcut: "pad-1", key: null }, { shortcut: "pad-2", key: null }],
         pads: [{ name: "2", "class": "other", width: 60, height: 50, x: "center", y: "start", margin: 2, entry: "top", motion: "slide" }],
@@ -159,9 +157,8 @@ function suite(pads, check) {
         ["left", "start", "center"], ["right", "end", "center"], ["top-left", "start", "start"],
         ["top-right", "end", "start"], ["bottom-left", "start", "end"], ["bottom-right", "end", "end"]
     ];
-    const allPositions = withItems({ position: { type: "enum", label: "Position", options: positionRows.map(r => ({ value: r[0], label: r[0] })) } });
     for (const [position, x, y] of positionRows) {
-        const got = plain(pads.expand("pads", { pads: allPositions }, { pads: [pad("1", { position: position })] }, {}, logic.ConfigLogic.hyprlandKey, logic.settingError)).pads.map(p => [p.x, p.y]);
+        const got = plain(pads.expand("pads", { pads: [pad("1", { position: position })] }, {}, logic.ConfigLogic.hyprlandKey)).pads.map(p => [p.x, p.y]);
         check("expand: a " + position + " pad's anchors", got, [[x, y]]);
     }
 }
@@ -201,7 +198,6 @@ const CONTROLS = [
     ["a pad shortcut has the prefix", "shortcut.indexOf(SHORTCUT_PREFIX) === 0 && ", ""],
     ["a pad shortcut names a name", "&& namePattern.test(shortcut.slice(SHORTCUT_PREFIX.length));", ";"],
     ["no declared pads ask nothing", "if (setting === undefined) return { binds: [], pads: null, refusals: [] };", "if (setting === undefined) return { binds: [], pads: [], refusals: [] };"],
-    ["an unfit value gives no pad", "if (unfit !== \"\") return", "if (false) return"],
     ["a class is judged", "if (!CLASS.test(item[\"class\"])) {", "if (false) {"],
     ["a class is held once", "if (hasOwn(classes, item[\"class\"])) {", "if (false) {"],
     ["a pad's key comes from the row", "var values = hasOwn(keys, shortcut) && keys[shortcut] !== null ? (Array.isArray(keys[shortcut]) ? keys[shortcut] : [keys[shortcut]]) : [null];", "var values = [null];"],

@@ -183,9 +183,8 @@ function isPadShortcut(declared, shortcut, namePattern) {
 // What the pads of a manifest ask of Hyprland: { binds, pads, refusals }.
 // SETTING is the `hyprland.pads` setting name, or undefined when the
 // manifest declares none: no binds, `pads` null. Else its value in
-// SETTINGS, the plugin's effective settings, is judged against its entry in
-// SCHEMA by SETTING_ERROR, PluginLogic's judge: an unfit value gives no pad
-// and one refusal. Each fitting item gives one bind { shortcut, key } per
+// SETTINGS, the plugin's delivered settings (PluginLogic.deliveredSettings),
+// which fits its list entry. Each item gives one bind { shortcut, key } per
 // key that KEYS, the plugins row's `keys`, gives its shortcut through
 // HYPRLAND_KEY, else one bind with null, which writes no bind, and a pad
 // { name, class, width, height, x, y, margin, entry, motion } for the layer. An item whose
@@ -193,11 +192,9 @@ function isPadShortcut(declared, shortcut, namePattern) {
 // holds already, gives no pad and a refusal { name, error }; it keeps its
 // bind, so its key stays set and its press reaches the plugin, which the
 // layer answers that it holds no such pad.
-function expand(setting, schema, settings, keys, hyprlandKey, settingError) {
+function expand(setting, settings, keys, hyprlandKey) {
     if (setting === undefined) return { binds: [], pads: null, refusals: [] };
     var value = settings[setting];
-    var unfit = settingError(schema[setting], value);
-    if (unfit !== "") return { binds: [], pads: [], refusals: [{ name: "", error: "setting " + setting + " " + unfit }] };
     var out = { binds: [], pads: [], refusals: [] };
     var classes = {};
     value.forEach(function (item) {

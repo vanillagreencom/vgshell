@@ -29,7 +29,7 @@ function statusWith(values = {}) {
     return status;
 }
 function service(source = serviceSource, values = {}, policy = publication) {
-    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "start", "ended", "broken", "publishEchoCancel", "publishMainReach"];
+    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "start", "ended", "refuseStart", "restartRefused", "broken", "publishEchoCancel", "publishMainReach"];
     const methods = names.map(name => {
         const match = source.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(match, "shipped Service method " + name); return match[0];
@@ -40,7 +40,7 @@ function service(source = serviceSource, values = {}, policy = publication) {
     const root = { shell: { status, settings: { home: "" }, manifest: { ...manifest, __revision: "a".repeat(64) } },
         selectedHome: "", lifetime: { kind: "ready" }, cause: "", locked: false, roleReading: null,
         voiceProvider: "local", echoCancel: null,
-        child: { running: true }, childSerial: 1, retries: 0, outputTail: "", errorTail: "",
+        child: { running: true }, childSerial: 1, retries: 0, startRefusal: null, outputTail: "", errorTail: "",
         helloDeadline: timer, stopDeadline: timer, startWait: timer, retry: { ...timer },
         cancelDictation() {}, shellStatus() { return true; }, publishDaemon() {}, publishSetup() { return true; },
         publishInput() { return true; }, publishHomes() { return true; }, publish() { return true; },
@@ -739,6 +739,37 @@ function client(extra = {}) {
         assert.equal(Object.hasOwn(h.status.values.ownerAsks, "activeCount"), false, "a dead source publishes no canonical count");
     }
     serviceEndContract(serviceSource);
+
+    // The shipped start refusal: a hello the service's own check refuses for
+    // one setting's value stops at once with no retry, since a retry sends
+    // the same hello, names that setting, and starts again once it changes.
+    function startRefusalContract(source) {
+        const h = service(source, { ownerAsks: accepted });
+        let retried = 0;
+        h.root.retry = { start() { retried++; }, stop() {} };
+        h.root.shell.settings = { home: "", fallbacks: [{ brain: "cli:fixture", model: "" }] };
+        h.root.refuseStart("jarvis: protocol=setting-fallbacks");
+        h.root.ended({ status: 0, code: 1 });
+        assert.deepEqual([h.root.lifetime.kind, retried], ["problem", 0], "a refused start stops with no retry");
+        const words = Gate.startCause(h.root.cause);
+        assert.deepEqual([words.kind, PageReference.parse(words.action).tab], ["setting-refused", "Settings/fallbacks"], "the cause names the setting");
+        h.root.restartRefused();
+        assert.equal(retried, 0, "an unchanged setting starts nothing");
+        h.root.shell.settings = { ...h.root.shell.settings, fallbacks: [] };
+        h.root.restartRefused();
+        assert.deepEqual([retried, h.root.startRefusal, h.root.retries], [1, null, 0], "a changed setting starts again");
+        // The setting can change while the refused child is still ending:
+        // ended() alone starts once and ends the refusal.
+        const early = service(source, { ownerAsks: accepted });
+        let restarted = 0;
+        early.root.retry = { start() { restarted++; }, stop() {} };
+        early.root.shell.settings = { home: "", fallbacks: [{ brain: "cli:fixture", model: "" }] };
+        early.root.refuseStart("jarvis: protocol=setting-fallbacks");
+        early.root.shell.settings = { ...early.root.shell.settings, fallbacks: [] };
+        early.root.ended({ status: 0, code: 1 });
+        assert.deepEqual([restarted, early.root.startRefusal, early.root.lifetime.kind], [1, null, "retry"], "a setting changed before the child ends starts once");
+    }
+    startRefusalContract(serviceSource);
     const endNeedle = 'if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable",';
     assert.equal(serviceSource.split(endNeedle).length, 2);
     assert.throws(() => serviceEndContract(serviceSource.replace(endNeedle, 'if (false && !publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable",')),

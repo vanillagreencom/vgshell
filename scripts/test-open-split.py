@@ -141,7 +141,7 @@ const events = [], item = new Item();
 const Component = {Ready: 1};
 const Qt = {createComponent: () => ({status: Component.Ready, createObject: () => item})};
 const Registry = {enableRefusal: () => "", entryUrl: () => "fixture", manifests: {fixture: {__revision: "test"}}};
-const Logic = {lendRefusal: () => "", settingsFor: () => ({}), instanceCapabilities: () => [], hasOwn: () => false};
+const Logic = {lendRefusal: () => "", deliveredSettings: () => ({settings: {}, withheld: []}), instanceCapabilities: () => [], hasOwn: () => false};
 const Capabilities = {exclusiveHolders: () => ({}), providersFor: () => ({})};
 const Lifetime = {create: () => ({drain: () => events.push("drained")})};
 const Config = {effective: {}}, compiledUrls = {}, built = {};

@@ -220,6 +220,18 @@ function fail(reason) {
     throw new Error("jarvis: protocol=" + reason);
 }
 
+// A hello refused for the value of plugin setting KEY.
+function settingFail(key) {
+    fail("setting-" + key);
+}
+
+// The plugin setting whose value a hello refusal's MESSAGE names
+// (settingFail), "" for any other refusal.
+function refusedSetting(message) {
+    var found = /^jarvis: protocol=setting-([A-Za-z][A-Za-z0-9]*)$/.exec(message);
+    return found === null ? "" : found[1];
+}
+
 function object(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -634,42 +646,50 @@ function accept(line, direction) {
         if (direction !== "shell") fail("direction-hello");
         keys(message, ["v", "type", "gen", "settings", "directories", "revision", "locked", "keys"], "hello");
         keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "weeklyOpenaiCap", "alwaysAllow"], "settings");
+        // A settings value the hello refuses names its plugin setting
+        // (settingFail), so the service can name the setting to fix;
+        // `sounds` and `dictation` are the service's own readings.
         if (!Array.isArray(message.settings.alwaysAllow) || message.settings.alwaysAllow.length > ALLOW_MAX
-                || JSON.stringify(grantList(message.settings.alwaysAllow)) !== JSON.stringify(message.settings.alwaysAllow)) fail("always-allow");
+                || JSON.stringify(grantList(message.settings.alwaysAllow)) !== JSON.stringify(message.settings.alwaysAllow)) settingFail("alwaysAllow");
         if (typeof message.settings.weeklyOpenaiCap !== "number" || !Number.isFinite(message.settings.weeklyOpenaiCap)
-                || message.settings.weeklyOpenaiCap < 0 || message.settings.weeklyOpenaiCap > 10000) fail("weekly-openai-cap");
-        if (!["local", "realtime", "gemini", "elevenlabs"].includes(message.settings.voiceProvider) || typeof message.settings.voiceAccount !== "string"
-                || !/^[^\x00-\x1f\x7f]{0,200}$/.test(message.settings.voiceAccount)) fail("voice-settings");
-        if (!printable(message.settings.voice, 0, 200)) fail("voice-setting");
+                || message.settings.weeklyOpenaiCap < 0 || message.settings.weeklyOpenaiCap > 10000) settingFail("weeklyOpenaiCap");
+        if (!["local", "realtime", "gemini", "elevenlabs"].includes(message.settings.voiceProvider)) settingFail("voiceProvider");
+        if (typeof message.settings.voiceAccount !== "string" || !/^[^\x00-\x1f\x7f]{0,200}$/.test(message.settings.voiceAccount)) settingFail("voiceAccount");
+        if (!printable(message.settings.voice, 0, 200)) settingFail("voice");
         if (typeof message.settings.sounds !== "boolean") fail("sounds");
-        if (typeof message.settings.clonedVoice !== "boolean") fail("cloned-voice");
+        if (typeof message.settings.clonedVoice !== "boolean") settingFail("clonedVoice");
         // The service's cause while the core's dictation recording cannot
         // start (SetupGate.dictationCause), "" while it can.
         if (typeof message.settings.dictation !== "string"
                 || !/^(|speech=dictation-[a-z-]{1,40})$/.test(message.settings.dictation)) fail("dictation-setting");
-        if (typeof message.settings.brain !== "string") fail("shape-settings");
+        if (typeof message.settings.brain !== "string") settingFail("brain");
         // The service's choice for the selected sign-in, each "" for its
         // program's own. A harness brain judges both before its argv.
-        if (typeof message.settings.model !== "string" || typeof message.settings.effort !== "string") fail("shape-settings");
-        if (!Array.isArray(message.settings.fallbacks)) fail("fallbacks");
+        if (typeof message.settings.model !== "string") settingFail("model");
+        if (typeof message.settings.effort !== "string") settingFail("effort");
+        if (!Array.isArray(message.settings.fallbacks)) settingFail("fallbacks");
+        // An item of the manifest's `fallbacks` list: its `items` fields and
+        // the `name` the core's list type gives every item
+        // (Pads.listValueError). scripts/test-jarvis-protocol.js derives
+        // these fields from the manifest.
         for (var fallback of message.settings.fallbacks) {
-            keys(fallback, ["name", "brain", "model"], "fallback");
-            if (typeof fallback.name !== "string" || typeof fallback.brain !== "string" || typeof fallback.model !== "string")
-                fail("fallbacks");
+            if (!object(fallback) || Object.keys(fallback).sort().join(",") !== "brain,model,name"
+                    || typeof fallback.name !== "string" || typeof fallback.brain !== "string" || typeof fallback.model !== "string")
+                settingFail("fallbacks");
         }
-        if (typeof message.settings.holdToTalk !== "boolean") fail("hold-to-talk");
-        if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) fail("task-terminal");
-        if (["cautious", "standard", "trusted"].indexOf(message.settings.safetyLevel) === -1) fail("safety-level");
-        if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) fail("cloud-vision");
-        if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) fail("memory-notes");
+        if (typeof message.settings.holdToTalk !== "boolean") settingFail("holdToTalk");
+        if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) settingFail("taskTerminal");
+        if (["cautious", "standard", "trusted"].indexOf(message.settings.safetyLevel) === -1) settingFail("safetyLevel");
+        if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) settingFail("cloudVision");
+        if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) settingFail("memoryNotes");
         if (typeof message.settings.privateWindows !== "string"
-                || !/^[^\x00-\x1f\x7f]{0,1024}$/.test(message.settings.privateWindows)) fail("private-windows");
+                || !/^[^\x00-\x1f\x7f]{0,1024}$/.test(message.settings.privateWindows)) settingFail("privateWindows");
         // Home.js judges the folder the text names; the wire bounds the text.
         if (typeof message.settings.home !== "string"
-                || !/^[^\x00-\x1f\x7f]{0,4096}$/.test(message.settings.home)) fail("home-setting");
+                || !/^[^\x00-\x1f\x7f]{0,4096}$/.test(message.settings.home)) settingFail("home");
         for (var setting of ["microphone", "speaker"])
             if (typeof message.settings[setting] !== "string"
-                    || !/^[^\x00-\x1f\x7f]{0,200}$/.test(message.settings[setting])) fail("device-setting");
+                    || !/^[^\x00-\x1f\x7f]{0,200}$/.test(message.settings[setting])) settingFail(setting);
         keys(message.keys, ["talk", "voice-mute", "stop", "confirm", "confirm-always", "deny", "console"], "keys");
         for (var shortcut of Object.keys(message.keys)) {
             var key = message.keys[shortcut];

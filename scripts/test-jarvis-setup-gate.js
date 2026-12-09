@@ -497,7 +497,9 @@ const START_CAUSES = [
     ["voice mute not saved", "jarvis: voice-mute=write-failed", "mute-not-saved"],
     ["daemon exit", "jarvis: daemon=exit code=1 status=0", "daemon-exit"],
     ["daemon ended", "jarvis: daemon=ended", "daemon-exit"],
-    ["wire defect", "jarvis: protocol=identity", "wire-defect"]
+    ["wire defect", "jarvis: protocol=identity", "wire-defect"],
+    ["setting refused", "jarvis: setting=fallbacks label=Backup models", "setting-refused"],
+    ["settings refused", "jarvis: settings=refused", "settings-refused"]
 ];
 const ARBITRARY_STDERR = "SyntaxError: fixture";
 // The widest start cause title the VGS-1228 sheets show whole in the Setup
@@ -1032,6 +1034,7 @@ function helloSettings(gate, serviceSource, providers, manifest, settings, reade
         shortcut: { keys }, manifest: { hyprland: manifest.hyprland, __revision: "a".repeat(64) } },
         child: { running: true, write: text => { wire = text; } }, cause: "", lifetime: { kind: "starting" }, sessionState: null, dictationCause: "",
         feedbackSounds: false, lockObservation: () => false, broken: reason => assert.fail(label + ": the daemon refuses the hello: " + reason),
+        refuseStart: reason => assert.fail(label + ": the service refuses its hello: " + reason),
         localSetupRelease: "none", localSetupChild: -1, childSerial: 0 };
     vm.runInNewContext("(function() { with(root) { return (" + hello[0] + ").call(root); } })()", { root, Gate: gate, Protocol: protocol,
         Quickshell: { env: name => "/fixture/" + name }, Paths: { stateDir: "/fixture/state" }, Providers: { ...providers, runtimeDirectory: () => "/fixture/run" } });
@@ -2630,6 +2633,7 @@ function verify(gate) {
     verifyScreensOnce(gate);
     verifyReadiness(gate);
     verifyChipTitles(gate);
+    verifyStartRefusal(gate);
     verifyTiers(gate);
     verifyModelConsumers(gate, fs.readFileSync(serviceFile, "utf8"), fs.readFileSync(accountsFile, "utf8"));
     verifyPlacement(gate, manifest);
@@ -4558,6 +4562,36 @@ function verifySessionRetry(gate, source) {
         assert.equal(superseded.context.following, null, "a new selection ends the old follow");
         assert.equal(superseded.context.waiting.length, 1, "the newer selection stays in the existing queue");
     }
+}
+
+// The service's start refused by its own hello check (Service.qml
+// refuseStart): the cause names the setting the refusal names, by its
+// Settings label, and links its field; the stopped status offers no retry;
+// a change of that setting, and no other, ends the refusal. Rows: [label,
+// key the refusal names, settings after it, whether the refusal holds].
+function verifyStartRefusal(gate) {
+    const label = manifest.schema.fallbacks.label;
+    const settings = { ...plain(manifest.settings), fallbacks: [{ brain: "cli:fixture", model: "" }] };
+    const refusal = gate.startRefusal("fallbacks", label, settings);
+    const words = gate.startCause(refusal.cause);
+    assert.equal(words.kind, "setting-refused", "a named setting's refusal");
+    assert.ok(words.lines[0].includes(label), "the detail names the setting by its label");
+    const link = pageReference.parse(words.action);
+    assert.deepEqual([link.words, link.page, link.tab], [label, "vgs.jarvis", "Settings/fallbacks"], "the action links the setting's field");
+    const daemon = plain(gate.startStatus(refusal.cause, false));
+    assert.deepEqual([daemon.tone, daemon.hint], ["danger", words.action], "the stopped status says what to change, not that Jarvis retries");
+    assert.equal(judge.statusWrite(manifest, {}, "daemon", daemon).ok, true, "the daemon value fits its entry");
+    const fixed = [{ name: "1", brain: "cli:fixture", model: "" }];
+    for (const [row, key, after, holds] of [
+        ["unchanged", "fallbacks", settings, true],
+        ["another setting changed", "fallbacks", { ...settings, holdToTalk: !settings.holdToTalk }, true],
+        ["the setting changed", "fallbacks", { ...settings, fallbacks: fixed }, false],
+        ["no setting named, unchanged", "", settings, true],
+        ["no setting named, any setting changed", "", { ...settings, holdToTalk: !settings.holdToTalk }, false]
+    ])
+        assert.equal(gate.refusalHolds(gate.startRefusal(key, key === "" ? "" : label, settings), after), holds, row);
+    for (const [row, key, named] of [["no setting", "", ""], ["a label that cannot be a link's words", "fallbacks", "Backup [models]"], ["no label", "fallbacks", ""]])
+        assert.equal(gate.startCause(gate.startRefusal(key, named, settings).cause).kind, "settings-refused", row + ": the settings cause");
 }
 
 function verifyChipTitles(gate) {

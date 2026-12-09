@@ -51,13 +51,28 @@ const kept = ["localTier", "startAtBoot", "bootSession", "orbStyle"];
 for (const weeklyOpenaiCap of [0, 25, 10000])
     assert.equal(Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, weeklyOpenaiCap } }), "shell").settings.weeklyOpenaiCap, weeklyOpenaiCap);
 for (const weeklyOpenaiCap of [-1, 10001, "25", null])
-    assert.throws(() => Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, weeklyOpenaiCap } }), "shell"), /weekly-openai-cap/);
+    assert.throws(() => Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, weeklyOpenaiCap } }), "shell"), /protocol=setting-weeklyOpenaiCap$/);
 assert.deepEqual(Object.keys(manifest.settings).filter(key => !kept.includes(key)).concat(["sounds", "dictation"]).sort(), Object.keys(hello.settings).sort());
 assert.deepEqual([Object.keys(manifest.sounds), manifest.sounds.feedback.own !== undefined], [["feedback"], true]);
 assert.deepEqual([manifest.settings.safetyLevel, manifest.schema.safetyLevel.group,
     manifest.schema.safetyLevel.options.map(option => option.value)], ["standard", "Safety", ["cautious", "standard", "trusted"]]);
 assert.throws(() => Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, safetyLevel: "unknown" } }), "shell"),
-    /protocol=safety-level/);
+    /protocol=setting-safetyLevel$/);
+// The hello's backup-model item is an item of the manifest's `fallbacks`
+// list: the list's item fields and the `name` the core's list type gives
+// every item (Pads.listValueError). A field added or dropped on either side, the
+// manifest or the hello judge, fails here.
+const listEntry = manifest.schema.fallbacks;
+const fallbackItem = { name: "1", ...listEntry.defaults };
+assert.deepEqual(Object.keys(fallbackItem).sort(), Object.keys(listEntry.items).concat(["name"]).sort(), "the item holds every list field");
+const withFallbacks = fallbacks => JSON.stringify({ ...hello, settings: { ...hello.settings, fallbacks } });
+assert.equal(JSON.stringify(Protocol.accept(withFallbacks([fallbackItem]), "shell").settings.fallbacks), JSON.stringify([fallbackItem]), "the hello takes the item");
+for (const field of Object.keys(fallbackItem)) {
+    const without = { ...fallbackItem };
+    delete without[field];
+    assert.throws(() => Protocol.accept(withFallbacks([without]), "shell"), { message: "jarvis: protocol=setting-fallbacks" }, field + ": an item without it");
+}
+assert.throws(() => Protocol.accept(withFallbacks([{ ...fallbackItem, effort: "" }]), "shell"), { message: "jarvis: protocol=setting-fallbacks" }, "an item with another field");
 assert.deepEqual([manifest.settings.cloudVision, manifest.schema.cloudVision.options.map(option => option.value)], ["ask", ["ask", "allow", "never"]]);
 assert.deepEqual([manifest.settings.memoryNotes, manifest.schema.memoryNotes.type, manifest.schema.memoryNotes.group,
     manifest.schema.memoryNotes.options.map(option => option.value)], ["ask", "enum", "Safety", ["ask", "save"]]);
@@ -269,7 +284,7 @@ const cases = [
     ["memory-inbox-byte-bound", changed(memoryInbox, { entries: Array(9).fill({ ...memoryEntry, text: "x".repeat(16 * 1024) }) }), "daemon", "memory-inbox"],
     ["audio-fault-direction", JSON.stringify(audioFault), "shell", "direction-audio-fault"],
     ["audio-fault", changed(audioFault, { reason: "" }), "daemon", "audio-fault"],
-    ["device-setting", changed(hello, { settings: { ...hello.settings, microphone: 1 } }), "shell", "device-setting"],
+    ["device-setting", changed(hello, { settings: { ...hello.settings, microphone: 1 } }), "shell", "setting-microphone"],
     ["devices-direction", JSON.stringify(devices), "shell", "direction-devices"],
     ["echo-direction", JSON.stringify(echoCancel), "shell", "direction-echo-cancel"],
     ["echo-refresh-direction", JSON.stringify(echoRefresh), "daemon", "direction-echo-cancel-refresh"],
@@ -286,7 +301,7 @@ const cases = [
     ["choice-duplicate", changed(devices, { microphones: devices.microphones.concat(devices.microphones) }), "daemon", "choice-duplicate"],
     ["homes-direction", JSON.stringify(homes), "shell", "direction-homes"],
     ["homes-current", changed(homes, { current: 7 }), "daemon", "home-current"],
-    ["voice-setting", changed(hello, { settings: { ...hello.settings, voice: "af_heart\n" } }), "shell", "voice-setting"],
+    ["voice-setting", changed(hello, { settings: { ...hello.settings, voice: "af_heart\n" } }), "shell", "setting-voice"],
     ["voices-direction", JSON.stringify(voices), "shell", "direction-voices"],
     ["voices-bound", changed(voices, { voices: Array.from({ length: 65 }, (_, n) => ({ label: "V" + n, value: "v" + n })) }), "daemon", "voices"],
     ["voices-label", changed(voices, { voices: [{ label: "", value: "af_heart" }] }), "daemon", "voice"],
@@ -354,7 +369,7 @@ const cases = [
     ...[false, true].map(echoCancel => ["echo-setting-" + echoCancel,
         changed(hello, { settings: { ...hello.settings, echoCancel } }), "shell", "shape-settings"]),
     ...[null, "true", 0].map(holdToTalk =>
-        ["hold-to-talk-" + holdToTalk, changed(hello, { settings: { ...hello.settings, holdToTalk } }), "shell", "hold-to-talk"]),
+        ["hold-to-talk-" + holdToTalk, changed(hello, { settings: { ...hello.settings, holdToTalk } }), "shell", "setting-holdToTalk"]),
     ...["hold", "toggle", "always"].map(mode =>
         ["retired-mode-" + mode, changed(hello, { settings: { ...hello.settings, mode } }), "shell", "shape-settings"]),
     ["retired-mute-key", changed(hello, { keys: { ...hello.keys, mute: null } }), "shell", "shape-keys"],
@@ -364,7 +379,7 @@ const cases = [
         ["retired-audit-cause-" + cause, changed(auditFailures, { rows: [{ ...auditRow, cause }] }), "daemon", "audit-row"]),
     ["extra-setting", changed(hello, { settings: { ...hello.settings, extra: "" } }), "shell", "shape-settings"],
     ["missing-brain", changed(hello, { settings: { ...hello.settings, brain: undefined } }), "shell", "shape-settings"],
-    ["brain-setting", changed(hello, { settings: { ...hello.settings, brain: 1 } }), "shell", "shape-settings"],
+    ["brain-setting", changed(hello, { settings: { ...hello.settings, brain: 1 } }), "shell", "setting-brain"],
     ["keys", changed(hello, { keys: { talk: "SUPER+A" } }), "shell", "shape-keys"],
     ["key-type", changed(hello, { keys: { ...hello.keys, talk: false } }), "shell", "key-talk"],
     ["key-empty", changed(hello, { keys: { ...hello.keys, talk: "" } }), "shell", "key-talk"],
@@ -400,9 +415,9 @@ const cases = [
     ["allow-forward-caller", changed(forwardAllow, { confirmation: { ...forwardConfirmation, caller: "unproved" } }), "daemon", "allow"],
     ["allow-forward-ref", changed(forwardAllow, { confirmation: { ...forwardConfirmation, ref: "transcript:1" } }), "daemon", "allow"],
     ["allow-forward-at", changed(forwardAllow, { confirmation: { ...forwardConfirmation, at: "2026-10-01T00:00:00+00:00" } }), "daemon", "allow"],
-    ["always-allow-forward-unconfirmed", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: forwardSaved.grant, label: forwardSaved.label }] } }), "shell", "always-allow"],
-    ["always-allow-item", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: "a" }] } }), "shell", "always-allow"],
-    ["always-allow-repeat", changed(hello, { settings: { ...hello.settings, alwaysAllow: saved.concat(saved) } }), "shell", "always-allow"],
+    ["always-allow-forward-unconfirmed", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: forwardSaved.grant, label: forwardSaved.label }] } }), "shell", "setting-alwaysAllow"],
+    ["always-allow-item", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: "a" }] } }), "shell", "setting-alwaysAllow"],
+    ["always-allow-repeat", changed(hello, { settings: { ...hello.settings, alwaysAllow: saved.concat(saved) } }), "shell", "setting-alwaysAllow"],
     ["cancel-shape", changed(cancel, { digest: confirm.digest }), "shell", "shape-cancel"],
     ["memory-confirm-shape", changed(memoryConfirm, { extra: true }), "shell", "shape-memory-intent"],
     ["memory-confirm-id", changed(memoryConfirm, { id: "bad" }), "shell", "memory-intent"],
@@ -481,32 +496,32 @@ const cases = [
     ["dictation-text-nul", changed(stopReply, { data: { text: "a\u0000b" } }), "shell", "dictation-text"],
     ["dictation-start-args", changed(request, { kind: "dictation.start", args: ["text"] }), "daemon", "request-args"],
     ["dictation-start-data", changed(reply, { kind: "dictation.start", data: { text: "words" } }), "shell", "reply-data"],
-    ["task-terminal", changed(hello, { settings: { ...hello.settings, taskTerminal: "kitty" } }), "shell", "task-terminal"],
+    ["task-terminal", changed(hello, { settings: { ...hello.settings, taskTerminal: "kitty" } }), "shell", "setting-taskTerminal"],
     ["sounds-type", changed(hello, { settings: { ...hello.settings, sounds: "true" } }), "shell", "sounds"],
     ["dictation-setting-type", changed(hello, { settings: { ...hello.settings, dictation: [""] } }), "shell", "dictation-setting"],
     ["dictation-setting-step", changed(hello, { settings: { ...hello.settings, dictation: "brain=dictation-device" } }), "shell", "dictation-setting"],
-    ["cloud-vision", changed(hello, { settings: { ...hello.settings, cloudVision: "sometimes" } }), "shell", "cloud-vision"],
+    ["cloud-vision", changed(hello, { settings: { ...hello.settings, cloudVision: "sometimes" } }), "shell", "setting-cloudVision"],
     ...["sometimes", null, true, 1].map(memoryNotes => ["memory-notes-" + memoryNotes,
-        changed(hello, { settings: { ...hello.settings, memoryNotes } }), "shell", "memory-notes"]),
+        changed(hello, { settings: { ...hello.settings, memoryNotes } }), "shell", "setting-memoryNotes"]),
     ["missing-memory-notes", changed(hello, { settings: { ...hello.settings, memoryNotes: undefined } }), "shell", "shape-settings"],
-    ["voice-provider", changed(hello, { settings: { ...hello.settings, voiceProvider: "other" } }), "shell", "voice-settings"],
-    ["live-account-type", changed(hello, { settings: { ...hello.settings, voiceAccount: true } }), "shell", "voice-settings"],
-    ["live-account-control", changed(hello, { settings: { ...hello.settings, voiceAccount: "key\n" } }), "shell", "voice-settings"],
-    ["live-account-size", changed(hello, { settings: { ...hello.settings, voiceAccount: "x".repeat(201) } }), "shell", "voice-settings"],
-    ["home-type", changed(hello, { settings: { ...hello.settings, home: 7 } }), "shell", "home-setting"],
-    ["home-control", changed(hello, { settings: { ...hello.settings, home: "~/Jarvis\n" } }), "shell", "home-setting"],
-    ["home-size", changed(hello, { settings: { ...hello.settings, home: "x".repeat(4097) } }), "shell", "home-setting"],
-    ["model-type", changed(hello, { settings: { ...hello.settings, model: 7 } }), "shell", "shape-settings"],
-    ["effort-type", changed(hello, { settings: { ...hello.settings, effort: true } }), "shell", "shape-settings"],
-    ["fallbacks-type", changed(hello, { settings: { ...hello.settings, fallbacks: {} } }), "shell", "fallbacks"],
-    ["fallbacks-shape", changed(hello, { settings: { ...hello.settings, fallbacks: [{ name: "one", brain: "b" }] } }), "shell", "shape-fallback"],
-    ["fallbacks-model-type", changed(hello, { settings: { ...hello.settings, fallbacks: [{ name: "one", brain: "b", model: 7 }] } }), "shell", "fallbacks"],
+    ["voice-provider", changed(hello, { settings: { ...hello.settings, voiceProvider: "other" } }), "shell", "setting-voiceProvider"],
+    ["live-account-type", changed(hello, { settings: { ...hello.settings, voiceAccount: true } }), "shell", "setting-voiceAccount"],
+    ["live-account-control", changed(hello, { settings: { ...hello.settings, voiceAccount: "key\n" } }), "shell", "setting-voiceAccount"],
+    ["live-account-size", changed(hello, { settings: { ...hello.settings, voiceAccount: "x".repeat(201) } }), "shell", "setting-voiceAccount"],
+    ["home-type", changed(hello, { settings: { ...hello.settings, home: 7 } }), "shell", "setting-home"],
+    ["home-control", changed(hello, { settings: { ...hello.settings, home: "~/Jarvis\n" } }), "shell", "setting-home"],
+    ["home-size", changed(hello, { settings: { ...hello.settings, home: "x".repeat(4097) } }), "shell", "setting-home"],
+    ["model-type", changed(hello, { settings: { ...hello.settings, model: 7 } }), "shell", "setting-model"],
+    ["effort-type", changed(hello, { settings: { ...hello.settings, effort: true } }), "shell", "setting-effort"],
+    ["fallbacks-type", changed(hello, { settings: { ...hello.settings, fallbacks: {} } }), "shell", "setting-fallbacks"],
+    ["fallbacks-shape", changed(hello, { settings: { ...hello.settings, fallbacks: [{ name: "one", brain: "b" }] } }), "shell", "setting-fallbacks"],
+    ["fallbacks-model-type", changed(hello, { settings: { ...hello.settings, fallbacks: [{ name: "one", brain: "b", model: 7 }] } }), "shell", "setting-fallbacks"],
     ["missing-cloud-vision", changed(hello, { settings: { ...hello.settings, cloudVision: undefined } }), "shell", "shape-settings"],
-    ["private-windows-type", changed(hello, { settings: { ...hello.settings, privateWindows: ["bitwarden"] } }), "shell", "private-windows"],
-    ["private-windows-control", changed(hello, { settings: { ...hello.settings, privateWindows: "bitwarden\nvault" } }), "shell", "private-windows"],
-    ["private-windows-size", changed(hello, { settings: { ...hello.settings, privateWindows: "a".repeat(1025) } }), "shell", "private-windows"],
+    ["private-windows-type", changed(hello, { settings: { ...hello.settings, privateWindows: ["bitwarden"] } }), "shell", "setting-privateWindows"],
+    ["private-windows-control", changed(hello, { settings: { ...hello.settings, privateWindows: "bitwarden\nvault" } }), "shell", "setting-privateWindows"],
+    ["private-windows-size", changed(hello, { settings: { ...hello.settings, privateWindows: "a".repeat(1025) } }), "shell", "setting-privateWindows"],
     ["missing-task-terminal", changed(hello, { settings: { ...hello.settings, taskTerminal: undefined } }), "shell", "shape-settings"],
-    ["cloned-voice-type", changed(hello, { settings: { ...hello.settings, clonedVoice: "on" } }), "shell", "cloned-voice"],
+    ["cloned-voice-type", changed(hello, { settings: { ...hello.settings, clonedVoice: "on" } }), "shell", "setting-clonedVoice"],
     ["task-stop-shape", changed(taskStop, { task: undefined }), "shell", "shape-task-stop"],
     ["task-stop-id", changed(taskStop, { task: "../home" }), "shell", "task-id"],
     ["tui-state-direction", JSON.stringify(tuiState), "daemon", "direction-tui-state"],
@@ -533,6 +548,25 @@ function rejected(logic, row) {
     assert.throws(() => logic.accept(row[1], row[2]), { message: "jarvis: protocol=" + row[3] }, row[0]);
 }
 for (const row of cases) rejected(Protocol, row);
+// A hello refused for one plugin setting's value names that setting: the one
+// key the row changed from the accepted hello's settings. The service names
+// it to the user. A refusal of the hello's shape names no setting.
+const namedSettings = new Set();
+for (const [label, line, direction, reason] of cases) {
+    let message = null;
+    try { message = JSON.parse(line); } catch (error) { continue; }
+    if (message === null || message.type !== "hello" || direction !== "shell") continue;
+    const settings = message.settings === null || typeof message.settings !== "object" ? {} : message.settings;
+    const changedKeys = Object.keys({ ...hello.settings, ...settings })
+        .filter(key => JSON.stringify(hello.settings[key]) !== JSON.stringify(settings[key]));
+    let refusal = null;
+    try { Protocol.accept(line, direction); } catch (error) { refusal = error; }
+    const named = Protocol.refusedSetting(refusal.message);
+    assert.deepEqual(named === "" ? [] : [named], reason.startsWith("setting-") ? changedKeys : [], label + ": the refused setting");
+    if (named !== "") namedSettings.add(named);
+}
+for (const setting of ["fallbacks", "voiceProvider", "voiceAccount", "microphone"])
+    assert.ok(namedSettings.has(setting), setting + ": a refusal row names it");
 // Fault rows publish beside the existing rows, any keyed area's head word among them.
 function faultRows(logic) {
     const faultList = { ...auditFailures, rows: [auditRow, faultRow, { ...faultRow, cause: "brain=provider-error", status: 500, category: "service", action: "stopped" },
@@ -902,8 +936,8 @@ try {
             'void message;', "indicator-shape"],
         ["indicator-bar", 'if (["gone", "present", "listening"].indexOf(message.bar) === -1) fail("bar-indicator");',
             'if (false) fail("bar-indicator");', "indicator-bar"],
-        ["hold-to-talk", 'if (typeof message.settings.holdToTalk !== "boolean") fail("hold-to-talk");',
-            'if (false) fail("hold-to-talk");', "hold-to-talk-null"],
+        ["hold-to-talk", 'if (typeof message.settings.holdToTalk !== "boolean") settingFail("holdToTalk");',
+            'if (false) settingFail("holdToTalk");', "hold-to-talk-null"],
         ["key-type", 'fail("key-" + shortcut);', ';', "key-type"],
         ["intent-direction", 'if (direction !== "shell") fail("direction-intent");',
             'if (false) fail("direction-intent");', "intent-direction"],
@@ -927,7 +961,7 @@ try {
         ["transcript-long", "message.text.length > TRANSCRIPT_CHARS", "false", "transcript-long"],
         ["transcript-control", "|| /[\\x00-\\x1f\\x7f]/.test(message.text)) fail", ") fail", "transcript-control"],
         ["transcript-rev", 'fail("transcript-rev");', ";", "transcript-rev"],
-        ["device-setting", 'fail("device-setting");', ';', "device-setting"],
+        ["device-setting", 'settingFail(setting);', ';', "device-setting"],
         ["devices-direction", 'if (direction !== "daemon") fail("direction-devices");', 'if (false) fail("direction-devices");', "devices-direction"],
         ["choices", 'if (!Array.isArray(values) || values.length > 32) fail("choices");',
             'if (false) fail("choices");', "choices"],
@@ -935,7 +969,7 @@ try {
         ["choice-duplicate", 'if (Object.prototype.hasOwnProperty.call(seen, choice.value)) fail("choice-duplicate");',
             'if (false) fail("choice-duplicate");', "choice-duplicate"],
         ["homes-direction", 'if (direction !== "daemon") fail("direction-homes");', 'if (false) fail("direction-homes");', "homes-direction"],
-        ["voice-setting", 'fail("voice-setting");', ';', "voice-setting"],
+        ["voice-setting", 'settingFail("voice");', ';', "voice-setting"],
         ["voices-direction", 'if (direction !== "daemon") fail("direction-voices");', 'if (false) fail("direction-voices");', "voices-direction"],
         ["voices-bound", 'message.voices.length > VOICES_MAX) fail("voices");', 'false) fail("voices");', "voices-bound"],
         ["voices-label", 'fail("voice");', ';', "voices-label"],
@@ -971,8 +1005,8 @@ try {
         ["settings-name", settingsKeys,
             "if (false) " + settingsKeys, "extra-setting"],
         ["brain-type", 'typeof message.settings.brain !== "string"', 'false', "brain-setting"],
-        ["model-type", 'typeof message.settings.model !== "string" || ', '', "model-type"],
-        ["effort-type", ' || typeof message.settings.effort !== "string"', '', "effort-type"],
+        ["model-type", 'if (typeof message.settings.model !== "string") settingFail("model");', '', "model-type"],
+        ["effort-type", 'if (typeof message.settings.effort !== "string") settingFail("effort");', '', "effort-type"],
         ["sounds-type", 'if (typeof message.settings.sounds !== "boolean") fail("sounds");', 'void message;', "sounds-type"],
         ["dictation-setting-type", 'if (typeof message.settings.dictation !== "string"', 'if (false', "dictation-setting-type"],
         ["dictation-setting-step", "/^(|speech=dictation-[a-z-]{1,40})$/", "/^(|[a-z]+=dictation-[a-z-]{1,40})$/", "dictation-setting-step"],
@@ -1018,14 +1052,14 @@ try {
         ["entry-fields", 'if (!printable(value.id, 1, FIELD_MAX) || !printable(value.name, 0, FIELD_MAX)', 'if (false', "reply-entry-name"],
         ["entry-terminal", 'if (withTerminal && typeof value.terminal !== "boolean") fail("entry");', ';', "reply-entry-terminal"],
         ["entry-duplicate", 'if (Object.prototype.hasOwnProperty.call(seen, entry.id)) fail("entry-duplicate");', ';', "reply-entry-duplicate"],
-        ["task-terminal", 'if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) fail("task-terminal");',
-            'if (false) fail("task-terminal");', "task-terminal"],
-        ["cloud-vision", 'if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) fail("cloud-vision");',
-            'if (false) fail("cloud-vision");', "cloud-vision"],
-        ["memory-notes", 'if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) fail("memory-notes");',
-            'if (false) fail("memory-notes");', "memory-notes-sometimes"],
-        ["cloned-voice", 'if (typeof message.settings.clonedVoice !== "boolean") fail("cloned-voice");',
-            'if (false) fail("cloned-voice");', "cloned-voice-type"],
+        ["task-terminal", 'if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) settingFail("taskTerminal");',
+            'if (false) settingFail("taskTerminal");', "task-terminal"],
+        ["cloud-vision", 'if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) settingFail("cloudVision");',
+            'if (false) settingFail("cloudVision");', "cloud-vision"],
+        ["memory-notes", 'if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) settingFail("memoryNotes");',
+            'if (false) settingFail("memoryNotes");', "memory-notes-sometimes"],
+        ["cloned-voice", 'if (typeof message.settings.clonedVoice !== "boolean") settingFail("clonedVoice");',
+            'if (false) settingFail("clonedVoice");', "cloned-voice-type"],
         ["voice-provider", '!["local", "realtime", "gemini", "elevenlabs"].includes(message.settings.voiceProvider)', "false", "voice-provider"],
         ["live-account-type", 'typeof message.settings.voiceAccount !== "string"', "false", "live-account-type"],
         ["live-account-control", "/^[^\\x00-\\x1f\\x7f]{0,200}$/", "/^[^]{0,200}$/", "live-account-control", 2],

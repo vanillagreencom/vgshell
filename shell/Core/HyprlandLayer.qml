@@ -275,7 +275,7 @@ Scope {
                 out.push({ id: c.id, dir: dirOf(c.id), error: "hyprland: permission rules of " + c.id + " skipped: already declared by " + c.heldBy });
         for (const section of sections)
             for (const refusal of section.padRefusals)
-                out.push({ id: section.id, dir: dirOf(section.id), error: "hyprland: pad " + (refusal.name === "" ? "list" : refusal.name) + " of " + section.id + " skipped: " + refusal.error });
+                out.push({ id: section.id, dir: dirOf(section.id), error: "hyprland: pad " + refusal.name + " of " + section.id + " skipped: " + refusal.error });
         for (const section of sections)
             for (const name of section.unknownKeys)
                 out.push({ id: section.id, dir: dirOf(section.id), error: "hyprland: shell.json keys." + name + " names no bind of " + section.id });

@@ -550,10 +550,11 @@ Singleton {
         return manifests[id].__loadUrl + "/" + entry.split("/").map(encodeURIComponent).join("/");
     }
 
-    // The settings plugin `id` receives from its plugins[] row, for a host
-    // that reads a plugin's settings for itself.
+    // The settings plugin `id` receives from its plugins[] row
+    // (PluginLogic.deliveredSettings), for a host that reads a plugin's
+    // settings for itself.
     function settingsOf(id) {
-        return has(id) ? Logic.settingsFor(Config.effective, manifests[id]) : {};
+        return has(id) ? Logic.deliveredSettings(Config.effective, manifests[id]).settings : {};
     }
 
     // The commands the last scan did not find, by owner: the core's and
@@ -622,7 +623,7 @@ Singleton {
     // schema and the rows its page draws of it, judged once with the
     // manifest (PluginLogic.fieldRows), the settings every instance of it
     // receives (its plugins[]
-    // row's, PluginLogic.settingsFor), its Keys rows, the label of its
+    // row's, PluginLogic.deliveredSettings), its Keys rows, the label of its
     // `secrets`, "" without, the guide its
     // Setup tab opens with (PluginLogic.setupGuideRow), its setup
     // screens (PluginLogic.listedTuis), its Open surface
@@ -634,7 +635,8 @@ Singleton {
     // monitor rules (buildRefusal), each failed build of one of its kinds,
     // once per cause, then each problem the Hyprland layer reports for it,
     // then each of its launcher rows another plugin listed first, then each
-    // of its idle stages skipped. `idleFields` holds what the editor of each
+    // of its idle stages skipped, then each stored setting it does not
+    // receive (PluginLogic.deliveredSettings). `idleFields` holds what the editor of each
     // field row with an `idleStage` reads (IdleRegistry.settingFields): a
     // reference row's, another owner's, and an own row's while the stage's
     // resolved owner is this plugin. An own row of a stage another declarer
@@ -668,7 +670,9 @@ Singleton {
                 if (conflict.plugin === id) errors.push(menuConflictText(conflict));
             for (const problem of idleProblems)
                 if (problem.plugin === id) errors.push(problem.error);
-            const settings = Logic.settingsFor(config, m);
+            const delivered = Logic.deliveredSettings(config, m);
+            for (const line of delivered.withheld) errors.push(line);
+            const settings = delivered.settings;
             return {
                 id: id,
                 name: m.name,

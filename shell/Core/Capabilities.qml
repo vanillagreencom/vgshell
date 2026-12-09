@@ -517,7 +517,8 @@ Singleton {
 
     // The user's choice of VALUE for plugin ID's field KEY on its Settings
     // page: written as Plugins.setSetting writes it, then, when the write is `ok`
-    // and changed the field's effective value, handed to the plugin's
+    // and changed the field's effective value, the one the plugin receives
+    // (PluginLogic.deliveredSettings), handed to the plugin's
     // choice handler (PluginStatus.handleChoice) with the value it
     // replaced. Config.writeUser publishes the effective settings before it
     // answers, so the handler reads the new value in `shell.settings`. Only
@@ -525,10 +526,10 @@ Singleton {
     // migration or a write through configure.set starts nothing.
     function managerChoose(id, key, value) {
         const manifest = typeof id === "string" && Registry.has(id) ? Registry.manifests[id] : null;
-        const before = manifest === null ? undefined : Logic.settingsFor(Config.effective, manifest)[key];
+        const before = manifest === null ? undefined : Logic.deliveredSettings(Config.effective, manifest).settings[key];
         const reply = Plugins.setSetting(id, key, value);
         if (reply !== "ok") return reply;
-        const after = Logic.settingsFor(Config.effective, manifest)[key];
+        const after = Logic.deliveredSettings(Config.effective, manifest).settings[key];
         if (JSON.stringify(after) !== JSON.stringify(before)) PluginStatus.chosen(id, key, after, before);
         return reply;
     }

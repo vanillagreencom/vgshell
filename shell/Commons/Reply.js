@@ -62,13 +62,13 @@ var MESSAGES = [
     [/^hyprland: (.+) for (\S+):\S+ skipped: already bound by ([^:\s]+)(?::\S+)?$/, shortcutProblem],
     [/^hyprland: appearance declaration ignored for \S+: already owned by .+$/, "Another plugin controls the window appearance. Turn off that plugin to use this one."],
     [/^hyprland: .+ for \S+:\S+ skipped: already set by .+$/, "Another plugin controls this setting. Turn off that plugin to use this one."],
-    [/^hyprland: \S+ for \S+:\S+ skipped: want=(?:number|string|boolean|whole-number|one-of-presets|one-of:.+|at-(?:least|most):-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|characters:.+|datetime-format reason=(?:empty|multiline|too-long|unclosed-quote|no-field))$/, "A saved setting is invalid. Choose another value."],
+    [/^hyprland: \S+ for \S+:\S+ skipped: want=(?:whole-number|characters:.+)$/, "A saved setting is invalid. Choose another value."],
     [/^hyprland: shell\.json keys\.\S+ names no bind of \S+$/, "VGS ignored a saved shortcut that this plugin no longer supports."],
     [/^hyprland: pad \S+ of \S+ skipped: class=\S+ held by pad \S+$/, "Two pads use the same window class. Give each pad its own window class."],
     [/^hyprland: pad \S+ of \S+ skipped: class=.+ want=.+$/, "A pad's window class is not an app-id. Use letters, digits, dots, dashes and underscores."],
-    [/^hyprland: pad list of \S+ skipped: setting \S+ .+$/, "A saved pad is invalid. Change it or remove it."],
     [/^hyprland: pads of \S+ skipped: already defined by \S+$/, "Another plugin holds the pads. Turn off that plugin to use this one."],
-    [/^menu: \S+ for \S+ skipped: already listed by \S+$/, "Another plugin adds this launcher row. Turn off that plugin to use this one."]
+    [/^menu: \S+ for \S+ skipped: already listed by \S+$/, "Another plugin adds this launcher row. Turn off that plugin to use this one."],
+    [/^settings: (\S+) of (\S+) withheld: .+$/, withheldSetting]
 ];
 
 // HyprlandLayer's diagnostic carries ids, while the manager inventory
@@ -88,6 +88,16 @@ function shortcutProblem(match, plugins, shortcutText) {
 function idleOwnerOff(match, plugins) {
     const owner = (plugins || []).find(function (plugin) { return plugin.id === match[2]; });
     return "Turn on " + (owner === undefined ? "the plugin that " + SettingValues.IDLE_STAGE_TEXT[match[1]].owner : owner.name) + " to change this time.";
+}
+
+// A stored value PluginLogic.deliveredSettings withheld: the setting's
+// label from the manager inventory's schema, with a link to its field. A
+// setting no Settings field draws has neither.
+function withheldSetting(match, plugins) {
+    const plugin = (plugins || []).find(function (row) { return row.id === match[2]; });
+    const entry = plugin === undefined || plugin.schema === undefined ? undefined : plugin.schema[match[1]];
+    if (entry === undefined) return "VGS cannot use a saved setting of this plugin. It uses the default value.";
+    return "VGS cannot use the saved value of " + entry.label + ". It uses the default value.\n[Change " + entry.label + "](page:" + match[2] + "/Settings/" + match[1] + ")";
 }
 
 function pageOpenProblem(match, plugins, shortcutText, destination) {
