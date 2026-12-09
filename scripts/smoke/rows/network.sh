@@ -325,7 +325,7 @@ net_widget_click() { rest_pointer && click_centre "$(bar_key)" vgs.network; }
 net_hotspot_view() { # HOST TYPE OBJECT PROPERTY
   ipc smoke readMatchingDescendant "$1" vgs.network "$2" objectName "network-hotspot-$3" "$4"
 }
-net_hotspot_checked() { net_hotspot_view panel Checkbox toggle checked; }
+net_hotspot_checked() { net_hotspot_view panel Switch toggle checked; }
 net_hotspot_has_reason() {
   net_snapshot | py_reply 'import json,sys; print(bool(json.load(sys.stdin).get("network", {}).get("hotspot", {}).get(sys.argv[1])))' "$1"
 }
@@ -344,10 +344,10 @@ print("leaked" if any("hotspot-smoke-fixture-password" in entry for entry in ent
 net_hotspot_exercise() {
   expect "the hotspot uses the prepared interface reading" ok net_hotspot_step ready configured
   net_widget_click || { fail "the hotspot flyout did not open"; return 1; }
-  expect_poll "the Hotspot checkbox starts off" false net_hotspot_checked
-  expect_poll "the Hotspot checkbox can open Settings" true net_hotspot_view panel Checkbox toggle enabled
-  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the Hotspot checkbox could not be pressed"; return 1; }
-  expect_poll "the checkbox with no saved profile opens the name field" true net_hotspot_view window TextField name activeFocus
+  expect_poll "the Hotspot switch starts off" false net_hotspot_checked
+  expect_poll "the Hotspot switch can open Settings" true net_hotspot_view panel Switch toggle enabled
+  net_switch_click network-hotspot-toggle || { fail "the Hotspot switch could not be pressed"; return 1; }
+  expect_poll "the switch with no saved profile opens the name field" true net_hotspot_view window TextField name activeFocus
   expect "opening the Hotspot group without credentials starts nothing" '[0, false, false, 0, true]' net_fixture hotspot-reading
   [[ $(net_hotspot_view window TextField name activeFocus) == true ]] || return 1
   # The Password field's info button takes the first Tab, as every Field
@@ -366,15 +366,15 @@ net_hotspot_exercise() {
 
   net_widget_click || { fail "the hotspot flyout did not reopen"; return 1; }
   expect_poll "the flyout reads the hotspot started in settings" true net_hotspot_checked
-  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the active Hotspot checkbox could not be pressed"; return 1; }
-  expect_poll "the checkbox stops only the hotspot profile" '[1, true, false, 1, true]' net_fixture hotspot-reading
-  expect_poll "the checkbox reads the stopped hotspot" false net_hotspot_checked
-  expect_poll "the stopped Hotspot checkbox can use the saved credentials" true net_hotspot_view panel Checkbox toggle enabled
-  net_dropdown_click itemGeometry Checkbox Hotspot || { fail "the saved Hotspot checkbox could not be pressed"; return 1; }
-  expect_poll "the checkbox starts the same saved profile" '[1, true, true, 2, true]' net_fixture hotspot-reading
-  expect_poll "the checkbox reads the restarted hotspot" true net_hotspot_checked
+  net_switch_click network-hotspot-toggle || { fail "the active Hotspot switch could not be pressed"; return 1; }
+  expect_poll "the switch stops only the hotspot profile" '[1, true, false, 1, true]' net_fixture hotspot-reading
+  expect_poll "the switch reads the stopped hotspot" false net_hotspot_checked
+  expect_poll "the stopped Hotspot switch can use the saved credentials" true net_hotspot_view panel Switch toggle enabled
+  net_switch_click network-hotspot-toggle || { fail "the saved Hotspot switch could not be pressed"; return 1; }
+  expect_poll "the switch starts the same saved profile" '[1, true, true, 2, true]' net_fixture hotspot-reading
+  expect_poll "the switch reads the restarted hotspot" true net_hotspot_checked
   net_expect_fixture "NetworkManager stops the hotspot outside the shell" hotspot-drop || return 1
-  expect_poll "the checkbox follows an external NetworkManager stop" false net_hotspot_checked
+  expect_poll "the switch follows an external NetworkManager stop" false net_hotspot_checked
   expect_poll "the settings button also follows NetworkManager's stop" '"Start"' net_hotspot_view window Button action text
   expect "the hotspot sees a single-radio card" ok net_hotspot_step ready single-radio
   expect_poll "the station drop warning is available before start" True net_hotspot_has_reason warning
@@ -385,7 +385,7 @@ net_hotspot_exercise() {
   expect_poll "the Settings group shows the firewall restriction" true net_hotspot_view window Label warning visible
   expect_poll "the flyout shows the firewall restriction" true net_hotspot_view panel Label warning visible
   expect_poll "the Settings Start button is disabled for the firewall refusal" false net_hotspot_view window Button action enabled
-  expect_poll "the flyout checkbox is disabled for the firewall refusal" false net_hotspot_view panel Checkbox toggle enabled
+  expect_poll "the flyout switch is disabled for the firewall refusal" false net_hotspot_view panel Switch toggle enabled
   expect "the firewall refusal keeps the hotspot stopped" '[1, true, false, 2, true]' net_fixture hotspot-reading
 }
 # The password prompt of the view HOST holds: whether its dialog shows,
@@ -413,19 +413,22 @@ net_dropdown_click() {
   hover "$((x + 1))" "$y" && click "$x" "$y"
 }
 net_dropdown_button() { net_dropdown_click itemGeometry Button "$1"; }
+# net_switch_click NAME: press the dropdown's header switch whose objectName
+# is NAME; Hotspot and Wi-Fi are both Switches with no text of their own.
+net_switch_click() { net_dropdown_click namedGeometry Switch "$1"; }
 # net_scrim_covers: `covers` while the shown Scrim's box is the dropdown
 # Surface's, its header and footer included, else `partial` with both boxes.
 net_scrim_covers() { ipc smoke descendantGeometry panel vgs.network | py_reply 'import json,sys
 items=json.load(sys.stdin); box=lambda t: next((i["box"] for i in items if i["type"]==t and i["visible"]), None)
 print("covers" if box("Scrim") is not None and box("Scrim")==box("Surface") else "partial scrim=%s surface=%s" % (box("Scrim"), box("Surface")))'; }
-# net_scrim_click LABEL READER TYPE TEXT: Tab moves the dialog's focus to
+# net_scrim_click LABEL CLICK ARGS...: Tab moves the dialog's focus to
 # Cancel, then a real click on that dropdown control lands on the scrim,
 # which hands the focus back to the field: the click arrived, and the
 # control under it changed nothing and took no focus.
 net_scrim_click() {
   type_keys -k Tab
   expect_poll "$1: Tab moves the focus to Cancel" '{"masked":true,"length":7,"focused":false}' ipc smoke networkField panel
-  net_dropdown_click "${@:2}" || fail "$1: the click failed"
+  "${@:2}" || fail "$1: the click failed"
   expect_poll "$1: the scrim hands the focus back to the field" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField panel
   expect "$1: the dialog keeps the focus" '[true, true]' net_dialog_focus panel
   expect "$1: Wi-Fi stays on" True net_radio
@@ -796,7 +799,7 @@ device_reply iw 0 $'Interface vgs-ap0\n\ttype AP\n\twiphy 0' dev vgs-ap0 info
 # iw 6.17 link.c prints the MHz with its kHz offset.
 device_reply iw 0 $'Connected to 00:11:22:33:44:01 (on wlan0)\n\tfreq: 5180.0' dev wlan0 link
 if [[ $(net_shown window) == shown ]]; then
-  expect "System closes before the empty hotspot checkbox opens it" ok ipc shell hide window vgs.system
+  expect "System closes before the empty hotspot switch opens it" ok ipc shell hide window vgs.system
 fi
 net_hotspot_exercise || fail "the hotspot interaction did not complete"
 expect "the hotspot flyout closes after its checks" ok ipc shell hide panel vgs.network
@@ -1110,9 +1113,9 @@ expect "the focused field is the dialog's own" true ipc smoke activeFocusWithin 
 type_keys partial
 expect_poll "the dialog's field takes the typed text" '{"masked":true,"length":7,"focused":true}' ipc smoke networkField panel
 expect "the dim layer covers the whole dropdown, header and footer included" covers net_scrim_covers
-net_scrim_click "Wi-Fi switch" itemGeometry Switch ""
-net_scrim_click "Settings gear" labelledGeometry IconButton Settings
-net_scrim_click "Network settings" itemGeometry Button "Network settings"
+net_scrim_click "Wi-Fi switch" net_switch_click network-wifi-switch
+net_scrim_click "Settings gear" net_dropdown_click labelledGeometry IconButton Settings
+net_scrim_click "Network settings" net_dropdown_click itemGeometry Button "Network settings"
 expect "the header switch stays checked under the dialog" '{"checked": true, "enabled": true, "placed": true}' net_header
 expect "no click under the dialog opens System" hidden net_shown window
 net_expect_fixture "the list gains a network under the dialog" enterprise || return 1
@@ -1788,7 +1791,7 @@ net_reprompt "Scrim control" || return 1
 expect_poll "the scrim control's dialog shows" true net_dialog panel
 net_scrim_control="$(net_scrim_covers)" || net_scrim_control=unread
 expect "control: a scrim in the body leaves the header and footer undimmed" partial printf '%s\n' "${net_scrim_control%% *}"
-net_dropdown_click itemGeometry Switch "" || fail "the click on the scrim control's Wi-Fi switch failed"
+net_switch_click network-wifi-switch || fail "the click on the scrim control's Wi-Fi switch failed"
 expect_poll "control: the Wi-Fi switch over a body scrim turns Wi-Fi off" False net_radio
 expect "the scrim control restores Wi-Fi" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the scrim control's Wi-Fi is back on" True net_radio

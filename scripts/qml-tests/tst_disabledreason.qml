@@ -44,7 +44,7 @@ Item {
         Field { id: field; label: "Field"; width: 300; disabledReason: root.reason; Switch { id: fielded } }
     }
     Switch { id: unlocker; x: 320; text: "Unlocker"; disabledReason: root.unlockerReason; unlock: ({ label: "Sign in", run: () => { root.unlockerReason = ""; } }) }
-    Pane { id: pane; y: 420; width: 400; height: 120; title: "VPN"; switchShown: true; switchDisabledReason: root.reason; switchUnlock: root.step }
+    Pane { id: pane; y: 420; width: 400; height: 120; title: "VPN"; switches: [PaneSwitch { id: paneSwitch; name: "VPN"; disabledReason: root.reason; unlock: root.step }] }
 
     Component { id: spyComponent; SignalSpy {} }
 
@@ -98,7 +98,7 @@ Item {
                 { tag: "Button", control: button },
                 { tag: "IconButton", control: icon },
                 { tag: "Select", control: select },
-                { tag: "Pane switch", control: pane.headerSwitch },
+                { tag: "Pane switch", control: paneSwitch.control },
                 { tag: "Field switch", control: fielded }
             ];
         }
@@ -202,7 +202,7 @@ Item {
         // The reason is the control's accessible description while locked,
         // and only then.
         function test_a_locked_control_names_its_reason_to_assistive_technology() {
-            for (const control of [sw, box, toggle, button, icon, select, pane.headerSwitch])
+            for (const control of [sw, box, toggle, button, icon, select, paneSwitch.control])
                 compare(control.Accessible.description, root.reason, String(control));
             compare(free.Accessible.description, "");
             sw.disabledReason = "";
@@ -257,7 +257,7 @@ Item {
                 { tag: "Switch", control: sw, body: () => sw.contentItem.x + sw.contentItem.implicitWidth },
                 { tag: "Checkbox", control: box, body: () => box.contentItem.x + box.contentItem.implicitWidth },
                 { tag: "ToggleButton", control: toggle, body: () => toggle.background.x + toggle.background.width },
-                { tag: "Pane switch", control: pane.headerSwitch, body: () => pane.headerSwitch.indicator.x + pane.headerSwitch.indicator.width }
+                { tag: "Pane switch", control: paneSwitch.control, body: () => paneSwitch.control.indicator.x + paneSwitch.control.indicator.width }
             ];
         }
 
@@ -296,7 +296,7 @@ Item {
         // The mark ends on the pane's content edge, after the switch, with
         // the switch's track where it was beside a mark-less switch.
         function test_the_pane_header_holds_the_switch_and_its_mark() {
-            const header = pane.headerSwitch;
+            const header = paneSwitch.control;
             const mark = markOf(header);
             const end = mark.mapToItem(pane, mark.width, 0).x;
             compare(end, pane.contentInset + pane.contentWidth);

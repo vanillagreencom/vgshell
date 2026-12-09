@@ -17,7 +17,7 @@ Item {
     // again when the plugin's settings change.
     property var shell: null
     property bool opened: false
-    property Item initialFocus: layout.headerSwitch
+    property Item initialFocus: powerSwitch.control
 
     function open(payloadJson) { opened = true; power.problem = ""; }
     function close() { opened = false; }
@@ -65,11 +65,16 @@ Item {
         fitToContent: true
         maximumHeight: Theme.size.panel.maxHeight
         title: "Bluetooth"
-        switchShown: true
-        switchChecked: power.powerOn
-        switchEnabled: power.power !== null && power.power.canToggle
-        switchName: "Bluetooth"
-        onSwitchToggled: checked => power.setPower(checked)
+        switches: [
+            PaneSwitch {
+                id: powerSwitch
+                objectName: "bluetooth-power-switch"
+                name: "Bluetooth"
+                checked: power.powerOn
+                enabled: power.power !== null && power.power.canToggle
+                onToggled: checked => power.setPower(checked)
+            }
+        ]
 
         Callout {
             objectName: "bluetooth-power-problem"

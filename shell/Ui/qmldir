@@ -24,6 +24,7 @@ ToggleButton 1.0 controls/ToggleButton.qml
 SegmentedControl 1.0 controls/SegmentedControl.qml
 TileGroup 1.0 controls/TileGroup.qml
 Switch 1.0 controls/Switch.qml
+PaneSwitch 1.0 controls/PaneSwitch.qml
 Checkbox 1.0 controls/Checkbox.qml
 Radio 1.0 controls/Radio.qml
 Slider 1.0 controls/Slider.qml

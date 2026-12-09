@@ -909,8 +909,10 @@ Item {
         }
         function test_tailscale_stopping_leaves_the_chooser(data) {
             const body = find(panel, item => item.focusExitRow !== undefined);
-            const frame = find(panel, item => item.headerSwitch !== undefined);
+            const frame = find(panel, item => item.switches !== undefined);
             verify(body !== null && frame !== null);
+            const connect = Array.from(frame.switches).find(entry => entry.objectName === "tailscale-switch");
+            verify(connect !== undefined, "the pane names the Tailscale switch");
             named("tailscale-exit-row").forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(panel.view, "exit-nodes");
@@ -926,11 +928,11 @@ Item {
                 const state = { stage: stage, state: stub.status.values.tailscale.state,
                     checkingSetup: stub.status.values.tailscale.checkingSetup,
                     writable: stub.status.values.tailscale.writable, lockReason: body.lockReason,
-                    view: panel.view, headerPresent: frame.headerSwitch !== null,
-                    headerEnabled: frame.headerSwitch !== null && frame.headerSwitch.enabled,
-                    headerVisible: frame.headerSwitch !== null && frame.headerSwitch.visible,
+                    view: panel.view, headerPresent: connect.control !== null,
+                    headerEnabled: connect.control !== null && connect.control.enabled,
+                    headerVisible: connect.control !== null && connect.control.visible,
                     bodyVisible: body.visible, bodyFocused: current === body,
-                    headerFocused: current !== null && current === frame.headerSwitch, searchFocused: search.activeFocus,
+                    headerFocused: current !== null && current === connect.control, searchFocused: search.activeFocus,
                     chooserFocused: chooser.activeFocus,
                     focusText: current === null ? null : current.text,
                     focusName: current === null ? null : current.Accessible.name };
@@ -951,7 +953,7 @@ Item {
             snapshot("ready-after-handoff");
             console.info("tailscale-stop-focus-trace " + JSON.stringify({ tag: data.tag, states: trace }));
 
-            const header = frame.headerSwitch;
+            const header = connect.control;
             verify(header !== null, "the stopped main view shows its header switch");
             const expected = data.checking ? body : header;
             compare(landed, expected, "the declared access state selects the exact main target");

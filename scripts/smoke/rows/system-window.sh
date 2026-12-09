@@ -116,9 +116,17 @@ sys_search() { ipc smoke readDescendant window vgs.system TextField text; }
 # The label of the item that holds the window's keyboard focus: a text
 # field's text, or its placeholder while it is empty.
 sys_focus() { ipc smoke focused window vgs.system | py_reply 'import json,sys; r=json.load(sys.stdin); print(r[1] if isinstance(r, list) else r)'; }
-# Whether each Show in bar switch draws: its text shows only while it does.
-sys_switch() { ipc smoke itemTexts window vgs.system Switch | py_reply 'import json,sys; print(json.dumps([t != [] for t in json.load(sys.stdin)]))'; }
-sys_switch_checked() { ipc smoke readDescendant window vgs.system Switch checked; }
+# Whether the Show in bar switch the detail's Pane draws shows, and its state.
+sys_switch() { ipc smoke readMatchingDescendant window vgs.system Switch objectName system-show-in-bar visible; }
+sys_switch_checked() { ipc smoke readMatchingDescendant window vgs.system Switch objectName system-show-in-bar checked; }
+sys_switch_click() {
+  local rect x y
+  rect="$(ipc smoke namedWindowGeometry window vgs.system Switch system-show-in-bar)" || return 1
+  [[ $rect == \[* ]] || { echo "sys_switch_click: no Show in bar switch: $rect" >&2; return 1; }
+  read -r x y < <(at_centre "window:System Settings" "$rect") || return 1
+  hover "$((x + 1))" "$y" || return $?
+  click "$x" "$y"
+}
 sys_payload() { ipc smoke readInstance window "$1" payload; }
 # Real Item parent links from the mounted fixture up to its nearest Pane:
 # the bar is in the footer when the Pane's child on that chain is its
@@ -255,7 +263,7 @@ expect_poll "the sidebar lists exactly the enabled sections under their groups i
 expect_poll "{} with nothing remembered mounts the first section" '["acme.pane-net"]' window_panes
 expect "the first section receives an empty payload" '"{}"' sys_payload acme.pane-net
 expect_poll "{} opens with the keyboard in the search field" "Search sections" sys_focus
-expect "a section with no bar widget offers no Show in bar" '[false]' sys_switch
+expect "a section with no bar widget offers no Show in bar" false sys_switch
 geometry expect_poll "a section taller than the room grows the page, which scrolls it" fits sys_pane_fits acme.pane-net
 app_window_rows "System Settings" vgs.system
 
@@ -385,14 +393,14 @@ expect_poll "the selection stays on Pane as Pane Off leaves" 2 sys_current
 
 # Show in bar: offered to a section with a widget, a click on the drawn
 # switch places and removes that widget through panes.setPlaced.
-expect_poll "a section with a bar widget offers Show in bar" '[true]' sys_switch
+expect_poll "a section with a bar widget offers Show in bar" true sys_switch
 expect_poll "the fixture widget starts in the bar" True widget_placed acme.pane
 expect "Show in bar reads the widget placed" true sys_switch_checked
-click_in "window:System Settings" window vgs.system Switch "Show in bar" || fail "the click on Show in bar failed"
+sys_switch_click || fail "the click on Show in bar failed"
 expect_poll "the fixture widget leaves the bar" False widget_placed acme.pane
 expect_poll "Show in bar follows the removal" false sys_switch_checked
 expect "the fixture stays enabled once unplaced" True plugin_enabled acme.pane
-click_in "window:System Settings" window vgs.system Switch "Show in bar" || fail "the second click on Show in bar failed"
+sys_switch_click || fail "the second click on Show in bar failed"
 expect_poll "the fixture widget returns to the bar" True widget_placed acme.pane
 expect_poll "Show in bar follows the placement" true sys_switch_checked
 

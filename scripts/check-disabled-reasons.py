@@ -15,7 +15,7 @@ the module's own files: a component the module exports whose root object
 declares `property string <prefix>disabledReason`, the first letter of
 `disabledReason` upper case after a prefix, pairs it with
 `<prefix>enabled` the same way, so Switch pairs `disabledReason` with
-`enabled` and Pane `switchDisabledReason` with `switchEnabled`. A
+`enabled` and PaneSwitch `disabledReason` with `enabled`. A
 component whose root type is one of those takes its pairs, as IconButton
 takes Button's. A type names a qs.Ui component unqualified, or qualified
 with the alias its file's `import qs.Ui as <alias>` binds; `T.Button`
@@ -45,7 +45,7 @@ from qml_source import Unreadable, blank_comments, source_texts
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 # The members the reader must find, each with the enable property it pairs.
-REQUIRED = {"Switch": "enabled", "Pane": "switchEnabled"}
+REQUIRED = {"Switch": "enabled", "PaneSwitch": "enabled"}
 UI_ALIAS = re.compile(r"^\s*import\s+qs\.Ui(?:\s+[\d.]+)?\s+as\s+(\w+)\s*$", re.M)
 REASON = re.compile(r"(?:^|[;\n])\s*property\s+string\s+(?:(\w*?)(D)|(d))isabledReason\s*(?::|;|\n|$)")
 

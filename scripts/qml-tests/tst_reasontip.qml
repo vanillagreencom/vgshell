@@ -220,11 +220,15 @@ Item {
             id: headerPane
             anchors.fill: parent
             title: "VPN"
-            switchShown: true
-            switchChecked: true
-            switchName: header.named ? "Tailscale" : "VPN"
-            switchDisabledReason: "Sign in as the administrator to change this switch."
-            switchUnlock: ({ label: "Let my login control Tailscale", run: () => {} })
+            switches: [
+                PaneSwitch {
+                    id: headerEntry
+                    name: header.named ? "Tailscale" : "VPN"
+                    checked: true
+                    disabledReason: "Sign in as the administrator to change this switch."
+                    unlock: ({ label: "Let my login control Tailscale", run: () => {} })
+                }
+            ]
 
             Column {
                 width: headerPane.contentWidth
@@ -245,10 +249,14 @@ Item {
             id: repeatedPane
             anchors.fill: parent
             title: "VPN"
-            switchShown: true
-            switchName: "Tailscale"
-            switchDisabledReason: "The administrator holds Tailscale until you choose Let my login control Tailscale."
-            switchUnlock: ({ label: "Let my login control Tailscale", run: () => {} })
+            switches: [
+                PaneSwitch {
+                    id: repeatedSwitch
+                    name: "Tailscale"
+                    disabledReason: "The administrator holds Tailscale until you choose Let my login control Tailscale."
+                    unlock: ({ label: "Let my login control Tailscale", run: () => {} })
+                }
+            ]
             // The flyout draws the state line as the title's subtitle
             // (vgs.tailscale Panel.qml).
             subtitle: [Label { id: repeatedState; width: repeatedPane.headerWidth; text: repeatedBody.tailscale.text; wrapMode: Text.Wrap }]
@@ -376,21 +384,21 @@ Item {
                 tip.shown = false;
                 tryCompare(tip, "opened", false);
             }
-            if (headerPane.headerSwitch !== null) {
-                const tip = reasonTip(headerPane.headerSwitch);
+            if (headerEntry.control !== null) {
+                const tip = reasonTip(headerEntry.control);
                 if (tip !== null) {
                     tip.shown = false;
                     tryCompare(tip, "opened", false);
                 }
             }
-            const repeatedTip = reasonTip(repeatedPane.headerSwitch);
+            const repeatedTip = reasonTip(repeatedSwitch.control);
             if (repeatedTip !== null) {
                 repeatedTip.shown = false;
                 tryCompare(repeatedTip, "opened", false);
             }
             header.visible = false;
             header.named = true;
-            headerPane.switchDisabledReason = "Sign in as the administrator to change this switch.";
+            headerEntry.disabledReason = "Sign in as the administrator to change this switch.";
             narrow.visible = false;
             marked.visible = false;
             iconed.visible = false;
@@ -548,7 +556,7 @@ Item {
         // stops and the switch it covers, and whether it leaves the
         // content box.
         function headerFaults(place) {
-            const control = headerPane.headerSwitch;
+            const control = headerEntry.control;
             const labels = displayedTextItems(headerPane).filter(item => displayedText(item) === "VPN" || displayedText(item) === "Tailscale").map(item => displayedTextRenderer(item));
             const out = [];
             for (const label of labels.concat([headerState, headerHint]))
@@ -565,8 +573,8 @@ Item {
         // clear of, and the text wraps in the room the title leaves.
         function test_a_pane_switch_reason_covers_no_name_label_or_title() {
             header.visible = true;
-            const control = headerPane.headerSwitch;
-            verify(headerPane.switchLabelShown, "the switch draws its name label");
+            const control = headerEntry.control;
+            verify(control.parent.labelShown, "the switch draws its name label");
             const tip = openReason(control);
             const place = placedBox(tip);
             compare(headerFaults(place), [], "the reason's place " + JSON.stringify(place));
@@ -590,10 +598,10 @@ Item {
             request.open("GET", Qt.resolvedUrl("../../themes/" + data.theme + "/theme.json"), false);
             request.send();
             compare(UnitTheme.override(JSON.parse(request.responseText).tokens), "ok");
-            headerPane.switchDisabledReason = "The administrator holds Tailscale until you choose Let my login control Tailscale.";
+            headerEntry.disabledReason = "The administrator holds Tailscale until you choose Let my login control Tailscale.";
             header.visible = true;
             verify(renderedFrame(header));
-            const tip = openReason(headerPane.headerSwitch);
+            const tip = openReason(headerEntry.control);
             const titleOwner = displayedTextItems(headerPane).find(item => displayedText(item) === "VPN");
             const title = titleOwner === undefined ? undefined : displayedTextRenderer(titleOwner);
             verify(title !== undefined, "the header draws its title");
@@ -613,8 +621,8 @@ Item {
         function test_a_pane_switch_with_no_label_keeps_its_own_box() {
             header.named = false;
             header.visible = true;
-            const control = headerPane.headerSwitch;
-            verify(!headerPane.switchLabelShown, "the switch draws no name label");
+            const control = headerEntry.control;
+            verify(!control.parent.labelShown, "the switch draws no name label");
             compare(control.lock.reasonBox, Qt.rect(0, 0, control.width, control.height));
             compare(control.lock.reasonWidth, Theme.tooltip.maxWidth);
             const tip = openReason(control);
@@ -635,7 +643,7 @@ Item {
             const repeatedHint = descendants(repeatedBody).find(item => item.objectName === "tailscale-setup-hint");
             const repeatedAction = descendants(repeatedBody).find(item => item.objectName === "tailscale-setup");
             compare(repeatedHint.opacity, 1);
-            const control = repeatedPane.headerSwitch;
+            const control = repeatedSwitch.control;
             const tip = openReason(control);
             const place = placedBox(tip);
             compare(tip.scene.obstacles.reduce((sum, each) => sum + overlap(place, each), 0), 0);

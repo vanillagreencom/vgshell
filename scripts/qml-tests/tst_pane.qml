@@ -304,7 +304,7 @@ Item {
                     container: "panel"
                     fitToContent: true
                     title: "Network"
-                    switchShown: true
+                    switches: [PaneSwitch { name: "Network" }]
                     Item { width: titledPane.contentWidth; height: 20 }
                 }
             }
@@ -560,7 +560,7 @@ Item {
             compare(label.role, "h3");
             compare(label.mapToItem(made, 0, 0).x, made.contentInset);
             compare(label.y, label.topForCapCenter(titleRow(made).height));
-            compare(made.headerSwitch, null);
+            compare(pairs(made).length, 0);
             compare(made.headerHeight, titleRow(made).height);
             verify(body(made).mapToItem(made, 0, 0).y >= made.topPadding + made.headerHeight + made.headerGap, "the body starts below the title row");
             made.destroy();
@@ -574,26 +574,35 @@ Item {
             made.destroy();
         }
 
+        // The switch pairs the title row shows, left to right.
+        function pairs(of) { return titleRow(of).children[1].children.filter(child => child.paneSwitch !== undefined && child.visible); }
+        function pairLabel(pair) { return pair.children[0]; }
+        function switchPane(title, entries) {
+            return Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 320; container: "panel"; fitToContent: true; title: ' + JSON.stringify(title)
+                + '; property var toggles: []\nswitches: [' + entries.map(entry => 'PaneSwitch { ' + entry + '; onToggled: checked => toggles = toggles.concat([[name, checked]]) }').join(", ")
+                + ']\nItem { width: parent.width; height: 20 } }', root, "switchPane");
+        }
+
         function test_title_switch_sits_at_the_content_edge_and_keeps_its_binding() {
-            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 240; container: "panel"; fitToContent: true; title: "Bluetooth"; switchShown: true; property var toggles: []\nonSwitchToggled: checked => toggles = toggles.concat([checked])\nItem { width: parent.width; height: 20 } }', root, "titleSwitch");
-            const toggle = made.headerSwitch;
+            const made = switchPane("Bluetooth", ['name: "Bluetooth"']);
+            const entry = made.switches[0];
+            const toggle = entry.control;
             verify(toggle !== null && toggle.visible, "the switch shows");
+            compare(toggle.Accessible.name, "Bluetooth");
             compare(toggle.mapToItem(made, 0, 0).x + toggle.width, made.contentInset + made.contentWidth);
             compare(toggle.mapToItem(made, 0, 0).y + toggle.height / 2, made.contentInset + titleRow(made).height / 2);
             verify(titleLabel(made).width <= toggle.mapToItem(made, 0, 0).x - made.contentInset - Theme.stack.inline, "the title leaves the switch room");
             mouseClick(toggle);
-            compare(made.toggles, [true]);
+            compare(made.toggles, [["Bluetooth", true]]);
             compare(toggle.checked, false);
-            made.switchChecked = true;
+            entry.checked = true;
             compare(toggle.checked, true);
             made.destroy();
         }
 
-        function switchLabel(of) { return titleRow(of).children[2]; }
-
         // A switch that controls less than the title names says what it
         // controls at its left; one that controls the titled feature, or
-        // no switch at all, draws no label.
+        // one that does not show, draws no label.
         function test_switch_label_shows_only_when_the_switch_names_another_thing_data() {
             return [
                 { tag: "names another thing", title: "Network", name: "Wi-Fi", shown: true, labelled: true },
@@ -603,26 +612,85 @@ Item {
         }
 
         function test_switch_label_shows_only_when_the_switch_names_another_thing(data) {
-            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 240; container: "panel"; fitToContent: true\nItem { width: parent.width; height: 20 } }', root, "switchLabel");
-            made.title = data.title;
-            made.switchName = data.name;
-            made.switchShown = data.shown;
-            const label = switchLabel(made);
-            compare(label.visible, data.labelled);
-            if (data.labelled) {
-                const toggle = made.headerSwitch;
-                compare(label.text, data.name);
-                compare(label.role, "hint");
-                compare(label.x + label.width + Theme.stack.inline, toggle.mapToItem(titleRow(made), 0, 0).x);
-                verify(titleLabel(made).width <= label.x - Theme.stack.inline, "the title leaves the label room");
+            const made = switchPane(data.title, ['name: ' + JSON.stringify(data.name) + '; shown: ' + data.shown]);
+            const shown = pairs(made);
+            compare(shown.length, data.shown ? 1 : 0);
+            compare(made.switches[0].control === null, !data.shown);
+            if (data.shown) {
+                const label = pairLabel(shown[0]);
+                compare(label.visible, data.labelled);
+                if (data.labelled) {
+                    const toggle = made.switches[0].control;
+                    compare(label.text, data.name);
+                    compare(label.role, "hint");
+                    compare(label.mapToItem(titleRow(made), 0, 0).x + label.width + Theme.stack.inline, toggle.mapToItem(titleRow(made), 0, 0).x);
+                    verify(titleLabel(made).width <= label.mapToItem(titleRow(made), 0, 0).x - Theme.stack.inline, "the title leaves the label room");
+                }
             }
+            made.destroy();
+        }
+
+        // Every header switch is one pair drawn the same way, label then
+        // switch, each pair `stack.inline` from the next: the Network
+        // header's Hotspot and Wi-Fi.
+        function test_header_switches_draw_as_matching_label_and_switch_pairs() {
+            const made = switchPane("Network", ['name: "Hotspot"', 'name: "Wi-Fi"; checked: true']);
+            const shown = pairs(made);
+            compare(shown.length, 2);
+            const [hotspot, wifi] = made.switches;
+            const row = titleRow(made);
+            const left = item => item.mapToItem(row, 0, 0).x;
+            for (const [index, entry] of [hotspot, wifi].entries()) {
+                const label = pairLabel(shown[index]);
+                compare(label.text, entry.name);
+                compare(label.role, "hint");
+                compare(entry.control.size, "sm");
+                compare(entry.control.Accessible.name, entry.name);
+                verify(label.Accessible.ignored, "a screen reader reads the name once");
+                compare(left(label) + label.width + Theme.stack.inline, left(entry.control));
+                compare(entry.control.mapToItem(row, 0, 0).y + entry.control.height / 2, row.height / 2);
+            }
+            compare(pairLabel(shown[0]).font.pixelSize, pairLabel(shown[1]).font.pixelSize);
+            compare(hotspot.control.width, wifi.control.width);
+            compare(hotspot.control.height, wifi.control.height);
+            compare(left(hotspot.control) + hotspot.control.width + Theme.stack.inline, left(pairLabel(shown[1])));
+            compare(left(wifi.control) + wifi.control.width, made.contentWidth);
+            verify(titleLabel(made).width <= left(pairLabel(shown[0])) - Theme.stack.inline, "the title leaves both pairs room");
+            mouseClick(hotspot.control);
+            compare(made.toggles, [["Hotspot", true]]);
+            compare(hotspot.control.checked, false);
+            compare(wifi.control.checked, true);
+            made.destroy();
+        }
+
+        // A hidden switch takes no room, and a shown one keeps its place
+        // and the keyboard while a sibling hides and shows again.
+        function test_hidden_switch_takes_no_room_and_keeps_focus_beside_it() {
+            const made = switchPane("Network", ['name: "Hotspot"', 'name: "Wi-Fi"']);
+            const [hotspot, wifi] = made.switches;
+            const toggle = wifi.control;
+            const end = toggle.mapToItem(titleRow(made), 0, 0).x;
+            toggle.forceActiveFocus(Qt.TabFocusReason);
+            const room = made.switchRoom;
+            hotspot.shown = false;
+            compare(pairs(made).length, 1);
+            compare(hotspot.control, null);
+            verify(made.switchRoom < room, "the hidden pair gives its room back");
+            compare(made.switchRoom, pairs(made)[0].width + Theme.stack.inline);
+            compare(wifi.control, toggle, "the shown pair is not rebuilt");
+            verify(toggle.activeFocus, "the shown switch keeps the keyboard");
+            compare(toggle.mapToItem(titleRow(made), 0, 0).x, end);
+            hotspot.shown = true;
+            compare(pairs(made).length, 2);
+            verify(toggle.activeFocus, "the switch keeps the keyboard when its sibling shows again");
+            compare(made.switchRoom, room);
             made.destroy();
         }
 
         function test_title_switch_sits_beside_the_settings_gear() {
             const host = settingsHost.createObject(root);
             const of = host.titled;
-            const toggle = of.headerSwitch;
+            const toggle = of.switches[0].control;
             const button = gear(of);
             verify(toggle !== null && button !== null, "the switch and gear show");
             compare(toggle.mapToItem(of, 0, 0).x + toggle.width + Theme.stack.inline, button.mapToItem(of, 0, 0).x);

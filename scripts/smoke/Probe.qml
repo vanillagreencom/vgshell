@@ -1777,6 +1777,12 @@ Scope {
     // The window box of the first visible item named `type` under an
     // instance that reads `text` (reads), and enabled when `enabledOnly`
     // holds, or "absent".
+    function namedItem(hostKey, id, type, name) {
+        const item = root.instance(hostKey, id);
+        if (item === null) return null;
+        return root.descendants(item).find(child => root.matchesType(child, type) && child.objectName === name && child.visible && child.enabled) ?? null;
+    }
+
     function labelledBox(hostKey, id, type, text, enabledOnly) {
         const item = root.instance(hostKey, id);
         if (item === null) return "absent";
@@ -3830,6 +3836,18 @@ Scope {
             const found = root.textItem(hostKey, id, type, text);
             return found === null ? "absent" : root.json(root.pointerBox(found, true));
         }
+        // itemGeometry for the first visible, enabled item named `type`
+        // whose objectName is `name`, such as a Pane's header switch, which
+        // draws no text of its own; namedWindowGeometry answers its window
+        // box, as windowGeometry does.
+        function namedGeometry(hostKey: string, id: string, type: string, name: string): string {
+            const found = root.namedItem(hostKey, id, type, name);
+            return found === null ? "absent" : root.json(root.pointerBox(found, true));
+        }
+        function namedWindowGeometry(hostKey: string, id: string, type: string, name: string): string {
+            const found = root.namedItem(hostKey, id, type, name);
+            return found === null ? "absent" : root.json(root.pointerBox(found, false));
+        }
         // Whether that item reports the pointer over it: "true", "false",
         // or "absent" with no such item. The compositor routes a click by
         // where it has placed the surface, which can trail the layout
@@ -4545,7 +4563,10 @@ Scope {
             const titleOwner = root.displayedTextItems(pane).find(child => child.role === "h3" && root.displayedText(child) === pane.title);
             const title = titleOwner === undefined ? undefined : root.displayedTextRenderer(titleOwner);
             const gear = root.descendants(pane).find(child => root.typeName(child) === "IconButton" && child.label === "Settings" && child.visible);
-            const sw = pane.headerSwitch;
+            // The header switch beside the gear: the last shown entry's
+            // drawn Switch.
+            const shown = Array.from(pane.switches).filter(entry => entry.control !== null);
+            const sw = shown.length === 0 ? null : shown[shown.length - 1].control;
             // Boxes in the pane's own coordinates, the frame its content
             // edges and title row are read in.
             const box = child => { const at = child.mapToItem(pane, 0, 0); return [at.x, at.y, child.width, child.height]; };

@@ -33,7 +33,7 @@ Item {
     // view, which fits its content.
     property real heldHeight: 0
     // The header switch while it can be used, else where the body opens.
-    readonly property Item initialFocus: layout.headerSwitch !== null && layout.headerSwitch.enabled && body.lockReason === "" ? layout.headerSwitch : body.initialFocus
+    readonly property Item initialFocus: connectSwitch.control !== null && connectSwitch.control.enabled && body.lockReason === "" ? connectSwitch.control : body.initialFocus
 
     implicitWidth: Theme.size.panel.lg
     implicitHeight: Math.max(layout.cappedHeight, heldHeight)
@@ -145,13 +145,19 @@ Item {
         ]
         // While the service is off the switch shows locked, its unlock
         // mark the Enable step.
-        switchShown: root.main && (body.switchable || body.tailscale.state === "service-off")
-        switchChecked: body.tailscale.state === "running" || body.tailscale.state === "starting"
-        switchEnabled: !body.busy
-        switchDisabledReason: body.lockReason
-        switchUnlock: body.unlock
-        switchName: "Tailscale"
-        onSwitchToggled: checked => body.request(checked ? "connect" : "disconnect", "")
+        switches: [
+            PaneSwitch {
+                id: connectSwitch
+                objectName: "tailscale-switch"
+                name: "Tailscale"
+                shown: root.main && (body.switchable || body.tailscale.state === "service-off")
+                checked: body.tailscale.state === "running" || body.tailscale.state === "starting"
+                enabled: !body.busy
+                disabledReason: body.lockReason
+                unlock: body.unlock
+                onToggled: checked => body.request(checked ? "connect" : "disconnect", "")
+            }
+        ]
 
         // The header slot counts every child it holds, shown or not, so
         // the field's holder takes no height outside the chooser.

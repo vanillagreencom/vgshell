@@ -5,16 +5,20 @@ import qs.Ui
 // One inset box for a container: an optional title row, optional header
 // slot, scrolling body and optional footer all start at the same content
 // edge. A non-empty `title` draws in the container's title role and can
-// put a feature switch at the row's end; plugins pass the switch's state
-// and action, and the switch stays beside the Settings gear when one
-// shows. A switch that controls less than the title names, such as Wi-Fi
-// under Network, carries its `switchName` as a hint label at its left, so
-// it does not read as switching off the whole feature. A set
-// `switchDisabledReason` disables the switch as it disables a Switch, and
-// `switchUnlock` draws its unlock mark, between the switch and the gear.
+// put switches at the row's end, before the Settings gear when one shows.
+// A plugin names each in `switches`, a PaneSwitch with its name, state and
+// action, and the pane draws every one the same way: its name in the hint
+// role, then the compact switch, each pair and the gear `stack.inline`
+// apart. A switch named as the title, such as Bluetooth's, draws no name:
+// the title already says what it switches off. A switch's
+// `disabledReason` and `unlock` act as on a Switch. No other control in
+// `titleContent` stands in for a header switch
+// (design-system.md § Components).
 // The header slot stays below that row, so a plugin can add a
 // sentence without owning the dropdown title pattern. `titleContent` holds
-// a title with inline controls; `subtitle` stays with that title before the
+// a title with inline controls, in a slot as tall as the title row: a child
+// centres itself on the slot and never binds its height to the slot's,
+// since the slot measures its children for that height; `subtitle` stays with that title before the
 // shared title space. The scroll bar lives
 // in the right inset strip, outside the body's content width, so content
 // never moves when it overflows. The footer stays outside the scrolling
@@ -61,12 +65,7 @@ Item {
     property int titleWrapMode: Text.NoWrap
     property alias titleContent: titleSlot.data
     property alias subtitle: subtitleColumn.data
-    property bool switchShown: false
-    property bool switchChecked: false
-    property bool switchEnabled: true
-    property string switchDisabledReason: ""
-    property var switchUnlock: null
-    property string switchName: title
+    property list<PaneSwitch> switches
     property bool settingsGear: true
     // The width of a divider under the header while the body is scrolled,
     // and its colour.
@@ -78,7 +77,6 @@ Item {
     property alias header: headerSlot.data
     default property alias body: bodyColumn.data
     property alias footer: footerColumn.data
-    signal switchToggled(bool checked)
     // The room a focus ring takes outside its row.
     readonly property real ringRoom: Theme.focusRing.width + Theme.focusRing.offset
     // The viewport's ring room and its scrollbar gutter must fit inside
@@ -107,12 +105,21 @@ Item {
         return false;
     }
     readonly property real gearRoom: gear.item ? gear.item.width + Theme.stack.inline : 0
-    readonly property Item headerSwitch: switchLoader.item
     readonly property bool hasTitle: title !== "" || titleSlot.children.some(child => child.visible)
-    readonly property bool switchLabelShown: switchLoader.item !== null && switchName !== title
-    readonly property real switchLabelRoom: switchLabelShown ? switchLabel.implicitWidth + Theme.stack.inline : 0
-    readonly property real switchRoom: switchLoader.item ? switchLoader.item.width + Theme.stack.inline + switchLabelRoom : 0
-    readonly property real titleRowHeight: hasTitle ? Math.max(title !== "" ? titleLabel.implicitHeight : 0, titleSlot.implicitHeight, switchLoader.item ? switchLoader.item.height : 0, gear.item ? gear.item.height : 0) : 0
+    // The switch pairs that show, left to right. Each reads its entry's
+    // `shown`, not its effective visibility, which follows the title row.
+    readonly property var shownPairs: {
+        const pairs = [];
+        if (!hasTitle) return pairs;
+        for (let i = 0; i < switchPairs.count; ++i) {
+            const pair = switchPairs.itemAt(i);
+            if (pair !== null && pair.paneSwitch.shown) pairs.push(pair);
+        }
+        return pairs;
+    }
+    readonly property real switchHeight: Math.max(0, ...shownPairs.map(pair => pair.control.height))
+    readonly property real switchRoom: shownPairs.length > 0 ? shownPairs.reduce((sum, pair) => sum + pair.width, 0) + shownPairs.length * Theme.stack.inline : 0
+    readonly property real titleRowHeight: hasTitle ? Math.max(title !== "" ? titleLabel.implicitHeight : 0, titleSlot.implicitHeight, switchHeight, gear.item ? gear.item.height : 0) : 0
     readonly property real subtitleHeight: subtitleSlot.implicitHeight
     readonly property real subtitleGap: titleRowHeight > 0 && subtitleHeight > 0 ? Theme.row.lineGap : 0
     readonly property real titleBlockHeight: titleRowHeight + subtitleGap + subtitleHeight
@@ -273,10 +280,6 @@ Item {
         return Theme.surface.radius;
     }
 
-    function switchX(item) {
-        return root.contentWidth - root.gearRoom - (item ? item.width : 0);
-    }
-
     Item {
         id: titleRow
         x: root.contentInset
@@ -291,7 +294,7 @@ Item {
             if (titleSlot.children.length > 0) edges.push(Theme.inkAbove(titleSlot));
             // A control-centred title keeps the control's box as its edge,
             // not the smaller switch track or gear glyph inside that box.
-            if (switchLoader.item !== null) edges.push(switchLoader.y);
+            if (root.shownPairs.length > 0) edges.push(Math.round((root.titleRowHeight - root.switchHeight) / 2));
             if (gear.item !== null) edges.push(Math.round((root.titleRowHeight - gear.item.height) / 2));
             return edges.length === 0 ? 0 : Math.min(...edges);
         }
@@ -300,7 +303,7 @@ Item {
             const edges = [];
             if (titleLabel.visible) edges.push(titleRow.height - titleLabel.y - titleLabel.height + Theme.inkBelow(titleLabel));
             if (titleSlot.children.length > 0) edges.push(Theme.inkBelow(titleSlot));
-            if (switchLoader.item !== null) edges.push(titleRow.height - switchLoader.y - switchLoader.item.height);
+            if (root.shownPairs.length > 0) edges.push(titleRow.height - Math.round((root.titleRowHeight - root.switchHeight) / 2) - root.switchHeight);
             if (gear.item !== null) edges.push(titleRow.height - Math.round((root.titleRowHeight - gear.item.height) / 2) - gear.item.height);
             return edges.length === 0 ? 0 : Math.min(...edges);
         }
@@ -316,74 +319,102 @@ Item {
             elide: Text.ElideRight
         }
 
-        Loader {
-            id: switchLoader
-            x: root.switchX(item)
-            y: item ? Math.round((root.titleRowHeight - item.height) / 2) : 0
-            active: root.hasTitle && root.switchShown
-            sourceComponent: Switch {
-                id: switchItem
-                size: "sm"
-                Accessible.name: root.switchName
-                checked: root.switchChecked
-                enabled: root.switchEnabled
-                disabledReason: root.switchDisabledReason
-                unlock: root.switchUnlock
+        Row {
+            id: switchRow
+            x: root.contentWidth - root.gearRoom - width
+            height: root.titleRowHeight
+            spacing: Theme.stack.inline
 
-                // A locked switch's reason keeps clear of its name label as
-                // of the switch, so it opens past the label, and its text
-                // wraps in the room between the title and the label, so
-                // that place covers no title. A room no wider than the
-                // tooltip's padding holds no text, and the reason keeps its
-                // own width there.
-                Binding {
-                    target: switchItem.lock
-                    property: "reasonBox"
-                    when: root.switchLabelShown
-                    value: {
-                        const x = switchLabel.x - switchLoader.x, y = Math.min(switchLabel.y - switchLoader.y, 0);
-                        return Qt.rect(x, y, switchItem.width - x, Math.max(switchLabel.y - switchLoader.y + switchLabel.height, switchItem.height) - y);
-                    }
-                }
-                Binding {
-                    target: switchItem.lock
-                    property: "reasonWidth"
-                    when: root.switchLabelShown
-                    value: {
-                        // Whole pixels, as Tooltip.clearPlace floors the
-                        // place's start: a tooltip this wide starts on or
-                        // after the title's end plus its own padding.
-                        const titleEnd = Math.ceil(Math.max(titleLabel.visible ? titleLabel.x + titleLabel.contentWidth : 0, titleSlot.x + titleSlot.implicitWidth));
-                        const text = Math.floor(switchLabel.x - Theme.tooltip.gap - titleEnd - Theme.tooltip.padding) - 2 * Theme.tooltip.padding;
-                        return text > 0 ? Math.min(text, Theme.tooltip.maxWidth) : Theme.tooltip.maxWidth;
-                    }
-                }
+            Repeater {
+                id: switchPairs
+                model: root.switches
+                // One header switch: its name in the hint role, then the compact
+                // switch. The switch's accessible name already says the name, so a
+                // screen reader skips the label rather than read it twice.
+                delegate: Item {
+                    id: pair
+                    required property PaneSwitch modelData
+                    readonly property PaneSwitch paneSwitch: modelData
+                    readonly property Switch control: pairSwitch
+                    readonly property bool labelShown: paneSwitch.name !== root.title
+                    visible: paneSwitch.shown
+                    width: (labelShown ? pairLabel.implicitWidth + Theme.stack.inline : 0) + pairSwitch.width
+                    height: root.titleRowHeight
 
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.switchChecked);
-                    root.switchToggled(wanted);
+                    Label {
+                        id: pairLabel
+                        role: "hint"
+                        text: pair.paneSwitch.name
+                        visible: pair.labelShown
+                        y: topForCapCenter(root.titleRowHeight)
+                        Accessible.ignored: true
+                    }
+
+                    Binding {
+                        target: pair.paneSwitch
+                        property: "control"
+                        value: pairSwitch
+                        when: pair.paneSwitch.shown && root.hasTitle
+                        restoreMode: Binding.RestoreValue
+                    }
+
+                    Switch {
+                        id: pairSwitch
+                        objectName: pair.paneSwitch.objectName
+                        x: pair.width - width
+                        y: Math.round((root.titleRowHeight - height) / 2)
+                        size: "sm"
+                        Accessible.name: pair.paneSwitch.name
+                        checked: pair.paneSwitch.checked
+                        enabled: pair.paneSwitch.enabled
+                        disabledReason: pair.paneSwitch.disabledReason
+                        unlock: pair.paneSwitch.unlock
+
+                        // A locked switch's reason keeps clear of its name label as
+                        // of the switch, so it opens past the label, and its text
+                        // wraps in the room between the title and the label, so
+                        // that place covers no title. A room no wider than the
+                        // tooltip's padding holds no text, and the reason keeps its
+                        // own width there.
+                        Binding {
+                            target: pairSwitch.lock
+                            property: "reasonBox"
+                            when: pair.labelShown
+                            value: {
+                                const x = pairLabel.x - pairSwitch.x, y = Math.min(pairLabel.y - pairSwitch.y, 0);
+                                return Qt.rect(x, y, pairSwitch.width - x, Math.max(pairLabel.y - pairSwitch.y + pairLabel.height, pairSwitch.height) - y);
+                            }
+                        }
+                        Binding {
+                            target: pairSwitch.lock
+                            property: "reasonWidth"
+                            when: pair.labelShown
+                            value: {
+                                // Whole pixels, as Tooltip.clearPlace floors the
+                                // place's start: a tooltip this wide starts on or
+                                // after the title's end plus its own padding.
+                                const titleEnd = Math.ceil(Math.max(titleLabel.visible ? titleLabel.x + titleLabel.contentWidth : 0, titleSlot.x + titleSlot.implicitWidth));
+                                const labelX = switchRow.x + pair.x + pairLabel.x;
+                                const text = Math.floor(labelX - Theme.tooltip.gap - titleEnd - Theme.tooltip.padding) - 2 * Theme.tooltip.padding;
+                                return text > 0 ? Math.min(text, Theme.tooltip.maxWidth) : Theme.tooltip.maxWidth;
+                            }
+                        }
+
+                        onToggled: {
+                            const wanted = checked;
+                            checked = Qt.binding(() => pair.paneSwitch.checked);
+                            pair.paneSwitch.toggled(wanted);
+                        }
+                    }
                 }
             }
-        }
-
-        // The switch's accessible name already says this, so a screen
-        // reader skips the label rather than read the name twice.
-        Label {
-            id: switchLabel
-            role: "hint"
-            text: root.switchName
-            visible: root.switchLabelShown
-            x: switchLoader.x - Theme.stack.inline - width
-            y: topForCapCenter(root.titleRowHeight)
-            Accessible.ignored: true
         }
 
         // Implicit sizes flow from children; widths flow from the pane:
         // https://quickshell.org/docs/v0.3.1/guide/size-position/.
         Slot {
             id: titleSlot
-            width: parent.width - root.gearRoom
+            width: parent.width - root.switchRoom - root.gearRoom
             height: root.titleRowHeight
         }
 

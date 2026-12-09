@@ -107,7 +107,7 @@ Item {
 
         function test_slot_measure_owner_can_be_destroyed_while_slot_survives() {
             const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 300; title: "Title"; Item { height: 20 } }', root);
-            const slot = titleBlock(made).children[4];
+            const slot = titleBlock(made).children[3];
             const measured = Qt.createQmlObject('import QtQuick\nItem { implicitHeight: childrenRect.height; Rectangle { width: 70; height: 24; implicitWidth: 70 } }', slot);
             slot.contentItem = measured;
             compare(slot.implicitWidth, 70);
@@ -139,12 +139,12 @@ Item {
             renderedFrame(made);
             verify(Theme.stack.titleSpace >= bodyLine.lineBox, "the title space contains a drawn body line");
             const block = titleBlock(made);
-            compare(block.children[3].contentItem, block.children[3], "the title Slot measures itself");
+            compare(block.children[2].contentItem, block.children[2], "the title Slot measures itself");
             compare(headerSlot(made).contentItem, headerSlot(made), "the header Slot measures itself");
             const next = data.variant === "header" ? headerSlot(made) : marker;
             compare(itemTop(next, made) - (itemTop(block, made) + block.height), Theme.stack.titleSpace);
             if (data.variant === "description" || data.variant === "description-stack") {
-                const subtitle = block.children[4];
+                const subtitle = block.children[3];
                 compare(subtitle.y - made.titleRowHeight, Theme.row.lineGap);
                 verify(subtitle.implicitHeight > 0);
                 compare(block.height, made.titleRowHeight + Theme.row.lineGap + subtitle.implicitHeight);
@@ -181,7 +181,7 @@ Item {
             const next = data.body ? findChild(made, "bodyMarker") : pane.children[4];
             const block = titleBlock(pane);
             compare(itemTop(next, pane) - (itemTop(block, pane) + block.height), Theme.stack.titleSpace);
-            compare(block.children[4].implicitHeight > 0, data.message !== "");
+            compare(block.children[3].implicitHeight > 0, data.message !== "");
             made.destroy();
         }
     }

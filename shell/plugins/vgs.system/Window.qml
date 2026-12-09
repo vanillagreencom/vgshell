@@ -15,8 +15,8 @@ import "Memory.js" as Memory
 // (OverlayState.room) when that is less, and `size.window.heightShare` of the monitor's height
 // tall, read from the screen its `screens` capability gives.
 //
-// The detail draws the section's icon and name, and a "Show in bar" switch
-// for a section with a bar widget, which places or removes the widget
+// The detail draws the section's icon and name, and the Pane's "Show in
+// bar" switch for a section with a bar widget, which places or removes the widget
 // through `shell.panes.setPlaced`. The window owns the section's title,
 // its inset and its scrolling; the section is a body drawn from x 0, which
 // fills the room under the header, or grows to its implicit height and
@@ -206,12 +206,22 @@ FocusScope {
             // Window destruction can clear mountBox before this binding stops.
             footer: mountBox !== null && mountBox.mounted !== null && mountBox.mounted.footer !== null ? [mountBox.mounted.footer] : []
 
+            switches: [
+                PaneSwitch {
+                    objectName: "system-show-in-bar"
+                    name: "Show in bar"
+                    shown: root.row !== null && root.row.hasWidget
+                    checked: root.row !== null && root.row.placed
+                    onToggled: root.togglePlaced(root.paneId)
+                }
+            ]
             titleContent: [
                 Item {
                     id: heading
                     width: parent.width
+                    anchors.verticalCenter: parent.verticalCenter
                     visible: root.row !== null
-                    implicitHeight: Math.max(icon.implicitHeight, title.implicitHeight, placed.implicitHeight)
+                    implicitHeight: Math.max(icon.implicitHeight, title.implicitHeight)
 
                     Icon {
                         id: icon
@@ -225,21 +235,9 @@ FocusScope {
                         role: "windowTitle"
                         text: root.row === null ? "" : root.row.name
                         x: icon.width + Theme.control.gap
-                        width: Math.max(0, (placed.visible ? placed.x - Theme.control.gap : parent.width) - x)
+                        width: Math.max(0, parent.width - x)
                         elide: Text.ElideRight
                         y: topForCapCenter(heading.height)
-                    }
-                    Switch {
-                        id: placed
-                        text: "Show in bar"
-                        visible: root.row !== null && root.row.hasWidget
-                        checked: root.row !== null && root.row.placed
-                        x: parent.width - width
-                        anchors.verticalCenter: parent.verticalCenter
-                        onToggled: {
-                            checked = Qt.binding(() => root.row !== null && root.row.placed);
-                            root.togglePlaced(root.paneId);
-                        }
                     }
                 }
             ]

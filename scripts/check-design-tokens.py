@@ -79,6 +79,16 @@ fixed geometry is what a placement row measures:
                      which such an anchor needs; a link is a LinkText or a
                      RowAction. Only shell/Ui/feedback/LinkText.qml may
                      contain anchor markup for its private hit-test twin
+  header-toggle      a Checkbox, Switch, Radio or ToggleButton, at any
+                     depth, inside a `titleContent` binding: a Pane draws
+                     every title-row switch from its `switches`, as label
+                     then switch, so no header pairs a control of its own
+                     beside them (docs/architecture/design-system.md
+                     § Components). A plugin's wrapper type that holds such
+                     a control is review's. Each run first judges a planted
+                     copy of the Network header before VGS-2866, a Hotspot
+                     Checkbox beside the Wi-Fi switch; a rule that finds no
+                     toggle there is `header-toggle-control`, a finding
 A value that is more than one literal, such as `2 * inset`, is layout and
 passes. Comments are blanked and strings kept, through scripts/qml_source.py.
 Rhythm rule, on the settings surfaces: the file each plugin's manifest names
@@ -238,6 +248,21 @@ SCREEN_GUTTER = re.compile(r"\bscreen\s*\.\s*(?:width|height)\s*-\s*(?:2\s*\*\s*
 # A `background` binding in a block's own text, its children's taken out.
 BACKGROUND_BINDING = re.compile(r"(?:^|[;\n])\s*background\s*:")
 ICON_BUTTON = "IconButton"
+TITLE_CONTENT = re.compile(r"(?<![\w.])titleContent\s*:\s*")
+HEADER_TOGGLES = frozenset(("Checkbox", "Switch", "Radio", "ToggleButton"))
+# The Network flyout's header before VGS-2866, the must-fail control of
+# header-toggle.
+HEADER_TOGGLE_CONTROL = """Pane {
+    title: "Network"
+    titleContent: Checkbox {
+        objectName: "network-hotspot-toggle"
+        x: parent.width - layout.switchRoom - width - Theme.stack.inline
+        anchors.verticalCenter: parent.verticalCenter
+        text: "Hotspot"
+        checked: body.hotspotActive
+    }
+}
+"""
 THEME_REFERENCE = re.compile(r"(?<![\w.$])Theme\.((?:[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*)")
 LOOK_REFERENCE = re.compile(r"(?<![\w$])look\.((?:[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*)")
 # The members of Theme a file that binds a plugin's own look reads.
@@ -611,6 +636,36 @@ def icon_button_backgrounds(path, text, shared):
     return lines
 
 
+def closing(code, at):
+    """The index just past the bracket or brace that closes the one at `at`."""
+    pair = {"[": "]", "{": "}"}[code[at]]
+    depth = 0
+    for i in range(at, len(code)):
+        if code[i] == code[at]:
+            depth += 1
+        elif code[i] == pair:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(code)
+
+
+def header_toggles(text):
+    """The lines of every toggle control inside a `titleContent` binding."""
+    code = blank_comments(text, literals=False)
+    spans = []
+    for m in TITLE_CONTENT.finditer(code):
+        start = m.end()
+        if start < len(code) and code[start] == "[":
+            spans.append((start, closing(code, start)))
+            continue
+        brace = code.find("{", start)
+        if brace != -1 and "\n" not in code[start:brace].strip():
+            spans.append((start, closing(code, brace)))
+    return [block.line for block in blocks(code)
+            if base_type(block.type, None) in HEADER_TOGGLES and any(start <= block.open_at < end for start, end in spans)]
+
+
 def check_tree(root, table, literal, looks, surfaces, settings, findings, notices, shared_icon_button, shared_link_text):
     """Check every source file under `root`; answer the file count.
     `settings` are the settings surfaces among them; `shared_icon_button` is
@@ -629,6 +684,8 @@ def check_tree(root, table, literal, looks, surfaces, settings, findings, notice
         if literal is not None and path.endswith(".qml"):
             for number in icon_button_backgrounds(path, text, shared_icon_button):
                 (findings if literal == "finding" else notices).append(f"icon-button-background {path}:{number} {ICON_BUTTON}.background")
+            for number in header_toggles(text):
+                (findings if literal == "finding" else notices).append(f"header-toggle {path}:{number} titleContent")
     for look in looks.values():
         if look.file is not None:
             for refusal in look.refusals:
@@ -692,6 +749,8 @@ def main(argv):
     findings = []
     notices = []
     files = 0
+    if not header_toggles(HEADER_TOGGLE_CONTROL):
+        findings.append(f"header-toggle-control {os.path.abspath(__file__)}:1 the planted Network header passed")
     try:
         table = Table(repo)
         surfaces = standard_groups(repo)

@@ -2208,7 +2208,7 @@ vpn_shot_record() { # NAME MODE
 backend_locked_shots() { # MODE ID BODY DATA
   local locked_id="$2" locked_body="$3" locked_data="$4" locked_name="${2#vgs.}"
   local locked=false link="$devices_system_root/usr/bin/tailscale"
-  tree_has "shell/plugins/$locked_id/Panel.qml" switchUnlock && locked=true
+  tree_has "shell/plugins/$locked_id/Panel.qml" body.unlock && locked=true
   devices_ready backend-locked-shot || return 0
   device_reply nmcli 0 "" -t -f NAME,TYPE,STATE connection show
   device_reply tailscale 0 "$(<"$repo/scripts/fixtures/tailscale/mullvad.json")" status --json
