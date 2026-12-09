@@ -7,11 +7,12 @@
 # NESTED_SLOTS for the shared width. It marks bounded single-scene captures
 # and scoped validations because their worlds and outputs can coexist.
 # A standalone open-split run takes the exclusive slot. An ordinary run
-# can park its slot for an exclusive open-split row.
+# can park its slot for an exclusive open-split row. Cooperating smoke
+# drivers yield at row boundaries while a window is pending.
 # Only a fault the owner currently meets
 # gets --owner-fault. Queue time and failed or interrupted runs do not train
 # the duration estimate. The gate forwards TERM, INT and HUP as TERM and
-# returns the foreground command's status.
+# returns the foreground command's status, or 2 if the slot worker fails.
 set -u
 shopt -s nullglob
 
@@ -115,23 +116,36 @@ if (( ${#tickets[@]} )); then
 fi
 printf -v ticket '%s/ticket-%012d' "$q" "$next"
 parked="$q/parked-${ticket##*/}"
+# A ticket number can be reused. The yielder's hard link binds its lease inode.
+yielded="$q/yielded-${ticket##*/}"
 if [[ -d $parked ]]; then rmdir -- "$parked" || exit 2; fi
+rm -f -- "$yielded" || exit 2
 warn= window_pid= window_control=
-cleanup() {
-  if [[ -n $window_pid ]]; then
-    if window_is_child "$window_pid" "$BASHPID"; then
-      kill -USR1 "$window_pid" 2>/dev/null || true
-    fi
-    wait "$window_pid" 2>/dev/null || true
+window_worker_end() {
+  [[ -n $window_pid ]] || return 0
+  local status=0 stopping_worker=0
+  if window_is_child "$window_pid" "$BASHPID"; then
+    if kill -USR1 "$window_pid" 2>/dev/null; then stopping_worker=1; fi
   fi
+  while :; do
+    wait "$window_pid"; status=$?
+    window_is_child "$window_pid" "$BASHPID" || break
+  done
+  window_pid=
+  # A fast foreground command can end before the worker installs its trap.
+  if (( stopping_worker && status > 128 )) && [[ $(kill -l "$status") == USR1 ]]; then return 0; fi
+  return "$status"
+}
+cleanup() {
+  window_worker_end || true
   if [[ -n $warn ]]; then kill "$warn" 2>/dev/null; fi
   if flock "$gate"; then
     if [[ -n ${fd:-} ]]; then exec {fd}>&-; fi
     if [[ -n ${ffd:-} ]]; then exec {ffd}>&-; fi
-    rm -f -- "$ticket"
+    rm -f -- "$ticket" "$yielded"
     if [[ -d $parked ]]; then rmdir -- "$parked"; fi
     if [[ -n $window_control ]]; then
-      rm -f -- "${window_control:?}/attempt"
+      rm -f -- "${window_control:?}/attempt" "$window_control/row-boundary"
       rmdir -- "$window_control"
     fi
   fi
@@ -187,11 +201,29 @@ duration_for() {
   fi
 }
 
-# Find the first runnable ticket for the first free slot under the grant lock.
 # A ticket's lifetime lock distinguishes a dead wrapper even if its PID is reused.
+live_ticket() { # TICKET, under admission
+  local candidate=$1 probe status
+  exec {probe}<"$candidate" || return 2
+  if flock -n -E 75 "$probe"; then
+    local marker="$q/parked-${candidate##*/}"
+    if [[ -d $marker ]]; then rmdir -- "$marker" || return 2; fi
+    rm -f -- "$candidate" "$q/yielded-${candidate##*/}" || return 2
+    exec {probe}>&-
+    return 1
+  else
+    status=$?
+  fi
+  exec {probe}>&-
+  if (( status == 75 )); then return 0; fi
+  printf 'nested-slot: cause=lease-probe-failed ticket=%s status=%s\n' "${candidate##*/}" "$status" >&2
+  return 2
+}
+
+# Find the first runnable ticket for the first free slot under the grant lock.
 select_ticket() {
   short_before=0
-  local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
+  local candidate status record_item record_kind record_full record_key cwd end first_exclusive=
   local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
@@ -202,17 +234,12 @@ select_ticket() {
   fi
 
   for candidate in "$q/"ticket-*; do
-    exec {probe}<"$candidate" || exit 2
-    if flock -n -E 75 "$probe"; then
-      if [[ -d $q/parked-${candidate##*/} ]]; then rmdir -- "$q/parked-${candidate##*/}" || exit 2; fi
-      rm -f -- "$candidate" || exit 2
-      exec {probe}>&-
+    status=0
+    live_ticket "$candidate" || status=$?
+    if (( status != 0 )); then
+      (( status == 1 )) || exit 2
       continue
-    else
-      status=$?
     fi
-    exec {probe}>&-
-    (( status == 75 )) || exit 2
 
     mapfile -d '' -t record < "$candidate" || exit 2
     record_item=${record[0]}
@@ -341,13 +368,10 @@ printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss load=%s at=%s pid=
   "$i" "$full" "$(( got - start ))" "$(( got - start ))" "$(cut -d' ' -f1 /proc/loadavg)" "$(date -u +%FT%TZ)" "$$" "$PWD" |
   tee -a "$dir/log" >&2
 
-# The host driver registers the attempt. Its world requests the window and
-# waits for a grant before running the row. Park the ordinary slot before
-# probing so concurrent upgrades can drain one another. Probe all slots
-# without waiting under the admission lock. A missed probe gives the
-# partial locks back before the other window workers can probe.
+# Only the registered world can advance its request sequence. Wait between
+# polls of that world, and handle each boundary and the one window in order.
 window_loop() {
-  local owner=$1 attempt= served= lock admission status requested held heartbeat queued
+  local owner=$1 attempt= registered= served= admission heartbeat queued boundary= sequence=1 requested held granted
   local -a extra=()
   trap - EXIT
   # A unit stop reaches both the wrapper and its child. Keep the slots
@@ -356,26 +380,36 @@ window_loop() {
   trap 'exit 0' USR1
   exec {admission}>"$dir/admission.lock" || return 2
   while window_is_child "$BASHPID" "$owner"; do
-    if ! read -r attempt 2>/dev/null <"$window_control/attempt" ||
-       [[ $attempt == "$served" || ! -d $attempt/window-request ]]; then
+    if ! read -r attempt 2>/dev/null <"$window_control/attempt" || [[ -z $attempt ]]; then
       window_pause 0.2
       continue
     fi
-    served=$attempt requested=${EPOCHREALTIME/./} heartbeat=$SECONDS queued=0
-    until window_probe; do
-      status=$?
-      (( status == 75 )) || return 2
-      window_wait || return 2
-    done
-    held=
-    if [[ ! -d $attempt/window-done ]]; then
-      held=${EPOCHREALTIME/./}
-      mkdir -- "$attempt/window-held" || return 2
-      while [[ ! -d $attempt/window-done ]]; do window_wait || return 2; done
+    if [[ $attempt != "$registered" ]]; then
+      registered=$attempt sequence=1
     fi
-    rmdir -- "$parked" || return 2
-    for lock in "${extra[@]}"; do exec {lock}>&-; done
-    extra=()
+    heartbeat=$SECONDS queued=0
+    if [[ -d $attempt/boundary-$sequence ]]; then
+      boundary="$attempt/boundary-$sequence"
+      window_retry boundary_probe || return 2
+      mv -T -- "$boundary" "$boundary-ready" || return 2
+      boundary=
+      (( sequence += 1 ))
+      continue
+    fi
+    if [[ $attempt == "$served" || ! -d $attempt/window-request ]]; then
+      window_pause 0.2
+      continue
+    fi
+    served=$attempt requested=${EPOCHREALTIME/./} held= granted=0
+    window_retry window_probe || return 2
+    if (( granted )); then
+      if [[ ! -d $attempt/window-done ]]; then
+        held=${EPOCHREALTIME/./}
+        mkdir -- "$attempt/window-held" || return 2
+        while [[ ! -d $attempt/window-done ]]; do window_wait || return 2; done
+      fi
+      window_retry window_release || return 2
+    fi
     if [[ -n $held ]]; then
       printf 'nested-slot: window=open-split wait_ms=%s held_ms=%s\n' \
         "$(((held - requested) / 1000))" "$(((${EPOCHREALTIME/./} - held) / 1000))" >&2
@@ -395,44 +429,125 @@ window_lock() { # FD PATH
   return 2
 }
 
-window_probe() {
-  local lock path slot_index status=0
-  window_lock "$admission" "$dir/admission.lock" || return "$?"
+window_retry() { # SLOT ACTION, while contended
+  local status
+  while :; do
+    status=0
+    window_lock "$admission" "$dir/admission.lock" || status=$?
+    if (( status == 0 )); then
+      "$1" || status=$?
+      flock -u "$admission" || return 2
+    fi
+    case $status in
+      0) return 0 ;;
+      75) window_wait || return 2 ;;
+      *) return 2 ;;
+    esac
+  done
+}
+
+window_park() { # under admission
   if (( ! queued )); then
-    # Publish the drain and give up the slot in one admission turn so
-    # no new run can claim the slot between those two operations.
+    # Older selectors also honor this marker. Publish it and give up the
+    # ordinary slot in one admission turn.
+    local progress="$attempt/window-queued"
     mkdir -- "$parked" || return 2
+    if [[ -n $boundary ]]; then
+      ln -- "$ticket" "$yielded" || return 2
+      progress="$boundary/queued"
+    fi
     flock -u "$fd" || return 2
-    mkdir -- "$attempt/window-queued" || return 2
+    mkdir -- "$progress" || return 2
     queued=1
   fi
-  # An abandoned row only needs its ordinary slot back.
-  if [[ ! -d $attempt/window-done ]]; then
-    for ((slot_index=1; slot_index<=n; slot_index++)); do
-      [[ $slot_index != "$i" ]] || continue
-      path="$dir/slot-$slot_index.lock"
-      exec {lock}>"$path" || return 2
-      window_lock "$lock" "$path" || status=$?
-      if (( status != 0 )); then exec {lock}>&-; break; fi
-      extra+=("$lock")
-    done
+}
+
+window_demand() { # under admission
+  local marker candidate status
+  for marker in "$q/"parked-ticket-*; do
+    candidate=${marker##*/}
+    candidate="$q/${candidate#parked-}"
+    if [[ ! -e $candidate ]]; then
+      rmdir -- "$marker" || return 2
+      continue
+    fi
+    status=0
+    live_ticket "$candidate" || status=$?
+    case $status in
+      0) if [[ ! $candidate -ef $q/yielded-${candidate##*/} ]]; then return 0; fi ;;
+      1) continue ;;
+      *) return 2 ;;
+    esac
+  done
+  return 1
+}
+
+boundary_probe() { # under admission
+  local status=0
+  window_demand || status=$?
+  case $status in
+    0)
+      window_park || return 2
+      return 75
+      ;;
+    1)
+      window_lock "$fd" "$dir/slot-$i.lock" || return "$?"
+      if (( queued )); then
+        rm -f -- "$yielded" && rmdir -- "$parked" || return 2
+      fi
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+window_probe() {
+  local lock path slot_index status=0
+  if [[ -d $attempt/window-done ]]; then
+    if (( ! queued )); then return 0; fi
+    # Give an abandoned request the same retake rules as a yielder.
+    if [[ ! $ticket -ef $yielded ]]; then ln -- "$ticket" "$yielded" || return 2; fi
+    boundary_probe
+    return "$?"
   fi
+  window_park || return 2
+  for ((slot_index=1; slot_index<=n; slot_index++)); do
+    [[ $slot_index != "$i" ]] || continue
+    path="$dir/slot-$slot_index.lock"
+    exec {lock}>"$path" || return 2
+    window_lock "$lock" "$path" || status=$?
+    if (( status != 0 )); then exec {lock}>&-; break; fi
+    extra+=("$lock")
+  done
   if (( status == 0 )); then
     window_lock "$fd" "$dir/slot-$i.lock" || status=$?
   fi
   if (( status != 0 )); then
-    for lock in "${extra[@]}"; do exec {lock}>&-; done
-    extra=()
+    window_close_extra
+    return "$status"
   fi
-  flock -u "$admission" || return 2
-  return "$status"
+  granted=1
+}
+
+window_close_extra() {
+  local lock
+  for lock in "${extra[@]}"; do exec {lock}>&-; done
+  extra=()
+}
+
+window_release() { # under admission
+  window_close_extra
+  rmdir -- "$parked"
 }
 
 # The world reports progress only while the live gate refreshes this marker.
 window_wait() {
   window_is_child "$BASHPID" "$owner" || return 2
   if ((queued && SECONDS >= heartbeat)); then
-    touch -h -- "$attempt/window-queued" || return 2
+    if [[ -n $boundary ]]; then
+      touch -h -- "$boundary/queued" || return 2
+    else
+      touch -h -- "$attempt/window-queued" || return 2
+    fi
     heartbeat=$((SECONDS + 2))
   fi
   window_pause 0.2
@@ -451,7 +566,7 @@ window_is_child() { # PID PARENT
 
 if [[ $kind != exclusive ]]; then
   window_control="$(mktemp -d "$dir/window.XXXXXXXX")" || exit 2
-  : >"$window_control/attempt" || exit 2
+  : >"$window_control/attempt" && : >"$window_control/row-boundary" || exit 2
   window_owner=$BASHPID
   window_loop "$window_owner" {gate}>&- {lease}>&- {ffd}>&- </dev/null &
   window_pid=$!
@@ -460,14 +575,45 @@ fi
 # Close all locks in the child. The foreground wrapper owns teardown and
 # keeps the slot until its command finishes, including after a stop signal.
 stopped=0 child=
-trap 'stopped=1; if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null; fi' TERM INT HUP
+stop_child() {
+  stopped=1
+  if [[ -n $child ]] && window_is_child "$child" "$BASHPID"; then
+    kill -TERM "$child" 2>/dev/null || true
+  fi
+}
+trap stop_child TERM INT HUP
 env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
   "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
 child=$!
-if (( stopped )); then kill -TERM "$child" 2>/dev/null; fi
-wait "$child"; rc=$?
-while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
+if (( stopped )); then stop_child; fi
+
+worker_failure=0 child_waited=0
+while [[ -n $window_pid ]]; do
+  wait -n -p finished "$window_pid" "$child" 2>/dev/null
+  status=$?
+  case ${finished:-} in
+    "$child") rc=$status child_waited=1; break ;;
+    "$window_pid")
+      window_pid=
+      if (( status != 0 )) || [[ $ticket -ef $yielded ]]; then
+        worker_failure=$status
+        if (( ! worker_failure )); then worker_failure=2; fi
+        stop_child
+      fi
+      ;;
+    '') if (( status == 127 )); then break; fi ;;
+  esac
+done
+while (( ! child_waited )); do
+  wait "$child"; rc=$?
+  window_is_child "$child" "$BASHPID" || break
+done
 child=
+window_worker_end || worker_failure=$?
+if (( worker_failure )); then
+  printf 'nested-slot: cause=slot-worker-exited status=%s\n' "$worker_failure" >&2
+  rc=2
+fi
 clock
 elapsed=$(( now - got ))
 if (( elapsed < 1 )); then elapsed=1; fi
