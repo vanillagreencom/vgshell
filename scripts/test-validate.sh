@@ -214,6 +214,16 @@ test_area=all test_args=(--changed HEAD --list)
 row "mixed README selection retains the folder's readers and starts no shell" "$d" 0 "" \
   'scripts/test-keyboard-ui.sh' '!scripts/qml-smoke.sh' '!scripts/test-qml-smoke.sh'
 
+# The disabled-control reason checker reaches its own row, not the full
+# battery: removing that row makes the change an unknown input.
+d="$tmp/disabled-reasons-scope"; fresh "$d"
+cp -- "$repo/scripts/check-disabled-reasons.py" "$d/scripts/check-disabled-reasons.py"
+commit "$d" checker
+printf '# changed\n' >>"$d/scripts/check-disabled-reasons.py"
+test_area=all test_args=(--changed HEAD --list)
+row "a disabled-reason checker change selects its row alone" "$d" 0 "" \
+  'python3 scripts/check-disabled-reasons.py' '!validate: selection=full'
+
 # The runner controls select by the harness files they exercise. Plant
 # controls that copy product fixtures, just as the shipped controls do.
 d="$tmp/plan-product"; fresh "$d"
