@@ -217,26 +217,36 @@ def window_lock_error_stops_heartbeat(source=SOURCE):
     )
     source = replace_once(
         source, '  window_loop "$window_owner" {gate}>&-',
-        '  (window_loop "$window_owner"; printf "worker-exit=%s\\n" "$?") {gate}>&-',
+        '  (export SLOT_TEST_WINDOW_WORKER=1; window_loop "$window_owner";'
+        ' printf "worker-exit=%s\\n" "$?") {gate}>&-',
     )
-    with fixture(source, width=2) as world:
-        attempt = world.root / "error-attempt"
-        flock = world.root / "bin/flock"
-        flock.write_text(
-            '#!/bin/bash\n'
-            'if [[ $1 == -n && $(readlink "/proc/self/fd/${@: -1}") == */slot-2.lock ]]; then\n'
-            '  exit 65\n'
-            'fi\n'
-            'exec /usr/bin/flock "$@"\n'
-        )
-        flock.chmod(0o755)
-        world.start("validation", command=window_driver(world, attempt))
-        world.expect("validation", "started")
-        (attempt / "window-request").mkdir()
-        world.expect("validation", "worker-exit=2")
-        assert not (attempt / "window-held").exists()
-        world.finish("validation")
-        world.finish_cleanly()
+    for probe, lock in (
+        ("admission", "admission.lock"),
+        ("extra-slot", "slot-2.lock"),
+        ("original-slot", "slot-1.lock"),
+    ):
+        with fixture(source, width=2) as world:
+            attempt = world.root / "error-attempt"
+            world.env["SLOT_TEST_ERROR_LOCK"] = str(world.root / "slots" / lock)
+            flock = world.root / "bin/flock"
+            flock.write_text(
+                '#!/bin/bash\n'
+                'if [[ ${SLOT_TEST_WINDOW_WORKER:-} == 1 && $1 == -n &&\n'
+                '      $(readlink "/proc/self/fd/${@: -1}") == "$SLOT_TEST_ERROR_LOCK" ]]; then\n'
+                '  : > error-injected\n'
+                '  exit 65\n'
+                'fi\n'
+                'exec /usr/bin/flock "$@"\n'
+            )
+            flock.chmod(0o755)
+            world.start(probe, command=window_driver(world, attempt))
+            world.expect(probe, "started")
+            (attempt / "window-request").mkdir()
+            world.expect(probe, "worker-exit=2")
+            assert (world.root / "error-injected").is_file(), probe
+            assert not (attempt / "window-held").exists(), probe
+            world.finish(probe)
+            world.finish_cleanly()
 
 
 def window_parking_handoff(source=SOURCE):
