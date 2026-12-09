@@ -272,6 +272,14 @@ FocusScope {
         id: content
         width: root.width
         spacing: Theme.stack.section
+        // The room stays unknown until `shell` arrives, then is the window's
+        // height, as FirstView's own `cap` reads it. In a shown window the
+        // pane completes before the core assigns `shell`, and its
+        // display section is then shorter than the window, so a first view
+        // measured there builds the Dimming block, and once the displays
+        // list lands, every brightness row above it, all before the first
+        // frame and below it.
+        cap: root.shell === null ? Infinity : Window.window !== null && Window.window.height > 0 ? Window.window.height : Infinity
 
         Column {
             width: parent.width
