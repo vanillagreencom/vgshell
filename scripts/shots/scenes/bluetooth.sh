@@ -36,6 +36,7 @@ scene_bluetooth_init() {
 }
 
 scene_bluetooth() { # MODE
+  local footer_text="Shell & Plugins" footer_scroll
   [[ $bluetooth_shot_ready == true ]] || return 0
   expect "enabling vgs.bluetooth for its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth true
   expect "enabling vgs.system for the Bluetooth shot is allowed" ok ipc shell setPluginEnabled vgs.system true
@@ -43,9 +44,14 @@ scene_bluetooth() { # MODE
   expect_poll "the Bluetooth section lists the nearby keyboard" 1 bluetooth_nearby
   park_pointer
   take "bluetooth-$1"
-  # The pointer resting on a sidebar row the selection is not on, then on
-  # the Nearby list's second row: each list's one hover.
-  hover_on "the pointer rests on the System sidebar's Shell & Plugins row" window vgs.system "$footer_row" "Shell & Plugins" "window:System Settings" && take_posed "bluetooth-$1-sidebar-hover"
+  # The row can have a box below the sidebar's visible area. Reveal it
+  # without moving the sidebar selection before proving its hover.
+  if footer_scroll="$(ipc smoke revealText window vgs.system "$footer_row" "$footer_text")" &&
+      [[ $footer_scroll =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    hover_on "the pointer rests on the System sidebar's Shell & Plugins row" window vgs.system "$footer_row" "$footer_text" "window:System Settings" && take_posed "bluetooth-$1-sidebar-hover"
+  else
+    fail "the System sidebar's Shell & Plugins row could not be revealed: ${footer_scroll:-unreadable}"
+  fi
   park_pointer
   expect "the System window hides" ok ipc shell hide window vgs.system
   expect_poll "the System window is gone" hidden system_shown
