@@ -102,13 +102,17 @@ class SlotFixture:
             stderr=subprocess.PIPE, start_new_session=True,
         )
 
-    def expect(self, name, event):
+    def event(self, name):
         proc = self.processes[name]
         ready, _, _ = select.select([proc.stdout], [], [], 5)
-        assert ready, f"{name} did not reach {event}"
+        assert ready, f"{name} did not report admission progress"
         observed = proc.stdout.readline().decode().strip()
         if not observed and proc.poll() is not None:
             observed = proc.stderr.read().decode()
+        return observed
+
+    def expect(self, name, event):
+        observed = self.event(name)
         assert observed == event, f"{name}: expected {event}, observed {observed}"
 
     def release(self, name):
@@ -206,6 +210,124 @@ def window_driver(world, attempt):
     ]
 
 
+def window_lock_error_stops_heartbeat(source=SOURCE):
+    source = replace_once(
+        source, '    touch -h -- "$attempt/window-queued"',
+        '    printf "heartbeat\\n"\n    touch -h -- "$attempt/window-queued"',
+    )
+    source = replace_once(
+        source, '  window_loop "$window_owner" {gate}>&-',
+        '  (export SLOT_TEST_WINDOW_WORKER=1; window_loop "$window_owner";'
+        ' printf "worker-exit=%s\\n" "$?") {gate}>&-',
+    )
+    for probe, lock in (
+        ("admission", "admission.lock"),
+        ("extra-slot", "slot-2.lock"),
+        ("original-slot", "slot-1.lock"),
+    ):
+        with fixture(source, width=2) as world:
+            attempt = world.root / "error-attempt"
+            world.env["SLOT_TEST_ERROR_LOCK"] = str(world.root / "slots" / lock)
+            flock = world.root / "bin/flock"
+            flock.write_text(
+                '#!/bin/bash\n'
+                'if [[ ${SLOT_TEST_WINDOW_WORKER:-} == 1 && $1 == -n &&\n'
+                '      $(readlink "/proc/self/fd/${@: -1}") == "$SLOT_TEST_ERROR_LOCK" ]]; then\n'
+                '  : > error-injected\n'
+                '  exit 65\n'
+                'fi\n'
+                'exec /usr/bin/flock "$@"\n'
+            )
+            flock.chmod(0o755)
+            world.start(probe, command=window_driver(world, attempt))
+            world.expect(probe, "started")
+            (attempt / "window-request").mkdir()
+            world.expect(probe, "worker-exit=2")
+            assert (world.root / "error-injected").is_file(), probe
+            assert not (attempt / "window-held").exists(), probe
+            world.finish(probe)
+            world.finish_cleanly()
+
+
+def window_parking_handoff(source=SOURCE):
+    source = replace_once(
+        source, '    flock -u "$fd" || return 2\n',
+        '    flock -u "$fd" || return 2\n'
+        '    SLOT_TEST_FIFO="$PWD/parking.fifo" "$PWD/barrier.py"\n',
+    )
+    source = replace_once(
+        source, 'flock "$gate" || exit 2\n# Allocate',
+        'if ! flock -n "$gate"; then\n'
+        '  printf "admission-held\\n"\n'
+        '  flock "$gate" || exit 2\n'
+        'fi\n# Allocate',
+    )
+    with fixture(source, width=3) as world:
+        attempt = world.root / "handoff-attempt"
+        os.mkfifo(world.root / "parking.fifo")
+        world.start("validation", command=window_driver(world, attempt))
+        world.expect("validation", "started")
+        world.start("running", "--tests", "rows:settings")
+        world.expect("running", "started")
+        (attempt / "window-request").mkdir()
+        world.expect("validation", "started")  # Parking barrier after unlock.
+        assert not (attempt / "window-queued").exists()
+
+        world.start("contender", "--tests", "rows:settings")
+        world.expect("contender", "admission-held")
+        world.release("parking")
+        wait_for_marker(attempt / "window-queued")
+        world.expect("contender", "waiting")
+        world.finish("running")
+        wait_for_marker(attempt / "window-held")
+        (attempt / "window-done").mkdir()
+        wait_for_marker(attempt / "window-released")
+        world.release("contender")
+        world.expect("contender", "started")
+        world.finish("contender")
+        world.finish("validation")
+        world.finish_cleanly()
+
+
+def window_drains_ordinary_runs(source=SOURCE):
+    with fixture(source, width=2) as world:
+        attempt = world.root / "window-attempt"
+        world.start("validation", command=window_driver(world, attempt))
+        world.expect("validation", "started")
+        running = "ordinary-0"
+        world.start(running, "--tests", "rows:settings")
+        world.expect(running, "started")
+        (attempt / "window-request").mkdir()
+        wait_for_marker(attempt / "window-queued")
+        assert not (attempt / "window-held").exists()
+
+        repeats = ("ordinary-1", "ordinary-2")
+        waiting = []
+        for name in repeats:
+            # Each repeat bids before the previous holder gives up its place,
+            # so admitting it leaves the window no gap in which to win.
+            world.start(name, "--tests", "rows:settings")
+            event = world.event(name)
+            if event == "started":
+                world.finish(running)
+                running = name
+            else:
+                assert event == "waiting", (name, event)
+                waiting.append(name)
+        if running == "ordinary-0":
+            world.finish(running)
+        wait_for_marker(attempt / "window-held")
+        assert tuple(waiting) == repeats, "ordinary run started during window drain"
+        (attempt / "window-done").mkdir()
+        wait_for_marker(attempt / "window-released")
+        for name in waiting:
+            world.release(name)
+            world.expect(name, "started")
+            world.finish(name)
+        world.finish("validation")
+        world.finish_cleanly()
+
+
 def open_split_upgrades(source=SOURCE):
     with fixture(source, width=2) as world:
         left, right = (world.root / name for name in ("left-attempt", "right-attempt"))
@@ -216,13 +338,8 @@ def open_split_upgrades(source=SOURCE):
         wait_for_marker(left / "window-queued")
         assert not (left / "window-held").exists()
 
-        # The other validation still occupies slot 2. A new run must be
-        # able to take the parked validation's slot while it waits.
-        world.start("beside-wait")
-        world.expect("beside-wait", "started")
         (right / "window-request").mkdir()
         wait_for_marker(right / "window-queued")
-        world.finish("beside-wait")
         contenders = (("left", left), ("right", right))
         limit = time.monotonic() + 5
         while not any((attempt / "window-held").is_dir() for _, attempt in contenders):
@@ -587,7 +704,9 @@ capture_during_overrun(queue_unrecorded=True)
 print("  ok    admission unrecorded capture waits while a recorded capture fits")
 
 for case in (
-    exclusive_order, open_split_upgrades, exclusive_waits_for_parked, owner_fault, owner_fault_at_next_slot, short_run_reserve,
+    exclusive_order, window_drains_ordinary_runs, window_parking_handoff, window_lock_error_stops_heartbeat,
+    open_split_upgrades, exclusive_waits_for_parked,
+    owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
     case()
@@ -601,19 +720,10 @@ mutant = replace_once(SOURCE, '    flock -u "$fd" || return 2', '    : # retain 
 try:
     open_split_upgrades(mutant)
 except AssertionError as error:
-    assert str(error) == "beside-wait: expected started, observed waiting", error
-    print("  ok    control: an upgrade that keeps its slot blocks new admissions")
+    assert str(error) == "neither upgrade was granted", error
+    print("  ok    control: upgrades that keep their slots block each other")
 else:
     raise AssertionError("an upgrade that keeps its ordinary slot passed")
-
-mutant = replace_once(SOURCE, "active == 0 && parked_active == 0", "active == 0")
-try:
-    exclusive_waits_for_parked(mutant)
-except AssertionError as error:
-    assert str(error) == "standalone: expected waiting, observed started", error
-    print("  ok    control: ignoring a parked validation admits a standalone exclusive run")
-else:
-    raise AssertionError("an exclusive run that ignores parked validations passed")
 
 mutant = replace_once(SOURCE, "load_ready() {", "load_ready() { return 0; ")
 try:
