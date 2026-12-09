@@ -560,8 +560,9 @@ window_pause() (
 )
 
 window_is_child() { # PID PARENT
-  local fields=()
-  read -r -a fields 2>/dev/null <"/proc/$1/stat" && [[ ${fields[3]-} == "$2" ]]
+  local stat ppid
+  read -r stat 2>/dev/null <"/proc/$1/stat" &&
+    read -r _ ppid _ <<<"${stat##*) }" && [[ $ppid == "$2" ]]
 }
 
 if [[ $kind != exclusive ]]; then
@@ -575,81 +576,67 @@ if [[ $kind != exclusive ]]; then
   window_pid=$!
 fi
 
-# Close all locks in the child. The foreground wrapper owns teardown and
-# keeps the slot until its command finishes, including after a stop signal.
-stopped=0 child=
-stop_child() {
-  stopped=1
-  if [[ -n $child ]] && window_is_child "$child" "$BASHPID"; then
-    kill -TERM "$child" 2>/dev/null || true
-  fi
-}
-
-stop_after_worker_loss() {
-  if [[ -d $parked && ${1##*/} == orch-runtime && ${2-} == validate && ${3-} == entry ]]; then
-    # The attached executor starts scripts/validate as its own process
-    # group. Leave the executor alive to reap the command and its group.
-    if ! python3 - "$child" "$BASHPID" "$PWD/scripts/validate" <<'PY'
-import os
-from pathlib import Path
-import signal
-import sys
-
-controller, wrapper = map(int, sys.argv[1:3])
-validator = Path(sys.argv[3])
-
-def parent_and_group(pid):
-    fields = (Path("/proc") / str(pid) / "stat").read_text().rsplit(") ", 1)[1].split()
-    return tuple(map(int, fields[1:3]))
-
-def children(pid):
-    return map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
-
-def stop_validator(pid, parent, group):
-    try:
-        pidfd = os.pidfd_open(pid)
-    except ProcessLookupError:
-        return False
-    try:
-        path = Path("/proc") / str(pid)
-        if parent_and_group(pid) != (parent, group) or not (path / "cwd").samefile(validator.parent.parent):
-            return False
-        argv = (path / "cmdline").read_bytes().split(b"\0")
-        if len(argv) < 2 or not (path / "cwd" / os.fsdecode(argv[1])).samefile(validator):
-            return False
-        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-        return True
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    finally:
-        os.close(pidfd)
-
+# A separate group must still read and receive keyboard signals from the
+# caller's foreground terminal. Never take a terminal another job owns.
+slot_terminal() { # COMMAND-PGID GATE-PID lend|return
+  [[ -t 0 ]] || return 0
+  python3 -c '
+import errno, os, signal, sys
+job, gate = int(sys.argv[1]), os.getpgid(int(sys.argv[2]))
+before, after = (gate, job) if sys.argv[3] == "lend" else (job, gate)
 try:
-    if parent_and_group(controller)[0] == wrapper:
-        for leader in children(controller):
-            if parent_and_group(leader) != (controller, leader):
-                continue
-            if stop_validator(leader, controller, leader):
-                sys.exit(0)
-            # bash -c can still be the group leader when it forks its
-            # final command instead of execing it.
-            if any(stop_validator(pid, leader, leader) for pid in children(leader)):
-                sys.exit(0)
-except (FileNotFoundError, ProcessLookupError):
-    pass
-sys.exit(1)
-PY
-    then
-      printf 'nested-slot: cause=attached-validator-unreadable pid=%s\n' "$child" >&2
-    fi
+    if os.tcgetpgrp(0) == before:
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        os.tcsetpgrp(0, after)
+except OSError as error:
+    if error.errno != errno.ENOTTY:
+        raise
+' "$@"
+}
+
+# Close all locks in the child. A logging launcher can exit on TERM before
+# its validator has finished teardown, so the wrapper owns the whole group.
+stopped=0 child='' stop_sent=0 attached_runtime=''
+if [[ ${1##*/} == orch-runtime && ${2-} == validate && ${3-} == entry ]]; then
+  for option in "${@:4}"; do
+    case $option in
+      --foreground|--attached) attached_runtime=$1; break ;;
+    esac
+  done
+fi
+stop_child() {
+  local reply reported=0
+  [[ -n $child ]] && (( ! stop_sent )) && window_is_child "$child" "$BASHPID" || return 0
+  stop_sent=1
+  if [[ -n $attached_runtime ]]; then
+    # The runtime owns the separate validator group. Leave its executor
+    # alive to reap the command and close the run. A stop during startup
+    # can reach the runtime before it has recorded the validator.
+    while window_is_child "$child" "$BASHPID"; do
+      if reply=$("$attached_runtime" validate entry --stop --worktree "$PWD" \
+        {fd}>&- {ffd}>&- {gate}>&- {lease}>&- </dev/null); then
+        [[ $reply == 'state=stopped units=0 groups=0' ]] || break
+      elif (( ! reported )); then
+        printf 'nested-slot: cause=attached-stop-failed pid=%s\n' "$child" >&2
+        reported=1
+      fi
+      /usr/bin/sleep 0.2
+    done
   else
-    stop_child
+    kill -TERM -- "-$child" 2>/dev/null || true
   fi
 }
-trap stop_child TERM INT HUP
-env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-  "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
+trap 'stopped=1; stop_child' TERM INT HUP
+slot_owner=$BASHPID
+set -m
+(
+  set +m
+  slot_terminal "$BASHPID" "$slot_owner" lend || exit 2
+  exec env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" \
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" "$@"
+) {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
 child=$!
+set +m
 if (( stopped )); then stop_child; fi
 
 worker_failure=0 child_waited=0
@@ -663,16 +650,19 @@ while [[ -n $window_pid ]]; do
       if (( status != 0 )) || [[ $ticket -ef $yielded ]]; then
         worker_failure=$status
         if (( ! worker_failure )); then worker_failure=2; fi
-        stop_after_worker_loss "$@"
+        stopped=1
+        stop_child
       fi
       ;;
     '') if (( status == 127 )); then break; fi ;;
   esac
 done
 while (( ! child_waited )); do
-  wait "$child"; rc=$?
+  wait -f "$child"; rc=$?
   window_is_child "$child" "$BASHPID" || break
 done
+while kill -0 -- "-$child" 2>/dev/null; do /usr/bin/sleep 0.1; done
+slot_terminal "$child" "$slot_owner" return || true
 child=
 window_worker_end || worker_failure=$?
 if (( worker_failure )); then
