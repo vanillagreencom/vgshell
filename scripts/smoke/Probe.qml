@@ -3628,6 +3628,18 @@ Scope {
                 grabCounted: win.grabCounted === undefined ? null : win.grabCounted
             });
         }
+        function windowFitState(hostKey: string, id: string): string {
+            const item = root.instance(hostKey, id);
+            const win = item === null ? null : item.QsWindow.window;
+            if (win === null || win.fit === undefined) return root.json({ phase: "absent" });
+            const fit = win.fit;
+            return root.json({
+                phase: fit.phase,
+                contentHeight: win.contentHeight,
+                handledContent: fit.content === undefined ? null : fit.content,
+                confirmed: fit.confirmed === true
+            });
+        }
         // Only the real popup's normal close transition triggers disable.
         // The row causes that transition by summoning an application window,
         // through AppWindow -> Plugins.yieldToWindow -> SummonHost.hide.

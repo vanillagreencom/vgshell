@@ -1187,6 +1187,26 @@ updates_unscoped_package_control() {
 }
 expect "control: counting another source fails the same System package assertion" 1 updates_unscoped_package_control
 
+updates_fit_state() { ipc smoke windowFitState window vgs.updates; }
+updates_fit_decision() { # [PREVIOUS_CONTENT_HEIGHT]
+  updates_fit_state | py_reply 'import json,sys
+s=json.load(sys.stdin)
+current=s.get("contentHeight")
+if not isinstance(current, int) or (sys.argv[1] and current == int(sys.argv[1])):
+    print("pending")
+elif s.get("phase") == "stopped":
+    print("stopped")
+elif s.get("phase") == "ready" and s.get("confirmed") is True and s.get("handledContent") == current:
+    print("ready")
+else:
+    print("pending")' "${1:-}"
+}
+updates_fit_settled() {
+  local decision
+  decision="$(updates_fit_decision "$1")" || return
+  case "$decision" in ready|stopped) echo settled ;; *) echo "$decision" ;; esac
+}
+geometry expect_poll "the host has finished fitting the expanded rows" ready updates_fit_decision
 updates_manual_address="$(window_address Updates)" || fail "the Updates address is unreadable"
 updates_wider="$(one_window Updates | py_reply 'import json,sys; _,_,w,h=json.load(sys.stdin); print(w+16,h)')" \
   || fail "the expanded Updates size is unreadable"
@@ -1195,9 +1215,14 @@ updates_manual_size="[[$updates_manual_w, $updates_manual_h]]"
 expect "the compositor accepts a manual width change on Updates" ok hypr dispatch \
   "hl.dsp.window.resize({ x = $updates_manual_w, y = $updates_manual_h, relative = false, window = \"address:$updates_manual_address\" })"
 geometry expect_poll "Updates takes the manual size" "$updates_manual_size" window_of Updates size
+updates_before_collapse="$(updates_fit_state | py_reply 'import json,sys; print(json.load(sys.stdin)["contentHeight"])')" \
+  || { fail "the fit probe could not read the expanded content height"; return 1; }
 click_in window:Updates window vgs.updates NavigationRow System || fail "the click to collapse the System row failed"
 expect_poll "System collapses after the manual resize" 0 updates_package_lines System
 geometry expect_poll "the collapsed rows fit within the manual size" True updates_unscrolled
+# A terminal stop or a confirmed fit of this new height has no pending
+# shrink. In the latter case the native-size comparison catches the shrink.
+geometry expect_poll "the host has settled its fit decision for the collapsed content" settled updates_fit_settled "$updates_before_collapse"
 geometry expect "a later content change keeps the manual size" "$updates_manual_size" window_of Updates size
 
 # A monitor too short and narrow for the window, 480 by 360: the window
