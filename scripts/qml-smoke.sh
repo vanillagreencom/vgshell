@@ -416,21 +416,38 @@ fi
 # completion boundary: it returns only after EXIT and namespace teardown.
 # The private source invocation selects one attempt without exporting state
 # or moving any of the harness's jobs, waits or descriptors to this driver.
-qml_smoke_window_wait() { # ACK
+qml_smoke_slot_wait() { # ACK HEARTBEAT LABEL
   local heartbeat= seen= deadline=$((SECONDS + qml_smoke_idle_secs))
-  while [[ ! -d $qml_smoke_attempt/$1 ]]; do
+  while [[ ! -d $1 ]]; do
     [[ ${qml_smoke_window_stopping:-false} == false ]] || return 1
-    heartbeat="$(stat -c %y -- "$qml_smoke_attempt/window-queued" 2>/dev/null)" || heartbeat=
+    heartbeat="$(stat -c %y -- "$2" 2>/dev/null)" || heartbeat=
     if [[ -n $heartbeat && $heartbeat != "$seen" ]]; then
       seen=$heartbeat deadline=$((SECONDS + qml_smoke_idle_secs))
-      printf 'qml-smoke: open-split window waiting-for=%s\n' "$1"
+      printf 'qml-smoke: %s waiting-for=%s\n' "$3" "${1##*/}"
     fi
     if ((SECONDS >= deadline)); then
-      printf 'qml-smoke: open-split window acknowledgement missing phase=%s\n' "$1" >&2
+      printf 'qml-smoke: %s acknowledgement missing phase=%s\n' "$3" "${1##*/}" >&2
       return 1
     fi
     sleep 0.2
   done
+}
+
+qml_smoke_window_wait() { # ACK
+  qml_smoke_slot_wait "$qml_smoke_attempt/$1" "$qml_smoke_attempt/window-queued" "open-split window"
+}
+
+qml_smoke_boundary_wait() { # REQUEST
+  qml_smoke_slot_wait "$1-ready" "$1/queued" "row boundary ${1##*-}"
+}
+
+qml_smoke_boundary() {
+  [[ -d $qml_smoke_attempt/row-boundary-enabled ]] || return 0
+  local request="$qml_smoke_attempt/boundary-$((++qml_smoke_boundary_no))"
+  mkdir -- "$request" && qml_smoke_boundary_wait "$request" || return 1
+  # The worker advances after publishing ready. No later read needs this request.
+  if [[ -d $request-ready/queued ]]; then rmdir -- "$request-ready/queued" || return 1; fi
+  rmdir -- "$request-ready"
 }
 
 if [[ -z ${qml_smoke_attempt:-} ]]; then
@@ -704,10 +721,18 @@ PY
       break
     fi
     qml_smoke_next="$(IFS=,; printf '%s' "${qml_smoke_pending[*]}")"
-    if [[ ,$qml_smoke_next, == *,open-split,* && -n ${NESTED_SLOT_WINDOW:-} ]]; then
-      if ! printf '%s\n' "$qml_smoke_attempt" >"$NESTED_SLOT_WINDOW/attempt" ||
-         ! mkdir -- "$qml_smoke_attempt/window-enabled"; then
-        printf 'qml-smoke: open-split window registration failed\n' >&2
+    qml_smoke_slot_modes=()
+    if [[ -n ${NESTED_SLOT_WINDOW:-} ]]; then
+      if [[ ,$qml_smoke_next, == *,open-split,* ]]; then qml_smoke_slot_modes+=("$qml_smoke_attempt/window-enabled"); fi
+      if read -r qml_smoke_slot_driver 2>/dev/null <"$NESTED_SLOT_WINDOW/row-boundary" &&
+         [[ $self -ef $qml_smoke_slot_driver ]]; then
+        qml_smoke_slot_modes+=("$qml_smoke_attempt/row-boundary-enabled")
+      fi
+    fi
+    if (( ${#qml_smoke_slot_modes[@]} )); then
+      if ! mkdir -- "${qml_smoke_slot_modes[@]}" ||
+         ! printf '%s\n' "$qml_smoke_attempt" >"$NESTED_SLOT_WINDOW/attempt"; then
+        printf 'qml-smoke: slot registration failed\n' >&2
         qml_smoke_status=1
         break
       fi
@@ -738,15 +763,24 @@ PY
       qml_smoke_fence_pid=""
     fi
     qml_smoke_watch_end
-    # A failed world can exit during the row. After its teardown, end the
-    # window before trying any remaining rows in a new world.
-    qml_smoke_window_failed=false
+    # An interrupted world can leave its slot with the worker. Join the
+    # handoff before any retry. Cancellation ends this validation instead.
+    qml_smoke_slot_failed=false
     if [[ -d $qml_smoke_attempt/window-request && ! -d $qml_smoke_attempt/window-released ]]; then
       if ! mkdir -p -- "$qml_smoke_attempt/window-done" ||
          { ((qml_smoke_cancel_status <= 1)) && ! qml_smoke_window_wait window-released; }; then
         qml_smoke_status=1
-        qml_smoke_window_failed=true
+        qml_smoke_slot_failed=true
       fi
+    fi
+    if (( qml_smoke_cancel_status <= 1 )); then
+      for qml_smoke_request in "$qml_smoke_attempt"/boundary-*; do
+        [[ $qml_smoke_request =~ /boundary-[0-9]+$ && -d $qml_smoke_request ]] || continue
+        if ! qml_smoke_boundary_wait "$qml_smoke_request"; then
+          qml_smoke_status=1
+          qml_smoke_slot_failed=true
+        fi
+      done
     fi
     if ((qml_smoke_cancel_status == 1)); then
       qml_smoke_hung_row="$(sed -n 's/^row=\([^ ]*\) .*/\1/p' -- "$qml_smoke_attempt/no-progress")" || qml_smoke_hung_row=""
@@ -798,7 +832,7 @@ PY
       qml_smoke_status=1
       break
     fi
-    ((qml_smoke_cancel_status == 0)) && [[ $qml_smoke_window_failed == false ]] || break
+    ((qml_smoke_cancel_status == 0)) && [[ $qml_smoke_slot_failed == false ]] || break
     qml_smoke_open=""
     [[ ! -f $qml_smoke_attempt/active ]] || read -r qml_smoke_open <"$qml_smoke_attempt/active"
     qml_smoke_diagnostic=""
@@ -920,6 +954,7 @@ shell_output_size=1755x933
 source "$repo/scripts/smoke/harness.sh"
 printf '%s\n' "${sandbox##*/}" >"$qml_smoke_attempt/sandbox"
 qml_smoke_row_failures=0
+qml_smoke_boundary_no=0
 qml_smoke_attempt_owner=$BASHPID
 # qml_smoke_judge_reading ROW EDGE: append `<row> start|end <reading>` to
 # the attempt's judge-readings, smoke_judge_reading's at ROW's start or
@@ -937,6 +972,7 @@ qml_smoke_judge_reading() { # ROW EDGE
 # a traceback. The step after hyprland-consent runs whatever --rows names.
 for qml_smoke_row in "${qml_smoke_rows[@]}"; do
   if qml_smoke_wanted "$qml_smoke_row"; then
+    qml_smoke_boundary || exit 1
     qml_smoke_failures_before=$failures
     qml_smoke_not_measured_before=${#not_measured_rows[@]}
     smoke_outcome_journal
@@ -969,5 +1005,6 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
   fi
 done
 
+qml_smoke_boundary || exit 1
 smoke_outcome_journal
 smoke_finish
