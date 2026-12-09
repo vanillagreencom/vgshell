@@ -550,12 +550,18 @@ FocusScope {
                     secondary: root.inbound.secondary
                     info: root.inbound.info ? root.inboundInfo : ""
                     trailing: [InboundActions { offer: root.inbound.offer; onInstall: root.offerSockets() }]
-                    Column {
-                        id: inboundList
+                    // Like Network devices, incubate the nested Repeater
+                    // off the disclosure's input event.
+                    Loader {
                         width: parent.width
-                        Repeater {
-                            model: root.inbound.rows
-                            InboundRow { width: inboundList.width }
+                        active: inboundRow.expanded && inboundRow.expandable
+                        asynchronous: true
+                        sourceComponent: Column {
+                            id: inboundList
+                            Repeater {
+                                model: root.inbound.rows
+                                InboundRow { width: inboundList.width }
+                            }
                         }
                     }
                 }
@@ -569,9 +575,14 @@ FocusScope {
                     iconName: "network"
                     text: "Network devices"
                     secondary: Logic.devicesLine(root.devices)
+                    // An inactive Loader keeps the collapsed list unloaded.
+                    // Async incubation gives nested Repeaters time between
+                    // frames instead of building every row on the input event.
+                    // https://doc.qt.io/qt-6/qml-qtquick-loader.html#asynchronous-prop
                     Loader {
                         width: parent.width
-                        active: !root.expanded
+                        active: !root.expanded && devicesRow.expanded && devicesRow.expandable
+                        asynchronous: true
                         sourceComponent: networkContents
                     }
                 }
@@ -668,7 +679,7 @@ FocusScope {
                 width: parent.width
                 visible: root.inbound.rows.length > 0
                 Repeater {
-                    model: root.inbound.rows
+                    model: root.expanded ? root.inbound.rows : []
                     InboundRow { width: inboundSectionRows.width }
                 }
             }
