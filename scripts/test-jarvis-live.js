@@ -509,6 +509,7 @@ world(async () => {
         };
         ports.playback = {
             start: (e, done, failed) => {
+                if (w.deferPlayer) { w.deferredPlayer = true; return; }
                 const handed = engine.playbackSource(e.source);
                 if (handed === null) { failed("playback-source-unavailable"); return; }
                 const source = handed.readable;
@@ -535,7 +536,7 @@ world(async () => {
         // Each due report the engine raises, read where the runner hears it.
         ports.speech = { ...engine.port, open: (e, events) => {
             w.speechOpens.push({ gen: e.gen, op: e.op });
-            return engine.port.open(e, { ...events, due: value => { w.dues.push(value); events.due(value); },
+            return engine.port.open(e, { ...events, due: (value, retired) => { w.dues.push(value); events.due(value, retired); },
                 failed: reason => events.failed(reason, { kind: "none", category: "other" }),
                 inputEnded: value => { w.inputResults.push(value); events.inputEnded(value); },
                 interrupted: value => w.interrupted.push(value),
@@ -1782,6 +1783,37 @@ world(async () => {
         assert.equal(w.state.speech.reply.kind, "due");
         w.engine.port.release();
         assert.deepEqual([w.dues, w.state.speech.kind, w.state.speech.reply.kind, w.phase], [[true, false], "open", "none", "idle"]);
+    }
+
+    // A brain can fail before or after Audio takes the source. Retiring
+    // its voice must settle that player and discard any queued successor.
+    async function releasePlaying(kit, P = REALTIME) {
+        for (const stage of ["unclaimed", "playing", "queued"]) {
+            const { w, conn } = await conversing(kit, { protocol: P });
+            w.stall = true;
+            w.deferPlayer = stage === "unclaimed";
+            assert.equal(say(w, "First sentence."), true);
+            await conn.event(SPEAK);
+            P.begin(conn);
+            P.chunk(conn, 4800);
+            await until(() => w.source !== null || w.deferredPlayer === true, "the old player is admitted");
+            if (stage === "queued") {
+                conn.play("done-old");
+                await conn.sync();
+                w.clock.advance(500);
+                assert.equal(say(w, "A second sentence."), true);
+                await conn.event(SPEAK);
+                P.begin(conn);
+                P.chunk(conn, 4800);
+                await until(() => w.state.speech.reply.kind === "waiting", "old audio waits behind its first player");
+            }
+            w.engine.port.release({ wait: true });
+            if (!w.deferPlayer) w.read();
+            await until(() => w.state.playback.kind === "idle", "the retired player drains to EOF");
+            assert.deepEqual([w.state.speech.reply.kind, w.state.fault.kind, w.starts, w.flushes],
+                ["none", "none", w.deferPlayer ? 0 : 1, w.deferPlayer ? 1 : 0],
+                "retired audio never starts another player");
+        }
     }
 
     async function labels(kit, P = REALTIME) {
@@ -3136,9 +3168,11 @@ world(async () => {
                 // opens the voice again under the same stream.
                 await wait(() => main.conns.some(value => value.rig === null && !value.taken), "the failover reconnects the voice");
                 const again = main.conns.find(value => value.rig === null && !value.taken); again.taken = true;
+                await wait(() => server.requests.length === 2 && last()?.turn.kind === "none", "the backup answers even before the voice is ready");
                 again.auto = 1;
                 await P.open(again);
-                await wait(() => server.requests.length === 2 && last()?.turn.kind === "none", "the backup answers the request again");
+                await wait(() => again.events.some(frame => P.kind(frame) === P.SPEAK && P.words(frame).includes("Backup answered.")),
+                    "the replacement voice receives the existing delegation's reply");
                 // Between the old session's last frame and the new session's
                 // first, the reconnection writes the release to the new set.
                 const frames = sent(), opening = P.kind(frames[0].frame);
@@ -3731,7 +3765,7 @@ world(async () => {
 
     const cases = { roundTrip, preview, vocabulary, captureOrigin, fragmentedInput, nativeInput, inputOutcomes, quietInput, stoppedInput, inputFrame, nativeResultsBound, keyRefused, closing, captions, earlyCaptions, emptyCaptionAtClose, interruptPlaying,
         capIdle, capActive, capAutomatic, capFinishing, capUnfinished, capConnectingInput, capQueuedSpeech, capCutSpeech, capTeardown, capStop, capExpiry, capWallClock, capFallback,
-        interruptQueued, replacedReply, heardAccount, replyDue, replyDueCarried, releaseDue, labels, failures, unread, redirect,
+        interruptQueued, replacedReply, heardAccount, replyDue, replyDueCarried, releaseDue, releasePlaying, labels, failures, unread, redirect,
         startTimeout, responseTimeout, responseEnded, keys, opening, releaseLifetime, pacing, replyQueue, backlog, delegation, idleDelegation: kit => delegation(kit, true), lineQueue, violations,
         daemonDelegation, daemonStale: kit => daemonDelegation(kit, "stale"), daemonRelease: kit => daemonDelegation(kit, "release"),
         daemonReplacement: kit => daemonDelegation(kit, "replacement"), daemonInterrupt: kit => daemonDelegation(kit, "interrupt"),
@@ -3763,7 +3797,7 @@ world(async () => {
     // Realtime rows above take the adapter as their second argument.
     const SHARED = ["fragmentedInput", "nativeInput", "inputOutcomes", "quietInput", "stoppedInput", "inputFrame", "nativeResultsBound", "keyRefused", "closing", "interruptPlaying", "interruptQueued",
         "capIdle", "capActive", "capAutomatic", "capFinishing", "capUnfinished", "capConnectingInput", "capQueuedSpeech", "capCutSpeech", "capTeardown", "capStop",
-        "replacedReply", "heardAccount", "replyDue", "replyDueCarried", "releaseDue", "labels", "responseTimeout", "responseEnded", "opening",
+        "replacedReply", "heardAccount", "replyDue", "replyDueCarried", "releaseDue", "releasePlaying", "labels", "responseTimeout", "responseEnded", "opening",
         "releaseLifetime", "pacing", "replyQueue", "backlog", "lineQueue", "violations"];
     // Realtime's own rows and the Gemini Live rows that hold the same rule
     // for that adapter's messages.
@@ -3931,7 +3965,7 @@ world(async () => {
             ["reply-due-waiting", "if (session.next === null && !(session.playing", "if (!(session.playing", as("replyDueCarried")],
             ["reply-due-ended", 'session.playing !== null && session.playing.kind === "open")) session.events.due(true);',
                 "session.playing !== null)) session.events.due(true);", as("replyDueCarried")],
-            ["release-due", "release(session);\n                session.events.due(false);", "release(session);", as("releaseDue")],
+            ["release-due", "session.events.due(false, retired);", "void retired;", as("releaseDue")],
             ["delegation-dispatch", "session.events.delegation({ id: event.item, text: clean(event.text) });", "void event;", as("delegation")],
             ["blank-turn", 'event.text.trim() === "" || item.answer === RETIRED_ANSWER', "item.answer === RETIRED_ANSWER", as("delegation")],
             ["stale-delegation", " || session.delegation !== id) return false;", ") return false;", as("delegation")],
@@ -3960,7 +3994,8 @@ world(async () => {
             ["heard-other-request", "if (session === null || session.delegation !== id) return null;", "if (session === null) return null;", as("heardAccount")],
             ["heard-pending", "pending: replyPending(session),", "pending: false,", as("heardAccount")],
             ["close", "if (live !== null && live.op === e.target) release(live);", "", as("closing")],
-            ["lease-release", "if (session !== null) {\n                release(session);", "if (session !== null) {", as("closing")],
+            ["lease-release", "release(session);\n                session.events.due(false, retired);",
+                "session.events.due(false, retired);", as("closing")],
             ["server-error", 'return fail("server-error type="', 'return { kind: "ignored" }; return fail("server-error type="', row("error")],
             ["response-status", 'if (response.status !== "completed") {', "if (false) {", row("response-failed")],
             ["response-cause", '(plain(details.error) ? " type=" + token(details.error.type) + " code=" + token(details.error.code) : "")', '""',
@@ -4145,8 +4180,9 @@ world(async () => {
                 folder => grelease(kitFrom(folder, [geminiWithheld])), "release"],
             ["release-connect", 'if (answer.kind !== "channel") fail("release-" + answer.kind);', 'if (answer.kind !== "channel") return;',
                 folder => greleaseConnect(kitFrom(folder, [geminiWithheldConnect])), "release-connect"],
-            ["release-due", "release(session);\n            session.events.due(false);", "release(session);", as("releaseDue"), "release-due"],
-            ["lease-release", "if (session === null) return;\n            release(session);", "if (session === null) return;", as("closing"), "lease-release"],
+            ["release-due", "session.events.due(false, retired);", "void retired;", as("releaseDue"), "release-due"],
+            ["lease-release", "release(session);\n            session.events.due(false, retired);",
+                "session.events.due(false, retired);", as("closing"), "lease-release"],
             ["release-before-close", 'session.state = { kind: "ended" };\n        if (session.channel !== null) session.channel.close();',
                 'if (session.channel !== null) session.channel.close();\n        session.state = { kind: "ended" };', as("releaseLifetime")]
         ];

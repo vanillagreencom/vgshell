@@ -74,7 +74,7 @@ class SessionRunner {
         case "hidden-store": this.ports.hidden.store(e.hidden); break;
         case "speech-open": this.ports.speech.open(e, {
             speak: () => done("speak"),
-            due: due => done("speech-due", { due }),
+            due: (due, retired) => done("speech-due", { due, ...(retired === undefined ? {} : { retired }) }),
             canDelegate: () => this.session.canDelegate(this.state, e),
             delegation: task => done("delegation", task),
             transcript: record => done("transcript", record),

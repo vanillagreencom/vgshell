@@ -1062,6 +1062,42 @@ async function cases(kit, server, only = null, mutation = false) {
         } finally { await primary.close(); }
     }, { accounts: failoverAccounts(), fallbacks: [] });
 
+    const sameAccountBase = failoverAccounts();
+    const sameAccountFirst = { accounts: { ...sameAccountBase, choose(id, model) {
+        const choice = sameAccountBase.choose(id);
+        if (id === "fixture-account" && model === "other-model") choice.account.model = model;
+        return choice;
+    } }, fallbacks: [
+        { name: "same account", brain: "fixture-account", model: "other-model" },
+        { name: "distinct account", brain: "backup", model: "backup-model" }
+    ] };
+
+    await run("failover-skips-failed-account", async w => {
+        const primary = statusBrain(8080, { kind: "status", status: 401 });
+        await primary.ready;
+        try {
+            const before = await say(w, utterance("Use a different account."));
+            server.replies.push(text("Backup answered."));
+            const body = await requested(w, before + 1, "the distinct account gets the request");
+            assert.deepEqual(user(body), ["Use a different account."]);
+            assert.equal(primary.requests.length, 1, "a different model does not retry failed authentication");
+        } finally { await primary.close(); }
+    }, sameAccountFirst);
+
+    await run("failover-retries-model-after-429", async w => {
+        const primary = statusBrain(8080, [{ kind: "status", status: 429 },
+            { kind: "frames", frames: text("The other model answered.") }]);
+        await primary.ready;
+        try {
+            const before = await say(w, utterance("Try a different model."));
+            await until(() => primary.requests.length === 2, "the next model on the account gets the request");
+            await until(() => w.s().turn.kind === "none", "the next model finishes");
+            assert.equal(w.s().fault.kind, "none");
+            assert.equal(w.engine.answering(), "llama-server other-model");
+            assert.equal(server.requests.length, before, "no switch to an unrelated account");
+        } finally { await primary.close(); }
+    }, sameAccountFirst);
+
     await run("failover-stays-on-backup", async w => {
         const primary = statusBrain(8080, { kind: "status", status: 403 });
         await primary.ready;

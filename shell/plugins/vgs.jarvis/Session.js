@@ -1160,7 +1160,14 @@ function reduce(state, e, restartFor) {
     case "speech-due":
         if (typeof e.due !== "boolean") throw new Error("jarvis: session=speech-due");
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
-        if (e.due && s.speech.reply.kind === "none") s.speech.reply = { kind: "due" };
+        if (e.retired !== undefined) {
+            // Unclaimed audio was discarded. Cancel a player that was
+            // admitted but has not acquired its old source; a handed source
+            // drains to EOF and retains its player until then.
+            s.speech.reply = { kind: "none" };
+            if (e.retired === "unclaimed" && s.playback.kind === "playing" && s.playback.source === e.op)
+                flushPlayback(s, effects);
+        } else if (e.due && s.speech.reply.kind === "none") s.speech.reply = { kind: "due" };
         else if (!e.due && s.speech.reply.kind === "due") s.speech.reply = { kind: "none" };
         break;
     case "transcript":

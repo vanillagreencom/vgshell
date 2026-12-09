@@ -130,9 +130,12 @@ const PERMANENT = cause("permanent", "other", false);
 const UNKNOWN = cause("unknown", "other", false);
 const SETUP = cause("setup", "setup", false);
 const ACCOUNT = cause("account", "account", true);
+// A generic 429 can limit a model rather than the whole account.
+const ACCOUNT_WIDE = cause("account", "account", true, { accountWide: true });
+const USAGE_LIMIT = Object.freeze({ ...ACCOUNT_WIDE, notice: "has reached its usage limit" });
 const SERVICE = cause("transient", "service", true);
 const WIRE_CAUSES = new Map([
-    ["unauthorized 401", ACCOUNT], ["billing 402", ACCOUNT], ["forbidden 403", ACCOUNT], ["rate-limited 429", ACCOUNT],
+    ["unauthorized 401", ACCOUNT_WIDE], ["billing 402", ACCOUNT], ["forbidden 403", ACCOUNT], ["rate-limited 429", ACCOUNT],
     ["provider-error 500", SERVICE], ["unavailable 503", SERVICE], ["timeout 504", SERVICE], ["overloaded 529", SERVICE],
     ["not-found 404", cause("refused-model", "model", false)]
 ]);
@@ -172,15 +175,17 @@ const CAUSES = Object.freeze([
     // A local server that is down refuses its connection too: setup to the user.
     [/^net=request$/, () => cause("transient", "connection", true, { needs: "remote" })],
     [/^brain=(?:harness-api-error|codex-turn-failed|http) status=([0-9]+)$/, ([, status]) => Number(status) === 408 || Number(status) >= 500 ? SERVICE
-        : [401, 402, 403, 429].includes(Number(status)) ? ACCOUNT : UNKNOWN],
+        : status === "401" ? ACCOUNT_WIDE : [402, 403, 429].includes(Number(status)) ? ACCOUNT : UNKNOWN],
     // CodexErrorInfo's plain codes (CodexAppServer ERROR_CODES): a limit
     // or refusal of the account, a service fault, a model the account lacks.
-    [/^brain=codex-turn-failed code=(?:usageLimitExceeded|rateLimitExceeded|unauthorized|apiKeySpendLimitExceeded|projectSpendLimitExceeded|organizationSpendLimitExceeded)$/, () => ACCOUNT],
+    [/^brain=codex-turn-failed code=usageLimitExceeded$/, () => USAGE_LIMIT],
+    [/^brain=codex-turn-failed code=unauthorized$/, () => ACCOUNT_WIDE],
+    [/^brain=codex-turn-failed code=(?:rateLimitExceeded|apiKeySpendLimitExceeded|projectSpendLimitExceeded|organizationSpendLimitExceeded)$/, () => ACCOUNT],
     [/^brain=codex-turn-failed code=(?:serverOverloaded|internalServerError)$/, () => SERVICE],
     [/^brain=codex-turn-failed code=modelNotFound$/, () => cause("refused-model", "model", true)],
     [/^brain=([a-z-]+) status=([0-9]+)$/, ([, name, status]) => WIRE_CAUSES.get(name + " " + status) ?? PERMANENT],
     [/^brain=harness-model-refused(?: |$)/, () => cause("refused-model", "model", true)],
-    [/^brain=copilot-signed-out(?: |$)/, () => ACCOUNT],
+    [/^brain=copilot-signed-out(?: |$)/, () => ACCOUNT_WIDE],
     [/^brain=harness-ended(?: |$)/, () => cause("transient", "app-stopped", true, { ended: true })],
     [/^brain=harness-exit(?: |$)/, programEnd(/ (?:code=127|cause=\S+)$/)],
     [/^brain=(?:codex|copilot|pi)-exited(?: |$)/, programEnd(/ code=127 | cause=(?:home-missing|not-started)$/)],
@@ -199,7 +204,6 @@ function causeOf(reason) {
     return PERMANENT;
 }
 function failoverCause(reason) { return causeOf(reason).failover; }
-function endedCause(reason) { return causeOf(reason).ended; }
 // Session's answer to a turn fault: restart the conversation once, which
 // Session counts per user conversation, or stop it. Only a transient cause
 // restarts, and only after a turn that did nothing a second request could
@@ -222,8 +226,8 @@ function brainLabel(entry) {
     return label.slice(0, 180);
 }
 
-function failoverLine(from, to, resend) {
-    const start = from + " is not answering, so I am continuing on " + to + ".";
+function failoverLine(from, to, resend, notice = "is not answering") {
+    const start = from + " " + notice + ", so I am continuing on " + to + ".";
     return start + (resend ? " It has not heard what we said before." : " It has not heard what we said before. Please say your request again.");
 }
 
@@ -736,7 +740,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const c = { gen, plan: activePlan, entry: 0, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
-            turns: 0, historyLabels: new Set(), resume: null, selection, prior: null, closingPlayback: null };
+            turns: 0, historyLabels: new Set(), failedAccounts: new Set(), resume: null, selection, prior: null, closingPlayback: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
             savedBrain = null;
@@ -1287,10 +1291,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         });
     }
 
-    async function switchBrain(c) {
+    function nextBrain(c) {
+        return c.plan.entries.findIndex((entry, index) => index > c.entry && !c.failedAccounts.has(entry.recipient.account));
+    }
+
+    async function switchBrain(c, turn, index) {
         const old = c.plan.brain;
-        c.entry += 1;
-        if (c.entry >= c.plan.entries.length) return null;
+        c.entry = index;
         c.plan.brain = c.plan.entries[c.entry];
         cancelRelease(c);
         c.late.clear();
@@ -1318,7 +1325,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         c.net = Net.create(c.recipients);
         c.guidance = null;
         c.owner = null;
-        if (c.live !== null && c.liveOpen !== null) c.live.port.open(c.liveOpen.e, c.liveOpen.events);
+        // The recipient set changes, but the pending reply still belongs to
+        // this delegation. Carry its identity, not the old voice's words.
+        if (c.live !== null && c.liveOpen !== null)
+            c.live.port.open(c.liveOpen.e, c.liveOpen.events, turn.stopped ? null : turn.delegation ?? null);
         return { from: brainLabel(old), to: brainLabel(c.plan.brain) };
     }
 
@@ -1429,7 +1439,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             model: c.plan.brain.model, effort: c.plan.brain.effort, net: c.net, recipients: c.recipients, key: c.plan.brain.key,
             usage,
             account: c.plan.brain.account, gen: c.gen, harness,
-            modelFallback: c.entry + 1 === c.plan.entries.length, modelUsed });
+            modelFallback: nextBrain(c) === -1, modelUsed });
         const tools = router.offer();
         c.fleet = fleetRoute(tools);
         c.brainOwner.value.start({ instructions: c.guidance.instructions, tools });
@@ -1604,22 +1614,29 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             fail("brain-unfinished");
         } catch (error) {
             const reason = keyed(error);
-            if (!turn.stopped && failoverCause(reason) && !(endedCause(reason) && turn.replyStarted) && c.entry + 1 < c.plan.entries.length) {
+            if (turn.stopped) return;
+            const cause = causeOf(reason);
+            if (cause.accountWide) c.failedAccounts.add(c.plan.brain.recipient.account);
+            let backup = nextBrain(c);
+            if (cause.failover && !(cause.ended && turn.replyStarted) && backup !== -1) {
                 const resend = !turn.routed && !turn.speaking && typeof turn.resendText === "string";
-                let switched = await switchBrain(c);
+                let switched = await switchBrain(c, turn, backup);
                 while (switched !== null && !turn.stopped && conversation === c) {
                     try {
                         if (!openBrain(c, turn.owner, turn.done)) return;
                     } catch (openError) {
-                        if (c.entry + 1 >= c.plan.entries.length) {
+                        backup = nextBrain(c);
+                        if (backup === -1) {
                             failed(c, turn, openError);
                             return;
                         }
-                        switched = await switchBrain(c);
+                        switched = await switchBrain(c, turn, backup);
                         continue;
                     }
+                    // The backup did not receive the failed brain's history.
+                    turn.labels.clear();
                     turn.labels.add("desktop");
-                    say(c, turn, failoverLine(switched.from, switched.to, resend), ["desktop"]);
+                    say(c, turn, failoverLine(switched.from, switched.to, resend, cause.notice), ["desktop"]);
                     if (resend) {
                         turn.phase = "streaming";
                         // The new brain's history holds the resent turn.

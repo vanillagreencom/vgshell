@@ -472,6 +472,21 @@ world(async () => {
                 await assert.rejects(w.Harness.probe({ directory: account, env, runtime: w.runtime, model: "", text: "OK" }), { message });
             }
         },
+        async providerNotification(folder) {
+            const error = { message: "fixture-secret-private", additionalDetails: null, codexErrorInfo: "usageLimitExceeded" };
+            const note = (willRetry, turnId = "$TURN") => ({ notify: "error", params: { threadId: "$THREAD", turnId, error, willRetry } });
+            for (const [notifications, failed] of [
+                [[note(false)], true],
+                [[note(true), note(false, "other-turn")], false]
+            ]) {
+                scenario({ turns: [[...notifications, ...(failed ? [] : [delta("OK"), { complete: "completed" }])]] });
+                const w = make(folder);
+                const pending = drain(w.say("x"));
+                if (failed) await assert.rejects(pending, { message: "jarvis: brain=codex-turn-failed code=usageLimitExceeded" });
+                else assert.deepEqual(await pending, [{ kind: "text", text: "OK" }, { kind: "done", reason: "stop" }]);
+                w.brain.close();
+            }
+        },
         // An exit names its cause in one keyed word and carries no text of the program's log.
         async exitCause(folder) {
             const note = "dentist note fixture-secret-private";

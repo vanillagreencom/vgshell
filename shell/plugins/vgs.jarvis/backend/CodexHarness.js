@@ -216,7 +216,12 @@ function create({ model, effort, recipients, account, gen, harness }) {
             if (waiter !== undefined) { turn.waiters.delete(e.item.id); waiter(e.item); }
             break;
         }
-        case "error": break;
+        case "error":
+            // App-server v2 ErrorNotification carries a TurnError. Let
+            // turn/completed supply the cause if this notice has none.
+            if (!e.willRetry && (e.errorCode !== null || e.httpStatus !== null))
+                turn.complete({ ...e, status: "failed" });
+            break;
         case "turn-completed": turn.complete(e); break;
         case "turn-started": case "other": break;
         default: fail("event-kind");

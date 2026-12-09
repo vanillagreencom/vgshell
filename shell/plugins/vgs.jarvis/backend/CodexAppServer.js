@@ -356,7 +356,8 @@ function notification(method, params) {
         return { kind: "delta", ...scope(params), itemId: params.itemId, delta: params.delta };
     case "error":
         if (!plain(params?.error) || !string(params.error.message) || typeof params.willRetry !== "boolean") fail("message");
-        return { kind: "error", ...scope(params), willRetry: params.willRetry };
+        return { kind: "error", ...scope(params), willRetry: params.willRetry,
+            httpStatus: httpStatus(params.error), errorCode: errorCode(params.error) };
     default: return { kind: "other", method };
     }
 }

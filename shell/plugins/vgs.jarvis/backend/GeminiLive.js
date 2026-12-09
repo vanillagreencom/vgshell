@@ -216,6 +216,11 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         for (const name of Object.keys(session.timers)) clear(session, name);
         if (session.next !== null) session.next.stream.destroy();
         session.next = null;
+        // Audio owns the handed source. Let it drain buffered PCM and see EOF.
+        if (session.playing?.kind === "open") {
+            session.playing.kind = "ended";
+            session.playing.stream.push(null);
+        }
         session.playing = null;
         session.capture = null;
         session.pending = [];
@@ -708,7 +713,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
     }
 
     const port = {
-        open(e, events) {
+        open(e, events, delegation = null) {
             if (live !== null) throw new Error("jarvis: live=session-live");
             const session = { op: e.op, effect: e, events, state: { kind: "connecting" }, channel: null, setup: null, reader: "",
                 rollover: null, renewing: false, repeatNotice: false, cut: null,
@@ -716,7 +721,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
                 pending: [], pendingBytes: 0, carry: Buffer.alloc(0), inbox: [], reading: false, capture: null,
                 commits: [], inputText: "",
                 playing: null, next: null, speech: { queue: [], chars: 0, active: null }, hold: false, turn: null,
-                delegation: null, said: [], taken: null, segments: { user: null, assistant: null }, rev: 0, language: "", preview: null };
+                delegation, said: [], taken: null, segments: { user: null, assistant: null }, rev: 0, language: "", preview: null };
             live = session;
             session.timers.start = clock.set(() => failed(session, "live=start-timeout"), START_WAIT_MS);
             try { connect(session, conversation(e)); } catch (error) { failed(session, reasonOf(error)); }
@@ -731,8 +736,9 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         release() {
             const session = live;
             if (session === null) return;
+            const retired = session.taken === null ? "unclaimed" : "draining";
             release(session);
-            session.events.due(false);
+            session.events.due(false, retired);
         },
         // Drop the words not yet asked for, then the rest of the interrupted
         // model turn, which runs on to its turnComplete unheard.
@@ -772,7 +778,9 @@ function create({ provider, clock, conversation, captionLimit, log }) {
 
     function commentary(id, item, options = {}) {
         const session = live;
-        if (session === null || session.state.kind !== "running" && !session.renewing || session.delegation !== id) return false;
+        // A replacement socket queues the active delegation's words until it
+        // is ready; speak() still sends nothing before the handshake ends.
+        if (session === null || session.state.kind === "ended" || session.delegation === null || session.delegation !== id) return false;
         const isLine = options.line === true;
         if (isLine) {
             const waiting = session.speech.queue.findIndex(words => words.line === true);

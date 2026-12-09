@@ -313,6 +313,11 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         for (const name of Object.keys(session.timers)) clear(session, name);
         if (session.next !== null) session.next.stream.destroy();
         session.next = null;
+        // Audio owns the handed source. Let it drain buffered PCM and see EOF.
+        if (session.playing?.kind === "open") {
+            session.playing.kind = "ended";
+            session.playing.stream.push(null);
+        }
         session.playing = null;
         session.capture = null;
         session.pending = [];
@@ -771,7 +776,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
     }
 
     const port = {
-        open(e, events) {
+        open(e, events, delegation = null) {
             if (live !== null) throw new Error("jarvis: live=session-live");
             const session = { op: e.op, effect: e, events, state: { kind: "connecting" }, channel: null, billing: null, voice: null, reader: "",
                 rollover: null, renewing: false, repeatNotice: false, cut: null,
@@ -779,7 +784,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
                 timers: { start: null, pump: null, gap: null, words: null, preview: null },
                 pending: [], pendingBytes: 0, capture: null, commits: [], inputs: new Map(), early: new Map(),
                 playing: null, next: null,
-                speech: { queue: [], chars: 0, active: null }, delegation: null, said: [], taken: null,
+                speech: { queue: [], chars: 0, active: null }, delegation, said: [], taken: null,
                 assistantCaption: "", rev: 0, language: "", preview: null };
             live = session;
             session.timers.start = clock.set(() => failed(session, "live=start-timeout"), START_WAIT_MS);
@@ -799,8 +804,9 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         release({ wait = false } = {}) {
             const session = live;
             if (session !== null) {
+                const retired = session.taken === null ? "unclaimed" : "draining";
                 release(session);
-                session.events.due(false);
+                session.events.due(false, retired);
             }
             if (!wait) for (const ledger of [...retiring]) finish(ledger);
         },
@@ -847,7 +853,9 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
 
     function commentary(id, item, options = {}) {
         const session = live;
-        if (session === null || session.state.kind !== "running" && !session.renewing || session.delegation !== id) return false;
+        // A replacement socket queues the active delegation's words until it
+        // is ready; speak() still sends nothing before the handshake ends.
+        if (session === null || session.state.kind === "ended" || session.delegation === null || session.delegation !== id) return false;
         const isLine = options.line === true;
         if (isLine) {
             const waiting = session.speech.queue.findIndex(words => words.line === true);
