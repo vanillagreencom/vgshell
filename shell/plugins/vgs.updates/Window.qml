@@ -83,32 +83,8 @@ FocusScope {
     }
 
     implicitWidth: Math.floor(Math.min(Theme.size.panel.lg, OverlayState.room(screen).width))
-    // Pane measures content; the native host requests that initial height
-    // and the pane fills the size the compositor gives it after mapping
-    // (AppWindow). Implicit size flows up, assigned size down:
-    // https://quickshell.org/docs/v0.3.1/guide/size-position/.
-    // Opening starts a check, so the window maps while one runs, and the
-    // check's notice, which a check that fails or cannot start draws only
-    // once it ends, would push the last sources under the scroll edge.
-    // While a check runs the window also asks for that notice's room, up to
-    // the pane's cap; until a notice fills it, the body keeps it below the
-    // sources. VGS-2863, an open floating window that grows to fit content
-    // arriving after it opens, removes this room.
-    implicitHeight: Math.floor(Math.min(layout.implicitHeight + (root.view.spinning ? noticeRoom.implicitHeight + summary.spacing : 0),
-        layout.maximumHeight))
+    implicitHeight: layout.implicitHeight
     focus: true
-
-    // The room of a check notice with one title line and one text line,
-    // the shape of Logic.windowNotice's short titles and endings. Never
-    // shown.
-    Callout {
-        id: noticeRoom
-        visible: false
-        width: layout.contentWidth
-        tone: "warning"
-        title: " "
-        text: " "
-    }
 
     // The sources' cursor, in the body's scrolling content with the rows:
     // the plate under the pointer, as every list's (ListItem.lit).
@@ -154,7 +130,6 @@ FocusScope {
         ]
         subtitle: [
             Column {
-                id: summary
                 width: layout.contentWidth
                 spacing: layout.bodySpacing
 

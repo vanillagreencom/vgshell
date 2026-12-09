@@ -1515,8 +1515,7 @@ capture_action() { capture_read action | py_reply 'import json,sys; print(json.l
 capture_back() { type_keys -M shift -k Tab -m shift || fail "capture: sending Shift+Tab to the options window failed"; }
 capture_key() { type_keys -k "$1" || fail "capture: sending $1 to the options window failed"; }
 # capture_unscrolled: True when the window's shown body holds all of the
-# open mode's options unscrolled: the window resizes to them (Options.qml
-# fitWindow).
+# open mode's options unscrolled after AppWindow follows their height.
 capture_unscrolled() { ipc smoke itemValues window vgs.capture ScrollArea visible,contentY,contentHeight,height | py_reply 'import json,sys; s=[r for r in json.load(sys.stdin) if r["visible"]]; print(len(s) == 1 and s[0]["contentY"] == 0 and s[0]["contentHeight"] <= s[0]["height"] + 1)'; }
 capture_shot_initial='["Button", "Take screenshot", false, false, true]'
 capture_shot_focus='["Button", "Take screenshot", true, true, true]'
@@ -1620,11 +1619,6 @@ expect_poll "control: the walk copy's options window closes" absent capture_opti
 capture_options_plant focus || { fail "the options focus control could not be prepared"; return 1; }
 expect "capture opens the focus copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "control: the focus copy opens on the mode switch" Tabs capture_focus_type
-capture_key Right
-expect_poll "control: Right chooses the focus copy's Record" 1 capture_choice Tabs
-expect_poll "control: a window that keeps its Screenshot height fails the unscrolled Record readback" False capture_unscrolled
-capture_key Left
-expect_poll "control: Left returns the focus copy to Screenshot" 0 capture_choice Tabs
 expect "control: opening on the mode switch fails the Take screenshot readback" False capture_is capture_focus "$capture_shot_initial"
 expect "capture closes the focus copy's options window" ok ipc vgs.capture invoke toggle ''
 expect_poll "the focus copy's options window unmaps" absent capture_options
