@@ -662,8 +662,9 @@ function revealTarget(state, addresses, named) {
 // its workspace or pinned, overlaps it and draws above it. A window on a
 // workspace no monitor shows, or under a special workspace, is not in
 // front: hiding it would answer the click with nothing to see, so the
-// toggle raises it as a summon does. This judges stacking
-// among windows that are not fullscreen. Hyprland v0.57.0 draws tiled
+// toggle raises it as a summon does. onScreen already rejects a client
+// Hyprland hides under fullscreen; a pinned client checks that same
+// visibility field itself. Hyprland v0.57.0 draws tiled
 // windows, then floating ones in its window list's order, then pinned ones
 // (src/render/Renderer.cpp renderWorkspaceWindows); j/clients prints that
 // list in order (src/ipc/s1/Commands.cpp clientsRequest), and a raise moves

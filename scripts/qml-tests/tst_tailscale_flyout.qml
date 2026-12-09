@@ -680,7 +680,11 @@ Item {
         // expected-log: tailscale: connect reason=launcher-missing -- the launcher's end the case hands the done
         function test_connect_hands_the_core_the_name_and_dns_name() {
             networkList();
-            mouseClick(icon("nATTIC/connect"));
+            const action = icon("nATTIC/connect");
+            const area = find(panel, item => item.scrollArea !== undefined).scrollArea;
+            area.reveal(action);
+            verify(renderedFrame(action));
+            mouseClick(action);
             compare(root.sshCalls, [["attic-nas", "attic-nas.tail-fixture.ts.net"]]);
             compare(find(panel, item => item.objectName === "tailscale-problem"), null, "an accepted connect leaves no problem");
             root.sshDone({ code: 0, reason: null });

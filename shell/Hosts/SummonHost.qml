@@ -164,11 +164,8 @@ Scope {
             return hide(id);
         }
         const instance = instances[id];
-        // A held window refuses at once, as hide() does, before any read.
-        if (typeof instance.holdsHide === "function" && instance.holdsHide()) {
-            toggleDecision(id, "refused", "held");
-            return "refused: held=" + id;
-        }
+        // holdsHide() can open a prompt. Ask it only through hide(), once
+        // the read says the click is a hide rather than a raise.
         toggleDecision(id, "read", "stacking address=" + address);
         Compositor.readWindows(state => toggleRead(id, instance, address, state));
         return "ok";
@@ -179,9 +176,9 @@ Scope {
     // raised with its page and edits kept; one in front hides
     // (Dispatch.windowInFront). Keyboard focus alone is no proof:
     // follow_mouse gives it to a tiled window the pointer crosses. An
-    // unread stacking hides as before, so the click still acts, and the
-    // line names the failed read. The toggle already answered ok, so a hold
-    // that began during the read is the other fault this logs.
+    // unread stacking still attempts a hide and logs the failed read.
+    // The mapped toggle already acknowledged the click; a held hide
+    // answers it with the plugin's prompt, not a synchronous refusal.
     function toggleRead(id, instance, address, state) {
         if (instances[id] !== instance) {
             toggleDecision(id, "ignored", "instance-replaced");
@@ -193,10 +190,10 @@ Scope {
             focusOpen(id);
             return;
         }
-        if (!view.ok) console.warn("summon host: toggle " + id + " hide reason=unread " + view.error);
-        else toggleDecision(id, "hide", "in-front address=" + address);
         const reply = hide(id);
-        if (reply !== "ok") console.warn("summon host: toggle " + id + " " + reply);
+        if (!view.ok) console.warn("summon host: toggle " + id + " " + (reply === "ok" ? "hide" : "refused") + " reason=unread " + view.error);
+        else if (reply === "ok") toggleDecision(id, "hide", "in-front address=" + address);
+        else toggleDecision(id, "refused", "held");
     }
 
     function navigate(direction) {

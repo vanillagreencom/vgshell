@@ -26,7 +26,9 @@
 # second monitor named as the pad's screen, with the pointer on
 # the nested output, the pad opens there, and `focused` opens it on the
 # nested output; a focus move to a window on the nested output hides it. A
-# press beside the shown pad hides it. A pad whose app maps no window ends
+# press beside the shown pad hides it. With special fallthrough on or off,
+# one Plugins bar click raises the window behind the pad and dismisses
+# the pad; the next click hides Plugins. A pad whose app maps no window ends
 # in exactly one notification. A start with the pad set to start at login starts
 # its app once, hidden, and a shell started again takes that window and
 # starts nothing. Turning Scratchpads off and Remove each bring the pad's
@@ -49,6 +51,7 @@
 # the notification reading every 200 ms for up to 25 s.
 # loads: bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: shell/Core/HyprlandLayer.qml shell/Hosts/BackgroundHost.qml -- a startup file the row observes
+# loads: shell/Hosts/SummonHost.qml -- a startup file the row observes
 # loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/HyprlandLayer.js shell/plugins/vgs.scratchpads/Background.qml -- loads past the mutation process the row runs
 set -euo pipefail
 expected_errors+=('plugins: hidden by a higher-precedence plugin with the same id: vgs[.]scratchpads')
@@ -416,6 +419,51 @@ expect "a burst of three ends shown" shown sp_state
 expect_poll "the service publishes the pad its screen shows" "{\"$sp_monitor_name\": \"1\"}" sp_shown
 click 5 "$((mon_h - 5))" || fail "pressing beside the pad failed"
 expect_poll "a press beside the pad hides it" hidden sp_state
+rest_pointer
+
+# With fallthrough off, Hyprland closes the special workspace when focus
+# leaves it (v0.57.2, FocusState.cpp rawWindowFocus). With it on, the VGS
+# pad's window.active hook closes it instead. In either case the next
+# bar click can hide the same Plugins window.
+sp_fallthrough() { hypr -j getoption input:special_fallthrough | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["bool"]))'; }
+sp_bar_toggle() {
+  local wanted="$1" key="bar:$sp_monitor_name" raise hide address
+  expect "the nested compositor applies special_fallthrough=$wanted" ok hypr eval "hl.config({ input = { special_fallthrough = $wanted } })"
+  expect "Hyprland reads back special_fallthrough=$wanted" "$wanted" sp_fallthrough
+  expect "the Plugins window opens before the pad" ok ipc shell summon window vgs.settings '{}'
+  expect_poll "Plugins holds the keyboard before the pad" true window_keyboard vgs.settings
+  address="$(window_address Plugins)" || return 1
+  # The previous click can leave the virtual pointer at the same pixel.
+  # Move it off the bar before the pad changes native pointer focus.
+  rest_pointer || return 1
+  sp_press || return 1
+  expect_poll "the pad takes focus before the bar click" shown sp_state
+  raise="$(log_lines 'summon host: toggle vgs\.settings raise reason=not-in-front')" || return 1
+  hide="$(log_lines 'summon host: toggle vgs\.settings hide reason=in-front')" || return 1
+  click_centre "$key" vgs.settings || return 1
+  expect_poll "the first Plugins click raises once" "$((raise + 1))" log_lines 'summon host: toggle vgs\.settings raise reason=not-in-front'
+  expect_poll "the pad closes after focus moves to Plugins" hidden sp_state
+  expect_poll "the raised Plugins window takes the keyboard" true window_keyboard vgs.settings
+  expect "the click raised the same Plugins window" "$address" window_address Plugins
+  expect "the first click did not hide Plugins" "$hide" log_lines 'summon host: toggle vgs\.settings hide reason=in-front'
+  click_centre "$key" vgs.settings || return 1
+  expect_poll "the second Plugins click hides once" "$((hide + 1))" log_lines 'summon host: toggle vgs\.settings hide reason=in-front'
+  expect_poll "the second click closes Plugins" 0 window_count Plugins
+  expect "the second click did not raise Plugins" "$((raise + 1))" log_lines 'summon host: toggle vgs\.settings raise reason=not-in-front'
+  # Leave the following pad cases independent of these click observations.
+  expect "Plugins is hidden after the bar check" ok ipc shell hide window vgs.settings
+  if [[ $(sp_state) != hidden ]]; then
+    sp_press || return 1
+    expect_poll "the pad is hidden after the bar check" hidden sp_state
+  fi
+}
+sp_fallthrough_before="$(sp_fallthrough)"
+expect "the Plugins plug can be placed for pad toggling" ok ipc shell setPluginPlaced vgs.settings true
+expect_poll "the Plugins plug is built for pad toggling" '"vgs.settings"' ipc smoke readInstance "bar:$sp_monitor_name" vgs.settings moduleName
+sp_bar_toggle false
+sp_bar_toggle true
+expect "the nested compositor restores special_fallthrough" ok hypr eval "hl.config({ input = { special_fallthrough = $sp_fallthrough_before } })"
+expect "the Plugins plug is taken off after pad toggling" ok ipc shell setPluginPlaced vgs.settings false
 rest_pointer
 
 # A pad window moved out of its workspace comes back on the next press.
