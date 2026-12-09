@@ -230,20 +230,20 @@ function durationText(seconds, suffix) {
 // battery only while the `barProfile` setting is on; the flyout still
 // shows and changes the profile either way. While Stay awake is on, the
 // cup is the first shown item's icon, or stands alone where neither
-// shows, and the tooltip's detail line reads its time left at NOWMS.
+// shows.
 var CUP = "coffee";
-function widgetView(power, barProfile, nowMs) {
+function widgetView(power, barProfile) {
     var battery = power && power.battery ? power.battery : { present: false };
     var profile = power && power.profile ? power.profile : { available: false, active: PROFILE.balanced };
-    var awake = stayAwakeView(power);
+    var awake = power && power.stayAwake && power.stayAwake.active === true;
     var parts = [];
     if (battery.present === true) parts.push(String(battery.level) + "% " + stateLabel(battery));
     if (profile.available === true) parts.push(profileLabel(profile.active));
     var batteryShown = battery.present === true;
     var profileShown = profile.available === true && (battery.present !== true || barProfile === true);
-    var cupHost = !awake.active ? "" : batteryShown ? "battery" : profileShown ? "profile" : "alone";
+    var cupHost = !awake ? "" : batteryShown ? "battery" : profileShown ? "profile" : "alone";
     return {
-        shown: batteryShown || profileShown || awake.active,
+        shown: batteryShown || profileShown || awake === true,
         batteryShown: batteryShown,
         profileShown: profileShown,
         batteryIcon: cupHost === "battery" ? CUP : batteryIcon(Number(battery.level || 0), battery.charging === true),
@@ -251,56 +251,8 @@ function widgetView(power, barProfile, nowMs) {
         cupHost: cupHost,
         levelText: String(Number(battery.level || 0)) + "%",
         tooltip: parts.length > 0 ? parts.join(" · ") : "Stay awake",
-        tooltipDetails: awake.active ? ["Stay awake: " + stayAwakeLeft(awake, nowMs)] : []
+        tooltipDetails: awake && parts.length > 0 ? ["Stay awake is on"] : []
     };
-}
-
-// Stay awake's durations, in the order the flyout and Power's section
-// list them; 0 holds until the user ends it.
-var STAY_AWAKE_DURATIONS = [
-    { label: "Until I turn it off", minutes: 0 },
-    { label: "30 minutes", minutes: 30 },
-    { label: "1 hour", minutes: 60 },
-    { label: "2 hours", minutes: 120 },
-    { label: "4 hours", minutes: 240 }
-];
-var STAY_AWAKE_DEFAULT_MINUTES = 60;
-
-// The duration VALUE names, a stored `stayAwakeMinutes` or an IPC
-// argument, or -1 for any value no duration holds.
-function stayAwakeDuration(value) {
-    var minutes = typeof value === "string" && /^[0-9]+$/.test(value) ? Number(value) : value;
-    for (var i = 0; i < STAY_AWAKE_DURATIONS.length; i++)
-        if (STAY_AWAKE_DURATIONS[i].minutes === minutes) return minutes;
-    return -1;
-}
-
-// The duration the control offers first: the one last started, else 1
-// hour.
-function stayAwakeMinutes(stored) {
-    var minutes = stayAwakeDuration(stored);
-    return minutes === -1 ? STAY_AWAKE_DEFAULT_MINUTES : minutes;
-}
-
-// The Stay awake part of the status value POWER: { active, endsAt,
-// minutes }, endsAt 0 for a hold with no end.
-function stayAwakeView(power) {
-    var value = power && power.stayAwake ? power.stayAwake : {};
-    return {
-        active: value.active === true,
-        endsAt: value.active === true ? Math.max(0, Number(value.endsAt || 0)) : 0,
-        minutes: stayAwakeMinutes(value.minutes)
-    };
-}
-
-// Stay awake's one time-left text, which the flyout, Power's section and
-// the bar's tooltip all show: "Until you end it" for a hold with no end,
-// else the minutes left at NOWMS rounded up, so it never reads less than
-// is left and reads "1 min left" in the last minute.
-function stayAwakeLeft(awake, nowMs) {
-    if (awake.endsAt === 0) return "Until you end it";
-    var minutes = Math.max(1, Math.ceil((awake.endsAt - Number(nowMs)) / 60000));
-    return durationText(minutes * 60, "left");
 }
 
 // Whether BATTERY, a batteryView, is a present battery discharging: the

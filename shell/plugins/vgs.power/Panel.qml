@@ -26,7 +26,7 @@ FocusScope {
 
     function open(payloadJson) {
         problem = "";
-        stayAwake.problem = "";
+        stayAwake.error = "";
         Qt.callLater(() => {
             if (profileControl.visible) profileControl.forceActiveFocus(Qt.OtherFocusReason);
         });
@@ -61,21 +61,19 @@ FocusScope {
             spacing: Theme.stack.group
 
             Column {
+                visible: root.battery.present
                 width: parent.width
                 spacing: Theme.stack.group
 
                 Field {
                     width: parent.width
-                    inline: true
+                    inline: false
                     label: "Battery"
                     hint: Logic.timeText(root.battery)
                     Column {
                         width: parent.width
-                        readonly property real firstLineHeight: level.visible ? level.height : 0
                         spacing: Theme.field.gap
                         Label {
-                            id: level
-                            visible: root.battery.present
                             role: "value"
                             text: root.battery.level + "%"
                         }
@@ -100,7 +98,6 @@ FocusScope {
                     }
                 }
                 ProgressBar {
-                    visible: root.battery.present
                     width: parent.width
                     from: 0
                     to: 100
@@ -130,23 +127,10 @@ FocusScope {
                 }
             }
 
-            // The label sits above the control so the list and Start fit
-            // the flyout's width.
-            Field {
-                id: stayAwakeField
+            StayAwake {
+                id: stayAwake
                 width: parent.width
-                inline: false
-                label: "Stay awake"
-                hint: stayAwake.hint
-                error: stayAwake.problem
-                topPadding: Theme.stack.row
-                bottomPadding: Theme.space.md
-
-                StayAwake {
-                    id: stayAwake
-                    width: stayAwakeField.width
-                    shell: root.shell
-                }
+                shell: root.shell
             }
 
             Column {

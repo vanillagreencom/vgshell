@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "packageReviewSettingsSource": "vgs.updates",
   "glassSettingsMigration": {
     "field": "glass",
@@ -23,6 +23,12 @@
   "settingRemovalV12": {
     "id": "vgs.vpn",
     "field": "nordProfile"
+  },
+  "stayAwakeMigrationV13": {
+    "id": "vgs.power",
+    "minutes": "stayAwakeMinutes",
+    "until": "stayAwakeUntil",
+    "on": "stayAwakeOn"
   },
   "builtinWidgetMigration": {
     "formerId": "vgs.bar/center-clock",

@@ -370,6 +370,32 @@ function settingRemoval(configLogic, check) {
     check("setting removal: unrelated unversioned file needs no rewrite", migrate(untouched), { config: untouched, migrated: false });
 }
 
+function stayAwakeMigration(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const source = shipped.stayAwakeMigrationV13;
+    check("Stay awake migration rejects a descriptor with overlapping keys",
+        configLogic.configError({ stayAwakeMigrationV13: { ...source, on: source.until } }) === "", false);
+    for (const [name, version, legacy, wanted] of [
+        ["indefinite", 12, { stayAwakeUntil: 0 }, { stayAwakeOn: true }],
+        ["inactive", 12, { stayAwakeUntil: -1 }, { stayAwakeOn: false }],
+        ["expired", 12, { stayAwakeUntil: 1 }, { stayAwakeOn: false }],
+        ["timed", 12, { stayAwakeUntil: 2000000000000 }, { stayAwakeOn: false }],
+        ["explicit destination wins", 12, { stayAwakeUntil: 0, stayAwakeOn: false }, { stayAwakeOn: false }],
+        ["only a remembered duration", 12, {}, {}],
+        ["unversioned", undefined, { stayAwakeUntil: 0 }, { stayAwakeOn: true }]
+    ]) {
+        const power = { id: "vgs.power", displayOffSeconds: 99, stayAwakeKeepLockingOn: false };
+        const other = { id: "acme.power", stayAwakeUntil: 0, stayAwakeMinutes: 30 };
+        const redirect = { stayAwakeMigrationV13: { ...source, id: other.id } };
+        const saved = { plugins: [{ ...power, stayAwakeMinutes: 30, ...legacy }, other], ...redirect };
+        if (version !== undefined) saved.version = version;
+        const result = configLogic.migrateConfig(saved, shipped);
+        const expected = { plugins: [{ ...power, ...wanted }, other], ...redirect, version: configLogic.CONFIG_VERSION };
+        check("Stay awake migration: " + name, result, { config: expected, migrated: true });
+        check("Stay awake migration runs once: " + name, configLogic.migrateConfig(result.config, shipped), { config: expected, migrated: false });
+    }
+}
+
 function keyClashResets(ctx, check) {
     const key = "SUPER+COMMA";
     const manifest = (id, name, defaults) => ctx.validateManifest({
@@ -499,6 +525,7 @@ function suite(ctx, configLogic, check) {
     glassMigration(configLogic, check);
     settingRename(configLogic, check);
     settingRemoval(configLogic, check);
+    stayAwakeMigration(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     drmDriverRequirements(ctx, check);
@@ -3137,28 +3164,6 @@ function suite(ctx, configLogic, check) {
         ["no handler", 300, null, "refused: idle-handler=not-a-function"]
     ];
     for (const [name, seconds, onChange, want] of idleRows) check("idleWatchRefusal: " + name, ctx.idleWatchRefusal(seconds, onChange), want);
-    const stayAwakeRows = [
-        ["until released", 0, handler, ""],
-        ["a day", 86400, handler, ""],
-        ["below zero", -1, handler, "refused: stay-awake=-1 want=0..86400"],
-        ["past a day", 86401, handler, "refused: stay-awake=86401 want=0..86400"],
-        ["a fraction", 0.5, handler, "refused: stay-awake=0.5 want=0..86400"],
-        ["a string", "3600", handler, "refused: stay-awake=\"3600\" want=0..86400"],
-        ["no end handler", 3600, null, "refused: stay-awake-end=not-a-function"]
-    ];
-    for (const [name, seconds, onEnd, want] of stayAwakeRows) check("stayAwakeRefusal: " + name, ctx.stayAwakeRefusal(seconds, onEnd), want);
-    // A hold's wait before its next check, from wall-clock readings: at
-    // most a step, and 0 once its end has come.
-    // [name, ends at, now, wait in ms, 0 for an ended hold].
-    const holdEnd = Date.UTC(2026, 10, 3, 16, 0, 0);
-    const stayAwakeWaitRows = [
-        ["four hours left waits one minute", holdEnd, holdEnd - 4 * 3600000, 60000],
-        ["a minute left waits the minute", holdEnd, holdEnd - 60000, 60000],
-        ["seconds left wait the rest", holdEnd, holdEnd - 2500, 2500],
-        ["its end ends it", holdEnd, holdEnd, 0],
-        ["a wake an hour past its end ends it", holdEnd, holdEnd + 3600000, 0]
-    ];
-    for (const [name, endsAt, now, want] of stayAwakeWaitRows) check("stayAwakeWait: " + name, ctx.stayAwakeWait(endsAt, now), want);
 
     const refusalRows = [
         ["a string fits a string entry", "label", "y", ""],
@@ -4336,12 +4341,6 @@ const CONTROLS = [
     ["an idle watch takes a day at most", " || seconds > IDLE_WATCH_MAX_SECONDS)", ")"],
     ["an idle watch takes whole seconds", "!Number.isInteger(seconds) || ", ""],
     ["an idle watch needs a handler", "IDLE_WATCH_MAX_SECONDS;\n    if (typeof onChange !== \"function\") return \"refused: idle-handler=not-a-function\";", "IDLE_WATCH_MAX_SECONDS;"],
-    ["a Stay awake hold takes no time below zero", "seconds < 0 || seconds > IDLE_WATCH_MAX_SECONDS || ", "seconds > IDLE_WATCH_MAX_SECONDS || "],
-    ["a Stay awake hold takes a day at most", "seconds > IDLE_WATCH_MAX_SECONDS || !Number", "!Number"],
-    ["a Stay awake hold takes whole seconds", " || !Number.isInteger(seconds))", ")"],
-    ["a Stay awake hold needs an end handler", "if (typeof onEnd !== \"function\") return", "if (false) return"],
-    ["a Stay awake hold checks its end at least every step", "Math.min(endsAt - now, STAY_AWAKE_STEP_MS)", "(endsAt - now)"],
-    ["a Stay awake hold ends from the wall clock", "Math.max(0, Math.min(endsAt - now, STAY_AWAKE_STEP_MS))", "STAY_AWAKE_STEP_MS"],
     ["only the stage owner holds a stage watch", "if (row === null || row.plugin !== owner)", "if (row === null)"],
     ["an idle lock request carries an object ticket", "if (request.cause === \"idle\" && (request.ticket === null || typeof request.ticket !== \"object\"))", "if (false)"],
     ["a locked session takes no new cover", "if (request.locked) return refuse(\"locked\");", ""],

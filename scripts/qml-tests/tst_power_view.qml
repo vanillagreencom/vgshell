@@ -5,9 +5,7 @@ import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.power" as Power
 
-// The shipped flyout and System section use the same field-height action.
-// The flyout draws exactly one battery-state icon, including without a
-// battery. Inputs are the six states UPower publishes through the service.
+// Exercise the shipped views with the Power status and IPC contract.
 Item {
     id: root
     width: 800
@@ -116,30 +114,65 @@ Item {
             retry.pageActivated(target.page, target.tab);
             compare(requests, [["vgs.power", "Setup/wakeSources"], ["vgs.power", "Setup/wakeSources"]]);
         }
-        function test_field_height_in_both_surfaces_data() {
+        function test_stay_awake_switch_data() {
             return [
                 { tag: "flyout", component: flyout },
                 { tag: "section", component: section }
             ];
         }
-        function test_field_height_in_both_surfaces(data) {
-            const view = createTemporaryObject(data.component, root, { shell: shell(battery("discharging")) });
+        function test_stay_awake_switch(data) {
+            const calls = [];
+            function scope(active) {
+                const value = shell(battery("discharging"));
+                value.status.values.power.stayAwake = { active: active };
+                value.ipc = { call: (verb, state) => { calls.push([verb, state]); return "ok"; } };
+                return value;
+            }
+            const view = createTemporaryObject(data.component, root, { shell: scope(false) });
             verify(view !== null);
             verify(renderedFrame(view));
             const awake = descendants(view).find(item => item instanceof Power.StayAwake);
             verify(awake !== undefined);
-            const select = awake.children.find(item => item instanceof Select);
-            const start = awake.children.find(item => item instanceof Button);
-            compare(select.height, Theme.textField.height);
-            compare(start.height, select.height);
-            if (awake.buttonBelow) {
-                verify(start.y >= select.y + select.height);
-                verify(start.x + start.width <= awake.availableWidth);
-            } else compare(start.mapToItem(awake, 0, 0).y, select.y);
+            const controls = descendants(awake).filter(item => item.visible && (item instanceof Switch || item instanceof Button || item instanceof Select));
+            compare(controls.length, 1);
+            const toggle = controls[0];
+            verify(toggle instanceof Switch);
+            compare(toggle.Accessible.name, awake.label || toggle.text);
+            verify(toggle.Accessible.name.length > 0);
+            compare(toggle.checked, false);
+            mouseClick(toggle);
+            compare(calls, [["stay-awake", "on"]]);
+            compare(toggle.checked, false, "only published state changes the switch");
+            view.shell = scope(true);
+            tryCompare(toggle, "checked", true);
+            toggle.forceActiveFocus();
+            verify(toggle.activeFocus);
+            keyClick(Qt.Key_Space);
+            compare(calls, [["stay-awake", "on"], ["stay-awake", "off"]]);
+            view.shell = scope(false);
+            tryCompare(toggle, "checked", false);
+        }
+        function test_stay_awake_label_first_data() { return test_stay_awake_switch_data(); }
+        function test_stay_awake_label_first(data) {
+            const view = createTemporaryObject(data.component, root, { shell: shell(battery("discharging")) });
+            verify(view !== null && renderedFrame(view));
+            const awake = descendants(view).find(item => item instanceof Power.StayAwake);
+            const toggle = descendants(awake).find(item => item instanceof Switch);
+            const label = displayedTextItems(awake).find(item => displayedText(item) === toggle.Accessible.name);
+            const hint = displayedTextItems(awake).find(item => item instanceof LinkText && item.role === "hint");
+            verify(label !== undefined && hint !== undefined);
+
+            const track = toggle.indicator;
+            const labelInk = displayedTextRenderer(label);
+            const hintInk = displayedTextRenderer(hint);
+            const left = track.mapToItem(view, 0, 0);
+            verify(labelInk.mapToItem(view, labelInk.leftPadding, 0).x < left.x, "the label starts before the switch track");
+            const hintStart = hintInk.mapToItem(view, 0, hintInk.capTop());
+            compare(hintStart.x, left.x, "the hint starts in the switch column");
+            verify(hintStart.y >= track.mapToItem(view, 0, track.height).y, "the hint is below the track");
         }
         function test_battery_state_icon_data() {
             return [
-                { tag: "absent", battery: { present: false, level: 0, charging: false, state: "absent", secondsToEmpty: 0, secondsToFull: 0 }, icon: "battery", tone: "textMuted" },
                 { tag: "full", battery: battery("fully-charged"), icon: "battery-full", tone: "success" },
                 { tag: "charging", battery: battery("charging"), icon: "battery-charging", tone: "accent" },
                 { tag: "discharging", battery: battery("discharging"), icon: "battery-medium", tone: "textMuted" },
@@ -151,7 +184,7 @@ Item {
             const view = createTemporaryObject(flyout, root, { shell: shell(data.battery) });
             verify(view !== null);
             verify(renderedFrame(view));
-            const field = descendants(view).find(item => item instanceof Field);
+            const field = descendants(view).find(item => item instanceof Field && item.label === "Battery");
             verify(field !== undefined && field.visible);
             const icons = descendants(field).filter(item => item instanceof Icon && item.visible);
             compare(icons.length, 1);
@@ -161,13 +194,23 @@ Item {
             const text = icons[0].parent.children.find(item => item instanceof Label);
             verify(icons[0].x + icons[0].width < text.x);
             compare(icons[0].y, text.topForLeadingIcon(icons[0].height));
-            if (data.battery.present) {
-                const row = field.children.find(item => item instanceof FormRow);
-                const key = displayedTextRenderer(semanticLabelItems(row)[0]);
-                const level = field.control[0].children.find(item => item instanceof Label);
-                const keyCentre = key.mapToItem(view, 0, (key.baselineOffset + key.capTop()) / 2).y;
-                const levelCentre = level.mapToItem(view, 0, (level.baselineOffset + level.capTop()) / 2).y;
-                verify(Math.abs(keyCentre - levelCentre) <= 1, "the battery key stays beside the first value line");
+            const key = displayedTextRenderer(semanticLabelItems(field)[0]);
+            const level = field.control[0].children.find(item => item instanceof Label);
+            const labelPoint = key.mapToItem(view, 0, key.capTop());
+            const valuePoint = level.mapToItem(view, 0, level.capTop());
+            verify(Math.abs(labelPoint.x - valuePoint.x) <= 1, "the battery reading starts at the label's edge");
+            verify(valuePoint.y > labelPoint.y, "the battery reading is below its label");
+        }
+        function test_no_battery_row_data() { return test_stay_awake_switch_data(); }
+        function test_no_battery_row(data) {
+            const absent = { present: false, level: 0, charging: false, state: "absent", secondsToEmpty: 0, secondsToFull: 0 };
+            const view = createTemporaryObject(data.component, root, { shell: shell(absent) });
+            verify(view !== null && renderedFrame(view));
+            verify(!descendants(view).some(item => item instanceof Field && item.label === "Battery" && item.visible));
+            if (data.component === flyout) {
+                verify(!descendants(view).some(item => item instanceof ProgressBar && item.visible));
+                const awake = descendants(view).find(item => item instanceof Power.StayAwake);
+                compare(awake.y, 0, "the hidden battery group reserves no room");
             }
         }
         function test_stay_awake_spacing() {
@@ -176,16 +219,11 @@ Item {
             verify(renderedFrame(view));
             const all = descendants(view);
             const awake = all.find(item => item instanceof Power.StayAwake);
-            const field = all.find(item => item instanceof Field && descendants(item).indexOf(awake) !== -1);
-            const progress = all.find(item => item instanceof ProgressBar);
+            const progress = all.find(item => item instanceof ProgressBar && item.visible);
             const tiles = all.find(item => item instanceof TileGroup);
-            const labels = semanticLabelItems(field);
-            compare(labels.length, 1, "Stay awake draws one label above its control");
-            const label = labels[0];
-            compare(label.mapToItem(view, 0, 0).y - (progress.mapToItem(view, 0, 0).y + progress.height),
-                Theme.stack.group + Theme.stack.row);
-            compare(tiles.mapToItem(view, 0, 0).y - (field.mapToItem(view, 0, 0).y + field.height - field.bottomPadding),
-                Theme.stack.group + Theme.space.md);
+            compare(awake.mapToItem(view, 0, 0).y - (progress.mapToItem(view, 0, 0).y + progress.height), Theme.stack.group);
+            compare(awake.topPadding, 0, "the row after the battery group adds no private inset");
+            compare(tiles.mapToItem(view, 0, 0).y - (awake.mapToItem(view, 0, 0).y + awake.height), Theme.stack.group);
         }
     }
 }

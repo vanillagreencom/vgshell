@@ -9,19 +9,14 @@ import "PowerLogic.js" as Logic
 // awake is on, the cup takes the first shown item's icon, or stands alone
 // where neither shows, drawn in `bar.active`, the focused workspace's
 // colour, while the battery level keeps the bar's text colour; the
-// tooltip reads its time left. It reads only the
+// tooltip names the active hold. It reads only the
 // service's status value and its settings, and it opens or closes the
 // flyout on a click.
 BarWidget {
     id: widget
 
     readonly property var power: shell === null || shell.status.values.power === undefined ? null : shell.status.values.power
-    // Read at each minute Time.now ticks while Stay awake is on, at
-    // Date.now(), as StayAwake.qml reads its time left.
-    readonly property var view: {
-        if (Logic.stayAwakeView(power).active) Time.now;
-        return Logic.widgetView(power, setting("barProfile", false), Date.now());
-    }
+    readonly property var view: Logic.widgetView(power, setting("barProfile", false))
     // The cup draws no text, so the item it marks names the state in its
     // accessible name.
     readonly property string awakeName: "Stay awake on"
@@ -70,7 +65,7 @@ BarWidget {
         BarItem {
             id: stayAwakeItem
             visible: widget.view.cupHost === "alone"
-            label: "Stay awake"
+            label: widget.awakeName
             iconName: Logic.CUP
             tone: widget.tone
             iconTone: Theme.bar.active

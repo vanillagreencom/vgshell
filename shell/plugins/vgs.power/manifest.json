@@ -155,8 +155,7 @@
     "barProfile": false,
     "wakeOnLan": false,
     "wakeOnLanChosen": false,
-    "stayAwakeMinutes": 60,
-    "stayAwakeUntil": -1,
+    "stayAwakeOn": false,
     "stayAwakeKeepDisplaysAwake": false,
     "stayAwakeKeepLockingOn": true
   },

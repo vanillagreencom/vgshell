@@ -141,21 +141,12 @@
 # file returns unchanged.
 # Never is observed past the locked delay with no DPMS request, and unload
 # must leave no Power watch in the core's lending record. No password is typed.
-# Stay awake (power_stay_awake): real clicks on Start and End in the flyout
-# and in Power's section hold and end vgs.power's pause, read in the
-# lending record; the cup leads the battery item, or the profile item with
-# no battery, and that item's name says Stay awake is on, only while it
-# holds; the duration last started is offered first; a discharging battery
-# at the critical level ends it and refuses a start; a disable ends it and
-# the plugin built again holds none. Holds survive shell restart with their
-# original end, and overdue intent clears on startup. Other preferences
-# remain unchanged. Scope cases observe every stage under the two options,
-# while the real display-off and sleep paths run under the default hold.
-# power_stay_awake_controls runs acme.power-short, a copy
-# whose finite hold lasts 10 s, through the core timer's end: status, cup and
-# lending record clear. Its controls, acme.power-noend,
-# acme.power-nocritical and acme.power-writes, are
-# power_stay_awake_controls' too.
+# Stay awake (power_stay_awake): clicks in the flyout and Power Settings
+# set or release the same hold. The cup leads the battery or profile item
+# while the hold is active. Restart restores the saved on state; critical
+# battery and deliberate disable clear it. The other preferences stay
+# unchanged. Scope cases observe every stage under the two options.
+# power_stay_awake_controls plants missed release, missed persistence and unrelated writes.
 # Power button and lid choices write only Settings until Setup opens the
 # core terminal. The terminal records argv, and fake systemd replies test
 # the fresh applied reading without sending power events.
@@ -180,8 +171,8 @@ power_busenv_dir="$home/.config/vgshell/plugins/acme.power-busenv"
 power_once_dir="$home/.config/vgshell/plugins/acme.power-once"
 power_quiet_dir="$home/.config/vgshell/plugins/acme.power-quiet"
 power_noend_dir="$home/.config/vgshell/plugins/acme.power-noend"
+power_nosaveoff_dir="$home/.config/vgshell/plugins/acme.power-nosaveoff"
 power_nocritical_dir="$home/.config/vgshell/plugins/acme.power-nocritical"
-power_short_dir="$home/.config/vgshell/plugins/acme.power-short"
 power_writes_dir="$home/.config/vgshell/plugins/acme.power-writes"
 power_order_dir="$home/.config/vgshell/plugins/acme.power-order"
 power_wol_dir="$home/.config/vgshell/plugins/acme.power-wol"
@@ -189,7 +180,7 @@ power_wake_failure_dir="$home/.config/vgshell/plugins/acme.power-wakefail"
 power_fixture_plugins=(
   "$power_dim_dir" "$power_away_dir" "$power_relatch_dir" "$power_nocharge_dir"
   "$power_busenv_dir" "$power_once_dir" "$power_quiet_dir" "$power_noend_dir"
-  "$power_nocritical_dir" "$power_short_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
+  "$power_nocritical_dir" "$power_nosaveoff_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
   "$power_wake_failure_dir"
 )
 power_notify_calls="$sandbox/power-notify-send.calls"
@@ -624,18 +615,14 @@ power_level() { power_status | py_reply 'import json,sys; print(json.load(sys.st
 power_profile_available() { power_status | py_reply 'import json,sys; print(json.load(sys.stdin)["profile"]["available"])'; }
 power_icons() { ipc smoke itemValues "$(bar_key)" "${power_id:-vgs.power}" BarItem iconName,text,visible | py_reply 'import json,sys; print(json.dumps([r["iconName"] for r in json.load(sys.stdin) if r["visible"]]))'; }
 # Stay awake: the plugin id of each hold in the lending record; the
-# published [active, has an end, minutes]; each shown bar item that draws
-# the cup as its icon, [label, icon], the cup alone reading its own name;
-# the Stay awake list's [shown, current index] on SURFACE (panel or
-# window); and whether the user file still holds the bytes kept in
-# power_stay_saved.
+# published active state; each shown bar item that draws the cup as its
+# icon; and whether the rest of the saved preferences stayed unchanged.
 power_stay_holds() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["idlePause"]["stayAwake"]))'; }
-power_stay_status() { power_status | py_reply 'import json,sys; s=json.load(sys.stdin).get("stayAwake") or {}; print(json.dumps([s.get("active"), s.get("endsAt", 0) > 0, s.get("minutes")]))'; }
-power_stay_end() { power_status | py_reply 'import json,sys; print((json.load(sys.stdin).get("stayAwake") or {}).get("endsAt", "unread"))'; }
+power_stay_status() { power_status | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["stayAwake"]["active"]))'; }
 power_cups() { ipc smoke itemValues "$(bar_key)" "${power_id:-vgs.power}" BarItem label,iconName,visible | py_reply 'import json,sys
 print(json.dumps([[r["label"], r["iconName"]] for r in json.load(sys.stdin) if r["visible"] and r["iconName"] == "coffee"]))'; }
-power_stay_list() { ipc smoke itemValues "$1" vgs.power Select currentIndex,visible,Accessible.name | py_reply 'import json,sys
-print(json.dumps(next(([r["visible"], r["currentIndex"]] for r in json.load(sys.stdin) if r["Accessible.name"] == "Stay awake for"), None)))'; }
+power_stay_switch() { ipc smoke itemValues "$1" vgs.power Switch checked,visible,Accessible.name | py_reply 'import json,sys
+print(json.dumps([r["checked"] for r in json.load(sys.stdin) if r["visible"] and r["Accessible.name"] == "Stay awake"]))'; }
 power_stay_saved="$sandbox/power-stay-awake-shell.json"
 power_stay_keep() { cp -- "$home/.config/vgshell/shell.json" "$power_stay_saved"; }
 power_stay_file() { python3 - "$power_stay_saved" "$home/.config/vgshell/shell.json" <<'PY_STAY_FILE'
@@ -643,27 +630,18 @@ import json, sys
 def preferences(path):
     config = json.load(open(path))
     for row in config.get("plugins", []):
-        row.pop("stayAwakeUntil", None)
+        row.pop("stayAwakeOn", None)
     config["plugins"] = [row for row in config.get("plugins", []) if set(row) != {"id"}]
     return config
 print("unchanged" if preferences(sys.argv[1]) == preferences(sys.argv[2]) else "changed")
 PY_STAY_FILE
 }
-# The section's Stay awake field: its label and its time left.
-power_pane_stay() { ipc smoke itemTexts window vgs.power Field | py_reply 'import json,sys
-rows = [r for r in json.load(sys.stdin) if "Time left" in r or "Duration" in r]
-print(json.dumps(sorted(t for t in rows[0] if t in ("Time left", "Duration", "Until you end it") or t.endswith(" left")) if len(rows) == 1 else len(rows)))'; }
 # power_item_count: how many of the widget's bar items show.
 power_item_count() { ipc smoke itemValues "$(bar_key)" "${power_id:-vgs.power}" BarItem visible | py_reply 'import json,sys; print(sum(1 for r in json.load(sys.stdin) if r["visible"]))'; }
 # power_texts: the texts of each of the widget's three bar items, battery,
 # profile and Stay awake, shown or not.
 power_texts() { ipc smoke itemTexts "$(bar_key)" "${power_id:-vgs.power}" BarItem | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
-power_setting() { python3 - "$home/.config/vgshell/shell.json" "$1" <<'PY_SET'
-import json, sys
-rows = [r for r in json.load(open(sys.argv[1])).get("plugins", []) if r.get("id") == "vgs.power"]
-print(json.dumps(rows[0].get(sys.argv[2])) if rows and sys.argv[2] in rows[0] else "null")
-PY_SET
-}
+power_setting() { power_saved_setting "${2:-vgs.power}" "$1"; }
 # The scanner only sees the copy after the shared writer finishes all edits.
 power_install_control() { # ID DIR
   local name="$1" dir="$2" tree="$sandbox/tree-$1"
@@ -989,11 +967,11 @@ power_sleep_after_idle() {
   expect "the default Never creates no idle watch" '[]' power_idle_watches
   expect "Never makes no sleep call past the short timeout" 0 power_sleep_no_call_for 3000
   type_keys -k Shift_L || fail "the sleep check's nested input failed"
-  expect "Stay awake starts over the idle sleep watch" ok ipc vgs.power invoke stay-awake 0
+  expect "Stay awake turns on over the idle sleep watch" ok ipc vgs.power invoke stay-awake on
   expect "sleep accepts a two-second idle time" ok power_idle_set vgs.power sleepAfterSeconds 2
   expect_poll "sleep holds exactly one two-second watch" '[2]' power_idle_watches
   expect "Stay awake prevents idle sleep past its deadline" 0 power_sleep_no_call_for 3000
-  expect "End releases the idle sleep watch" ok ipc vgs.power invoke stay-awake end
+  expect "Switching off releases the idle sleep watch" ok ipc vgs.power invoke stay-awake off
   expect_poll "the first idle period makes one sleep request" 1 power_sleep_count
   expect "suspend uses the exact system-bus noninteractive logind request" '[["call", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1", "--method", "org.freedesktop.login1.Manager.Suspend", "false"]]' power_sleep_calls
   expect "one idle period never repeats its sleep request" 1 power_sleep_no_call_for 2500
@@ -1108,7 +1086,7 @@ power_display_off() {
   expect_poll "the disabled lock reads its test inputs before the next write" '[2, false]' power_idle_lock_inputs
   : >"$power_gdbus_calls"
   expect "Power enables for display-off checks" ok ipc shell setPluginEnabled vgs.power true
-  expect "Stay awake starts with display and locking defaults" ok ipc vgs.power invoke stay-awake 0
+  expect "Stay awake turns on with display and locking defaults" ok ipc vgs.power invoke stay-awake on
   expect_poll "Power owns one gdbus monitor of logind" 1 power_logind_watch_count
   expect_poll "Power holds its default idle watch" '[450]' power_idle_watches
   expect "display off accepts a custom two-second timeout" ok power_idle_set vgs.power displayOffSeconds 2
@@ -1255,96 +1233,75 @@ EOF_IDLE
   expect_poll "the display checks restore Power's enablement" False plugin_enabled vgs.power
 }
 
-# Stay awake through vgs.power's own hold, with a battery present: Start
-# and End by real clicks in the flyout and in Power's section, the cup on
-# the bar's first item with and without a battery, the duration last
-# started offered first, the critical battery end and a start refused at
-# that level, and vgs.power's disable ending its hold. Each end leaves the
-# other preferences unchanged: the hold's absolute end is saved separately
-# from idle/sleep times, and another duration updates stayAwakeMinutes.
+power_stay_saved_off() {
+  expect_poll "switching off saves Stay awake off" false power_setting stayAwakeOn "$1"
+}
+
+power_stay_click_panel() {
+  local rect x y
+  rect="$(ipc smoke namedGeometry panel vgs.power Switch power-stay-awake)" || return 1
+  [[ $rect == \[* ]] || return 1
+  read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x + w / 2), int(y + h / 2))' "$rect") || return 1
+  hover "$((x + 1))" "$y" && click "$x" "$y"
+}
+
+# Drive the shared switch in both surfaces. Check the live hold, its
+# persistence, the bar indicator and release on critical battery or disable.
 power_stay_awake() {
   power_stay_keep
   expect "before Stay awake vgs.power holds no hold" '[]' power_stay_holds
   expect "before Stay awake the widget draws no cup" '[]' power_cups
   expect "the Power panel opens for Stay awake" ok ipc shell summon panel vgs.power '{}'
-  expect_poll "the flyout offers 1 hour first" '[true, 2]' power_stay_list panel
-  click_item panel vgs.power Button Start || fail "the click on the flyout's Start failed"
-  expect_poll "Start in the flyout holds the pause" '["vgs.power"]' power_stay_holds
-  expect_poll "the service publishes Stay awake on for an hour" '[true, true, 60]' power_stay_status
-  expect_poll "the flyout reads an hour left" True power_label_has "1 h left"
+  expect_poll "the flyout draws one Stay awake switch, off" '[false]' power_stay_switch panel
+  power_stay_click_panel || fail "could not switch on from the flyout"
+  expect_poll "switching on in the flyout holds the pause" '["vgs.power"]' power_stay_holds
+  expect_poll "the flyout switch reads the published on state" '[true]' power_stay_switch panel
   expect_poll "with a battery the cup is the battery item's icon and its name" '[["Battery, Stay awake on", "coffee"]]' power_cups
-  expect "a start of the duration offered first preserves other preferences" unchanged power_stay_file
-  click_item panel vgs.power Button End || fail "the click on the flyout's End failed"
-  expect_poll "End in the flyout ends the pause" '[]' power_stay_holds
-  expect_poll "the service publishes Stay awake off" '[false, false, 60]' power_stay_status
-  expect_poll "the cup hides when Stay awake ends" '[]' power_cups
-  expect "End preserves other preferences" unchanged power_stay_file
+  expect "switching on preserves other preferences" unchanged power_stay_file
   expect "the Power panel closes after Stay awake" ok ipc shell hide panel vgs.power
 
-  expect "a start for 30 minutes is taken" ok ipc vgs.power invoke stay-awake 30
-  expect_poll "the start remembers 30 minutes" 30 power_setting stayAwakeMinutes
-  local until
-  until="$(power_setting stayAwakeUntil)"
   stop_shell
-  start_shell "$repo" "$sandbox/power-stay-timed-restart.log"
-  expect_poll "the timed Stay awake returns after shell restart" '[true, true, 30]' power_stay_status
-  expect "the timed restart restores its original end" "$until" power_stay_end
+  start_shell "$repo" "$sandbox/power-stay-restart.log"
+  expect_poll "Stay awake returns after shell restart" true power_stay_status
+  expect_poll "the restarted instance holds the pause" '["vgs.power"]' power_stay_holds
   power_stay_keep
   expect "System Settings opens on Power's section for Stay awake" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "Power's section is mounted for Stay awake" '["vgs.power"]' window_panes
-  expect_poll "Power's section reads the flyout's hold and its time left" '["30 min left", "Time left"]' power_pane_stay
-  power_pane_pick "Time left" Button End || fail "the click on the section's End failed"
-  expect_poll "End in Power's section ends the pause" '[]' power_stay_holds
-  expect "End in the section preserves other preferences" unchanged power_stay_file
-  expect_poll "Power's section offers the duration last started" '[true, 1]' power_stay_list window
-  power_pane_pick "Duration" Button Start || fail "the click on the section's Start failed"
-  expect_poll "Start in Power's section holds the pause" '["vgs.power"]' power_stay_holds
-  expect_poll "the section's start is for the 30 minutes offered" '[true, true, 30]' power_stay_status
+  expect_poll "Power's section draws one Stay awake switch, on" '[true]' power_stay_switch window
+  expect_poll "Power's section holds the keys before a click" true ipc smoke activeFocusIn window vgs.power
+  click_scoped_in "window:System Settings" window vgs.power Field "Stay awake" Switch "" || fail "could not switch off from Power Settings"
+  expect_poll "switching off in Power Settings releases the pause" '[]' power_stay_holds
+  expect_poll "Power Settings shows the published off state" '[false]' power_stay_switch window
+  power_stay_saved_off vgs.power
+  expect_poll "the cup hides when Stay awake turns off" '[]' power_cups
+  expect "switching off preserves other preferences" unchanged power_stay_file
+  click_scoped_in "window:System Settings" window vgs.power Field "Stay awake" Switch "" || fail "could not switch on from Power Settings"
+  expect_poll "switching on in Power Settings holds the pause" '["vgs.power"]' power_stay_holds
   expect "System Settings hides after Stay awake" ok ipc shell hide window vgs.system
-  expect "an IPC end is taken" ok ipc vgs.power invoke stay-awake end
-  expect_poll "the IPC end ends the pause" '[]' power_stay_holds
-  expect "a duration outside the list is refused" "refused: stay-awake=\"45\" want=end|0|30|60|120|240" ipc vgs.power invoke stay-awake 45
-
-  expect "Stay awake until ended is taken" ok ipc vgs.power invoke stay-awake 0
-  expect_poll "Stay awake until ended holds the pause" '["vgs.power"]' power_stay_holds
-  expect_poll "the service publishes it with no end" '[true, false, 0]' power_stay_status
-  expect_poll "the start remembers until ended" 0 power_setting stayAwakeMinutes
-  check_unexpected_log "the timed Stay awake restart" "$instance_log"
-  stop_shell
-  start_shell "$repo" "$sandbox/power-stay-indefinite-restart.log"
-  expect_poll "an indefinite Stay awake returns after shell restart" '[true, false, 0]' power_stay_status
-  power_stay_keep
+  expect "a former duration is refused" 'refused: stay-awake="60" want=on|off' ipc vgs.power invoke stay-awake 60
   power_discharging 9.0 1200
   expect_poll "the service reads the critical level for Stay awake" 9 power_level
   expect_poll "a discharging battery at the critical level ends Stay awake" '[]' power_stay_holds
   expect "the critical end preserves other preferences" unchanged power_stay_file
-  expect "the critical end clears saved intent" -1 power_setting stayAwakeUntil
-  expect "a start at the critical level is refused" "refused: stay-awake=battery-critical" ipc vgs.power invoke stay-awake 60
+  expect_poll "the critical end clears saved intent" false power_setting stayAwakeOn
+  expect "turning on at the critical level is refused" "refused: stay-awake=battery-critical" ipc vgs.power invoke stay-awake on
   expect "the refused start holds nothing" '[]' power_stay_holds
   power_discharging 64.0 7200
   expect_poll "the service reads the battery again after the critical end" 64 power_level
 
   power_no_battery
   expect_poll "with no battery for Stay awake the widget draws the profile item" 1 power_item_count
-  expect "Stay awake with no battery is taken" ok ipc vgs.power invoke stay-awake 0
+  expect "Stay awake turns on with no battery" ok ipc vgs.power invoke stay-awake on
   expect_poll "with no battery the cup is the profile item's icon and its name" '[["Power profile, Stay awake on", "coffee"]]' power_cups
   expect "disabling vgs.power while it holds Stay awake is allowed" ok ipc shell setPluginEnabled vgs.power false
   expect_poll "disabling vgs.power ends its hold" '[]' power_stay_holds
   expect "enabling vgs.power after its hold is allowed" ok ipc shell setPluginEnabled vgs.power true
-  expect_poll "vgs.power built again publishes Stay awake off" '[false, false, 0]' power_stay_status
+  expect_poll "vgs.power built again publishes Stay awake off" false power_stay_status
   expect "vgs.power built again holds nothing" '[]' power_stay_holds
-  expect "deliberate disable clears saved intent" -1 power_setting stayAwakeUntil
-  expect "a timed hold is started before overdue restoration" ok ipc vgs.power invoke stay-awake 30
-  check_unexpected_log "the indefinite Stay awake restart and critical end" "$instance_log"
-  stop_shell
-  jq '(.plugins[] | select(.id == "vgs.power") | .stayAwakeUntil) = 1' "$home/.config/vgshell/shell.json" >"$sandbox/power-stay-expired.json"
-  cp -- "$sandbox/power-stay-expired.json" "$home/.config/vgshell/shell.json"
-  start_shell "$repo" "$sandbox/power-stay-expired-restart.log"
-  expect_poll "an overdue hold is inactive immediately after restart" '[false, false, 30]' power_stay_status
-  expect "overdue restoration clears saved intent" -1 power_setting stayAwakeUntil
+  expect "deliberate disable clears saved intent" false power_setting stayAwakeOn
   power_discharging 64.0 7200
   expect_poll "the service reads the battery again after Stay awake" 64 power_level
-  check_unexpected_log "the overdue Stay awake restart" "$instance_log"
+  check_unexpected_log "the Stay awake restart and critical release" "$instance_log"
 }
 
 # Core scope with the real Power hold and its real display/sleep watches.
@@ -1392,7 +1349,7 @@ QML_SCOPE_AWAY
   expect "the dim callback fixture enables" ok ipc shell setPluginEnabled acme.power-dim true
   expect "the screensaver and lock callback fixture enables" ok ipc shell setPluginEnabled acme.power-away true
   expect "Settings opens for Stay awake scopes" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-  expect "Stay awake takes one indefinite scope hold" ok ipc vgs.power invoke stay-awake 0
+  expect "Stay awake takes one scope hold" ok ipc vgs.power invoke stay-awake on
   expect "display off uses the scope test's short time" ok power_idle_set vgs.power displayOffSeconds 2
   expect "sleep uses the scope test's short time" ok power_idle_set vgs.power sleepAfterSeconds 2
   generations="$(power_scope_generations)"
@@ -1416,7 +1373,7 @@ false|true|$defaults
 true|true|[["dim", false], ["displayOff", false], ["lock", true], ["screensaver", false], ["sleep", false]]
 false|false|[["dim", true], ["displayOff", true], ["lock", false], ["screensaver", true], ["sleep", false]]
 SCOPES
-  expect "the scope hold ends" ok ipc vgs.power invoke stay-awake end
+  expect "the scope hold ends" ok ipc vgs.power invoke stay-awake off
   expect "Settings hides after scopes" ok ipc shell hide window vgs.settings
   expect "the dim callback fixture disables" ok ipc shell setPluginEnabled acme.power-dim false
   expect "the screensaver and lock callback fixture disables" ok ipc shell setPluginEnabled acme.power-away false
@@ -1429,25 +1386,42 @@ SCOPES
 }
 
 # Stay awake fixtures, each a copy of vgs.power with one edit, enabled
-# while vgs.power is disabled. Controls: a service whose End runs no
+# while vgs.power is disabled. Controls: a service whose off request runs no
 # disposer and one whose critical battery reading ends nothing each log
 # the step they skip and keep the pause; one that writes its display-off
-# time at a start changes the user file the byte-identical check reads.
-# acme.power-short, whose finite hold lasts 10 s, reads the core
-# timer's end through vgs.power's onEnd: status, cup and lending record.
+# time when switching on changes the other saved preferences.
 power_stay_awake_controls() {
   power_install_control acme.power-noend "$power_noend_dir"
   expected_errors+=('power: control kept the hold at End$')
   rescan "rescan after adding the noend fixture answers ok"
   expect "enabling the noend fixture is allowed" ok ipc shell setPluginEnabled acme.power-noend true
-  expect "the noend fixture takes Stay awake" ok ipc acme.power-noend invoke stay-awake 0
+  expect "the noend fixture takes Stay awake" ok ipc acme.power-noend invoke stay-awake on
   expect_poll "the noend fixture holds the pause" '["acme.power-noend"]' power_stay_holds
-  expect "the noend fixture takes End" ok ipc acme.power-noend invoke stay-awake end
+  expect "the noend fixture takes off" ok ipc acme.power-noend invoke stay-awake off
   expect_log "control: the noend fixture skips the disposer at End" 1 'power: control kept the hold at End$'
   expect "control: a service whose End runs no disposer keeps the pause" '["acme.power-noend"]' power_stay_holds
   expect "disabling the noend fixture is allowed" ok ipc shell setPluginEnabled acme.power-noend false
   expect_poll "disabling the noend fixture ends its hold" '[]' power_stay_holds
   power_move_away "$power_noend_dir"
+
+  power_install_control acme.power-nosaveoff "$power_nosaveoff_dir"
+  rescan "rescan after adding the nosaveoff fixture answers ok"
+  expect "enabling the nosaveoff fixture is allowed" ok ipc shell setPluginEnabled acme.power-nosaveoff true
+  expect "the nosaveoff fixture turns on" ok ipc acme.power-nosaveoff invoke stay-awake on
+  expect_poll "the nosaveoff fixture saves the on state" true power_setting stayAwakeOn acme.power-nosaveoff
+  expect_poll "the nosaveoff fixture holds the pause" '["acme.power-nosaveoff"]' power_stay_holds
+  expect "the nosaveoff fixture turns off" ok ipc acme.power-nosaveoff invoke stay-awake off
+  expect_poll "the nosaveoff fixture still releases the live pause" '[]' power_stay_holds
+  (
+    failures=0
+    power_stay_saved_off acme.power-nosaveoff
+    printf 'control-failures=%s\n' "$failures"
+  ) >"$sandbox/power-stay-off-control.log" 2>&1
+  expect "control: a missing off write fails the saved-off assertion once" 1 sed -n 's/^control-failures=//p' "$sandbox/power-stay-off-control.log"
+  expect "control: the failed assertion observed the old on state" 1 grep -Fc -- 'switching off saves Stay awake off: got true want false' "$sandbox/power-stay-off-control.log"
+  control_output "$sandbox/power-stay-off-control.log"
+  expect "disabling the nosaveoff fixture is allowed" ok ipc shell setPluginEnabled acme.power-nosaveoff false
+  power_move_away "$power_nosaveoff_dir"
 
   power_install_control acme.power-nocritical "$power_nocritical_dir"
   expected_errors+=('power: control kept the hold at critical$')
@@ -1455,7 +1429,7 @@ power_stay_awake_controls() {
   expect "enabling the nocritical fixture is allowed" ok ipc shell setPluginEnabled acme.power-nocritical true
   power_id=acme.power-nocritical
   expect_poll "the nocritical fixture reads the battery" 64 power_level
-  expect "the nocritical fixture takes Stay awake" ok ipc acme.power-nocritical invoke stay-awake 0
+  expect "the nocritical fixture takes Stay awake" ok ipc acme.power-nocritical invoke stay-awake on
   expect_poll "the nocritical fixture holds the pause" '["acme.power-nocritical"]' power_stay_holds
   power_discharging 9.0 1200
   expect_log "control: the nocritical fixture skips the critical end" 1 'power: control kept the hold at critical$'
@@ -1467,33 +1441,13 @@ power_stay_awake_controls() {
   expect_poll "disabling the nocritical fixture ends its hold" '[]' power_stay_holds
   power_move_away "$power_nocritical_dir"
 
-  power_install_control acme.power-short "$power_short_dir"
-  rescan "rescan after adding the short fixture answers ok"
-  expect "enabling the short fixture is allowed" ok ipc shell setPluginEnabled acme.power-short true
-  expect "placing the short fixture is allowed" ok ipc shell setPluginPlaced acme.power-short true
-  power_id=acme.power-short
-  expect_poll "the short fixture reads the battery" 64 power_level
-  power_stay_keep
-  expect "the short fixture takes a 10 s Stay awake" ok ipc acme.power-short invoke stay-awake 60
-  expect "the short fixture holds the pause" '["acme.power-short"]' power_stay_holds
-  expect_poll "the short fixture publishes Stay awake on" '[true, true, 60]' power_stay_status
-  expect_poll "the short fixture's cup is the battery item's icon" '[["Battery, Stay awake on", "coffee"]]' power_cups
-  expect_poll "the core's timer ends the short fixture's hold" '[]' power_stay_holds
-  expect_poll "after the timer end the short fixture publishes Stay awake off" '[false, false, 60]' power_stay_status
-  expect_poll "after the timer end the short fixture's cup hides" '[]' power_cups
-  expect "the timer end preserves other preferences" unchanged power_stay_file
-  unset power_id
-  expect "unplacing the short fixture is allowed" ok ipc shell setPluginPlaced acme.power-short false
-  expect "disabling the short fixture is allowed" ok ipc shell setPluginEnabled acme.power-short false
-  power_move_away "$power_short_dir"
-
   power_install_control acme.power-writes "$power_writes_dir"
   rescan "rescan after adding the writes fixture answers ok"
   expect "enabling the writes fixture is allowed" ok ipc shell setPluginEnabled acme.power-writes true
   power_stay_keep
-  expect "the writes fixture takes Stay awake" ok ipc acme.power-writes invoke stay-awake 60
+  expect "the writes fixture takes Stay awake" ok ipc acme.power-writes invoke stay-awake on
   expect_poll "the writes fixture holds the pause" '["acme.power-writes"]' power_stay_holds
-  expect "the writes fixture takes End" ok ipc acme.power-writes invoke stay-awake end
+  expect "the writes fixture takes off" ok ipc acme.power-writes invoke stay-awake off
   expect_poll "the writes fixture ends the pause" '[]' power_stay_holds
   expect_poll "control: a service that writes its display-off time changes the user file" changed power_stay_file
   expect "disabling the writes fixture is allowed" ok ipc shell setPluginEnabled acme.power-writes false

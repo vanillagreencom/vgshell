@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-16
 
-**Status**: Active
+**Status**: Active (timed holds and absolute ends → [D152](D152-stay-awake-is-a-switch.md))
 
 **Research**: [VGS-2576](https://linear.app/vanillagreen/issue/VGS-2576)
 
