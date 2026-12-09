@@ -192,7 +192,7 @@ duration_for() {
 select_ticket() {
   short_before=0
   local candidate probe status record_item record_kind record_full record_key cwd end first_exclusive=
-  local active=0 parked_active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
+  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
   clock
@@ -221,6 +221,8 @@ select_ticket() {
     record_key=${record[3]}
     cwd=${record[4]}
     if (( ${#record[@]} == 6 )); then
+      # A parked run needs the slots to drain before it can finish.
+      if [[ -d $q/parked-${candidate##*/} || $record_kind == exclusive ]]; then return 1; fi
       if [[ -n $record_item ]]; then
         if [[ $record_key == validation: && ! ${busy["$record_item"]+set} ]]; then
           busy["$record_item"]=validation
@@ -228,15 +230,7 @@ select_ticket() {
           busy["$record_item"]=busy
         fi
       fi
-      if [[ $record_kind == exclusive ]]; then return 1; fi
       if (( record_full )); then active_full=1; fi
-      # A parked validation frees capacity for ordinary admissions. It
-      # still owns its reservations and can resume, so an exclusive
-      # ticket must wait for it to finish.
-      if [[ -d $q/parked-${candidate##*/} ]]; then
-        (( parked_active += 1 ))
-        continue
-      fi
       (( active += 1 ))
       end=${record[5]}
       if (( end < 0 )); then
@@ -277,7 +271,7 @@ select_ticket() {
     unset fd
   done
   (( i <= n )) || return 1
-  if [[ -n $first_exclusive ]] && (( active == 0 && parked_active == 0 )); then
+  if [[ -n $first_exclusive ]] && (( active == 0 )); then
     [[ $ticket == "$first_exclusive" ]]
     return
   fi
@@ -351,9 +345,9 @@ printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss load=%s at=%s pid=
 # waits for a grant before running the row. Park the ordinary slot before
 # probing so concurrent upgrades can drain one another. Probe all slots
 # without waiting under the admission lock. A missed probe gives the
-# partial locks back before admission resumes.
+# partial locks back before the other window workers can probe.
 window_loop() {
-  local owner=$1 attempt= served= lock admission status requested held heartbeat
+  local owner=$1 attempt= served= lock admission status requested held heartbeat queued
   local -a extra=()
   trap - EXIT
   # A unit stop reaches both the wrapper and its child. Keep the slots
@@ -367,9 +361,7 @@ window_loop() {
       window_pause 0.2
       continue
     fi
-    served=$attempt requested=${EPOCHREALTIME/./} heartbeat=$SECONDS
-    flock -u "$fd" || return 2
-    mkdir -- "$parked" "$attempt/window-queued" || return 2
+    served=$attempt requested=${EPOCHREALTIME/./} heartbeat=$SECONDS queued=0
     until window_probe; do
       status=$?
       (( status == 1 )) || return 2
@@ -397,6 +389,14 @@ window_loop() {
 window_probe() {
   local lock slot_index status=1
   flock -n "$admission" || return 1
+  if (( ! queued )); then
+    # Publish the drain and give up the slot in one admission turn so
+    # no new run can claim the slot between those two operations.
+    mkdir -- "$parked" || return 2
+    flock -u "$fd" || return 2
+    mkdir -- "$attempt/window-queued" || return 2
+    queued=1
+  fi
   if [[ -d $attempt/window-done ]]; then
     # An abandoned row only needs its ordinary slot back.
     if flock -n "$fd"; then status=0; fi
@@ -420,7 +420,7 @@ window_probe() {
 # The world reports progress only while the live gate refreshes this marker.
 window_wait() {
   window_is_child "$BASHPID" "$owner" || return 2
-  if ((SECONDS >= heartbeat)); then
+  if ((queued && SECONDS >= heartbeat)); then
     touch -h -- "$attempt/window-queued" || return 2
     heartbeat=$((SECONDS + 2))
   fi
