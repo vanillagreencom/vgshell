@@ -127,7 +127,7 @@ FocusScope {
                 id: windowsRow
                 width: parent.width
                 label: "Window animations"
-                info: "On uses the window motion above.\nOff keeps animations from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
+                info: "On applies these motion settings to your windows.\nOff keeps animations from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 source: root.appearance === null ? "hyprland" : root.sourceOf("windowAnimations")
                 userValue: true
@@ -138,8 +138,7 @@ FocusScope {
                 onOpenHyprlandConfig: root.openHyprlandConfig()
                 Switch {
                     size: "sm"
-                    Accessible.name: "Use these settings for windows"
-                    text: "Use these settings for windows"
+                    Accessible.name: windowsRow.label
                     checked: windowsRow.source === "user"
                     onToggled: {
                         const wanted = checked;

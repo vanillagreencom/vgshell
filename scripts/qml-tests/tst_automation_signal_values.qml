@@ -241,16 +241,23 @@ Item {
             command.text = "printf hello";
             compare(window.draft.command, "printf hello");
             compare(typeof window.draft.command, "string");
-            const paused = descendants(editor).find(item => item instanceof Switch && item.text === "Pause this automation");
-            paused.toggled();
-            compare(window.draft.enabled, false);
-            compare(typeof window.draft.enabled, "boolean");
-            const network = descendants(editor).find(item => item instanceof Switch && item.text === "Needs internet");
-            verify(network !== undefined);
-            compare(network.checked, true);
-            network.toggled();
-            compare(window.draft.requiresNetwork, false);
-            compare(typeof window.draft.requiresNetwork, "boolean");
+            for (const [label, key, startsOn, nextValue] of [
+                ["Network", "requiresNetwork", true, false],
+                ["Notify", "notifyEveryRun", false, true],
+                ["Catch up", "catchUp", false, true],
+                ["Paused", "enabled", false, false]
+            ]) {
+                const field = descendants(editor).find(item => item instanceof Field && item.label === label);
+                verify(field !== undefined, label);
+                const toggle = descendants(field).find(item => item instanceof Switch);
+                verify(toggle !== undefined, label);
+                compare(toggle.contentItem.text, "", label);
+                compare(toggle.Accessible.name, field.label, label);
+                compare(toggle.checked, startsOn, label);
+                toggle.toggled();
+                compare(window.draft[key], nextValue, label);
+                compare(typeof window.draft[key], "boolean", label);
+            }
             compare(View.definitionFromDraft(window.draft, Engine).requiresNetwork, false);
             compare(window.validationResult.ok, true);
         }

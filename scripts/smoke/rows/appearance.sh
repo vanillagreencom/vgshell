@@ -28,7 +28,8 @@
 # shows no focus ring. In the Motion
 # section Space turns Motion off and every duration goes still, Use theme
 # value moves them again, and Window animations writes Hyprland's
-# animations. In the UI section End sets the control radius to 16, which
+# animations until switched back to the user's config.
+# In the UI section End sets the control radius to 16, which
 # rounds buttons, text fields and segmented controls 16, a 16 px checkbox
 # to a circle, 8, and a card 16 * 3^0.25 = 21.1. In the Fonts section the
 # keys start on the interface font's select, Down chooses the next family
@@ -395,24 +396,28 @@ expect_poll "the Motion row reads the user's value" '"user"' app_row vgs.motion 
 app_click_action vgs.motion Motion themeWords
 expect_poll "Use theme value removes Motion from the file" null app_saved
 expect_poll "the durations move again" 150 ipc smoke themeValue motion.duration.normal
-app_switch="$(ipc smoke windowGeometry window vgs.motion Switch "Use these settings for windows")" || app_switch=""
-if read -r wx wy < <(at_centre "window:System Settings" "$app_switch"); then
-  hover "$wx" "$wy" || fail "hovering the Window animations switch failed"
-  click "$wx" "$wy" || fail "clicking the Window animations switch failed"
-  expect_poll "Window animations moves the windows with the shell's motion" '{"windowAnimations": true}' app_saved
-  expect_poll "the layer writes the windows animation" yes app_layer_has '^[[:space:]]*hl\.animation\(\{ leaf = "windows"'
-  expect_poll "Hyprland's animations are on" true hypr_bool animations:enabled
-  expect_poll "the Window animations row reads the user's value" '"user"' app_row vgs.motion "Window animations" source
-else
-  fail "the Window animations switch has no box: $app_switch"
-fi
+app_animations_was="$(hypr_bool animations:enabled)" || fail "Hyprland's own animations setting is unreadable"
+expect "Window animations starts from Hyprland" '"hyprland"' app_row vgs.motion "Window animations" source
+click_scoped_in "window:System Settings" window vgs.motion ValueSourceRow "Window animations" Switch "" ||
+  fail "switching Window animations to VGS failed"
+expect_poll "Window animations moves the windows with the shell's motion" '{"windowAnimations": true}' app_saved
+app_windows_animation='^[[:space:]]*hl\.animation\(\{ leaf = "windows"'
+expect_poll "the layer writes the windows animation" yes app_layer_has "$app_windows_animation"
+expect_poll "Hyprland's animations are on" true hypr_bool animations:enabled
+expect_poll "the Window animations row reads the user's value" '"user"' app_row vgs.motion "Window animations" source
+click_scoped_in "window:System Settings" window vgs.motion ValueSourceRow "Window animations" Switch "" ||
+  fail "switching Window animations back to Hyprland failed"
+expect_poll "switching back removes Window animations from the file" null app_saved
+expect_poll "the layer no longer writes the windows animation" no app_layer_has "$app_windows_animation"
+expect_poll "Hyprland's own animation setting returns" "$app_animations_was" hypr_bool animations:enabled
+expect_poll "the Window animations row reads Hyprland again" '"hyprland"' app_row vgs.motion "Window animations" source
 
 # The UI section.
 expect "the UI section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.ui"}'
 expect_poll "the UI section is mounted" '["vgs.ui"]' window_panes
 expect_poll "the keyboard starts on the control radius slider" '["Slider",null]' app_focus vgs.ui
 type_keys -k End || fail "End on the control radius slider failed"
-expect_poll "End writes a control radius of 16 beside the window animations" '{"controlRadius": 16, "windowAnimations": true}' app_saved
+expect_poll "End writes a control radius of 16" '{"controlRadius": 16}' app_saved
 expect_poll "buttons take the control radius" 16 ipc smoke themeValue button.radius
 expect_poll "text fields take the control radius" 16 ipc smoke themeValue textField.radius
 expect_poll "segmented controls take the control radius" 16 ipc smoke themeValue segmented.radius

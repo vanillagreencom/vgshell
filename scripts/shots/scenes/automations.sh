@@ -56,7 +56,7 @@ scene_automations() { # MODE
   expect "the Automations window's root takes the focus for the preset image" focused ipc smoke invokeInstance window vgs.automations focusInstance ""
   take "automations-$1-editor-preset-next"
   if grep -qF 'requiresNetwork' "$tree/shell/plugins/vgs.automations/AutomationsLogic.js"; then
-    automation_reveal Switch "Needs internet" || fail "revealing the network requirement failed"
+    automation_reveal Field Network || fail "revealing the network requirement failed"
     take "automations-$1-editor-network-off"
   fi
   automation_click Button "Test run" || fail "starting a test run from the editor failed"
@@ -192,7 +192,7 @@ PYSKIP
     click_in window:Automations window vgs.automations AutomationRow "Shot manual" || fail "the waiting manual editor did not open"
     expect_poll "the editor reads the manual pending attempt" manual automation_editor_trigger
     take "automations-$1-waiting-editor"
-    automation_reveal Switch "Needs internet" || fail "the enabled network requirement was not revealed"
+    automation_reveal Field Network || fail "the enabled network requirement was not revealed"
     take "automations-$1-editor-network-on"
     automation_reveal RowAction "Cancel waiting run" || fail "the manual Cancel action was not revealed"
     automation_click RowAction "Cancel waiting run" || fail "the manual waiting run was not cancelled"
@@ -226,7 +226,7 @@ PYSKIP
     take "automations-$1-unavailable-list"
     click_in window:Automations window vgs.automations AutomationRow "Shot unavailable" || fail "the unavailable editor did not open"
     take "automations-$1-unavailable-editor-wait"
-    automation_reveal Switch "Needs internet" || fail "the unavailable network explanation was not revealed"
+    automation_reveal Field Network || fail "the unavailable network explanation was not revealed"
     take "automations-$1-unavailable-editor-network"
     automation_click RowAction "Cancel waiting run" || fail "the unavailable wait was not cancelled"
     expect_poll "the unavailable row clears after Cancel" none automation_pending_state shot-unavailable

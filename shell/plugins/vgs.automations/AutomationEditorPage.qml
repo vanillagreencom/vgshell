@@ -240,13 +240,14 @@ FocusScope {
                     width: parent.width
 
                     Field {
+                        id: networkField
                         width: parent.width
                         label: "Network"
                         inline: true
                         hint: page.pending === null ? "On, a run waits for internet access before it starts; off, it starts at once, even offline" : [View.networkExplanation(page.pending), "Saving changes cancels the waiting run."].filter(text => text !== "").join(". ")
                         Switch {
                             size: "sm"
-                            text: "Needs internet"
+                            Accessible.name: networkField.label
                             checked: page.draft.requiresNetwork
                             onToggled: {
                                 checked = Qt.binding(() => page.draft.requiresNetwork);
@@ -254,9 +255,53 @@ FocusScope {
                             }
                         }
                     }
-                    Field { width: parent.width; label: "Notify"; inline: true; Switch { size: "sm"; text: "Notify on every run"; checked: page.draft.notifyEveryRun; onToggled: { checked = Qt.binding(() => page.draft.notifyEveryRun); page.change("notifyEveryRun", !page.draft.notifyEveryRun); } } }
-                    Field { width: parent.width; label: "Catch up"; inline: true; Switch { size: "sm"; text: "Catch up missed runs"; checked: page.draft.catchUp; onToggled: { checked = Qt.binding(() => page.draft.catchUp); page.change("catchUp", !page.draft.catchUp); } } }
-                    Field { width: parent.width; label: "Paused"; inline: true; Switch { size: "sm"; text: "Pause this automation"; checked: !page.draft.enabled; onToggled: { checked = Qt.binding(() => !page.draft.enabled); page.change("enabled", page.draft.enabled ? false : true); } } }
+                    Field {
+                        id: notifyField
+                        width: parent.width
+                        label: "Notify"
+                        inline: true
+                        hint: "Send notifications for every run."
+                        Switch {
+                            size: "sm"
+                            Accessible.name: notifyField.label
+                            checked: page.draft.notifyEveryRun
+                            onToggled: {
+                                checked = Qt.binding(() => page.draft.notifyEveryRun);
+                                page.change("notifyEveryRun", !page.draft.notifyEveryRun);
+                            }
+                        }
+                    }
+                    Field {
+                        id: catchUpField
+                        width: parent.width
+                        label: "Catch up"
+                        inline: true
+                        hint: "Run a missed occurrence after the computer starts again."
+                        Switch {
+                            size: "sm"
+                            Accessible.name: catchUpField.label
+                            checked: page.draft.catchUp
+                            onToggled: {
+                                checked = Qt.binding(() => page.draft.catchUp);
+                                page.change("catchUp", !page.draft.catchUp);
+                            }
+                        }
+                    }
+                    Field {
+                        id: pausedField
+                        width: parent.width
+                        label: "Paused"
+                        inline: true
+                        Switch {
+                            size: "sm"
+                            Accessible.name: pausedField.label
+                            checked: !page.draft.enabled
+                            onToggled: {
+                                checked = Qt.binding(() => !page.draft.enabled);
+                                page.change("enabled", !page.draft.enabled);
+                            }
+                        }
+                    }
                     Field {
                         width: parent.width
                         label: "Timeout"
