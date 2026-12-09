@@ -204,19 +204,12 @@ FocusScope {
         Section {
             id: stayAwakeSection
             width: content.width
-            title: "Stay awake"
+            title: "Idle prevention"
 
-            Field {
+            StayAwake {
+                id: stayAwake
                 width: stayAwakeSection.width
-                inline: true
-                label: stayAwake.awake.active ? "Time left" : "Duration"
-                hint: stayAwake.hint
-                error: stayAwake.problem
-
-                StayAwake {
-                    id: stayAwake
-                    shell: root.shell
-                }
+                shell: root.shell
             }
 
             Repeater {
@@ -238,7 +231,7 @@ FocusScope {
             id: timeline
             width: content.width
             title: "Idle timeline"
-            description: stayAwake.awake.active ? "The computer stays awake. Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
+            description: stayAwake.active ? "The computer stays awake. Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
 
             // Rows keyed by stage name (a ScriptModel) keep each row while the record
             // and the editors are replaced whole on every change.

@@ -2115,13 +2115,9 @@ POWER_CONTROLS = {
         CallStatement(POWER_SERVICE, "Item", "onBatteryCriticalChanged", "releaseStayAwake",
                       object_id="root", nested=True, in_binding=True),
     ),
-    "acme.power-short": (
-        AssignmentStatement(POWER_SERVICE, "Item", "takeStayAwake", "options.endsAt",
-                            "until === 0 ? 0 : Date.now() + 10000", "root"),
-    ),
     "acme.power-writes": (
         PrependStatement(POWER_SERVICE, "Item", "stayAwakeRequest", 'shell.configure.set("displayOffSeconds", 0);',
-                         "root", before_if="stayAwakeMinutes"),
+                         "root", before_if="stayAwakeHold"),
     ),
     "acme.power-relatch": (
         AssignmentStatement(POWER_LOGIC, None, "notices", "next.low", "false", if_reference="n"),

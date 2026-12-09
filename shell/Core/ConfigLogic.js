@@ -65,7 +65,8 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 10 moves the glass choices to the Glass page's keys.
 // Version 11 moves a plugin's saved setting to another key.
 // Version 12 removes the retired NordVPN profile choice (D151).
-var CONFIG_VERSION = 12;
+// Version 13 replaces Stay awake's duration and deadline with an on/off choice (D152).
+var CONFIG_VERSION = 13;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -184,6 +185,15 @@ function configError(config) {
             return "settingRemovalV12 must name a plugin id";
         if (typeof removal.field !== "string" || !SETTING_KEY_PATTERN.test(removal.field) || removal.field === "id" || removal.field === "keys")
             return "settingRemovalV12.field must name a setting";
+    }
+    if (config.stayAwakeMigrationV13 !== undefined) {
+        var awake = config.stayAwakeMigrationV13;
+        if (!isPlainObject(awake) || typeof awake.id !== "string" || !PLUGIN_ID_PATTERN.test(awake.id))
+            return "stayAwakeMigrationV13 must name a plugin id";
+        var awakeKeys = [awake.minutes, awake.until, awake.on];
+        if (awakeKeys.some(function (key, index) {
+            return typeof key !== "string" || !SETTING_KEY_PATTERN.test(key) || key === "id" || key === "keys" || awakeKeys.indexOf(key) !== index;
+        })) return "stayAwakeMigrationV13 must name three distinct setting keys";
     }
     var bad;
     if (config.defaultBarV8 !== undefined) {
@@ -532,7 +542,7 @@ function migrateSettingRenameV11(out, rename) {
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].indexOf(config.version) === -1)) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -608,11 +618,27 @@ function migrateConfig(config, shipped) {
     // The effective layer uses the last matching row, but the saved file
     // must also lose the setting from the rows that one hides.
     var removal = shipped.settingRemovalV12;
-    if (removal !== undefined && Array.isArray(out.plugins)) {
+    if ((config.version === undefined || config.version < 12) && removal !== undefined && Array.isArray(out.plugins)) {
         out.plugins.forEach(function (row) {
             if (!isPlainObject(row) || row.id !== removal.id || !hasOwn(row, removal.field)) return;
             delete row[removal.field];
             moved = true;
+        });
+    }
+    var awake = shipped.stayAwakeMigrationV13;
+    if (awake !== undefined && Array.isArray(out.plugins)) {
+        out.plugins.forEach(function (row) {
+            if (!isPlainObject(row) || row.id !== awake.id) return;
+            if (hasOwn(row, awake.until)) {
+                // Only an explicitly indefinite hold grants indefinite consent.
+                if (!hasOwn(row, awake.on)) row[awake.on] = row[awake.until] === 0;
+                delete row[awake.until];
+                moved = true;
+            }
+            if (hasOwn(row, awake.minutes)) {
+                delete row[awake.minutes];
+                moved = true;
+            }
         });
     }
     if (config.version === undefined && !moved) return same;

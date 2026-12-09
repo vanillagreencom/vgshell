@@ -93,7 +93,7 @@ Scope {
         return Object.freeze({
             watch: (seconds, onChange, stage) => root.watch(ctx, seconds, onChange, stage),
             watchStage: (stage, onChange) => root.watchStage(ctx, stage, onChange),
-            stayAwake: (seconds, onEnd, options) => root.stayAwake(ctx, seconds, onEnd, options),
+            stayAwake: options => root.stayAwake(ctx, options),
             get stages() { return root.stageRecord.stages; }
         });
     }
@@ -225,55 +225,19 @@ Scope {
         };
     }
 
-    // Stay awake: hold the `stayAwake` pause source for `seconds`, or until
-    // released with 0. Its end is one wall-clock time, `endsAt`, which the
-    // holder shows; `onEnd()` runs once when that time ends the hold, never
-    // after the disposer or the instance's end did. Returns the hold,
-    // { endsAt, end }: `endsAt` 0 for a hold with no end, and `end` the
-    // disposer, which ends the hold and is safe to call again.
-    // A QML Timer is synchronized with the animation timer
-    // (https://doc.qt.io/qt-6/qml-qtqml-timer.html), which counts on Qt's
-    // monotonic clock (https://doc.qt.io/qt-6/qelapsedtimer.html,
-    // MonotonicClock), and Linux's CLOCK_MONOTONIC leaves out the time the
-    // system sleeps (clock_gettime(2)). One timer for the whole hold would
-    // end it late by every suspend, so the timer waits at most a step
-    // (Logic.stayAwakeWait) and judges the end from the wall clock each
-    // time it fires.
-    function stayAwake(ctx, seconds, onEnd, options) {
-        const refusal = Logic.stayAwakeRefusal(seconds, onEnd);
-        if (refusal !== "") throw new Error(refusal);
+    // REVISIT(D152): the hold lives until explicit release or disposal.
+    function stayAwake(ctx, options) {
         const key = ctx.id + "#" + (++serial);
-        const endsAt = options !== undefined && options.endsAt !== undefined ? options.endsAt : seconds === 0 ? 0 : Date.now() + seconds * 1000;
-        if (!Number.isSafeInteger(endsAt) || endsAt < 0) throw new Error("refused: stay-awake-end-time=" + JSON.stringify(endsAt));
-        const timer = endsAt === 0 ? null : holdTimer.createObject(root, { interval: Math.max(1, Logic.stayAwakeWait(endsAt, Date.now())) });
         let ended = false;
         const end = () => {
             if (ended) return;
             ended = true;
-            if (timer !== null) {
-                timer.stop();
-                timer.destroy();
-            }
             const rest = Object.assign({}, root.stayAwakeHolds);
             delete rest[key];
             root.stayAwakeHolds = rest;
             root.setPause("stayAwake", Object.keys(rest).length > 0);
         };
         const release = ctx.onDispose(end);
-        if (timer !== null) {
-            timer.triggered.connect(() => {
-                if (ended) return;
-                const wait = Logic.stayAwakeWait(endsAt, Date.now());
-                if (wait > 0) {
-                    timer.interval = wait;
-                    timer.start();
-                    return;
-                }
-                release();
-                onEnd();
-            });
-            timer.start();
-        }
         const update = scope => {
             if (ended) return;
             const next = Object.assign({}, root.stayAwakeHolds);
@@ -282,7 +246,7 @@ Scope {
         };
         update(options);
         setPause("stayAwake", true);
-        return Object.freeze({ endsAt: endsAt, end: release, update: update });
+        return Object.freeze({ end: release, update: update });
     }
 
     // REVISIT(D136): add a stage here only when a source needs to hold it.
@@ -314,13 +278,6 @@ Scope {
             const monitor = watches[key];
             return { id: key.split("#")[0], timeout: monitor.timeout, idle: monitor.isIdle, stage: monitor.stage, generation: monitor.generation };
         });
-    }
-
-    // One Stay awake hold's next check of its end, owned by
-    // IdleRegistry.stayAwake and destroyed with its hold.
-    Component {
-        id: holdTimer
-        Timer { repeat: false }
     }
 
     Component {

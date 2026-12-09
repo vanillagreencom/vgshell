@@ -5,6 +5,14 @@ scene_power_ships() { ships_plugin vgs.power; }
 scene_power_order() { echo 15; }
 
 scene_power() { # MODE
+  # The scene also captures the baseline tree's duration control.
+  local awake_on=120 awake_no_battery=0 awake_off=end
+  local -a awake_target=(Field "Time left")
+  if [[ -f $tree/shell/plugins/vgs.power/manifest.json ]] &&
+    grep -q '"stayAwakeOn"' "$tree/shell/plugins/vgs.power/manifest.json"; then
+    awake_on=on awake_no_battery=on awake_off=off
+    awake_target=(Switch "Stay awake")
+  fi
   devices_ready power-shot || return 0
   power_logind_start || return
   printf 'yes\n' >"$power_sleep_replies/CanHibernate"
@@ -28,10 +36,9 @@ scene_power() { # MODE
   take "power-$1-panel"
   power_shot_charge_limits "$1"
   expect "Power's panel hides" ok ipc shell hide panel vgs.power
-  # A tree that ships Stay awake takes it on, for 2 hours, in the bar and
-  # the flyout.
+  # A tree that ships Stay awake shows it on in the bar and flyout.
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
-    expect "Stay awake starts for its shot" ok ipc vgs.power invoke stay-awake 120
+    expect "Stay awake starts for its shot" ok ipc vgs.power invoke stay-awake "$awake_on"
     expect_poll "Power publishes Stay awake on" True power_shot_stay_awake
     park_pointer
     take "power-$1-bar-stay-awake"
@@ -40,10 +47,14 @@ scene_power() { # MODE
     park_pointer
     take "power-$1-panel-stay-awake"
     expect "Power's Stay awake panel hides" ok ipc shell hide panel vgs.power
-    expect "Stay awake ends for its shot" ok ipc vgs.power invoke stay-awake end
+    expect "Stay awake ends for its shot" ok ipc vgs.power invoke stay-awake "$awake_off"
     expect_poll "Power publishes Stay awake off" False power_shot_stay_awake
   fi
-  if [[ -f $tree/shell/plugins/vgs.power/Pane.qml ]]; then power_shot_pane "$1"; else power_shot_pages "$1" ""; fi
+  if [[ -f $tree/shell/plugins/vgs.power/Pane.qml ]]; then
+    power_shot_pane "$1" "$awake_on" "$awake_off" "${awake_target[@]}"
+  else
+    power_shot_pages "$1" ""
+  fi
   notes_on "Power notice shots"
   power_discharging 19.0 1800
   expect_poll "Power sends its low battery notice" 1 notes_on_screen
@@ -66,7 +77,7 @@ scene_power() { # MODE
   power_shot_charge_take "power-$1-panel-no-battery"
   expect "Power's panel with no battery hides" ok ipc shell hide panel vgs.power
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
-    expect "Stay awake starts with no battery for its shot" ok ipc vgs.power invoke stay-awake 0
+    expect "Stay awake starts with no battery for its shot" ok ipc vgs.power invoke stay-awake "$awake_no_battery"
     expect_poll "Power publishes Stay awake on with no battery" True power_shot_stay_awake
     park_pointer
     take "power-$1-bar-no-battery-stay-awake"
@@ -75,7 +86,7 @@ scene_power() { # MODE
     park_pointer
     take "power-$1-panel-no-battery-stay-awake"
     expect "Power's no-battery Stay awake panel hides" ok ipc shell hide panel vgs.power
-    expect "Stay awake ends with no battery" ok ipc vgs.power invoke stay-awake end
+    expect "Stay awake ends with no battery" ok ipc vgs.power invoke stay-awake "$awake_off"
     expect_poll "Power publishes Stay awake off with no battery" False power_shot_stay_awake
   fi
   power_charge_mock_set "$power_charge_battery" "{'IsPresent': <true>}"
@@ -178,12 +189,12 @@ power_shot_pages() { # MODE SUFFIX
 # 40 px, clamped to its end: NAME-middle, NAME-middle-2, ... and NAME-end.
 # "Wake sources" selects the view, not a frame. Each frame overlaps the one
 # before by at least 40 px, as page shots do, so the set shows every row.
-power_shot_pane_pages() { # NAME
+power_shot_pane_pages() { # NAME [AWAKE_TYPE AWAKE_TEXT]
   local name="$1" from=0 reach to middle=0 frame first=(FormRow Dim)
   # The System window has separate navigation and content scroll areas.
   # Revealing a content field selects the latter without a new probe API.
   # The section's first field is Stay awake's where the tree ships it.
-  if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then first=(Field Duration); fi
+  if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then first=("${2:-Field}" "${3:-Duration}"); fi
   ipc smoke revealText window vgs.system "${first[@]}" >/dev/null || { fail "Power's section did not reveal its first field"; return; }
   expect_poll "Power's section is at its top" True power_shot_pane_coverage top 0
   take "$name"
@@ -251,7 +262,7 @@ DISPLAY_WAKE_SHOTS
   power_revealed "$(ipc smoke revealText window vgs.system FormRow Dim)" || fail "Power's section did not return to its top after the prerequisite shots"
 }
 
-power_shot_pane() { # MODE
+power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   local plugins="$home/.config/vgshell/plugins" wake
   power_stage_owners "$plugins"
   expect "Power's section has two wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" wired
@@ -266,14 +277,16 @@ power_shot_pane() { # MODE
   grep -q '"wakeOnLan"' "$tree/shell/plugins/vgs.power/manifest.json" && wake=yes
   [[ $wake == no ]] || expect_poll "Power's section draws Wake on LAN off" off power_wol_field
   park_pointer
-  power_shot_pane_pages "power-$1-pane"
+  local -a awake_first=(Field Duration)
+  if [[ ${4:-Field} == Switch ]]; then awake_first=("$4" "$5"); fi
+  power_shot_pane_pages "power-$1-pane" "${awake_first[@]}"
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
-    expect "Stay awake starts for the section shot" ok ipc vgs.power invoke stay-awake 120
+    expect "Stay awake starts for the section shot" ok ipc vgs.power invoke stay-awake "${2:-120}"
     expect_poll "Power publishes Stay awake on for the section" True power_shot_stay_awake
-    power_revealed "$(ipc smoke revealText window vgs.system Field "Time left")" || fail "Power's section did not reveal Stay awake"
+    power_revealed "$(ipc smoke revealText window vgs.system "${4:-Field}" "${5:-Time left}")" || fail "Power's section did not reveal Stay awake"
     park_pointer
     take "power-$1-pane-stay-awake"
-    expect "Stay awake ends for the section shot" ok ipc vgs.power invoke stay-awake end
+    expect "Stay awake ends for the section shot" ok ipc vgs.power invoke stay-awake "${3:-end}"
     expect_poll "Power publishes Stay awake off for the section" False power_shot_stay_awake
     power_revealed "$(ipc smoke revealText window vgs.system FormRow Dim)" || fail "Power's section did not return to its timeline"
   fi

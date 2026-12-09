@@ -105,17 +105,12 @@ Item {
     })))
     readonly property bool upowerReady: UPower.displayDevice !== null && UPower.displayDevice.ready === true
     readonly property var battery: Logic.batteryView(UPower.displayDevice, UPower.onBattery)
-    // Stay awake: the core's hold through `idle` (shell.idle.stayAwake),
-    // { endsAt, end }, which this instance alone keeps; the core owns its
-    // end time and its timer, and the status value publishes that time.
-    // stayAwakeUntil keeps user intent through the existing configure
-    // writer: -1 inactive, 0 indefinite, otherwise the absolute end.
-    // Instance disposal releases only the handle; turnedOff clears intent.
+    // Instance disposal releases the core hold; deliberate disable clears
+    // the saved choice too, so turning Power back on does not take a hold.
     property var stayAwakeHold: null
-    readonly property int stayAwakeMinutes: Logic.stayAwakeMinutes(shell === null ? undefined : shell.settings.stayAwakeMinutes)
     readonly property bool batteryCritical: shell !== null && Logic.batteryCritical(battery.level, Logic.batteryDischarging(battery), shell.settings.criticalThreshold)
     readonly property bool stayAwakeOn: stayAwakeHold !== null
-    readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn, endsAt: stayAwakeOn ? stayAwakeHold.endsAt : 0, minutes: stayAwakeMinutes } })
+    readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn } })
     readonly property string viewKey: JSON.stringify(view)
     readonly property string noticeKey: JSON.stringify({
         battery: battery,
@@ -229,26 +224,15 @@ Item {
         }
     }
 
-    // The flyout's and Power's section's one request: `end`, or a
-    // duration's minutes from Logic.STAY_AWAKE_DURATIONS, 0 for until
-    // ended. A start replaces a running hold and remembers its duration.
-    // A discharging battery at the critical level starts none, and
-    // reaching that level ends one (batteryCritical).
+    // REVISIT(D152): a switch sets a state without a duration.
     function stayAwakeRequest(arg) {
-        if (arg === "end") {
-            return endStayAwake();
-        }
-        const minutes = Logic.stayAwakeDuration(arg);
-        if (minutes === -1) return "refused: stay-awake=" + JSON.stringify(arg) + " want=end|" + Logic.STAY_AWAKE_DURATIONS.map(d => d.minutes).join("|");
+        if (arg === "off") return endStayAwake();
+        if (arg !== "on") return "refused: stay-awake=" + JSON.stringify(arg) + " want=on|off";
         if (batteryCritical) return "refused: stay-awake=battery-critical";
-        const until = minutes === 0 ? 0 : Date.now() + minutes * 60000;
-        const savedHold = saveStayAwake(until);
+        if (stayAwakeHold !== null) return "ok";
+        const savedHold = saveStayAwake(true);
         if (savedHold !== "ok") return savedHold;
-        if (minutes !== stayAwakeMinutes) {
-            const saved = shell.configure.set("stayAwakeMinutes", minutes);
-            if (saved !== "ok") console.warn("power: configure " + saved);
-        }
-        takeStayAwake(until);
+        takeStayAwake();
         return "ok";
     }
 
@@ -256,37 +240,30 @@ Item {
         return { keepDisplaysAwake: shell.settings.stayAwakeKeepDisplaysAwake, keepLockingOn: shell.settings.stayAwakeKeepLockingOn };
     }
 
-    function saveStayAwake(until) {
-        if (shell.settings.stayAwakeUntil === until) return "ok";
-        const reply = shell.configure.set("stayAwakeUntil", until);
+    function saveStayAwake(wanted) {
+        if (shell.settings.stayAwakeOn === wanted) return "ok";
+        const reply = shell.configure.set("stayAwakeOn", wanted);
         if (reply !== "ok") console.warn("power: Stay awake persistence " + reply);
         return reply;
     }
 
     function restoreStayAwake() {
-        const until = shell.settings.stayAwakeUntil;
-        if (until === -1) return;
-        if (!Number.isSafeInteger(until) || until < 0 || (until > 0 && until <= Date.now()) || batteryCritical) {
+        if (shell.settings.stayAwakeOn !== true) return;
+        if (batteryCritical) {
             // The host's key/model bindings are still creating this service.
             Qt.callLater(clearInactiveStayAwake);
             return;
         }
-        takeStayAwake(until);
+        takeStayAwake();
     }
 
     function clearInactiveStayAwake() {
-        // A newer explicit Start already saved its intent and took a handle.
-        if (shell !== null && stayAwakeHold === null) saveStayAwake(-1);
+        // A newer request may already have taken a hold.
+        if (shell !== null && stayAwakeHold === null) saveStayAwake(false);
     }
 
-    function takeStayAwake(until) {
-        if (stayAwakeHold !== null) stayAwakeHold.end();
-        const options = stayAwakeOptions();
-        options.endsAt = until;
-        stayAwakeHold = shell.idle.stayAwake(0, () => {
-            root.stayAwakeHold = null;
-            root.saveStayAwake(-1);
-        }, options);
+    function takeStayAwake() {
+        stayAwakeHold = shell.idle.stayAwake(stayAwakeOptions());
     }
 
     function releaseStayAwake() {
@@ -297,7 +274,7 @@ Item {
 
     function endStayAwake() {
         releaseStayAwake();
-        return saveStayAwake(-1);
+        return saveStayAwake(false);
     }
 
     function turnedOff() {
