@@ -19,7 +19,9 @@
 # a hide by the shell each raise one prompt whose actions are Discard and
 # Save, side by side with no Cancel: Escape and a press beside the card
 # stay, Discard leaves without a write and Save writes and leaves; a deep link to the page shown asks nothing, and a second hide
-# raises no second prompt. A close through Hyprland asks nothing and writes
+# raises no second prompt. The bar raises a window on another workspace
+# with its edit intact and prompts only when clicked again in front.
+# A close through Hyprland asks nothing and writes
 # nothing, and a plugin disabled under an edit drops it. On the Settings
 # plugin's own page a key typed as text waits the same way, as the page's
 # only edit it holds the Details tab behind the prompt, and a refused one
@@ -329,8 +331,7 @@ us_prompt_press Discard || fail "the click on Discard for the deep link failed"
 expect_poll "Discard then opens the linked page" '"vgs.settings"' us_page
 expect "Discard for the deep link writes nothing" 55 us_value gap
 
-# A hide by the shell: its IPC and the plugin's own toggle.
-expected_errors+=('settings: toggle refused: held=vgs\.settings')
+# A hide by the shell and a toggle by the Plugins plug.
 us_open
 us_edit "the Gap edit for the hide" 55 61
 expect "a hide with an unsaved edit is held" "refused: held=vgs.settings" ipc shell hide window vgs.settings
@@ -343,12 +344,31 @@ sleep 0.5 # A second prompt queued behind the first would show within a frame.
 expect "no second prompt follows" False us_prompt
 expect "the window stays open after Escape" 1 window_count Plugins
 expect "Escape keeps the edit under the held hide" 61 us_text gap
-expect "the plugin's toggle is held too" "refused: held=vgs.settings" ipc vgs.settings invoke toggle ''
-expect_poll "the toggle asks about the unsaved edit" True us_prompt
+expect "the Plugins plug can be placed" ok ipc shell setPluginPlaced vgs.settings true
+us_widget_key="$(bar_key)"
+expect_poll "the Plugins plug is built" '"vgs.settings"' ipc smoke readInstance "$us_widget_key" vgs.settings moduleName
+us_address="$(window_address Plugins)" || fail "the edited window's address is unreadable"
+us_active_workspace() { hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])'; }
+us_window_workspace() { window_of Plugins workspace | py_reply 'import json,sys; print(json.load(sys.stdin)[0]["id"])'; }
+us_source_workspace="$(us_active_workspace)"
+us_target_workspace="$((us_source_workspace + 1))"
+expect "the edited window moves to another workspace" ok hypr dispatch "hl.dsp.window.move({ workspace = \"$us_target_workspace\", window = \"address:$us_address\", follow = false })"
+expect_poll "the edited window is on the other workspace" "$us_target_workspace" us_window_workspace
+expect "the visible workspace did not change" "$us_source_workspace" us_active_workspace
+expect_poll "the edited window is out of view" false window_keyboard vgs.settings
+click_centre "$us_widget_key" vgs.settings || fail "clicking the Plugins plug to raise failed"
+expect_poll "one bar click brings the edited window back" true window_keyboard vgs.settings
+expect "the bar click shows the edited window's workspace" "$us_target_workspace" us_active_workspace
+expect "the raised window still has its draft" 61 us_text gap
+expect "raising the edited window does not ask about the draft" False us_prompt
+click_centre "$us_widget_key" vgs.settings || fail "clicking the Plugins plug to hide failed"
+expect_poll "clicking the window in front asks about the unsaved edit" True us_prompt
 us_prompt_press Save || fail "the click on Save for the toggle failed"
 expect_poll "Save writes the edit before the window hides" 61 us_value gap
 expect_poll "the window then hides itself" 0 window_count Plugins
 expect_poll "the host dropped the hidden window's instance" absent us_page
+expect "the Plugins plug is taken off the bar" ok ipc shell setPluginPlaced vgs.settings false
+expect "the nested session returns to the original workspace" ok hypr dispatch "hl.dsp.focus({ workspace = \"$us_source_workspace\" })"
 
 # A close through Hyprland asks nothing and writes nothing.
 expect "Settings is summoned on the fixture's page again" ok ipc shell summon window vgs.settings "{\"plugin\":\"$us_id\"}"

@@ -1065,6 +1065,31 @@ REFUSAL
 }
 updates_click_task
 
+# Full fullscreen covers the bar on the Updates monitor. Click the bar
+# on another output, where the same widget can still raise the window.
+updates_fullscreen_click() {
+  local helper address before output=SMOKE-UPDATES
+  fresh_updates "the fullscreen click"
+  open_toplevel "$sandbox/updates-fullscreen.log" smoke.updates-fullscreen "Cover Updates" || return 1
+  helper="$toplevel_pid"
+  address="$(toplevel_address "$helper")" || return 1
+  expect "the second output is created for the fullscreen click" ok create_output "$output"
+  expect_poll "the second output builds the Updates widget" '"vgs.updates"' ipc smoke readInstance "bar:$output" vgs.updates moduleName
+  expect "the helper takes full fullscreen over Updates" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"set\", window = \"address:$address\" })"
+  expect_poll "Hyprland reports the covered Updates window not visible" '[false]' window_of Updates visible
+  before="$(log_lines 'summon host: toggle vgs\.updates raise reason=not-in-front')" || return 1
+  click_centre "bar:$output" vgs.updates || return 1
+  expect_poll "the second bar's click raises the covered window" "$((before + 1))" log_lines 'summon host: toggle vgs\.updates raise reason=not-in-front'
+  updates_keyboard "the fullscreen click from the second output"
+  expect_poll "the existing Updates window comes into view" '[true]' window_of Updates visible
+  expect "the raised Updates window can be hidden" ok ipc shell hide window vgs.updates
+  expect_poll "the Updates window is closed before removing the output" 0 window_count Updates
+  close_toplevel "$helper" "the fullscreen helper exits 0 on SIGTERM"
+  rest_pointer
+  expect "the fullscreen click's second output is removed" ok hypr output remove "$output"
+}
+updates_fullscreen_click
+
 # The window: one row per source with its count and its own Update when it
 # has updates; a click on a row lists its packages.
 # Keyboard-only path.

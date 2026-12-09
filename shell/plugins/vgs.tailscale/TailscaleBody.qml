@@ -554,7 +554,7 @@ FocusScope {
                         id: inboundList
                         width: parent.width
                         Repeater {
-                            model: root.inbound.rows
+                            model: inboundRow.expanded ? root.inbound.rows : []
                             InboundRow { width: inboundList.width }
                         }
                     }
@@ -569,9 +569,13 @@ FocusScope {
                     iconName: "network"
                     text: "Network devices"
                     secondary: Logic.devicesLine(root.devices)
+                    // Visibility alone does not stop a Repeater from
+                    // building delegates. A populated tailnet must not
+                    // build the collapsed list when shell is assigned.
+                    // https://doc.qt.io/qt-6/qml-qtquick-loader.html#active-prop
                     Loader {
                         width: parent.width
-                        active: !root.expanded
+                        active: !root.expanded && devicesRow.expanded && devicesRow.expandable
                         sourceComponent: networkContents
                     }
                 }
@@ -668,7 +672,7 @@ FocusScope {
                 width: parent.width
                 visible: root.inbound.rows.length > 0
                 Repeater {
-                    model: root.inbound.rows
+                    model: root.expanded ? root.inbound.rows : []
                     InboundRow { width: inboundSectionRows.width }
                 }
             }
