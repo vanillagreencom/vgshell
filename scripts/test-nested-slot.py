@@ -125,6 +125,7 @@ class SlotFixture:
         proc = self.processes[name]
         _, stderr = proc.communicate(timeout=5)
         assert proc.returncode == 0, stderr.decode()
+        return stderr
 
     def record_duration(self, key, start, end):
         name = f"{key}-{start}"
@@ -233,32 +234,28 @@ def failing_validation(world, name, attempt, route):
         "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, lambda *_: Path('validator-stopping').mkdir(exist_ok=True))\n"
         "fd = os.open(os.environ['SLOT_TEST_FIFO'], os.O_RDWR)\n"
-        "Path('validator-pid').write_text(str(os.getpid()))\n"
+        "Path('command-pids').write_text(f'{os.getppid()} {os.getpid()}')\n"
         "print('started', flush=True)\n"
         "os.read(fd, 1)\n"
     )
     validator.chmod(0o755)
     if route == "attached":
+        # Test the executor's own group, not the separate validator group
+        # whose teardown belongs to orch-runtime.
         runtime = world.root / ".agents/skills/orch/scripts/orch-runtime"
         runtime.parent.mkdir(parents=True)
         runtime.write_text(
             "#!/usr/bin/python3\n"
-            "import os, signal, subprocess, sys\n"
+            "import os, subprocess, sys\n"
             "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
             "if args == ['validate', 'entry', '--stop', '--worktree', os.getcwd()]:\n"
-            "    Path('owner-stop').touch()\n"
-            "    pid = int(Path('validator-pid').read_text())\n"
-            "    fd = os.pidfd_open(pid)\n"
-            "    assert Path(f'/proc/{pid}/cwd').samefile(Path.cwd()) and os.getpgid(pid) == pid\n"
-            "    signal.pidfd_send_signal(fd, signal.SIGTERM)\n"
+            "    Path('worktree-stop').mkdir()\n"
             "    print('state=stopped units=0 groups=1')\n"
             "else:\n"
             "    assert args[:3] == ['validate', 'entry', '--foreground'], args\n"
             "    Path(os.environ['NESTED_SLOT_WINDOW'], 'attempt').write_text(args[3] + '\\n')\n"
-            "    child = subprocess.Popen(['scripts/validate'], start_new_session=True)\n"
-            "    child.wait()\n"
-            "    Path('executor-joined').touch()\n"
+            "    sys.exit(subprocess.call(['scripts/validate']))\n"
         )
         runtime.chmod(0o755)
         command = [str(runtime), "validate", "entry", "--foreground", str(attempt)]
@@ -270,25 +267,49 @@ def failing_validation(world, name, attempt, route):
         ]
     world.start(name, command=command)
     world.expect(name, "started")
-    validator_fd = os.pidfd_open(int((world.root / "validator-pid").read_text()))
+    launcher, validator_pid = map(int, (world.root / "command-pids").read_text().split())
+    launcher_fd = os.pidfd_open(launcher)
+    validator_fd = os.pidfd_open(validator_pid)
     try:
-        yield validator_fd
+        yield launcher_fd, validator_fd
     finally:
         # A red gate may leave its validator holding the output pipes.
         if not select.select([validator_fd], [], [], 0)[0]:
             world.release(name)
             assert select.select([validator_fd], [], [], 5)[0], "fixture validator did not exit"
         os.close(validator_fd)
+        os.close(launcher_fd)
 
 
-def assert_worker_loss(world, name, validator_fd):
+def assert_stopped(world, name, validator_fd, *, worker_failed=True):
     proc = world.processes[name]
     proc.wait(timeout=5)
     assert select.select([validator_fd], [], [], 0)[0], "gate released before the validator exited"
     stdout, stderr = proc.communicate(timeout=5)
-    assert proc.returncode == 2, (name, proc.returncode, stderr.decode())
-    assert b"cause=slot-worker-exited status=2" in stderr, (name, stderr.decode())
+    assert proc.returncode == (2 if worker_failed else 143), (name, proc.returncode, stderr.decode())
+    assert (b"cause=slot-worker-exited status=2" in stderr) == worker_failed, (name, stderr.decode())
     assert b"heartbeat" not in stdout, (name, stdout.decode())
+
+
+def assert_lease_held(ticket):
+    with ticket.open("rb") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+    raise AssertionError("gate released the lease during command teardown")
+
+
+def assert_owned_stop(world, launcher_fd):
+    stopped = world.root / "validator-stopping"
+    unrelated = world.root / "worktree-stop"
+    limit = time.monotonic() + 5
+    while not stopped.is_dir():
+        assert not unrelated.is_dir(), "gate attempted a worktree-wide stop"
+        assert time.monotonic() < limit, "gate did not TERM its command group"
+        time.sleep(0.02)
+    assert not unrelated.is_dir(), "gate attempted a worktree-wide stop"
+    assert select.select([launcher_fd], [], [], 5)[0], "launcher did not exit on TERM"
 
 
 def window_lock_error_stops_heartbeat(source=SOURCE):
@@ -316,14 +337,14 @@ def window_lock_error_stops_heartbeat(source=SOURCE):
                 'exec /usr/bin/flock "$@"\n'
             )
             flock.chmod(0o755)
-            with failing_validation(world, probe, attempt, "full") as validator_fd:
+            with failing_validation(world, probe, attempt, "full") as (launcher_fd, validator_fd):
                 (attempt / "window-request").mkdir()
                 world.expect(probe, "worker-exit=2")
                 assert (world.root / "error-injected").is_file(), probe
                 assert not (attempt / "window-held").exists(), probe
-                wait_for_marker(world.root / "validator-stopping")
+                assert_owned_stop(world, launcher_fd)
                 world.release(probe)
-                assert_worker_loss(world, probe, validator_fd)
+                assert_stopped(world, probe, validator_fd)
             world.finish_cleanly()
 
 
@@ -340,7 +361,7 @@ def worker_loss(route, phase, source=SOURCE):
             'exec /usr/bin/flock "$@"\n'
         )
         flock.chmod(0o755)
-        with failing_validation(world, "validation", attempt, route) as validator_fd:
+        with failing_validation(world, "validation", attempt, route) as (launcher_fd, validator_fd):
             queue = world.root / "slots/queue"
             ticket, = queue.glob("ticket-*")
             parked = queue / f"parked-{ticket.name}"
@@ -359,47 +380,90 @@ def worker_loss(route, phase, source=SOURCE):
             if phase == "before-parking":
                 (attempt / "window-request").mkdir()
             world.expect("validation", "worker-exit=2")
-            wait_for_marker(world.root / "validator-stopping")
-            if route == "attached":
-                assert (world.root / "owner-stop").is_file(), "gate did not use the owner's stop verb"
+            assert_owned_stop(world, launcher_fd)
             if phase == "yielded":
                 (request / "window-done").mkdir()
                 wait_for_marker(request / "window-released")
                 world.finish("request")
 
-            with ticket.open("rb") as lease:
-                try:
-                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise AssertionError("gate released the lease during validator teardown")
+            assert_lease_held(ticket)
             assert parked.is_dir() == (phase == "yielded")
             world.start("contender")
             world.expect("contender", "waiting")
             assert world.processes["validation"].poll() is None, "gate exited during validator teardown"
             world.release("validation")
-            assert_worker_loss(world, "validation", validator_fd)
-            if route == "attached":
-                assert (world.root / "executor-joined").is_file()
+            assert_stopped(world, "validation", validator_fd)
             world.release("contender")
             world.expect("contender", "started")
             world.finish("contender")
         world.finish_cleanly()
 
 
+def gate_interrupt(source=SOURCE):
+    with fixture(source) as world:
+        attempt = world.root / "validation-attempt"
+        with failing_validation(world, "validation", attempt, "attached") as (launcher_fd, validator_fd):
+            ticket, = (world.root / "slots/queue").glob("ticket-*")
+            # The gate's foreground group gets the terminal's Ctrl-C.
+            world.processes["validation"].send_signal(signal.SIGINT)
+            assert_owned_stop(world, launcher_fd)
+            assert_lease_held(ticket)
+            world.release("validation")
+            assert_stopped(world, "validation", validator_fd, worker_failed=False)
+        world.finish_cleanly()
+
+
+def row_boundary_handoff(source=SOURCE):
+    with fixture(source, width=2) as world:
+        holder = world.root / "holder-attempt"
+        request = world.root / "request-attempt"
+        world.start("holder", "--run-kind", "validation", command=window_driver(world, holder))
+        world.expect("holder", "started")
+        world.start("request", "--tests", "rows:settings", command=window_driver(world, request))
+        world.expect("request", "started")
+        (request / "window-request").mkdir()
+        wait_for_marker(request / "window-queued")
+        world.start("contender")
+        world.expect("contender", "waiting")
+
+        boundary = holder / "boundary-1"
+        boundary.mkdir()
+        wait_for_marker(boundary / "queued")
+        wait_for_marker(request / "window-held")
+        assert not (holder / "boundary-1-ready").exists(), "holder resumed inside exclusive window"
+        world.release("contender")
+        world.expect("contender", "waiting")
+
+        (request / "window-done").mkdir()
+        wait_for_marker(request / "window-released")
+        wait_for_marker(holder / "boundary-1-ready")
+        assert world.processes["holder"].poll() is None, "handoff ended the holder"
+        stderr = world.finish("request")
+        reading, = [line for line in stderr.splitlines() if b"window=open-split wait_ms=" in line]
+        assert int(reading.split(b"wait_ms=", 1)[1].split()[0]) >= 0
+        world.finish("holder")
+        world.release("contender")
+        world.expect("contender", "started")
+        world.finish("contender")
+        world.finish_cleanly()
+
+
+STOP_AND_HANDOFF_CASES = {
+    case.__name__: case
+    for case in (window_lock_error_stops_heartbeat, gate_interrupt, row_boundary_handoff)
+}
 WORKER_LOSS_CASES = {
     f"worker_loss_{route}_{phase}": (route, phase)
     for route in ("attached", "full")
     for phase in ("before-parking", "yielded")
 }
 
-# Usage: test-nested-slot.py CASE [GATE_SCRIPT] runs one worker-loss control.
+# Usage: test-nested-slot.py CASE [GATE_SCRIPT] runs one stop or handoff case.
 if len(sys.argv) > 1:
     case = sys.argv[1]
     source = Path(sys.argv[2]).read_text() if len(sys.argv) > 2 else SOURCE
-    if case == "window_lock_error_stops_heartbeat":
-        window_lock_error_stops_heartbeat(source)
+    if case in STOP_AND_HANDOFF_CASES:
+        STOP_AND_HANDOFF_CASES[case](source)
     else:
         worker_loss(*WORKER_LOSS_CASES[case], source=source)
     print("  ok    admission " + case)
@@ -861,7 +925,7 @@ capture_during_overrun(queue_unrecorded=True)
 print("  ok    admission unrecorded capture waits while a recorded capture fits")
 
 for case in (
-    exclusive_order, window_drains_ordinary_runs, window_parking_handoff, window_lock_error_stops_heartbeat,
+    exclusive_order, window_drains_ordinary_runs, window_parking_handoff, *STOP_AND_HANDOFF_CASES.values(),
     open_split_upgrades, exclusive_waits_for_parked,
     owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,

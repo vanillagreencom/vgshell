@@ -13,6 +13,8 @@
 # gets --owner-fault. Queue time and failed or interrupted runs do not train
 # the duration estimate. The gate forwards TERM, INT and HUP as TERM and
 # returns the foreground command's status, or 2 if the slot worker fails.
+# While a command group drains, cause=group-still-running reports its
+# remaining PIDs (up to 32, then the omitted count) every 60 seconds.
 set -u
 shopt -s nullglob
 
@@ -120,20 +122,24 @@ parked="$q/parked-${ticket##*/}"
 yielded="$q/yielded-${ticket##*/}"
 if [[ -d $parked ]]; then rmdir -- "$parked" || exit 2; fi
 rm -f -- "$yielded" || exit 2
-warn= window_pid= window_control=
+warn= window_pid= window_control= window_stop_sent=0
+window_worker_stop() {
+  if [[ -n $window_pid ]] && (( ! window_stop_sent )) &&
+    window_is_child "$window_pid" "$BASHPID" && kill -USR1 "$window_pid" 2>/dev/null; then
+    window_stop_sent=1
+  fi
+}
 window_worker_end() {
   [[ -n $window_pid ]] || return 0
-  local status=0 stopping_worker=0
-  if window_is_child "$window_pid" "$BASHPID"; then
-    if kill -USR1 "$window_pid" 2>/dev/null; then stopping_worker=1; fi
-  fi
+  local status=0
+  window_worker_stop
   while :; do
     wait "$window_pid"; status=$?
     window_is_child "$window_pid" "$BASHPID" || break
   done
   window_pid=
   # A fast foreground command can end before the worker installs its trap.
-  if (( stopping_worker && status > 128 )) && [[ $(kill -l "$status") == USR1 ]]; then return 0; fi
+  if (( window_stop_sent && status > 128 )) && [[ $(kill -l "$status") == USR1 ]]; then return 0; fi
   return "$status"
 }
 cleanup() {
@@ -576,76 +582,54 @@ if [[ $kind != exclusive ]]; then
   window_pid=$!
 fi
 
-# A separate group must still read and receive keyboard signals from the
-# caller's foreground terminal. Never take a terminal another job owns.
-slot_terminal() { # COMMAND-PGID GATE-PID lend|return
-  [[ -t 0 ]] || return 0
-  python3 -c '
-import errno, os, signal, sys
-job, gate = int(sys.argv[1]), os.getpgid(int(sys.argv[2]))
-before, after = (gate, job) if sys.argv[3] == "lend" else (job, gate)
-try:
-    if os.tcgetpgrp(0) == before:
-        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
-        os.tcsetpgrp(0, after)
-except OSError as error:
-    if error.errno != errno.ENOTTY:
-        raise
-' "$@"
-}
-
 # Close all locks in the child. A logging launcher can exit on TERM before
 # its validator has finished teardown, so the wrapper owns the whole group.
-stopped=0 child='' stop_sent=0 attached_runtime=''
-if [[ ${1##*/} == orch-runtime && ${2-} == validate && ${3-} == entry ]]; then
-  for option in "${@:4}"; do
-    case $option in
-      --foreground|--attached) attached_runtime=$1; break ;;
-    esac
+stopped=0 child='' stop_sent=0 worker_failure=0
+wait_child_group() {
+  local last_report=$SECONDS pids
+  while kill -0 -- "-$child" 2>/dev/null; do
+    if (( SECONDS - last_report >= 60 )); then
+      last_report=$SECONDS
+      pids=$(set -o pipefail; ps -e -o pid= -o pgid= | awk -v group="$child" '
+        $2 == group && ++count <= 32 { printf "%s%s", count == 1 ? "" : ",", $1 }
+        END { if (count > 32) printf ",+%d", count - 32 }
+      ') || pids=
+      printf 'nested-slot: cause=group-still-running pids=%s\n' "${pids:-unavailable}" >&2
+    fi
+    /usr/bin/sleep 0.1
   done
-fi
+}
+
 stop_child() {
-  local reply reported=0
-  [[ -n $child ]] && (( ! stop_sent )) && window_is_child "$child" "$BASHPID" || return 0
+  [[ -n $child ]] && (( ! stop_sent )) || return 0
   stop_sent=1
-  if [[ -n $attached_runtime ]]; then
-    # The runtime owns the separate validator group. Leave its executor
-    # alive to reap the command and close the run. A stop during startup
-    # can reach the runtime before it has recorded the validator.
-    while window_is_child "$child" "$BASHPID"; do
-      if reply=$("$attached_runtime" validate entry --stop --worktree "$PWD" \
-        {fd}>&- {ffd}>&- {gate}>&- {lease}>&- </dev/null); then
-        [[ $reply == 'state=stopped units=0 groups=0' ]] || break
-      elif (( ! reported )); then
-        printf 'nested-slot: cause=attached-stop-failed pid=%s\n' "$child" >&2
-        reported=1
-      fi
-      /usr/bin/sleep 0.2
-    done
-  else
+  # Freeze admission before cancellation can release a pending window.
+  # Leave the worker's wait status for the caller outside the signal trap.
+  window_worker_stop
+  while [[ -n $window_pid ]] && window_is_child "$window_pid" "$BASHPID"; do /usr/bin/sleep 0.1; done
+  if window_is_child "$child" "$BASHPID"; then
     kill -TERM -- "-$child" 2>/dev/null || true
   fi
+  wait_child_group
 }
 trap 'stopped=1; stop_child' TERM INT HUP
-slot_owner=$BASHPID
+# Keep the gate in the foreground group so keyboard interrupts take its trap.
 set -m
-(
-  set +m
-  slot_terminal "$BASHPID" "$slot_owner" lend || exit 2
-  exec env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" \
-    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" "$@"
-) {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
+env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+  "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
 child=$!
 set +m
 if (( stopped )); then stop_child; fi
 
-worker_failure=0 child_waited=0
+child_waited=0
 while [[ -n $window_pid ]]; do
   wait -n -p finished "$window_pid" "$child" 2>/dev/null
   status=$?
   case ${finished:-} in
     "$child") rc=$status child_waited=1; break ;;
     "$window_pid")
+      if (( stop_sent )); then break; fi
       window_pid=
       if (( status != 0 )) || [[ $ticket -ef $yielded ]]; then
         worker_failure=$status
@@ -654,15 +638,14 @@ while [[ -n $window_pid ]]; do
         stop_child
       fi
       ;;
-    '') if (( status == 127 )); then break; fi ;;
+    '') if (( stop_sent || status == 127 )); then break; fi ;;
   esac
 done
 while (( ! child_waited )); do
   wait -f "$child"; rc=$?
   window_is_child "$child" "$BASHPID" || break
 done
-while kill -0 -- "-$child" 2>/dev/null; do /usr/bin/sleep 0.1; done
-slot_terminal "$child" "$slot_owner" return || true
+wait_child_group
 child=
 window_worker_end || worker_failure=$?
 if (( worker_failure )); then
