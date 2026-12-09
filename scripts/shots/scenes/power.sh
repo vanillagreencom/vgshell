@@ -5,6 +5,7 @@ scene_power_ships() { ships_plugin vgs.power; }
 scene_power_order() { echo 15; }
 
 scene_power() { # MODE
+  devices_ready power-shot || return 0
   # The scene also captures the baseline tree's duration control.
   local awake_on=120 awake_no_battery=0 awake_off=end
   local -a awake_target=(Field "Time left")
@@ -13,7 +14,6 @@ scene_power() { # MODE
     awake_on=on awake_no_battery=on awake_off=off
     awake_target=(Field "Stay awake")
   fi
-  devices_ready power-shot || return 0
   power_logind_start || return
   printf 'yes\n' >"$power_sleep_replies/CanHibernate"
   printf 'yes\n' >"$power_sleep_replies/CanSuspendThenHibernate"
