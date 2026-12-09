@@ -11,7 +11,7 @@ scene_power() { # MODE
   if [[ -f $tree/shell/plugins/vgs.power/manifest.json ]] &&
     grep -q '"stayAwakeOn"' "$tree/shell/plugins/vgs.power/manifest.json"; then
     awake_on=on awake_no_battery=on awake_off=off
-    awake_target=(Switch "Stay awake")
+    awake_target=(Field "Stay awake")
   fi
   devices_ready power-shot || return 0
   power_logind_start || return
@@ -284,7 +284,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   [[ $wake == no ]] || expect_poll "Power's section draws Wake on LAN off" off power_wol_field
   park_pointer
   local -a awake_first=(Field Duration)
-  if [[ ${4:-Field} == Switch ]]; then awake_first=("$4" "$5"); fi
+  if [[ ${5:-} == "Stay awake" ]]; then awake_first=("$4" "$5"); fi
   power_shot_pane_pages "power-$1-pane" "${awake_first[@]}" || return 1
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
     expect "Stay awake starts for the section shot" ok ipc vgs.power invoke stay-awake "${2:-120}"

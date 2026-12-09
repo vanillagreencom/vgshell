@@ -1237,6 +1237,14 @@ power_stay_saved_off() {
   expect_poll "switching off saves Stay awake off" false power_setting stayAwakeOn "$1"
 }
 
+power_stay_click_panel() {
+  local rect x y
+  rect="$(ipc smoke namedGeometry panel vgs.power Switch power-stay-awake)" || return 1
+  [[ $rect == \[* ]] || return 1
+  read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x + w / 2), int(y + h / 2))' "$rect") || return 1
+  hover "$((x + 1))" "$y" && click "$x" "$y"
+}
+
 # Drive the shared switch in both surfaces. Check the live hold, its
 # persistence, the bar indicator and release on critical battery or disable.
 power_stay_awake() {
@@ -1245,7 +1253,7 @@ power_stay_awake() {
   expect "before Stay awake the widget draws no cup" '[]' power_cups
   expect "the Power panel opens for Stay awake" ok ipc shell summon panel vgs.power '{}'
   expect_poll "the flyout draws one Stay awake switch, off" '[false]' power_stay_switch panel
-  click_item panel vgs.power Switch "Stay awake" || fail "could not switch on from the flyout"
+  power_stay_click_panel || fail "could not switch on from the flyout"
   expect_poll "switching on in the flyout holds the pause" '["vgs.power"]' power_stay_holds
   expect_poll "the flyout switch reads the published on state" '[true]' power_stay_switch panel
   expect_poll "with a battery the cup is the battery item's icon and its name" '[["Battery, Stay awake on", "coffee"]]' power_cups
@@ -1261,13 +1269,13 @@ power_stay_awake() {
   expect_poll "Power's section is mounted for Stay awake" '["vgs.power"]' window_panes
   expect_poll "Power's section draws one Stay awake switch, on" '[true]' power_stay_switch window
   expect_poll "Power's section holds the keys before a click" true ipc smoke activeFocusIn window vgs.power
-  click_in "window:System Settings" window vgs.power Switch "Stay awake" || fail "could not switch off from Power Settings"
+  click_scoped_in "window:System Settings" window vgs.power Field "Stay awake" Switch "" || fail "could not switch off from Power Settings"
   expect_poll "switching off in Power Settings releases the pause" '[]' power_stay_holds
   expect_poll "Power Settings shows the published off state" '[false]' power_stay_switch window
   power_stay_saved_off vgs.power
   expect_poll "the cup hides when Stay awake turns off" '[]' power_cups
   expect "switching off preserves other preferences" unchanged power_stay_file
-  click_in "window:System Settings" window vgs.power Switch "Stay awake" || fail "could not switch on from Power Settings"
+  click_scoped_in "window:System Settings" window vgs.power Field "Stay awake" Switch "" || fail "could not switch on from Power Settings"
   expect_poll "switching on in Power Settings holds the pause" '["vgs.power"]' power_stay_holds
   expect "System Settings hides after Stay awake" ok ipc shell hide window vgs.system
   expect "a former duration is refused" 'refused: stay-awake="60" want=on|off' ipc vgs.power invoke stay-awake 60

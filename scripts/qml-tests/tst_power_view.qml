@@ -137,7 +137,7 @@ Item {
             compare(controls.length, 1);
             const toggle = controls[0];
             verify(toggle instanceof Switch);
-            compare(toggle.Accessible.name, toggle.text);
+            compare(toggle.Accessible.name, awake.label || toggle.text);
             verify(toggle.Accessible.name.length > 0);
             compare(toggle.checked, false);
             mouseClick(toggle);
@@ -151,6 +151,25 @@ Item {
             compare(calls, [["stay-awake", "on"], ["stay-awake", "off"]]);
             view.shell = scope(false);
             tryCompare(toggle, "checked", false);
+        }
+        function test_stay_awake_label_first_data() { return test_stay_awake_switch_data(); }
+        function test_stay_awake_label_first(data) {
+            const view = createTemporaryObject(data.component, root, { shell: shell(battery("discharging")) });
+            verify(view !== null && renderedFrame(view));
+            const awake = descendants(view).find(item => item instanceof Power.StayAwake);
+            const toggle = descendants(awake).find(item => item instanceof Switch);
+            const label = displayedTextItems(awake).find(item => displayedText(item) === toggle.Accessible.name);
+            const hint = displayedTextItems(awake).find(item => item instanceof LinkText && item.role === "hint");
+            verify(label !== undefined && hint !== undefined);
+
+            const track = toggle.indicator;
+            const labelInk = displayedTextRenderer(label);
+            const hintInk = displayedTextRenderer(hint);
+            const left = track.mapToItem(view, 0, 0);
+            verify(labelInk.mapToItem(view, labelInk.leftPadding, 0).x < left.x, "the label starts before the switch track");
+            const hintStart = hintInk.mapToItem(view, 0, hintInk.capTop());
+            compare(hintStart.x, left.x, "the hint starts in the switch column");
+            verify(hintStart.y >= track.mapToItem(view, 0, track.height).y, "the hint is below the track");
         }
         function test_battery_state_icon_data() {
             return [
@@ -202,9 +221,8 @@ Item {
             const awake = all.find(item => item instanceof Power.StayAwake);
             const progress = all.find(item => item instanceof ProgressBar && item.visible);
             const tiles = all.find(item => item instanceof TileGroup);
-            const toggle = descendants(awake).find(item => item instanceof Switch);
-            verify(toggle !== undefined);
-            compare(toggle.mapToItem(view, 0, 0).y - (progress.mapToItem(view, 0, 0).y + progress.height), Theme.stack.group);
+            compare(awake.mapToItem(view, 0, 0).y - (progress.mapToItem(view, 0, 0).y + progress.height), Theme.stack.group);
+            compare(awake.topPadding, 0, "the row after the battery group adds no private inset");
             compare(tiles.mapToItem(view, 0, 0).y - (awake.mapToItem(view, 0, 0).y + awake.height), Theme.stack.group);
         }
     }

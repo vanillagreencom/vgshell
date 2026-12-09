@@ -6,11 +6,13 @@ Field {
 
     property var shell: null
     readonly property bool active: shell?.status.values.power?.stayAwake?.active === true
-    inline: false
+    label: "Stay awake"
+    inline: true
     hint: "Prevents idle sleep"
 
     Switch {
-        text: "Stay awake"
+        objectName: "power-stay-awake"
+        Accessible.name: root.label
         checked: root.active
         disabledReason: root.shell === null ? "Wait for Power to start." : ""
         onToggled: {
