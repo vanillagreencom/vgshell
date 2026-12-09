@@ -584,6 +584,68 @@ stop_child() {
     kill -TERM "$child" 2>/dev/null || true
   fi
 }
+
+stop_after_worker_loss() {
+  if [[ -d $parked && ${1##*/} == orch-runtime && ${2-} == validate && ${3-} == entry ]]; then
+    # The attached executor starts scripts/validate as its own process
+    # group. Leave the executor alive to reap the command and its group.
+    if ! python3 - "$child" "$BASHPID" "$PWD/scripts/validate" <<'PY'
+import os
+from pathlib import Path
+import signal
+import sys
+
+controller, wrapper = map(int, sys.argv[1:3])
+validator = Path(sys.argv[3])
+
+def parent_and_group(pid):
+    fields = (Path("/proc") / str(pid) / "stat").read_text().rsplit(") ", 1)[1].split()
+    return tuple(map(int, fields[1:3]))
+
+def children(pid):
+    return map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
+
+def stop_validator(pid, parent, group):
+    try:
+        pidfd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return False
+    try:
+        path = Path("/proc") / str(pid)
+        if parent_and_group(pid) != (parent, group) or not (path / "cwd").samefile(validator.parent.parent):
+            return False
+        argv = (path / "cmdline").read_bytes().split(b"\0")
+        if len(argv) < 2 or not (path / "cwd" / os.fsdecode(argv[1])).samefile(validator):
+            return False
+        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+        return True
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    finally:
+        os.close(pidfd)
+
+try:
+    if parent_and_group(controller)[0] == wrapper:
+        for leader in children(controller):
+            if parent_and_group(leader) != (controller, leader):
+                continue
+            if stop_validator(leader, controller, leader):
+                sys.exit(0)
+            # bash -c can still be the group leader when it forks its
+            # final command instead of execing it.
+            if any(stop_validator(pid, leader, leader) for pid in children(leader)):
+                sys.exit(0)
+except (FileNotFoundError, ProcessLookupError):
+    pass
+sys.exit(1)
+PY
+    then
+      printf 'nested-slot: cause=attached-validator-unreadable pid=%s\n' "$child" >&2
+    fi
+  else
+    stop_child
+  fi
+}
 trap stop_child TERM INT HUP
 env --default-signal=INT,QUIT NESTED_SLOT_HELD=1 NESTED_SLOT_WINDOW="$window_control" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
   "$@" {fd}>&- {ffd}>&- {gate}>&- {lease}>&- <&0 &
@@ -601,7 +663,7 @@ while [[ -n $window_pid ]]; do
       if (( status != 0 )) || [[ $ticket -ef $yielded ]]; then
         worker_failure=$status
         if (( ! worker_failure )); then worker_failure=2; fi
-        stop_child
+        stop_after_worker_loss "$@"
       fi
       ;;
     '') if (( status == 127 )); then break; fi ;;
