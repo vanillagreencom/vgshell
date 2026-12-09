@@ -7,7 +7,7 @@ Field {
     property var shell: null
     readonly property bool active: shell?.status.values.power?.stayAwake?.active === true
     inline: false
-    hint: "Prevents the computer from sleeping"
+    hint: "Prevents idle sleep"
 
     Switch {
         text: "Stay awake"

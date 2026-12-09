@@ -231,7 +231,7 @@ FocusScope {
             id: timeline
             width: content.width
             title: "Idle timeline"
-            description: stayAwake.active ? "The computer stays awake. Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
+            description: stayAwake.active ? "Stay awake prevents idle sleep. Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
 
             // Rows keyed by stage name (a ScriptModel) keep each row while the record
             // and the editors are replaced whole on every change.

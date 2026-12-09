@@ -1,6 +1,6 @@
 # Power
 
-Power shows the battery level in the bar, or the power profile on a computer with no battery, switches the profile and keeps the computer awake for a time you choose. Its section in System Settings, under Hardware, shows what the computer does when you stop using it. It is for laptops and desktops.
+Power shows the battery level in the bar, or the power profile on a computer with no battery, and lets you change the profile. Turn Stay awake on or off to control whether the computer sleeps when idle. Its section in System Settings, under Hardware, shows what the computer does when you stop using it. Power works on laptops and desktops.
 
 ![The Power flyout with battery level, Stay awake and profile choices](../../../docs/images/plugins/vgs.power-panel.webp)
 

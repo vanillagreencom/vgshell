@@ -146,7 +146,7 @@
 # while the hold is active. Restart restores the saved on state; critical
 # battery and deliberate disable clear it. The other preferences stay
 # unchanged. Scope cases observe every stage under the two options.
-# power_stay_awake_controls plants missed release and unrelated writes.
+# power_stay_awake_controls plants missed release, missed persistence and unrelated writes.
 # Power button and lid choices write only Settings until Setup opens the
 # core terminal. The terminal records argv, and fake systemd replies test
 # the fresh applied reading without sending power events.
@@ -171,6 +171,7 @@ power_busenv_dir="$home/.config/vgshell/plugins/acme.power-busenv"
 power_once_dir="$home/.config/vgshell/plugins/acme.power-once"
 power_quiet_dir="$home/.config/vgshell/plugins/acme.power-quiet"
 power_noend_dir="$home/.config/vgshell/plugins/acme.power-noend"
+power_nosaveoff_dir="$home/.config/vgshell/plugins/acme.power-nosaveoff"
 power_nocritical_dir="$home/.config/vgshell/plugins/acme.power-nocritical"
 power_writes_dir="$home/.config/vgshell/plugins/acme.power-writes"
 power_order_dir="$home/.config/vgshell/plugins/acme.power-order"
@@ -179,7 +180,7 @@ power_wake_failure_dir="$home/.config/vgshell/plugins/acme.power-wakefail"
 power_fixture_plugins=(
   "$power_dim_dir" "$power_away_dir" "$power_relatch_dir" "$power_nocharge_dir"
   "$power_busenv_dir" "$power_once_dir" "$power_quiet_dir" "$power_noend_dir"
-  "$power_nocritical_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
+  "$power_nocritical_dir" "$power_nosaveoff_dir" "$power_writes_dir" "$power_order_dir" "$power_wol_dir"
   "$power_wake_failure_dir"
 )
 power_notify_calls="$sandbox/power-notify-send.calls"
@@ -640,12 +641,7 @@ power_item_count() { ipc smoke itemValues "$(bar_key)" "${power_id:-vgs.power}" 
 # power_texts: the texts of each of the widget's three bar items, battery,
 # profile and Stay awake, shown or not.
 power_texts() { ipc smoke itemTexts "$(bar_key)" "${power_id:-vgs.power}" BarItem | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
-power_setting() { python3 - "$home/.config/vgshell/shell.json" "$1" <<'PY_SET'
-import json, sys
-rows = [r for r in json.load(open(sys.argv[1])).get("plugins", []) if r.get("id") == "vgs.power"]
-print(json.dumps(rows[0].get(sys.argv[2])) if rows and sys.argv[2] in rows[0] else "null")
-PY_SET
-}
+power_setting() { power_saved_setting "${2:-vgs.power}" "$1"; }
 # The scanner only sees the copy after the shared writer finishes all edits.
 power_install_control() { # ID DIR
   local name="$1" dir="$2" tree="$sandbox/tree-$1"
@@ -1237,6 +1233,10 @@ EOF_IDLE
   expect_poll "the display checks restore Power's enablement" False plugin_enabled vgs.power
 }
 
+power_stay_saved_off() {
+  expect_poll "switching off saves Stay awake off" false power_setting stayAwakeOn "$1"
+}
+
 # Drive the shared switch in both surfaces. Check the live hold, its
 # persistence, the bar indicator and release on critical battery or disable.
 power_stay_awake() {
@@ -1264,6 +1264,7 @@ power_stay_awake() {
   click_in "window:System Settings" window vgs.power Switch "Stay awake" || fail "could not switch off from Power Settings"
   expect_poll "switching off in Power Settings releases the pause" '[]' power_stay_holds
   expect_poll "Power Settings shows the published off state" '[false]' power_stay_switch window
+  power_stay_saved_off vgs.power
   expect_poll "the cup hides when Stay awake turns off" '[]' power_cups
   expect "switching off preserves other preferences" unchanged power_stay_file
   click_in "window:System Settings" window vgs.power Switch "Stay awake" || fail "could not switch on from Power Settings"
@@ -1394,6 +1395,25 @@ power_stay_awake_controls() {
   expect "disabling the noend fixture is allowed" ok ipc shell setPluginEnabled acme.power-noend false
   expect_poll "disabling the noend fixture ends its hold" '[]' power_stay_holds
   power_move_away "$power_noend_dir"
+
+  power_install_control acme.power-nosaveoff "$power_nosaveoff_dir"
+  rescan "rescan after adding the nosaveoff fixture answers ok"
+  expect "enabling the nosaveoff fixture is allowed" ok ipc shell setPluginEnabled acme.power-nosaveoff true
+  expect "the nosaveoff fixture turns on" ok ipc acme.power-nosaveoff invoke stay-awake on
+  expect_poll "the nosaveoff fixture saves the on state" true power_setting stayAwakeOn acme.power-nosaveoff
+  expect_poll "the nosaveoff fixture holds the pause" '["acme.power-nosaveoff"]' power_stay_holds
+  expect "the nosaveoff fixture turns off" ok ipc acme.power-nosaveoff invoke stay-awake off
+  expect_poll "the nosaveoff fixture still releases the live pause" '[]' power_stay_holds
+  (
+    failures=0
+    power_stay_saved_off acme.power-nosaveoff
+    printf 'control-failures=%s\n' "$failures"
+  ) >"$sandbox/power-stay-off-control.log" 2>&1
+  expect "control: a missing off write fails the saved-off assertion once" 1 sed -n 's/^control-failures=//p' "$sandbox/power-stay-off-control.log"
+  expect "control: the failed assertion observed the old on state" 1 grep -Fc -- 'switching off saves Stay awake off: got true want false' "$sandbox/power-stay-off-control.log"
+  control_output "$sandbox/power-stay-off-control.log"
+  expect "disabling the nosaveoff fixture is allowed" ok ipc shell setPluginEnabled acme.power-nosaveoff false
+  power_move_away "$power_nosaveoff_dir"
 
   power_install_control acme.power-nocritical "$power_nocritical_dir"
   expected_errors+=('power: control kept the hold at critical$')

@@ -51,7 +51,7 @@ scene_power() { # MODE
     expect_poll "Power publishes Stay awake off" False power_shot_stay_awake
   fi
   if [[ -f $tree/shell/plugins/vgs.power/Pane.qml ]]; then
-    power_shot_pane "$1" "$awake_on" "$awake_off" "${awake_target[@]}"
+    power_shot_pane "$1" "$awake_on" "$awake_off" "${awake_target[@]}" || return 1
   else
     power_shot_pages "$1" ""
   fi
@@ -189,13 +189,16 @@ power_shot_pages() { # MODE SUFFIX
 # 40 px, clamped to its end: NAME-middle, NAME-middle-2, ... and NAME-end.
 # "Wake sources" selects the view, not a frame. Each frame overlaps the one
 # before by at least 40 px, as page shots do, so the set shows every row.
-power_shot_pane_pages() { # NAME [AWAKE_TYPE AWAKE_TEXT]
-  local name="$1" from=0 reach to middle=0 frame first=(FormRow Dim)
+power_shot_pane_pages() { # NAME AWAKE_TYPE AWAKE_TEXT
+  local name="$1" from=0 reach to middle=0 frame reply first=(FormRow Dim)
   # The System window has separate navigation and content scroll areas.
   # Revealing a content field selects the latter without a new probe API.
   # The section's first field is Stay awake's where the tree ships it.
-  if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then first=("${2:-Field}" "${3:-Duration}"); fi
-  ipc smoke revealText window vgs.system "${first[@]}" >/dev/null || { fail "Power's section did not reveal its first field"; return; }
+  if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then first=("$2" "$3"); fi
+  if ! reply="$(ipc smoke revealText window vgs.system "${first[@]}")" || ! power_revealed "$reply"; then
+    fail "Power's section did not reveal its first field: ${reply:-no reply}"
+    return 1
+  fi
   expect_poll "Power's section is at its top" True power_shot_pane_coverage top 0
   take "$name"
   while :; do
@@ -217,7 +220,10 @@ power_shot_pane_pages() { # NAME [AWAKE_TYPE AWAKE_TEXT]
     take "$frame"
     from="$to"
   done
-  ipc smoke revealText window vgs.system "${first[@]}" >/dev/null || fail "Power's section did not return to its top"
+  if ! reply="$(ipc smoke revealText window vgs.system "${first[@]}")" || ! power_revealed "$reply"; then
+    fail "Power's section did not return to its top: ${reply:-no reply}"
+    return 1
+  fi
 }
 
 # Whether the section's scroll is at its top; whether a frame at its end
@@ -279,7 +285,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   park_pointer
   local -a awake_first=(Field Duration)
   if [[ ${4:-Field} == Switch ]]; then awake_first=("$4" "$5"); fi
-  power_shot_pane_pages "power-$1-pane" "${awake_first[@]}"
+  power_shot_pane_pages "power-$1-pane" "${awake_first[@]}" || return 1
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
     expect "Stay awake starts for the section shot" ok ipc vgs.power invoke stay-awake "${2:-120}"
     expect_poll "Power publishes Stay awake on for the section" True power_shot_stay_awake
@@ -316,7 +322,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter 120
   expect_poll "Power's section warns on the lock row" "complete 1" power_shot_timeline
   park_pointer
-  power_shot_pane_pages "power-$1-pane-warning"
+  power_shot_pane_pages "power-$1-pane-warning" "${awake_first[@]}" || return 1
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter null
   expect_poll "Power's section has no warning again" "complete 0" power_shot_timeline
   power_stop_mock "$power_profiles_pid"
@@ -325,7 +331,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   tree_rescan "a scan misses the stopped profiles service"
   expect_poll "Power's section offers the profiles service's install" shown power_shot_install
   park_pointer
-  power_shot_pane_pages "power-$1-pane-no-profiles"
+  power_shot_pane_pages "power-$1-pane-no-profiles" "${awake_first[@]}" || return 1
   expect "the System window hides after Power's section" ok ipc shell hide window vgs.system
   expect_poll "the System window is gone after Power's section" hidden system_shown
   power_shot_pages "$1" -no-profiles

@@ -2108,6 +2108,9 @@ POWER_CONTROLS = {
         IfBody(POWER_SERVICE, "Item", "releaseStayAwake", "hold",
                'console.warn("power: control kept the hold at End");', "root"),
     ),
+    "acme.power-nosaveoff": (
+        ReturnStatement(POWER_SERVICE, "Item", "endStayAwake", '"ok"', "root"),
+    ),
     "acme.power-nocritical": (
         CallStatement(POWER_SERVICE, "Item", "onBatteryCriticalChanged", "releaseStayAwake",
                       'console.warn("power: control kept the hold at critical");', "root",
