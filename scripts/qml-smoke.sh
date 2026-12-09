@@ -724,7 +724,10 @@ PY
     qml_smoke_slot_modes=()
     if [[ -n ${NESTED_SLOT_WINDOW:-} ]]; then
       if [[ ,$qml_smoke_next, == *,open-split,* ]]; then qml_smoke_slot_modes+=("$qml_smoke_attempt/window-enabled"); fi
-      if [[ -f $NESTED_SLOT_WINDOW/row-boundary ]]; then qml_smoke_slot_modes+=("$qml_smoke_attempt/row-boundary-enabled"); fi
+      if read -r qml_smoke_slot_driver 2>/dev/null <"$NESTED_SLOT_WINDOW/row-boundary" &&
+         [[ $self -ef $qml_smoke_slot_driver ]]; then
+        qml_smoke_slot_modes+=("$qml_smoke_attempt/row-boundary-enabled")
+      fi
     fi
     if (( ${#qml_smoke_slot_modes[@]} )); then
       if ! mkdir -- "${qml_smoke_slot_modes[@]}" ||

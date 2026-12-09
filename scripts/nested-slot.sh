@@ -566,7 +566,10 @@ window_is_child() { # PID PARENT
 
 if [[ $kind != exclusive ]]; then
   window_control="$(mktemp -d "$dir/window.XXXXXXXX")" || exit 2
-  : >"$window_control/attempt" && : >"$window_control/row-boundary" || exit 2
+  # Validation controls start their own copies of the smoke driver. Only
+  # this worktree's runner can speak for the slot at its row boundary.
+  : >"$window_control/attempt" &&
+    printf '%s\n' "$PWD/scripts/qml-smoke.sh" >"$window_control/row-boundary" || exit 2
   window_owner=$BASHPID
   window_loop "$window_owner" {gate}>&- {lease}>&- {ffd}>&- </dev/null &
   window_pid=$!
