@@ -364,7 +364,7 @@ window_loop() {
     served=$attempt requested=${EPOCHREALTIME/./} heartbeat=$SECONDS queued=0
     until window_probe; do
       status=$?
-      (( status == 1 )) || return 2
+      (( status == 75 )) || return 2
       window_wait || return 2
     done
     held=
@@ -386,9 +386,18 @@ window_loop() {
   done
 }
 
+window_lock() { # FD PATH
+  local status
+  flock -n -E 75 "$1" && return 0
+  status=$?
+  if (( status == 75 )); then return 75; fi
+  printf 'nested-slot: window=open-split cause=lock-failed lock=%s status=%s\n' "$2" "$status" >&2
+  return 2
+}
+
 window_probe() {
-  local lock slot_index status=1
-  flock -n "$admission" || return 1
+  local lock path slot_index status=0
+  window_lock "$admission" "$dir/admission.lock" || return "$?"
   if (( ! queued )); then
     # Publish the drain and give up the slot in one admission turn so
     # no new run can claim the slot between those two operations.
@@ -397,17 +406,19 @@ window_probe() {
     mkdir -- "$attempt/window-queued" || return 2
     queued=1
   fi
-  if [[ -d $attempt/window-done ]]; then
-    # An abandoned row only needs its ordinary slot back.
-    if flock -n "$fd"; then status=0; fi
-  else
+  # An abandoned row only needs its ordinary slot back.
+  if [[ ! -d $attempt/window-done ]]; then
     for ((slot_index=1; slot_index<=n; slot_index++)); do
       [[ $slot_index != "$i" ]] || continue
-      exec {lock}>"$dir/slot-$slot_index.lock" || return 2
-      if ! flock -n "$lock"; then exec {lock}>&-; break; fi
+      path="$dir/slot-$slot_index.lock"
+      exec {lock}>"$path" || return 2
+      window_lock "$lock" "$path" || status=$?
+      if (( status != 0 )); then exec {lock}>&-; break; fi
       extra+=("$lock")
     done
-    if ((slot_index > n)) && flock -n "$fd"; then status=0; fi
+  fi
+  if (( status == 0 )); then
+    window_lock "$fd" "$dir/slot-$i.lock" || status=$?
   fi
   if (( status != 0 )); then
     for lock in "${extra[@]}"; do exec {lock}>&-; done

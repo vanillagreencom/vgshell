@@ -210,6 +210,75 @@ def window_driver(world, attempt):
     ]
 
 
+def window_lock_error_stops_heartbeat(source=SOURCE):
+    source = replace_once(
+        source, '    touch -h -- "$attempt/window-queued"',
+        '    printf "heartbeat\\n"\n    touch -h -- "$attempt/window-queued"',
+    )
+    source = replace_once(
+        source, '  window_loop "$window_owner" {gate}>&-',
+        '  (window_loop "$window_owner"; printf "worker-exit=%s\\n" "$?") {gate}>&-',
+    )
+    with fixture(source, width=2) as world:
+        attempt = world.root / "error-attempt"
+        flock = world.root / "bin/flock"
+        flock.write_text(
+            '#!/bin/bash\n'
+            'if [[ $1 == -n && $(readlink "/proc/self/fd/${@: -1}") == */slot-2.lock ]]; then\n'
+            '  exit 65\n'
+            'fi\n'
+            'exec /usr/bin/flock "$@"\n'
+        )
+        flock.chmod(0o755)
+        world.start("validation", command=window_driver(world, attempt))
+        world.expect("validation", "started")
+        (attempt / "window-request").mkdir()
+        world.expect("validation", "worker-exit=2")
+        assert not (attempt / "window-held").exists()
+        world.finish("validation")
+        world.finish_cleanly()
+
+
+def window_parking_handoff(source=SOURCE):
+    source = replace_once(
+        source, '    flock -u "$fd" || return 2\n',
+        '    flock -u "$fd" || return 2\n'
+        '    SLOT_TEST_FIFO="$PWD/parking.fifo" "$PWD/barrier.py"\n',
+    )
+    source = replace_once(
+        source, 'flock "$gate" || exit 2\n# Allocate',
+        'if ! flock -n "$gate"; then\n'
+        '  printf "admission-held\\n"\n'
+        '  flock "$gate" || exit 2\n'
+        'fi\n# Allocate',
+    )
+    with fixture(source, width=3) as world:
+        attempt = world.root / "handoff-attempt"
+        os.mkfifo(world.root / "parking.fifo")
+        world.start("validation", command=window_driver(world, attempt))
+        world.expect("validation", "started")
+        world.start("running", "--tests", "rows:settings")
+        world.expect("running", "started")
+        (attempt / "window-request").mkdir()
+        world.expect("validation", "started")  # Parking barrier after unlock.
+        assert not (attempt / "window-queued").exists()
+
+        world.start("contender", "--tests", "rows:settings")
+        world.expect("contender", "admission-held")
+        world.release("parking")
+        wait_for_marker(attempt / "window-queued")
+        world.expect("contender", "waiting")
+        world.finish("running")
+        wait_for_marker(attempt / "window-held")
+        (attempt / "window-done").mkdir()
+        wait_for_marker(attempt / "window-released")
+        world.release("contender")
+        world.expect("contender", "started")
+        world.finish("contender")
+        world.finish("validation")
+        world.finish_cleanly()
+
+
 def window_drains_ordinary_runs(source=SOURCE):
     with fixture(source, width=2) as world:
         attempt = world.root / "window-attempt"
@@ -625,7 +694,8 @@ capture_during_overrun(queue_unrecorded=True)
 print("  ok    admission unrecorded capture waits while a recorded capture fits")
 
 for case in (
-    exclusive_order, window_drains_ordinary_runs, open_split_upgrades, exclusive_waits_for_parked,
+    exclusive_order, window_drains_ordinary_runs, window_parking_handoff, window_lock_error_stops_heartbeat,
+    open_split_upgrades, exclusive_waits_for_parked,
     owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
