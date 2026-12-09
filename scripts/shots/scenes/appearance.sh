@@ -6,10 +6,9 @@ scene_appearance_ships() { ships_plugin vgs.system vgs.motion vgs.windows vgs.ui
 # where the tree ships them, Glass and Fonts,
 # appearance-<mode>-<section>, each enabled for its shot and Set by theme,
 # then Windows with a user corner radius of 12 in shell.json,
-# appearance-<mode>-windows-radius, which reaches the window itself and
-# its flyout radius. Each section is disabled again, and the user file goes
-# back as the scene found it.
-appearance_radius() { ipc smoke themeValue popover.radius; }
+# appearance-<mode>-windows-radius, after the window radius token updates.
+# Each section is disabled again, and the user file is restored.
+appearance_window_radius() { ipc smoke themeValue hyprland.window.radius; }
 
 scene_appearance() { # MODE
   local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-appearance-shot.json" id section at
@@ -50,7 +49,7 @@ with open(path + ".tmp", "w") as out:
 os.replace(path + ".tmp", path)
 PY
   expect "the configuration reloads with a corner radius" ok ipc shell reloadConfig
-  expect_poll "the flyout radius follows the corner radius, 12 * 0.75" 9 appearance_radius
+  expect_poll "the window radius follows the corner radius" 12 appearance_window_radius
   expect "System → Windows summons with the corner radius" ok ipc shell summon window vgs.system '{"pane":"vgs.windows"}'
   expect_poll "System → Windows is shown with the corner radius" '["vgs.windows"]' window_panes
   expect "the System window's root takes the focus for the corner radius" focused ipc smoke invokeInstance window vgs.system focusInstance ""
