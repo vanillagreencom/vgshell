@@ -164,8 +164,13 @@ Scope {
             return hide(id);
         }
         const instance = instances[id];
-        // holdsHide() can open a prompt. Ask it only through hide(), once
-        // the read says the click is a hide rather than a raise.
+        // Shell IPC and service calls have no surface origin and must
+        // return a hold synchronously. A bar click must read stacking
+        // first: holdsHide() would open a prompt instead of raising.
+        if (origin === null && typeof instance.holdsHide === "function" && instance.holdsHide()) {
+            toggleDecision(id, "refused", "held");
+            return "refused: held=" + id;
+        }
         toggleDecision(id, "read", "stacking address=" + address);
         Compositor.readWindows(state => toggleRead(id, instance, address, state));
         return "ok";
@@ -177,8 +182,8 @@ Scope {
     // (Dispatch.windowInFront). Keyboard focus alone is no proof:
     // follow_mouse gives it to a tiled window the pointer crosses. An
     // unread stacking still attempts a hide and logs the failed read.
-    // The mapped toggle already acknowledged the click; a held hide
-    // answers it with the plugin's prompt, not a synchronous refusal.
+    // The mapped toggle already acknowledged the request. A hold found
+    // here answers with the plugin's prompt.
     function toggleRead(id, instance, address, state) {
         if (instances[id] !== instance) {
             toggleDecision(id, "ignored", "instance-replaced");

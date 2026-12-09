@@ -594,16 +594,35 @@ Item {
 
         // The network devices, open in the flyout: gateway and pixel
         // online, then attic-nas.
-        function networkList() {
-            named("tailscale-network-devices").expanded = true;
-            const list = named("tailscale-devices");
+        function builtNetworkList(surface) {
+            const read = () => find(surface, item => item.objectName === "tailscale-devices");
+            tryVerify(() => {
+                const list = read();
+                return list !== null && list.rows.length > 0 && list.rows.every(row =>
+                    find(list, item => item.objectName === row.key + "/copy" && item.width > 0 && item.height > 0) !== null);
+            });
+            const list = read();
             renderedFrame(list);
             return list;
+        }
+        function networkList() {
+            named("tailscale-network-devices").expanded = true;
+            return builtNetworkList(panel);
         }
         function icon(name) { return find(panel, item => item.objectName === name && item.label !== undefined); }
 
         function test_network_devices_draw_a_star_connect_where_ssh_runs_and_copy_on_each() {
-            const list = networkList();
+            const disclosure = named("tailscale-network-devices");
+            disclosure.focusItem.forceActiveFocus(Qt.TabFocusReason);
+            for (let opening = 0; opening < 2; opening++) {
+                keyPress(Qt.Key_Space, Qt.NoModifier, 0);
+                verify(disclosure.expanded);
+                compare(find(panel, item => item.objectName === "nATTIC/copy"), null, "expansion returns before the last device's controls are built");
+                keyRelease(Qt.Key_Space);
+                builtNetworkList(panel);
+                if (opening === 0) keyClick(Qt.Key_Left);
+            }
+            const list = named("tailscale-devices");
             const drawn = list.rows.map(row => [row.text, ["star", "connect", "copy"].filter(key => icon(row.key + "/" + key) !== null)]);
             compare(drawn, [["gateway", ["star", "connect", "copy"]], ["pixel", ["star", "copy"]], ["attic-nas", ["star", "connect", "copy"]]]);
             const left = item => item.mapToItem(list, 0, 0).x;
@@ -629,14 +648,13 @@ Item {
             clickPollingWidget(made);
             finishCycle(made);
             find(made.panel, item => item.objectName === "tailscale-network-devices").expanded = true;
-            const list = find(made.panel, item => item.objectName === "tailscale-devices");
-            renderedFrame(list);
+            const list = builtNetworkList(made.panel);
             const order = () => list.rows.map(row => row.key);
             const star = key => find(made.panel, item => item.objectName === key + "/star" && item.label !== undefined);
             const drawn = key => [star(key).iconName, star(key).label, star(key).checked];
             compare(order(), ["nGATE", "nPIXEL", "nATTIC"]);
             compare(drawn("nATTIC"), ["star", "Star", false]);
-            mouseClick(star("nATTIC"));
+            clickDeviceAction(made.panel, star("nATTIC"));
             compare(made.configured, [["starred", ["nATTIC"]]]);
             compare(order(), ["nATTIC", "nGATE", "nPIXEL"], "the starred device leads");
             compare(drawn("nATTIC"), ["vgs-star-filled", "Unstar", true]);
@@ -665,12 +683,19 @@ Item {
             return null;
         }
 
+        function clickDeviceAction(surface, action) {
+            const area = find(surface, item => item.scrollArea !== undefined).scrollArea;
+            area.reveal(action);
+            verify(renderedFrame(action));
+            mouseClick(action);
+        }
+
         function test_a_network_devices_copy_icon_copies_its_address() {
             networkList();
             const copy = icon("nPIXEL/copy");
             const before = [copy.iconName, copy.label];
             paste.text = "";
-            mouseClick(copy);
+            clickDeviceAction(panel, copy);
             paste.paste();
             compare(paste.text, "100.64.0.4");
             verify(copy.iconName !== before[0] && copy.label !== before[1], "the icon and its tooltip read the confirmation");
@@ -681,10 +706,7 @@ Item {
         function test_connect_hands_the_core_the_name_and_dns_name() {
             networkList();
             const action = icon("nATTIC/connect");
-            const area = find(panel, item => item.scrollArea !== undefined).scrollArea;
-            area.reveal(action);
-            verify(renderedFrame(action));
-            mouseClick(action);
+            clickDeviceAction(panel, action);
             compare(root.sshCalls, [["attic-nas", "attic-nas.tail-fixture.ts.net"]]);
             compare(find(panel, item => item.objectName === "tailscale-problem"), null, "an accepted connect leaves no problem");
             root.sshDone({ code: 0, reason: null });
@@ -699,14 +721,14 @@ Item {
         function test_a_refused_connect_shows_its_line() {
             networkList();
             root.sshAnswer = "refused: tui=core/ssh reason=launcher-missing";
-            mouseClick(icon("nGATE/connect"));
+            clickDeviceAction(panel, icon("nGATE/connect"));
             compare(named("tailscale-problem").text, Reply.line(root.sshAnswer));
         }
 
         function test_connect_without_ssh_raises_its_requirement() {
             networkList();
             root.sshMissing = true;
-            mouseClick(icon("nGATE/connect"));
+            clickDeviceAction(panel, icon("nGATE/connect"));
             compare(root.offers, [["ssh"]]);
             compare(root.sshCalls, [], "no terminal opens while ssh is missing");
         }
@@ -715,9 +737,7 @@ Item {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             const device = named("tailscale-this-device");
             const network = named("tailscale-network-devices");
-            network.expanded = true;
-            renderedFrame(network);
-            const child = named("tailscale-devices").rowAt(0);
+            const child = networkList().rowAt(0);
             compare(device.cursor, network.cursor, "This device belongs to the flyout's row list");
             const cursor = network.cursor;
             cursor.arm();
@@ -783,6 +803,7 @@ Item {
             }
             if (data.rows === 0) return;
             row.expanded = true;
+            tryVerify(() => find(row, item => item.objectName === "tailscale-inbound-nPIXEL") !== null);
             renderedFrame(panel);
             const attic = named("tailscale-inbound-nATTIC");
             compare([attic.text, attic.secondary, attic.clickable], ["attic-nas", "SSH · seen since 09:14", false]);

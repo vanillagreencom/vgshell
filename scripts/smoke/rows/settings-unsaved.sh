@@ -331,7 +331,8 @@ us_prompt_press Discard || fail "the click on Discard for the deep link failed"
 expect_poll "Discard then opens the linked page" '"vgs.settings"' us_page
 expect "Discard for the deep link writes nothing" 55 us_value gap
 
-# A hide by the shell and a toggle by the Plugins plug.
+# A hide and toggles by IPC, then a toggle by the Plugins plug.
+expected_errors+=('settings: toggle refused: held=vgs\.settings')
 us_open
 us_edit "the Gap edit for the hide" 55 61
 expect "a hide with an unsaved edit is held" "refused: held=vgs.settings" ipc shell hide window vgs.settings
@@ -344,6 +345,17 @@ sleep 0.5 # A second prompt queued behind the first would show within a frame.
 expect "no second prompt follows" False us_prompt
 expect "the window stays open after Escape" 1 window_count Plugins
 expect "Escape keeps the edit under the held hide" 61 us_text gap
+for us_route in shell plugin; do
+  if [[ "$us_route" == shell ]]; then
+    expect "the shell IPC toggle is held" "refused: held=vgs.settings" ipc shell toggle window vgs.settings '{}'
+  else
+    expect "the plugin IPC toggle is held" "refused: held=vgs.settings" ipc vgs.settings invoke toggle '{}'
+  fi
+  expect_poll "$us_route IPC opens the unsaved edit prompt" True us_prompt
+  type_keys -k Escape || fail "sending Escape to the $us_route toggle's prompt failed"
+  expect_poll "Escape closes the $us_route toggle's prompt" False us_prompt
+  expect "$us_route IPC leaves the window and its draft intact" 61 us_text gap
+done
 expect "the Plugins plug can be placed" ok ipc shell setPluginPlaced vgs.settings true
 us_widget_key="$(bar_key)"
 expect_poll "the Plugins plug is built" '"vgs.settings"' ipc smoke readInstance "$us_widget_key" vgs.settings moduleName
