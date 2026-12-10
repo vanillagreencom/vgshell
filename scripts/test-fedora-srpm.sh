@@ -143,9 +143,18 @@ version="$(<"$repo/VERSION")"
 # The engine's source RPM carries the shared patch bytes, without a VGS tag.
 engine="$tmp/engine"
 fixture "$engine" 1
-"$engine/scripts/lib/release-tarball.sh" HEAD "$version" "$tmp/engine-source.tar.gz" >/dev/null
-STUB_CURL_TARBALL="$tmp/engine-source.tar.gz" run "$engine" packaging/fedora/srpm.sh --spec packaging/fedora/vgshell-quickshell.spec --outdir "$tmp/out"
+commit=$(sed -n 's/^%global commit //p' "$engine/packaging/fedora/vgshell-quickshell.spec")
+helper="$engine/packaging/arch/vgshell-quickshell/quickshell-source.sh"
+printf '_engine_revision=%s\n' "$commit" >"$helper"
+cat >>"$helper" <<'EOF'
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  cp -- "$STUB_ENGINE_ARCHIVE" "$1"
+fi
+EOF
+git -C "$engine" archive --format=tar --prefix=quickshell/ HEAD >"$tmp/engine-source.tar"
+STUB_ENGINE_ARCHIVE="$tmp/engine-source.tar" run "$engine" packaging/fedora/srpm.sh --spec packaging/fedora/vgshell-quickshell.spec --outdir "$tmp/out"
 check "the pinned engine source RPM builds without a VGS release tag" test "$status" = 0
+check "the engine SRPM holds the fetched tar under its pinned name" cmp -s "$tmp/engine-source.tar" <(gzip -dc "$record/$commit.tar.gz")
 check "the engine source RPM includes the socket patch" grep -qxF vgs-989-deletelater.patch "$record/sources"
 check "the engine source RPM includes the logging patch" grep -qxF vgs-1109-log-filter-mutex.patch "$record/sources"
 check "the engine source RPM socket patch matches the shared source" cmp -s "$record/vgs-989-deletelater.patch" "$repo/packaging/arch/vgshell-quickshell/vgs-989-deletelater.patch"

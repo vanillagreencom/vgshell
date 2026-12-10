@@ -91,11 +91,11 @@ if [[ $package == vgshell-quickshell ]]; then
   mkdir -p -- "$outdir"
   outdir="$(cd -- "$outdir" && pwd -P)"
   cp -- "$root/packaging/arch/vgshell-quickshell/"*.patch "$work/"
-  command -v curl >/dev/null || refuse 1 "tool=missing name=curl"
   commit="$(sed -n 's/^%global commit //p' "$spec")"
-  [[ $commit =~ ^[a-f0-9]{40}$ ]] || refuse 1 "engine=commit"
-  curl --proto '=https' --tlsv1.2 -fsSL -o "$work/$commit.tar.gz" -- \
-    "https://git.outfoxxed.me/quickshell/quickshell/archive/$commit.tar.gz" || refuse 1 "engine=download"
+  source "$root/packaging/arch/vgshell-quickshell/quickshell-source.sh"
+  [[ $commit == "$_engine_revision" ]] || refuse 1 "engine=commit"
+  bash "$root/packaging/arch/vgshell-quickshell/quickshell-source.sh" "$work/$commit.tar" || refuse 1 "engine=download"
+  gzip -n -- "$work/$commit.tar" || refuse 1 "engine=compress"
   rpmbuild -bs --define "_sourcedir $work" --define "_srcrpmdir $outdir" "$spec" >"$work/build.log" 2>&1 ||
     refuse 1 "rpmbuild=failed spec=$spec" "$(cat -- "$work/build.log")"
   srpm="$(sed -n 's/^Wrote: //p' "$work/build.log")"

@@ -6,7 +6,7 @@ Release:        5.2b4501a%{?dist}
 Summary:        Quickshell with the VGS lifetime and crash fixes
 License:        LGPL-3.0-only
 URL:            https://git.outfoxxed.me/quickshell/quickshell
-Source0:        %{url}/archive/%{commit}.tar.gz
+Source0:        %{commit}.tar.gz
 Patch0:         vgs-989-deletelater.patch
 Patch1:         vgs-1109-log-filter-mutex.patch
 Patch2:         vgs-1993-managed-process-lifetime.patch

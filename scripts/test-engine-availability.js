@@ -2,7 +2,7 @@
 // Process-boundary controls for check-packaging's two engine operations.
 // Run inside gpu-fence.sh: curl, the package database and qs are private
 // stand-ins. The real XML reader, engine judge and CLI entry remain in use.
-// inputs: scripts/check-packaging.js scripts/lib/engine-availability.js scripts/preflight-floor.js scripts/validate scripts/smoke/gpu-fence.sh scripts/smoke/reap.sh scripts/smoke/row-inputs.sh bin/lib/engine.js bin/lib/judge-files.js packaging/fedora/copr-project flake.nix flake.lock packaging/arch/vgshell-quickshell/*.patch VERSION
+// inputs: scripts/check-packaging.js scripts/lib/engine-availability.js scripts/preflight-floor.js scripts/validate scripts/smoke/gpu-fence.sh scripts/smoke/reap.sh scripts/smoke/row-inputs.sh bin/lib/engine.js bin/lib/judge-files.js packaging/fedora/copr-project flake.nix flake.lock packaging/arch/vgshell-quickshell/* VERSION
 "use strict";
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
@@ -25,6 +25,8 @@ const project = /^project (\S+)$/m.exec(copr)[1];
 const targets = [...copr.matchAll(/^chroot (\S+)$/gm)].map(match => match[1]);
 const flake = fs.readFileSync(path.join(repo, "flake.nix"), "utf8");
 const patches = [...flake.matchAll(/\.\/(packaging\/arch\/vgshell-quickshell\/[a-zA-Z0-9._-]+\.patch)/g)].map(match => match[1]);
+const helper = "packaging/arch/vgshell-quickshell/quickshell-source.sh";
+const nixInputs = ["flake.nix", "flake.lock", helper, ...new Set(patches)];
 const only = process.argv[2]; // A named case also drives before-fix proofs.
 let matched = false;
 function write(file, text, mode) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, mode === undefined ? undefined : { mode }); }
@@ -40,7 +42,7 @@ function git(root, ...args) {
 function publishSource(w) {
     w.source = git(w.root, "rev-parse", "HEAD");
     w.responses[api + "commits/" + w.source] = record({ sha: w.source });
-    for (const file of ["flake.nix", "flake.lock", ...new Set(patches)]) w.responses[`${api}contents/${file}?ref=${w.source}`] = record(sourceFile(fs.readFileSync(path.join(w.root, file))));
+    for (const file of nixInputs) w.responses[`${api}contents/${file}?ref=${w.source}`] = record(sourceFile(fs.readFileSync(path.join(w.root, file))));
 }
 function declareFloor(w, manager, floor) {
     const file = path.join(w.root, "bin/lib/engine.js"), before = fs.readFileSync(file, "utf8");
@@ -67,16 +69,16 @@ function rpmPackage(target, floor = engine.PACKAGE_FLOORS.dnf) {
 function world(name) {
     const root = path.join(tmp, name), tools = path.join(root, "tools");
     fs.mkdirSync(tools, { recursive: true });
-    // loads: VERSION bin/lib/engine.js bin/lib/judge-files.js flake.lock flake.nix packaging/fedora/copr-project -- the controls copy the files they list
-    for (const file of ["bin/lib/engine.js", "bin/lib/judge-files.js", "VERSION", "flake.nix", "flake.lock", "packaging/fedora/copr-project", ...new Set(patches)]) write(path.join(root, file), fs.readFileSync(path.join(repo, file)));
+    // loads: VERSION bin/lib/engine.js bin/lib/judge-files.js flake.lock flake.nix packaging/arch/vgshell-quickshell/* packaging/fedora/copr-project -- the controls copy the files they list
+    for (const file of ["bin/lib/engine.js", "bin/lib/judge-files.js", "VERSION", "packaging/fedora/copr-project", ...nixInputs]) write(path.join(root, file), fs.readFileSync(path.join(repo, file)));
     const responses = {
         [aur]: record({ version: 5, type: "multiinfo", resultcount: 1, results: [{ Name: "vgshell-quickshell", Version: engine.PACKAGE_FLOORS.pacman }] }),
         [api + "releases/tags/v" + version]: record(release(1)),
         [assetList]: record(assets()),
         [api + "commits/main"]: record({ sha }),
     };
-    // loads: VERSION bin/lib/engine.js bin/lib/judge-files.js flake.lock flake.nix packaging/fedora/copr-project -- the case reads the files it lists
-    for (const file of ["flake.nix", "flake.lock", ...new Set(patches)]) responses[`${api}contents/${file}?ref=${sha}`] = record(sourceFile(fs.readFileSync(path.join(repo, file))));
+    // loads: flake.lock flake.nix packaging/arch/vgshell-quickshell/* -- the case reads the files it lists
+    for (const file of nixInputs) responses[`${api}contents/${file}?ref=${sha}`] = record(sourceFile(fs.readFileSync(path.join(repo, file))));
     for (const asset of assets()) responses[asset.browser_download_url] = record("");
     targets.forEach(target => rpmRecords(responses, target, [rpmPackage(target)]));
     write(path.join(tools, "curl"), `#!${process.execPath}
@@ -98,7 +100,7 @@ const facts = JSON.parse(fs.readFileSync(path.join(__dirname, "../facts.json")))
 if (process.argv[2] === "owner" && facts.ownerError) { console.error(facts.ownerError); process.exit(1); }
 console.log(JSON.stringify(process.argv[2] === "owner" ? { manager: facts.primary.id, package: facts.holders.qs.owners[facts.primary.id], version: facts.version } : facts));
 `);
-    git(root, "init", "-q"); git(root, "add", "flake.nix", "flake.lock", ...new Set(patches)); git(root, "commit", "-qm", "engine source");
+    git(root, "init", "-q"); git(root, "add", ...nixInputs); git(root, "commit", "-qm", "engine source");
     const w = { root, tools, responses, facts };
     publishSource(w);
     return w;
@@ -158,9 +160,10 @@ const publication = [
     ["debian-asset-on-next-page", w => { w.responses[assetList] = record(Array.from({ length: 100 }, (_, i) => ({ name: "other-" + i, state: "uploaded", size: 1, browser_download_url: "https://github.com/other" }))); w.responses[assetList.replace(/&page=1$/, "&page=2")] = record(assets()); }, 0, "publication"],
     ["nix-source-missing", w => { w.responses[api + "commits/" + w.source] = record("", 404); }, 1, "nix"],
     ["nix-lock-differs", w => { w.responses[`${api}contents/flake.lock?ref=${w.source}`] = record(sourceFile(Buffer.from("different"))); }, 1, "nix"],
+    ["nix-helper-differs", w => { fs.appendFileSync(path.join(w.root, helper), "# local source change\n"); }, 1, "nix"],
     ["nix-content-incomplete", w => { w.responses[`${api}contents/flake.lock?ref=${w.source}`] = record({ ...sourceFile(Buffer.from("different")), size: 999 }); }, 77, "nix"],
     ["unreadable-outranks-known-gap", w => { w.responses[aur] = record({ version: 5, type: "multiinfo", resultcount: 0, results: [] }); w.responses[`${api}contents/flake.lock?ref=${w.source}`] = record({}); }, 77, "nix"],
-    ["nix-public-candidate", w => { write(path.join(w.root, "flake.nix"), flake + "\n# committed candidate\n"); git(w.root, "add", "flake.nix"); git(w.root, "commit", "-qm", "candidate"); publishSource(w); write(path.join(w.root, "unrelated"), "local work"); git(w.root, "add", "unrelated"); git(w.root, "commit", "-qm", "unrelated private commit"); }, 0, "publication"],
+    ["nix-public-candidate", w => { fs.appendFileSync(path.join(w.root, helper), "# committed candidate\n"); git(w.root, "add", helper); git(w.root, "commit", "-qm", "candidate"); publishSource(w); write(path.join(w.root, "unrelated"), "local work"); git(w.root, "add", "unrelated"); git(w.root, "commit", "-qm", "unrelated private commit"); }, 0, "publication"],
 ];
 function judgePublication(result, name, code, channel, contract = engine) {
     assert.equal(result.code, code, name + ": " + JSON.stringify(result));

@@ -154,13 +154,15 @@ function nix(engine, root, ref) {
     const flake = fs.readFileSync(path.join(root, "flake.nix"), "utf8");
     const patches = [...flake.matchAll(/\.\/(packaging\/arch\/vgshell-quickshell\/[a-zA-Z0-9._-]+\.patch)/g)].map(match => match[1]);
     if (!patches.length) unavailable(channel, need, "source=patches");
-    const files = ["flake.nix", "flake.lock", ...new Set(patches)];
+    const helper = /^\s*engineSource = \.\/(packaging\/arch\/vgshell-quickshell\/quickshell-source\.sh);$/m.exec(flake)?.[1];
+    if (!helper) unavailable(channel, need, "source=helper");
+    const files = ["flake.nix", "flake.lock", helper, ...new Set(patches)];
     // A later check-only commit need not be public yet. The last commit of
     // the exact Nix inputs identifies the engine candidate before main moves.
     if (ref === null) ref = command("git", ["-C", root, "log", "-1", "--format=%H", "--", ...files], channel, need).trim();
     if (!ref) unavailable(channel, need, "source=uncommitted");
     const commit = json(api + "commits/" + encodeURIComponent(ref), channel, need);
-    const step = "Push the coherent committed engine candidate with its flake lock and shared patches to the public VGS repository.";
+    const step = "Push the coherent committed engine candidate with its flake lock and shared engine inputs to the public VGS repository.";
     if (commit === null) missing(channel, need, `source=${ref} absent=true`, step);
     if (!commit || typeof commit.sha !== "string" || !/^[a-f0-9]{40}$/.test(commit.sha) || (/^[a-f0-9]{40}$/.test(ref) && commit.sha !== ref)) unavailable(channel, need, "source=identity");
     for (const file of files) {

@@ -10,7 +10,7 @@
 // refuse (1), or unreadable (77); channel, need, reason and step identify the
 // evidence and remedy. Availability reads every public channel live and adds
 // its checks array. REF names the public Nix source; by default the latest
-// commit of the local flake, lock or shared patches identifies it. The
+// commit of the local flake, lock or shared engine inputs identifies it. The
 // installed operation reads only the selected executable's --version and its
 // package owner. FILE selects an absolute target executable after any exported
 // Nix store has been mounted by the world. No operation installs an engine.
@@ -629,13 +629,17 @@ function readInstaller(recipe) {
 // The engine replaces stock Quickshell only on channels that publish it.
 const ENGINE = "vgshell-quickshell";
 const engineRelease = require("../bin/lib/engine.js");
-const ENGINE_REVISION = "2b4501a282689792b62e94f3fb30d8f512324fe6";
 const ENGINE_DIR = "packaging/arch/" + ENGINE;
-const ENGINE_SOURCES = ["quickshell-check.hook", "vgs-989-deletelater.patch", "vgs-1109-log-filter-mutex.patch", "vgs-1993-managed-process-lifetime.patch", "vgs-1129-fileview-read.patch", "vgs-2641-presentation-feedback.patch"];
+const ENGINE_HELPER = "quickshell-source.sh";
+const ENGINE_SOURCES = [ENGINE_HELPER, "quickshell-check.hook", "vgs-989-deletelater.patch", "vgs-1109-log-filter-mutex.patch", "vgs-1993-managed-process-lifetime.patch", "vgs-1129-fileview-read.patch", "vgs-2641-presentation-feedback.patch"];
 function engineRules() {
     const recipe = { name: ENGINE, dir: ENGINE_DIR };
     const { info } = readSrcinfo(recipe);
     const build = readText(ENGINE_DIR + "/PKGBUILD", "engine=pkgbuild");
+    const helper = readText(ENGINE_DIR + "/" + ENGINE_HELPER, "engine=source");
+    const revision = /^_engine_revision=([a-f0-9]{40})$/m.exec(helper)?.[1];
+    const sha256 = /^_engine_sha256=([a-f0-9]{64})$/m.exec(helper)?.[1];
+    if (!revision || !sha256) refuse("engine=source-pin");
     const field = (key, want) => {
         if (one(info[key]) !== want) refuse(`engine=${key} recipe=${ENGINE}`, "want " + want);
     };
@@ -648,9 +652,9 @@ function engineRules() {
         "libpipewire", "libxcb", "wayland", "libdrm", "mesa", "cpptrace", "polkit"];
     if (one((info.depends || []).slice().sort()) !== runtime.slice().sort().join(",")) refuse(`engine=depends recipe=${ENGINE}`);
     if ((info.replaces || []).length) refuse(`engine=replaces recipe=${ENGINE}`);
-    field("source", `quickshell::git+https://git.outfoxxed.me/quickshell/quickshell.git#commit=${ENGINE_REVISION},${ENGINE_SOURCES.join(",")}`);
+    field("source", `quickshell-${revision}.tar::vgs-quickshell://${revision},${ENGINE_SOURCES.join(",")}`);
     const sums = info.sha256sums || [];
-    if (sums.length !== ENGINE_SOURCES.length + 1 || sums[0] !== "SKIP") refuse(`engine=checksums recipe=${ENGINE}`);
+    if (sums.length !== ENGINE_SOURCES.length + 1 || sums[0] !== sha256) refuse(`engine=checksums recipe=${ENGINE}`);
     ENGINE_SOURCES.forEach((name, i) => {
         const bytes = readText(ENGINE_DIR + "/" + name, "engine=source");
         if (crypto.createHash("sha256").update(bytes).digest("hex") !== sums[i + 1]) refuse(`engine=checksum source=${name}`);
@@ -663,12 +667,13 @@ function engineRules() {
     if (prepare === null || prepare[1].split("\n").map(line => line.trim()).filter(Boolean).join("\n")
             !== ['cd "$_pkgsrc"', ...patchCalls].join("\n")) refuse(`engine=patches recipe=${ENGINE}`);
     if (!build.includes(`-DDISTRIBUTOR="VGS ${engineRelease.RELEASE} (package: vgshell-quickshell)"`)) refuse("engine=distributor channel=pacman");
+    if (!build.includes('-DGIT_REVISION="$_engine_revision"')) refuse("engine=revision channel=pacman");
     const spec = readText("packaging/fedora/vgshell-quickshell.spec", "engine=spec");
     const required = [
-        `%global commit ${ENGINE_REVISION}`, "Name:           " + ENGINE,
+        `%global commit ${revision}`, "Name:           " + ENGINE,
         "Provides:       quickshell = %{version}", "Conflicts:      quickshell", "Conflicts:      quickshell-git",
         "Obsoletes:      quickshell < 0.3.3", "Obsoletes:      quickshell-git < 0.3.3",
-        "Source0:        %{url}/archive/%{commit}.tar.gz", "%autosetup -n quickshell -p1",
+        "Source0:        %{commit}.tar.gz", "%autosetup -n quickshell -p1",
         `    -DDISTRIBUTOR="VGS ${engineRelease.RELEASE} (package: vgshell-quickshell)" \\`,
         ...ENGINE_SOURCES.filter(name => name.endsWith(".patch")).map((name, index) => `Patch${index}:         ${name}`),
     ];
@@ -676,7 +681,9 @@ function engineRules() {
         if (!spec.split("\n").includes(line)) refuse("engine=spec-contract", "want " + line);
     const nix = readText("flake.nix", "engine=nix");
     const override = /^        quickshell = prev.quickshell.overrideAttrs \(old: \{\n([\s\S]*?)^        \}\);$/m.exec(nix);
-    if (override === null || !override[1].includes(`/${ENGINE_REVISION}.tar.gz`)) refuse("engine=nix-source");
+    if (override === null || !nix.includes(`engineSource = ./${ENGINE_DIR}/${ENGINE_HELPER};`)
+        || !override[1].includes('bash ${engineSource} "$out"') || !override[1].includes('outputHash = enginePin "sha256";')
+        || !override[1].includes('lib.cmakeFeature "GIT_REVISION" engineRevision')) refuse("engine=nix-source");
     const patches = /^          patches = \[\n([\s\S]*?)^          \];$/m.exec(override[1]);
     const paths = patches === null ? [] : patches[1].split("\n").map(line => line.trim()).filter(line => line && !line.startsWith("#"));
     const expected = ENGINE_SOURCES.filter(name => name.endsWith(".patch")).map(name => `./${ENGINE_DIR}/${name}`);
@@ -690,9 +697,9 @@ function engineRules() {
     if (!readText(debian + "changelog", "engine=debian-version").startsWith(`${ENGINE} (${engineRelease.DEBIAN_VERSION}) `)) refuse("engine=debian-version");
     const rules = readText(debian + "rules", "engine=debian-rules");
     if (!rules.includes(`-DDISTRIBUTOR="VGS ${engineRelease.RELEASE} (package: vgshell-quickshell)"`)
-        || !rules.includes(ENGINE_REVISION)) refuse("engine=debian-rules");
+        || !rules.includes(revision)) refuse("engine=debian-rules");
     const builder = readText("scripts/debian-packages.sh", "engine=debian-builder");
-    if (!builder.includes("revision=" + ENGINE_REVISION) || !builder.includes("--fuzz=0")
+    if (!builder.includes(`bash /source/${ENGINE_DIR}/${ENGINE_HELPER} /build/source.tar`) || !builder.includes("--fuzz=0")
         || ENGINE_SOURCES.filter(name => name.endsWith(".patch")).some(name => !builder.includes(name.replace(/\.patch$/, "")))) refuse("engine=debian-builder");
     const installer = readText("install.sh", "engine=installer");
     if (!installer.includes(`release_key="${engineRelease.RELEASE_KEY}"`) || !installer.includes("sqv --keyring")) refuse("engine=release-key");

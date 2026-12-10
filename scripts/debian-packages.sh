@@ -32,17 +32,13 @@ podman run --rm --arch amd64 -v "$scratch/source:/source:ro" -v "$out:/output" \
   docker.io/library/debian:forky /bin/bash -euc '
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends build-essential curl ca-certificates \
+apt-get install -y --no-install-recommends build-essential git ca-certificates \
   devscripts equivs patch
 mkdir /build
 cp -a /source/packaging/debian/vgshell-quickshell /build/debian
 mk-build-deps --install --remove --tool "apt-get -y --no-install-recommends" /build/debian/control
-revision=2b4501a282689792b62e94f3fb30d8f512324fe6
-curl --fail --show-error --location --proto =https --proto-redir =https --tlsv1.2 \
-  --max-time 120 "https://git.outfoxxed.me/quickshell/quickshell/archive/$revision.tar.gz" -o /build/source.tar.gz
-printf "%s  %s\n" 326d14142c50578f0a4efc3fd1180cac5066256bfa7e09329e1d5167d1c3ccb6 /build/source.tar.gz | sha256sum -c -
-mkdir /build/quickshell
-tar -xzf /build/source.tar.gz --strip-components=1 -C /build/quickshell
+bash /source/packaging/arch/vgshell-quickshell/quickshell-source.sh /build/source.tar
+tar -xf /build/source.tar -C /build
 mv /build/debian /build/quickshell/debian
 cd /build/quickshell
 for name in vgs-989-deletelater vgs-1109-log-filter-mutex vgs-1993-managed-process-lifetime vgs-1129-fileview-read vgs-2641-presentation-feedback; do
