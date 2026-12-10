@@ -412,7 +412,6 @@ ps_early_round() {
   # Release the job's picker before requiring the app's first frame.
   app="$(py_reply 'import json,sys; print(json.load(sys.stdin)["app"])' <<<"$early")" || return
   [[ $app != answered ]] || expect_poll "$label: the app gets its frame" complete ps_app_phase "$label"
-  [[ $(ps_read phase) == idle ]] || expect "$label: the waiting recording is cancelled" ok ipc vgs.capture invoke record-portal ''
   expect_poll "$label: capture is idle again" idle ps_read phase
   own="$(ps_share_id)"
   [[ $own == none ]] || expect "$label: the job's request is cancelled" ok ipc vgs.capture invoke share-cancel "{\"id\":\"$own\"}"
