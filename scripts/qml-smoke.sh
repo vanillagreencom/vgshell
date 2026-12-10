@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the shell inside a nested Hyprland sandbox and check it end to end.
 #
-# Usage: scripts/qml-smoke.sh [--tree DIR] [--nix-store STORE] [--timeout SECONDS] [--keep] [--rows NAME[,NAME...]] [--log-dir DIR]
+# Usage: scripts/qml-smoke.sh [--tree DIR] [--nix-store STORE] [--timeout SECONDS] [--keep] [--rows NAME[,NAME...]] [--log-dir DIR] [--fail-fast]
 #        scripts/qml-smoke.sh --first-bar-runs N [--plugin-set smoke|default] [--timeout SECONDS]
 #        scripts/qml-smoke.sh --list-rows
 #
@@ -37,6 +37,9 @@
 # that is not a pass. A sink that exits later fails the row it ended in as
 # sink=exited.
 # scripts/smoke/verdict.sh holds the verdict. Exit 1 when a check failed.
+# --fail-fast ends the run after the first failed row's restoration.
+# A fatal Bash error ends its world; --fail-fast then leaves later rows
+# unreached instead of recovering in a new world.
 # Each attempt has its own quiet-window lock files, vgs-smoke-hold and
 # vgs-smoke-turn (smoke_hold in scripts/smoke/harness.sh). The driver
 # creates them before starting that world. A failure leaves the run
@@ -67,7 +70,8 @@
 # reads outside-failures for its own count too. What validate keeps of
 # them is in docs/architecture/validation.md § Selection.
 #
-# After its attempts the driver prints one line for each selected row,
+# After its attempts the driver writes row-results in its directory for
+# scripts/validate and prints one line for each selected row,
 # `qml-smoke: row-result row=<row> status=<status>`: ok, the row's record
 # holds no failure and no unmeasured check; not-measured, it holds an
 # unmeasured check and no failure; failed, it holds a failure, or, with
@@ -239,10 +243,12 @@ plugin_set=smoke
 qml_smoke_only=""
 qml_smoke_named=()
 qml_smoke_list=false
+qml_smoke_fail_fast=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --timeout) timeout_s="$2"; shift 2 ;;
     --keep) keep=true; shift ;;
+    --fail-fast) qml_smoke_fail_fast=true; shift ;;
     --tree|--nix-store)
       if [[ $# -lt 2 || ! -d $2 ]]; then printf 'qml-smoke: refused: argument=%s value=%s\n' "$1" "${2-}" >&2; exit 2; fi
       if [[ $1 == --tree ]]; then source_tree="$(realpath -e -- "$2")"; else nix_store="$(realpath -e -- "$2")"; fi
@@ -851,6 +857,7 @@ PY
         [[ $qml_smoke_row == "$qml_smoke_open" ]] || qml_smoke_left+=("$qml_smoke_row")
       done
       qml_smoke_pending=("${qml_smoke_left[@]}")
+      [[ $qml_smoke_fail_fast == false ]] || break
       # Before another world, each newly fatal row or its pending consumers
       # leave the target set. Known-fatal producers are never replayed.
       ((${#qml_smoke_pending[@]} == 0)) || printf 'qml-smoke: resume after=%s remaining=%s\n' "$qml_smoke_open" "$(IFS=,; printf '%s' "${qml_smoke_pending[*]}")"
@@ -905,7 +912,8 @@ PY
         qml_smoke_failures=$((qml_smoke_failures + 1))
       fi
     fi
-  done
+  done >"$qml_smoke_driver/row-results"
+  while IFS= read -r line; do printf '%s\n' "$line"; done <"$qml_smoke_driver/row-results"
   if ((qml_smoke_status == 1 || (qml_smoke_failures > 0 && qml_smoke_status != 77))); then
     printf 'qml-smoke: failed=%s\n' "$qml_smoke_failures"
     qml_smoke_status=1
@@ -993,6 +1001,13 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
     rm -- "$qml_smoke_attempt/active"
     if ((failures > qml_smoke_failures_before)); then
       mv -- "$sandbox/evidence/active" "$sandbox/evidence/failed/$qml_smoke_row" || true
+      if [[ $qml_smoke_fail_fast == true ]]; then
+        # Do not stop for an excused sandbox fault. smoke_finish still
+        # judges the result after its final sink check.
+        qml_smoke_boundary_status=0
+        smoke_verdict "$failures" "$behaviour_failures" "$rt_dir"/hypr/*/hyprland.log >/dev/null || qml_smoke_boundary_status=$?
+        [[ $qml_smoke_boundary_status != 1 ]] || break
+      fi
     else
       rm -f -- "$sandbox/evidence/active" || true
     fi
