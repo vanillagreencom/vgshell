@@ -20,6 +20,8 @@ Rows share one sandbox until a fatal Bash error ends its world. A row that leave
 
 A broken environment that reads as a pass hides the regression the check exists to catch. A ceiling without its measurement cannot be judged when it fails, and a reading without its CPU pressure cannot be compared with another run.
 
+The evidence behind selection and pass reuse is on the tracker: the [VGS-2837 design record](https://linear.app/vanillagreen/issue/VGS-2837/validation-a-change-to-a-shared-part-validates-on-home-in-about-30) holds the [Home baseline, readiness experiments and time model](https://linear.app/vanillagreen/issue/VGS-2837/validation-a-change-to-a-shared-part-validates-on-home-in-about-30#comment-5c31640d) and the [selection sample, shared-shell trial and build acceptance criteria](https://linear.app/vanillagreen/issue/VGS-2837/validation-a-change-to-a-shared-part-validates-on-home-in-about-30#comment-4c498b52), and [VGS-2848](https://linear.app/vanillagreen/issue/VGS-2848/validation-a-shared-part-changes-smoke-checks-stop-re-reading-after) records the build outcome.
+
 ## Rules
 
 ### Selection
