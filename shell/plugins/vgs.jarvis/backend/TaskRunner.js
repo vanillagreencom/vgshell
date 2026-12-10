@@ -1,9 +1,9 @@
 // Coding-task launch and control. The `task` executor starts an agent through
-// task-run.py in a private tmux server or the plugin's floating TUI. The
+// task-run.py in an engine terminal, private tmux server or the floating TUI. The
 // controller checks a task's process-group identity, observes liveness and
 // stops a group. Every record goes through the task's recorded producer
 // (D072); this module never calls a Tasks.Store writer. Display is not
-// control: tmux or the TUI only show the terminal task-run.py runs in.
+// control: the terminal only shows what task-run.py runs.
 "use strict";
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -21,23 +21,31 @@ const OBSERVE_MS = 5000;
 const ESCALATE_MS = 3000;
 const POLL_MS = 50;
 const OUTPUT_BYTES = 8192;
+const HC_TIMEOUT_MS = 5000;
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function json(text) {
+    try { return JSON.parse(text); } catch { return null; }
+}
 
 function fail(reason) {
     throw new Error("jarvis: task=" + reason);
 }
 
+/** The first executable `command` on `search`, or null. */
 function onPath(command, search) {
     for (const directory of (search || "").split(":")) {
         if (!path.isAbsolute(directory)) continue;
-        try { fs.accessSync(path.join(directory, command), fs.constants.X_OK); return true; }
+        const file = path.join(directory, command);
+        try { fs.accessSync(file, fs.constants.X_OK); return file; }
         catch (error) { if (!["ENOENT", "EACCES", "ENOTDIR"].includes(error.code)) throw error; }
     }
-    return false;
+    return null;
 }
 
-function spawnProcess(file, args, { env, input }) {
+function spawnProcess(file, args, { env, input, timeout }) {
     return new Promise((resolve, reject) => {
-        const child = cp.spawn(file, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+        const child = cp.spawn(file, args, { env, timeout, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"] });
         const output = { stdout: "", stderr: "" };
         for (const name of ["stdout", "stderr"]) {
             child[name].setEncoding("utf8");
@@ -130,8 +138,7 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
             { env: { PATH: environment.PATH || "/usr/bin:/bin", LANG: "C.UTF-8" }, input: JSON.stringify(data) });
         if (result.signal === null && result.code === 0) return "recorded";
         if (result.signal === null && result.code === 75) {
-            let answer = null;
-            try { answer = JSON.parse(result.stdout); } catch { answer = null; }
+            const answer = json(result.stdout);
             // The noisy marker retains a terminal observation past the event ceiling.
             if (answer !== null && answer.reason === "event-count" && Tasks.terminalKind(kind)) return "recorded";
             if (answer !== null && answer.reason === "stale" && kind === "lost") return "stale";
@@ -235,13 +242,25 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
         catch (error) { if (error.code !== "ENOENT") throw error; }
     }
 
-    /** Display lookup only: one has-session for each Open press. */
+    // The service starts this daemon with no HC_* selector, so hc takes its default endpoint, as task-engine-view.sh does.
+    const hc = args => spawn("hc", args, { env: base, input: "", timeout: HC_TIMEOUT_MS });
+    const hcName = id => id.replace(/-/g, ""); // hc permits at most 32 name characters.
+
+    /** Display lookup only. Either backend may still host an already running task. */
     async function open(id) {
         if (closed) return "daemon-ending";
         try {
             const task = store.find(id);
             if (task === null) return "task-unknown";
             if (task.process.kind !== "alive") return "not-alive";
+            if (UUID.test(id) && lookup("hc")) {
+                const result = await hc(["get", "--json", hcName(id)]);
+                if (closed) return "daemon-ending";
+                if (result.signal === null && result.code === 0) {
+                    const terminal = json(result.stdout);
+                    if (terminal?.state === "live" && terminal.labels?.["vgs.task"] === id) return "engine";
+                }
+            }
             // tmux(1): = makes the target an exact session name.
             // https://man.openbsd.org/tmux#COMMANDS
             const result = await spawn(tmux, ["-S", socket, "has-session", "-t", "=jarvis-" + id],
@@ -311,13 +330,35 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
 
     function terminal() {
         const choice = settings().taskTerminal;
-        const present = lookup("tmux");
         switch (choice) {
-        case "tmux": return present ? "tmux" : null;
+        case "tmux": return lookup("tmux") ? "tmux" : null;
         case "floating": return "floating";
-        case "auto": return present ? "tmux" : "floating";
+        case "auto": return lookup("hc") ? "engine" : lookup("tmux") ? "tmux" : "floating";
         default: fail("terminal value=" + choice);
         }
+    }
+
+    async function showEngine(id, cwd, file) {
+        // The engine server's PATH may differ from the daemon's.
+        const python = onPath("python3", environment.PATH);
+        if (python === null) return "engine-failed";
+        const argv = [python, path.join(backend, "task-run.py"), "--spec", file];
+        if (argv.some(arg => /[\x00-\x1f\x7f]/.test(arg))) return "engine-failed";
+        // No positional program: hc starts its configured guarded shell.
+        // The shell then execs the launcher. Only paths to shipped code and
+        // the private spec enter this shell line. The task itself stays in argv data.
+        const name = hcName(id);
+        const started = await hc(["run", "--json", "--bg", "--no-parent", "--rm", "--cwd", cwd,
+            "--name", name, "--label", "vgs.task=" + id]);
+        const terminal = json(started.stdout);
+        if (started.signal === null && started.code === 0 && terminal?.name === name && terminal.state === "live") {
+            // A failed exec leaves an interactive shell running; exit closes the --rm terminal.
+            const sent = await hc(["send", "--json", name, "exec " + argv.map(Profiles.quote).join(" ") + " || exit 127"]);
+            if (sent.signal === null && sent.code === 0) return null;
+        }
+        // A timed-out or unreadable start may still have made the terminal; its name is this task's alone.
+        await hc(["kill", "--json", name]);
+        return "engine-failed";
     }
 
     async function writeSpec(file, spec) {
@@ -340,6 +381,7 @@ function create({ directories, engine, backend, profiles = Profiles.TABLE, setti
             if (answer === "ok") { if (reports === before) tui = "busy"; return null; }
             return / reason=busy$/.test(answer) ? "floating-display-busy" : "floating-launch-refused";
         }
+        if (kind === "engine") return showEngine(id, cwd, file);
         const result = await spawn(tmux, ["-S", socket, "new-session", "-d", "-s", "jarvis-" + id, "-c", cwd, "--",
             "python3", path.join(backend, "task-run.py"), "--spec", file], { env: base, input: "" });
         return result.signal === null && result.code === 0 ? null : "tmux-failed";

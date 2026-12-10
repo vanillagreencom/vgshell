@@ -12,7 +12,7 @@ flowchart LR
 
 ## What starts Jarvis
 
-Start at sign-in is off until you turn it on, on Settings under Home. While it is on, VGS asks the Jarvis package to start Jarvis once each time the computer boots, when VGS first starts after you sign in. The package runs Jarvis in a tmux session in your Jarvis home, with the app and account Jarvis last ran with. Provider and key on Settings is Jarvis Voice's: it chooses who answers you in Jarvis Voice, and a change of it, Model or Effort never stops or starts Jarvis.
+Start at sign-in is off until you turn it on, on Settings under Home. While it is on, VGS asks the Jarvis package to start Jarvis once each time the computer boots, when VGS first starts after you sign in. The package uses its configured terminal in your Jarvis home and the app and account Jarvis last ran with. Provider and key on Settings is Jarvis Voice's: it chooses who answers you in Jarvis Voice, and a change of it, Model or Effort never stops or starts Jarvis.
 
 Start on the Jarvis session row of Setup starts Jarvis at any time, with the same choice. In a home where Jarvis has never run, Start first asks which signed-in app Jarvis runs in, once; an API key cannot run Jarvis. Stop on the same row asks first, then stops Jarvis until the next Start or boot. Turning Jarvis off with Enabled leaves Jarvis running.
 

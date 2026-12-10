@@ -4,6 +4,9 @@
 // scripts/fixtures/jarvis/task-agent.py and tmux on a private -S socket, all
 // inside the J09 world. No vendor agent, account, terminal, network or live
 // session. Every signal targets a group this suite recorded, never a name.
+// --engine ABSOLUTE_HC_BINARY also starts two tasks in a scratch engine
+// server whose configured shell is a receipt-writing stand-in, with no tmux
+// on PATH, and stops that server at the end.
 // loads: shell/plugins/vgs.jarvis/backend/* -- the controls read and run the backend files they list
 "use strict";
 const assert = require("node:assert/strict");
@@ -58,7 +61,10 @@ function spawnFixture(file, args, { env, input }) {
 async function inside() {
     const root = process.env.JARVIS_TEST_ROOT;
     process.chdir(root);
+    // The engine run takes tmux off PATH; explicit tmux cases use bootstrap/tmux by path.
+    if (process.argv[3] === "--engine") fs.rmSync(path.join(root, "tools/tmux"));
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8" };
+    const spawnSyncTool = (file, args) => cp.spawnSync(file, args, { encoding: "utf8", timeout: 20000 });
     const Tasks = require(path.join(backend, "Tasks.js"));
     const Router = require(path.join(backend, "ToolRouter.js"));
     const directories = { state: path.join(root, "state/vgshell/jarvis"), runtime: path.join(process.env.XDG_RUNTIME_DIR, "tasks") };
@@ -70,6 +76,18 @@ async function inside() {
     const runners = [];
     const launchers = [];
     let cases = 0, controls = 0, marker = 0;
+
+    const { environment } = require("../shell/plugins/vgs.jarvis/backend/SessionCommand.js");
+    const { load } = require("../bin/lib/qml-library.js");
+    const setup = load(path.join(backend, "../SetupGate.js"), { "qs.Commons 1.0": {} });
+    assert.deepEqual(environment({ HC_TERMINAL_ID: "t7", HC_TERMINAL_SOCKET: "/scratch/terminal.sock", XDG_SESSION_ID: "test-boot" }),
+        { XDG_SESSION_ID: "test-boot" }, "startup clears the source terminal identity and keeps the boot identity");
+    assert.match(setup.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started" }, "main").hint,
+        /a terminal starts Jarvis/, "startup wording names a terminal");
+    const missingEngine = "Jarvis could not start: hc-connect. Check the Jarvis session log.";
+    assert.equal(setup.sessionStart(true, { kind: "answer", state: "failed", reason: "launch-failed", detail: missingEngine }, "main").hint,
+        missingEngine, "the startup row forwards the package's engine refusal");
+    cases += 3;
 
     // Execute the shipped Open and notice owners. The TUI capability
     // returns before launch completion, then delivers its documented result.
@@ -89,6 +107,7 @@ async function inside() {
             ["launch-failed", "tmux", "ok", { code: null, reason: "launcher-failed" }, true],
             ["record-vanished", "tmux", "ok", { code: null, reason: "vanished" }, true],
             ["immediate-refusal", "tmux", "refused: tui=task-view reason=launcher-missing", null, true],
+            ["engine-detach", "engine", "ok", { code: 0, reason: null }, false],
             ["ended-refusal", "not-alive", "ok", null, true],
             ["floating", "floating", "ok", null, false]
         ]) {
@@ -101,7 +120,8 @@ async function inside() {
             vm.runInNewContext(methods + "\ntaskOpened(message);", {
                 shell, locked: false, message: { answer, task }, console: { warn: text => warnings.push(text) }
             }, { filename: serviceFile });
-            assert.deepEqual(calls, answer === "tmux" ? [["task-view", [task]]] : [], name);
+            const tui = { tmux: "task-view", engine: "task-engine-view" }[answer];
+            assert.deepEqual(calls, tui ? [[tui, [task]]] : [], name);
             if (completion !== null) {
                 assert.equal(notices.length, 0, name + ": queued launch is not its outcome");
                 assert.equal(warnings.length, 0, name + ": queued launch is quiet");
@@ -112,7 +132,7 @@ async function inside() {
             assert.equal(warnings.length, failed ? 1 : 0, name);
             if (failed) {
                 assert.equal(notices[0].tone, "danger", name);
-                const reason = completion === null ? answer === "tmux" ? reply : answer
+                const reason = completion === null ? tui ? reply : answer
                     : completion.reason === null ? "exit-" + completion.code : completion.reason;
                 // The smoke diagnostic collector consumes this keyed line.
                 assert.equal(warnings[0], "jarvis: task-open=" + reason + " task=" + task, name);
@@ -120,9 +140,9 @@ async function inside() {
         }
     }
     taskOpenNotices(serviceSource);
-    cases += 8;
+    cases += 9;
     for (const [name, needle, replacement] of [
-        ["completion", '"task-view", [message.task], result => {', '"task-view", [message.task], undefined, result => {'],
+        ["completion", '[message.task], result => {', '[message.task], undefined, result => {'],
         ["exit-failure", "result.code !== 0", "false"],
         ["reason-report", 'result.reason === null ? "exit-" + result.code : result.reason', '"exit-" + result.code'],
         ["detach-quiet", "result.code !== 0", "result.code === 0"],
@@ -141,11 +161,13 @@ async function inside() {
     const viewRuntime = path.join(viewRoot, "runtime");
     fs.mkdirSync(viewBin, { recursive: true });
     fs.mkdirSync(viewRuntime);
-    fs.writeFileSync(path.join(viewBin, "tmux"), `#!/usr/bin/env python3
+    const viewerFixture = `#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["VGS_TEST_TASK_VIEW_LOG"], "w") as output:
     json.dump(sys.argv[1:], output)
-`, { mode: 0o755 });
+`;
+    fs.writeFileSync(path.join(viewBin, "tmux"), viewerFixture, { mode: 0o755 });
+    fs.writeFileSync(path.join(viewBin, "hc"), viewerFixture, { mode: 0o755 });
     const viewFile = path.join(backend, "../tui/task-view.sh");
     const viewSource = fs.readFileSync(viewFile, "utf8");
     function viewer(file) {
@@ -184,6 +206,21 @@ with open(os.environ["VGS_TEST_TASK_VIEW_LOG"], "w") as output:
         fs.writeFileSync(copy, viewSource.replace(needle, replacement));
         assert.throws(() => viewer(copy), assert.AssertionError, "viewer " + name + " must turn red");
         controls++;
+    }
+
+    {
+        const id = "12345678-abcd-1234-abcd-123456789abc";
+        const file = path.join(backend, "../tui/task-engine-view.sh");
+        const environment = { ...env, PATH: viewBin + ":" + env.PATH, VGS_TEST_TASK_VIEW_LOG: viewLog };
+        fs.rmSync(viewLog, { force: true });
+        const result = cp.spawnSync("bash", [file, id], { env: environment, encoding: "utf8", timeout: 10000 });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(JSON.parse(fs.readFileSync(viewLog, "utf8")), ["attach", id.replace(/-/g, "")]);
+        fs.rmSync(viewLog, { force: true });
+        const refused = cp.spawnSync("bash", [file, "-" + id], { env: environment, encoding: "utf8", timeout: 10000 });
+        assert.equal(refused.status, 2);
+        assert.equal(fs.existsSync(viewLog), false, "an invalid ID never reaches hc");
+        cases++;
     }
 
     // Real processes cross exec, a pipe and the producer's lock. Bound each wait.
@@ -248,8 +285,10 @@ with open(os.environ["VGS_TEST_TASK_VIEW_LOG"], "w") as output:
             count: value => seen.counts.push(value), failed: error => seen.failures.push(error.message),
             promptsChanged: value => seen.prompts.push(value),
             accounts: (_agent, reference) => reference,
-            environment: { ...env, XDG_RUNTIME_DIR: path.join(root, "run"), VGSHELL_RUNNER_PID: "1", FIXTURE_SECRET: "x" },
-            lookup: command => command === "fixture-agent" || (command === "tmux" && options.tmuxPresent !== false),
+            environment: { ...env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+                XDG_STATE_HOME: process.env.XDG_STATE_HOME, VGSHELL_RUNNER_PID: "1", FIXTURE_SECRET: "x" },
+            lookup: command => command === "fixture-agent" || (command === "tmux" && options.tmuxPresent !== false)
+                || (command === "hc" && options.hc !== undefined),
             tmux: options.tmux ?? path.join(root, "bootstrap/tmux"),
             clock: { now: () => Date.now() + (options.offset ?? 0), set: setTimeout, clear: clearTimeout },
             processes: { ...Runner.PROCESSES, kill(target, signal) {
@@ -258,6 +297,7 @@ with open(os.environ["VGS_TEST_TASK_VIEW_LOG"], "w") as output:
                 return Runner.PROCESSES.kill(target, signal);
             } },
             spawn: (file, args, spawnOptions) => {
+                if (file === "hc" && options.hc !== undefined) return options.hc(args, spawnOptions);
                 if (args[2] === "has-session") seen.opens.push(args);
                 seen.writes.push(args.slice(3));
                 if (options.beforeWrite) options.beforeWrite(args.slice(3));
@@ -804,6 +844,85 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
         cases++;
     }
 
+    async function engineTasks(modules, run) {
+        const requests = [];
+        const w = world(modules, { terminal: "auto", tmuxPresent: false, hc: async (args, options) => {
+            requests.push(args);
+            return run(args, options);
+        } });
+        try {
+            const active = [];
+            for (const agent of ["fixture", "plain"]) {
+                const answer = await w.start({ agent });
+                assert.equal(answer.outcome, "completed", answer.content);
+                const { task: id, terminal } = answer.result;
+                assert.equal(terminal, "engine", "auto picks hc when available");
+                assert.deepEqual(requests.filter(([verb]) => verb === "run").at(-1),
+                    ["run", "--json", "--bg", "--no-parent", "--rm", "--cwd", cwd, "--name", id.replace(/-/g, ""), "--label", "vgs.task=" + id],
+                    "the engine's shell entry gets no explicit program");
+                active.push((await w.started(answer)).task);
+            }
+            assert.deepEqual(w.seen.display, [], "engine tasks never open the floating TUI");
+            w.runner.tuiState(true);
+            for (const task of active) {
+                assert.equal(readTask(task.id).process.kind, "alive", "both terminals run at once");
+                assert.equal(await w.runner.open(task.id), "engine");
+            }
+            for (const task of active) assert.equal(await w.runner.stop(task.id), "stopped");
+        } finally { w.runner.close(); }
+    }
+
+    function fakeEngine() {
+        const terminals = new Map();
+        return async (args, options) => {
+            const reply = value => ({ code: 0, signal: null, stdout: JSON.stringify(value), stderr: "" });
+            const verb = args[0];
+            if (verb === "run") {
+                const name = args[args.indexOf("--name") + 1];
+                const id = args[args.indexOf("--label") + 1].split("=")[1];
+                const terminal = { name, state: "live", labels: { "vgs.task": id } };
+                terminals.set(name, terminal);
+                return reply(terminal);
+            }
+            if (verb === "send") {
+                const child = cp.spawn("bash", ["-c", args.at(-1)], { env: options.env, stdio: "ignore", detached: true });
+                launchers.push(child);
+                await once(child, "spawn");
+                return reply({ sent: true });
+            }
+            if (verb === "get") return reply(terminals.get(args.at(-1)));
+            assert.fail("unexpected engine request " + verb);
+        };
+    }
+
+    await engineTasks(current, fakeEngine());
+    await control("engine-default-shell", "TaskRunner.js", '"--label", "vgs.task=" + id]',
+        '"--label", "vgs.task=" + id, "bash"]', modules => engineTasks(modules, fakeEngine()));
+    cases++;
+    if (process.argv[3] === "--engine") {
+        assert.equal(spawnSyncTool("bash", ["-c", "command -v tmux"]).status, 1, "tmux is absent from PATH");
+        const config = path.join(process.env.XDG_CONFIG_HOME, "herdr-core");
+        const socket = path.join(process.env.XDG_RUNTIME_DIR, "hc.sock");
+        const shellEntry = path.join(root, "shell-entry");
+        const receipt = path.join(root, "shell-entry-receipt");
+        fs.mkdirSync(config);
+        fs.writeFileSync(shellEntry, '#!/bin/bash\nprintf "shell\\n" >> "$1"\nexec /bin/bash --noprofile --norc\n', { mode: 0o700 });
+        fs.writeFileSync(path.join(config, "config.toml"), `socket = ${JSON.stringify(socket)}\nshell = ${JSON.stringify([shellEntry, receipt])}\nnotes = false\n`);
+        const started = spawnSyncTool("hc", ["server", "start"]);
+        assert.equal(started.status, 0, started.stderr);
+        try {
+            await engineTasks(current, (args, options) => spawnFixture("hc", args, options));
+            assert.equal(fs.readFileSync(receipt, "utf8"), "shell\nshell\n");
+            const listing = spawnSyncTool("hc", ["ls", "--json"]);
+            assert.equal(listing.status, 0, listing.stderr);
+            assert.equal(JSON.parse(listing.stdout).terminals.length, 0, "the engine has no live task terminals after Stop");
+            console.log("test-jarvis-task-runner: two scratch engine tasks used the configured shell and stopped with no tmux on PATH");
+        } finally {
+            const ended = spawnSyncTool("hc", ["server", "stop"]);
+            assert.equal(ended.status, 0, ended.stderr);
+        }
+    }
+
     // Launch refusals: before a record where the start is refused, and a lost
     // record with no spec left behind where the launch itself failed.
     async function refused(options, args, reason, release, record) {
@@ -830,6 +949,24 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
     await refused({ answer: "refused: tui=task reason=busy" }, { agent: "fixture" }, "task-floating-display-busy", undefined, true);
     await refused({ answer: "refused: tui=task reason=launcher-missing" }, {}, "task-floating-launch-refused", undefined, true);
     await refused({ terminal: "tmux", tmux: path.join(root, "tools/false") }, { agent: "fixture" }, "task-tmux-failed", undefined, true);
+    async function engineLostStart(modules) {
+        const requests = [];
+        const w = world(modules, { terminal: "auto", tmuxPresent: false, hc: async args => {
+            requests.push(args);
+            return args[0] === "run" ? { code: null, signal: "SIGKILL", stdout: "", stderr: "" }
+                : { code: 0, signal: null, stdout: "{}", stderr: "" };
+        } });
+        try {
+            const answer = await w.start({ agent: "fixture" });
+            assert.equal(answer.outcome, "failed");
+            assert.equal(answer.result.reason, "task-engine-failed");
+            const name = requests[0][requests[0].indexOf("--name") + 1];
+            assert.deepEqual(requests.slice(1), [["kill", "--json", name]], "a timed-out start closes the terminal it may have made");
+        } finally { w.runner.close(); }
+    }
+    await engineLostStart(current);
+    await control("engine-lost-start", "TaskRunner.js", 'await hc(["kill", "--json", name]);', "", engineLostStart);
+    cases++;
     {
         const w = world(current, { terminal: "auto", tmuxPresent: false });
         const { task } = await w.started(await w.start({}));
@@ -840,6 +977,16 @@ const answer = spawnFixture("python3", ["-I", "-c", "import os; os._exit(23)"],
         const router = Router.create({ session: {}, state: () => ({}), dispatch() {}, context: () => ({}), audit: {}, result() {} });
         assert.doesNotThrow(() => router.register("task", w.runner.executor(() => "send")));
         assert.throws(() => w.runner.executor(null), { message: "jarvis: task=release-port" });
+        w.runner.close();
+        cases++;
+    }
+    {
+        const w = world(current, { terminal: "floating", tmuxPresent: false,
+            hc: () => assert.fail("explicit floating starts no engine terminal") });
+        const { task } = await w.started(await w.start({}));
+        assert.equal(w.seen.display.length, 1, "explicit floating opens the floating TUI with hc installed");
+        assert.equal(await w.runner.stop(task.id), "stopped");
+        await w.seen.launchers[0].closed;
         w.runner.close();
         cases++;
     }
@@ -1079,14 +1226,19 @@ function main() {
     fs.mkdirSync(parent, { recursive: true });
     const root = fs.realpathSync(fs.mkdtempSync(path.join(parent, "jr-")));
     try {
+        const engine = process.argv[2] === "--engine" ? process.argv[3] : undefined;
+        assert.ok(process.argv.length === 2 || process.argv.length === 4 && engine && path.isAbsolute(engine),
+            "expected --engine ABSOLUTE_HC_BINARY");
         const standins = path.join(root, "standins");
         fs.mkdirSync(standins);
         fs.copyFileSync(path.join(tree, "scripts/fixtures/jarvis/task-agent.py"), path.join(standins, "fixture-agent"));
         fs.chmodSync(path.join(standins, "fixture-agent"), 0o755);
         fs.writeFileSync(path.join(standins, "codex"), codexFixture, { mode: 0o755 });
+        if (engine) fs.copyFileSync(engine, path.join(standins, "hc"));
         const result = cp.spawnSync("/bin/bash", [path.join(tree, "scripts/lib/jarvis-env.sh"), standins,
-            "--", "node", __filename, "--inside"], {
-            env: { PATH: "/usr/bin:/bin", HOME: root, JARVIS_TEST_SCRATCH_ROOT: root },
+            "--", "node", __filename, "--inside", ...(engine ? ["--engine"] : [])], {
+            env: { PATH: "/usr/bin:/bin", HOME: root, JARVIS_TEST_SCRATCH_ROOT: root,
+                ...(engine ? { XDG_RUNTIME_DIR: parent } : {}) },
             encoding: "utf8", timeout: 300000
         });
         process.stdout.write(result.stdout || "");

@@ -909,7 +909,7 @@ Item {
 
     // The console is the one mapped client of the shell's app-id,
     // `org.vgs.shell`, titled with this plugin's name, as the window host
-    // titles it (vgs.settings Window.fitWindow reads its own the same way),
+    // titles it,
     // and on the screen as the compositor's onScreen judges it: a console
     // on a workspace no output shows covers nothing. A reply behind a newer
     // read, including a changed hold or a hidden bubble, sets nothing.
@@ -1304,8 +1304,9 @@ Item {
 
     function taskOpened(message) {
         if (locked) return;
-        if (message.answer === "tmux") {
-            const reply = shell.tui.run("task-view", [message.task], result => {
+        if (message.answer === "tmux" || message.answer === "engine") {
+            const view = message.answer === "engine" ? "task-engine-view" : "task-view";
+            const reply = shell.tui.run(view, [message.task], result => {
                 if (result.code !== 0 || result.reason !== null)
                     taskOpenFailed(message.task, result.reason === null ? "exit-" + result.code : result.reason);
             });
