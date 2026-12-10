@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -568,12 +569,35 @@ def failure_cause(error, stage):
         return "disk"
     text = str(error)
     for prefix, cause in (("setup=busy", "busy"), ("disk=", "disk"), ("gpu=unavailable", "unavailable"),
-                          ("tier=unknown", "refused"), ("download=hash-mismatch", "download")):
+                          ("tier=unknown", "refused"), ("wheel=unsupported", "refused"),
+                          ("download=hash-mismatch", "download")):
         if text.startswith(prefix):
             return cause
     if isinstance(error, ChildFailed):
         return {"runtime": "download", "download": "download", "probe": "probe"}.get(stage, "other")
     return "other"
+
+
+def missing_arm_wheel(lock, included=None):
+    """Name the first pin that lacks a verified ARM64 wheel in this lock."""
+    for line in lock.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if included is not None and line == f"-r {included.name}":
+            missing = missing_arm_wheel(included)
+            if missing is not None:
+                return missing
+            continue
+        requirement, _, platforms = line.partition(" # wheels: ")
+        pin, *hashes = requirement.split()
+        # The lock lists one platform per SHA256. A single hash covers both
+        # architectures only when its PyPI wheel has the any platform tag.
+        platforms = platforms.split()
+        if (platforms not in (["any"], ["x86_64", "aarch64"]) or len(hashes) != len(platforms)
+                or len(set(hashes)) != len(hashes)
+                or not all(re.fullmatch(r"--hash=sha256:[0-9a-f]{64}", item) for item in hashes)):
+            return pin.split("==", 1)[0]
+    return None
 
 
 def install(judge, state, data, tier, reading, progress):
@@ -593,6 +617,22 @@ def install(judge, state, data, tier, reading, progress):
             raise ValueError(f"gpu=unavailable tier={tier}\n"
                              "This model needs an NVIDIA graphics card, which this computer does not have. "
                              "Under Local voice on the Jarvis page, choose a model that runs on any computer.")
+        shared_lock = HERE / "requirements-local.lock"
+        requirements = HERE / "requirements-local-cpu.lock" if provider == "cpu" else shared_lock
+        wheel = value["runtimes"]["sherpa-onnx"]["cudaWheel"]
+        abi = wheel["python"]
+        if os.uname().machine == "aarch64":
+            missing = missing_arm_wheel(requirements, shared_lock if provider == "cpu" else None)
+            if missing is None and provider == "cuda":
+                # Wheel filenames end in the platform tag or dot-separated tags.
+                # https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/
+                tags = urlparse(wheel["url"]).path.removesuffix(".whl").rsplit("-", 1)[-1].split(".")
+                if not any(tag.endswith("_aarch64") for tag in tags):
+                    missing = "sherpa-onnx"
+            if missing is not None:
+                raise Unmet(f"wheel=unsupported package={missing}\n"
+                            f"Local voice setup did not start because {missing} has no pinned wheel "
+                            f"for Python {abi} on Linux ARM64.")
         data.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Loads lock DATA itself (D107: remove the old lock file in place).
         (data / "local-load.lock").unlink(missing_ok=True)
@@ -612,18 +652,14 @@ def install(judge, state, data, tier, reading, progress):
             remove_runtime(data, ("venv", "requirements-cuda.lock"))
             models.mkdir(mode=0o700, exist_ok=True)
             python = data / "venv/bin/python"
-            abi = value["runtimes"]["sherpa-onnx"]["cudaWheel"]["python"]
             progress["stage"] = "runtime"
             print("jarvis-setup: step=runtime", flush=True)
             print("Preparing the tools for local voice", flush=True)
             command(["uv", "--no-config", "venv", "--managed-python", "--python", abi,
                      str(data / "venv")], data, log=log)
-            if provider == "cpu":
-                requirements = HERE / "requirements-local-cpu.lock"
-            else:
-                wheel = value["runtimes"]["sherpa-onnx"]["cudaWheel"]
+            if provider == "cuda":
                 requirements = data / "requirements-cuda.lock"
-                requirements.write_text((HERE / "requirements-local.lock").read_text() +
+                requirements.write_text(shared_lock.read_text() +
                     f"\nsherpa-onnx @ {wheel['url']} --hash=sha256:{wheel['sha256']}\n")
             command(["uv", "--no-config", "pip", "sync", "--python", str(python),
                      "--require-hashes", "--only-binary", ":all:", str(requirements)], data, log=log)

@@ -54,6 +54,9 @@ class Setup(unittest.TestCase):
         self.root = Path(scratch.name).resolve()
         self.plugin = self.root / "plugin"
         shutil.copytree(PLUGIN, self.plugin)
+        # The default fixture runs the x86_64 CUDA tier. The ARM64 cases
+        # switch the architecture in their disposable copies.
+        self.mutant("os.uname().machine", repr("x86_64"))
         self.home = self.root / "home"
         self.home.mkdir()
         self.state = self.root / "state/vgshell/jarvis"
@@ -762,6 +765,49 @@ esac
                     '"--only-binary", ":all:", str(requirements)')
         self.install(1)
         self.not_ready()
+
+    def test_arm64_small_uses_shipped_locks(self):
+        self.mutant("if 'x86_64' ==", "if 'aarch64' ==")
+        self.install()
+        self.ready()
+        sync, = [call for call in self.calls() if call[:4] == ["uv", "--no-config", "pip", "sync"]]
+        self.assertEqual(sync[-4:], ["--require-hashes", "--only-binary", ":all:",
+                                    str(self.plugin / "requirements-local-cpu.lock")])
+
+    def test_arm64_refuses_missing_wheel_before_installing(self):
+        self.mutant("if 'x86_64' ==", "if 'aarch64' ==")
+        self.install()
+        old_load_lock = self.data / "local-load.lock"
+        old_load_lock.touch()
+        retained = {path: path.read_bytes() for path in (old_load_lock, self.state / "local-ready.json",
+                                                         self.data / "venv/installed")}
+        cases = [("requirements-local.lock", "protobuf", "x86_64 aarch64"),
+                 ("requirements-local-cpu.lock", "sherpa-onnx-core", "x86_64"),
+                 (None, "sherpa-onnx", None)]
+        for filename, package, platforms in cases:
+            with self.subTest(package=package):
+                if filename is not None:
+                    lock = self.plugin / filename
+                    original = lock.read_text()
+                    two_hashes = (rf"(?m)^({package}==\S+ --hash=sha256:[0-9a-f]{{64}})"
+                                  r" --hash=sha256:[0-9a-f]{64} # wheels: x86_64 aarch64$")
+                    new, count = re.subn(two_hashes, rf"\1 # wheels: {platforms}", original)
+                    self.assertEqual(count, 1)
+                    lock.write_text(new)
+                else:
+                    self.config["tier"] = "large"
+                    self.write_config()
+                self.reset_calls()
+                result = self.install(69)
+                self.assertIn(f"wheel=unsupported package={package}", result.stderr)
+                self.assertIn(f"{package} has no pinned wheel for Python 3.12 on Linux ARM64.",
+                              result.stderr)
+                self.assertEqual([call[0] for call in self.calls()], ["nvidia-smi"])
+                self.assertEqual({path: path.read_bytes() for path in retained}, retained)
+                failure = json.loads((self.state / "local-setup-failed.json").read_text())
+                self.assertEqual(failure["cause"], "refused")
+                if filename is not None:
+                    lock.write_text(original)
 
     def test_cancel_and_retry(self):
         self.install()
@@ -1974,7 +2020,8 @@ else if (!["describe", "install"].includes(verb)) process.exitCode = 2;
         for line in lines:
             if not line or line.startswith(("#", "-r ")):
                 continue
-            match = re.fullmatch(r"([a-z0-9-]+)==([0-9.]+) --hash=sha256:([a-f0-9]{64})", line)
+            pin = line.partition(" #")[0]
+            match = re.fullmatch(r"([a-z0-9-]+)==([0-9.]+)(?: --hash=sha256:[a-f0-9]{64})+", pin)
             self.assertIsNotNone(match, line)
             self.assertNotIn(match[1], pins)
             pins[match[1]] = match[2]
