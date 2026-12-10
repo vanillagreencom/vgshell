@@ -502,7 +502,7 @@ Item {
             jarvisConsole.tab = 1;
             wait(0);
             const card = what => askRow(jarvisConsole, what.slice("Choose ".length));
-            const links = message => collect(message, n => n instanceof LinkText && n.visible && n.text === n.link, []);
+            const links = message => collect(message, n => n instanceof IconButton && n.visible, []);
             const linked = card("Choose linked");
             for (const [what, state] of [["Choose unposted", linked.stateText], ["Choose resting", "Snoozed"]]) {
                 const message = card(what);
@@ -512,11 +512,36 @@ Item {
                 compare(message.stateText, state);
                 compare(JSON.stringify(message.actions), JSON.stringify(linked.actions));
             }
-            compare(links(linked).map(n => n.text), [link.label]);
-            linked.sourceActivated();
-            compare(opened.length, 1, "the linked card opens its link");
-            verify(JSON.stringify(opened[0]).indexOf(link.url) !== -1);
+            const buttons = links(linked);
+            compare(buttons.map(n => n.label), ["Open Original thread"]);
+            verify(renderedFrame(buttons[0]));
+            mouseClick(buttons[0]);
+            compare(opened, [["gio", "open", link.url]]);
             jarvisConsole.snoozedExpanded = false;
+        }
+
+        function test_short_linked_question_reaches_source_without_expanding() {
+            const row = ask("short", "Choose the cover");
+            const opened = showAsks(jarvisConsole, [row]);
+            const card = askCard(jarvisConsole, row.id);
+            const message = askRow(jarvisConsole, row.id);
+            const question = askText(message);
+            compare(message.stateText, "");
+            compare(question.plain, row.what);
+            compare(question.links.length, 0, "a short question offers no More..");
+            tryVerify(() => message.actionAt(2) != null);
+            compare([0, 1, 2].map(index => message.actionAt(index).text), ["Reply", "Mark done", "Snooze"]);
+            const source = collect(card, n => n instanceof IconButton && n.visible, [])[0];
+            verify(source !== undefined);
+            compare(source.label, "Open Slack thread");
+            const refresh = collect(jarvisConsole, n => n instanceof IconButton && n.visible && n.label === "Refresh", [])[0];
+            verify(refresh !== undefined);
+            refresh.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Tab);
+            verify(source.activeFocus, "Tab goes from Refresh to the question's source");
+            keyClick(Qt.Key_Return);
+            compare(opened, [["gio", "open", row.link.url]]);
+            verify(!card.open, "opening the source leaves the question collapsed");
         }
 
         function test_approval_instruction_stays_visible_after_snoozing() {
@@ -549,9 +574,12 @@ Item {
                     keyClick(Qt.Key_Return);
                     verify(jarvisConsole.snoozedExpanded);
                 }
-                const card = () => collect(jarvisConsole, n => n instanceof MessageRow && n.linkText === ask.link.label && n.visible, [])[0];
+                const card = () => askRow(jarvisConsole, row.id);
                 tryVerify(() => card() !== undefined);
                 const message = card();
+                const source = collect(message, n => n instanceof IconButton && n.visible, [])[0];
+                verify(source !== undefined);
+                compare(source.label, "Open Slack thread");
                 // Closed, the row reads the question's first line whole,
                 // with no mark and no address, and a More.. link a no-break
                 // space after it.
@@ -567,6 +595,12 @@ Item {
                 const less = collect(message, n => n instanceof RowAction && n.text === "Show less" && n.visible, [])[0];
                 verify(less !== undefined);
                 tryCompare(less, "activeFocus", true, 1000, "the focus moves from the More.. link that went");
+                keyClick(Qt.Key_Tab);
+                verify(source.activeFocus, "the source follows Show less");
+                keyClick(Qt.Key_Return);
+                compare(opened.pop(), ["gio", "open", ask.link.url]);
+                keyClick(Qt.Key_Backtab);
+                verify(less.activeFocus);
                 keyClick(Qt.Key_Return);
                 compare(question.plain, preview + "\u00a0More..");
                 tryCompare(question, "activeFocus", true, 1000, "Show less returns the focus to the question");
@@ -580,11 +614,6 @@ Item {
                 tryCompare(question, "activeFocus", true, 1000);
                 compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
-                verify(message.linkControl.visible);
-                compare(displayedText(message.linkControl), ask.link.label);
-                message.linkControl.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_Return);
-                verify(opened.length === 1 && opened.pop().includes(ask.link.url), "the link opens the original thread");
                 tryVerify(() => message.actionAt(0) != null);
                 const reply = message.actionAt(0);
                 verify(reply.visible && reply.text === "Reply");

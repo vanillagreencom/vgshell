@@ -206,10 +206,10 @@ jarvis_asks_ui_path() {
   expect_poll "Reply closes only after its canonical answer" closed jarvis_asks_editing
   expect_poll "Reply reaches the package once" 1 jarvis_asks_calls reply count
   expect "Reply preserves its original-thread text through stdin" '"Answer from Needs you"' jarvis_asks_call_text reply
-  jarvis_asks_action "Review the console design" Done || fail "claiming Done for the tracker ask failed"
+  jarvis_asks_action "Review the console design" "Mark done" || fail "claiming Mark done for the tracker ask failed"
   expect_poll "Done shows canonical checking" checking jarvis_asks_read row tracker-design
   expect_poll "Done keeps the canonical unread count until verified" 3 jarvis_asks_badge
-  jarvis_asks_action "Approve the update on px13" Later || fail "opening the fleet ask's Later failed"
+  jarvis_asks_action "Approve the update on px13" Snooze || fail "opening the fleet ask's Snooze failed"
   expect_poll "Later opens its date editor" '"later"' jarvis_asks_editor
   expect_poll "Later focuses its date field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
   type_keys -k Down || fail "opening Later's calendar by keyboard failed"

@@ -103,7 +103,7 @@ FocusScope {
     }
     function askActions(row) {
         return ["reply", "done", "later"].map(action => ({ id: action,
-            label: action === "reply" ? "Reply" : action === "done" ? "Done" : "Later",
+            label: action === "reply" ? "Reply" : action === "done" ? "Mark done" : "Snooze",
             disabledReason: pendingAsk !== "" ? "Wait for the current ask action to finish."
                 : unconfirmedRequest !== null ? "Retry your previous ask action first."
                 : row.actions[action].allowed ? "" : row.actions[action].reason }));
@@ -214,7 +214,7 @@ FocusScope {
         onActivated: words => { if (words === "More..") moreActivated(); }
         onAddressActivated: url => root.openAskLink(url)
     }
-    // One ask card's question and instruction, in MessageRow's body.
+    // One ask card's question, instruction and source, in MessageRow's body.
     // Closed, the card shows the question's first line; open, the whole
     // question with Show less under it. CARD holds `open` and is kept per
     // ask id (ScriptModel), so an open ask stays open across a refresh. The
@@ -222,51 +222,69 @@ FocusScope {
     // focus moves with it.
     // Accessible carries expandable and expanded, as a disclosure button's
     // state: https://doc.qt.io/qt-6/qml-qtquick-accessible.html
-    component AskBody: Column {
+    component AskBody: Item {
         id: askBody
         property var card: null
         readonly property var ask: card !== null && card.live ? card.ask : null
         readonly property bool open: card !== null && card.open
+        readonly property var link: ask === null ? null : ask.link
         width: parent ? parent.width : 0
-        spacing: Theme.row.lineGap
-        AskText {
-            id: question
-            width: parent.width
-            role: askBody.open ? "body" : "bodyStrong"
-            question: askBody.ask === null ? "" : askBody.ask.what
-            summary: !askBody.open
-            onMoreActivated: {
-                const reason = visualFocus ? focusReason : -1;
-                askBody.card.open = true;
-                if (reason !== -1) Qt.callLater(() => less.forceActiveFocus(reason));
+        implicitHeight: Math.max(body.implicitHeight, sourceButton.visible ? sourceButton.y + sourceButton.height : 0)
+        Column {
+            id: body
+            width: askBody.width
+            spacing: Theme.row.lineGap
+            topPadding: sourceButton.visible ? Math.max(0, (sourceButton.height - Theme.bodyLineBox) / 2) : 0
+            AskText {
+                id: question
+                width: Math.max(0, body.width - (sourceButton.visible ? sourceButton.width + Theme.stack.inline : 0))
+                role: askBody.open ? "body" : "bodyStrong"
+                question: askBody.ask === null ? "" : askBody.ask.what
+                summary: !askBody.open
+                onMoreActivated: {
+                    const reason = visualFocus ? focusReason : -1;
+                    askBody.card.open = true;
+                    if (reason !== -1) Qt.callLater(() => less.forceActiveFocus(reason));
+                }
+            }
+            RowAction {
+                id: less
+                visible: askBody.open
+                text: "Show less"
+                Accessible.expandable: true
+                Accessible.expanded: true
+                onClicked: {
+                    const reason = visualFocus ? focusReason : -1;
+                    askBody.card.open = false;
+                    // The rebuilt summary selects its first link, which can be
+                    // a web link, so More.., the last link and the only one
+                    // with no address, takes the selection.
+                    if (reason !== -1) Qt.callLater(() => {
+                        const more = question.links.length - 1;
+                        if (more >= 0 && question.links[more].url === "") question.currentLink = more;
+                        question.forceActiveFocus(reason);
+                    });
+                }
+            }
+            Label {
+                visible: text !== ""
+                width: parent.width
+                role: "body"
+                text: askBody.ask === null || askBody.ask.statusText === undefined ? "" : askBody.ask.statusText
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
             }
         }
-        RowAction {
-            id: less
-            visible: askBody.open
-            text: "Show less"
-            Accessible.expandable: true
-            Accessible.expanded: true
-            onClicked: {
-                const reason = visualFocus ? focusReason : -1;
-                askBody.card.open = false;
-                // The rebuilt summary selects its first link, which can be
-                // a web link, so More.., the last link and the only one
-                // with no address, takes the selection.
-                if (reason !== -1) Qt.callLater(() => {
-                    const more = question.links.length - 1;
-                    if (more >= 0 && question.links[more].url === "") question.currentLink = more;
-                    question.forceActiveFocus(reason);
-                });
-            }
-        }
-        Label {
-            visible: text !== ""
-            width: parent.width
-            role: "body"
-            text: askBody.ask === null || askBody.ask.statusText === undefined ? "" : askBody.ask.statusText
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
+        // Keep the source after Show less in Qt Quick's child-order Tab chain.
+        IconButton {
+            id: sourceButton
+            visible: askBody.link !== null
+            anchors.right: parent.right
+            y: Math.max(0, (Theme.bodyLineBox - height) / 2)
+            size: "sm"
+            iconName: "external-link"
+            label: askBody.link === null ? "Open source" : "Open " + askBody.link.label
+            onClicked: root.openAskLink(askBody.link.url)
         }
     }
     // The one sentence for the ask and the action a pending or unconfirmed
@@ -284,7 +302,7 @@ FocusScope {
         const until = when(Date.parse(request.until));
         return sending ? "Snoozing " + what + " until " + until + "." : "Jarvis has not confirmed your snooze of " + what + " until " + until + ".";
     }
-    function askState(row) { return row.state === "checking" ? "Checking…" : row.state === "snoozed" ? "Snoozed" : row.kind === "fleet-approval" ? "Fleet approval" : row.kind === "tracker-item" ? "Your approval" : "Needs reply"; }
+    function askState(row) { return row.state === "checking" ? "Checking…" : row.state === "snoozed" ? "Snoozed" : row.kind === "fleet-approval" ? "Fleet approval" : row.kind === "tracker-item" ? "Your approval" : ""; }
     function problemAction(row) {
         if (row.settings) root.shell.surfaces.openPage("vgs.jarvis", "Settings");
         else { root.tab = 0; Qt.callLater(() => root.composerFocus.forceActiveFocus()); }
@@ -1209,11 +1227,9 @@ FocusScope {
                                 sender: activeCard.live ? activeCard.ask.askedBy.name : ""
                                 timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
                                 bodyComponent: activeBody
-                                linkText: activeCard.live && activeCard.ask.link !== null ? activeCard.ask.link.label : ""
                                 stateText: activeCard.live ? root.askState(activeCard.ask) : ""
                                 stateTone: activeCard.live && activeCard.ask.state === "checking" ? "info" : "warning"
                                 actions: activeCard.live ? root.askActions(activeCard.ask) : []
-                                onSourceActivated: if (activeCard.live && activeCard.ask.link !== null) root.openAskLink(activeCard.ask.link.url)
                                 onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
                             }
                             Component {
@@ -1242,10 +1258,8 @@ FocusScope {
                                 sender: snoozedCard.live ? snoozedCard.ask.askedBy.name : ""
                                 timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
                                 bodyComponent: snoozedBody
-                                linkText: snoozedCard.live && snoozedCard.ask.link !== null ? snoozedCard.ask.link.label : ""
                                 stateText: "Snoozed"
                                 actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
-                                onSourceActivated: if (snoozedCard.live && snoozedCard.ask.link !== null) root.openAskLink(snoozedCard.ask.link.url)
                                 onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
                             }
                             Component {
@@ -1574,7 +1588,7 @@ FocusScope {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width - 2 * Theme.dialog.margin)
             availableHeight: parent.height - 2 * Theme.dialog.margin
-            title: root.editingAction === "reply" ? "Reply to " + (root.editingAsk === null ? "" : root.editingAsk.askedBy.name) : "Show this ask later"
+            title: root.editingAction === "reply" ? "Reply to " + (root.editingAsk === null ? "" : root.editingAsk.askedBy.name) : "Snooze this question"
             initialFocus: root.editingAction === "reply" ? replyField : laterDate.input
             // The question's links, then its scroll stop while it overflows,
             // so a keyboard reaches all of a long question.

@@ -124,10 +124,10 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "the bar badge shows the same three asks" 3 jarvis_asks_badge
   park_pointer
   take_posed "jarvis-console-$1-needs-you"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Later >/dev/null || fail "revealing the fleet row actions failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Snooze >/dev/null || fail "revealing the fleet row actions failed"
   park_pointer
   take_posed "jarvis-console-$1-needs-you-bottom"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" Button Later >/dev/null || fail "revealing the tracker-item ask failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" Button Snooze >/dev/null || fail "revealing the tracker-item ask failed"
   expect_poll "the tracker-item ask stands open at rest" tracker-item:open jarvis_console_ask_kind "Review the console design"
   take "jarvis-console-$1-needs-you-tracker"
   ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top failed"
@@ -141,7 +141,7 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "the state image includes its snoozed asks" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
   park_pointer
   take_posed "jarvis-console-$1-needs-you-states"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Later >/dev/null || fail "revealing the snoozed date and actions failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Snooze >/dev/null || fail "revealing the snoozed date and actions failed"
   expect_poll "the scrolled snoozed image retains count two" 2 jarvis_asks_badge
   park_pointer
   take_posed "jarvis-console-$1-needs-you-states-bottom"
@@ -195,7 +195,7 @@ jarvis_console_ask_dialog_sheets() { # MODE
   expect_poll "Cancel closes Reply without submitting it" closed jarvis_asks_editing
   expect "the cancelled Reply sends no package action" 0 jarvis_asks_calls reply count
 
-  jarvis_asks_action "Approve the update on px13" Later || fail "opening the Later dialog for images failed"
+  jarvis_asks_action "Approve the update on px13" Snooze || fail "opening the Snooze dialog for images failed"
   expect_poll "the Later dialog opens its date editor" '"later"' jarvis_asks_editor
   expect_poll "the Later date field has keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis DateField
   type_keys -k Down || fail "opening the Later calendar for its image failed"
