@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The product validation manifest, run explicitly rather than by git hooks.
 #
-# Usage: scripts/validate [AREA] [--changed BASE | --full] [--list] [--skip-unprepared]
+# Usage: scripts/validate [AREA] [--changed BASE | --full] [--list] [--skip-unprepared] [--keep-going]
 #        scripts/validate --prepare-catalog-inputs
 #        scripts/validate package|nix --input-hash
 #   --input-hash prints the SHA256 of the area's declared repository inputs
@@ -149,6 +149,11 @@
 #   `changed-base=missing-or-repeated` or `scope=conflicting-or-repeated`,
 #   or an invalid VGS_VALIDATE_JOBS, `validate: refused: jobs=<value>`,
 #   or a row's invalid weight, `validate: refused: weight=<value> row=<label>`.
+# A failed nested smoke stops after the first failed row's restoration.
+# --full and --keep-going preserve continuation after nested smoke failures.
+# The failed verdict names failed and unreached smoke rows in
+# `validate: smoke-failed=` and `validate: smoke-unreached=` in smoke order.
+# `validate: not-run reason=nested-smoke-failed row=` names later table rows.
 # A run that prints its verdict line, `validate: ok`, `validate: failed=` or
 #   `validate: status=not-measured skipped=`, prints
 #   `validate: lanes=<area> selection=<value>` after it, the line
@@ -156,7 +161,7 @@
 #   out no row of its area, all when the changed paths, the text-only filter or the
 #   rebased scope stood rows down or its rows were handed
 #   VGS_VALIDATE_CHANGED, and subset when --skip-unprepared left out a row
-#   or a failure stopped the run before nested smoke. A reused row counts
+#   or a failure stopped the run before or during nested smoke. A reused row counts
 #   as run. A `validate: row-records=` line
 #   from the exit trap can follow it, and --record then reads that run as
 #   unreported.
@@ -221,6 +226,7 @@ list_only=false
 full_scope=false
 input_hash=false
 skip_unprepared=false
+keep_going=false
 unselected=false
 catalog_prepare_only=false
 catalog_listings=""
@@ -247,6 +253,7 @@ while [[ $# -gt 0 ]]; do
     --list) list_only=true; shift ;;
     --input-hash) input_hash=true; shift ;;
     --skip-unprepared) skip_unprepared=true; shift ;;
+    --keep-going) keep_going=true; shift ;;
     *)
       if [[ $area_given == true ]]; then
         printf 'validate: refused: extra-argument=%s\none area per call\n' "$1" >&2; exit 2
@@ -259,11 +266,13 @@ case "$area" in
   *) printf 'validate: refused: area=%s\n' "$area" >&2; exit 2 ;;
 esac
 if [[ $input_hash == true ]]; then
-  if [[ $area != package && $area != nix ]] || [[ $full_scope == true || -n $change_base || $list_only == true || $skip_unprepared == true ]]; then
+  if [[ $area != package && $area != nix ]] || [[ $full_scope == true || -n $change_base || $list_only == true || $skip_unprepared == true || $keep_going == true ]]; then
     echo 'validate: refused: input-hash=requires-package-or-nix-only' >&2; exit 2
   fi
   full_scope=true
 fi
+smoke_fail_fast=false
+[[ $full_scope == true || $keep_going == true ]] || smoke_fail_fast=true
 # The core count bounds the weight of the rows in flight. nproc reads the
 # CPU affinity and a cgroup v2 CPU quota, and OMP_NUM_THREADS sets its
 # answer (coreutils, `info coreutils 'nproc invocation'`), which the
@@ -408,6 +417,7 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
       ((packaging_status == 0)) || exit "$packaging_status"
       # Graphical runners own their output declarations before world entry.
       if [[ $1 == scripts/qml-smoke.sh ]]; then
+        [[ $smoke_fail_fast == false ]] || set -- "$@" --fail-fast
         VGS_OPEN_SPLIT_PATHS="$open_split_paths" VGS_OPEN_SPLIT_BASE="$open_split_base" "$@"
       else
         "$@"
@@ -812,7 +822,7 @@ rows=(
   "repo|markdown references and source citations|md_refs_check|"
   "tools|document byte ceilings|doc_limits_check|*.md docs/* tools/doc-limits-excludes kendex.settings.toml .kendex/settings.toml .kendex-generated.json .agents/skills/doc-limits/scripts/* .agents/skills/commit-guards/scripts/lib/generated-paths.sh .agents/skills/commit-guards/scripts/lib/messages.sh||the document judge reads its settings and enumerates the selected files"
   # Product boot is proved by the nested smoke core rows.
-  "tools|validate self-check controls|scripts/test-validate.sh|%weight=all .agents/skills/commit-guards/scripts/*||the controls copy validate and its support files into scratch repositories"
+  "tools|validate self-check controls|scripts/test-validate.sh|%weight=all .agents/skills/commit-guards/scripts/* scripts/qml-smoke.sh scripts/smoke/verdict.sh||the controls copy validate, the smoke driver and support files into scratch repositories"
   "tools|theme package judge controls|node scripts/test-vgshell-theme-judge.js|"
   "unit|Keyboard UI contracts|scripts/test-keyboard-ui.sh|%weight=2 shell/plugins/vgs.keyboard/* scripts/fixtures/keyboard-ui/* scripts/qml-tests/stand-ins/* shell/Ui/* shell/Commons/* shell/Core/* shell/assets/* shell/shell.qml||the unit runner prepares the QML fixture world and the UI modules it loads"
   "unit|qml unit tests|scripts/qml-unit.sh|%weight=2 shell/Ui/* shell/plugins/vgs.bluetooth/PairLine.qml shell/plugins/vgs.clock/manifest.json shell/Commons/* shell/Core/Config.qml shell/Core/PluginStatus.qml shell/Core/TuiRecords.qml shell/Core/ThemeRunner.qml shell/Core/SessionLock.qml shell/Core/ShortcutRegistry.qml shell/Core/KeyCapture.qml shell/Core/HyprlandLayer.qml shell/Core/HyprlandState.qml shell/Core/HyprlandState.js shell/Core/HyprctlReader.qml shell/Core/Dispatch.js shell/Core/PluginLogic.js shell/Core/ConfigLogic.js shell/Core/Pads.js shell/Core/PackageManagers.js shell/Core/PackageReview.js shell/Core/HyprlandLayer.js shell/assets/* scripts/qml-tests/* shell/plugins/vgs.updates/* shell/plugins/vgs.tailscale/* shell/plugins/vgs.google-drive/Service.qml shell/plugins/vgs.google-drive/RunnerClient.qml shell/plugins/vgs.google-drive/GoogleDriveLogic.js shell/plugins/vgs.google-drive/Panel.qml shell/plugins/vgs.sysmon/* shell/plugins/vgs.traffic/* shell/plugins/vgs.notifications/* shell/plugins/vgs.themes/* shell/plugins/vgs.launcher/* shell/plugins/vgs.settings/* shell/plugins/vgs.displays/* shell/plugins/vgs.automations/* shell/plugins/vgs.local-sync/* shell/plugins/vgs.jarvis/Widget.qml shell/plugins/vgs.jarvis/Console.qml shell/plugins/vgs.jarvis/WidgetView.js shell/plugins/vgs.jarvis/Session.js shell/plugins/vgs.jarvis/Service.qml shell/plugins/vgs.jarvis/Conversation.js shell/plugins/vgs.jarvis/Bubble.qml shell/plugins/vgs.jarvis/Words.qml shell/plugins/vgs.jarvis/ParticleOrb.qml shell/plugins/vgs.jarvis/Appearance.js shell/plugins/vgs.jarvis/shaders/* shell/plugins/vgs.jarvis/manifest.json shell/plugins/vgs.jarvis/LocalTier.qml shell/plugins/vgs.jarvis/CloneRuntime.qml shell/plugins/vgs.jarvis/BrowserRuntime.qml shell/plugins/vgs.jarvis/FleetRuntime.qml shell/plugins/vgs.jarvis/SessionStart.qml shell/plugins/vgs.jarvis/Keys.qml shell/plugins/vgs.jarvis/LocalRuntime.qml shell/plugins/vgs.jarvis/SetupGate.js shell/plugins/vgs.jarvis/Accounts.qml shell/plugins/vgs.jarvis/AccountProviders.js shell/plugins/vgs.jarvis/AccountStatus.js shell/plugins/vgs.jarvis/JarvisProtocol.js shell/plugins/vgs.agent-warden/Widget.qml shell/plugins/vgs.agent-warden/ViewLogic.js shell/plugins/vgs.agent-warden/WardenLogic.js shell/plugins/vgs.ai-usage/Widget.qml shell/plugins/vgs.ai-usage/Panel.qml shell/plugins/vgs.ai-usage/UsageView.js shell/plugins/vgs.sudo/Widget.qml shell/plugins/vgs.sudo/SudoView.js themes/vgs/theme.json themes/catalog/flexoki-light/theme.json shell/plugins/vgs.vpn/* shell/plugins/vgs.screensaver/ScreensaverLogic.js shell/plugins/vgs.screensaver/logo.txt shell/Core/HandoffRegistry.qml scripts/smoke/fixtures/plugins/acme.handoff/* scripts/smoke/fixtures/plugins/acme.handoff-sender/* shell/plugins/vgs.agent-debug/Service.qml shell/plugins/vgs.agent-debug/Debug.js shell/plugins/vgs.agent-debug/Diagnose.js shell/plugins/vgs.agent-debug/Recovery.qml shell/plugins/vgs.jarvis/Composer.js shell/plugins/vgs.power/Panel.qml shell/plugins/vgs.power/Pane.qml shell/plugins/vgs.power/StayAwake.qml shell/plugins/vgs.power/PowerLogic.js shell/plugins/vgs.capture/Options.qml shell/plugins/vgs.polkit/Prompt.qml shell/plugins/vgs.polkit/PolkitModel.js shell/Hosts/SummonHost.qml||qmltestrunner loads the QML modules, fixtures and assets prepared by the runner"
@@ -3265,21 +3275,24 @@ if [[ $jobs_max -gt 1 ]]; then
   start_order=("${start_order[@]##* }")
 fi
 start_row() { # K
-  local k="$1" row_area label name owner results
+  local k="$1" row_area label name owner results="" driver_file=""
   IFS='|' read -r row_area label _ _ owner _ <<<"${rows[selected[k]]}"
   # Job control, on only while the job starts, gives it its own process
   # group and leaves its INT and QUIT at their defaults, which a bare `&`
   # would ignore and the Ctrl-C checks of the fence and TUI rows need.
   set -m
-  # Only the nested smoke keeps its per-row results where its run names.
-  results=""
-  [[ ${row_command[k]} != "scripts/qml-smoke.sh"* ]] || results="$smoke_results_dir"
+  # Only the nested smoke publishes its driver path. Its output outlives
+  # this scratch directory even when no pass-reuse directory is set.
+  if [[ ${row_command[k]} == scripts/qml-smoke.sh* ]]; then
+    results="$smoke_results_dir"
+    driver_file="$run_dir/smoke-driver"
+  fi
   if [[ ${row_alone[k]} == true || $jobs_max -eq 1 ]]; then
     # shellcheck disable=SC2086
-    VGS_SMOKE_RESULTS_DIR="$results" run "$run_dir/$k" "$owner" "$label" ${row_command[k]} </dev/null &
+    VGS_SMOKE_RESULTS_DIR="$results" VGS_SMOKE_DRIVER_FILE="$driver_file" run "$run_dir/$k" "$owner" "$label" ${row_command[k]} </dev/null &
   else
     # shellcheck disable=SC2086
-    VGS_SMOKE_RESULTS_DIR="$results" run "$run_dir/$k" "$owner" "$label" ${row_command[k]} </dev/null >"$run_dir/$k.log" 2>&1 &
+    VGS_SMOKE_RESULTS_DIR="$results" VGS_SMOKE_DRIVER_FILE="$driver_file" run "$run_dir/$k" "$owner" "$label" ${row_command[k]} </dev/null >"$run_dir/$k.log" 2>&1 &
   fi
   set +m
   row_of_pid[$!]=$k
@@ -3411,6 +3424,7 @@ trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
 trap 'on_signal 131' QUIT
 printed=0
+smoke_failed=() smoke_unreached=()
 while :; do
   start_rows
   [[ ${#row_of_pid[@]} -gt 0 ]] || break
@@ -3445,6 +3459,27 @@ while :; do
       smoke_group=""
     fi
   fi
+  if [[ ${row_command[k]} == scripts/qml-smoke.sh* && $status == 1 ]]; then
+    if [[ -f $run_dir/smoke-driver ]] && IFS= read -r smoke_driver <"$run_dir/smoke-driver" &&
+       [[ -n $smoke_driver && -f $smoke_driver/row-results ]]; then
+      while IFS= read -r line; do
+        [[ $line =~ ^qml-smoke:\ row-result\ row=([a-z0-9-]+)\ status=(failed|blocked|unreached)($|\ ) ]] || continue
+        case "${BASH_REMATCH[2]}" in
+          failed) smoke_failed+=("${BASH_REMATCH[1]}") ;;
+          blocked|unreached) smoke_unreached+=("${BASH_REMATCH[1]}") ;;
+        esac
+      done <"$smoke_driver/row-results"
+    fi
+    if [[ $smoke_fail_fast == true ]]; then
+      for ((later = k + 1; later < ${#selected[@]}; later++)); do
+        IFS='|' read -r _ label _ <<<"${rows[selected[later]]}"
+        printf 'validate: not-run reason=nested-smoke-failed row=%s\n' "$label" >&2
+      done
+    fi
+    if ((${#smoke_unreached[@]})) || [[ $smoke_fail_fast == true && $((k + 1)) -lt ${#selected[@]} ]]; then
+      run_selection=subset
+    fi
+  fi
   while [[ $printed -lt ${#selected[@]} && ${row_state[printed]} == ended ]]; do
     IFS='|' read -r _ label _ <<<"${rows[selected[printed]]}"
     if [[ ${row_alone[printed]} == false && $jobs_max -gt 1 ]]; then
@@ -3457,12 +3492,15 @@ while :; do
     esac
     printed=$((printed + 1))
   done
+  if [[ ${row_command[k]} == scripts/qml-smoke.sh* && $status == 1 && $smoke_fail_fast == true ]]; then break; fi
 done
 trap - INT TERM HUP QUIT
 printf 'validate: selected=%s area=%s secs=%s\n' "$selected_count" "$area" "$((SECONDS - validate_started))" >&2
 
 status=0
 if [[ ${#failed[@]} -gt 0 ]]; then
+  ((${#smoke_failed[@]} == 0)) || printf 'validate: smoke-failed=%s\n' "$(IFS=,; echo "${smoke_failed[*]}")"
+  ((${#smoke_unreached[@]} == 0)) || printf 'validate: smoke-unreached=%s\n' "$(IFS=,; echo "${smoke_unreached[*]}")"
   printf 'validate: failed=%s\n' "$(IFS=';'; echo "${failed[*]}")"
   status=1
 elif [[ ${#skipped[@]} -gt 0 ]]; then

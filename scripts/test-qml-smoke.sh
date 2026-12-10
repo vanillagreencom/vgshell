@@ -889,9 +889,8 @@ elif label == 'early-zero':
     assert '  ok    following-ran' not in log, log
     assert len(attempts) == 1, log
 elif label == 'stopped':
-    # An attempt that exits 1 with no fatal Bash error leaves its open row,
-    # which wrote no record, and every later row with no result.
-    for name in ('stopped', 'following', 'ordinary'):
+    assert by_row['stopped'] == ('failed', ' cause=native-exit exit=1'), by_row
+    for name in ('following', 'ordinary'):
         assert by_row[name] == unreached, by_row
     assert by_row['provider'][0] == 'ok', by_row
     assert '  ok    following-ran' not in log, log

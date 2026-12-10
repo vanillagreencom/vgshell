@@ -5,9 +5,9 @@
 # the script's header promises: the nightly input hash, the branch point,
 # change selection of table rows and nested smoke rows, row record reuse
 # across a stopped run and a restack, the nested smoke runner's --rows
-# expansion, --skip-unprepared, scratch paths, the row weight bound, the
-# stop's deadline, the shared hold during shutdown and the reap of a
-# killed run's scratch.
+# expansion and first-failure stop, --skip-unprepared, scratch paths, the
+# row weight bound, the stop's deadline, the shared hold during shutdown
+# and the reap of a killed run's scratch.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -1063,6 +1063,11 @@ jobs_fixture() {
   fresh "$dir"
   cat >"$dir/scripts/$script"
   chmod +x "$dir/scripts/$script"
+  fixture_table "$dir" "$@"
+}
+fixture_table() { # DIR ROW...
+  local dir="$1"
+  shift
   python3 - "$dir/scripts/validate" "$@" <<'PY'
 from pathlib import Path
 import re
@@ -1111,14 +1116,197 @@ for spec in 'unit|1' 'qml|1' 'unit|77' 'unit|0'; do
       "%validate: secs=[0-9]+ exit=$wanted row=unit prerequisite$" \
       '%validate: secs=[0-9]+ exit=0 row=qml prerequisite$' \
       '%validate: secs=[0-9]+ exit=0 row=after smoke$' \
-      "smoke started --rows $smoke_core,$smoke_tail" '!reason=prerequisite-failed'
+      "smoke started --rows $smoke_core,$smoke_tail --fail-fast" '!reason=prerequisite-failed'
   fi
 done
 row_re 'reused prerequisite passes let nested smoke start' "$d" 0 "" \
   '%validate: reused secs=[0-9]+ row=unit prerequisite$' \
   '%validate: reused secs=[0-9]+ row=qml prerequisite$' \
   '!== unit prerequisite' '!== qml prerequisite' \
-  "smoke started --rows $smoke_core,$smoke_tail" 'validate: ok'
+  "smoke started --rows $smoke_core,$smoke_tail --fail-fast" 'validate: ok'
+test_args=()
+
+# Both production drivers run, with the fence and world replaced by a
+# disposable harness. Its trace marks restoration after the sourced row
+# returns, and close after the world exits, without duplicating either loop.
+d="$tmp/smoke-stop"
+smoke_fixture "$d"
+cp -- "$repo/scripts/qml-smoke.sh" "$d/scripts/"
+cp -- "$repo/scripts/smoke/verdict.sh" "$d/scripts/smoke/"
+cat >"$d/scripts/smoke/gpu-fence.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+while (($#)); do
+  case "$1" in
+    --check) exit 0 ;;
+    --fresh|--vpn-state) shift ;;
+    --out) shift 2 ;;
+    --) shift; exec "$@" ;;
+    *) exec "$@" ;;
+  esac
+done
+exit 2
+SH
+cat >>"$d/scripts/smoke/harness.sh" <<'SH'
+source "$repo/scripts/smoke/verdict.sh"
+git_dir="$repo/.git"
+sandbox="$(mktemp -d "$qml_smoke_attempt/fixture.XXXXXX")"
+rt_dir="$sandbox"
+evidence="$smoke_log_dir/smoke-evidence-${sandbox##*/}"
+mkdir -p -- "$sandbox/evidence/failed"
+printf '%s\0' "$sandbox" "$sandbox" "$sandbox" "$qml_smoke_completion" >"$qml_smoke_attempt/world"
+trap '
+  fixture_status=$?
+  printf "%s\n" close >>"$git_dir/trace"
+  printf -- "- close 0 0 intact\n" >>"$qml_smoke_attempt/judge-readings"
+  printf "completion=%s\nworld_exit=%s\nrecorder_exit=0\n" "$qml_smoke_completion" "$fixture_status" >"$sandbox/teardown"
+  printf "{}\n" >"$sandbox/completeness.json"
+  printf "%s\n" "$qml_smoke_completion" >>"$git_dir/attempts"
+' EXIT
+if [[ ${VGS_FIXTURE_COOPERATIVE:-} == yes ]]; then
+  mkdir -- "$qml_smoke_attempt/row-boundary-enabled"
+  # Acknowledge each real driver request as the slot worker would. The
+  # fixture needs no worker process or timing assumption to count requests.
+  mkdir() {
+    command mkdir "$@" || return
+    if [[ $# == 2 && $2 == "$qml_smoke_attempt"/boundary-* ]]; then
+      printf '%s\n' request >>"$git_dir/admissions"
+      # The waiter consumes -ready; the request must no longer exist.
+      mv -T -- "$2" "$2-ready"
+    fi
+  }
+fi
+smoke_judge_reading() { printf '0 0 intact\n'; }
+compositor_logs_on() { :; }
+ok() { :; }
+smoke_row() {
+  local smoke_row_name="$1"
+  printf 'start %s\n' "$1" >>"$git_dir/trace"
+  mkdir -p -- "$evidence/$1/row"
+  # loads: scripts/smoke/rows/*.sh -- the fixture sources the named row
+  source "$repo/scripts/smoke/rows/$1.sh" >"$evidence/$1/row/$1.out" 2>&1
+  printf 'restore %s\n' "$1" >>"$git_dir/trace"
+  printf 'qml-smoke: row-secs row=%s secs=3\n' "$1"
+}
+smoke_finish() { smoke_verdict "$failures" "$behaviour_failures"; }
+SH
+cat >>"$d/scripts/smoke/rows/notifications.sh" <<'SH'
+case "${VGS_FIXTURE_FAULT:?}" in
+  ordinary) fail notifications ;;
+  fatal) printf '%s\n' "$fixture_absent" ;;
+  native) exit 1 ;;
+  unmeasured) exit 77 ;;
+esac
+SH
+cat >"$d/scripts/after-smoke.sh" <<'SH'
+printf '%s\n' after >>.git/trace
+SH
+fixture_table "$d" \
+  '"qml|nested smoke|scripts/qml-smoke.sh|shell/* @alone|entry|the fixture starts the smoke driver"' \
+  '"qml|after smoke|bash scripts/after-smoke.sh|"'
+# Bind D117 to a baseline that already holds the entire fixture. Smoke
+# writes diagnostics below its default output dir, not into that input tree.
+"${base_env[@]}" git -C "$d" update-ref refs/remotes/origin/trunk HEAD
+printf '/tmp/qml-smoke/\n' >>"$d/.git/info/exclude"
+for plugin in launcher notify other; do printf 'lane\n' >>"$d/shell/plugins/acme.$plugin/Panel.qml"; done
+printf ':\n' >>"$d/scripts/after-smoke.sh"
+smoke_stop_template="$d"
+test_area=qml
+core_prefix=$'start bar\nrestore bar\nstart hyprland-consent\nrestore hyprland-consent'
+prefix="$core_prefix"$'\nstart launcher\nrestore launcher\nstart notifications'
+suffix=$'start other\nrestore other\nstart start-order\nrestore start-order\nstart auth-sentinel\nrestore auth-sentinel\nclose\nafter'
+for spec in 'default|ordinary' 'default|fatal' 'default|unmeasured' 'keep-going|fatal' 'keep-going|native' 'full|ordinary' 'default|none'; do
+  IFS='|' read -r mode fault <<<"$spec"
+  d="$tmp/smoke-stop-$mode-$fault"
+  cp -a -- "$smoke_stop_template" "$d"
+  smoke_env="VGS_VALIDATE_JOBS=1 VGS_FIXTURE_FAULT=$fault"
+  failure_line=()
+  case "$fault" in
+    fatal) failure_line=('qml-smoke: row-result row=notifications status=failed cause=fatal-bash') ;;
+    native) failure_line=('qml-smoke: row-result row=notifications status=failed cause=native-exit exit=1') ;;
+  esac
+  [[ $spec != 'default|ordinary' ]] || smoke_env+=" VGS_FIXTURE_COOPERATIVE=yes"
+  test_args=(--changed HEAD)
+  case "$mode" in
+    keep-going) test_args+=(--keep-going) ;;
+    full) test_args=(--full) ;;
+  esac
+  expected="$prefix"
+  case "$fault" in
+    fatal|native|unmeasured) expected+=$'\nclose' ;;
+    *) expected+=$'\nrestore notifications' ;;
+  esac
+  if [[ $fault == unmeasured ]]; then
+    expected+=$'\nafter'
+    row 'a native exit 77 stays not measured' "$d" 77 "$smoke_env" \
+      'validate: status=not-measured skipped=nested smoke' '!validate: smoke-failed=' '!cause=native-exit'
+  elif [[ $fault == native ]]; then
+    expected+=$'\nafter'
+    row 'a native row failure is attributed without restarting smoke' "$d" 1 "$smoke_env" \
+      'validate: smoke-failed=notifications' 'validate: smoke-unreached=other,start-order,auth-sentinel' \
+      'validate: failed=nested smoke (exit 1)' "${failure_line[@]}"
+  elif [[ $mode == default && $fault != none ]]; then
+    [[ $fault != ordinary ]] || expected+=$'\nclose'
+    row "$mode $fault stops the smoke and the later table row" "$d" 1 "$smoke_env" \
+      'validate: smoke-failed=notifications' 'validate: smoke-unreached=other,start-order,auth-sentinel' \
+      'validate: failed=nested smoke (exit 1)' 'validate: not-run reason=nested-smoke-failed row=after smoke' \
+      'validate: lanes=qml selection=subset' '!validate: row-records=void' "${failure_line[@]}"
+  elif [[ $fault == none ]]; then
+    expected+=$'\n'"$suffix"
+    row 'a passing lane runs every selected row' "$d" 0 "$smoke_env" 'validate: ok'
+  else
+    # Fatal recovery replays the core needed by the independent rows.
+    [[ $fault != fatal ]] || expected+=$'\n'"$core_prefix"
+    expected+=$'\n'"$suffix"
+    [[ $mode != full ]] || failure_line+=('validate: reuse=off reason=full')
+    row "$mode continues after a $fault failure" "$d" 1 "$smoke_env" \
+      'validate: smoke-failed=notifications' 'validate: failed=nested smoke (exit 1)' \
+      '!validate: smoke-unreached=' "${failure_line[@]}"
+  fi
+  if [[ $(<"$d/.git/trace") == "$expected" ]]; then
+    ok "$mode $fault preserves row order, restoration and world close"
+  else
+    fail "$mode $fault: unexpected row trace"; sed 's/^/        /' "$d/.git/trace"
+  fi
+  if [[ $spec == 'default|ordinary' ]]; then
+    if [[ -f $d/.git/admissions && $(wc -l <"$d/.git/admissions") == "$(grep -c '^start ' "$d/.git/trace")" ]]; then
+      ok 'cooperative fail-fast requests admission only for the rows it enters'
+    else
+      fail 'cooperative fail-fast adds a closing slot request'
+    fi
+  fi
+  if [[ $mode == full ]]; then
+    if python3 - "$d/.git/attempts" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+attempt, = Path(sys.argv[1]).read_text().splitlines()
+record = Path(attempt)
+driver = record.parent.parent
+run = json.loads((driver / "completion.json").read_text())
+assert run["exit"] == 1 and run["attempts"] == [attempt]
+assert json.loads(record.read_text())["joins"] == {"fence": True, "reader": True}
+assert (record.parent / "run.log").is_file()
+PY
+    then
+      ok 'full validation retains its completion authority and attempt log'
+    else
+      fail 'full validation loses its completion authority or attempt log'
+    fi
+  fi
+  if [[ $mode == default && $fault != none && $fault != unmeasured ]]; then
+    : >"$d/.git/trace"
+    row "$fault keeps only prior proved passes on the same head" "$d" 0 "VGS_VALIDATE_JOBS=1 VGS_FIXTURE_FAULT=none" \
+      'validate: reused secs=3 smoke=launcher' 'validate: rerun secs=unknown smoke=other' \
+      '!validate: reused secs=3 smoke=notifications' 'validate: ok'
+    if [[ $(<"$d/.git/trace") == "$core_prefix"$'\nstart notifications\nrestore notifications\n'"$suffix" ]]; then
+      ok "$fault retry runs the failed and unreached rows without repeating the prior pass"
+    else
+      fail "$fault retry: unexpected row trace"; sed 's/^/        /' "$d/.git/trace"
+    fi
+  fi
+done
 test_args=()
 
 # Every row keeps the quiet-host hold, vgs-smoke-hold in the common git
