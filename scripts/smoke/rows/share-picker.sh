@@ -851,13 +851,13 @@ for share_version in before after; do
     share_evidence_theme "$share_mode"
     rest_pointer || fail "share-picker: parking the tall pointer before its launch failed"
     share_launch "tall-$share_version-$share_mode"
-    # Hyprland gives the window its one size at the map: wait for it before
-    # a tab changes the height the window asks for.
+    # Switch tabs only after the initial mapping. The control keeps the
+    # Screens row budget even when the Windows tab needs more room.
     expect_poll "the tall output's picker maps" 1 window_count Capture
     if [[ $share_version == before ]]; then
       share_arg switchTab 1
       share_sources_room_control() { (failures=0 behaviour_failures=0; expect "the tall output's Windows tab shows every source row unscrolled" True share_sources_shown >"$share_world/sources-room-control-$share_mode.log"; echo "$failures"); }
-      expect "control: a map sized by the Screens tab fails the same Windows tab reading" 1 share_sources_room_control
+      expect "control: keeping the Screens row budget fails the same Windows tab reading" 1 share_sources_room_control
       sed 's/^/  CONTROL  /' "$share_world/sources-room-control-$share_mode.log"
     else
       for share_tab in 0 2 1; do

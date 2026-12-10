@@ -285,21 +285,24 @@ bt_trace_after() {
   ipc smoke bluetoothObservation | py_reply 'import json,sys; d=json.load(sys.stdin); s=d["samples"]; print("ready" if len(s)>1 and s[-1]["at"]-s[0]["at"] >= float(sys.argv[1])*1000 else "waiting")' "$1"
 }
 bt_middle() { ipc smoke bluetoothMiddle | py_reply 'import json,sys; y,total,height=json.load(sys.stdin); print("middle" if total>height and abs(y-(total-height)/2)<0.5 else "not-middle")'; }
-bt_opening_rule() {
+bt_opening_rule() { # ID
   ipc smoke bluetoothOpeningHeight "$1" | py_reply 'import json,sys
 d=json.load(sys.stdin)
-if d.get("state") != "shown" or d.get("height",0)<=0 or d.get("requestedHeight",0)<=0:
+height=d.get("height",0)
+if d.get("state") != "shown" or height<=0 or d.get("requestedHeight",0)<=0:
     print("not-observed")
 else:
-    print("fits" if d["height"]>=d["requestedHeight"] else "smaller")
+    print("fits" if height>=d["requestedHeight"] else "smaller")
 '
 }
 bt_stability() {
   local id host rule copy
   expect "32 nearby radios join the mock" nearby=32 bluez add-nearby 32
+  expect "observe Nearby before the production pane opens" armed ipc smoke bluetoothOpeningArm vgs.bluetooth
   expect "the Bluetooth expanded section opens for churn" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
   expect_poll "the expanded section lists 32 radios" 32 bt_nearby_count window vgs.bluetooth
-  expect_poll "the expanded opening height includes its Nearby content" fits bt_opening_rule vgs.bluetooth
+  expect "the production pane publishes Nearby during open" 32 ipc smoke bluetoothOpeningPublication
+  expect_poll "the expanded window fits its settled Nearby height request" fits bt_opening_rule vgs.bluetooth
   ipc smoke bluetoothOpeningHeight vgs.bluetooth
   expect "the settled-name observer attaches" observing ipc smoke bluetoothObserve window vgs.bluetooth
   expect "radio 12 receives focus before its rename" 02:56:00:00:00:0C ipc smoke bluetoothFocus 12
@@ -352,14 +355,8 @@ bt_stability() {
     expect_poll "the $rule control owns pairing" "[\"$id\"]" bt_agent_holders
     local bt_id="$id"
     expect_poll "the $rule control reads On before opening" on bt_view
-    # The opening control's mutant opens the section before Nearby fills,
-    # so it tells only while that section stands under the window cap: at
-    # four paired devices it opened at 537 of 559 at a row space of 16 and
-    # at the cap at 20 (scripts/validate qml on main and on VGS-2226,
-    # 2026-11-02). Two forgotten devices take two rows out of it.
     if [[ $rule == opening ]]; then
-      expect "the speaker leaves My Devices for the opening control" removed bluez remove-device "$bt_speaker"
-      expect "the pad leaves My Devices for the opening control" removed bluez remove-device "$bt_pad"
+      expect "observe Nearby before the control pane opens" armed ipc smoke bluetoothOpeningArm "$id"
     fi
     expect "32 radios join for $rule control" nearby=32 bluez add-nearby 32
     if [[ $rule == scroll || $rule == opening ]]; then
@@ -371,8 +368,7 @@ bt_stability() {
     fi
     expect_poll "the $rule control lists 32 radios" 32 bt_nearby_count "$host" "$id"
     if [[ $rule == opening ]]; then
-      expect_poll "control: empty first Nearby publication leaves a smaller window" smaller bt_opening_rule "$id"
-      ipc smoke bluetoothOpeningHeight "$id"
+      expect "control: Nearby fills later but was empty during open" 0 ipc smoke bluetoothOpeningPublication
     else
       if [[ $rule == scroll ]]; then bt_churn_run "$host" "$id" remove-tail 10; else bt_churn_run "$host" "$id" steady 2; fi
       if [[ $rule == closed ]]; then

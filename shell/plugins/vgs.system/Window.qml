@@ -12,8 +12,8 @@ import "Memory.js" as Memory
 // System Settings. It asks to be `size.panel.sm` wider than
 // `size.window.width`, the sidebar's width beside a page as wide as a
 // Settings page, or the width of the room its screen leaves
-// (OverlayState.room) when that is less, and `size.window.heightShare` of the monitor's height
-// tall, read from the screen its `screens` capability gives.
+// (OverlayState.room) when that is less. It takes the output's window
+// height cap so pane changes keep the same viewport.
 //
 // The detail draws the section's icon and name, and the Pane's "Show in
 // bar" switch for a section with a bar widget, which places or removes the widget
@@ -59,7 +59,8 @@ FocusScope {
     readonly property Item initialFocus: entered ? detail : sidebar.searchField
 
     implicitWidth: Math.floor(Math.min(Theme.size.panel.sm + Theme.size.window.width, OverlayState.room(screen).width))
-    implicitHeight: screen === null ? Theme.size.panel.maxHeight : Math.floor(Theme.size.window.heightShare * screen.height)
+    readonly property bool followContentHeight: false
+    implicitHeight: screen === null ? Theme.size.panel.maxHeight : OverlayState.windowRoom(screen).height
     focus: true
 
     function rowOf(id) { return panes.find(p => p.id === id) || null; }

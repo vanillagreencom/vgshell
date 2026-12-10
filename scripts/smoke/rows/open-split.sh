@@ -406,12 +406,23 @@ else:
     print("unread" if gone is None or frame is None else "after" if gone > frame else "before")
 PY
 }
+open_split_system_height_ready() {
+  local requested native
+  requested="$(ipc smoke windowFitState window vgs.system | py_reply 'import json,sys; print(json.load(sys.stdin).get("contentHeight", ""))')" || return
+  native="$(one_window "System Settings" | py_reply 'import json,sys; print(json.load(sys.stdin)[3])')" || return
+  [[ $requested =~ ^[1-9][0-9]*$ && $requested == "$native" ]] && echo true || echo false
+}
 # open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY: judge this
 # place's timing and first-frame content; a pane on the candidate tree,
 # always opened by a switch from a holder pane, also its predecessor's
 # teardown. The Power comparison's base legs run the base revision's
 # PaneHost, so they take no teardown check.
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
+  local holder_height=""
+  if [[ $1 == pane-power && $2 == first ]]; then
+    expect_poll "open-split: VPN's native viewport has its requested height" true open_split_system_height_ready
+    holder_height="$(ipc smoke windowFitState window vgs.system | py_reply 'import json,sys; print(json.load(sys.stdin)["contentHeight"])')" || return 1
+  fi
   local place="$1" open="$2"
   if open_split_read "$place" "$open" "$3" "$4" "$5"; then
     [[ ${open_split_power_capture:-false} == true ]] || open_split_check_times "$place" "$open"
@@ -423,6 +434,10 @@ open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
   fi
   expect "open-split: $place $open: the first frame shows the settled content and its focus target" held \
     open_split_content "$open_split_offset" "$3" "$4" "$6"
+  if [[ -n $holder_height ]]; then
+    expect "open-split: Power's first frame keeps the VPN viewport height" "$holder_height" \
+      python3 "$open_split_py" frame-height "$instance_log" "$open_split_offset" pane vgs.power
+  fi
 }
 # open_split_place PLACE KIND ID HOST_KEY OPEN_FN CLOSE_FN: the
 # first open and two reopens, the surface destroyed after each.

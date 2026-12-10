@@ -165,6 +165,7 @@ CONTENT = dedent(r"""
             return box.r > box.x && box.b > box.y;
         };
         const items = [];
+        const powerLabels = instance.shell?.manifest?.id === "vgs.power" ? {} : null;
         let tailscaleContainer = false;
         let tailscaleLoading = false;
         const drawable = item => {
@@ -172,15 +173,29 @@ CONTENT = dedent(r"""
                 if (up.opacity <= 0) return false;
             return item.width > 0 && item.height > 0 && meets(item);
         };
-        const visit = item => {
-            if (!item.visible) return;
-            if (item.objectName === "tailscale-container") tailscaleContainer = drawable(item);
-            if (item.objectName === "tailscale-loading") tailscaleLoading = drawable(item);
-            if (item instanceof Text && String(item.text) !== "" && item.width > 0 && item.height > 0 && meets(item))
-                items.push(String(item).replace(/(_QMLTYPE_\d+)?\(.*$/, "") + ":" + String(item.text));
-            for (const child of item.children) visit(child);
+        const visit = (item, parentVisible) => {
+            const visible = parentVisible && item.visible;
+            if (powerLabels !== null && item instanceof Text && (item.text === "Custom\u2026" || item.text === "Lock after")) {
+                const at = item.mapToItem(null, 0, 0);
+                const clips = [];
+                for (let up = item.parent; up !== null; up = up.parent) {
+                    if (!up.clip) continue;
+                    const p = up.mapToItem(null, 0, 0);
+                    clips.push([p.y, up.height]);
+                }
+                const label = String(item.text);
+                if (powerLabels[label] === undefined) powerLabels[label] = [];
+                powerLabels[label].push({ visible: visible, box: [at.y, item.height], meets: meets(item), clips: clips });
+            }
+            if (visible) {
+                if (item.objectName === "tailscale-container") tailscaleContainer = drawable(item);
+                if (item.objectName === "tailscale-loading") tailscaleLoading = drawable(item);
+                if (item instanceof Text && String(item.text) !== "" && item.width > 0 && item.height > 0 && meets(item))
+                    items.push(String(item).replace(/(_QMLTYPE_\d+)?\(.*$/, "") + ":" + String(item.text));
+            } else if (powerLabels === null) return;
+            for (const child of item.children) visit(child, visible);
         };
-        visit(instance);
+        visit(instance, true);
         items.sort();
         let views = 0;
         const count = item => {
@@ -189,9 +204,15 @@ CONTENT = dedent(r"""
         };
         count(instance);
         const focus = instance.initialFocus === undefined ? null : instance.initialFocus;
+        const host = powerLabels === null ? null : instance.QsWindow.window;
+        const geometry = powerLabels === null ? null : {
+            nativeHeight: win.height, requestedHeight: host === null ? null : host.implicitHeight,
+            fit: host === null || host.fit === undefined ? null : host.fit,
+            labels: powerLabels
+        };
         return { target: focus === null ? null : String(focus), focus: focus !== null && focus.activeFocus === true,
             active: win.active === true, views: views, items: items,
-            tailscaleContainer: tailscaleContainer, tailscaleLoading: tailscaleLoading };
+            tailscaleContainer: tailscaleContainer, tailscaleLoading: tailscaleLoading, geometry: geometry };
 """).strip()
 
 # Follow PluginSlot.inputWindow because Quickshell can supply the backing
@@ -506,6 +527,8 @@ def content(events, kind, id_, after):
               "frame_focus": stamp_.get("focus"), "frame_active": stamp_.get("active"), "settled_focus": after.get("focus"),
               "frame_only": sorted(set(first) - set(later)), "settled_only": sorted(set(later) - set(first)),
               "frame_items": len(first)}
+    if stamp_.get("geometry") is not None or after.get("geometry") is not None:
+        report.update(frame_geometry=stamp_.get("geometry"), settled_geometry=after.get("geometry"))
     equal = (sorted(first) == sorted(later) and len(first) > 0
              and stamp_.get("target") is not None and stamp_.get("target") == after.get("target")
              and after.get("focus") is True)
@@ -703,6 +726,10 @@ def main(argv):
         return 0
     if len(argv) == 4 and argv[1] == "settled":
         print("settled" if settled(stamps(argv[2], int(argv[3]))) else "pending")
+        return 0
+    if len(argv) == 6 and argv[1] == "frame-height":
+        frame = first_frame_content(stamps(argv[2], int(argv[3])), argv[4], argv[5])
+        print(((frame or {}).get("geometry") or {}).get("nativeHeight", "unread"))
         return 0
     if len(argv) == 7 and argv[1] == "content":
         try:

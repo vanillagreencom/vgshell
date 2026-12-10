@@ -1138,6 +1138,14 @@ expect "control: frames that miss the in-between heights are not measured only u
 window_border_off
 expect_poll "Hyprland's window animations are off again after the reload" 0 hypr_animations
 
+# The direct resize controls above opt this native window out of fitting.
+# The remaining cases exercise the normal, untouched window lifetime.
+expect "the manually resized Settings window closes" ok ipc shell hide window vgs.settings
+expect_poll "the resized Settings client is gone" 0 window_count Plugins
+settings_page_open acme.status
+expect_poll "the fresh Settings window maps" 1 window_count Plugins
+expect_poll "the fresh Settings window has the keyboard" true window_keyboard vgs.settings
+
 # Required status actions are links beside their step. The control values
 # withhold the action. The manager refuses them and starts no terminal.
 # Offered values then launch the fixture TUI and clear the refusal.
@@ -1880,12 +1888,32 @@ open_with_open() {
   [[ $(ipc smoke invokeInstance window vgs.settings focusField '{"id":"vgs.clock","key":"openWith"}') == focused ]] || { echo unfocused; return; }
   type_keys -k space && echo ok
 }
+settings_fit_acknowledged() {
+  local fit
+  fit="$(ipc smoke windowFitState window vgs.settings)" || return
+  window_of Plugins size | py_reply 'import json,sys
+fit=json.loads(sys.argv[1])
+sizes=json.load(sys.stdin)
+if (fit["phase"] == "ready" and fit["confirmed"] and fit["handledContent"] == fit["contentHeight"]
+        and len(sizes) == 1 and sizes[0][1] == fit["contentHeight"]):
+    print("fitted")
+else:
+    print(json.dumps({"fit":fit,"sizes":sizes}))' "$fit"
+}
 choose_open_with() { ipc smoke invokeInstance window vgs.settings chooseField "{\"id\":\"vgs.clock\",\"key\":\"openWith\",\"index\":$1}"; }
 user_open_with() { python3 -c 'import json,sys; print(json.dumps(next((r.get("openWith", "absent") for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"]=="vgs.clock"), "absent")))' "$home/.config/vgshell/shell.json"; }
 plant_browsers() { cp -R -- "$repo/scripts/smoke/fixtures/browsers/." "$home/.config/"; }
 remove_browsers() { rm -rf -- "${home:?}/.config/chromium" "${home:?}/.config/BraveSoftware"; }
 open_with_profiles='[true, ["Default browser", "Chromium: Person 1", "Chromium: Work", "Brave: Home"]]'
+settings_abandon_open_with() {
+  local status=0
+  [[ $(ipc shell hide window vgs.settings) == ok ]] || status=1
+  [[ $(ipc shell setPluginPlaced vgs.settings false) == ok ]] || status=1
+  return "$status"
+}
+smoke_row_abandon=(settings_abandon_open_with)
 expect "the window opens the Clock page for Open with" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.clock
+geometry expect_poll "the untouched Settings window fits the Clock page" fitted settings_fit_acknowledged
 expect_poll "before any open the select shows the default browser and the unavailable saved choice" '[false, ["Default browser", "Open with (unavailable)"]]' open_with_listed
 plant_browsers
 expect "the closed select keeps the saved choice without listing profiles from disk" '[["Default browser", ""], ["Open with (unavailable)", "chromium/Default"]]' open_with_model
@@ -1931,7 +1959,14 @@ settings_abandon_control() {
   rescan "a rescan drops the abandoned $settings_control_id control"
 }
 settings_control_id=vgs.clock
-smoke_row_abandon=(settings_abandon_control)
+settings_abandon_open_with_control() {
+  local status=0
+  settings_abandon_control || status=1
+  remove_browsers || status=1
+  settings_abandon_open_with || status=1
+  return "$status"
+}
+smoke_row_abandon=(settings_abandon_open_with_control)
 publish_plugin_control settings-clock-no-profiles vgs.clock settings_control_source ||
   { fail "could not publish the settings-clock-no-profiles control"; return 1; }
 ok "the Open with control answers the open without a read"
@@ -1945,12 +1980,13 @@ type_keys -k Escape || fail "control: closing the Open with list failed"
 remove_browsers
 settings_release_control
 rescan "a rescan drops the Open with control"
-smoke_row_abandon=()
+smoke_row_abandon=(settings_abandon_open_with)
 
 expect "the gear closes the Settings window after the edit rows" ok ipc smoke invokeInstance "$(bar_key)" vgs.settings toggle ''
 expect_poll "the Settings window is gone after the edit rows" 0 window_count Plugins
 expect "taking the Settings plug off the bar after the edit rows is allowed" ok ipc shell setPluginPlaced vgs.settings false
 expect_poll "the Settings plug left every bar" True gear_gone
+smoke_row_abandon=()
 
 # Control of the page rows: a copy of the Settings plugin whose page opens
 # on Details, drops the return to the top and forwards no key to its

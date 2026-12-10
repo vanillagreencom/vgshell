@@ -632,6 +632,25 @@ Scope {
     property var bluetoothView: null
     property var bluetoothTrace: []
     property var bluetoothPublications: []
+    property string bluetoothOpeningId: ""
+    property int bluetoothOpeningCount: -1
+
+    function attachBluetoothOpeningProbe() {
+        if (bluetoothOpeningId === "") return;
+        const record = (Plugins.built.window || []).find(row => row.id === bluetoothOpeningId);
+        if (record === undefined || record.instance === null) return;
+        const sections = root.descendants(record.instance).find(child => root.typeName(child) === "DeviceSections");
+        if (sections === undefined) return;
+        bluetoothOpeningId = "";
+        // Plugins records the instance before PaneHost calls open(). The
+        // section's own openedChanged handler runs before this observer.
+        const capture = () => {
+            if (!sections.opened) return;
+            sections.openedChanged.disconnect(capture);
+            root.bluetoothOpeningCount = sections.lists.nearby.length;
+        };
+        sections.openedChanged.connect(capture);
+    }
     function bluetoothFacts() {
         const item = root.bluetoothObserved;
         const list = root.bluetoothList;
@@ -915,6 +934,7 @@ Scope {
     Connections {
         target: Plugins
         function onBuiltChanged() {
+            root.attachBluetoothOpeningProbe();
             root.captureStageRefresh();
             const rows = [];
             for (const key of Object.keys(Plugins.built))
@@ -3628,6 +3648,19 @@ Scope {
                 grabCounted: win.grabCounted === undefined ? null : win.grabCounted
             });
         }
+        function windowFitState(hostKey: string, id: string): string {
+            const item = root.instance(hostKey, id);
+            const win = item === null ? null : item.QsWindow.window;
+            if (win === null || win.fit === undefined) return root.json({ phase: "absent" });
+            const fit = win.fit;
+            return root.json({
+                phase: fit.phase,
+                contentHeight: win.contentHeight,
+                handledContent: fit.content === undefined ? null : fit.content,
+                confirmed: fit.confirmed === true,
+                reason: fit.reason === undefined ? null : fit.reason
+            });
+        }
         // Only the real popup's normal close transition triggers disable.
         // The row causes that transition by summoning an application window,
         // through AppWindow -> Plugins.yieldToWindow -> SummonHost.hide.
@@ -4520,8 +4553,14 @@ Scope {
             view.contentY = Math.max(0, (view.contentHeight - view.height) / 2);
             return root.json([view.contentY, view.contentHeight, view.height]);
         }
-        // QsWindow.height and implicitHeight are integer logical pixels:
-        // the actual size and the host's desired size, respectively.
+        function bluetoothOpeningArm(id: string): string {
+            if ((Plugins.built.window || []).some(row => row.id === id)) return "already-open";
+            root.bluetoothOpeningCount = -1;
+            root.bluetoothOpeningId = id;
+            return "armed";
+        }
+        function bluetoothOpeningPublication(): int { return root.bluetoothOpeningCount; }
+        // Compare the actual native height to the settled request.
         // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
         function bluetoothOpeningHeight(id: string): string {
             const item = root.instance("window", id);

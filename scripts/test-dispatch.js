@@ -514,6 +514,36 @@ end
 }
 failures += verifyPadAnswers(ctx, true);
 
+const fitClient = { mapped: true, pid: 123, address: "0xabc", floating: true, fullscreen: 0,
+    at: [-120, 75], size: [600, 400], monitor: 7 };
+const fitBox = { at: [-120, 75], size: [600, 400], output: "DP-2" };
+for (const [name, client, expectedSize, want] of [
+    ["a new map establishes the compositor's size", fitClient, null, fitBox],
+    ["a resize echo still permits fitting", fitClient, [600, 400], fitBox],
+    ["a manual height change stops fitting", { ...fitClient, size: [600, 500] }, [600, 400], null],
+    ["a manual width change stops fitting", { ...fitClient, size: [700, 400] }, [600, 400], null],
+    ["a tiled window is left alone", { ...fitClient, floating: false }, [600, 400], null],
+    ["a maximized window is left alone", { ...fitClient, fullscreen: 1 }, [600, 400], null],
+    ["a reused address from another process is left alone", { ...fitClient, pid: 456 }, [600, 400], null],
+]) {
+    const state = { ok: true, clients: [client], monitors: [{ id: 7, name: "DP-2" }] };
+    check("floating fit: " + name, ctx.floatingFitBox(state, 123, "0xabc", expectedSize), want);
+}
+
+// DP-1 is where the window opened. Its answer must not bind a window
+// moved to DP-2, and DP-2's local room must be translated by its origin.
+const fitOutputs = [
+    { name: "DP-1", y: 0, room: { y: 50, height: 1000 }, cap: { height: 600 } },
+    { name: "DP-2", y: 1080, room: { y: 50, height: 1350 }, cap: { height: 864 } }
+];
+for (const [name, top, content, want] of [
+    ["uses the current output's cap, not the opening output's", 1140, 1000, 864],
+    ["uses only the room below a dragged window", 1970, 800, 510],
+]) {
+    check("floating fit height: " + name,
+        ctx.floatingFitHeight({ ...fitBox, at: [70, top] }, content, fitOutputs, s => s.room, s => s.cap), want);
+}
+
 // A window's place: the resize and the move of one window as one hyprctl
 // batch in each dialect, each half refused by its own dispatcher's rule,
 // no `;` or `[` in either half, which hyprctl's batch splitter reads, and
@@ -533,6 +563,9 @@ function verifyPlace(lib, report) {
         const r = lib.placeWindowRequest("0xabc", 660, 216, 600, 648, lua);
         const halves = r.ok ? r.argv[2].split(" ; ") : [];
         row("place: " + (lua ? "lua" : "classic") + " halves hold no batch separator or bracket", halves.length === 2 && halves.every(h => !/[;[\]]/.test(h)), true);
+        const fitted = lib.placeWindowRequest("0xabc", 660, 216, 600, 648, lua, true);
+        row("place: " + (lua ? "lua" : "classic") + " reads the result after both dispatches in the same batch",
+            fitted.argv, ["hyprctl", "--batch", r.argv[2] + " ; j/clients;j/monitors"]);
     }
     // rows: [name, args, want]
     const refusals = [
@@ -556,6 +589,16 @@ function verifyPlace(lib, report) {
         ["a transport that did not start", "dispatch-start=failed", 'refused: place="dispatch-start=failed"']
     ];
     for (const [name, answer, want] of answers) row("place answer: " + name, lib.placeWindowAnswer(answer), want);
+    const clients = [{ ...fitClient, at: [-120, -411], size: [600, 402] }];
+    const monitors = [{ id: 7, name: "DP-2" }];
+    for (const [name, parts, want] of [
+        ["readback keeps the rounded height from Hyprland", ["ok", "ok", JSON.stringify(clients), JSON.stringify(monitors)], true],
+        ["readback refuses a rejected move", ["ok", "error: no window", "[]", "[]"], false],
+        ["readback refuses missing monitor state", ["ok", "ok", "[]"], false],
+    ]) {
+        const state = lib.placeWindowState(parts.join("\n\n\n"));
+        row("place answer: " + name, state.ok ? state.clients[0].size : null, want ? [600, 402] : null);
+    }
     row("place: a window's place is no plugin dispatcher", lib.PLUGIN_DISPATCHERS.indexOf("placeWindow"), -1);
     return bad;
 }
@@ -566,14 +609,18 @@ failures += verifyPlace(ctx, true);
 const fs = require("fs");
 const vm = require("vm");
 
-// Execute the native map owner with its Qt allocation and IPC transport
-// replaced. An unanswered reply must not keep any new tool invisible.
-function verifyWindowMapping(compositorSource, verbose) {
-    const methods = ["windowRecord", "showWindow", "readWindowAddress"].map(name => {
-        const found = compositorSource.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+function qmlMethods(source, names) {
+    return names.map(name => {
+        const found = source.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         if (!found) throw new Error("production method not found: " + name);
         return found[0];
     }).join("\n");
+}
+
+// Execute the native map owner with its Qt allocation and IPC transport
+// replaced. An unanswered reply must not keep any new tool invisible.
+function verifyWindowMapping(compositorSource, verbose) {
+    const methods = qmlMethods(compositorSource, ["windowRecord", "showWindow", "readWindowAddress"]);
     let bad = 0;
     for (const [name, state, reads] of [["first host", null, 1], ["bound sibling", { phase: "bound", address: "0xab" }, 1],
         ["unknown sibling", { phase: "mapping", before: [] }, 0]]) {
@@ -599,6 +646,107 @@ function verifyWindowMapping(compositorSource, verbose) {
 
 const compositorSource = fs.readFileSync(path.join(__dirname, "..", "shell", "Core", "Compositor.qml"), "utf8");
 verifyWindowMapping(compositorSource, true);
+
+// Run the production host methods with explicit IPC and configure delivery.
+// In Hyprland v0.57.2, the centred resize at y=-411 can round a 401-pixel
+// request from 400 to an applied size of 402 before moving the top back.
+const appWindowSource = fs.readFileSync(path.join(__dirname, "..", "shell", "Hosts", "AppWindow.qml"), "utf8");
+function fitHarness(source, contentHeight) {
+    const output = { name: "DP-2", y: -900 };
+    const monitors = [{ id: 7, name: output.name }];
+    const state = height => ({ ok: true, clients: [{ ...fitClient, at: [70, -411], size: [600, height] }], monitors });
+    const reads = [], placements = [];
+    const owner = {
+        followsContentHeight: true, backingWindowVisible: true, mappedState: { phase: "bound", address: fitClient.address },
+        width: 600, height: 400, contentHeight,
+        fit: { phase: "ready", content: 400, size: [600, 400], confirmed: true },
+        Quickshell: { processId: fitClient.pid, screens: [output] },
+        OverlayState: { grabs: 0, room: () => ({ y: 0, height: 1000 }), windowRoom: () => ({ height: 500 }) },
+        Dispatch: ctx,
+        Compositor: {
+            readWindows: done => reads.push(done),
+            placeWindow: (address, x, y, width, height, done) => {
+                placements.push({ args: [address, x, y, width, height], done });
+                return "ok";
+            }
+        }
+    };
+    owner.win = owner;
+    vm.runInNewContext(qmlMethods(source, ["fitContent", "placeFitWindow", "fitApplied"]), owner);
+    return { owner, reads, placements, state };
+}
+
+function runRoundedFit(source) {
+    const { owner, reads, placements, state } = fitHarness(source, 401);
+    owner.fitContent();
+    reads.shift()(state(400));
+    const first = placements.shift();
+    const applied = 402;
+    first.done(state(applied));
+    owner.height = applied;
+    owner.fitApplied();
+    const acknowledged = owner.fit.phase === "ready" && owner.fit.confirmed === true;
+    const repeated = reads.length + placements.length;
+    owner.contentHeight = 420;
+    owner.fitContent();
+    if (reads.length === 1) reads.shift()(state(applied));
+    return { firstHeight: first.args[4], acknowledged, repeated, second: placements.shift()?.args ?? null };
+}
+check("rounded configure is acknowledged and the next content change places again", runRoundedFit(appWindowSource),
+    { firstHeight: 401, acknowledged: true, repeated: 0, second: ["0xabc", 70, -411, 600, 420] });
+{
+    const { owner, reads, placements } = fitHarness(appWindowSource, 420);
+    owner.followsContentHeight = false;
+    owner.fitContent();
+    check("a stable viewport queues no fit when content changes", [reads.length, placements.length], [0, 0]);
+}
+const appliedSize = "size: applied.size";
+for (const duringRead of [false, true]) {
+    const { owner, reads, placements, state } = fitHarness(appWindowSource, 420);
+    if (duringRead) owner.fitContent();
+    owner.OverlayState.grabs = 1;
+    if (duringRead) reads.shift()(state(400));
+    else owner.fitContent();
+    check("a grab " + (duringRead ? "starting during the read" : "already open") + " holds placement",
+        [reads.length, placements.length], [0, 0]);
+    owner.contentHeight = 430;
+    owner.OverlayState.grabs = 0;
+    owner.fitContent();
+    if (reads.length === 1) reads.shift()(state(400));
+    check("release fits the latest content once", placements.map(call => call.args[4]), [430]);
+}
+if (appWindowSource.split(appliedSize).length !== 2) check("rounded fit control finds the remembered size", false, true);
+else check("remembering the request loses acknowledgment and the second fit",
+    runRoundedFit(appWindowSource.replace(appliedSize, "size: [box.size[0], wanted]")),
+    { firstHeight: 401, acknowledged: false, repeated: 0, second: null });
+
+// Hold the content-change read until after the manual resize. A size
+// sample taken before that read would pass even if the host later shrank.
+function runManualFit(source) {
+    const { owner, reads, placements, state } = fitHarness(source, 350);
+    owner.fitContent();
+    owner.width = 616;
+    owner.fitApplied();
+    const manual = state(400);
+    manual.clients[0].size[0] = owner.width;
+    reads.shift()(manual);
+    const late = placements.shift();
+    if (late !== undefined) {
+        const applied = state(late.args[4]);
+        applied.clients[0].size[0] = owner.width;
+        late.done(applied);
+        owner.height = late.args[4];
+        owner.fitApplied();
+    }
+    return { phase: owner.fit.phase, reason: owner.fit.reason ?? null, size: [owner.width, owner.height] };
+}
+const manualGuard = 'last.phase === "ready" ? last.size : null';
+check("the settled content change preserves the user's manual size", runManualFit(appWindowSource),
+    { phase: "stopped", reason: "compositor-size-changed", size: [616, 400] });
+if (appWindowSource.split(manualGuard).length !== 2) check("manual fit control finds the size guard", false, true);
+else check("ignoring the manual size lets the delayed fit shrink the window",
+    runManualFit(appWindowSource.replace(manualGuard, "null")), { phase: "ready", reason: null, size: [616, 350] });
+
 const revealControls = [
     ["an observed window is checked at focus execution", 'if hl.get_window(\\\"address:" + address + "\\\") ~= nil then', 'if true then'],
     ["the window bound", "addresses.length > REVEAL_WINDOWS_MAX)", "false)"],
@@ -687,7 +835,7 @@ try {
     // Each place control removes one rule from a copy; verifyPlace must
     // fail on every copy.
     const placeControls = [
-        ["the halves are one batch", 'argv: ["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request]', 'argv: ["hyprctl", "dispatch", resize.request]'],
+        ["the halves are one batch", '["hyprctl", "--batch", "dispatch " + resize.request + " ; dispatch " + move.request', '["hyprctl", "dispatch", resize.request'],
         ["the resize runs before the move", '"dispatch " + resize.request + " ; dispatch " + move.request', '"dispatch " + move.request + " ; dispatch " + resize.request'],
         ["the resize is judged", "if (!resize.ok) return resize;", ""],
         ["the move is judged", "if (!move.ok) return move;", ""],
