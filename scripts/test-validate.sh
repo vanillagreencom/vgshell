@@ -389,6 +389,34 @@ smoke_fixture() { # DIR [VARIANT]
   printf '# loads: shell/plugins/acme.launcher/* -- the row reads it\n' >"$dir/scripts/smoke/rows/launcher.sh"
   printf '# loads: shell/plugins/acme.notify/* -- the row reads it\n' >"$dir/scripts/smoke/rows/notifications.sh"
   printf '# loads: shell/plugins/acme.other/* -- the row reads it\n' >"$dir/scripts/smoke/rows/other.sh"
+  if [[ $variant == probe ]]; then
+    printf '# loads: scripts/smoke/Probe.qml -- the harness installs the probe\n' >>"$dir/scripts/smoke/harness.sh"
+    printf '# loads: scripts/smoke/rows/other.sh -- the row reads its state\nipc smoke probeRead\n' >>"$dir/scripts/smoke/rows/launcher.sh"
+    printf 'ipc smoke unrelatedRead\n' >>"$dir/scripts/smoke/rows/notifications.sh"
+    mkdir -p "$dir/scripts/smoke/fixtures/capture"
+    printf 'source "$source_repo/scripts/smoke/fixtures/capture/probe-notifications.sh"\ncheck_probe_notifications\n' >"$dir/scripts/smoke/rows/probe-shell.sh"
+    printf 'check_probe_notifications() { ipc smoke probeRead; }\n' >"$dir/scripts/smoke/fixtures/capture/probe-notifications.sh"
+    printf 'python3 -B "$repo/scripts/smoke/probe-latency.py"\n' >"$dir/scripts/smoke/rows/probe-python.sh"
+    printf 'import subprocess\nsubprocess.run(["vgshell", "ipc", "smoke", "probeRead"], check=True)\n' >"$dir/scripts/smoke/probe-latency.py"
+    sed -i 's/^start-order$/probe-shell\nprobe-python\nstart-order/' "$dir/scripts/smoke/rows.list"
+    cat >"$dir/scripts/smoke/Probe.qml" <<'QML'
+import Quickshell
+import Quickshell.Io
+
+Scope {
+    id: root
+    readonly property int probeValue: 1
+    function readProbeValue() {
+        return probeValue + 2;
+    }
+    IpcHandler {
+        target: "smoke"
+        function probeRead(): int { return root.readProbeValue(); }
+        function unrelatedRead(): int { return 42; }
+    }
+}
+QML
+  fi
   if [[ $variant == table-owned ]]; then
     mkdir -p "$dir/scripts/fixtures/vpn"
     printf 'details\n' >"$dir/scripts/fixtures/vpn/details.txt"
@@ -485,6 +513,63 @@ for i in "${!smoke_cases[@]}"; do
     ok "$name"
   else
     fail "$name: exit=$status plan=$plan"; sed 's/^/        /' "$tmp/smoke-rows.err"
+  fi
+done
+
+# Probe-local edits reach the direct caller and its state producer, a
+# sourced shell helper, and a first-hop Python caller, but not the
+# independent notification row. The seam cases both leave a named
+# caller on the attributable side, so no-caller fallback cannot pass them.
+probe_value='    readonly property int probeValue: 1'
+# name|fixture setup|old text|new text (\n is a line break)|plan scope
+probe_cases=(
+  "a probe function reaches its IPC callers||return probeValue + 2;|return probeValue + 3;|scoped"
+  "a probe property reaches its IPC callers||probeValue: 1|probeValue: 4|scoped"
+  "a probe IPC function reaches its rows||return root.readProbeValue();|return root.readProbeValue() + 1;|scoped"
+  "a top-level probe edit reaches every row||target: \"smoke\"|target: \"changed\"|all"
+  "a probe hunk with no attributable old side reaches every row|old-side|    id: root|    id: root\\n$probe_value|all"
+  "a probe hunk with no attributable new side reaches every row||$probe_value\\n||all"
+  "a startup use of a changed probe function reaches every row|startup|return probeValue + 2;|return probeValue + 3;|all"
+  "an unreadable probe comparison reaches every row|unread|return probeValue + 2;|return probeValue + 3;|all"
+)
+for i in "${!probe_cases[@]}"; do
+  IFS='|' read -r name setup old new scope <<<"${probe_cases[i]}"
+  d="$tmp/probe-reach-$i"; smoke_fixture "$d" probe
+  probe="$d/scripts/smoke/Probe.qml"
+  probe_env=()
+  case "$setup" in
+    old-side) plant "$probe" "$probe_value"$'\n' ''; commit "$d" probe-without-property ;;
+    startup)
+      plant "$probe" '    id: root' $'    id: root\n    Component.onCompleted: root.readProbeValue()'
+      commit "$d" probe-startup-caller ;;
+    unread)
+      # Fail only the probe reader's comparison. The outer selector still
+      # sees the changed file, and the failed comparison emits a valid hunk
+      # to catch an implementation that ignores the producer's exit status.
+      probe_bin="$tmp/probe-bin-$i"
+      mkdir -- "$probe_bin"
+      cat >"$probe_bin/git" <<'SH'
+#!/usr/bin/env bash
+if [[ ${1-} == diff && ${2-} == --no-ext-diff && ${*: -1} == scripts/smoke/Probe.qml ]]; then
+  "$REAL_GIT" "$@" || exit "$?"
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
+SH
+      chmod +x "$probe_bin/git"
+      probe_env=(PATH="$probe_bin:$(dirname -- "$node_bin"):$PATH" REAL_GIT="$(command -v git)") ;;
+  esac
+  plant "$probe" "${old//\\n/$'\n'}" "${new//\\n/$'\n'}"
+  wanted='scripts/qml-smoke.sh'
+  [[ $scope != scoped ]] || wanted+=" --rows $smoke_core,launcher,other,probe-shell,probe-python,$smoke_tail"
+  status=0
+  out="$(cd -- "$d" && "${base_env[@]}" "${probe_env[@]}" bash scripts/validate qml --changed HEAD --list 2>"$tmp/probe-reach.err")" || status=$?
+  plan="$(grep '^scripts/qml-smoke.sh' <<<"$out" || true)"
+  if [[ $status == 0 && $plan == "$wanted" ]] &&
+      { [[ $scope != all ]] || grep -qxF 'validate: smoke-rows=all reason=harness-input path=scripts/smoke/Probe.qml' "$tmp/probe-reach.err"; }; then
+    ok "$name"
+  else
+    fail "$name: exit=$status plan=$plan"; sed 's/^/        /' "$tmp/probe-reach.err"
   fi
 done
 

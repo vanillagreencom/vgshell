@@ -30,8 +30,9 @@ and `harness-malformed FILE LINE`. --row-reads prints only the `reads` and
 `unparsed` facts, which scripts/qml-smoke.sh closes --rows over; a NAME
 after --unlisted, a row rows.list no longer holds, counts as a definer,
 read from the tree or else from BASE, and only its readers print.
---harness-reach prints `reach ROW` for each row a function-level change
-to the harness file PATH against BASE reaches, or `harness` for every row.
+--harness-reach prints `reach ROW` for each row a function-level shell
+change or a Probe.qml member change against BASE reaches, or `harness`
+for every row.
 
 A FILE that is not a regular file git lists under that spelling, or a
 reading that cannot finish, prints one `unreadable path=<path> cause=<cause>`
@@ -2152,6 +2153,52 @@ def state_reads(row, texts):
     return found
 
 
+PROBE = "scripts/smoke/Probe.qml"
+PROBE_MEMBER = re.compile(
+    r"^[ \t]*(?:function[ \t]+(\w+)[ \t]*(?=\()"
+    r"|(?:(?:default|required|readonly)[ \t]+)*property[ \t]+(?:[\w.]+|list<[\w.]+>)[ \t]+(\w+)[ \t]*(?=[:;\n])"
+    r"|(IpcHandler)[ \t]*(?=\{))|[([{]", re.M
+)
+PROBE_BODY = re.compile(r"\s*(?::\s*[\w.]+\s*)?\{")
+
+
+def probe_members(shape):
+    """Line-leading declarations directly in Scope or its IpcHandler.
+
+    Other objects and bindings are shared startup code, not IPC members.
+    Skip their bracketed bodies without mistaking nested JS for a member.
+    """
+    root = re.search(r"^Scope[ \t]*\{", shape, re.M)
+    stop = js_close(shape, root.end() - 1) if root else None
+    if stop is None or shape[stop:].strip():
+        return None
+
+    def members(at, stop, ipc=False):
+        while match := PROBE_MEMBER.search(shape, at, stop):
+            at = match.end()
+            function, prop, handler = match.groups()
+            if function:
+                args = js_close(shape, at)
+                body = PROBE_BODY.match(shape, args, stop) if args is not None else None
+                if body:
+                    at = js_close(shape, body.end() - 1)
+                    yield function, match.start(), at
+            elif prop:
+                if shape[at] == ":":
+                    at = js_expression_end(shape, at + 1)
+                if shape[at:at + 1] == ";":
+                    at += 1
+                yield prop, match.start(), at
+            elif handler and not ipc:
+                end = js_close(shape, at)
+                yield from members(at + 1, end - 1, ipc=True)
+                at = end
+            elif not handler:
+                at = js_close(shape, match.start())
+
+    return list(members(root.end(), stop - 1))
+
+
 class Rows:
     """The shell reading of the row files and the harness's definitions:
     what scripts/validate, scripts/qml-smoke.sh and
@@ -2255,9 +2302,9 @@ class Rows:
         """The rows a change to CHANGED, a harness file, against BASE
         reaches, or None for every row.
 
-        Conservative word reach over the shell reading, not a row map. Both
-        hunk sides must fit function bodies. Tokens include quoted strings
-        and heredocs, so callbacks and generated helpers count too. A
+        Conservative word reach, not a row map. Both hunk sides must fit
+        named members. Tokens include quoted strings and heredocs, so
+        callbacks and generated helpers count too. A
         top-level use reaches every row; missing evidence never proves an
         empty reach. Git's zero-context ranges:
         https://git-scm.com/docs/diff-format."""
@@ -2271,13 +2318,23 @@ class Rows:
                                             "--no-textconv", "-U0", base, "--", changed], text=True)
         except (OSError, UnicodeError, subprocess.CalledProcessError):
             return None
-        before, after = Scan(old), Scan(new)
-        if before.broken or after.broken or before.partition_broken or after.partition_broken:
-            return None
+        probe = changed == PROBE
+        if probe:
+            from qml_source import blank_comments
 
-        def lines(text, scan):
+            before, after = (probe_members(blank_comments(text, literals=False)) for text in (old, new))
+            if before is None or after is None:
+                return None
+            partitions = before, after
+        else:
+            before, after = Scan(old), Scan(new)
+            if before.broken or after.broken or before.partition_broken or after.partition_broken:
+                return None
+            partitions = before.spans, after.spans
+
+        def lines(text, spans):
             result = []
-            for name, start, end in scan.spans:
+            for name, start, end in spans:
                 # A line shared with top-level code cannot be attributed to
                 # the function alone, even though Git reports one line.
                 lo, hi = text.rfind("\n", 0, start) + 1, text.find("\n", end)
@@ -2287,7 +2344,7 @@ class Rows:
                 result.append((name, text.count("\n", 0, start) + 1, text.count("\n", 0, end) + 1))
             return result
 
-        spans = (lines(old, before), lines(new, after))
+        spans = (lines(old, partitions[0]), lines(new, partitions[1]))
         seeds, hunks = set(), 0
         for line in diff.splitlines():
             if not line.startswith("@@"):
@@ -2308,18 +2365,29 @@ class Rows:
             return None
         # A renamed/removed definition can still have old callers.
         scans, side = dict(self.scans), list(self.side)
-        scans[changed] = after
-        if changed not in side:
-            side.append(changed)
-        if any(rel in side and rel not in scans for rel in self.texts):
+        if not probe:
+            scans[changed] = after
+            scans[changed + ":before"] = before
+            side += [changed, changed + ":before"]
+        required = self.texts.keys() | {row_path(row) for row in self.listed} if probe else side
+        if any(rel not in scans for rel in required):
             return None
-        scans[changed + ":before"] = before
-        side.append(changed + ":before")
 
         def words(scan, lo, hi):
             return set().union(*(set(NAME.findall(word)) for start, end, word in scan.words if lo <= start and end <= hi))
 
         functions, top = {}, {}
+        if probe:
+            top[changed] = set()
+            side.append(changed)
+            for text, partition in zip((old, new), partitions):
+                code = blank_comments(text)
+                at = 0
+                for name, start, end in partition:
+                    top[changed].update(NAME.findall(code[at:start]))
+                    functions.setdefault(name, set()).update(NAME.findall(code[start:end]))
+                    at = end
+                top[changed].update(NAME.findall(code[at:]))
         for path, scan in scans.items():
             if scan.partition_broken:
                 # An unchanged helper we cannot partition is opaque: any
@@ -2340,12 +2408,17 @@ class Rows:
             reached |= callers
         if any(top[path] & reached for path in side if path in top):
             return None
+        helpers = probe_helpers(self) if probe else {}
+        helper_words = {}
+        for path in {path for paths in helpers.values() for path in paths} - scans.keys():
+            helper_words[path] = set(NAME.findall(decoded(path, read_bytes(path))))
         found, traced = set(), False
         for row in self.listed:
             # Unreadable rows always run. All words in a row count,
-            # including helpers it invokes later and an unlisted part.
-            parts = [scans[rel] for rel in self.parts(row) if rel in scans]
-            if any(words(part, 0, part.n) & reached for part in parts):
+            # including helpers its smoke walk reads and an unlisted part.
+            parts = set(self.parts(row)) | helpers.get(row, set())
+            if (any(words(scans[path], 0, scans[path].n) & reached for path in parts if path in scans)
+                    or any(helper_words[path] & reached for path in parts if path in helper_words)):
                 traced = True
                 found.add(row)
             elif row_path(row) not in scans:
@@ -2382,7 +2455,8 @@ def smoke_walks(memo, walks, listed, harness, plugins):
     malformed), its file and the parts WALKS gives it walked as its own.
     The rows walk side by side, one level at a time, and each level of
     every row is one memo.read, so a cold store's misses fan out across its
-    workers; each row's walk keeps its own first-in-first-out order."""
+    workers; each row's walk keeps its own first-in-first-out order. Also
+    return the files each walk reads, not the second hops it only records."""
     found, queues, seen = {}, {}, {}
     for row, parts in walks.items():
         own = row_path(row)
@@ -2417,7 +2491,22 @@ def smoke_walks(memo, walks, listed, harness, plugins):
                         seen[row].add(target)
                         following.append((target, follow))
             queues[row] = following
-    return found
+    return found, seen
+
+
+def probe_helpers(relation):
+    """Row-owned code that can name a probe member, before plugin expansion."""
+    _, present, folders = inventory()
+    PRESENT.update(present)
+    FOLDERS.update(folders)
+    memo = Memo()
+    try:
+        _, seen = smoke_walks(memo, {row: relation.parts(row) for row in relation.listed},
+                              set(relation.listed), set(harness_reading(memo)), {})
+    finally:
+        memo.close()
+    return {row: {path for path in paths if path.startswith("scripts/") and named_language(path) is not None}
+            for row, paths in seen.items()}
 
 
 @functools.lru_cache(maxsize=None)
@@ -2472,7 +2561,7 @@ def print_smoke(memo, rows):
         if kind != "state":
             defined.setdefault(row, set()).update(relation.parts(needed))
     plugins, listed, side = plugin_folders(), set(rows), set(harness)
-    walked = smoke_walks(memo, {row: relation.parts(row) for row in rows}, listed, side, plugins)
+    walked, _ = smoke_walks(memo, {row: relation.parts(row) for row in rows}, listed, side, plugins)
     for row in rows:
         inputs, patterns, ids, unread, malformed = walked[row]
         inputs |= {path for path in defined.get(row, ()) if path in PRESENT}
@@ -2588,7 +2677,10 @@ def main(arguments):
                 print("reads", row, needed, kind)
         return 0
     if mode == ["--harness-reach"] and len(arguments) >= 3:
-        found = Rows(arguments[3:]).harness_reach(arguments[1], arguments[2])
+        try:
+            found = Rows(arguments[3:]).harness_reach(arguments[1], arguments[2])
+        except (OSError, RuntimeError, subprocess.CalledProcessError, Unreadable, ReadFailed):
+            found = None
         if found is None:
             print("harness")
         else:

@@ -1225,8 +1225,8 @@ source scripts/smoke/row-inputs.sh
 
 # smoke_harness_reach BASE PATH: set smoke_function_reach to the rows a
 # change to PATH, a harness file, against BASE reaches through
-# scripts/row_loads.py --harness-reach, which traces its function-level
-# hunks through their callers, or to `harness` for every row; then add each
+# scripts/row_loads.py --harness-reach, which traces shell functions and
+# Probe.qml members through their callers, or to `harness` for every row; then add each
 # row that reads a reached row.
 smoke_harness_reach() { # BASE PATH
   local facts fact row member
