@@ -5,8 +5,8 @@ import qs.Ui
 import "UpdatesLogic.js" as Logic
 
 // The Updates window: where updates stand, a notice banner for a check
-// that failed or could not reach the internet, how the last update run
-// ended, one row per source the service published with its count, the
+// that failed or could not reach the internet, one notice for the last run
+// and any restart needed, one row per source with its count, the
 // packages it lists when opened and its own Update when it has updates,
 // unique details, and a footer with Update all, Refresh and the last run's
 // log. The heading keeps the check time beside the summary, in Timestamp's
@@ -171,26 +171,17 @@ FocusScope {
                     text: visible ? notice.text : ""
                     onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 }
-                // How the last update run failed or stopped. The service
-                // clears a restart-only result after the restart. Open last log
-                // is its action, so the notice has none.
+                // Keep the run result and restart advice together. The
+                // service clears a restart-only result after the restart.
                 Callout {
+                    objectName: "updates-run"
+                    readonly property var notice: Logic.runNotice(root.outcome, root.restartReading)
                     width: parent.width
-                    visible: root.outcome !== null && root.outcome.ended !== "finished"
-                    tone: visible && root.outcome.ended === "stopped" ? "warning" : "danger"
-                    title: visible ? root.outcome.title : ""
-                    text: visible ? root.outcome.text : ""
+                    visible: notice !== null
+                    tone: visible ? notice.tone : "warning"
+                    title: visible ? notice.title : ""
+                    text: visible ? notice.text : ""
                     plain: true
-                }
-                Callout {
-                    objectName: "updates-restart"
-                    width: parent.width
-                    // The repair outcome asks the user to finish updating before restarting.
-                    visible: root.outcome?.remedy !== "update-all" && (title !== "" || text !== "")
-                    tone: "warning"
-                    title: root.restartReading.owed && root.restartReading.unread ? "Restart the computer" : ""
-                    text: root.restartReading.unread ? "VGS could not check whether a restart is needed."
-                        : root.restartReading.owed ? "Restart the computer to finish applying updates." : ""
                 }
                 Label {
                     width: parent.width

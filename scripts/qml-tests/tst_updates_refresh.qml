@@ -637,9 +637,10 @@ Item {
         function compareRestart(owed, unread) {
             const reading = root.values.restartReading;
             compare([reading.owed, reading.unread], [owed, unread]);
-            const callout = findChild(view, "updates-restart");
+            const callout = findChild(view, "updates-run");
             verify(callout !== null);
             compare(callout.visible, owed || unread);
+            if (owed) verify(callout.text.includes("Restart the computer to finish installing"));
         }
 
         function test_package_log_restart_reading_data() {
@@ -727,8 +728,10 @@ Item {
             process("outcome").finish(0, 0, JSON.stringify(pending), "");
             compare(root.values.lastRun, pending, "engine repair remains due across shell and boot changes");
             verify(root.values.restartReading.owed, "the reboot debt is retained");
-            const callout = findChild(view, "updates-restart");
-            verify(callout !== null && !callout.visible, "the window withholds the reboot advice during engine repair");
+            const callout = findChild(view, "updates-run");
+            verify(callout !== null && callout.visible);
+            compare(callout.title, pending.title);
+            verify(!callout.text.includes("Restart the computer to finish installing"), "the window withholds the reboot advice during engine repair");
 
             const repaired = { version: 1, ended: "finished", title: "", text: "", remedy: "", endedAt: 12000 };
             service.readOutcome();

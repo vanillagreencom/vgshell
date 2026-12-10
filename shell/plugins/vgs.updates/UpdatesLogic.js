@@ -1023,6 +1023,32 @@ function windowNotice(values) {
     return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
 }
 
+// One plain Callout keeps the result and the next step together. Engine
+// repair must finish first; a restart remedy already gives the step.
+function runNotice(outcome, restartReading) {
+    var run = isPlainObject(outcome) ? outcome : null;
+    var reading = isPlainObject(restartReading) ? restartReading : {};
+    var owed = reading.owed === true;
+    var unread = reading.unread === true;
+    var restartText = "Restart the computer to finish installing updates.";
+    var unreadText = "VGS could not check whether the computer needs a restart.";
+    if (run !== null && run.ended !== "finished") {
+        var text = run.text;
+        if (run.remedy !== "update-all" && run.remedy !== "computer-restart") {
+            if (owed) text += "\n" + restartText;
+            else if (unread) text += "\n" + unreadText;
+        }
+        return { tone: run.ended === "stopped" ? "warning" : "danger", title: run.title, text: text };
+    }
+    if (owed) {
+        var finished = run !== null;
+        var step = finished ? "Restart the computer to finish installing them." : restartText;
+        return { tone: "warning", title: finished ? "Updates installed" : "Restart needed",
+            text: unread ? step + "\n" + unreadText : step };
+    }
+    return unread ? { tone: "warning", title: "", text: unreadText } : null;
+}
+
 // `Checked <time>` for `lastCheck` at NOW, or `Never checked`. `timeText`
 // is qs.Commons Timestamp.text, the shell's one wording of a past moment,
 // handed in by the caller because bin/check and bin/facts load this file

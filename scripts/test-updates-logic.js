@@ -4,7 +4,7 @@
 // review's agent and verdict, the install script change, the packages that
 // need a reboot by the distribution's reboot hook, the reboot notice's
 // status, and what the bar widget and the window draw from the published
-// values.
+// values, including the combined run and restart notice.
 // Controls edit a copy of the logic and require this suite to fail.
 "use strict";
 require("./fixtures/pkg-review/logic-test.js");
@@ -289,6 +289,28 @@ function verify(logic) {
     [Object.assign({}, restart, { remedy: "" }), 1001, 1001, true], [stopped, 1001, 1001, true],
     [restart, null, null, true], [restart, 1000, 1000, true]
   ]) same(logic.pendingOutcome(outcome, start, boot), visible ? outcome : null, "only a completed restart clears its remedy");
+  // The Updates window's plain Callout takes the title and body verbatim.
+  const failed = { ended: "failed", title: "Update failed", text: "Open the last log.", remedy: "" };
+  const repair = { ended: "failed", title: "Quickshell engine needs attention", text: "Run Update all before you restart the shell.", remedy: "update-all" };
+  const owedReading = { owed: true };
+  const unreadReading = { unread: true };
+  const owedAndUnread = { owed: true, unread: true };
+  const restartText = "Restart the computer to finish installing updates.";
+  const unreadText = "VGS could not check whether the computer needs a restart.";
+  const finishText = "Restart the computer to finish installing them.";
+  for (const [label, outcome, reading, want] of [
+    ["stopped and owed", stopped, owedReading, { tone: "warning", title: stopped.title, text: stopped.text + "\n" + restartText }],
+    ["failed and unread", failed, unreadReading, { tone: "danger", title: failed.title, text: failed.text + "\n" + unreadText }],
+    ["failed and owed but unread", failed, owedAndUnread, { tone: "danger", title: failed.title, text: failed.text + "\n" + restartText }],
+    ["restart remedy and owed", restart, owedReading, { tone: "danger", title: restart.title, text: restart.text }],
+    ["engine repair and owed", repair, owedReading, { tone: "danger", title: repair.title, text: repair.text }],
+    ["finished and owed", finished, owedReading, { tone: "warning", title: "Updates installed", text: finishText }],
+    ["outside update and owed", null, owedReading, { tone: "warning", title: "Restart needed", text: restartText }],
+    ["outside update and owed but unread", null, owedAndUnread, { tone: "warning", title: "Restart needed", text: restartText + "\n" + unreadText }],
+    ["only unread", null, unreadReading, { tone: "warning", title: "", text: unreadText }],
+    ["finished with no restart needed", finished, {}, null],
+    ["nothing to report", null, {}, null]
+  ]) same(logic.runNotice(outcome, reading), want, label);
   for (const source of ["aur", "verified-file", "deb-file", "rpm-file"]) {
     const reading = logic.rowReading({ source, count: 1, error: null, packages: [] });
     assert.equal(reading.detail, "", "a single-package update adds no detail");
@@ -903,6 +925,7 @@ const controls = [
   ["a newer shell clears restart-only results", 'if (typeof startedAt === "number" && startedAt > outcome.endedAt) return null;', ""],
   ["a newer boot clears restart-only results", 'if (typeof bootedAt === "number" && bootedAt > outcome.endedAt) return null;', ""],
   ["other failures survive a restart", 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart")) return outcome;', 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart" && outcome.remedy !== "")) return outcome;'],
+  ["a computer restart remedy does not repeat the step", 'if (run.remedy !== "update-all" && run.remedy !== "computer-restart") {', 'if (run.remedy !== "update-all") {'],
   ["a withdrawn outcome is written", 'if (next[key] === null && (key !== "lastRun" || !hasOwn(before, key) || before[key] === null)) continue;', "if (next[key] === null) continue;"],
   ["failed probe is reported", "if (!probe || probe.status !== 0) return { ok: false, error: commandError(name, probe || { status: null, stderr: \"\" }) };", "if (!probe || probe.status !== 0) return { ok: true, value: [] };"],
 ];
