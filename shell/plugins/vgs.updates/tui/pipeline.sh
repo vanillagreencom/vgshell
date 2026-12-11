@@ -1424,8 +1424,8 @@ _updates_main() {
   avail="${avail//[[:space:]]/}"
   # 10 GiB covers the largest one-run need measured on 2026-11-11: the
   # biggest pacman transaction whose packages were still in the cache plus
-  # the biggest AUR build folder, 8.4 GiB on home (5.6 + 2.7), 4.0 on
-  # jarvis-mbp (0.2 + 3.8) and 3.5 on px13 (1.3 + 2.2).
+  # the biggest AUR build folder, 8.4 GiB on a desktop (5.6 + 2.7), 4.0 on
+  # a second test machine (0.2 + 3.8) and 3.5 on a laptop (1.3 + 2.2).
   if [[ ! $avail =~ $_updates_digits ]]; then
     _updates_diagnostic "updates: free-space=unreadable"; vgs_tui_warn "Could not check free disk space."
   elif ((avail < 10 * 1024 * 1024 * 1024)); then

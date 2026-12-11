@@ -5,7 +5,7 @@
 // says about its last copy, its state, and what the bar item shows. The
 // fixtures are the shapes the reads print on cachy (systemd 262, rsync
 // 3.5.1, 2026-11-06): `systemctl --user show --timestamp=unix` blocks, the
-// owner's scribd-brain-backup wrapper, systemd's GetUnitProcesses answer as
+// owner's umbrella-wiki-backup wrapper, systemd's GetUnitProcesses answer as
 // `busctl --json=short` prints it and `journalctl -o json` entries. A
 // card is held by its state, tone and actions, never its words; the bar by
 // its state and dot. The Automations store is built with vgs.automations'
@@ -45,17 +45,17 @@ function unit(id, argv, extra) {
 // Lines of the owner's wrapper: comments, assignments, its rsync call and
 // the log lines that name rsync.
 const WRAPPER = [
-    "# Continuously mirror the scribd-brain corpus to an off-drive backup.",
+    "# Continuously mirror the umbrella-wiki corpus to an off-drive backup.",
     "# and, after a short debounce, runs an rsync exact-mirror (--delete) into DEST",
-    "SRC=\"/run/media/user/Tertiary/scribd-brain\"",
-    "DEST=\"$HOME/dev/scribd-brain-backup\"",
-    "DEBOUNCE=\"${SCRIBD_BACKUP_DEBOUNCE:-2}\"",
+    "SRC=\"/run/media/user/Tertiary/umbrella-wiki\"",
+    "DEST=\"$HOME/dev/umbrella-wiki-backup\"",
+    "DEBOUNCE=\"${UMBRELLA_BACKUP_DEBOUNCE:-2}\"",
     "EVENTS=(-e modify -e create -e delete -e move -e attrib -e close_write)",
     "  # rc 24 (\"source files vanished\") is expected on a live-changing tree.",
     "  rsync -a --delete --exclude='.Trash-*/' \"$SRC/\" \"$DEST/\"",
     "[ \"$rc\" -eq 0 ] || log \"initial rsync exited $rc\"",
     "  [ \"$rc\" -eq 0 ] || log \"rsync exited $rc\"",
-    "log() { printf '%s scribd-brain-backup: %s\\n' \"$(date '+%H:%M:%S')\" \"$*\"; }",
+    "log() { printf '%s umbrella-wiki-backup: %s\\n' \"$(date '+%H:%M:%S')\" \"$*\"; }",
     "while [ -d \"$SRC\" ]; do"
 ];
 
@@ -82,8 +82,8 @@ function automationsStore(definitions) {
 
 function verify(L) {
     const records = L.parseShow([
-        block(unit("scribd-brain-backup.service", [HOME + "/.local/bin/scribd-brain-backup-sync"], { Type: "simple", ActiveState: "active", SubState: "running", TriggeredBy: "scribd-brain-backup.path" })),
-        block(unit("scribd-brain-sync.service", ["/usr/bin/unison", "scribd-brain"], { TriggeredBy: "scribd-brain-sync.timer", ExecMainStartTimestamp: "@1794013200", ExecMainExitTimestamp: "@1794013200" })),
+        block(unit("umbrella-wiki-backup.service", [HOME + "/.local/bin/umbrella-wiki-backup-sync"], { Type: "simple", ActiveState: "active", SubState: "running", TriggeredBy: "umbrella-wiki-backup.path" })),
+        block(unit("umbrella-wiki-sync.service", ["/usr/bin/unison", "umbrella-wiki"], { TriggeredBy: "umbrella-wiki-sync.timer", ExecMainStartTimestamp: "@1794013200", ExecMainExitTimestamp: "@1794013200" })),
         block(unit("notes.service", ["/usr/bin/env", "LANG=C", "/usr/bin/rsync", "-a", "/home/user/notes/", "/mnt/archive/notes/"], { Result: "exit-code", ExecMainStatus: "23" })),
         block(unit("inline.service", ["/usr/bin/bash", "-c", "rsync -a ~/a/ /b/"])),
         // A command whose arguments are a log file that names rsync: only
@@ -111,19 +111,19 @@ function verify(L) {
     assert.equal(records.find(r => r.Id === "notes.service").ExecStart.indexOf("rsync") !== -1, true, "the first block of a unit stands");
 
     const files = L.scriptFiles(records, HOME);
-    for (const wanted of [HOME + "/.local/bin/scribd-brain-backup-sync", HOME + "/.unison/scribd-brain.prf", HOME + "/bin/run.sh"])
+    for (const wanted of [HOME + "/.local/bin/umbrella-wiki-backup-sync", HOME + "/.unison/umbrella-wiki.prf", HOME + "/bin/run.sh"])
         assert.ok(files.indexOf(wanted) !== -1, "reads " + wanted);
     for (const unwanted of ["/var/log/rsync.log", "/usr/bin/rsync", "/usr/bin/flock", "/engine", "/usr/bin/dbus-broker-launch", HOME + "/.unison/watch.prf"])
         assert.equal(files.indexOf(unwanted), -1, "does not read " + unwanted);
 
     const scripts = {
-        [HOME + "/.local/bin/scribd-brain-backup-sync"]: L.scriptLines(WRAPPER.join("\n")),
-        [HOME + "/.unison/scribd-brain.prf"]: L.scriptLines("# Unison preferences\nroot = /home/user/dev/scribd-brain\nroot = ssh://user@host//home/user/dev/scribd-brain\nbatch = true\n"),
+        [HOME + "/.local/bin/umbrella-wiki-backup-sync"]: L.scriptLines(WRAPPER.join("\n")),
+        [HOME + "/.unison/umbrella-wiki.prf"]: L.scriptLines("# Unison preferences\nroot = /home/user/dev/umbrella-wiki\nroot = ssh://user@host//home/user/dev/umbrella-wiki\nbatch = true\n"),
         [HOME + "/.unison/mirror.prf"]: L.scriptLines("root = /home/user/m\nroot = /mnt/m\n"),
         [HOME + "/.unison/repeating.prf"]: L.scriptLines("root = /home/user/r\nroot = /mnt/r\nrepeat = watch\n"),
         "/var/log/rsync.log": ["rsync -a /x/ /y/"]
     };
-    assert.equal(scripts[HOME + "/.local/bin/scribd-brain-backup-sync"].indexOf("while [ -d \"$SRC\" ]; do"), -1, "a line that names no engine and sets nothing is not read");
+    assert.equal(scripts[HOME + "/.local/bin/umbrella-wiki-backup-sync"].indexOf("while [ -d \"$SRC\" ]; do"), -1, "a line that names no engine and sets nothing is not read");
     // The store Automations writes, read by this reader: its version and
     // its unit names are Automations' own.
     assert.equal(L.STORE_VERSION, Automations.STORE_VERSION, "the store version is Automations'");
@@ -151,13 +151,13 @@ function verify(L) {
     const jobs = L.jobs(records, scripts, automations, HOME, ["unison"]);
     const byUnit = {};
     for (const job of jobs) byUnit[job.unit] = job;
-    same(Object.keys(byUnit).sort(), ["inline.service", "mirror-profile.service", "mirror-watch.service", "notes.service", "rsyncd.service", "scribd-brain-backup.service",
-        "scribd-brain-sync.service", "vgs-automation-backup-now-2.service", "vgs-automation-backup.service"], "the sync jobs, a Run now unit none of its own");
+    same(Object.keys(byUnit).sort(), ["inline.service", "mirror-profile.service", "mirror-watch.service", "notes.service", "rsyncd.service", "umbrella-wiki-backup.service",
+        "umbrella-wiki-sync.service", "vgs-automation-backup-now-2.service", "vgs-automation-backup.service"], "the sync jobs, a Run now unit none of its own");
 
     // [unit, engine, via, continuous, resident, from, to, available, automation]
     for (const [name, engine, via, continuous, stays, from, to, available, automation] of [
-        ["scribd-brain-backup.service", "rsync", "script", true, false, "/run/media/user/Tertiary/scribd-brain/", HOME + "/dev/scribd-brain-backup/", true, ""],
-        ["scribd-brain-sync.service", "unison", "direct", false, false, "/home/user/dev/scribd-brain", "ssh://user@host//home/user/dev/scribd-brain", false, ""],
+        ["umbrella-wiki-backup.service", "rsync", "script", true, false, "/run/media/user/Tertiary/umbrella-wiki/", HOME + "/dev/umbrella-wiki-backup/", true, ""],
+        ["umbrella-wiki-sync.service", "unison", "direct", false, false, "/home/user/dev/umbrella-wiki", "ssh://user@host//home/user/dev/umbrella-wiki", false, ""],
         ["notes.service", "rsync", "direct", false, false, "/home/user/notes/", "/mnt/archive/notes/", true, ""],
         ["inline.service", "rsync", "script", false, false, HOME + "/a/", "/b/", true, ""],
         ["vgs-automation-backup.service", "rsync", "automation", false, false, "/home/user/Pictures/", "/mnt/photos/", true, "backup"],
@@ -190,11 +190,11 @@ function verify(L) {
     assert.equal(L.scriptJob(["nice -n 10 rsync -a /x/ /y/ && echo done"], HOME, {}).to, "/y/", "a command prefix leads to the engine, and its arguments end at the next command");
 
     // Whether an engine runs in a unit: [case, GetUnitProcesses answer, running].
-    const procs = list => JSON.stringify({ type: "a(sus)", data: [list.map((command, i) => [CG + "scribd-brain-backup.service", 2000 + i, command])] });
+    const procs = list => JSON.stringify({ type: "a(sus)", data: [list.map((command, i) => [CG + "umbrella-wiki-backup.service", 2000 + i, command])] });
     for (const [name, text, running] of [
-        ["the watching wrapper", procs(["bash /home/user/.local/bin/scribd-brain-backup-sync", "inotifywait -r -q -e modify /run/media/user/Tertiary/scribd-brain"]), false],
-        ["its rsync child", procs(["bash /home/user/.local/bin/scribd-brain-backup-sync", "rsync -a --delete /a/ /b/"]), true],
-        ["an engine by its path", procs(["/usr/bin/unison scribd-brain"]), true],
+        ["the watching wrapper", procs(["bash /home/user/.local/bin/umbrella-wiki-backup-sync", "inotifywait -r -q -e modify /run/media/user/Tertiary/umbrella-wiki"]), false],
+        ["its rsync child", procs(["bash /home/user/.local/bin/umbrella-wiki-backup-sync", "rsync -a --delete /a/ /b/"]), true],
+        ["an engine by its path", procs(["/usr/bin/unison umbrella-wiki"]), true],
         ["an engine named in an argument", procs(["tail -f /var/log/rsync"]), false],
         ["no process", procs([]), false],
         ["not the answer", "Call failed: Unit x.service not loaded.", null]
@@ -202,17 +202,17 @@ function verify(L) {
         assert.equal(L.engineRunning(text), running, "engine running: " + name);
 
     // The journal: [case, entries, failed, problem].
-    const backup = byUnit["scribd-brain-backup.service"];
+    const backup = byUnit["umbrella-wiki-backup.service"];
     for (const [name, lines, failed, problem] of [
-        ["a start line", [entry(backup.unit, 1000, "13:01:51 scribd-brain-backup: change detected -> syncing")], false, ""],
+        ["a start line", [entry(backup.unit, 1000, "13:01:51 umbrella-wiki-backup: change detected -> syncing")], false, ""],
         ["a vanished file is a warning", [entry(backup.unit, 1000, "rsync warning: some files vanished before they could be transferred (code 24) at main.c(1338) [sender=3.5.1]", "rsync"),
-            entry(backup.unit, 1001, "13:01:52 scribd-brain-backup: rsync exited 24")], false, ""],
-        ["a missing source", [entry(backup.unit, 1000, "rsync: [sender] change_dir \"/run/media/user/Tertiary/scribd-brain\" failed: No such file or directory (2)", "rsync"),
+            entry(backup.unit, 1001, "13:01:52 umbrella-wiki-backup: rsync exited 24")], false, ""],
+        ["a missing source", [entry(backup.unit, 1000, "rsync: [sender] change_dir \"/run/media/user/Tertiary/umbrella-wiki\" failed: No such file or directory (2)", "rsync"),
             entry(backup.unit, 1001, "rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1412) [sender=3.5.1]", "rsync"),
-            entry(backup.unit, 1002, "13:01:52 scribd-brain-backup: rsync exited 23")], true, "from"],
+            entry(backup.unit, 1002, "13:01:52 umbrella-wiki-backup: rsync exited 23")], true, "from"],
         ["a missing destination", [entry(backup.unit, 1000, "rsync: [Receiver] mkdir \"/nonexistent/dst\" failed: No such file or directory (2)", "rsync"),
             entry(backup.unit, 1001, "rsync error: error in file IO (code 11) at main.c(821) [Receiver=3.5.1]", "rsync")], true, "to"],
-        ["a script's report of a failed exit", [entry(backup.unit, 1000, "13:01:52 scribd-brain-backup: initial rsync exited 12")], true, ""],
+        ["a script's report of a failed exit", [entry(backup.unit, 1000, "13:01:52 umbrella-wiki-backup: initial rsync exited 12")], true, ""],
         ["another unit's error", [entry("notes.service", 1000, "rsync error: error in file IO (code 11)", "rsync")], false, ""]
     ]) {
         const facts = L.journalFacts(lines.map(L.journalEntry), backup);
@@ -299,11 +299,11 @@ function verify(L) {
         same([view.state, view.failed], [state, failed], "bar: " + name);
     }
 
-    same(L.removeUnits(backup), ["scribd-brain-backup.path", "scribd-brain-backup.service"], "Remove turns off the triggers before the unit");
+    same(L.removeUnits(backup), ["umbrella-wiki-backup.path", "umbrella-wiki-backup.service"], "Remove turns off the triggers before the unit");
 
     // A manager line about a job, or a reload, reads the jobs again.
     for (const [name, about, message, matters] of [
-        ["a job's start", "scribd-brain-sync.service", "Starting Two-way scribd-brain sync…", true],
+        ["a job's start", "umbrella-wiki-sync.service", "Starting Two-way umbrella-wiki sync…", true],
         ["another unit", "app-foo.scope", "Started app-foo.scope.", false],
         ["a reload", "", "Reloading requested from client PID 1 ('systemctl')…", true]
     ])

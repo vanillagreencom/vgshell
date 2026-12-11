@@ -23,7 +23,7 @@ function nmConnectivity(reply) {
 // reading (NMConnectivityState): "online" for FULL (4) and LIMITED (3),
 // "offline" for NONE (1) and PORTAL (2), and "unavailable" for UNKNOWN (0)
 // or no reading. LIMITED is NetworkManager's own probe failing, which a VPN
-// firewall can cause while the internet works (px13 under NordVPN's app
+// firewall can cause while the internet works (a laptop running a VPN app
 // read LIMITED while a fetch of the same check URL answered 200), so it
 // does not prove an outage; a consumer's own reach failure reports a real
 // one. A portal answered that probe with its own page, so the internet is
@@ -84,9 +84,9 @@ function networkCall(env, operation, args, boundMs) {
 }
 
 function readConnectivity(env) {
-    // The 5000 ms bound: busctl get-property Connectivity on 2026-11-12, home 0.009 s,
-    // jarvis-mbp 0.001 to 0.002 s over three runs; px13 on 2026-11-13,
-    // 0.001 s in each of three runs.
+    // The 5000 ms bound: busctl get-property Connectivity on 2026-11-12 took
+    // 0.009 s on a desktop and 0.001 to 0.002 s over three runs on a second
+    // test machine. On 2026-11-13 a laptop took 0.001 s in each of three runs.
     const result = networkCall(env, "get-property", ["org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Connectivity"], 5000);
     if (result.outcome.category !== "completed") return { connectivity: null, state: connectivityState(null), outcome: result.outcome };
     const connectivity = nmConnectivity(result.stdout);

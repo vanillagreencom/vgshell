@@ -86,7 +86,7 @@ printf '{"code":1,"package":{"kind":"package-failed","lines":["token=agent-debug
 work="$runtime/vgshell/agent-debug"
 crash_facts=(crash "ad 'x;\$(id)" 4242 SIGSEGV "2026-11-03T13:40:00-08:00" "/tmp/ad bin")
 task_facts=(task vgs.printers install pacman "cups, gum" "2026-11-03T13:40:00-08:00" "$record")
-sync_facts=(sync scribd-brain-backup.service "Scribd brain" rsync "/home/u/brain \$(id)" /mnt/backup/brain "rsync error: some files could not be transferred (code 23)" "2026-11-03T13:40:00-08:00")
+sync_facts=(sync umbrella-wiki-backup.service "Umbrella wiki" rsync "/home/u/brain \$(id)" /mnt/backup/brain "rsync error: some files could not be transferred (code 23)" "2026-11-03T13:40:00-08:00")
 jarvis_facts=(jarvis "speech=dictation-idle" "Jarvis did not hear your words" "2026-11-22T14:01:52-08:00")
 jarvis_prompt() { # SKILL
   printf '%s\n' "Jarvis Voice stopped with an error on this computer and I want to know why." "- Error: Jarvis did not hear your words" \
@@ -104,8 +104,8 @@ task_prompt() { # SKILL
     "Use the vgs-diagnose skill. If you cannot load skills, read $1 and follow it." "Diagnose only: change nothing on this computer." | python3 -c 'import sys; sys.stdout.write(sys.stdin.read()[:-1])'
 }
 sync_prompt() { # SKILL
-  printf '%s\n' "A sync job on this computer failed and I want to know why." "- System job: scribd-brain-backup.service (a systemd user unit)" \
-    "- Name: Scribd brain" "- Engine: rsync" "- From: /home/u/brain \$(id)" "- To: /mnt/backup/brain" \
+  printf '%s\n' "A sync job on this computer failed and I want to know why." "- System job: umbrella-wiki-backup.service (a systemd user unit)" \
+    "- Name: Umbrella wiki" "- Engine: rsync" "- From: /home/u/brain \$(id)" "- To: /mnt/backup/brain" \
     "- Last error line: rsync error: some files could not be transferred (code 23)" "- Time: 2026-11-03T13:40:00-08:00" \
     "Use the vgs-diagnose skill. If you cannot load skills, read $1 and follow it." "Diagnose only: change nothing on this computer." | python3 -c 'import sys; sys.stdout.write(sys.stdin.read()[:-1])'
 }

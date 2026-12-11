@@ -2,7 +2,7 @@
 
 // The launcher's own look, the table the manifest's `appearance` names and
 // ThemeLogic.acceptAppearance judges. Every value here is the Spotlight
-// launcher's (px13 dotfiles, spotlight/Theme.qml, the method.menu Menu.qml
+// launcher's (a test laptop's dotfiles, spotlight/Theme.qml, the Menu.qml
 // literals and hooks/theme-set.d/spotlight-menu-tokens.sh), with each
 // style value the reference read stated as the value it resolved to
 // there: Style.space(n) is n at the default spacing scale, and the font

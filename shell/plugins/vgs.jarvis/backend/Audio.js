@@ -42,7 +42,7 @@ const SILENT_FRAMES = PCM_RATE * 2;
 // when its peak stands CLOUD_SPEECH_RATIO times above the room's floor, and
 // never below CLOUD_SPEECH_PEAK, which rejects a quiet room's noise; 200 ms
 // of captured hangover keeps endings. A fixed level alone never found the
-// end of a turn in a room louder than it (px13, 2026-11-19, VGS-2654).
+// end of a turn in a room louder than it (laptop, 2026-11-19, VGS-2654).
 // These are rule parameters, not measured noise or latency claims.
 const CLOUD_SPEECH_PEAK = 512;
 const CLOUD_SPEECH_RATIO = 3;

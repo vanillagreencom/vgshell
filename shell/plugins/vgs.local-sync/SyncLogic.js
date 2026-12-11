@@ -419,8 +419,7 @@ function ownsUnit(job, unit) {
     return unit === job.unit || isRunOf(unit, job);
 }
 
-// A unit name as words: `scribd-brain-backup.service` reads "Scribd brain
-// backup".
+// A unit name as words: `document-backup.service` reads "Document backup".
 function unitTitle(unit) {
     var words = String(unit).replace(/\.service$/, "").replace(/[-_.]+/g, " ").trim();
     return words === "" ? String(unit) : words.charAt(0).toUpperCase() + words.slice(1);

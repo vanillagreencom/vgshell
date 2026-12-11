@@ -1633,7 +1633,7 @@ function verify(logic) {
     same(logic.slackTokenRows([], {}), { ok: true, items: [] }, "no workspace lists no token row");
     same(logic.slackTokenRows(listedTwo, { "slack:T1": "present" }), { ok: false, missing: "slack:T2" }, "a workspace the probe has not answered for waits");
     for (const [label, workspace, want] of [
-        ["a name its domain slugs", { id: "T1", domain: "scribd", name: "Scribd, Inc." }, "Scribd, Inc."],
+        ["a name its domain slugs", { id: "T1", domain: "initech", name: "Initech, Inc." }, "Initech, Inc."],
         ["a name unlike its domain", { id: "T1", domain: "acme", name: "Globex" }, "Globex"],
         ["a name with a control character", { id: "T1", domain: "acme", name: "Acme\nCorp" }, "Acme Corp"],
         ["no name", { id: "T1", domain: "acme", name: " " }, "acme"],
