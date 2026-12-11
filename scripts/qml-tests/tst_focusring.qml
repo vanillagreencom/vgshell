@@ -59,6 +59,20 @@ Item {
             }
         }
     }
+    // A plain item that holds the focus and draws no ring, as a page or a
+    // dialog's card can, between a clicked button and the next stop.
+    Component {
+        id: plainFactory
+        Column {
+            property alias clicked: clicked
+            property alias plain: plain
+            property alias next: next
+            y: 60
+            Button { id: clicked; text: "Clicked" }
+            Item { id: plain; width: 100; height: 20; activeFocusOnTab: true }
+            Button { id: next; text: "Next" }
+        }
+    }
     TestCase {
         name: "focusring"
         when: windowShown
@@ -146,6 +160,21 @@ Item {
             const ring = ringOf(focused);
             verify(ring !== null, "the next control draws a ring");
             compare(ring.visible, true, "the first Tab after the page closes draws the ring");
+        }
+
+        // The first Tab after a click draws the ring even when the item it
+        // leaves draws none: the window's root item reads the key.
+        function test_tab_from_an_item_without_a_ring_draws_the_next_ring() {
+            activate();
+            const fixture = createTemporaryObject(plainFactory, root);
+            tryVerify(() => fixture.clicked.width > 0, 1000, "the button is laid out");
+            mouseClick(fixture.clicked);
+            compare(fixture.clicked.activeFocus, true, "the click focuses the button");
+            compare(ringOf(fixture.clicked).visible, false, "a click draws no ring");
+            fixture.plain.forceActiveFocus(Qt.OtherFocusReason);
+            keyClick(Qt.Key_Tab);
+            compare(fixture.next.activeFocus, true, "Tab moves on from the plain item");
+            compare(ringOf(fixture.next).visible, true, "the first Tab after the click draws the ring");
         }
 
         // A navigation key that moves nothing draws the ring on the control

@@ -20,9 +20,9 @@ import "KeyNavLogic.js" as KeyNavLogic
 // do the item's Keys handlers and Qt's own Tab move see the press
 // (QQuickItemPrivate::deliverKeyEvent). So the ring of the item that holds
 // the focus records a navigation key before the focus moves, and draws its
-// own ring for one that moves nothing. A ring whose target is not the
-// focus holder or one of its parents sees no key; KeyNav, Dialog and
-// TabPages record the keys they move the focus for themselves.
+// own ring for one that moves nothing. A press on an item that draws no
+// ring still reaches its window's root item, and every ring has
+// KeyNavLogic.watchKeys record the keys there.
 //
 // It has two placements. A box control, whose shape holds its label or
 // content, such as a button, a field or a bar item, draws the ring on its
@@ -76,8 +76,14 @@ Rectangle {
     function arrive() {
         keyboardFocus = target !== null && target.activeFocus && KeyNavLogic.arrived(target.focusReason);
     }
+    // The Keys of the target's window's root item (KeyNavLogic.watchKeys).
+    readonly property var windowKeys: target !== null && target.Window.window !== null ? target.Window.contentItem.Keys : null
+    onWindowKeysChanged: if (windowKeys !== null) KeyNavLogic.watchKeys(target.Window.window, windowKeys)
     onTargetChanged: judge()
-    Component.onCompleted: judge()
+    Component.onCompleted: {
+        judge();
+        if (windowKeys !== null) KeyNavLogic.watchKeys(target.Window.window, windowKeys);
+    }
     Connections {
         target: root.target
         // A plain Item has no focusReason.

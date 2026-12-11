@@ -273,6 +273,23 @@ function noteKey(key, modifiers, textEntry) {
     return true;
 }
 
+// Record the navigation keys of every press in `window` from `keys`, its
+// root item's Keys. Qt hands a press to the focused item as a
+// ShortcutOverride that climbs to the root while no item accepts it
+// (QQuickDeliveryAgentPrivate::deliverKeyEvent, Qt 6.12.1), so a press on
+// an item that draws no ring, such as a page or a dialog's card, is
+// recorded before Qt moves the focus. The objectName marks a watched Keys,
+// which goes with its window, so no list of windows outlives them.
+var WATCHED = "KeyNavLogic.watchKeys";
+function watchKeys(window, keys) {
+    if (window === null || window === undefined || keys === null || keys === undefined || keys.objectName === WATCHED) return;
+    keys.objectName = WATCHED;
+    keys.shortcutOverride.connect(function (event) {
+        const focused = window.activeFocusItem;
+        noteKey(event.key, event.modifiers, focused !== null && focused !== undefined && "cursorPosition" in focused);
+    });
+}
+
 // Record a focus move a key made that reached no item first.
 function noteNavigation() {
     input.last = "key";

@@ -226,6 +226,22 @@ function verifyInput(logic) {
         assert.deepEqual(ring(), after, "the ring after " + label);
     }
 
+    // A key press on an item that draws no ring reaches its window's root.
+    logic.arrived(R.Mouse);
+    const connected = [];
+    const rootKeys = { objectName: "", shortcutOverride: { connect(fn) { connected.push(fn); } } };
+    const window = { activeFocusItem: { cursorPosition: 0 } };
+    logic.watchKeys(window, rootKeys);
+    logic.watchKeys(window, rootKeys);
+    assert.equal(connected.length, 1, "a window's keys are watched once");
+    connected[0]({ key: K.Left, modifiers: 0 });
+    assert.deepEqual(ring(), noRing, "a caret key in a focused text field moves no focus");
+    window.activeFocusItem = {};
+    connected[0]({ key: K.Tab, modifiers: 0 });
+    assert.deepEqual(ring(), keyRing, "Tab on an item that draws no ring is recorded");
+    logic.watchKeys(null, rootKeys);
+    logic.watchKeys(window, null);
+
     const target = () => ({ activeFocus: false, focusReason: R.Other, forceActiveFocus(reason) { this.given = reason; } });
     const returned = target();
     logic.returnFocus(returned);
