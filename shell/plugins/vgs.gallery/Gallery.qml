@@ -1029,10 +1029,11 @@ Item {
                         initialFocus: sidePanelSearch
                         onDismissed: open = false
                         Pane {
+                            id: sidePanelPane
                             anchors.fill: parent
                             title: "Side panel"
                             settingsGear: false
-                            header: [ TextField { id: sidePanelSearch; variant: "search"; leadingIcon: "search"; placeholderText: "Search"; width: parent.width } ]
+                            header: [ TextField { id: sidePanelSearch; variant: "search"; leadingIcon: "search"; placeholderText: "Search"; width: sidePanelPane.headerWidth } ]
                             Repeater {
                                 model: [{ title: "Morning sync", detail: "Today" }, { title: "Theme update", detail: "This week" }, { title: "Backup check", detail: "Earlier" }]
                                 ContentRow { required property var modelData; width: parent.width; text: modelData.title; secondary: modelData.detail }
