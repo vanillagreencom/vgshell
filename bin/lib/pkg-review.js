@@ -275,12 +275,26 @@ async function ui(kind, ...args) {
     return { value: result.stdout.trim() };
 }
 
+// The package owner's effective helper-config adapter's answer for
+// BINARY: { answer: { config, explicit, chroot } }, or { answer: null,
+// cause } with the adapter's refusal key when it refused.
+function helperConfig(binary) {
+    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary]);
+    if (!r.error && r.status === 0) return { answer: JSON.parse(r.stdout) };
+    const key = /refused: (\S+(?: error=\S+)?)/.exec(r.stderr || "");
+    return { answer: null, cause: key ? key[1] : "adapter=" + (r.error?.code || r.status || r.signal) };
+}
 function effectiveConfig(config, binary) {
     if (config !== undefined) return config;
-    // Reuse the package owner's effective helper-config adapter.
-    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary]);
-    if (r.error || r.status !== 0) throw new Error("config=helper-unreadable");
-    return JSON.parse(r.stdout).config;
+    const { answer } = helperConfig(binary);
+    if (answer === null) throw new Error("config=helper-unreadable");
+    return answer.config;
+}
+// The step's named targets and pending upgrades withReview recorded in
+// RUN, or null when it recorded none or could not read them.
+function namedPackages(run) {
+    try { return readJson(path.join(run, "named.json")).named; }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
 // The package names VGS publishes: the pkgname lines of its Arch recipes'
@@ -442,11 +456,10 @@ function createRun(prefix = "review-") {
         return dir;
     });
 }
-// One review's private run: its context, its verdict store by base and
-// tree, and, once the review ended the helper's step, its outcome.
+// One review's private run: its verdict store by base and tree, which the
+// build guard reads, the guard's records, and the review's outcome.
 function newRun() {
     const run = createRun();
-    writeJson(path.join(run, "context.json"), { attempt: 0 });
     writeJson(path.join(run, "verdicts.json"), {});
     return run;
 }
@@ -459,7 +472,8 @@ function reviewRun(dir) {
 }
 function readJson(file) { return JSON.parse(privateFile(file)); }
 function writeJson(file, value) { fs.writeFileSync(file, JSON.stringify(value) + "\n", { mode: 0o600 }); }
-// The review's outcome, which ends paru's step: its file manager exits 1.
+// The review's outcome. Each kind but a skip of named packages that paru
+// can build around ends paru's step, so its file manager exits 1.
 function outcome(dir, value) {
     const sentence = judge.failureLines(value.sentence || "").join(" ");
     writeJson(path.join(dir, "outcome.json"), { ...value, sentence });
@@ -530,11 +544,11 @@ function copyView(view, evidence, bootstrapClone) {
         if (own) {
             fs.rmSync(folder, { recursive: true });
             if (snapshot.compared) fs.unlinkSync(delta);
-            bases.push({ base, names, fields, tree: snapshot.tree, published: true });
+            bases.push({ base, names, fields, clone, tree: snapshot.tree, published: true });
             continue;
         }
         for (const link of snapshot.symlinks) links.push({ base, ...link });
-        bases.push({ base, names, fields, folder, tree: snapshot.tree, compared: snapshot.compared });
+        bases.push({ base, names, fields, clone, folder, tree: snapshot.tree, compared: snapshot.compared });
     }
     fs.writeFileSync(path.join(evidence, "symlinks.txt"), links.map(link => JSON.stringify(link)).join("\n") + "\n", { mode: 0o600 });
     return bases;
@@ -591,7 +605,7 @@ function installEvidence(base, installed, db, evidence) {
         }
         const change = judge.installScriptChange(previous, next);
         lines.push("install " + name + " " + change.state);
-        for (const concern of change.risks) risks.push({ name, concern });
+        if (change.risks.length) risks.push({ name, sentence: judge.installRiskSentence(name, change.state, change.risks) });
         if (change.state === "changed") {
             const old = path.join(evidence, "install", name + ".old");
             fs.writeFileSync(old, previous, { mode: 0o600 });
@@ -620,6 +634,27 @@ function skipDependents(bases, names) {
         if (skipped.size === before) return [...skipped];
     }
 }
+// Whether BASE needs OTHER: one of its depends, makedepends or checkdepends
+// entries names one of OTHER's packages or provides.
+function needs(base, other) {
+    if (base === other) return false;
+    const offered = new Set([...other.names, ...other.fields.filter(field => /^provides(?:_|$)/.test(field.key)).map(field => dependencyName(field.value))]);
+    return base.fields.some(field => /^(?:(?:make|check)?depends)(?:_|$)/.test(field.key) && offered.has(dependencyName(field.value)));
+}
+// SKIPPED, package names, with every pending base that only skipped
+// packages need, transitively: a base none of NAMED holds, which a skipped
+// base needs and no other base left in needs. NAMED is the step's targets
+// and pending upgrades; null, unread, adds none.
+function skipNeeded(bases, skipped, named) {
+    const out = new Set(skipped), left = base => !base.names.some(name => out.has(name));
+    if (named === null) return [...out];
+    for (;;) {
+        const added = bases.filter(base => left(base) && !base.names.some(name => named.includes(name))
+            && bases.some(other => !left(other) && needs(other, base)) && !bases.some(other => left(other) && needs(other, base)));
+        if (!added.length) return [...out];
+        for (const base of added) for (const name of base.names) out.add(name);
+    }
+}
 // paru v2.1.0 (70f66dc9) devel.rs::parse_url tracks a base's unpinned git
 // sources from its SRCINFO, not package-name suffixes. FIELDS is one
 // base's SRCINFO; its base fields precede the first pkgname.
@@ -642,8 +677,9 @@ function publishedTracking(targets) {
     return [...recipes.values()].filter(fields => fields.some(field => field.key === "pkgname" && targets.includes(field.value)))
         .map(develBase).filter(base => base !== null);
 }
-// The devel bases of the last view paru handed RUN's review, which are the
-// bases it built: [] when paru reviewed none, null when unreadable.
+// The devel bases of the last view paru handed RUN's review, less those a
+// skip left out, which are the bases it built: [] when paru reviewed none,
+// null when unreadable.
 function viewTracking(run) {
     try { return readJson(path.join(run, "tracking.json")); }
     catch (error) { return error.code === "ENOENT" ? [] : null; }
@@ -873,26 +909,40 @@ async function agentAttempt(run, pristine, plan, names, account) {
         fs.rmSync(capture, { force: true });
     }
 }
-// One flagged package's result line, with the pending packages skipped
-// with it.
-function skipSentence(name, risks, dependents) {
+// One flagged package's result line: its review SENTENCES, the pending
+// packages skipped with it and the dependencies only skipped packages need.
+function skipSentence(name, sentences, dependents, needed) {
     const alongside = dependents.length ? " " + dependents.join(", ") + (dependents.length === 1 ? " was" : " were") + " skipped with it." : "";
-    return name + " skipped: the review flagged " + risks.join(" ").replace(/[.!?]+$/, "") + "." + alongside;
+    const only = needed.length ? " " + needed.join(", ") + ", needed only by skipped packages, " + (needed.length === 1 ? "was" : "were") + " skipped too." : "";
+    return name + " skipped. " + sentences.map(sentence => sentence.replace(/[.!?]*$/, ".")).join(" ") + alongside + only;
+}
+// NAMES as one plain list: a, b and c.
+function listed(names) {
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0];
 }
 async function reviewFiles(run, view, config, bootstrapClone = null) {
     reviewRun(run);
     if (process.env.VGS_TUI_SUDO_SESSION && fs.existsSync("/proc/" + process.env.VGS_TUI_SUDO_SESSION))
         refuse("review=active-password-session");
-    const context = reviewRunStorage(() => readJson(path.join(run, "context.json")));
     const previousUmask = process.umask(0o077);
     // This invocation's pristine source is never inside an agent write root.
     // A failed agent may change its copy; a fallback gets these bytes again.
     const pristine = fs.mkdtempSync(path.join(run, "snapshot-"));
     try {
         const bases = copyView(view, pristine, bootstrapClone);
-        writeJson(path.join(run, "tracking.json"), bases.map(base => develBase(base.fields)).filter(base => base !== null));
+        writeJson(path.join(run, "view.json"), bases.map(base => ({ base: base.base, tree: base.tree, names: base.names, clone: base.clone })));
+        const track = built => writeJson(path.join(run, "tracking.json"), built.map(base => develBase(base.fields)).filter(base => base !== null));
+        track(bases);
+        // The build guard builds only accepted base/tree pairs, so a
+        // VGS-published base, which takes no review, is accepted here. A
+        // decision this run already holds stands: a test-skipping retry's
+        // view asks nothing again for a tree it skipped or accepted.
         const store = readJson(path.join(run, "verdicts.json"));
-        const pending = bases.filter(base => !base.published && store[base.base + ":" + base.tree]?.decision !== "accepted");
+        const key = base => base.base + ":" + base.tree;
+        for (const base of bases)
+            if (base.published && !Object.hasOwn(store, key(base))) store[key(base)] = { decision: "accepted", names: base.names, published: true };
+        writeJson(path.join(run, "verdicts.json"), store);
+        const pending = bases.filter(base => !Object.hasOwn(store, key(base)));
         if (!pending.length) return 0;
         const names = pending.flatMap(base => base.names);
         const lines = [], deterministic = [];
@@ -914,7 +964,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             : await ui("offer", initial.action === "review" ? "Review" : "Install without review", "AUR packages: " + names.join(", "));
         if (answer.cancelled) return cancelled(run, answer.status);
         if (answer.value === "Install without review") {
-            for (const base of pending) store[base.base + ":" + base.tree] = { decision: "accepted", names: base.names, reviewed: false };
+            for (const base of pending) store[key(base)] = { decision: "accepted", names: base.names, reviewed: false };
             writeJson(path.join(run, "verdicts.json"), store);
             return 0;
         }
@@ -991,32 +1041,66 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             // A line of its own: failureLines cuts one line at FAILURE_LINE_MAX.
             return outcome(run, { kind: "skipped", sentence: (exhausted || failure) + "\nYou chose to skip the AUR packages." });
         }
+        // One plain sentence per flag: the install-script check's own, or
+        // the agent's concern after its package name, with no spelled-out
+        // terminal colour code.
         const concerns = new Map();
         for (const flag of [...(verdict?.flags || []), ...deterministic]) {
-            const concern = judge.failureLines(flag.concern).join(" ");
-            concerns.set(flag.name, [...(concerns.get(flag.name) || []), concern]);
+            const sentence = judge.failureLines(flag.sentence || flag.name + ": " + flag.concern.replace(/\\(?:e|033|x1b|u001b)\[[0-9;]*[A-Za-z]/gi, "")).join(" ");
+            concerns.set(flag.name, [...(concerns.get(flag.name) || []), sentence]);
         }
         let skipped = [], results = [];
         if (concerns.size) {
             const flagged = [...concerns.keys()];
-            if (context.attempt > 0) return outcome(run, { kind: "failed", sentence: "AUR packages stopped: the review flagged " + flagged.join(", ") + " again." });
-            answer = await ui("flagged", flagged.join(", "), [...concerns].map(([name, risks]) => name + ": " + risks.join(" ")).join("\n"));
+            answer = await ui("flagged", flagged.join(", "), [...concerns.values()].map(sentences => sentences.join(" ")).join("\n"));
             if (answer.cancelled) return cancelled(run, answer.status);
             if (answer.value === "Stop") return outcome(run, { kind: "skipped", sentence: STOPPED });
             if (answer.value === "Skip " + flagged.join(", ")) {
-                skipped = skipDependents(bases, flagged);
-                results = flagged.map(name => skipSentence(name, concerns.get(name), skipDependents(bases, [name]).filter(other => other !== name)));
+                const dependents = skipDependents(bases, flagged);
+                skipped = skipNeeded(bases, dependents, namedPackages(run));
+                // Each flagged package's line names the dependencies its own
+                // skipped packages reach among those only skipped ones need.
+                const neededBases = bases.filter(base => base.names.some(n => skipped.includes(n) && !dependents.includes(n)));
+                results = flagged.map(name => {
+                    const own = skipDependents(bases, [name]), reached = bases.filter(base => base.names.some(n => own.includes(n)));
+                    for (let i = 0; i < reached.length; i++)
+                        for (const base of neededBases) if (!reached.includes(base) && needs(reached[i], base)) reached.push(base);
+                    return skipSentence(name, concerns.get(name), own.filter(other => other !== name), neededBases.filter(base => reached.includes(base)).flatMap(base => base.names));
+                });
             } else if (answer.value !== "Install anyway") refuse("review=choice-invalid");
         } else if (verdict !== null) {
             const shown = await ui("result", "No concerns found: " + names.join(", ") + ".");
             if (shown.cancelled) return cancelled(run, shown.status);
         }
-        for (const base of pending) store[base.base + ":" + base.tree] = { decision: base.names.some(name => skipped.includes(name)) ? "skipped" : "accepted", names: base.names, verdict };
+        // A skipped dependent is skipped whatever its own decision, a
+        // VGS-published base's included.
+        const isSkipped = base => base.names.some(name => skipped.includes(name));
+        for (const base of pending) store[key(base)] = { decision: isSkipped(base) ? "skipped" : "accepted", names: base.names, verdict };
+        for (const base of bases) if (isSkipped(base)) store[key(base)] = { ...store[key(base)], decision: "skipped" };
         writeJson(path.join(run, "verdicts.json"), store);
         if (skipped.length) {
+            track(bases.filter(base => !isSkipped(base)));
             const shown = await ui("result", "Packages skipped after the review: " + skipped.join(", ") + ".");
             if (shown.cancelled) return cancelled(run, shown.status);
-            return outcome(run, { kind: "skip-packages", skipped, results, sentence: results.join(" ") });
+            // REVISIT(D155): under Chroot, paru 2.2.0 runs makechrootpkg -ofA,
+            // a base's source download, pkgver() and prepare(), before its
+            // first makepkg call (install.rs:547-549, :577), so the guard
+            // comes too late; the skip ends the step and builds nothing. An
+            // unread setting counts as Chroot. The table's reviewed steps
+            // carry no --chroot, so paru.conf decides; the adapter reads only
+            // a file's name, so "paru" stands for the binary. The helper
+            // bootstrap builds with makepkg alone and builds nothing skipped.
+            const chroot = bootstrapClone === null ? helperConfig("paru") : { answer: { chroot: false } };
+            if (chroot.answer?.chroot !== false) {
+                const unread = chroot.answer === null || chroot.answer.chroot === null;
+                if (unread) process.stderr.write("vgshell: review-diagnostic: chroot=unread " + (chroot.cause || "chroot=null") + "\n");
+                const why = unread ? "VGS could not read paru's Chroot setting, so it could not leave out " : "Paru builds in a chroot, where VGS cannot leave out ";
+                const wait = bases.some(base => !isSkipped(base)) ? " The other AUR updates wait for the next run." : "";
+                return outcome(run, { kind: "skip-packages", skipped, results, stopped: true, sentence: results.join(" ") + "\n" + why + listed(skipped) + ", so no AUR package was built." + wait });
+            }
+            // paru asks Accept changes once and builds; the build guard
+            // refuses each skipped base, and paru builds and installs the rest.
+            outcome(run, { kind: "skip-packages", skipped, results, sentence: results.join(" ") });
         }
         return 0;
     } catch (error) {
@@ -1071,20 +1155,167 @@ function refuseFileManagerFlags(run) {
     outcome(run, { kind: "failed", sentence: "The FileManagerFlags setting in paru.conf adds options the AUR review cannot take. Remove it from paru.conf to review AUR packages." });
     refuse("review-files=file-manager-flags");
 }
-function launcher(run, config) {
-    const file = path.join(run, "review");
+// Paru invokes FileManager and Makepkg each as one executable, then
+// appends its own words. The launcher NAME in RUN encodes WORDS, the
+// owner verb and its arguments, as data; foreign FileManagerFlags remain
+// extra arguments after --, which review-files refuses.
+function launcher(run, name, words) {
+    const file = path.join(run, name);
     const endpoint = path.join(repo, "bin/vgshell-pkg");
-    // Paru invokes FileManager as one executable, then appends its flags and
-    // view. Encode our arguments as data; foreign FileManagerFlags remain
-    // extra arguments after --, which review-files refuses.
-    fs.writeFileSync(file, "#!" + process.execPath + "\nprocess.argv = " + JSON.stringify([process.execPath, endpoint, "review-files", "--run", run, "--config", config, "--"]) + ".concat(process.argv.slice(2));\nrequire(" + JSON.stringify(endpoint) + ");\n", { mode: 0o700, flag: "wx" });
+    fs.writeFileSync(file, "#!" + process.execPath + "\nprocess.argv = " + JSON.stringify([process.execPath, endpoint, ...words]) + ".concat(process.argv.slice(2));\nrequire(" + JSON.stringify(endpoint) + ");\n", { mode: 0o700, flag: "wx" });
     return file;
 }
+// The build guard's record of each makepkg call paru makes in a reviewed
+// step, one JSON line each, in RUN: a refusal with its cause, or a call it
+// let through, written when it starts and again with its result.
+function guardRecord(run, record) {
+    fs.appendFileSync(path.join(run, "builds.jsonl"), JSON.stringify(record) + "\n", { mode: 0o600 });
+}
+function guardRecords(run) {
+    try { return privateFile(path.join(run, "builds.jsonl")).split("\n").filter(Boolean).map(line => JSON.parse(line)); }
+    catch (error) { if (error.code === "ENOENT") return []; throw error; }
+}
+// The bases of the last view paru handed RUN's review: { base, tree,
+// names, clone }, clone the real path paru builds it in.
+function viewBases(run) { return readJson(path.join(run, "view.json")); }
+// The tree of CLONE's HEAD commit, as pkg-review-copy.py reads the
+// reviewed tree, with the same hardening: no inherited GIT_ variable, no
+// system or global configuration, replacement object, hook or fsmonitor.
+// { tree } or { cause }, git's failure as a key=value word.
+function cloneTree(clone) {
+    const git = commandFile("git");
+    if (git === null) return { cause: "git=absent" };
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    const read = cp.spawnSync(git, ["--no-replace-objects", "-C", clone, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD^{tree}"], {
+        cwd: clone, encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"],
+        env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" } });
+    if (read.error) return { cause: "git-error=" + read.error.code };
+    if (read.status !== 0) return { cause: read.status === null ? "git-signal=" + read.signal : "git-status=" + read.status };
+    const tree = read.stdout.trim();
+    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree) ? { tree } : { cause: "git-output=unreadable" };
+}
+// The packages one makepkg --packagelist names, name to version, as paru
+// 2.2.0 parse_package_list reads each pkgname-pkgver-pkgrel-arch.pkgext
+// line (install.rs:2155-2186); makepkg allows no hyphen in pkgver or
+// pkgrel. null when a line does not read.
+function packageList(text) {
+    const packages = {};
+    for (const line of text.trim().split("\n").filter(Boolean)) {
+        const split = line.split("/").pop().split("-");
+        if (split.length < 4) return null;
+        packages[split.slice(0, -3).join("-")] = split.slice(-3, -1).join("-");
+    }
+    return Object.keys(packages).length ? packages : null;
+}
+// REVISIT(D155): paru lets a file manager drop bases from its build.
+// Paru's Makepkg for a reviewed step. paru 2.2.0 runs it for each base it
+// builds with that base's clone as the working folder (install.rs
+// build_pkgbuild, parse_package_list), so the folder's name is the base.
+// It runs makepkg with WORDS only for a base/tree pair RUN's review
+// accepted, in a clone paru handed the review. Every other call refuses
+// with its cause: name-invalid, outside-review (a folder the review never
+// saw, such as a PKGBUILD repository's), tree-unreadable, not-reviewed or
+// skipped. --packagelist's answer, which paru reads to install, is kept as
+// the versions that base's build produces. Answers the exit status.
+async function reviewBuild(run, words) {
+    reviewRun(run);
+    const clone = fs.realpathSync(process.cwd()), name = path.basename(clone);
+    const base = managers.validName(name) ? name : null;
+    let cause = null, tree = null, decision = null;
+    if (base === null) cause = "name-invalid";
+    else if (!reviewRunStorage(() => viewBases(run)).some(entry => entry.base === base && entry.clone === clone)) cause = "outside-review";
+    else {
+        const read = cloneTree(clone);
+        if (read.tree === undefined) cause = "tree-unreadable " + read.cause;
+        else {
+            tree = read.tree;
+            const entry = reviewRunStorage(() => readJson(path.join(run, "verdicts.json")))[base + ":" + tree];
+            decision = typeof entry?.decision === "string" ? entry.decision : null;
+            if (decision !== "accepted") cause = decision === "skipped" ? "skipped" : "not-reviewed";
+        }
+    }
+    if (cause !== null) {
+        guardRecord(run, { base, tree, result: "refused", cause, decision });
+        process.stderr.write("vgshell: review-build: refused base=" + (base ?? "invalid") + " cause=" + cause + "\n");
+        return 1;
+    }
+    const makepkg = commandFile("makepkg");
+    if (makepkg === null) {
+        guardRecord(run, { base, tree, result: "failed", status: null });
+        refuse("review-build=makepkg-absent");
+    }
+    const listing = words.includes("--packagelist");
+    guardRecord(run, { base, tree, result: "started" });
+    const ended = await interactive([makepkg, ...words], { cwd: clone, output: listing });
+    // paru captures this call's output; pass it on whole.
+    if (listing) process.stdout.write(ended.stdout);
+    const status = ended.signal ? 128 + (os.constants.signals[ended.signal] || 2) : ended.error ? 1 : ended.status;
+    const packages = listing && status === 0 ? packageList(ended.stdout) : undefined;
+    guardRecord(run, { base, tree, result: status === 0 && packages !== null ? "passed" : "failed", status, ...(packages ? { packages } : {}) });
+    return status;
+}
+// Whether RUN's skip alone failed paru's build, judged on positive
+// evidence: "all" when the skip left out every target, "partial" when it
+// left out some, else false. The outcome skipped named packages; the guard
+// refused at least one base and only skipped ones; every call it let
+// through ended and passed; every base of the last view the review accepted
+// was listed by its makepkg; and the local package database, read through
+// CONFIG, holds its packages at the versions that listing names: each one
+// WANTED names, or for a base that holds none of WANTED, which only a
+// dependency brings, at least one. A read that fails is not the skip.
+function skipOnly(run, config, wanted, targets) {
+    try { return skipEvidence(run, config, wanted, targets); }
+    catch (error) {
+        if (error instanceof files.Refusal || error instanceof SyntaxError || typeof error.code === "string") return false;
+        throw error;
+    }
+}
+function skipEvidence(run, config, wanted, targets) {
+    const result = readOutcome(run);
+    if (result?.kind !== "skip-packages" || result.stopped) return false;
+    const records = guardRecords(run), store = readJson(path.join(run, "verdicts.json"));
+    const refused = records.filter(record => record.result === "refused");
+    if (!refused.length || refused.some(record => record.cause !== "skipped")) return false;
+    const open = new Map();
+    for (const record of records) {
+        if (record.result === "failed") return false;
+        const key = record.base + ":" + record.tree;
+        if (record.result === "started") open.set(key, (open.get(key) || 0) + 1);
+        if (record.result === "passed") open.set(key, (open.get(key) || 0) - 1);
+    }
+    if ([...open.values()].some(count => count !== 0)) return false;
+    const lists = new Map(records.filter(record => record.packages).map(record => [record.base + ":" + record.tree, record.packages]));
+    const accepted = viewBases(run).filter(entry => store[entry.base + ":" + entry.tree]?.decision === "accepted");
+    if (accepted.some(entry => !lists.has(entry.base + ":" + entry.tree))) return false;
+    const names = accepted.flatMap(entry => Object.keys(lists.get(entry.base + ":" + entry.tree)));
+    const installed = names.length ? installedVersions(names, config) : new Map();
+    for (const entry of accepted) {
+        const produced = lists.get(entry.base + ":" + entry.tree), own = Object.keys(produced).filter(name => wanted.includes(name));
+        const at = name => installed.get(name) === produced[name];
+        if (Object.keys(produced).some(name => !installed.has(name))) return false;
+        if (own.length ? !own.every(at) : !Object.keys(produced).some(at)) return false;
+    }
+    return skipsAll(result, targets) ? "all" : "partial";
+}
+// The bases RUN's review skipped in its last view, for the build failure
+// judge, which sets aside their lines in paru's output.
+function skippedBases(run) {
+    try {
+        const store = readJson(path.join(run, "verdicts.json"));
+        return viewBases(run).filter(entry => store[entry.base + ":" + entry.tree]?.decision === "skipped").map(entry => entry.base);
+    } catch (error) { if (error.code === "ENOENT") return []; throw error; }
+}
+// The bases the guard refused because the review never saw their folder.
+function outsideReview(run) {
+    return [...new Set(guardRecords(run).filter(record => record.cause === "outside-review").map(record => record.base ?? "invalid"))];
+}
 // EXECUTE runs the package step; its admitted argument carries the review
-// command, the saved decline, tracking(), the devel bases the step built,
-// which bin/vgshell-pkg checks after paru --gendb, and pending, the
-// package names helperReviewCovered read, which name an upgrade's failed
-// package for its retry; null when unread or the review is turned off.
+// and build guard commands, the saved decline, tracking(), the devel bases
+// the step built, which bin/vgshell-pkg checks after paru --gendb,
+// skipOnly(), whether the review's skip alone failed the build, and
+// pending, the package names helperReviewCovered read, which name an
+// upgrade's failed package for its retry; null when unread or the review
+// is turned off.
 async function withReview(action, manager, names, ignored = [], installs = [], config, execute) {
     const original = { names, ignored, installs, config };
     if (manager !== "aur" || action === "remove") return execute(original);
@@ -1102,25 +1333,29 @@ async function withReview(action, manager, names, ignored = [], installs = [], c
         return execute({ ...original, pending, skipReview: true, tracking: () => publishedTracking(built) });
     }
     const run = newRun();
-    const reviewCommand = launcher(run, effective);
-    const tracking = () => viewTracking(run);
+    const named = action === "upgrade" ? pending : targets.concat(pending || []);
+    writeJson(path.join(run, "named.json"), { named });
+    const reviewCommand = launcher(run, "review", ["review-files", "--run", run, "--config", effective, "--"]);
+    const buildCommand = launcher(run, "build", ["review-build", "--run", run, "--"]);
     try {
-        let ended = await execute({ ...original, pending, reviewCommand, skipReview: false, tracking });
-        let result = readOutcome(run);
-        if (result?.kind === "skip-packages") {
-            const skipped = result.skipped;
-            if (action !== "upgrade" && skipsAll(result, targets)) return finalOutcome(manager, "paru", result, targets);
-            const next = action === "upgrade" ? { ...original, ignored: [...new Set(ignored.concat(skipped))] }
-                : { ...original, names: names.filter(name => !skipped.includes(name.split("/").pop())), installs: installs.filter(name => !skipped.includes(name.split("/").pop())) };
-            // The skip is a result of its own, whatever paru's second call
-            // answers; that call's own failure keeps its cause.
-            for (const line of result.results) resultLine(line);
-            writeJson(path.join(run, "context.json"), { attempt: 1 });
-            fs.unlinkSync(path.join(run, "outcome.json"));
-            ended = await execute({ ...next, pending, reviewCommand, skipReview: false, tracking });
-            result = readOutcome(run);
+        const ended = await execute({ ...original, pending, reviewCommand, buildCommand, skipReview: false,
+            tracking: () => viewTracking(run), skipOnly: () => skipOnly(run, effective, named || [], targets), skipped: () => skippedBases(run) });
+        const result = readOutcome(run);
+        const skips = result?.kind === "skip-packages" && !result.stopped;
+        // A base the guard refused because the review never saw its folder,
+        // such as a PKGBUILD repository's, ends the step with that reason.
+        const outside = outsideReview(run);
+        if (outside.length) {
+            if (skips) for (const line of result.results) resultLine(line);
+            return finalOutcome(manager, "paru", { kind: "failed", sentence: "Paru asked to build " + listed(outside) + ", which it did not hand to the AUR review, such as a package from a PKGBUILD repository, so VGS did not build " + (outside.length === 1 ? "it" : "them") + "." }, targets);
         }
-        return result === null ? ended : finalOutcome(manager, "paru", result, targets);
+        if (!skips) return result === null ? ended : finalOutcome(manager, "paru", result, targets);
+        // A Skip of every target skips the step, its sentence the review's
+        // one result. Otherwise each skip is a result of its own, and a
+        // build that also failed for another cause keeps that cause.
+        if (ended.status === 0 && skipsAll(result, targets)) return finalOutcome(manager, "paru", result, targets);
+        for (const line of result.results) resultLine(line);
+        return ended;
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
 function buildRoot() {
@@ -1143,5 +1378,5 @@ async function bootstrap(tree) {
         return result === null ? null : finalOutcome("aur", "makepkg", result, ["paru"]);
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
-module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles,
+module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild,
     refuseFileManagerFlags, resultLine, runOwnedQuery, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };

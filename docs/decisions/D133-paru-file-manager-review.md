@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-13
 
-**Status**: Active
+**Status**: Active (named skip → [D155](D155-skip-builds-through-a-guard.md))
 
 **Research**: [VGS-2482](https://linear.app/vanillagreen/issue/VGS-2482/package-review-the-aur-review-runs-inside-parus-own-review-step), [VGS-2472 approved design](https://linear.app/vanillagreen/issue/VGS-2472), [approval through Jarvis under the owner's delegated authority](https://linear.app/vanillagreen/issue/VGS-2482#comment-d72a05e4-4179-44d9-89ba-da9dc65a50c6)
 

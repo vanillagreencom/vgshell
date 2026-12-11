@@ -98,15 +98,16 @@ function stepInterval(dir, status) {
 }
 
 // The evidence pkg-run.sh --evidence left in DIR for a run of BUILDER over
-// TARGETS that exited STATUS, as classifyInstallFailure reads it, and the
-// cut key its result line names, or null without one.
-function evidence(dir, builder, targets, status) {
+// TARGETS that exited STATUS, with SKIPPED, the bases the review skipped,
+// as classifyInstallFailure reads it, and the cut key its result line
+// names, or null without one.
+function evidence(dir, builder, targets, status, skipped) {
     const { interval, cut } = stepInterval(dir, status);
     const env = {};
     for (const name of ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"]) if (process.env[name] !== undefined) env[name] = process.env[name];
     const versions = { makepkg: versionOf("makepkg") };
     if (builder !== "makepkg") versions[builder] = versionOf(builder);
-    return { evidence: { builder, versions, env, status, signal: null, interval, targets }, cut };
+    return { evidence: { builder, versions, env, status, signal: null, interval, targets, skipped }, cut };
 }
 
 function retryDir() {
@@ -177,10 +178,10 @@ function claim(run) {
 }
 
 // The retry plan for a claimed or immediate failure of TARGET.
-function retryPlan(manager, action, target, config, reviewCommand, skipReview) {
+function retryPlan(manager, action, target, config, reviewCommand, skipReview, buildCommand) {
     const r = managers.retryPlan(manager, action, target, onPath, config);
     if (!r.ok) refuse(r.error);
-    return managers.reviewedBuild(r.plan, reviewCommand, skipReview, config);
+    return managers.reviewedBuild(r.plan, reviewCommand, skipReview, config, buildCommand);
 }
 
 // After BUILDER's run over TARGETS failed with STATUS and left its evidence
@@ -195,8 +196,8 @@ function retryPlan(manager, action, target, config, reviewCommand, skipReview) {
 // package=<base>`: the build's own output ended at paru's summary, before
 // the question's lines, and that base failed only its own tests
 // (pipeline.sh _updates_cause_of).
-async function afterFailure({ dir, manager, builder, targets, status, retry }) {
-    const read = evidence(dir, builder, targets, status);
+async function afterFailure({ dir, manager, builder, targets, status, retry, skipped = [] }) {
+    const read = evidence(dir, builder, targets, status, skipped);
     const verdict = judge.classifyInstallFailure(read.evidence);
     if (verdict.kind === "unread")
         process.stderr.write("vgshell: build-failure=unclassified reason=" + verdict.reason + (read.cut === null || read.cut === "ok" ? "" : " cut=" + read.cut) + "\n");

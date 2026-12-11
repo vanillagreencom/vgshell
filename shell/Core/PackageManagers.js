@@ -683,12 +683,18 @@ function parseBuildOrder(text) {
 // REVISIT(D133): paru v2.2.0 runs FileManager over the clones it then builds, after fetching
 // and before Accept changes (src/install.rs:1127-1176,1683-1706,1812-1902).
 // --review and --nosudoloop override the owner's SkipReview and SudoLoop.
+// REVISIT(D155): --makepkg puts the review's build guard in place of
+// makepkg, so a base the review skipped is never built while paru builds
+// the rest; --nofailfast overrides FailFast, which would stop the build at
+// the first refused base (paru 2.2.0 install.rs:866-883).
 // yay has no file-manager review hook and keeps its own review menus.
-function reviewedBuild(plan, reviewCommand, skipReview, config) {
+function reviewedBuild(plan, reviewCommand, skipReview, config, buildCommand) {
     if (plan.manager !== "aur" || plan.binary !== "paru" || plan.action === "remove") return plan;
     if (skipReview !== true && (typeof reviewCommand !== "string" || reviewCommand === ""))
         throw new Error("reviewedBuild: paru review command is missing");
-    var options = skipReview === true ? ["--skipreview"] : ["--review", "--nosudoloop", "--fm", reviewCommand];
+    if (skipReview !== true && (typeof buildCommand !== "string" || buildCommand === ""))
+        throw new Error("reviewedBuild: paru build guard command is missing");
+    var options = skipReview === true ? ["--skipreview"] : ["--review", "--nosudoloop", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"];
     plan.steps.forEach(function (step) {
         var start = step[1] === "--config" ? 3 : 1;
         step.splice.apply(step, [start, 0].concat(options, ["--batchinstall"]));

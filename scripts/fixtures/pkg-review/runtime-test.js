@@ -89,9 +89,8 @@ esac
   const world=create(path.join(scratch,"review-refused"),{choices:[]});
   const allocation=cp.spawnSync(process.execPath,[world.owner,"review-run"],{env:world.env,encoding:"utf8",timeout:30000});
   assert.equal(allocation.status,0,"review refusal allocates the run: "+allocation.stderr);
-  const run=allocation.stdout.trim(),context=path.join(run,"context.json"),view=path.join(world.protectedRoot,"view");
+  const run=allocation.stdout.trim(),view=path.join(world.protectedRoot,"view");
   fs.mkdirSync(view,{mode:0o700});
-  fs.writeFileSync(context,'{"attempt":0}\n',{mode:0o600,flag:"wx"});
   fs.utimesSync(run,1,1);
   const priorMtime=fs.statSync(run).mtimeMs;
   const result=tty(world,["review-files","--run",run,"--config",world.config,"--",view],{VGS_TUI_SUDO_SESSION:String(process.pid)});
@@ -99,8 +98,7 @@ esac
   // The PTY can write CRLF. Keep the line ending in the comparison so an
   // extra blank line also fails the assertion.
   assert.equal(result.stdout.replace(/\r\n/g,"\n"),"vgshell: refused: review=active-password-session\n","review refusal: emits only its key");
-  assert.deepEqual(fs.readdirSync(run),["context.json"],"review refusal: leaves no outcome or snapshot");
-  assert.equal(fs.readFileSync(context,"utf8"),'{"attempt":0}\n',"review refusal: keeps the run context");
+  assert.deepEqual(fs.readdirSync(run),[],"review refusal: leaves no outcome or snapshot");
   assert.equal(fs.statSync(run).mtimeMs,priorMtime,"review refusal: creates no transient run entry");
   assert.deepEqual(world.calls(),[],"review refusal: reaches no stand-in");
  }
@@ -176,37 +174,172 @@ esac
  for(const row of [["devel-tracked",[],false],develCurrent,["devel-untracked",["vgshell-git"],false],
   ["devel-empty-url",[],false,{url:"",commit:"new-vgs-commit"},1],["devel-empty-commit",[],false,{url:"https://example.org/vgs.git",commit:""},1],
   ["devel-no-url",[],false,{commit:"new-vgs-commit"},1],["devel-no-commit",[],false,{url:"https://example.org/vgs.git"},1],develError])devel(row);
- // A flagged base and its pending transitive dependents leave one second
- // call. The clean tree's stored verdict means no repeated VGS question.
- for(const [name,changed,status,agentCount,offerCount] of [["same-tree",false,0,1,2],["changed-tree",true,1,2,3]]){
-  const world=create(path.join(scratch,name),{choices:["Review","@skip",...(changed?["Review"]:[])]});
-  write(world,"dependency-world.json",{pending:["bad","dependent","transitive","vgshell-git","clean"],flag:"bad",flagOnRepeat:changed});
-  write(world,"hook-world.json",{packages:[{base:"bad"},{base:"dependent",depends:["bad>=1"]},{base:"transitive",depends:["dependent"]},{base:"vgshell-git",depends:["bad"]},{base:"clean"}]});
-  if(changed)write(world,"change-tree-on-repeat","");
+ // paru asks its two questions once around the one review. A Skip records
+ // the flagged base and its pending transitive dependents, a VGS-published
+ // one included, and paru builds the rest through the build guard, which
+ // refuses each skipped base. A let-through makepkg that fails keeps its
+ // failure beside the skip. The calls' guard and review launchers live in
+ // the owner's store.
+ const paruAsks=world=>world.calls().filter(call=>call.kind==="paru-ask").map(call=>call.question);
+ const made=world=>world.calls().filter(call=>call.kind==="makepkg").map(call=>call.base).sort();
+ // Array.from: keyed's array belongs to the judge's own context.
+ const refusals=result=>Array.from(keyed(result,"review-build"),line=>/^vgshell: review-build: refused base=(\S+) cause=(.+)$/.exec(line)?.slice(1).join(" ")).sort();
+ const refusedBases=result=>refusals(result).map(refusal=>refusal.split(" ")[0]);
+ const skippedClosure=["bad","dependent","transitive","vgshell-git"];
+ for(const [name,failing,status] of [["skip-one",null,0],["skip-beside-failure","broken",1]]){
+  const world=create(path.join(scratch,name),{choices:["Review","@skip"]});
+  const built=["clean",...(failing?[failing]:[])];
+  write(world,"dependency-world.json",{pending:[...skippedClosure,...built],flag:"bad"});
+  write(world,"hook-world.json",{packages:[{base:"bad"},{base:"dependent",depends:["bad>=1"]},{base:"transitive",depends:["dependent"]},{base:"vgshell-git",depends:["bad"]},...built.map(base=>({base}))]});
+  if(failing)write(world,"build.json",{first:{status:0},makepkg:{[failing]:1}});
   const result=tty(world,["run","upgrade","--manager","aur"]);
   assert.equal(result.status,status,name+": "+result.stdout+result.stderr);
-  assert.equal(agents(world).length,agentCount,name+": verdict belongs to its tree");
-  assert.equal(world.calls().filter(call=>call.kind==="helper-start").length,2,name+": one repeated helper call");
-  assert.equal(offers(world).length,offerCount,name+": review questions");
-  const calls=world.calls().filter(call=>call.kind==="helper-start"),second=calls[1];
-  const ignored=second.args.flatMap((word,index)=>word==="--ignore"?[second.args[index+1]]:[]);
-  assert.deepEqual(ignored.sort(),["bad","dependent","transitive","vgshell-git"],name+": dependency closure");
+  assert.equal(agents(world).length,1,name+": one review");
+  assert.equal(world.calls().filter(call=>call.kind==="helper-start").length,1,name+": one helper call");
+  assert.deepEqual(paruAsks(world),["Proceed to review?","Accept changes?"],name+": each paru question once");
+  assert.deepEqual(offers(world).map(call=>call.choice),["Review","Skip bad"],name+": each review question once");
+  assert.deepEqual(refusals(result),skippedClosure.map(base=>base+" skipped"),name+": the guard refuses each skipped base");
+  assert.deepEqual(made(world),[...built].sort(),name+": makepkg builds every other base");
+  assert.deepEqual(world.calls().find(call=>call.kind==="paru-install").bases,["clean"],name+": paru installs what built");
+  assert.equal(world.calls().filter(call=>call.kind==="devel-completion").length,status?0:1,name+": tracking repair follows a build the skip alone failed");
   const delivered=judge.transcriptLines(result.stdout).join(" ").replace(/\s+/g," ");
   const skippedSentences=[...delivered.matchAll(/Packages skipped after the review: ([^.]+)\./g)];
   assert.equal(skippedSentences.length,1,name+": skipped names are delivered once");
-  assert.deepEqual(skippedSentences[0][1].split(/,\s*/).sort(),["bad","dependent","transitive","vgshell-git"],name+": every skipped package is named");
+  assert.deepEqual(skippedSentences[0][1].split(/,\s*/).sort(),skippedClosure,name+": every skipped package is named");
   // One result line per flagged package names it and every dependent.
   const results=keyed(result,"package-result");
   assert.equal(results.length,1,name+": one skip result line");
-  assert.ok(["bad","dependent","transitive","vgshell-git"].every(pkg=>results[0].includes(pkg)),name+": the skip result names each skipped package");
-  assert.ok(!second.args.includes("--skipreview"),name+": second call preserves paru review");
-  assert.equal(builds(world).length,status?0:1,name+": a second flag builds nothing and never loops");
-  for(const call of calls){
-   const store=path.dirname(call.args[call.args.indexOf("--fm")+1]);
-   assert.ok(store.startsWith(world.env.XDG_RUNTIME_DIR+"/vgshell/updates/"),name+": owner store in runtime updates root");
+  assert.ok(skippedClosure.every(pkg=>results[0].includes(pkg)),name+": the skip result names each skipped package");
+  assert.equal(keyed(result,"package-review").length,0,name+": a partial skip is no review outcome");
+  const call=world.calls().find(call=>call.kind==="helper-start");
+  for(const option of ["--fm","--makepkg"]){
+   const store=path.dirname(call.args[call.args.indexOf(option)+1]);
+   assert.ok(store.startsWith(world.env.XDG_RUNTIME_DIR+"/vgshell/updates/"),name+": "+option+" launcher in runtime updates root");
    assert.ok(!store.startsWith("/tmp/")&&!store.startsWith(world.env.TMPDIR+"/"),name+": store outside temporary write roots");
    for(const agent of agents(world))assert.ok(!store.startsWith(agent.reviewDir+"/")&&!store.startsWith(agent.cwd+"/"),name+": store outside every agent working root");
   }
+ }
+ // A Skip of every named target skips the step, status 0, its sentence the
+ // review's one result, though paru failed the refused build.
+ {
+  const world=create(path.join(scratch,"skip-all"),{choices:["Review","@skip"]});
+  write(world,"dependency-world.json",{flag:"widget"});
+  const result=tty(world,["run","install","--manager","aur","widget"]);
+  assert.equal(result.status,0,"skip-all: "+result.stdout+result.stderr);
+  assert.deepEqual(refusedBases(result),["widget"],"skip-all: the guard refuses the skipped target");
+  assert.deepEqual(made(world),[],"skip-all: nothing is built");
+  assert.equal(keyed(result,"package-review").length,1,"skip-all: the skip is the step's one review result");
+  assert.equal(keyed(result,"package-result").length,0,"skip-all: no separate result line");
+ }
+ // Under paru's Chroot setting makechrootpkg runs a base's build files
+ // before the guard is asked, so a Skip ends the AUR step: nothing is built,
+ // paru asks Accept changes never, and the step's one review result names
+ // the skipped package.
+ {
+  const world=create(path.join(scratch,"skip-chroot"),{choices:["Review","@skip"]});
+  fs.appendFileSync(path.join(world.root,"config/paru/paru.conf"),"Chroot\n");
+  write(world,"dependency-world.json",{pending:["bad","clean"],flag:"bad"});
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,1,"skip-chroot: "+result.stdout+result.stderr);
+  assert.deepEqual(offers(world).map(call=>call.choice),["Review","Skip bad"],"skip-chroot: each review question once");
+  assert.deepEqual(paruAsks(world),["Proceed to review?"],"skip-chroot: paru stops at the review");
+  assert.equal(world.calls().filter(call=>call.kind==="paru-build").length,0,"skip-chroot: nothing is built");
+  const reviewed=keyed(result,"package-review");
+  assert.equal(reviewed.length,1,"skip-chroot: the stop is the step's one review result");
+  assert.ok(reviewed[0].includes("bad"),"skip-chroot: the result names the skipped package");
+ }
+ // paru exits 1 beside a Skip for causes the guard never sees. The judge
+ // reads the skip only from the local database holding every accepted
+ // base's listed packages, so a failed install keeps its own cause, and
+ // --nofailfast keeps paru.conf's FailFast from stopping the build at the
+ // refused base.
+ for(const [name,setup,status,installed] of [
+  ["skip-install-fails",world=>write(world,"install-fails",""),1,[]],
+  ["skip-failfast",world=>fs.appendFileSync(path.join(world.root,"config/paru/paru.conf"),"FailFast\n"),0,["clean"]]
+ ]){
+  const world=create(path.join(scratch,name),{choices:["Review","@skip"]});
+  write(world,"dependency-world.json",{pending:["bad","clean"],flag:"bad"});
+  write(world,"hook-world.json",{packages:[{base:"bad"},{base:"clean"}]});
+  setup(world);
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,status,name+": "+result.stdout+result.stderr);
+  assert.deepEqual(world.calls().find(call=>call.kind==="paru-install").bases,installed,name+": what paru installed");
+  assert.equal(world.calls().filter(call=>call.kind==="devel-completion").length,status?0:1,name+": tracking repair only after an install");
+  assert.equal(keyed(result,"package-result").filter(line=>line.includes("bad")).length,1,name+": the skip is still a result line");
+ }
+ // A Skip beside another base's failure of its own tests keeps the retry
+ // without tests: the failure judge sets aside the refused base's lines.
+ {
+  const target="vgs-fixture-check-only",world=create(path.join(scratch,"skip-check-only"),{choices:["Review","@skip","Stop"]});
+  write(world,"dependency-world.json",{pending:["bad",target],flag:"bad"});
+  write(world,"hook-world.json",{packages:[{base:"bad"},{base:target,version:"1.0-1"}]});
+  write(world,"build.json",{first:{status:0},makepkg:{[target]:{status:4,transcript:"makepkg-check-only"}}});
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,1,"skip-check-only: "+result.stdout+result.stderr);
+  assert.ok(offers(world).some(call=>call.offered.includes("Retry without tests")),"skip-check-only: the retry without tests is offered");
+  assert.equal(keyed(result,"package-result").filter(line=>line.includes("bad")).length,1,"skip-check-only: the skip is still a result line");
+ }
+ // A pending base that only skipped packages need is skipped too and named
+ // on the skip's line; one a package left in also needs, or one the step
+ // names, is built. A Skip of every target builds nothing and runs no
+ // --gendb.
+ {
+  const world=create(path.join(scratch,"skip-own-dependency"),{choices:["Review","@skip"]});
+  write(world,"dependency-world.json",{flag:"widget"});
+  write(world,"hook-world.json",{packages:[{base:"libwidget"},{base:"widget",depends:["libwidget"]}]});
+  const result=tty(world,["run","install","--manager","aur","widget"]);
+  assert.equal(result.status,0,"skip-own-dependency: "+result.stdout+result.stderr);
+  assert.deepEqual(refusals(result),["libwidget skipped","widget skipped"],"skip-own-dependency: the dependency is refused too");
+  assert.deepEqual(made(world),[],"skip-own-dependency: nothing is built");
+  assert.equal(world.calls().filter(call=>call.kind==="devel-completion").length,0,"skip-own-dependency: no tracking repair");
+  const reviewed=keyed(result,"package-review");
+  assert.ok(reviewed.length===1&&reviewed[0].includes("libwidget"),"skip-own-dependency: the result names the dependency");
+ }
+ {
+  const world=create(path.join(scratch,"skip-shared-dependency"),{choices:["Review","@skip"]});
+  write(world,"dependency-world.json",{pending:["bad","keep","libnamed"],flag:"bad"});
+  write(world,"hook-world.json",{packages:[{base:"libonly"},{base:"libshared"},{base:"libnamed"},{base:"bad",depends:["libonly","libshared","libnamed"]},{base:"keep",depends:["libshared"]}]});
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,0,"skip-shared-dependency: "+result.stdout+result.stderr);
+  assert.deepEqual(refusedBases(result),["bad","libonly"],"skip-shared-dependency: only the dependency the skip alone needs is refused");
+  assert.deepEqual(made(world),["keep","libnamed","libshared"],"skip-shared-dependency: the shared and the named dependency are built");
+  const results=keyed(result,"package-result");
+  assert.ok(results.length===1&&results[0].includes("libonly")&&!results[0].includes("libshared"),"skip-shared-dependency: the line names the dependency it skipped");
+ }
+ // A base paru builds outside the review's view, as a PKGBUILD repository's,
+ // is refused, and the step ends with that reason.
+ {
+  const world=create(path.join(scratch,"outside-review"),{choices:["Review"]});
+  write(world,"dependency-world.json",{pending:["widget","repo-package"]});
+  write(world,"hook-world.json",{packages:[{base:"widget"},{base:"repo-package",repo:true}]});
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,1,"outside-review: "+result.stdout+result.stderr);
+  assert.deepEqual(refusals(result),["repo-package outside-review"],"outside-review: the guard refuses the base");
+  const reviewed=keyed(result,"package-review");
+  assert.ok(reviewed.length===1&&reviewed[0].includes("repo-package"),"outside-review: the step's result names the base");
+ }
+ // An unreadable Chroot setting stops a Skip as Chroot does, with the
+ // adapter's refusal key on the diagnostic line.
+ {
+  const world=create(path.join(scratch,"skip-chroot-unread"),{choices:["Review","@skip"]});
+  const conf=path.join(world.root,"config/paru/paru.conf");
+  fs.rmSync(conf);fs.mkdirSync(conf);
+  write(world,"dependency-world.json",{pending:["bad","clean"],flag:"bad"});
+  const result=tty(world,["run","upgrade","--manager","aur","--config",world.config]);
+  assert.equal(result.status,1,"skip-chroot-unread: "+result.stdout+result.stderr);
+  assert.equal(world.calls().filter(call=>call.kind==="paru-build").length,0,"skip-chroot-unread: nothing is built");
+  assert.ok(keyed(result,"review-diagnostic").some(line=>line.startsWith("vgshell: review-diagnostic: chroot=unread pacman-config=paru-unreadable")),"skip-chroot-unread: the adapter's refusal key");
+ }
+ // A base whose tree changed after its review has no decision, so the
+ // guard refuses it and the build fails as a build.
+ {
+  const world=create(path.join(scratch,"tree-changed"),{choices:["Review"]});
+  write(world,"change-tree-after-review","widget");
+  const result=tty(world,["run","install","--manager","aur","widget"]);
+  assert.equal(result.status,1,"tree-changed: "+result.stdout+result.stderr);
+  assert.deepEqual(paruAsks(world),["Proceed to review?","Accept changes?"],"tree-changed: each paru question once");
+  assert.deepEqual(refusals(result),["widget not-reviewed"],"tree-changed: the guard refuses the changed tree");
+  assert.deepEqual(made(world),[],"tree-changed: nothing is built");
  }
  // Agent failures choose the other installed agent first, and never offer
  // an agent this review already tried. Each failure is one sentence that
@@ -392,6 +525,25 @@ esac
   assert.ok(keyed(result,"package-result").some(line=>line.includes(target)),"upgrade retry: a result line names the package the retry installed");
  }
  upgradeRetry();
+ // The test-skipping retry runs paru's review and build guard again. Its
+ // fresh fetch, flagged and skipped there, is refused, and the check
+ // failure keeps its outcome beside the skip's result line.
+ {
+  const target="vgs-fixture-check-only",world=create(path.join(scratch,"retry-skipped"),{choices:["Review","Retry without tests","Review","@skip"]});
+  write(world,"dependency-world.json",{pending:[target,"vgs-fixture-check-pass"],flagOnRepeat:true});
+  write(world,"build.json",{first:{transcript:"paru-2.2-batch-install",status:1},retry:{status:0}});
+  write(world,"change-tree-on-repeat","");
+  const result=tty(world,["run","upgrade","--manager","aur"]);
+  assert.equal(result.status,1,"retry-skipped: "+result.stdout+result.stderr);
+  const calls=world.calls().filter(call=>call.kind==="helper-start");
+  assert.equal(calls.length,2,"retry-skipped: the build and its retry");
+  assert.ok(calls.every(call=>call.args.includes("--makepkg")),"retry-skipped: each call builds through the guard");
+  assert.equal(agents(world).length,2,"retry-skipped: the retry's fresh tree is reviewed");
+  assert.deepEqual(offers(world).map(call=>call.choice),["Review","Retry without tests","Review","Skip "+target],"retry-skipped: questions");
+  assert.deepEqual(refusedBases(result),[target],"retry-skipped: the guard refuses the skipped retry");
+  assert.equal(world.calls().filter(call=>call.kind==="makepkg"&&call.args.includes("--nocheck")).length,0,"retry-skipped: no test-skipping makepkg runs");
+  assert.equal(keyed(result,"package-result").filter(line=>line.includes(target)).length,1,"retry-skipped: one skip result line");
+ }
  // A requirement failure holds one retry. Claiming consumes it once, and
  // the retry enters current file-manager review before disabling tests.
  {

@@ -250,29 +250,29 @@ function parseVerdict(text, reviewed) {
 }
 
 // The install script lines the review flags when an update adds or alters
-// them, each a pattern over one line with its whitespace runs one space.
-var INSTALL_SCRIPT_RISKS = [
-    // a setuid or setgid mode: chmod u+s, g=rxs, 2755, 4755, 06755
-    /\bchmod (?:[^;|&]* )?(?:[ugoa]*[+=][rwxXt]*s|0?[234567][01234567]{3}\b)/,
-    // file capabilities
-    /\bsetcap\b/,
-    // a new or changed user or group
-    /\b(?:groupadd|useradd|usermod|gpasswd)\b/,
-    // a download
-    /\b(?:curl|wget)\b/,
-    // an encoded payload
-    /\bbase64\b/,
-    // text piped into a shell
-    /\| ?(?:sudo )?(?:ba|da|z)?sh\b/,
-    // a removal of the root or of a home directory, which no package owns
-    /\brm (?:-\S+ )*(?:\/\*?|~\S*|"?\$HOME\S*|\/home\S*|\/root\S*)(?: |$)/,
-    // a redirected or tee write planting system configuration or an SSH login key
-    /(?:>|(?:^|[ ;|&])(?:\/usr\/bin\/)?tee(?: -\S+)* ) ?["']?(?:\/(?:etc|root|home)(?:\/|["' ]|$)|[^ ;|&]*\bauthorized_keys\b)/,
-    // a reverse shell opening a TCP or UDP connection through a shell device redirection
-    /[<>] ?["']?\/dev\/(?:tcp|udp)\//,
-    // persistence by enabling a planted systemd unit
-    /\bsystemctl (?:--\S+ )*enable\b/
+// them, each a pattern over one line with its whitespace runs one space,
+// beside what the line does in words that finish "an install script that".
+var INSTALL_SCRIPT_RISK_ROWS = [
+    // chmod u+s, g=rxs, 2755, 4755, 06755
+    [/\bchmod (?:[^;|&]* )?(?:[ugoa]*[+=][rwxXt]*s|0?[234567][01234567]{3}\b)/, "lets a program run with raised rights"],
+    [/\bsetcap\b/, "gives a program extra rights"],
+    [/\b(?:groupadd|useradd|usermod|gpasswd)\b/, "adds or changes a user or group"],
+    [/\b(?:curl|wget)\b/, "downloads files"],
+    [/\bbase64\b/, "decodes hidden text"],
+    [/\| ?(?:sudo )?(?:ba|da|z)?sh\b/, "runs text as commands"],
+    // no package owns the root or a home directory
+    [/\brm (?:-\S+ )*(?:\/\*?|~\S*|"?\$HOME\S*|\/home\S*|\/root\S*)(?: |$)/, "deletes the root or a home folder"],
+    // a redirected or tee write to /etc, /root, /home or an authorized_keys file
+    [/(?:>|(?:^|[ ;|&])(?:\/usr\/bin\/)?tee(?: -\S+)* ) ?["']?(?:\/(?:etc|root|home)(?:\/|["' ]|$)|[^ ;|&]*\bauthorized_keys\b)/, "writes system settings or a sign-in key"],
+    // a reverse shell through a shell device redirection
+    [/[<>] ?["']?\/dev\/(?:tcp|udp)\//, "opens a network connection"],
+    // persistence by a planted systemd unit
+    [/\bsystemctl (?:--\S+ )*enable\b/, "turns on a system service"]
 ];
+var INSTALL_SCRIPT_RISKS = INSTALL_SCRIPT_RISK_ROWS.map(function (row) { return row[0]; });
+// echo or printf over quoted words alone, with no command substitution: it
+// can print, whatever its words name, but run nothing.
+var PRINT_ONLY_LINE = /^(?:echo(?: -[neE]+)*|printf)(?: (?:'[^']*'|"(?:[^"\\$`]|\\.|[$](?=[a-zA-Z_{]))*"))+;?$/;
 
 // One line as installScriptChange compares it: trimmed, its whitespace
 // and control characters each run one space.
@@ -327,6 +327,21 @@ function installScriptChange(installedText, newText) {
     return { state: state, risks: risks };
 }
 
+// One plain sentence on why the review flags NAME's install script, from
+// installScriptChange's STATE and RISKS: what the flagged lines do, never
+// their text. A line that only prints reads as a note, unless another
+// line does more.
+function installRiskSentence(name, state, risks) {
+    var reasons = [];
+    risks.forEach(function (line) {
+        var reason = PRINT_ONLY_LINE.test(line) ? "only prints a note" : INSTALL_SCRIPT_RISK_ROWS.filter(function (row) { return row[0].test(line); })[0][1];
+        if (reasons.indexOf(reason) < 0) reasons.push(reason);
+    });
+    if (reasons.length > 1) reasons = reasons.filter(function (reason) { return reason !== "only prints a note"; });
+    var does = reasons.length > 1 ? reasons.slice(0, -1).join(", ") + " and " + reasons[reasons.length - 1] : reasons[0];
+    return name + (state === "new" ? " adds an install script that " : " changes its install script, which now ") + does + ".";
+}
+
 // The build tools whose output classifyInstallFailure reads, each with the
 // versions whose messages it was checked against: makepkg 7.1.0 and paru
 // 2.1.0 and 2.2.0 in the owned reproduction under scripts/fixtures/pkg/check-failure/.
@@ -368,12 +383,13 @@ function englishMessages(env) {
 
 // Whether one failed package build is a failure of its own tests alone,
 // from EVIDENCE: { builder, versions: { makepkg, paru }, env, status,
-// signal, interval, targets }. builder is "paru", "yay" or "makepkg", the
+// signal, interval, targets, skipped }. builder is "paru", "yay" or "makepkg", the
 // program the step ran; versions the version each tool reports, or null;
 // env the locale variables the step ran with; status and signal the step's
 // end; interval null when no output was captured, else { complete, text },
 // complete when the capture's end mark arrived; targets the names the step
-// asked for, or an upgrade's pending names. Answers { kind: "check-only",
+// asked for, or an upgrade's pending names; skipped the bases the review
+// skipped, or absent. Answers { kind: "check-only",
 // base, version, target }; { kind: "unread", reason } when the evidence
 // cannot be judged: no capture, an incomplete interval, or a builder,
 // version or locale whose messages were never checked; or { kind: "ordinary", reason } for a
@@ -399,8 +415,14 @@ function englishMessages(env) {
 // --failfast, paru v2.2.0 prints a failed base's error and builds the
 // next (src/install.rs:866-883), installs the built bases once every base
 // was tried, then names every failed base once at the end (:444-451), so
-// a multi-base run leaves this shape when one base failed. Anything else,
-// a signal included, is ordinary.
+// a multi-base run leaves this shape when one base failed. The bases
+// EVIDENCE.skipped names, which the review skipped, are set aside first:
+// paru's line for the build guard's refusal of one, "failed to download
+// sources for '<base>-<version>':", its "can't build <base>-<version>,
+// deps not satisfied:" for one whose dependency was refused, and its name
+// in the final summary. pkgver and pkgrel hold no hyphen, so the base is
+// the name before the last two. Anything else, a signal included, is
+// ordinary.
 function classifyInstallFailure(evidence) {
     var ordinary = function (reason) { return { kind: "ordinary", reason: reason }; };
     var unread = function (reason) { return { kind: "unread", reason: reason }; };
@@ -414,7 +436,21 @@ function classifyInstallFailure(evidence) {
     if (!SUPPORTED_BUILDERS.makepkg.test(String(versions.makepkg)) || (e.builder !== "makepkg" && !SUPPORTED_BUILDERS[e.builder].test(String(versions[e.builder]))))
         return unread("version=unsupported");
     if (!englishMessages(e.env)) return unread("locale=unsupported");
-    var lines = transcriptLines(e.interval.text);
+    var skipped = Array.isArray(e.skipped) ? e.skipped : [];
+    var skippedBase = function (shown) {
+        var parts = shown.split("-");
+        return parts.length >= 3 && skipped.indexOf(parts.slice(0, -2).join("-")) !== -1;
+    };
+    var SUMMARY = "error: packages failed to build: ";
+    var lines = [];
+    transcriptLines(e.interval.text).forEach(function (line) {
+        var trimmed = line.replace(/ +$/, "");
+        var refused = /^error: failed to download sources for '([^']+)':$/.exec(trimmed) || /^error: can't build (\S+), deps not satisfied: /.exec(trimmed);
+        if (refused !== null && skippedBase(refused[1])) return;
+        if (trimmed.indexOf(SUMMARY) === 0 && skipped.length > 0)
+            line = SUMMARY + trimmed.slice(SUMMARY.length).split("  ").filter(function (shown) { return !skippedBase(shown); }).join("  ");
+        lines.push(line);
+    });
     var errors = [];
     for (var i = 0; i < lines.length; i++)
         if (lines[i].indexOf("==> ERROR:") === 0) errors.push(i);

@@ -196,7 +196,7 @@ row_engine_rebuild() {
     assert.deepEqual(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).steps, [["paru", "-S", "--", "vgshell-quickshell"]]);' "$tmp/out" || return 1
 
   PKG_CONFIG='{"packages":{"review":{"enabled":true,"agent":"","command":""}}}' pkg "$at" "$sudo_path" -- run engine-rebuild
-  [[ $status == 0 ]] && grep -qEx 'paru \[--review\] \[--nosudoloop\] \[--fm\] \[.+/review\] \[--batchinstall\] \[-S\] \[--rebuild=yes\] \[--nokeepsrc\] \[--\] \[aur/vgshell-quickshell\]' "$log" || return 1
+  [[ $status == 0 ]] && grep -qEx 'paru \[--review\] \[--nosudoloop\] \[--fm\] \[.+/review\] \[--makepkg\] \[.+/build\] \[--nofailfast\] \[--batchinstall\] \[-S\] \[--rebuild=yes\] \[--nokeepsrc\] \[--\] \[aur/vgshell-quickshell\]' "$log" || return 1
 
   stub "$tmp/yay-only" yay ''
   pkg "$at" "$tmp/yay-only:$tmp/elevate-sudo" -- run engine-rebuild

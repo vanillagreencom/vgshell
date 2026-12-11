@@ -468,12 +468,19 @@ function verifyTable(t) {
             const names = action === "upgrade" ? [] : ["vgshell-git"];
             const plan = t.plan("aur", action, names, onPathOf([binary]), undefined, config).plan;
             const configured = config === undefined ? [] : ["--config", config];
-            const reviewCommand = action === "remove" ? undefined : "/usr/bin/node /vgs/bin/vgshell-pkg review --run /run/update/review";
-            const words = binary === "paru" && action !== "remove" ? [...(skipReview ? ["--skipreview"] : ["--review", "--nosudoloop", "--fm", reviewCommand]), "--batchinstall"] : [];
+            const reviewCommand = action === "remove" ? undefined : "/run/update/review-run/review";
+            const buildCommand = action === "remove" ? undefined : "/run/update/review-run/build";
+            const words = binary === "paru" && action !== "remove" ? [...(skipReview ? ["--skipreview"] : ["--review", "--nosudoloop", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"]), "--batchinstall"] : [];
             const expected = [binary, ...configured, ...words, { upgrade: "-Sua", reinstall: "-S", remove: "-Rns" }[action], ...(names.length ? ["--", ...names] : [])];
             const steps = [expected, ...(words.length ? [[binary, ...configured, "--gendb"]] : [])];
-            if (!same(t.reviewedBuild(plan, reviewCommand, skipReview, config).steps, steps))
+            if (!same(t.reviewedBuild(plan, reviewCommand, skipReview, config, buildCommand).steps, steps))
                 failures.push("reviewed build: " + JSON.stringify({binary, action, skipReview, config}));
+            // A reviewed paru step never builds without the build guard.
+            if (binary === "paru" && action !== "remove" && !skipReview) for (const [missing, review, build] of [["review", undefined, buildCommand], ["build guard", reviewCommand, undefined]]) {
+                let threw = false;
+                try { t.reviewedBuild(t.plan("aur", action, names, onPathOf([binary]), undefined, config).plan, review, false, config, build); } catch (_) { threw = true; }
+                if (!threw) failures.push("reviewed build without its " + missing + " command: " + JSON.stringify({action, config}));
+            }
         }
     for (const [name, manager, missing, outdated, commands, want] of OWED_ROWS) {
         const got = t.planOwed(manager, missing, outdated, onPathOf(commands));
@@ -772,7 +779,7 @@ function verifyOutcomes(t) {
 // text one of the copy's failures must hold, for a control that proves one
 // particular assertion can fail.
 const CONTROLS = [
-    ["table", "paru's review inherits a sudo loop", TABLE, '["--review", "--nosudoloop", "--fm", reviewCommand]', '["--review", "--fm", reviewCommand]'],
+    ["table", "paru's review inherits a sudo loop", TABLE, '["--review", "--nosudoloop", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"]', '["--review", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"]'],
     ["table", "an up-to-date package is skipped during repair", TABLE, 'reinstall: [["{bin}", "install", "--reinstall", "{names}"]],', 'reinstall: [["{bin}", "install", "{names}"]],'],
     ["rule:partial upgrade", "a pacman upgrade refreshes without upgrading", TABLE, "upgrade: [[\"{bin}\", \"-Syu\"]],", "upgrade: [[\"{bin}\", \"-Sy\"]],"],
     ["rule:elevation command", "a step elevates", TABLE, "[\"{bin}\", \"full-upgrade\"]", "[\"sudo\", \"{bin}\", \"full-upgrade\"]"],

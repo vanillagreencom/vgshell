@@ -262,7 +262,9 @@ for(const [kind,transcript,retryCount] of [["check-only","paru-check-only",1],["
   assert.equal(built[0].name,"paru",kind);
   assert.deepEqual(built[0].args.slice(0,3),["--review","--nosudoloop","--fm"],kind);
   assert.ok(path.isAbsolute(built[0].args[3]),kind+": file-manager executable");
-  assert.deepEqual(built[0].args.slice(4),["--batchinstall","-S","--needed","--","visual-studio-code-bin"],kind);
+  assert.equal(built[0].args[4],"--makepkg",kind);
+  assert.ok(path.isAbsolute(built[0].args[5]),kind+": build guard executable");
+  assert.deepEqual(built[0].args.slice(6),["--nofailfast","--batchinstall","-S","--needed","--","visual-studio-code-bin"],kind);
   assert.ok(calls.indexOf(offers[0])<calls.indexOf(built[0]),kind+": admission precedes the build");
   const retry=offers.filter(c=>c.offered.includes("Retry without tests"));
   assert.equal(retry.length,retryCount,kind);

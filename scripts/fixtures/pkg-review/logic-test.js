@@ -207,6 +207,21 @@ function verify(logic) {
     ["rm -rf /", true], ["rm -rf /*", true], ["rm -rf ~/.config", true], ["rm -rf \"$HOME/.x\"", true], ["rm -rf /opt/x", false]
   ];
   for (const [line, risky] of riskRows) same(logic.installScriptChange(null, line).risks, risky ? [line] : [], "install risk: " + line);
+  // [name, installed text, new text, the sentence]: why the review flags a
+  // script, in words, with no script text or colour code. uxplay 1:1.73.7-2
+  // adds a script whose one printf names a systemctl enable.
+  const UXPLAY_INSTALL = 'post_install() {\n  printf "%b" "\\e[1;33m==> NOTE: \\e[0mUxPlay needs the Avahi daemon. Enable it with: systemctl enable --now avahi-daemon\\n"\n}\n';
+  const sentenceRows = [
+    ["uxplay", null, UXPLAY_INSTALL, "uxplay adds an install script that only prints a note."],
+    ["1password", ONEPASSWORD_INSTALL, ONEPASSWORD_INSTALL + setgid + "\n", "1password changes its install script, which now lets a program run with raised rights."],
+    ["1password", null, ONEPASSWORD_INSTALL, "1password adds an install script that lets a program run with raised rights and adds or changes a user or group."],
+    ["mixed", null, 'echo "run curl"\nsystemctl enable x\n', "mixed adds an install script that turns on a system service."]
+  ];
+  for (const [name, installed, next, want] of sentenceRows) {
+    const change = logic.installScriptChange(installed, next);
+    assert.equal(logic.installRiskSentence(name, change.state, change.risks), want, "install sentence: " + name);
+  }
+  for (const [line, risky] of riskRows) if (risky) assert.match(logic.installRiskSentence("x", "new", [line]), /^x adds an install script that (?!only prints)[a-z ]+\.$/, "install reason: " + line);
 
 
 }
@@ -238,4 +253,39 @@ try {
   assert.throws(()=>verify(load(mutant)),fails,label);
  }
 } finally {fs.rmSync(scratch,{recursive:true,force:true});}
+// The Chroot answer of the effective helper-config adapter, which the
+// review's skip reads: paru.conf's [options] Chroot, bare or with a folder,
+// through an Include, overridden by the step's last --chroot or --nochroot.
+// With an explicit --config the path needs no paru.conf, so an unreadable
+// one leaves Chroot unread (null) rather than refusing; without it the read
+// refuses. Another helper reports none.
+{
+ const adapter=path.join(__dirname,"../../../bin/lib/pkg-config.js"),root=fs.mkdtempSync(path.join(os.tmpdir(),"pkg-config-chroot-"));
+ try{
+  for(const [name,conf,include,argv,want] of [
+   ["no paru.conf",null,null,[],{status:0,chroot:false}],
+   ["no Chroot","[options]\nPacmanConf = /etc/pacman.conf\n",null,[],{status:0,chroot:false}],
+   ["bare Chroot","[options]\nChroot\n",null,[],{status:0,chroot:true}],
+   ["Chroot with a folder","[options]\nChroot = /var/lib/aurbuild\n",null,[],{status:0,chroot:true}],
+   ["Chroot outside [options]","[bin]\nChroot = x\n",null,[],{status:0,chroot:false}],
+   ["Chroot through an Include","[options]\nInclude = included.conf\n","Chroot\n",[],{status:0,chroot:true}],
+   ["--nochroot wins","[options]\nChroot\n",null,["-Sua","--nochroot"],{status:0,chroot:false}],
+   ["--chroot with a folder wins",null,null,["-Sua","--chroot=/x"],{status:0,chroot:true}],
+   ["the last flag wins",null,null,["--chroot","--nochroot","--chroot"],{status:0,chroot:true}],
+   ["a target named --chroot is no flag",null,null,["-S","--","--chroot"],{status:0,chroot:false}],
+   ["explicit config, unreadable paru.conf","dir",null,["--config","/etc/pacman.conf"],{status:0,chroot:null}],
+   ["unreadable paru.conf","dir",null,[],{status:1}]
+  ]){
+   const home=fs.mkdtempSync(path.join(root,"home-")),config=path.join(home,".config/paru/paru.conf");
+   fs.mkdirSync(path.dirname(config),{recursive:true});
+   if(conf==="dir")fs.mkdirSync(config);else if(conf!==null)fs.writeFileSync(config,conf);
+   if(include!==null)fs.writeFileSync(path.join(home,"included.conf"),include);
+   const r=require("node:child_process").spawnSync(process.execPath,[adapter,"/usr/bin/paru",...argv],{env:{PATH:"/usr/bin:/bin",HOME:home},encoding:"utf8",timeout:30000});
+   assert.equal(r.status,want.status,name+": "+r.stderr);
+   if(want.status===0)assert.equal(JSON.parse(r.stdout).chroot,want.chroot,name);
+  }
+  const yay=require("node:child_process").spawnSync(process.execPath,[adapter,"yay","--config","/etc/pacman.conf"],{env:{PATH:"/usr/bin:/bin",HOME:root},encoding:"utf8",timeout:30000});
+  assert.ok(yay.status===0&&!Object.hasOwn(JSON.parse(yay.stdout),"chroot"),"yay: no chroot answer");
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
 console.log("test-package-review: ok");

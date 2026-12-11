@@ -116,6 +116,12 @@
 //       owner alone supplies the run folder and review command. Words paru
 //       adds before the view, its FileManagerFlags, refuse as
 //       `review-files=file-manager-flags`.
+//   vgshell-pkg review-build --run <private-folder> -- <makepkg words>...
+//       Paru's makepkg in a reviewed step, run in each base's clone, the
+//       build guard the package owner alone supplies. It runs makepkg with
+//       the words only when the run's review accepted the clone's base and
+//       tree, else prints `vgshell: review-build: refused base=<base>
+//       cause=<cause>` and exits 1.
 //   vgshell-pkg ensure-helper
 //       install Paru from its AUR recipe when no AUR helper is present.
 //       Runs only in a terminal, with the package manager's own questions.
@@ -468,7 +474,7 @@ async function run(action, manager, names, ignored, installs, config) {
     return settle(action, ended.status, ended.outcome);
 }
 
-async function runAdmitted(action, manager, { names, ignored, installs, config, reviewCommand, skipReview, tracking, pending }) {
+async function runAdmitted(action, manager, { names, ignored, installs, config, reviewCommand, buildCommand, skipReview, tracking, skipOnly, skipped, pending }) {
     if (action !== "upgrade" && names.length === 0 && (!installs || installs.length === 0))
         return { status: 0, outcome: { kind: "package-skipped", manager } };
     let r;
@@ -492,7 +498,7 @@ async function runAdmitted(action, manager, { names, ignored, installs, config, 
         pkgFile().releaseSignals();
     } else r = installs !== undefined && installs.length > 0 ? table.planOwed(manager, installs, names, onPath, config) : table.plan(manager, action, names, onPath, ignored, config);
     if (!r.ok) refuse(r.error);
-    r.plan = table.reviewedBuild(r.plan, reviewCommand, skipReview, config);
+    r.plan = table.reviewedBuild(r.plan, reviewCommand, skipReview, config, buildCommand);
     let command = manager === "aur" ? "build" : "none";
     const chosen = planElevator(r.plan);
     if (chosen !== null) {
@@ -505,20 +511,27 @@ async function runAdmitted(action, manager, { names, ignored, installs, config, 
         const parts = buildParts(r.plan);
         const status = await runSteps(command, parts.steps, dir === null ? {} : { evidence: dir });
         let ended;
-        if (status === 0) ended = { status, outcome: installed(manager, r.plan.binary) };
+        // paru exits 1 once the build guard refused a base the review
+        // skipped; the local database showing the rest installed makes that
+        // the skip, never a failed build (pkg-review.js skipOnly).
+        const skip = status === 1 && skipOnly !== undefined ? skipOnly() : false;
+        if (status === 0 || skip) ended = { status: 0, outcome: installed(manager, r.plan.binary) };
         else if (builds) ended = await pkgRetry().afterFailure({
             // An upgrade names no target; its failed base must be one of
             // the pending names the review read (pkg-review.js
             // helperReviewCovered), else it offers no retry.
             dir, manager, builder: r.plan.binary, targets: r.plan.action === "upgrade" ? pending || [] : names.concat(installs || []), status,
+            skipped: skipped === undefined ? [] : skipped(),
             retry: {
                 hold: target => pkgRetry().hold(manager, r.plan.action, target, config),
-                run: target => runSteps(command, buildParts(pkgRetry().retryPlan(manager, r.plan.action, target, config, reviewCommand, skipReview)).steps)
+                run: target => runSteps(command, buildParts(pkgRetry().retryPlan(manager, r.plan.action, target, config, reviewCommand, skipReview, buildCommand)).steps)
             }
         });
         else ended = { status, outcome: pkgRetry().failed(manager, manager === "aur" ? r.plan.binary : null, status,
             dir === null ? null : pkgRetry().stepInterval(dir, status).interval) };
-        return await completeBuild(command, manager, parts, ended, tracking);
+        // A Skip of every target built nothing, so paru's devel list needs
+        // no repair.
+        return skip === "all" ? ended : await completeBuild(command, manager, parts, ended, tracking);
     } finally {
         if (dir !== null) fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -658,12 +671,16 @@ async function retryHeld(run) {
     const ended = await require("./lib/pkg-review.js").withReview(held.action, held.manager, [held.target], [], [], config, async admitted => {
         const found = table.presentManager(held.manager, onPath);
         if (!found.ok) refuse(found.error);
-        const parts = buildParts(pkgRetry().retryPlan(held.manager, held.action, held.target, config, admitted.reviewCommand, admitted.skipReview));
-        const status = await runSteps("build", parts.steps);
+        const parts = buildParts(pkgRetry().retryPlan(held.manager, held.action, held.target, config, admitted.reviewCommand, admitted.skipReview, admitted.buildCommand));
+        const ran = await runSteps("build", parts.steps);
+        // As runAdmitted judges a build the review's skip alone failed.
+        const skip = ran === 1 && admitted.skipOnly !== undefined ? admitted.skipOnly() : false;
+        const status = skip ? 0 : ran;
         const helper = found.binary;
-        return completeBuild("build", held.manager, parts, { status, outcome: status === 0 ? { kind: "package-installed", manager: held.manager, helper, package: held.target, testsSkipped: true }
+        const ended = { status, outcome: status === 0 ? { kind: "package-installed", manager: held.manager, helper, package: held.target, testsSkipped: true }
             : status >= 128 ? { kind: "package-cancelled", manager: held.manager, status }
-                : { kind: "package-check-failed", manager: held.manager, helper, package: held.target, status, retry: pkgRetry().consumed(run) } }, admitted.tracking);
+                : { kind: "package-check-failed", manager: held.manager, helper, package: held.target, status, retry: pkgRetry().consumed(run) } };
+        return skip === "all" ? ended : completeBuild("build", held.manager, parts, ended, admitted.tracking);
     });
     return settle(held.action, ended.status, ended.outcome);
 }
@@ -842,6 +859,11 @@ main(async () => {
         if (args.length > 6) require("./lib/pkg-review.js").refuseFileManagerFlags(args[1]);
         refuseOutsideTerminal(verb, SHELL_CALLER);
         process.exitCode = await require("./lib/pkg-review.js").reviewFiles(args[1], args[5], args[3]);
+        break;
+    }
+    case "review-build": {
+        if (args.length < 3 || args[0] !== "--run" || args[2] !== "--") usage("review-build=arguments");
+        process.exitCode = await require("./lib/pkg-review.js").reviewBuild(args[1], args.slice(3));
         break;
     }
     case "review-custom-mode": {

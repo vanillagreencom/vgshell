@@ -41,6 +41,7 @@ log("query");
 if(args[0]==="--version"){console.log(name==="makepkg"?"makepkg (pacman) 7.1.0":name+" v"+(name==="paru"?"2.2.0 +git":"12.5.0")+" - libalpm v16.0.1");process.exit(0);}
 // A build scenario, build.json: the recorded transcript a build prints and
 // its status, and the retry's (a build given --nocheck), each once in order.
+// Its makepkg maps a base to the status its makepkg exits with, 0 unless named.
 function build(){
  const file=path.join(root,"build.json");if(!fs.existsSync(file))return 0;
  const plan=JSON.parse(fs.readFileSync(file)),step=originalArgs.includes("--nocheck")?plan.retry:plan.first;
@@ -88,11 +89,15 @@ if(name==="pacman"||name==="paru"||name==="yay"){
  }
  if(args.includes("-Qoq")){console.log("vgshell-git");process.exit(0);}
  if(args.includes("-Qtdq"))process.exit(1);
- if(args.includes("-Q")){console.log(args.includes("--")?args.slice(args.indexOf("--")+1).map(target=>target+" 1-1").join("\n"):"widget 1-1\nvgshell-git 1-1");process.exit(0);}
+ if(args.includes("-Q")){const file=path.join(root,"installed.json"),db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};console.log(args.includes("--")?args.slice(args.indexOf("--")+1).map(target=>target+" "+(named(db,target)??"1-1")).join("\n"):"widget 1-1\nvgshell-git 1-1");process.exit(0);}
  if(args.includes("-Slq")||args.includes("-Slqa")){console.log("widget");process.exit(0);}
  if(name==="paru"&&!args.includes("--skipreview")){
-  const fmAt=args.indexOf("--fm");
+  const fmAt=args.indexOf("--fm"),makepkgAt=args.indexOf("--makepkg");
+  // paru 2.2.0 install.rs: Proceed to review? before the fetch, Accept
+  // changes? after a file manager that succeeded, each answered yes here.
+  const ask=question=>{process.stdout.write(":: "+question+" [Y/n]: \n");log("paru-ask",{question});};
   if(fmAt>=0){
+   ask("Proceed to review?");
    log("helper-start");
    const {cloneRecipe,git}=require("./world.js"),protectedRoot=fs.realpathSync(path.join(root,"protected"));
    const file=path.join(root,"hook-world.json"),scenario=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
@@ -100,14 +105,20 @@ if(name==="pacman"||name==="paru"||name==="yay"){
    const rows=scenario.packages||targets.map(base=>({base}));
    const ignored=args.flatMap((word,index)=>word==="--ignore"?args[index+1].split(","):[]);
    const view=fs.mkdtempSync(path.join(protectedRoot,"view-")),diffs=path.join(protectedRoot,"diffs");fs.mkdirSync(diffs,{recursive:true});
+   const order=[];
    for(const row of rows){
     if((row.names||[row.base]).every(pkg=>ignored.includes(pkg)))continue;
+    // A repo row stands for a PKGBUILD repository's base: paru 2.2.0 builds
+    // it in that repository's folder and leaves it out of the review's view
+    // (install.rs:704-713, 1166-1174).
+    if(row.repo){const repoRoot=path.join(protectedRoot,"repo");let built=path.join(repoRoot,"clones",row.base);if(!fs.existsSync(built))built=cloneRecipe({protectedRoot:repoRoot},row.base,row);order.push([row.base,fs.realpathSync(built),row.version||"1-1"]);continue;}
     let clone=path.join(protectedRoot,"clones",row.base);
     if(!fs.existsSync(clone))clone=cloneRecipe({protectedRoot},row.base,row);
     const changed=path.join(root,"change-tree-on-repeat");
     if(fs.existsSync(changed)&&fs.existsSync(path.join(root,"hook-called"))){
      fs.appendFileSync(path.join(clone,"PKGBUILD"),"# new tree\n");git(clone,"add","--","PKGBUILD");git(clone,"commit","--quiet","-m","new tree");
     }
+    order.push([row.base,clone,row.version||"1-1"]);
     fs.symlinkSync(clone,path.join(view,row.base));
     for(const name of ["PKGBUILD","SRCINFO"])fs.symlinkSync(path.join(clone,name==="SRCINFO"?".SRCINFO":name),path.join(view,row.base+"."+name));
     if(row.diff!==null){
@@ -122,6 +133,47 @@ if(name==="pacman"||name==="paru"||name==="yay"){
    fs.rmSync(view,{recursive:true,force:true});
    if(fm.error)throw fm.error;
    if(fm.status!==0){process.stderr.write("error: file manager did not execute successfully\n");process.exit(1);}
+   ask("Accept changes?");
+   // change-tree-after-review names a base whose clone gains a commit
+   // between the review and its build.
+   const after=path.join(root,"change-tree-after-review");
+   if(fs.existsSync(after)){const clone=order.find(([base])=>base===fs.readFileSync(after,"utf8"))[1];fs.appendFileSync(path.join(clone,"PKGBUILD"),"# after review\n");git(clone,"add","--","PKGBUILD");git(clone,"commit","--quiet","-m","after review");}
+   // paru 2.2.0 install.rs:866-883 builds each base in its clone, prints a
+   // failed one's error and goes on, installs the rest and then fails
+   // with "packages failed to build" (:445-451).
+   // paru 2.2.0 build_pkgbuild runs makepkg --verifysource, --packagelist
+   // (its output captured) and the build in each base's clone, prints a
+   // failed base's error and goes on unless FailFast holds, installs the
+   // listed packages once, then fails with "packages failed to build"
+   // (install.rs:527-610, 866-890, 444-451, 2155-2186). install-fails makes
+   // that install fail; installed.json is the local database it writes.
+   if(makepkgAt>=0){
+    const conf=path.join(process.env.XDG_CONFIG_HOME,"paru/paru.conf");
+    const failfast=args.includes("--nofailfast")?false:args.includes("--failfast")||(fs.existsSync(conf)&&/^\s*FailFast\s*$/m.test(fs.readFileSync(conf,"utf8")));
+    const failed=[],queue={},built=[];
+    for(const [base,clone,version] of order){
+     const shown=base+"-"+version,make=(words,capture)=>{const r=cp.spawnSync(args[makepkgAt+1],words,{cwd:clone,stdio:capture?["inherit","pipe","pipe"]:"inherit",env:process.env,encoding:"utf8"});if(r.error)throw r.error;return r;};
+     let error=null,list=null;
+     if(make(["--verifysource","-Af","-Cc"]).status!==0)error="failed to download sources for '"+shown+"': ";
+     else if((list=make(["--packagelist","--ignorearch"],true)).status!==0)error="failed to run: "+args[makepkgAt+1]+" --packagelist --ignorearch: "+list.stderr.trim();
+     else if(make(["-feA","--noconfirm","--noprepare","--holdver","-c",...(args.includes("--nocheck")?["--nocheck"]:[])]).status!==0)error="failed to build '"+shown+"': ";
+     log("paru-build",{base,status:error?1:0});
+     if(error){
+      process.stderr.write("error: "+error+"\n");
+      if(failfast){log("paru-install",{bases:[]});process.exit(1);}
+      failed.push(shown);continue;
+     }
+     built.push(base);
+     for(const line of list.stdout.trim().split("\n")){const split=line.split("/").pop().split("-");queue[split.slice(0,-3).join("-")]=split.slice(-3,-1).join("-");}
+    }
+    if(Object.keys(queue).length){
+     if(fs.existsSync(path.join(root,"install-fails"))){log("paru-install",{bases:[]});process.stderr.write("error: failed to commit transaction (conflicting files)\n");process.exit(1);}
+     const file=path.join(root,"installed.json"),db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
+     fs.writeFileSync(file,JSON.stringify({...db,...queue}));
+    }
+    log("paru-install",{bases:built});
+    if(failed.length){log("mutation");build();process.stderr.write("error: packages failed to build: "+failed.join("  ")+"\n");process.exit(1);}
+   }
   }
  }
  log("mutation");
@@ -142,6 +194,24 @@ if(name==="git"){
  }
  const r=cp.spawnSync("/usr/bin/git",args,{env:process.env,stdio:"inherit",timeout:30000});
  if(r.error)throw r.error;process.exit(r.status===null?1:r.status);
+}
+// paru's makepkg calls for one base, through the build guard, in its
+// clone: --verifysource passes, --packagelist names each pkgname of the
+// clone's .SRCINFO at build.json's versions[base], else 2-1, and the build
+// exits build.json's makepkg[base], a status or { status, transcript }
+// whose recorded makepkg output it prints, else 0.
+if(name==="makepkg"&&!args.includes("-si")){
+ const base=path.basename(process.cwd()),file=path.join(root,"build.json"),plan=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
+ if(args.includes("--verifysource"))process.exit(0);
+ if(args.includes("--packagelist")){
+  const version=named(plan.versions,base)??"2-1";
+  for(const line of fs.readFileSync(".SRCINFO","utf8").split("\n")){const m=/^pkgname = (\S+)$/.exec(line);if(m)console.log(path.join(root,"pkgdest",m[1]+"-"+version+"-x86_64.pkg.tar.zst"));}
+  process.exit(0);
+ }
+ log("makepkg",{base});
+ const step=named(plan.makepkg,base)??0;
+ if(typeof step==="object"){process.stdout.write(Buffer.from(fs.readFileSync(path.resolve(__dirname,"../pkg/check-failure",step.transcript+".out"),"latin1"),"latin1"));process.exit(step.status);}
+ process.exit(step);
 }
 if(name==="makepkg"){
  log("mutation",{cwd:process.cwd()});const status=build();if(status===0)fs.symlinkSync(fs.realpathSync(__filename),path.join(root,"tools/paru"));process.exit(status);
