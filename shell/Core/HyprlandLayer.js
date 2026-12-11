@@ -77,8 +77,8 @@ var BORDERS = [
 // command has no paru/yay. bin/lib/tui.sh adds four header border/padding
 // rows and six for the confirmation gap, question, help and buttons.
 // The nine-row logo, variable wrapped lists, package table and review
-// transcript scroll; none sets a minimum height. At px13's 900 logical
-// pixels, 28 for the bar and 12 for each gutter leave a ceiling of 848.
+// transcript scroll; none sets a minimum height. On a laptop with 900
+// logical pixels, 28 for the bar and 12 for each gutter leave a ceiling of 848.
 // With the unit fixture's 22 px cell, 25 rows plus padding need 572, so
 // tall's 0.75 share is 675, not the whole 872 px work area.
 // The 36-row btop floor with padding is 814 and still fits that ceiling.

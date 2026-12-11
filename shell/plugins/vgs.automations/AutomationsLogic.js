@@ -1147,11 +1147,11 @@ function recordError(rec, kind) {
 // the network not being ready yet. A requiresNetwork command starts as soon
 // as the runner's wait reads Connectivity online, so this is the window
 // after that reading as the runner saw it; NetworkManager's reading can be
-// stale just after a resume, before the resolver answers (px13, 2026-10-30).
+// stale just after a resume, before the resolver answers (laptop, 2026-10-30).
 var NETWORK_DNS_WINDOW_MS = 60000;
 // The resolver failures a command reports: curl's, which git prints as
 // "fatal: unable to access '<url>': Could not resolve host: github.com"
-// (px13's run, 2026-10-30); OpenSSH's resolve_host() in ssh.c; and glibc's
+// (laptop run, 2026-10-30); OpenSSH's resolve_host() in ssh.c; and glibc's
 // gai_strerror(EAI_AGAIN).
 var NETWORK_DNS_PHRASES = ["Could not resolve host: ", "Could not resolve hostname ", "Temporary failure in name resolution"];
 

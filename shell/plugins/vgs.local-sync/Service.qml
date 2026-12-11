@@ -563,8 +563,8 @@ Item {
     }
 
     // The user manager's own lines carry USER_UNIT for the unit they are
-    // about (journalctl -o json on cachy, 2026-11-06: "Finished …" with
-    // USER_UNIT=scribd-brain-sync.service under _SYSTEMD_USER_UNIT=init.scope).
+    // about (journalctl -o json on a desktop, 2026-11-06: "Finished …" with a
+    // USER_UNIT such as document-sync.service under _SYSTEMD_USER_UNIT=init.scope).
     Process {
         id: managerFollow
         command: ["journalctl", "--user", "--follow", "--lines=0", "--output=json", "_SYSTEMD_USER_UNIT=init.scope"]

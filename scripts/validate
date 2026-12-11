@@ -19,6 +19,11 @@
 #   holds the document byte ceiling check this file makes, selected, unlike
 #   a repo row, only when a Markdown file, a file under docs/ or the
 #   doc-limits configuration changes; test-validate.sh is its control too.
+#   tools scans installation sources for private names when bin/, shell/
+#   or config/ changes, including comments and Markdown in those roots.
+#   The names are read from ${XDG_CONFIG_HOME:-$HOME/.config}/vgshell/
+#   private-names, one per line, outside the repository; with no such file
+#   the scan checks no names and says so.
 #   unit runs the QML unit tests, which need Qt and no Wayland session;
 #   package builds and installs the Arch recipes in a podman container; nix
 #   builds the flake in a container, which needs podman or docker and the
@@ -393,6 +398,16 @@ run() { # SCRATCH WORLD-OWNER LABEL CMD...
   if [[ $1 == scripts/test-jarvis-selftest.sh ]]; then
     declarations+=(--input "$runtime_cache")
     cache_input="$runtime_cache"
+  fi
+  # The world replaces HOME and XDG_CONFIG_HOME and masks /tmp, so the
+  # caller's names file is resolved here and its folder bound read-only.
+  if [[ $1 == installed_names_check && -n ${XDG_CONFIG_HOME:-${HOME:-}} ]]; then
+    local names_file="${XDG_CONFIG_HOME:-$HOME/.config}/vgshell/private-names" names_real
+    if names_real="$(realpath -e -- "$names_file" 2>/dev/null)"; then
+      names_file="$names_real"
+      declarations+=(--input "${names_file%/*}")
+    fi
+    set -- "$@" "$names_file"
   fi
   echo "== $label"
   started=$SECONDS
@@ -821,6 +836,7 @@ rows=(
   "repo|no private key in the tree|private_keys_check|"
   "repo|markdown references and source citations|md_refs_check|"
   "tools|document byte ceilings|doc_limits_check|*.md docs/* tools/doc-limits-excludes kendex.settings.toml .kendex/settings.toml .kendex-generated.json .agents/skills/doc-limits/scripts/* .agents/skills/commit-guards/scripts/lib/generated-paths.sh .agents/skills/commit-guards/scripts/lib/messages.sh||the document judge reads its settings and enumerates the selected files"
+  "tools|installation sources contain no private names|installed_names_check|scripts/validate shell/* bin/* config/* \$HOME||git grep enumerates the contents of the three source roots; \$HOME locates the names file outside the repository, whose content no record binds"
   # Product boot is proved by the nested smoke core rows.
   "tools|validate self-check controls|scripts/test-validate.sh|%weight=all .agents/skills/commit-guards/scripts/* scripts/qml-smoke.sh scripts/smoke/verdict.sh||the controls copy validate, the smoke driver and support files into scratch repositories"
   "tools|theme package judge controls|node scripts/test-vgshell-theme-judge.js|"
@@ -1158,6 +1174,52 @@ private_keys_check() {
     return 1
   fi
   echo "validate: no private key in the tree"
+}
+
+# Read the source roots from which the installer copies files. Include
+# non-ignored untracked files so a pass also covers them after staging.
+# Print only paths on matches, never a name. Git grep can exit 1 after a
+# read error, so only an empty result with that status passes.
+# The names are the owner's, so the repository holds none: run() passes
+# the names file it resolved before the world replaced HOME. Each line,
+# trimmed of surrounding whitespace, is one name, and a blank line is none:
+# an empty pattern would match every file. A checkout whose host has no
+# file, or a file with no name, has no names to protect, so the row says
+# it checked none and passes; a file it cannot read fails the row.
+installed_names_check() { # NAMES_FILE
+  local content line out status=0
+  local -a names=()
+  (($# == 1)) || { echo 'validate: unprepared: installed-names unset=HOME'; return 77; }
+  if [[ ! -e $1 && ! -L $1 ]]; then
+    echo 'validate: no private-names file, so no names were checked'
+    return 0
+  fi
+  if ! content="$(cat -- "$1" 2>&1)"; then
+    printf 'validate: unreadable: installed-names path=%s\n' "$1"
+    printf '%s\n' "$content"
+    return 1
+  fi
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z $line ]] || names+=(-e "$line")
+  done <<<"$content"
+  if ((${#names[@]} == 0)); then
+    echo 'validate: private-names file holds no names, so no names were checked'
+    return 0
+  fi
+  out="$(LC_ALL=C git grep -a -F -i -l --untracked "${names[@]}" -- shell bin config 2>&1)" || status=$?
+  if [[ $status -eq 1 && -z $out ]]; then
+    echo "validate: no private names in installation sources"
+    return 0
+  fi
+  if [[ $status -eq 0 ]]; then
+    echo "validate: refused: installed-names"
+  else
+    printf 'validate: unreadable: installed-names status=%s\n' "$status"
+  fi
+  printf '%s\n' "$out"
+  return 1
 }
 
 # A pattern index NAME: the input patterns of a set of members, each
@@ -3113,7 +3175,7 @@ for i in "${!rows[@]}"; do
   if [[ $text_only == true ]]; then
     case "$command" in
       whitespace_check|md_refs_check|python3\ scripts/check-user-commands.py) ;;
-      doc_limits_check) [[ ${affected[i]} == true ]] || row_reached=false ;;
+      doc_limits_check|installed_names_check) [[ ${affected[i]} == true ]] || row_reached=false ;;
       python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py)
         [[ $comment_text == true ]] || row_reached=false ;;
       *) [[ $comment_text == true ]] && comment_offline_reached "$i" "$row_area" "$owner" || row_reached=false ;;

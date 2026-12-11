@@ -54,7 +54,7 @@ run() {
 }
 words() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@"; }
 
-UNITS=(scribd-brain-backup.service "sync@home:drive_1.service" "-x.service")
+UNITS=(umbrella-wiki-backup.service "sync@home:drive_1.service" "-x.service")
 case_a_unit_reaches_journalctl_as_one_word() {
   local unit
   for unit in "${UNITS[@]}"; do

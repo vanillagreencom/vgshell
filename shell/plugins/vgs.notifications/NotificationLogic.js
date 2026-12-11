@@ -446,7 +446,7 @@ var SLACK_LABEL_MAX = 60;
 // else its team id, as one line cut to SLACK_LABEL_MAX UTF-16 code units
 // with an ellipsis and never between the two halves of a surrogate pair.
 // The domain is never shown beside the name, where it mostly repeats it,
-// as in "Scribd, Inc. (scribd)".
+// as in "Acme, Inc. (acme)".
 function slackWorkspaceLabel(workspace) {
     var clean = function (s) { return String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(); };
     var name = clean(workspace.name);

@@ -6,8 +6,8 @@
 # change selection of table rows and nested smoke rows, row record reuse
 # across a stopped run and a restack, the nested smoke runner's --rows
 # expansion and first-failure stop, --skip-unprepared, scratch paths, the
-# row weight bound, the stop's deadline, the shared hold during shutdown
-# and the reap of a killed run's scratch.
+# private-name scan, the row weight bound, the stop's deadline, the shared
+# hold during shutdown and the reap of a killed run's scratch.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -201,6 +201,30 @@ else
   fail "branch point: status=$status output=[$out]"
 fi
 
+# Keep the same mixed-case name outside the install roots for every run.
+# The names file, beside the checkout so it is no changed input, holds
+# made-up names after a blank line, padded and with a CRLF ending: a blank
+# line read as a name would match every file.
+d="$tmp/installed-names"; fresh "$d"
+mkdir -p "$d/scripts/fixtures" "$d-names/vgshell" "$d-no-names" "$d-unreadable-names/vgshell/private-names"
+printf 'ZoRbLaX\n' >"$d/scripts/fixtures/sync-job.txt"
+printf '\n  zorblax \r\nquuxhost-9\n' >"$d-names/vgshell/private-names"
+commit "$d" outside-install-roots
+printf 'updated\n' >>"$d/config/clean.txt"
+test_area=tools test_args=(--changed HEAD)
+row_re "private names outside the install roots pass the scan" "$d" 0 "XDG_CONFIG_HOME=$d-names" \
+  '%validate: secs=[0-9]+ exit=0 row=installation sources contain no private names$'
+cp -- "$d/scripts/fixtures/sync-job.txt" "$d/config/clean.txt"
+row_re "with no names file the scan says it checked no names" "$d" 0 "XDG_CONFIG_HOME=$d-no-names" \
+  'validate: no private-names file, so no names were checked' \
+  '%validate: secs=[0-9]+ exit=0 row=installation sources contain no private names$'
+# The same tree as the pass above: a recorded pass must not hide the file.
+row "the installation source scan refuses a mixed-case private name" "$d" 1 "XDG_CONFIG_HOME=$d-names" \
+  'validate: refused: installed-names' 'config/clean.txt' '!scripts/fixtures/sync-job.txt'
+row_re "an unreadable names file fails the scan" "$d" 1 "XDG_CONFIG_HOME=$d-unreadable-names" \
+  '%^validate: unreadable: installed-names path=.*/vgshell/private-names$' \
+  '%validate: secs=[0-9]+ exit=1 row=installation sources contain no private names$'
+
 # A plugin README reaches product rows through their real input patterns.
 # A mixed change keeps that reach, except through a wildcard input of a qml
 # row, which starts the shell.
@@ -212,7 +236,7 @@ printf '\nchanged\n' >>"$d/shell/plugins/vgs.keyboard/README.md"
 printf '# mixed change\n' >>"$d/kendex.settings.toml"
 test_area=all test_args=(--changed HEAD --list)
 row "mixed README selection retains the folder's readers and starts no shell" "$d" 0 "" \
-  'scripts/test-keyboard-ui.sh' '!scripts/qml-smoke.sh' '!scripts/test-qml-smoke.sh'
+  'scripts/test-keyboard-ui.sh' installed_names_check '!scripts/qml-smoke.sh' '!scripts/test-qml-smoke.sh'
 
 # The disabled-control reason checker reaches its own row, not the full
 # battery: removing that row makes the change an unknown input.
@@ -261,12 +285,13 @@ commit "$d" controls
 printf 'changed\n' >"$d/$product_panel"
 test_area=all test_args=(--changed HEAD --list)
 row "product boot selects smoke without harness controls" "$d" 0 "" \
-  "scripts/qml-smoke.sh" "!scripts/test-qml-smoke.sh" "!scripts/test-qml-unit.sh" "!scripts/test-gpu-fence.sh" "!scripts/test-validate.sh"
+  "scripts/qml-smoke.sh" installed_names_check "!scripts/test-qml-smoke.sh" "!scripts/test-qml-unit.sh" \
+  "!scripts/test-gpu-fence.sh" "!scripts/test-validate.sh"
 
 "${base_env[@]}" git -C "$d" restore --worktree -- "$product_panel"
 plant "$d/$product_panel" '// An ordinary comment.' $'/* An ordinary comment\n       on two lines. */'
 row "unreached source comments select text, keyboard and pointer checks" "$d" 0 "" \
-  whitespace_check md_refs_check 'python3 scripts/check-user-commands.py' \
+  whitespace_check md_refs_check installed_names_check 'python3 scripts/check-user-commands.py' \
   'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh' \
   '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' '!node scripts/check-comment-library.js'
 test_area=qml
@@ -276,18 +301,18 @@ row "explicit QML keeps ordinary source comment reach" "$d" 0 "" 'scripts/qml-sm
 printf '// const ORIGIN = "https://api.anthropic.com";\n' >>"$d/$raw_source"
 test_area=offline
 row "raw CLI and logic readers keep ordinary source comment reach" "$d" 0 "" \
-  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
+  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' installed_names_check \
   '!node scripts/check-comment-unrelated.js' '!node scripts/check-comment-library.js' '!scripts/qml-smoke.sh' '!validate: load-unread'
 test_area=all
 row "raw comment readers do not select the nested or unit runners" "$d" 0 "" \
-  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
+  'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' installed_names_check \
   'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh'
 "${base_env[@]}" git -C "$d" restore --worktree -- "$raw_source"
 
 printf '\nInstructions only.\n' >>"$d/shell/plugins/vgs.ai-usage/README.md"
 test_area=offline
 row "ordinary Markdown omits the reader whose input pattern covers it" "$d" 0 "" \
-  whitespace_check md_refs_check '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js'
+  whitespace_check md_refs_check installed_names_check '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js'
 "${base_env[@]}" git -C "$d" restore --worktree -- shell/plugins/vgs.ai-usage/README.md
 
 (cd -- "$d" && "${base_env[@]}" node scripts/check-comment-library.js)
@@ -300,7 +325,7 @@ else
   fail "canonical library reader: status=$library_status output=[$library_error]"
 fi
 row "a canonical library reader keeps transitive comment reach outside CLI and logic" "$d" 0 "" \
-  'node scripts/check-comment-library.js' '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' \
+  'node scripts/check-comment-library.js' installed_names_check '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' \
   '!node scripts/check-comment-unrelated.js' '!scripts/qml-smoke.sh' '!validate: load-unread'
 test_area=all
 for spec in 'qml-smoke.sh test-qml-smoke.sh' 'smoke/gpu-fence.sh test-gpu-fence.sh' 'qml-unit.sh test-qml-unit.sh'; do

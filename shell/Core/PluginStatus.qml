@@ -22,8 +22,8 @@ Singleton {
     // when a record is added or dropped. A binding records the holder's
     // property it reads through this map, as tst_plugin_status.qml runs it.
     // A map replaced on every write would re-run every status reader of
-    // every plugin on each write: on px13 (VGS-2239 profile 2, qmlprofiler)
-    // 37 of 40 animation gaps of 25 ms or more held such a write.
+    // every plugin on each write: on a laptop (VGS-2239 profile 2,
+    // qmlprofiler) 37 of 40 animation gaps of 25 ms or more held such a write.
     // PluginStatus creates each holder and destroys it when its record drops.
     property var holders: ({})
     // Rises by one on every accepted value change, across plugins, so no

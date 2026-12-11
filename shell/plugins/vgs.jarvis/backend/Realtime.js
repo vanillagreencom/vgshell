@@ -578,7 +578,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
     }
     // The transcription sends an item's partial text while its audio is
     // still uncommitted, before input_audio_buffer.committed names the item:
-    // the console rows of VGS-2663 (px13, 2026-11-19) held only the words
+    // the console rows of VGS-2663 (laptop, 2026-11-19) held only the words
     // that came after it. Such text names no capture yet, so it waits by its
     // item for the acknowledgement, within one turn's bound over all items.
     function hold(session, item, text) {
