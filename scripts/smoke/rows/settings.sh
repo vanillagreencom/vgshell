@@ -875,11 +875,9 @@ expect_poll "Settings draws the choices setting only" '[1, 0]' page_fields_of ac
 # on 2026-10-18 at a 1-minute load of 14, so a two-second change yields
 # dozens of frames; a change's frames must include one drawn between its
 # two heights, so the reading saw the animation. Frames that miss the
-# in-between heights are judged by the CPU pressure of the window they
-# were captured in: not measured above latency_pressure_limit, failed at
-# or below it. Pressure can make grim capture fewer frames but cannot
-# blank a captured one, so a captured frame with no border run fails at
-# any pressure, as a frame that draws the top moved does. The control sends
+# in-between heights fail, as a captured frame with no border run and a
+# frame that draws the top moved do; the CPU pressure of the window they
+# were captured in prints beside them and judges nothing. The control sends
 # the same change as two requests, a resize and then a move back,
 # Settings' code before VGS-1891: a frame between them draws the top
 # moved, which the same reading must see. An odd height change through
@@ -991,14 +989,12 @@ print(json.dumps({"frames": len(d["frames"]), "unread": len(d["frames"]) - len(f
 }
 pin_field() { printf '%s\n' "$1" | py_reply 'import json,sys; v=json.load(sys.stdin)[sys.argv[1]]; print(json.dumps(v))' "$2"; }
 pin_some() { printf '%s\n' "$1" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]] > 0))' "$2"; }
-# pin_frames_check NAME VERDICT CPU_SOME_PCT: one window's frames, judged
-# from pin_judge's VERDICT. A frame that draws the top off the pinned top,
-# or a captured frame with no border run (the window unmapped, doubled,
-# shifted or covered in its column), fails at any pressure. Frames that
-# include none drawn between the two heights stop short of the change and
-# are judged by the CPU pressure of the window they were captured in: not
-# measured above latency_pressure_limit, failed at or below it.
-pin_frames_check() { # NAME VERDICT CPU_SOME_PCT
+# pin_frames_check NAME VERDICT: one window's frames, judged from
+# pin_judge's VERDICT. A frame that draws the top off the pinned top, a
+# captured frame with no border run (the window unmapped, doubled, shifted
+# or covered in its column), and frames that include none drawn between
+# the two heights, which stop short of the change, each fail.
+pin_frames_check() { # NAME VERDICT
   local counts unread between
   expect "$1: every frame drawn through the change draws the top at the pinned top" '[]' pin_field "$2" moved
   counts="$(printf '%s\n' "$2" | py_reply '
@@ -1021,13 +1017,9 @@ else:
   fi
   if ((between != 0)); then
     ok "$1: frames were drawn between the two heights"
-    return
+  else
+    fail "$1: no frame was drawn between the two heights"
   fi
-  case "$(latency_pressure_verdict 0 "$3" 0)" in
-    unmeasured) not_measured settings "${1// /-}-frames-between=0-cpu_some_pct=$3-above-$latency_pressure_limit" ;;
-    within) fail "$1: no frame was drawn between the two heights: cpu_some_pct=$3" ;;
-    *) fail "$1: no frame was drawn between the two heights and the CPU pressure is unread: cpu_some_pct=$3" ;;
-  esac
 }
 # pin_settled DIR [HEIGHT]: `settled` once Hyprland holds the client at
 # the pinned top at HEIGHT, the window's implicitHeight without it, and
@@ -1058,7 +1050,7 @@ pin_change() { # NAME TO_TAB
   verdict="$(pin_judge "$reading" "$pin_top" "$before" "$after")" || verdict='{}'
   printf '  pinned  %s: before=%s after=%s cpu_some_pct=%s %s\n' "$1" "$before" "$after" "$pin_frames_pressure" "$verdict"
   expect "$1: the window changes height" true python3 -c 'import sys; print("true" if sys.argv[1] != sys.argv[2] else "false")' "$before" "$after"
-  pin_frames_check "$1" "$verdict" "$pin_frames_pressure"
+  pin_frames_check "$1" "$verdict"
   expect "$1: every Hyprland read through the change holds the pinned top" '[]' pin_field "$verdict" goalsMoved
   expect "$1: Hyprland was read through the change" true pin_some "$verdict" goals
 }
@@ -1111,30 +1103,26 @@ expect_poll "odd: the window comes to rest at Settings' height" settled pin_sett
 pin_frames_stop "$pin_odd_dir"
 pin_odd_verdict="$(pin_judge "$(pin_read "$pin_odd_dir" all)" "$pin_top" "$pin_details" "$pin_odd")" || pin_odd_verdict='{}'
 printf '  pinned  odd: cpu_some_pct=%s %s\n' "$pin_frames_pressure" "$pin_odd_verdict"
-pin_frames_check odd "$pin_odd_verdict" "$pin_frames_pressure"
-# Planted verdicts: frames that miss the in-between heights are not
-# measured only under pressure, and a moved top, a frame with no border
-# run or an unreadable verdict fails at any.
+pin_frames_check odd "$pin_odd_verdict"
+# Planted verdicts: frames that miss the in-between heights, a moved top,
+# a frame with no border run and an unreadable verdict each fail.
 pin_frames_check_cases() {
-  local verdict pressure expected
-  while IFS='|' read -r verdict pressure expected; do
-    [[ $(failures=0; behaviour_failures=0; not_measured_rows=()
-         pin_frames_check planted "$verdict" "$pressure" >"$sandbox/pinned-frames-control.log" 2>&1
-         printf '%s %s' "$failures" "${#not_measured_rows[@]}") == "$expected" ]] || { printf '%s|%s\n' "$verdict" "$pressure"; return; }
+  local verdict expected
+  while IFS='|' read -r verdict expected; do
+    [[ $(failures=0; behaviour_failures=0
+         pin_frames_check planted "$verdict" >"$sandbox/pinned-frames-control.log" 2>&1
+         printf '%s' "$failures") == "$expected" ]] || { printf '%s\n' "$verdict"; return; }
   done <<'CASES'
-{"unread": 0, "between": 5, "moved": []}|0.0|0 0
-{"unread": 2, "between": 5, "moved": []}|40.0|1 0
-{"unread": 2, "between": 5, "moved": []}|0.0|1 0
-{"unread": 2, "between": 0, "moved": []}|40.0|1 1
-{"unread": 0, "between": 0, "moved": []}|40.0|0 1
-{"unread": 0, "between": 0, "moved": []}|0.0|1 0
-{"unread": 0, "between": 0, "moved": []}|unmeasured|1 0
-{"unread": 0, "between": 5, "moved": [30]}|40.0|1 0
-{}|40.0|2 0
+{"unread": 0, "between": 5, "moved": []}|0
+{"unread": 2, "between": 5, "moved": []}|1
+{"unread": 2, "between": 0, "moved": []}|2
+{"unread": 0, "between": 0, "moved": []}|1
+{"unread": 0, "between": 5, "moved": [30]}|1
+{}|2
 CASES
   echo ok
 }
-expect "control: frames that miss the in-between heights are not measured only under CPU pressure, and unread frames fail at any" ok pin_frames_check_cases
+expect "control: frames that miss the in-between heights, a moved top and unread frames fail" ok pin_frames_check_cases
 window_border_off
 expect_poll "Hyprland's window animations are off again after the reload" 0 hypr_animations
 

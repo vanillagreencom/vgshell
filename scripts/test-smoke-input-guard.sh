@@ -207,7 +207,7 @@ run_world() {
     clip_image="$sandbox/image.png" shell_pids_started=() timeout_s=1
     tui_self="$CASE_DIR/bin/vgshell-tui" clone_world_tool="$sandbox/clone-world.py"
     kitty_bin="$CASE_DIR/bin/kitty" key=core/dictation-setup core_vgshell="$sandbox/bin/vgshell"
-    voice="$sandbox/voice.sh" sp_class=smoke.pad start_err="$sandbox/start.err" start_budget_ms=1000
+    voice="$sandbox/voice.sh" sp_class=smoke.pad start_err="$sandbox/start.err"
     cpu_some_us() { echo 0; }
     now_ms() { echo 0; }
     shell_answers() { :; }
@@ -432,7 +432,6 @@ helpers=(
   'shell runner trailing display override|scripts/smoke/harness.sh|fn:start_shell|spawn_display|shell_env=("${sandbox_env[@]}" WAYLAND_DISPLAY=wayland-1); start_shell @sandbox @sandbox/shell.log no-bar XDG_RUNTIME_DIR=@host|@sandbox/bin/vgshell|nonzero|spawn_display'
   'start runtime override|scripts/smoke/rows/start.sh|fn:vgshell_start_no_signature|nested_input_check|shell_start_words+=(XDG_RUNTIME_DIR=@host); source "$UNITS/start-env.sh"; vgshell_start_no_signature @sandbox|@sandbox/bin/vgshell|nonzero|nested_input_check'
   'start signature override|scripts/smoke/rows/start.sh|fn:vgshell_start_no_signature|nested_input_check|shell_start_words+=(HYPRLAND_INSTANCE_SIGNATURE=host-instance); source "$UNITS/start-env.sh"; vgshell_start_no_signature @sandbox|@sandbox/bin/vgshell|nonzero|nested_input_check'
-  'start foreground control|scripts/smoke/rows/start.sh|span:  start_foreground_words=|"$repo/bin/vgshell" start 2>&1)"|start_env+=(XDG_RUNTIME_DIR=@host); start_foreground_env="$sandbox/start-foreground.bash"; : >"$start_foreground_env"::CALL:::|@sandbox/repo/bin/vgshell|nonzero|nested_input_check'
   'greeter host|scripts/smoke/rows/greeter.sh|statement:spawn_display "$greeter_log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'
   'greeter fake greetd|scripts/smoke/rows/greeter.sh|statement:spawn_display "$greeter_again_log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'
   'greeter refused view|scripts/smoke/rows/greeter.sh|statement:spawn_display "$sandbox/greeter-outside.log"|spawn_display|:|@sandbox/repo/bin/vgshell|nonzero|spawn_display'

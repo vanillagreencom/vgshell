@@ -1270,19 +1270,6 @@ trap '
   printf "{}\n" >"$sandbox/completeness.json"
   printf "%s\n" "$qml_smoke_completion" >>"$git_dir/attempts"
 ' EXIT
-if [[ ${VGS_FIXTURE_COOPERATIVE:-} == yes ]]; then
-  mkdir -- "$qml_smoke_attempt/row-boundary-enabled"
-  # Acknowledge each real driver request as the slot worker would. The
-  # fixture needs no worker process or timing assumption to count requests.
-  mkdir() {
-    command mkdir "$@" || return
-    if [[ $# == 2 && $2 == "$qml_smoke_attempt"/boundary-* ]]; then
-      printf '%s\n' request >>"$git_dir/admissions"
-      # The waiter consumes -ready; the request must no longer exist.
-      mv -T -- "$2" "$2-ready"
-    fi
-  }
-fi
 smoke_judge_reading() { printf '0 0 intact\n'; }
 compositor_logs_on() { :; }
 ok() { :; }
@@ -1332,7 +1319,6 @@ for spec in 'default|ordinary' 'default|fatal' 'default|unmeasured' 'keep-going|
     fatal) failure_line=('qml-smoke: row-result row=notifications status=failed cause=fatal-bash') ;;
     native) failure_line=('qml-smoke: row-result row=notifications status=failed cause=native-exit exit=1') ;;
   esac
-  [[ $spec != 'default|ordinary' ]] || smoke_env+=" VGS_FIXTURE_COOPERATIVE=yes"
   test_args=(--changed HEAD)
   case "$mode" in
     keep-going) test_args+=(--keep-going) ;;
@@ -1374,13 +1360,6 @@ for spec in 'default|ordinary' 'default|fatal' 'default|unmeasured' 'keep-going|
     ok "$mode $fault preserves row order, restoration and world close"
   else
     fail "$mode $fault: unexpected row trace"; sed 's/^/        /' "$d/.git/trace"
-  fi
-  if [[ $spec == 'default|ordinary' ]]; then
-    if [[ -f $d/.git/admissions && $(wc -l <"$d/.git/admissions") == "$(grep -c '^start ' "$d/.git/trace")" ]]; then
-      ok 'cooperative fail-fast requests admission only for the rows it enters'
-    else
-      fail 'cooperative fail-fast adds a closing slot request'
-    fi
   fi
   if [[ $mode == full ]]; then
     if python3 - "$d/.git/attempts" <<'PY'

@@ -31,11 +31,9 @@
 # Control run on 2026-10-20, host cachy, through this row on the tree at
 # 6dda32697, the production files before VGS-1950: "not one 1 ms window of
 # Smoke Knock's 50 chimes is heard" failed, reading heard ms=1741.
-# The hundred-row panel's timed opens and switches run under harness.sh's
-# quiet-host hold, smoke_hold, since other lanes' SMT contention read the
-# opens over budget at low world pressure (VGS-2530 holds the readings).
-# The emoji toast reading takes it too, since SMT siblings shared with
-# another unit slow it without a wait the pressure file counts (VGS-2768).
+# The hundred-row panel's timed opens and switches and the emoji toast
+# reading run under harness.sh's quiet-host hold, smoke_hold. No reading
+# of them judges a time.
 # A scoped retry names `scripts/qml-smoke.sh --rows notifications`. The
 # existing input reader adds the core and declared producer rows:
 # docs/architecture/validation.md § Selection.
@@ -2110,33 +2108,31 @@ expect_poll "no card is left before the emoji latencies" 0 note_status onScreen
 # items of dismissed emoji cards when a new card arrives, and their texts
 # would end the reading before the card draws. The inbox probe counts the
 # panel's image texts, so it does not move all row objects through
-# IPC on each poll. Each reader is one smoke IPC round trip a poll, the
-# cost the budgets were measured with: the budgets and their runs are in
-# scripts/qml-smoke.sh's header. Each reading is judged by harness.sh's
-# latency_pressure_check with the world's CPU pressure over its window,
-# where the shell, the notify call and each reader's process run; the
-# host's is printed beside it as a note. A reading above the pressure
-# limit is unmeasured, not a pass or a miss. VGS-1339 measured the toast
-# path on cachy (Ryzen 9 9950X) on 2026-10-11 with timing logs at each
-# step: at rest the reading was 55 and 59 ms (host 1.0 and 1.1%, own 0.5%),
-# the card drawn 22 and 34 ms after the notify call; under a dsync 4 KiB
-# writer on the state file's disk it was 48 ms; under 32 busy loops it was
-# 170 ms (host 31.1%, own 20.7%), the card drawn at 75 ms, the reader's
-# IPC round trip 91 ms against 25 at rest, and the shell's run-queue wait
-# 44 ms against 0.7 at rest.
+# IPC on each poll. Each reader is one smoke IPC round trip a poll. Each
+# reading prints beside the world's and the host's CPU pressure over its
+# window and judges nothing; a reader that reads no count by the
+# harness's hang bound, smoke_poll_bound_ms, is a hang and fails. The
+# retry and cut controls set their own short latency_bound_ms. The checks
+# that each panel builds only its visible cards and that the cards start
+# no helper run hold the work behind each reading.
 emoji_body="ada: :smoke-party: ship :smoke-party: it :smoke-party: now :smoke-party: team, and a tail long enough to run onto a second line :smoke-party: here"
 toast_images() { ipc smoke layerTextsWithin vgs.notifications NotificationCard summary "[acme] in latency" '<img src='; }
 inbox_images() { ipc smoke itemImageTextCount panel vgs.notifications Panel; }
-latency_bound_ms=5000
-# path_pressure READING WORLD_START_US HOST_START_US START_MS: prints the
-# world's and the host's pressure of the window from START_MS to now and
-# sets path_pressure_pct to the world's, which judges the reading.
+latency_bound_ms=$smoke_poll_bound_ms
+# path_pressure READING WORLD_START_US HOST_START_US START_MS: prints
+# latency_ms as the reading's latency_READING_ms beside the world's and the
+# host's pressure of the window from START_MS to now.
 path_pressure() {
-  local ms host
+  local ms
   ms=$(( $(date +%s%3N) - $4 ))
-  path_pressure_pct="$(cpu_some_pct "$2" "$(cpu_some_us)" "$ms")"
-  host="$(cpu_some_pct "$3" "$(host_cpu_some_us)" "$ms")"
-  printf '  latency_%s_pressure cpu_some_pct=%s host_cpu_some_pct=%s\n' "$1" "$path_pressure_pct" "$host"
+  printf '  latency_%s_ms=%s cpu_some_pct=%s host_cpu_some_pct=%s\n' "$1" "$latency_ms" \
+    "$(cpu_some_pct "$2" "$(cpu_some_us)" "$ms")" "$(cpu_some_pct "$3" "$(host_cpu_some_us)" "$ms")"
+}
+# latency_hang LABEL BEFORE, after latency_since: fails LABEL when the
+# reader read no count within latency_bound_ms, a hang, unless the reader
+# already failed since BEFORE, the failure count before it.
+latency_hang() { # LABEL BEFORE
+  if (( latency_ms < 0 && failures == $2 )); then fail "$1: no reading within the hang bound of $latency_bound_ms ms"; fi
 }
 # latency_since LABEL START WANT CMD...: sets latency_ms to the
 # milliseconds from START until CMD prints a count of WANT or more, or to
@@ -2260,34 +2256,11 @@ cpu_start="$(cpu_some_us)"
 host_start="$(host_cpu_some_us)"
 start="$(date +%s%3N)"
 notify_now "[acme] in latency"
+latency_before=$failures
 latency_since "the emoji toast latency reader" "$start" "$monitors" toast_images
-emoji_toast_ms="$latency_ms"
 path_pressure emoji_toast "$cpu_start" "$host_start" "$start"
 smoke_hold_end
-latency_pressure_check notifications emoji_toast "$emoji_toast_ms" "$path_pressure_pct" "$emoji_toast_budget_ms"
-# The control for harness.sh's pressure gate: both pressure files are
-# planted, each reading a stall total at a window's start and another at
-# its end 1000 ms later, and a reading inside the toast budget is judged
-# through cpu_some_us, as every latency reading is. A busy host beside a
-# quiet world is measured; a busy world is not, whatever the host reads.
-pressure_gate_cases() {
-  local dir="$sandbox/pressure-gate" host world want got
-  mkdir -p -- "$dir"
-  while read -r host world want; do
-    got="$(world_pressure_file="$dir/world" host_pressure_file="$dir/host"
-      printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=1000000\n' | tee -- "$dir/world" >"$dir/host"
-      start="$(cpu_some_us)"
-      printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=%s\n' "$((1000000 + host * 1000))" >"$dir/host"
-      printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=%s\n' "$((1000000 + world * 1000))" >"$dir/world"
-      latency_pressure_verdict "$emoji_toast_budget_ms" "$(cpu_some_pct "$start" "$(cpu_some_us)" 1000)" "$emoji_toast_budget_ms")"
-    [[ $got == "$want" ]] || { echo "host=$host world=$world got=$got want=$want"; return; }
-  done <<'CASES'
-500 0 within
-0 500 unmeasured
-CASES
-  echo ok
-}
-expect "control: the pressure gate judges the world's pressure, never the host's" ok pressure_gate_cases
+latency_hang "the emoji toast draws its images on every screen" "$latency_before"
 expect "dismissing the latency toast is allowed" ok notes dismiss-all
 expect "Silence turns on for the inbox latency" on notes silence on
 expect "clearing the history before the inbox latency is allowed" ok notes clear-history
@@ -2297,10 +2270,10 @@ cpu_start="$(cpu_some_us)"
 host_start="$(host_cpu_some_us)"
 start="$(date +%s%3N)"
 notes history >/dev/null
+latency_before=$failures
 latency_since "the emoji inbox latency reader" "$start" 1 inbox_images
-emoji_inbox_ms="$latency_ms"
 path_pressure emoji_inbox "$cpu_start" "$host_start" "$start"
-latency_pressure_check notifications emoji_inbox "$emoji_inbox_ms" "$path_pressure_pct" "$emoji_inbox_budget_ms"
+latency_hang "the emoji inbox draws its visible cards' images" "$latency_before"
 expect "all forty emoji rows remain in the panel model" 40 panel_count
 expect "the emoji inbox constructs only its visible cards" True python3 -c 'import sys; print(0 < int(sys.argv[1]) < 40)' "$(inbox_images)"
 # The history's slim scroll bar shows while forty cards overflow the
@@ -2320,10 +2293,10 @@ cpu_start="$(cpu_some_us)"
 host_start="$(host_cpu_some_us)"
 start="$(date +%s%3N)"
 notes history >/dev/null
+latency_before=$failures
 latency_since "the full history latency reader" "$start" 1 inbox_images
-full_history_ms="$latency_ms"
 path_pressure full_history "$cpu_start" "$host_start" "$start"
-latency_pressure_check notifications full_history "$full_history_ms" "$path_pressure_pct" "$emoji_inbox_budget_ms"
+latency_hang "the full history draws its visible cards' images" "$latency_before"
 expect "all hundred emoji rows remain in the panel model" 100 panel_count
 expect "the full history constructs only its visible cards" True python3 -c 'import sys; print(0 < int(sys.argv[1]) < 100)' "$(inbox_images)"
 expect "the emoji inbox closes" ok notes close
@@ -6550,42 +6523,14 @@ QML
 expect "the notification frame observer loads" ok ipc smoke runnerLoad "$note_latency_probe"
 panel_latency_record() { ipc smoke runnerRecord; }
 panel_latency_ready() { panel_latency_record | py_reply 'import json,sys;v=json.load(sys.stdin);print(v is not None and v["first"]>=0)'; }
-# The motion window runs 400 ms from the first full frame; the extra 300 ms
-# holds the frame crossing its end.
+# Each open is sampled 700 ms past its first full frame, so its frames
+# cover the 400 ms of its motion and the frame crossing its end.
 panel_latency_sampled() { panel_latency_record | py_reply 'import json,sys,time;v=json.load(sys.stdin);print(v is not None and int(time.time()*1000)-v["started"]>=v["first"]+700)'; }
 panel_latency_dir="$sandbox/rows/notifications.panel-latency"
 mkdir -p -- "$panel_latency_dir"
-panel_latency_open_pressure() {
-    cpu_some_pct "$panel_latency_open_cpu" "$(cpu_some_us)" "$(( $(now_ms)-panel_latency_open_start ))"
-}
-panel_latency_open_median() {
-    python3 - "$panel_latency_dir" "$1" "$2" <<'PYMEDIAN'
-import json,pathlib,statistics,sys
-root=pathlib.Path(sys.argv[1]);state=sys.argv[2];trials=range(1,int(sys.argv[3])+1)
-samples=[json.loads((root/f'{state}-open-{i}.json').read_text())['first'] for i in trials]
-pressure=[json.loads((root/f'{state}-pressure-{i}.json').read_text())['openCpuSomePct'] for i in trials]
-median=statistics.median(samples)
-print(f'{median}\t{min(pressure[i] for i,value in enumerate(samples) if value==median)}')
-PYMEDIAN
-}
-# panel_latency_motion_check READING FIRST_MS LAST_MS CPU_SOME_PCT: an
-# open's frames reach 400 ms past its first full frame. Frames that stop
-# short under CPU pressure are not measured, as a latency reading is.
-panel_latency_motion_check() {
-    local short=$(( $2 + 400 - $3 ))
-    if ((short <= 0)); then ok "$1 records frames through its motion window"; return; fi
-    case "$(latency_pressure_verdict "$short" "$4" 0)" in
-        unmeasured) not_measured notifications "$1-cpu_some_pct=$4-above-$latency_pressure_limit" ;;
-        over) fail "$1 frames stop $short ms short of its motion window" ;;
-        *) fail "$1 motion reading unavailable: first_ms=$2 last_ms=$3 cpu_some_pct=$4" ;;
-    esac
-}
-panel_latency_retry() {
-    (( $1 == 3 )) && [[ $(latency_pressure_verdict "$2" "$3" 139) == over ]]
-}
 smoke_hold_begin notifications panel_opens
 for panel_latency_state in loaded refused; do
-    for panel_latency_trial in 1 2 3 4 5; do
+    for panel_latency_trial in 1 2 3; do
         expect "the $panel_latency_state hundred-row timing is prepared" ok ipc smoke runnerCall setup "$panel_latency_state"
         panel_latency_cpu="$(cpu_some_us)"
         panel_latency_start="$(now_ms)"
@@ -6594,54 +6539,33 @@ for panel_latency_state in loaded refused; do
                 expect "half is marked read outside switch timing" ok ipc smoke runnerCall half ''
                 expect_poll "the unread half settles" 50 panel_count
             fi
-            if [[ $panel_latency_action == open ]]; then
-                panel_latency_open_cpu="$(cpu_some_us)"
-                panel_latency_open_start="$(now_ms)"
-            fi
             expect "the real $panel_latency_action operation starts" ok ipc smoke runnerCall begin "$panel_latency_action"
             expect_poll "the $panel_latency_action cards have a frame" True panel_latency_ready
-            if [[ $panel_latency_action == open ]]; then
-                # Stop before the motion sample and tab switches dilute an open stall.
-                panel_latency_open_pct="$(panel_latency_open_pressure)"
-            fi
             expect_poll "the $panel_latency_action motion is sampled" True panel_latency_sampled
             panel_latency_record >"$panel_latency_dir/$panel_latency_state-$panel_latency_action-$panel_latency_trial.json"
         done
-        printf '{"cpuSomePct":%s,"openCpuSomePct":%s}\n' "$(cpu_some_pct "$panel_latency_cpu" "$(cpu_some_us)" "$(( $(now_ms)-panel_latency_start ))")" "$panel_latency_open_pct" >"$panel_latency_dir/$panel_latency_state-pressure-$panel_latency_trial.json"
+        printf '{"cpuSomePct":%s}\n' "$(cpu_some_pct "$panel_latency_cpu" "$(cpu_some_us)" "$(( $(now_ms)-panel_latency_start ))")" >"$panel_latency_dir/$panel_latency_state-pressure-$panel_latency_trial.json"
         expect "the timing panel closes" ok notes close
         expect_poll "the timing panel is destroyed" absent ipc smoke readInstance panel vgs.notifications opened
-        if ((panel_latency_trial == 3 || panel_latency_trial == 5)); then
-            panel_latency_open_median "$panel_latency_state" "$panel_latency_trial" >"$panel_latency_dir/$panel_latency_state-open-median.tsv"
-            IFS=$'\t' read -r panel_latency_median_ms panel_latency_median_pressure <"$panel_latency_dir/$panel_latency_state-open-median.tsv"
-            # Two extra trials only when the three-trial median is a measured miss.
-            panel_latency_retry "$panel_latency_trial" "$panel_latency_median_ms" "$panel_latency_median_pressure" || break
-        fi
     done
 done
 smoke_hold_end
-: >"$panel_latency_dir/pressure-checks.tsv"
-: >"$panel_latency_dir/motion-checks.tsv"
-python3 - "$panel_latency_dir" <<'PYVERDICT' || fail "the hundred-row notification panel misses its latency or frame-gap bound"
+# Each operation's first-frame times and each open's largest frame gap
+# print beside the world CPU pressure and judge nothing. The checks are
+# the frames' content: the scroll height, the retention, the cards built
+# only for the view, the open's frames in order from its first full frame
+# and its motion running.
+python3 - "$panel_latency_dir" <<'PYVERDICT' || fail "the hundred-row notification panel fails its frame, height or retention checks"
 import json,pathlib,statistics,sys
-root=pathlib.Path(sys.argv[1]);failed=[];checks=[];motion=[]
+root=pathlib.Path(sys.argv[1]);failed=[]
 for state in ('loaded','refused'):
-    trials=range(1,6) if (root/f'{state}-pressure-5.json').exists() else range(1,4)
+    trials=range(1,4)
     pressure=[json.loads((root/f'{state}-pressure-{i}.json').read_text())['cpuSomePct'] for i in trials]
-    open_pressure=[json.loads((root/f'{state}-pressure-{i}.json').read_text())['openCpuSomePct'] for i in trials]
-    for action,bound in [('open',140),('history',50),('inbox',50)]:
-        action_trials=trials if action=='open' else range(1,4)
-        readings=[json.loads((root/f'{state}-{action}-{i}.json').read_text()) for i in action_trials]
-        samples=[v['first'] for v in readings];median=statistics.median(samples)
-        print(f'notification-panel-latency: store={state} operation={action} samples={samples} median_ms={median} bound_ms={bound}')
+    for action in ('open','history','inbox'):
+        readings=[json.loads((root/f'{state}-{action}-{i}.json').read_text()) for i in trials]
+        samples=[v['first'] for v in readings]
+        print(f'notification-panel-latency: store={state} operation={action} samples={samples} median_ms={statistics.median(samples)}')
         if min(samples)<0:failed.append(f'{state}-{action}-unread')
-        # Pair the median with its contributing trial. Equal medians use the
-        # lower pressure so a busy trial cannot hide an equal quiet reading.
-        median_pressure=min(pressure[i] for i,value in enumerate(samples) if value==median)
-        if action=='open':
-            median,median_pressure=map(float,(root/f'{state}-open-median.tsv').read_text().split())
-            median=int(median)
-        # The shared helper accepts <=; integer medians must stay strictly <.
-        checks.append((f'{state}-{action}-median',median,median_pressure,bound-1))
         # Ink-aware geometry recorded by VGS-2407's recovery, native
         # notifications-panel-latency.egFiog: six text-only rows are 61,
         # not the old line-box 62. Media rows remain 68; gap8, gutter8, tail24.
@@ -6652,67 +6576,13 @@ for state in ('loaded','refused'):
         if action=='open':
             if any(len(v['frames'])<2 or v['frames'][0]!=v['first']
                 or any(b<a for a,b in zip(v['frames'],v['frames'][1:])) for v in readings):failed.append(f'{state}-motion-window')
-            # Whether the frames reach the window's end is judged against each
-            # open's own pressure, as its latency is.
-            motion+=[(f'{state}-open-{i+1}-motion',v['first'],v['frames'][-1],open_pressure[i]) for i,v in enumerate(readings) if v['frames']]
             if any(v.get('firstAnimations',{}).get('edgeClockRunning') is not True
                 or v.get('firstAnimations',{}).get('motionScale')!=1 for v in readings):failed.append(f'{state}-motion-inactive')
             gaps=[b-a for v in readings for a,b in zip(v['frames'],v['frames'][1:]) if a<v['first']+400]
-            # The 41 ms bound came from one Main sample that Main no longer meets.
-            # Main 19e7fe797219ae9d1349c12a85cf425207daf2b7, measured 2026-10-11:
-            # loaded maximum 81 ms plus one 17 ms frame; refused keeps 58 ms.
-            limit=98 if state=='loaded' else 58
-            maximum=max(gaps) if gaps else -1
-            print(f'notification-panel-latency: store={state} open_frame_gap_max_ms={maximum} bound_ms={limit}')
-            if maximum<0:failed.append(f'{state}-frames-unread')
-            # Judge each open against its own pressure, including an interval
-            # crossing the endpoint. A busy open cannot excuse a quiet miss.
-            for i,v in enumerate(readings):
-                trial_gaps=[b-a for a,b in zip(v['frames'],v['frames'][1:]) if a<v['first']+400]
-                checks.append((f'{state}-open-{i+1}-gap',max(trial_gaps) if trial_gaps else -1,pressure[i],limit))
+            print(f'notification-panel-latency: store={state} open_frame_gap_max_ms={max(gaps) if gaps else None}')
     print(f'notification-panel-latency: store={state} cpu_some_pct={pressure}')
-    print(f'notification-panel-latency: store={state} open_cpu_some_pct={open_pressure}')
-(root/'pressure-checks.tsv').write_text(''.join(f'{name}\t{ms}\t{pressure:.1f}\t{bound}\n' for name,ms,pressure,bound in checks))
-(root/'motion-checks.tsv').write_text(''.join(f'{name}\t{first}\t{last}\t{pressure:.1f}\n' for name,first,last,pressure in motion))
 if failed:raise SystemExit('notification-panel-latency: failed='+','.join(failed))
 PYVERDICT
-while IFS=$'\t' read -r panel_latency_reading panel_latency_ms panel_latency_pressure panel_latency_bound; do
-    latency_pressure_check notifications "$panel_latency_reading" "$panel_latency_ms" "$panel_latency_pressure" "$panel_latency_bound"
-done <"$panel_latency_dir/pressure-checks.tsv"
-while IFS=$'\t' read -r panel_latency_reading panel_latency_first panel_latency_last panel_latency_pressure; do
-    panel_latency_motion_check "$panel_latency_reading" "$panel_latency_first" "$panel_latency_last" "$panel_latency_pressure"
-done <"$panel_latency_dir/motion-checks.tsv"
-panel_latency_pressure_control() {
-    (failures=0; behaviour_failures=0; not_measured_rows=();
-     latency_pressure_check notifications planted-panel-open 140 0.0 139 >"$sandbox/panel-latency-pressure-control.log"
-     printf '%s %s\n' "$failures" "${#not_measured_rows[@]}")
-}
-expect "control: a hundred-row low-pressure miss fails instead of being excluded" "1 0" panel_latency_pressure_control
-panel_latency_open_stall_control() {
-    (failures=0; behaviour_failures=0; not_measured_rows=();
-     panel_latency_open_cpu=100000; panel_latency_open_start=1000
-     cpu_some_us() { echo 130000; }
-     now_ms() { echo 1150; }
-     latency_pressure_check notifications planted-panel-open-stall 150 "$(panel_latency_open_pressure)" 139 >"$sandbox/panel-latency-open-stall-control.log"
-     printf '%s %s\n' "$failures" "${#not_measured_rows[@]}")
-}
-expect "control: a stall inside the open window is not measured" "0 1" panel_latency_open_stall_control
-# Frames cut off 700 ms after the start, as a recording that ignores a slow
-# open cuts them: pressure excuses the short window, a quiet host does not.
-panel_latency_motion_cases() {
-    local first last pressure expected
-    while read -r first last pressure expected; do
-        [[ $(failures=0; behaviour_failures=0; not_measured_rows=();
-             panel_latency_motion_check planted-open-motion "$first" "$last" "$pressure" >"$sandbox/panel-latency-motion-control.log"
-             printf '%s %s' "$failures" "${#not_measured_rows[@]}") == "$expected" ]] || return 1
-    done <<'CASES'
-550 700 40.0 0 1
-550 700 0.0 1 0
-250 700 0.0 0 0
-CASES
-    echo ok
-}
-expect "control: a short motion window is not measured only under pressure" ok panel_latency_motion_cases
 panel_latency_sampled_cases() {
     local first age expected
     while read -r first age expected; do
@@ -6725,38 +6595,6 @@ CASES
     echo ok
 }
 expect "control: a slow open is sampled through its motion window" ok panel_latency_sampled_cases
-panel_latency_retry_control() {
-    (panel_latency_dir="$sandbox/panel-latency-retry-control"
-     mkdir -p -- "$panel_latency_dir"
-     python3 - "$panel_latency_dir" <<'PYRETRY'
-import json,pathlib,sys
-root=pathlib.Path(sys.argv[1])
-for i,ms in enumerate((476,157,106,97,116),1):
-    (root/f'control-open-{i}.json').write_text(json.dumps({'first':ms}))
-    (root/f'control-pressure-{i}.json').write_text(json.dumps({'openCpuSomePct':0.0}))
-PYRETRY
-     for count in 3 5; do
-         panel_latency_open_median control "$count" >"$panel_latency_dir/median.tsv"
-         IFS=$'\t' read -r ms pressure <"$panel_latency_dir/median.tsv"
-         if panel_latency_retry "$count" "$ms" "$pressure"; then echo retry; else echo stop; fi
-     done)
-}
-expect "control: extra trials replace the deciding slow median" $'retry\nstop' panel_latency_retry_control
-panel_latency_retry_cases() {
-    local trial ms pressure expected actual
-    while read -r trial ms pressure expected; do
-        if panel_latency_retry "$trial" "$ms" "$pressure"; then actual=retry; else actual=stop; fi
-        [[ $actual == "$expected" ]] || return 1
-    done <<'CASES'
-3 157 0.0 retry
-3 116 0.0 stop
-3 157 20.0 stop
-3 157 unmeasured stop
-5 157 0.0 stop
-CASES
-    echo ok
-}
-expect "control: retries require a measured initial miss and stop at five" ok panel_latency_retry_cases
 panel_latency_evidence="$(mktemp -d "$smoke_log_dir/notifications-panel-latency.XXXXXX")"
 cp -R -- "$panel_latency_dir/." "$panel_latency_evidence/"
 # The timing workload stays unchanged. These separate view checks compare

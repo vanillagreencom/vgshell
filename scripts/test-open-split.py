@@ -63,11 +63,135 @@ class Log:
         return self.path.stat().st_size
 
 
-def window_open(kind, id_, t, frame_after=200):
+def frame_content(kind, id_, t, **fields):
+    """The content stamp the instrument logs with a frame stamp."""
+    return stamp("content", kind, id_, t, **{"target": None, "focus": False, "active": False, "views": 0, "unbuilt": 0,
+                                             "items": [], **fields})
+
+
+def window_open(kind, id_, t, frame_after=200, **content):
     lines, at, open_ms = build(kind, id_, t + 1)
     at += open_ms
     lines = [stamp("request", kind, id_, t)] + lines + [stamp("opened", kind, id_, at), stamp("returned", kind, id_, at + 2)]
-    return lines + [stamp("start", kind, id_, at + 2 + frame_after - 10), stamp("frame", kind, id_, at + 2 + frame_after)]
+    frame = at + 2 + frame_after
+    return lines + [stamp("start", kind, id_, frame - 10), stamp("frame", kind, id_, frame),
+                    frame_content(kind, id_, frame + 1, **content)]
+
+
+# The stamps of System opened on Displays as the stock tree and the
+# open-split-eager copy logged them, one `e kind id t [extra]` per line,
+# from the request to the view's settle. A content stamp's fields other
+# than `unbuilt` are the logged ones, its items cut to two.
+SYSTEM_ON_DISPLAYS = {
+    "stock": """
+    request window vgs.system 1796993642664
+    attempt window vgs.system 1796993642664
+    load window vgs.system 1796993642664
+    loaded window vgs.system 1796993642675
+    created window vgs.system 1796993642693
+    attach window vgs.system 1796993642694
+    attached window vgs.system 1796993642708
+    built window vgs.system 1796993642708
+    open window vgs.system 1796993642709
+    mount pane vgs.displays 1796993642709
+    attempt pane vgs.displays 1796993642710
+    load pane vgs.displays 1796993642710
+    loaded pane vgs.displays 1796993642724
+    view view view:3183508836539263 1796993642911
+    created pane vgs.displays 1796993642912
+    attach pane vgs.displays 1796993642913
+    attached pane vgs.displays 1796993642955
+    built pane vgs.displays 1796993642955
+    open pane vgs.displays 1796993642971
+    opened pane vgs.displays 1796993642971
+    mounted pane vgs.displays 1796993642989
+    opened window vgs.system 1796993642993
+    returned window vgs.system 1796993643008
+    start pane vgs.displays 1796993643212
+    start window vgs.system 1796993643212
+    frame pane vgs.displays 1796993643253
+    content pane vgs.displays 1796993643254
+    frame window vgs.system 1796993643254
+    content window vgs.system 1796993643256
+    frame pane vgs.displays 1796993643256
+    content pane vgs.displays 1796993643256
+    frame window vgs.system 1796993643256
+    content window vgs.system 1796993643258
+    step view view:3183508836539263 1796993643297 {"ms":0}
+    step view view:3183508836539263 1796993643297 {"ms":115,"block":true}
+    step view view:3183508836539263 1796993643429 {"ms":0}
+    step view view:3183508836539263 1796993643466 {"ms":0}
+    step view view:3183508836539263 1796993643429 {"ms":160,"block":true}
+    step view view:3183508836539263 1796993643612 {"ms":0}
+    step view view:3183508836539263 1796993643612 {"ms":10,"block":true}
+    step view view:3183508836539263 1796993643646 {"ms":0}
+    step view view:3183508836539263 1796993643646 {"ms":71,"block":true}
+    step view view:3183508836539263 1796993643745 {"ms":1}
+    step view view:3183508836539263 1796993643745 {"ms":4,"block":true}
+    step view view:3183508836539263 1796993643779 {"ms":0}
+    step view view:3183508836539263 1796993643779 {"ms":97,"block":true}
+    step view view:3183508836539263 1796993643878 {"ms":0}
+    step view view:3183508836539263 1796993643878 {"ms":14,"block":true}
+    step view view:3183508836539263 1796993643892 {"ms":0}
+    step view view:3183508836539263 1796993643892 {"ms":15,"block":true}
+    settled view view:3183508836539263 1796993643907
+""",
+    "eager": """
+    request window vgs.system 1796993684164
+    attempt window vgs.system 1796993684165
+    load window vgs.system 1796993684165
+    loaded window vgs.system 1796993684173
+    created window vgs.system 1796993684192
+    attach window vgs.system 1796993684192
+    attached window vgs.system 1796993684207
+    built window vgs.system 1796993684207
+    open window vgs.system 1796993684208
+    mount pane vgs.displays 1796993684209
+    attempt pane vgs.displays 1796993684209
+    load pane vgs.displays 1796993684209
+    loaded pane vgs.displays 1796993684223
+    view view view:25633550208172184 1796993684411
+    created pane vgs.displays 1796993684476
+    attach pane vgs.displays 1796993684477
+    attached pane vgs.displays 1796993684650
+    built pane vgs.displays 1796993684650
+    open pane vgs.displays 1796993684659
+    opened pane vgs.displays 1796993684659
+    mounted pane vgs.displays 1796993684681
+    opened window vgs.system 1796993684685
+    returned window vgs.system 1796993684713
+    start pane vgs.displays 1796993685069
+    start window vgs.system 1796993685069
+    frame pane vgs.displays 1796993685110
+    content pane vgs.displays 1796993685112
+    frame window vgs.system 1796993685112
+    content window vgs.system 1796993685114
+    frame pane vgs.displays 1796993685114
+    content pane vgs.displays 1796993685115
+    frame window vgs.system 1796993685115
+    content window vgs.system 1796993685116
+    step view view:25633550208172184 1796993685130 {"ms":0}
+    step view view:25633550208172184 1796993685130 {"ms":2,"block":true}
+    step view view:25633550208172184 1796993685179 {"ms":0}
+    step view view:25633550208172184 1796993685179 {"ms":18,"block":true}
+    settled view view:25633550208172184 1796993685197
+""",
+}
+
+
+def logged(name, unbuilt):
+    """SYSTEM_ON_DISPLAYS[NAME] as stamp lines, each content stamp counting
+    UNBUILT shown parts."""
+    lines = []
+    for row in SYSTEM_ON_DISPLAYS[name].strip().splitlines():
+        event, kind, id_, t, *extra = row.split()
+        fields = json.loads(extra[0]) if extra else {}
+        if event == "content":
+            fields = {"target": "Arrangement" if kind == "pane" else "QQuickFocusScope", "focus": True, "active": False,
+                      "views": 1, "unbuilt": unbuilt,
+                      "items": ["Label:1755 \u00d7 933 at 60 Hz, 1\u00d7", "Label:<font color=\"#aaaaab\">Primary display</font>"]}
+        lines.append(stamp(event, kind, id_, int(t), **fields))
+    return lines
 
 
 class Instrument(unittest.TestCase):
@@ -169,78 +293,6 @@ for (const fault of [false, true]) {
         self.assertIn("window not built: attachment sentinel", run.stderr)
 
 
-class TimingScope(unittest.TestCase):
-    def test_complete_git_paths_are_compared_at_component_boundaries(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            paths = Path(scratch) / "changed"
-            inputs = ["shell/plugins/vgs.power", "shell/plugins/*/manifest.json", "shell/Hosts", "shell/shell.qml"]
-            self.assertEqual(split.timing_scope(paths, inputs), "unknown")
-            cases = (
-                (b"", "untouched"),
-                (b"shell/plugins/vgs.powerful/Extra.qml\0", "untouched"),
-                (b"shell/plugins/vgs.sound/manifest.json\0", "touched"),
-                (b"shell/plugins/vgs.power/odd name\n\xff.qml\0", "touched"),
-                (b"scripts/readme\0shell/Hosts/PaneHost.qml\0", "touched"),
-                (b"shell/shell.qml\0", "touched"),
-                (b"shell/plugins/vgs.power\0", "touched"),
-                (b"shell/Hosts/PaneHost.qml\0truncated", "unknown"),
-                (b"shell/shell.qml\0\0", "unknown"),
-                (b"/outside\0", "unknown"),
-                (b"shell/../outside\0", "unknown"),
-            )
-            for raw, expected in cases:
-                with self.subTest(raw=raw):
-                    paths.write_bytes(raw)
-                    self.assertEqual(split.timing_scope(paths, inputs), expected)
-            self.assertEqual(split.timing_scope(paths, []), "unknown")
-            self.assertEqual(split.timing_scope(Path(scratch), inputs), "unknown")
-
-
-class PowerPair(unittest.TestCase):
-    def test_the_sampled_base_sets_each_opening_budget(self):
-        def sample(sync, content, pressure="0.0"):
-            return {"missing": [], "cpu_some_pct": pressure, "open": {
-                "sync_ms": sync, "first_content_ms": content,
-            }}
-
-        before, after = sample(198, 59), sample(209, 62)
-        cases = (
-            ("first", 207, (227, 73)),
-            ("reopen-1", 226, (233, 111)),
-            ("reopen-2", 309, (233, 111)),
-        )
-        for phase, observed, expected in cases:
-            with self.subTest(phase=phase):
-                sync, content = split.power_pair(phase, "2.8", [before, sample(observed, 61, "0.1"), after])
-                self.assertEqual(sync, ("sync", observed, expected[0], 198, 209, "0.0", "0.1", "0.0"))
-                self.assertEqual(content, ("first_content", 61, expected[1], 59, 62, "0.0", "0.1", "0.0"))
-
-        wide_after = sample(238, 62)
-        sync, _ = split.power_pair("first", "2.8", [before, sample(230, 61), wide_after])
-        self.assertEqual(sync[2], 278)
-
-    def test_power_command_distinguishes_unmeasured_from_unread(self):
-        cases = (
-            (("2.8", "2.8", "2.8"), 202, 0),
-            (("2.9", "2.9", "2.9"), 202, 77),
-            (("0.0", "0.2", "0.0"), 202, 77),
-            (("0.0", "unread", "0.0"), 202, 2),
-            (("0.0", "0.0", "0.0"), None, 2),
-        )
-        with tempfile.TemporaryDirectory() as scratch:
-            paths = [Path(scratch) / name for name in ("before", "candidate", "after")]
-            for pressures, measured, status in cases:
-                with self.subTest(pressures=pressures, measured=measured):
-                    for path, pressure, sync in zip(paths, pressures, (198, measured, 209)):
-                        path.write_text(json.dumps({"missing": [], "cpu_some_pct": pressure,
-                                                    "open": {"sync_ms": sync, "first_content_ms": 59}}))
-                    result = subprocess.run(
-                        [sys.executable, "-B", str(ROOT / "scripts/smoke/open-split.py"), "power-pair", "first",
-                         "2.8", *map(str, paths)], capture_output=True, text=True, check=False,
-                    )
-                    self.assertEqual(result.returncode, status, result.stderr)
-
-
 class Reading(unittest.TestCase):
     def test_a_summoned_window_splits_each_part(self):
         log = Log(self)
@@ -260,7 +312,8 @@ class Reading(unittest.TestCase):
                 stamp("opened", "pane", "vgs.displays", end + 5), stamp("mounted", "pane", "vgs.displays", end + 6),
                 stamp("opened", "window", "vgs.system", end + 7), stamp("returned", "window", "vgs.system", end + 8),
                 stamp("start", "pane", "vgs.displays", end + 50), stamp("start", "window", "vgs.system", end + 50),
-                stamp("frame", "window", "vgs.system", end + 60), stamp("frame", "pane", "vgs.displays", end + 60))
+                stamp("frame", "window", "vgs.system", end + 60), frame_content("window", "vgs.system", end + 60),
+                stamp("frame", "pane", "vgs.displays", end + 60), frame_content("pane", "vgs.displays", end + 60))
         result, missing = split.reading(split.stamps(log.path, 0), "window", "vgs.system")
         self.assertEqual(missing, [])
         rows = {row["id"]: row for row in result["builds"]}
@@ -279,7 +332,7 @@ class Reading(unittest.TestCase):
         selected, end, _ = build("pane", "vgs.power", 5001, attach=7)
         log.add(stamp("mount", "pane", "vgs.power", 5000), *selected, stamp("opened", "pane", "vgs.power", end + 5),
                 stamp("mounted", "pane", "vgs.power", end + 6), stamp("start", "pane", "vgs.power", end + 20),
-                stamp("frame", "pane", "vgs.power", end + 30))
+                stamp("frame", "pane", "vgs.power", end + 30), frame_content("pane", "vgs.power", end + 30))
         result, missing = split.reading(split.stamps(log.path, 0), "pane", "vgs.power")
         self.assertEqual(missing, [])
         self.assertEqual([row["attach_ms"] for row in result["builds"]], [7])
@@ -287,10 +340,14 @@ class Reading(unittest.TestCase):
 
     def test_unmeasured_parts_are_named_never_zero(self):
         cases = (
-            ("no frame yet", window_open("window", "vgs.gallery", 1000)[:-1], ["frame"], "pending"),
-            ("a swap before any frame start", window_open("window", "vgs.gallery", 1000)[:-2]
+            ("no frame yet", window_open("window", "vgs.gallery", 1000)[:-2], ["frame"], "pending"),
+            ("a swap before any frame start", window_open("window", "vgs.gallery", 1000)[:-3]
              + [stamp("frame", "window", "vgs.gallery", 1300)], ["start", "frame"], "pending"),
-            ("not returned", window_open("window", "vgs.gallery", 1000)[:-4], ["returned", "open_ms", "start", "frame"], "pending"),
+            ("not returned", window_open("window", "vgs.gallery", 1000)[:-5], ["returned", "open_ms", "start", "frame"], "pending"),
+            # A frame whose content stamp carries no part count reads no
+            # deferral, never zero.
+            ("a frame with no part count", window_open("window", "vgs.gallery", 1000)[:-1]
+             + [stamp("content", "window", "vgs.gallery", 1400, views=1, items=[])], ["deferred_parts"], "framed"),
             ("refused before the build", [stamp("request", "window", "vgs.gallery", 1),
                                           stamp("returned", "window", "vgs.gallery", 2)], ["build"], "no-build"),
             ("another surface only", window_open("panel", "vgs.vpn", 1000), ["open"], "no-open"),
@@ -317,14 +374,14 @@ class Reading(unittest.TestCase):
         lines, _, _ = build("window", "vgs.gallery", 9001, load=0, attach=11)
         log.add(stamp("request", "window", "vgs.gallery", 9000), *lines, stamp("opened", "window", "vgs.gallery", 9070),
                 stamp("returned", "window", "vgs.gallery", 9071), stamp("start", "window", "vgs.gallery", 9090),
-                stamp("frame", "window", "vgs.gallery", 9100))
+                stamp("frame", "window", "vgs.gallery", 9100), frame_content("window", "vgs.gallery", 9101))
         result, missing = split.reading(split.stamps(log.path, offset), "window", "vgs.gallery")
         self.assertEqual(missing, [])
         self.assertEqual((result["builds"][0]["load_ms"], result["builds"][0]["attach_ms"]), (0, 11))
 
     def test_the_reading_command_writes_its_figures_and_judges_completeness(self):
         for lines, status in ((window_open("window", "vgs.gallery", 1000), 0),
-                              (window_open("window", "vgs.gallery", 1000)[:-1], 1)):
+                              (window_open("window", "vgs.gallery", 1000)[:-2], 1)):
             log = Log(self)
             log.add(*lines)
             out = log.dir / "reading.json"
@@ -340,21 +397,37 @@ class Reading(unittest.TestCase):
     def test_a_deferral_reads_its_steps_and_settle(self):
         log = Log(self)
         lines = window_open("window", "vgs.gallery", 1000)
-        frame = json.loads(lines[-1].split("open-split: ")[1])["t"]
-        log.add(stamp("view", "view", "view:1", 1100), *lines,
+        frame = json.loads(lines[-2].split("open-split: ")[1])["t"]
+        # A step before the frame and one after the settle are outside the
+        # deferral; a block's second stamp holds its whole load.
+        log.add(stamp("view", "view", "view:1", 1100), stamp("step", "view", "view:0", 1101, ms=3), *lines,
                 stamp("step", "view", "view:1", frame + 5, ms=4), stamp("step", "view", "view:1", frame + 40, ms=12),
+                stamp("step", "view", "view:1", frame + 40, ms=20, block=True),
                 stamp("settled", "view", "view:1", frame + 70),
                 stamp("step", "view", "view:2", frame + 900, ms=99))
         result, missing = split.reading(split.stamps(log.path, 0), "window", "vgs.gallery")
         self.assertEqual(missing, [])
-        self.assertEqual((result["open"]["settle_ms"], result["open"]["longest_step_ms"]), (70, 12))
+        self.assertEqual((result["open"]["settle_ms"], result["open"]["longest_step_ms"]), (70, 20))
         self.assertNotIn("longest_frame_gap_ms", result["open"])
 
     def test_an_open_with_no_view_reads_no_deferral(self):
         log = Log(self)
         log.add(*window_open("window", "vgs.gallery", 1000))
         result, _ = split.reading(split.stamps(log.path, 0), "window", "vgs.gallery")
-        self.assertEqual((result["open"]["settle_ms"], result["open"]["longest_step_ms"]), (0, 0))
+        self.assertEqual((result["open"]["settle_ms"], result["open"]["longest_step_ms"], result["open"]["deferred_parts"]),
+                         (0, 0, 0))
+
+    # The figure the row judges for System on Displays: the eager copy
+    # logged two steps after its first frame, for parts no first view
+    # builds, yet its first frame left no shown part unbuilt.
+    def test_the_deferral_counts_shown_parts_the_first_frame_left(self):
+        for name, unbuilt, longest in (("stock", 1, 160), ("eager", 0, 18)):
+            with self.subTest(name):
+                log = Log(self)
+                log.add(*logged(name, unbuilt))
+                result, missing = split.reading(split.stamps(log.path, 0), "window", "vgs.system")
+                self.assertEqual(missing, [])
+                self.assertEqual((result["open"]["deferred_parts"], result["open"]["longest_step_ms"]), (unbuilt, longest))
 
     def test_settled_waits_for_every_view(self):
         cases = (
@@ -396,8 +469,7 @@ class Reading(unittest.TestCase):
         for label, first, after, want in cases:
             with self.subTest(label):
                 log = Log(self)
-                lines = window_open("window", "vgs.gallery", 1000)
-                log.add(*lines, stamp("content", "window", "vgs.gallery", 2000, **first))
+                log.add(*window_open("window", "vgs.gallery", 1000, **first))
                 verdict, report = split.content(split.stamps(log.path, 0), "window", "vgs.gallery", after)
                 self.assertEqual(verdict, want)
                 if label == "a row built late":

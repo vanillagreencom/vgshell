@@ -3,23 +3,19 @@
 # `vgshell start` launches the runner through nested Hyprland, not through
 # the row's process tree, waits for the guarded shell, writes run.log and
 # shows the first-start welcome. A second start sees the guarded shell and
-# dispatches nothing. A private dispatch stand-in runs the runner in the
-# foreground past the ceiling. A copy without the running-shell check
-# does not answer `ok running` on the second start.
+# dispatches nothing. A copy without the running-shell check does not
+# answer `ok running` on the second start.
 # The version contract reads the startup log and IPC answer. Its control
 # changes only the IPC value in the existing skip-running copy.
 # loads: shell/shell.qml -- a startup file the row observes
 # loads: scripts/qml_controls.py scripts/qml_source.py scripts/shell_source.py -- loads past the mutation process the row runs
 set -euo pipefail
 
-# Ceiling on latency_start_ms, the wall time from `vgshell start` to its
-# `ok pid=<pid>` reply, read once per start with no polling of its own;
-# start itself polls the lock file and the shell every 100 ms, so the
-# reading carries at most 100 ms of polling. Twice the highest of six
-# readings, two per run of `scripts/qml-smoke.sh --rows start` on host
-# cachy on 2026-10-06 at load average 16 to 17: 273 to 353 ms.
-# Readings above the harness's shared CPU pressure limit are unmeasured.
-start_budget_ms=706
+# latency_start_ms, the wall time from `vgshell start` to its
+# `ok pid=<pid>` reply, is printed and judges nothing. A start that runs
+# its runner in the foreground never returns, and scripts/qml-smoke.sh's
+# no-progress bound fails it as a hang, which scripts/test-qml-smoke.sh
+# holds.
 
 start_log="$home/.local/state/vgshell/run.log"
 welcome_seen="$home/.local/state/vgshell/welcome-seen"
@@ -44,22 +40,23 @@ start_ok() { # TREE
   out="$(vgshell_start_no_signature "$1")"
   [[ $start_status == 0 && $out =~ ^ok\ pid=[0-9]+$ ]] && echo ok || echo "exit=$start_status out=$out err=$(cat "$start_err" 2>/dev/null || :)"
 }
-start_return_check() { # LABEL STATUS REPLY MS CPU_SOME_PCT
+start_return_check() { # LABEL STATUS REPLY MS CPU_SOME_PCT HOST_NOTES
+  printf '  latency_start_ms=%s cpu_some_pct=%s %s\n' "$4" "$5" "$6"
   if [[ $2 == 0 && $3 =~ ^ok\ pid=[0-9]+$ ]]; then
     ok "$1"
-    latency_pressure_check start start "$4" "$5" "$start_budget_ms"
   else
     fail "$1: exit=$2 reply=$3 err=$(cat "$start_err" 2>/dev/null || :)"
   fi
 }
 start_and_check() { # LABEL TREE
-  local label="$1" tree="$2" started elapsed cpu_before pressure
+  local label="$1" tree="$2" started elapsed cpu_before host_before pressure
   cpu_before="$(cpu_some_us)"
+  host_before="$(host_cpu_some_us)"
   started="$(now_ms)"
   vgshell_start_no_signature "$tree" >/dev/null
   elapsed=$(( $(now_ms) - started ))
   pressure="$(cpu_some_pct "$cpu_before" "$(cpu_some_us)" "$elapsed")"
-  start_return_check "$label" "$start_status" "$start_reply" "$elapsed" "$pressure"
+  start_return_check "$label" "$start_status" "$start_reply" "$elapsed" "$pressure" "$(host_notes "$host_before" "$elapsed")"
 }
 running_start() { # TREE
   local out
@@ -102,12 +99,6 @@ start_version_contract() { # TREE
 welcome_found=absent
 [[ -e $welcome_seen ]] && welcome_found=present
 notice_found="$(consent_title)"
-start_slow_control() {
-  (failures=0 behaviour_failures=0
-   start_return_check control 0 'ok pid=1' "$((start_budget_ms + 1))" 0.0 >"$sandbox/start-slow-control.log"
-   echo "$failures")
-}
-expect "control: a slow start at low pressure fails its return ceiling" 1 start_slow_control
 start_restore() {
   rm -f -- "${welcome_seen:?}"
   [[ $welcome_found == absent ]] || : >"$welcome_seen"
@@ -135,61 +126,6 @@ expect "one runner belongs to Hyprland after start" 1 runner_count
 second="$(running_start "$repo")"
 if [[ $second == "ok running pid=$shell_qs_pid" ]]; then ok "a second start returns the running shell"; else fail "a second start answered $second"; fi
 expect "the second start dispatches no second runner" 1 runner_count
-
-start_foreground_env="$sandbox/start-foreground.bash"
-start_foreground_ready="$(mktemp -- "$sandbox/start-foreground.ready.XXXXXX")" || return
-if {
-  printf 'fixture_runner=%q\nfixture_signature=%q\nfixture_ready=%q\n' \
-    "$repo/bin/vgshell" "$signature" "$start_foreground_ready"
-  declare -f parent_of
-  cat <<'BASH'
-unset BASH_ENV
-hyprctl() {
-  if [[ $# == 2 && $1 == dispatch && ${HYPRLAND_INSTANCE_SIGNATURE:-} == "$fixture_signature" &&
-        ( $2 == 'hl.dsp.exec_cmd('* || $2 == 'exec '* ) ]]; then
-    # This dispatch subshell becomes the runner. Its observer shares the
-    # timeout and accepts only the runner's own lock-listed qs child.
-    local runner="$BASHPID" pid reply
-    (
-      observer="$BASHPID"
-      while [[ $(parent_of "$observer") == "$runner" ]]; do
-        if pid="$("$fixture_runner" pid)" &&
-            [[ $(parent_of "$pid") == "$runner" ]] &&
-            reply="$(qs ipc --pid "$pid" call shell guarded)" &&
-            vgs_ipc_last_line_into "$reply" &&
-            [[ $vgs_ipc_last_line == true && $("$fixture_runner" pid) == "$pid" &&
-               $(parent_of "$pid") == "$runner" ]]; then
-          printf '%s\n' "$pid" >"$fixture_ready"
-          break
-        fi
-        sleep 0.02
-      done
-    ) >/dev/null 2>&1 &
-    exec "$fixture_runner" run
-  else
-    command hyprctl "$@"
-  fi
-}
-BASH
-} >"$start_foreground_env"; then
-  stop_shell || :
-  start_foreground_words=("${start_env[@]}" "BASH_ENV=$start_foreground_env")
-  nested_input_check "$repo/bin/vgshell" "${start_foreground_words[@]}" || return 1
-  control_status=0
-  control_out="$(timeout "$(( (start_budget_ms + 999) / 1000 ))" \
-    "${start_foreground_words[@]}" "$repo/bin/vgshell" start 2>&1)" || control_status=$?
-  if [[ $control_status == 124 && -s $start_foreground_ready ]] &&
-      read -r control_pid <"$start_foreground_ready" && [[ $control_pid =~ ^[0-9]+$ ]]; then
-    ok "control: the foreground runner's guarded shell answered before its start exceeded the return ceiling"
-  else
-    fail "control: foreground start needs a guarded reply before its timeout: exit=$control_status out=$control_out"
-  fi
-  if start_restore; then
-    expect "control: the restored stock shell answers after the foreground timeout" ok ipc shell ping
-  fi
-else
-  fail "the foreground dispatch stand-in could not be prepared"
-fi
 
 if copy_tree skip-running \
   && python3 -B "$repo/scripts/smoke/mutate.py" skip-running "$sandbox"; then

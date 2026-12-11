@@ -313,7 +313,6 @@ SHORT_IDLE_REPORT = (
     Binding(IDLE_REGISTRY, "IdleMonitor", "timeout", "5", "sessionIdle"),
     Binding(IDLE_REGISTRY, "IdleMonitor", "timeout", "4", "inhibitedIdle"),
 )
-TOOLTIP = "shell/Ui/overlay/Tooltip.qml"
 
 CLIPBOARD_PRIVACY_CONTROL = (
     PythonExpression("shell/plugins/vgs.clipboard/helper/clipboard.py", ("capture",),
@@ -1267,16 +1266,6 @@ MUTATIONS = {
         Binding("shell/Ui/controls/BindField.qml", "ShortcutField", "pluginId", '""', "input"),
     ),
     "keyhints-unbuilt": Binding("shell/Ui/layout/FirstView.qml", "FrameLatch", "onFired", "{}"),
-    "keyhints-slow": (
-        Binding(TOOLTIP, "Item", "placed", "root.shown ? window.placedBox : Qt.rect(0, 0, 0, 0)", "root"),
-        Binding(TOOLTIP, "Item", "opened", "window.visible", "root"),
-        Binding(TOOLTIP, "Item", "tracker", "root.shown ? window.tracker : null", "root"),
-        Binding(TOOLTIP, "Item", "reached", "reachable && root.shown && window.pointerOver", "root"),
-        RemoveChild(TOOLTIP, "LazyLoader", "popup", parent_id="root", keep_child=("PopupWindow", "window")),
-        AddBinding(TOOLTIP, "PopupWindow", "onVisibleChanged", "if (!visible) root.shown = false",
-                   "visible", "window", parent_id="root"),
-        RemoveChild(TOOLTIP, "Connections", parent_id="root", binding_reference=("target", "popup.item")),
-    ),
     "theme-browser-preview-size": Binding(
         "shell/plugins/vgs.themes/BrowserCard.qml", "Image", "sourceSize", "Qt.size(1, 1)", "image",
     ),

@@ -361,13 +361,18 @@ notice_front() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.std
 # judges what the run left in one callback, so the rows read right after it
 # need no poll. No enabled plugin gives a command a floor while the install
 # rows run, so that read starts no process and follows the scan's end in
-# the same turn. The chain from
-# the run's end being read to that callback, one scan, is bounded by
-# install_settle_ceiling_ms, read as latency_install_settle_ms: twice the
-# highest of 12 readings, 245 ms, from the six runs that measured
-# run_end_ceiling_ms in harness.sh.
-install_settle_ceiling_ms=500
+# the same turn. install_scans BASE counts the scans that ended since BASE,
+# the scan revision read before the row released the run: once the run's
+# notice settles, its end has started exactly one, and a second one, a
+# repeated scan, reads 2.
 install_settled() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["notices"]["shown"]; print("settled" if s is None or not s["installing"] else "installing")'; }
+install_scans() { # BASE
+  local now
+  [[ $1 =~ ^[0-9]+$ ]] || { echo "unread base: ${1:-none}"; return 0; }
+  now="$(ipc shell scanRevision)" || return 1
+  [[ $now =~ ^[0-9]+$ ]] || { echo "unread revision: $now"; return 0; }
+  echo $((now - $1))
+}
 needs_state() { ipc shell listPlugins | py_reply 'import json,sys; print(json.dumps([r["state"] for p in json.load(sys.stdin)["plugins"] if p["id"]=="acme.needs" for r in p["requirements"]][0]))'; }
 expect "enabling the enabled fixture raises the notice again" ok ipc shell setPluginEnabled acme.needs true
 expect_poll "the notice is back" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], false]" notice_shown
@@ -380,9 +385,11 @@ expect_poll "Install hands the terminal vgshell pkg run install with the primary
 expect_poll "the notice records its install running" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], true]" notice_shown
 expect_poll "a live install leaves the notice no surface" 0 layer_count vgs:notice
 expect "the install's run is live while the notice is gone" busy key_idle core/requirements-install
+install_scan_base="$(ipc shell scanRevision)" || fail "the scan revision is unreadable before the install run ends"
 release_runs
 expect_run_end "the install run ends" core/requirements-install
-expect_within "the scan after the install run settles the notice" install_settle settled "$install_settle_ceiling_ms" install_settled
+expect_poll "the scan after the install run settles the notice" settled install_settled
+expect "the install run's end started one scan" 1 install_scans "$install_scan_base"
 expect "the rescan after an install that left the command missing keeps the notice" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], false]" notice_shown
 expect "the kept notice names the package the install left missing" '{"kind": "unchanged", "left": [{"kind": "missing", "name": "vgs-smoke-needs-pkg", "optional": false}]}' notice_failure
 expect_poll "the kept notice maps its surface again" 1 layer_count vgs:notice
@@ -422,9 +429,11 @@ forget_record
 type_keys -k Return || fail "sending Return for the failing install failed"
 expect_poll "the failing Install reaches the terminal" "$(install_words vgs-smoke-needs-pkg)" recorded
 expect_poll "a live failing install leaves the notice no surface" 0 layer_count vgs:notice
+install_scan_base="$(ipc shell scanRevision)" || fail "the scan revision is unreadable before the failing run ends"
 release_runs
 expect_run_end "the failing install run ends" core/requirements-install
-expect_within "the scan after the failing run settles the notice" install_settle settled "$install_settle_ceiling_ms" install_settled
+expect_poll "the scan after the failing run settles the notice" settled install_settled
+expect "the failing run's end started one scan" 1 install_scans "$install_scan_base"
 rm -f -- "${install_fails:?}"
 expect "a failed install closes its notice" null notice_shown
 expect "no notice surface comes back after a failed install" 0 layer_count vgs:notice
@@ -448,7 +457,7 @@ forget_record
 settings_press --type RowAction "Try again" Field Tools || fail "the click on the Tools step's Try again failed"
 expect_poll "Try again hands the terminal the same install" "$(install_words vgs-smoke-needs-pkg)" recorded
 expect_run_end "the second try ends" core/requirements-install
-expect_within "the scan after the second try settles" install_settle settled "$install_settle_ceiling_ms" install_settled
+expect_poll "the scan after the second try settles" settled install_settled
 expect "Try again raises no notice" null notice_shown
 expect "a try that ends with code 0 clears the failure" null notice_install_failure acme.needs
 expect_poll "Setup's Tools step reads To do again with its Review" '[["Tools", "To do", "Review all missing or outdated tools", "vgs-smoke-needs (missing)"]]' needs_tools
@@ -524,9 +533,11 @@ expect_poll "the capability no longer lists the installed command" '["vgs-smoke-
 expect "the installing notice stays after a scan that finds its command" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], true]" notice_shown
 expect "the waiting notice stays behind the live install" '["acme.other"]' notice_waiting
 expect "no notice surface maps while the install runs" 0 layer_count vgs:notice
+install_scan_base="$(ipc shell scanRevision)" || fail "the scan revision is unreadable before the second install run ends"
 release_runs
 expect_run_end "the second install run ends" core/requirements-install
-expect_within "the scan after the second install run settles the notice" install_settle settled "$install_settle_ceiling_ms" install_settled
+expect_poll "the scan after the second install run settles the notice" settled install_settled
+expect "the second install run's end started one scan" 1 install_scans "$install_scan_base"
 expect "the scan after the run closes the satisfied notice and brings the waiting one forward" '"acme.other"' notice_front
 expect_poll "the waiting notice maps its surface" 1 layer_count vgs:notice
 expect_poll "the waiting notice holds the keyboard" true ipc smoke noticeFocused
@@ -574,34 +585,6 @@ update_words() {
     --record core/requirements-update --run RUN --record-dir "$rt_dir/vgshell/tui" --app-id org.vgs.tui --window-title "VGS · Update requirements" -- "$core_vgshell" pkg run update "$@"
 }
 not_recorded_words() { [[ "$(recorded)" != "$(update_words "$@")" ]] && echo true || echo false; }
-# run_end_figure LABEL KEY, called right after release_runs: the AUR
-# update runs' end time, held-manager's and mixed's, as a recorded figure,
-# not a limit, since it carries no harm the person at the desktop sees.
-# The terminal writes the run's end only after they press its close key,
-# so the owner's work timed here runs before that prompt, in the terminal
-# they watch. The part they do see, the core reading the closed terminal's
-# record, is about 30 ms and unchanged from main. Jarvis decision
-# 2026-11-13, delegated authority, owner ask 1794578902. The line has
-# expect_run_end's form, with ceiling_ms=none, and a run that never ends
-# still fails at the poll bound. A key still busy has failed that poll, so
-# only another answer of the stamp fails after it.
-run_end_figure() { # LABEL KEY
-  local label="$1" key="$2" start start_us host_start_us end load
-  start="$(now_ms)" start_us="$(cpu_some_us)" host_start_us="$(host_cpu_some_us)"
-  expect_poll "$label" idle key_idle "$key"
-  if ! end="$(run_idle_at "$key")"; then
-    fail "$label: the end stamp's read failed${end:+: $end}"
-  elif [[ $end =~ ^[0-9]+$ ]]; then
-    load="$(load_average)"
-    printf '  latency_run_end_ms=%d ceiling_ms=none cpu_some_pct=%s host_cpu_some_pct=%s load=%s load_per_core=%s\n' \
-      $(( end > start ? end - start : 0 )) \
-      "$(cpu_some_pct "$start_us" "$(cpu_some_us)" $(( $(now_ms) - start )))" \
-      "$(cpu_some_pct "$host_start_us" "$(host_cpu_some_us)" $(( $(now_ms) - start )))" \
-      "${load:-unmeasured}" "$(load_per_core "$load")"
-  elif [[ $end != busy ]]; then
-    fail "$label: the end stamp read ${end:-nothing}"
-  fi
-}
 floor_shown='["acme.floor", ["vgs-smoke-old"], ["vgs-smoke-old"]'
 for path in "$shim/vgs-smoke-old" "$shim/vgs-smoke-old.next" "$old_gate"; do
   if [[ -e $path || -L $path ]]; then
@@ -704,7 +687,7 @@ expect_poll "Update hands the terminal the AUR package, not the first-listed pac
 expect "control: the held-manager update did not hand the terminal the first-listed package" true not_recorded_words vgs-smoke-old-pkg
 old_version 2.0.0 || fail "the held-manager stand-in is updated"
 release_runs
-run_end_figure "the held-manager update run ends" core/requirements-update
+expect_run_end "the held-manager update run ends" core/requirements-update
 expect_poll "the read after the held-manager update settles the notice" settled install_settled
 expect "the held-manager update notice closes" null notice_shown
 # A notice that holds an outdated command and a missing one of the same
@@ -761,7 +744,7 @@ forget_record
 type_keys -k Return || fail "sending Return for the mixed step failed"
 expect_poll "one press hands the terminal the update and the install" "$(update_words --manager aur vgs-smoke-old-aur --install vgs-smoke-extra-git)" recorded
 release_runs
-run_end_figure "the mixed run ends" core/requirements-update
+expect_run_end "the mixed run ends" core/requirements-update
 expect_poll "the read after the mixed run settles the notice" settled install_settled
 expect "a mixed run that changed nothing names both packages" '{"kind": "unchanged", "left": [{"kind": "outdated", "name": "vgs-smoke-old-aur", "version": "1.9.0", "floor": "2.0.0"}, {"kind": "missing", "name": "vgs-smoke-extra-git", "optional": true}]}' notice_failure
 expect "one line of the kept mixed notice names the missing package beside the outdated one" true line_holds vgs-smoke-old-aur 1.9.0 vgs-smoke-extra-git

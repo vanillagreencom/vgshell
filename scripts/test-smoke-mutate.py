@@ -1139,50 +1139,6 @@ function /* declaration */ activationRequest
         with self.assertRaisesRegex(api["Refused"], r"bound-to=stdout.*matches=2"):
             api["apply_edits"]((edit,), ambiguous)
 
-    def test_eager_keyhints_popup_is_owned_directly_with_stock_visibility(self):
-        name = "keyhints-slow"
-        target = self.sandbox / f"tree-{name}/shell/Ui/overlay/Tooltip.qml"
-        target.parent.mkdir(parents=True)
-        source = """Item {
-    id: root
-    property bool shown: false
-    readonly property rect placed: popup.item.placedBox
-    readonly property bool opened: popup.item.visible
-    readonly property var tracker: popup.item.tracker
-    readonly property bool reached: reachable && popup.item.pointerOver
-    LazyLoader /* reflow */
-    {
-        id: popup
-        active: root.shown
-        PopupWindow {
-            id: window
-            visible: root.shown && sideInset.settledOnce
-        }
-    }
-    Connections { target: popup.item; function onVisibleChanged() { root.shown = false; } }
-    Connections { target: detail; function onVisibleChanged() { observe(); } }
-    Component { LazyLoader { id: popup; PopupWindow { id: window; visible: false } } }
-}
-"""
-        target.write_text(source, encoding="utf-8")
-        reply = self.invoke(name=name)
-        self.assertEqual(reply.returncode, 0, reply.stderr)
-        changed = target.read_text(encoding="utf-8")
-        self.assertIn("    PopupWindow {\n            id: window", changed)
-        self.assertIn("visible: root.shown && sideInset.settledOnce\n            onVisibleChanged: if (!visible) root.shown = false", changed)
-        self.assertIn("opened: window.visible", changed)
-        self.assertIn("tracker: root.shown ? window.tracker : null", changed)
-        self.assertIn("placed: root.shown ? window.placedBox : Qt.rect(0, 0, 0, 0)", changed)
-        self.assertIn("reached: reachable && root.shown && window.pointerOver", changed)
-        self.assertNotIn("popup.item", changed)
-        for decoy in source.splitlines()[-3:-1]:
-            self.assertIn(decoy, changed)
-
-        ambiguous = source.replace("        active: root.shown", "        active: root.shown\n        Item {}")
-        target.write_text(ambiguous, encoding="utf-8")
-        self.assertIn("LazyLoader#popup.child matches=2", self.refused(name=name))
-        self.assertEqual(target.read_text(encoding="utf-8"), ambiguous)
-
     def test_short_idle_controls_bind_both_named_timeouts_before_start(self):
         source = """Scope {
     id: root

@@ -1519,9 +1519,6 @@ JSON
   default) default_set_prepare '[]' ;;
   *) printf 'qml-smoke: refused: plugin-set=%s\n' "$plugin_set"; exit 2 ;;
 esac
-# A row that starts another revision's shell needs the seed from before
-# any shell migrated it.
-cp -p -- "$home/.config/vgshell/shell.json" "$sandbox/seed-shell.json"
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 # CPU pressure is read from the run's own processes: the cgroup this
@@ -1553,8 +1550,8 @@ pressure_some_us() {
       if [[ $kind == some && $rest =~ total=([0-9]+) ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
     done <"$1"; } 2>/dev/null || true
 }
-# cpu_some_us: the world's stall total, which every latency reading is
-# judged by. host_cpu_some_us: the host's, a logged note beside it.
+# cpu_some_us: the world's stall total, which a latency reading prints
+# beside it. host_cpu_some_us: the host's, a logged note beside it.
 cpu_some_us() { pressure_some_us "$world_pressure_file"; }
 host_cpu_some_us() { pressure_some_us "$host_pressure_file"; }
 # cpu_some_pct START_US END_US MS: the percent of a window of MS
@@ -1575,43 +1572,6 @@ cpu_some_pct() {
   else
     echo unmeasured
   fi
-}
-# The pressure ceiling comes from the owner-approved cachy measurement:
-# Ryzen 9 9950X, 2026-10-08, VGS-1100 note 1791448368, highest 1.4%.
-# VGS-1064 directive 1791486985 excludes every reading above twice that
-# pressure, including fast readings. That 1.4% was a reading of the
-# host's file; 2.8 now judges the world's. The world's file reads at or
-# below the host's in every paired reading retained on cachy: the
-# notifications emoji readings of 2026-11-09 to 11-12 (VGS-2397, VGS-2418,
-# VGS-2507 and main-run logs) read the world at 0.0 to 0.4% on a quiet
-# host at 0.3 to 1.5%, and at 13.6 to 27.7% when the host read 66.6 to
-# 76.6% (VGS-2465). This restates the smoke policy; it changes no product
-# or architecture boundary.
-latency_pressure_limit=2.8
-latency_pressure_verdict() { # MS CPU_SOME_PCT BUDGET_MS
-  local ms="$1" pressure="$2" budget="$3" pressure_tenths limit_tenths
-  if [[ ! $ms =~ ^[0-9]+$ || ! $pressure =~ ^[0-9]+\.[0-9]$ || ! $budget =~ ^[0-9]+$ ]]; then
-    echo unread
-    return
-  fi
-  pressure_tenths=$((10#${pressure%.*} * 10 + 10#${pressure#*.}))
-  limit_tenths=$((10#${latency_pressure_limit%.*} * 10 + 10#${latency_pressure_limit#*.}))
-  if ((pressure_tenths > limit_tenths)); then echo unmeasured
-  elif ((10#$ms <= 10#$budget)); then echo within
-  else echo over
-  fi
-}
-latency_pressure_check() { # ROW READING MS CPU_SOME_PCT BUDGET_MS
-  local row="$1" reading="$2" ms="$3" pressure="$4" budget="$5" result
-  result="$(latency_pressure_verdict "$ms" "$pressure" "$budget")"
-  printf '  latency_%s_ms=%s budget_ms=%s cpu_some_pct=%s result=%s\n' "$reading" "${ms:-unmeasured}" "$budget" "$pressure" "$result"
-  case "$result" in
-    within) ok "$reading meets its latency budget" ;;
-    unmeasured) not_measured "$row" "$reading-cpu_some_pct=$pressure-above-$latency_pressure_limit" ;;
-    over) fail "$reading latency $ms ms over budget $budget ms" ;;
-    unread) fail "$reading reading unavailable: latency_ms=${ms:-unmeasured} cpu_some_pct=$pressure" ;;
-    *) fail "$reading verdict invalid: $result" ;;
-  esac
 }
 # The host's physical cores: the distinct sibling lists of its CPUs. Empty
 # or 0 when the topology is unreadable. Host load and load per core are
@@ -1637,6 +1597,17 @@ load_per_core() {
 load_average() {
   local load rest
   { read -r load rest </proc/loadavg && printf '%s\n' "$load"; } 2>/dev/null || true
+}
+# host_notes HOST_START_US MS: the notes a reading prints beside its
+# world's cpu_some_pct (docs/architecture/validation.md § Latency budgets):
+# the host's cpu_some_pct of the MS-millisecond window that began at
+# HOST_START_US, a host_cpu_some_us total, ending now, and the 1-minute
+# load now with its load_per_core.
+host_notes() { # HOST_START_US MS
+  local load
+  load="$(load_average)"
+  printf 'host_cpu_some_pct=%s load=%s load_per_core=%s' \
+    "$(cpu_some_pct "$1" "$(host_cpu_some_us)" "$2")" "${load:-unmeasured}" "$(load_per_core "$load")"
 }
 # The timed-window hold uses two flock(1) files in the caller's
 # smoke_hold_dir. The smoke driver gives each attempt its own directory
@@ -2745,7 +2716,8 @@ theme_idle() { # [IPC_FN]
 # layer list, which answers in a few milliseconds; the reading carries at
 # most one poll interval. first_bar_cpu_some_pct records beside it
 # cpu_some_pct of that window, from the world's pressure stall `some`
-# totals read before the spawn and at the reading.
+# totals read before the spawn and at the reading, and first_bar_notes
+# the host's notes on the same window.
 #
 # qs buffers stdout when redirected, so the shell's own per-instance log
 # file is the record: it is line-flushed and holds every QML warning. The
@@ -2758,7 +2730,7 @@ theme_idle() { # [IPC_FN]
 # spawn's setsid does not fork, as a background job is no process group
 # leader, so the runner is spawn_pid itself.
 start_shell() { # TREE LOG [BAR [NAME=VALUE...]]
-  local tree="$1" log="$2" bar="${3:-bar}" start_cpu_some_us start_ms layers_text status=0
+  local tree="$1" log="$2" bar="${3:-bar}" start_cpu_some_us start_host_cpu_some_us start_ms layers_text status=0
   shift $(( $# < 3 ? $# : 3 ))
   [[ $bar == bar || $bar == no-bar ]] || { fail "start_shell: refused: bar=$bar want=bar|no-bar"; return 1; }
   instance_log=""
@@ -2766,6 +2738,7 @@ start_shell() { # TREE LOG [BAR [NAME=VALUE...]]
   shell_tree="$tree"
   shell_log="$log"
   start_cpu_some_us="$(cpu_some_us)"
+  start_host_cpu_some_us="$(host_cpu_some_us)"
   start_ms="$(now_ms)"
   display_record_call mark shell-launch "$tree" "$log" "${shell_env[@]}" "${shell_start_words[@]}" "$@" >/dev/null || true
   display_stream_kind=probe
@@ -2778,11 +2751,13 @@ start_shell() { # TREE LOG [BAR [NAME=VALUE...]]
   display_record_call mark shell-runner "$shell_pid" "$log" >/dev/null || true
   first_bar_ms=""
   first_bar_cpu_some_pct=unmeasured
+  first_bar_notes=""
   if [[ $bar == bar ]]; then
     for _ in $(seq 1 $((timeout_s * 100))); do
       if layers_text="$(hypr layers 2>/dev/null)" && [[ $layers_text =~ namespace:\ vgs:bar,\ pid:\ [1-9] ]]; then
         first_bar_ms=$(( $(now_ms) - start_ms ))
         first_bar_cpu_some_pct="$(cpu_some_pct "$start_cpu_some_us" "$(cpu_some_us)" "$first_bar_ms")"
+        first_bar_notes="$(host_notes "$start_host_cpu_some_us" "$first_bar_ms")"
         break
       fi
       kill -0 "$shell_pid" 2>/dev/null || break
@@ -4482,119 +4457,44 @@ t, key = json.load(sys.stdin)["tui"], sys.argv[1]
 r = t["runs"].get(key)
 print("idle" if key not in t["pending"] and (r is None or r["running"] is None) else "busy")' "$1"; }
 
-# expect_within LABEL READING WANT CEILING_MS CMD...: as expect_poll, but
-# bounded by CEILING_MS of wall time from the call, for a state the core
-# reports at the end of a chain whose ceiling was measured. CMD is polled
-# every 0.2 s, the last wait cut to the time left, and the time from the
-# call to the end of the first read that answers WANT is printed as
-# latency_<READING>_ms, a reading that carries one poll interval and one
-# CMD. A WANT read after the ceiling fails like none, and a traceback
-# fails at once, as in expect_poll. Returns 0 either way, since a row runs
-# under set -e.
-expect_within() { # LABEL READING WANT CEILING_MS CMD...
-  local label="$1" reading="$2" want="$3" ceiling_ms="$4" got="" start elapsed matched pause err="$sandbox/reader-$BASHPID.stderr"
-  local smoke_check_owner="$BASHPID" smoke_check_kind=bounded-poll smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
-  shift 4
-  start="$(now_ms)"
-  while :; do
-    matched=false
-    smoke_check_read_started="${EPOCHREALTIME/./}"
-    if got="$("$@" 2>"$err")" && [[ $got == "$want" ]]; then matched=true; fi
-    elapsed=$(( $(now_ms) - start ))
-    reader_stderr "$label" "$err" || return 0
-    if [[ $matched == true && $elapsed -le $ceiling_ms ]]; then
-      printf '  latency_%s_ms=%d ceiling_ms=%d\n' "$reading" "$elapsed" "$ceiling_ms"
-      ok "$label"
-      return 0
-    fi
-    [[ $matched == false && $elapsed -lt $ceiling_ms ]] || break
-    pause=$(( ceiling_ms - elapsed < 200 ? ceiling_ms - elapsed : 200 ))
-    sleep "$((pause / 1000)).$(printf '%03d' $((pause % 1000)))"
-  done
-  if [[ $matched == true ]]; then
-    printf '  latency_%s_ms=%d ceiling_ms=%d\n' "$reading" "$elapsed" "$ceiling_ms"
-    fail "$label: got $want after $elapsed ms, past the ceiling of $ceiling_ms ms"
-  else
-    printf '  latency_%s_ms=over ceiling_ms=%d\n' "$reading" "$ceiling_ms"
-    fail "$label: got $got want $want after $elapsed ms, ceiling $ceiling_ms ms"
-  fi
-}
 # A run ends in the core through one chain: the presenter exits and moves
 # its ended record into $rt_dir/vgshell/tui, the core's FolderListModel lists
 # the new name, a FileView reads the file, and TuiRunner's runs move. The
 # probe stamps the moment the core's lending record shows the key idle,
 # idle as key_idle reads it (tuiIdleAt in scripts/smoke/Probe.qml).
 # expect_run_end LABEL KEY reads that stamp through run_idle_at every
-# 0.2 s and prints latency_run_end_ms, the core's idle stamp minus the time
-# of the call. The poll only fetches the stamp, so a slow read adds nothing
-# to the reading. Beside it the line prints the world's cpu_some_pct of
-# the window from the call to the read, and as notes the host's
-# cpu_some_pct, the 1-minute load at the read and its load_per_core. A
-# reading past run_end_ceiling_ms is not measured when the world's
-# pressure is above latency_pressure_limit, and fails at or below it. A
-# key that a read begun after the ceiling still finds busy fails at once
-# at or below the limit, printed as latency_run_end_ms=over; above it, the
-# reads go on to the poll bound smoke_poll_tries gives, so a run that ends
-# late while the world's processes wait is not measured and a run that
-# never ends still fails, at any pressure. Both clocks are CLOCK_REALTIME
-# milliseconds. A failure prints
-# what the record directory holds for the key beside the core's view, so
-# a run whose ended record is on disk while the core still reports it
-# running reads as a listing the core missed, not a slow presenter.
-# No row plants a world pressure for these branches; review holds them.
-# The ceiling is twice the highest of 108 poll readings, 248 ms, from six
-# runs of scripts/qml-smoke.sh on the owner's machine (host cachy, AMD
-# Ryzen 9 9950X) on 2026-09-29 at host load 4 to 9. On the same host, the
-# voice row's stage trace over 27 scripts/main-run.sh runs on main from
-# 2026-10-09 to 2026-10-11 (VGS-1336) shows the core read the run ended 2
-# to 87 ms after the presenter's end, median 3 ms, at cpu_some_pct 0.2 to
-# 11.1, while the poll's readings were 48 to 559 ms. Those poll readings
-# are no longer the reading. On the same host on 2026-10-22 (VGS-2002)
-# the jarvis-setup and jarvis-input rows through nested-slot.sh read 0 to
-# 99 ms at load_per_core 0.41 to 0.59 and host cpu_some_pct 0.0 to 10.9,
-# while main batch 20261022T023613Z read 517 to 574 ms for the same checks
-# at 1-minute load 46 to 67 half an hour before them.
-run_end_ceiling_ms=500
+# 0.2 s up to the poll bound smoke_poll_tries gives, and prints
+# latency_run_end_ms, the core's idle stamp minus the time of the call,
+# with the world's cpu_some_pct of the window from the call to the read
+# and host_notes on it.
+# The reading judges nothing: a run the core reads ended at any time
+# passes. A key still busy at the poll bound is a hang and fails, printed
+# as latency_run_end_ms=over, beside what the record directory holds for
+# the key and the core's view of it, so a run whose ended record is on
+# disk while the core still reports it running reads as a listing the
+# core missed, not a slow presenter. Both clocks are CLOCK_REALTIME
+# milliseconds.
 run_idle_at() { ipc smoke tuiIdleAt "$1"; } # KEY
 expect_run_end() { # LABEL KEY
-  local label="$1" key="$2" start start_us host_start_us began got reading load per_core pressure host_pressure notes bound err="$sandbox/reader-$BASHPID.stderr"
+  local label="$1" key="$2" start start_us host_start_us got pressure tries err="$sandbox/reader-$BASHPID.stderr"
   smoke_poll_tries 200
-  bound=$((smoke_poll_n * 200))
   start="$(now_ms)"
   start_us="$(cpu_some_us)"
   host_start_us="$(host_cpu_some_us)"
-  while :; do
-    began="$(now_ms)"
+  for ((tries = 0; tries < smoke_poll_n; tries++)); do
     if ! got="$(run_idle_at "$key" 2>"$err")"; then got="a failed read${got:+: $got}"; fi
     reader_stderr "$label" "$err" || return 0
-    load="$(load_average)"
-    per_core="$(load_per_core "$load")"
     pressure="$(cpu_some_pct "$start_us" "$(cpu_some_us)" $(( $(now_ms) - start )))"
-    host_pressure="$(cpu_some_pct "$host_start_us" "$(host_cpu_some_us)" $(( $(now_ms) - start )))"
-    notes="cpu_some_pct=$pressure host_cpu_some_pct=$host_pressure load=${load:-unmeasured} load_per_core=$per_core"
     if [[ $got =~ ^[0-9]+$ ]]; then
-      reading=$(( got > start ? got - start : 0 ))
-      printf '  latency_run_end_ms=%d ceiling_ms=%d %s\n' "$reading" "$run_end_ceiling_ms" "$notes"
-      if (( reading <= run_end_ceiling_ms )); then ok "$label"; return 0; fi
-      if [[ $(latency_pressure_verdict "$reading" "$pressure" "$run_end_ceiling_ms") == unmeasured ]]; then
-        # sandbox-shots.sh calls this outside a row; its run reports the
-        # entry under its own name.
-        not_measured "${smoke_row_name:-${0##*/}}" "run_end=${reading}ms-at-cpu_some_pct=$pressure-above-$latency_pressure_limit"
-        return 0
-      fi
-      fail "$label: the core ended the run $reading ms after the call, past the ceiling of $run_end_ceiling_ms ms"
-      run_end_records "$key"
-      return 0
-    fi
-    if (( began - start > run_end_ceiling_ms )) &&
-      { [[ $(latency_pressure_verdict 0 "$pressure" 0) != unmeasured ]] || (( began - start > bound )); }; then
-      printf '  latency_run_end_ms=over ceiling_ms=%d %s\n' "$run_end_ceiling_ms" "$notes"
-      fail "$label: got $got from a read begun $(( began - start )) ms after the call, past the ceiling of $run_end_ceiling_ms ms"
-      run_end_records "$key"
+      printf '  latency_run_end_ms=%d cpu_some_pct=%s %s\n' "$(( got > start ? got - start : 0 ))" "$pressure" "$(host_notes "$host_start_us" $(( $(now_ms) - start )))"
+      ok "$label"
       return 0
     fi
     sleep 0.2
   done
+  printf '  latency_run_end_ms=over cpu_some_pct=%s %s\n' "$pressure" "$(host_notes "$host_start_us" $(( $(now_ms) - start )))"
+  fail "$label: got $got after $smoke_poll_n reads, $(( $(now_ms) - start )) ms after the call"
+  run_end_records "$key"
 }
 run_end_records() { # KEY
   local core

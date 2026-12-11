@@ -27,7 +27,9 @@ kinds a host builds on open:
                       initialFocus as Qt names the object, or null;
                       `focus`, whether it holds active focus; `active`,
                       whether the window has the keyboard; `views`, the
-                      FirstViews in the instance; and `items`, the sorted
+                      FirstViews in the instance; `unbuilt`, their shown
+                      parts (FirstView.Block or .Rows) that have more to
+                      build; and `items`, the sorted
                       "Type:text" of every shown Text that meets the window
                       and every clipping ancestor, whatever its opacity: a
                       list row fading in (ListEntrance) is built content
@@ -102,18 +104,20 @@ spans, never a sum:
     open() of that build. `within` names the build whose open() holds it,
     as a pane's build sits in the System window's open, or `-`.
   open: sync_ms first_content_ms frame_start_ms settle_ms
-        longest_step_ms
+        longest_step_ms deferred_parts
     sync_ms is request to returned (mount to mounted for a pane), the
     handler the user waits on; first_content_ms is returned to the first
     queued frame of the opened build's window; frame_start_ms is returned
     to that frame's GUI-thread start. From the frame to the last settle
     stamp, settle_ms is that span and longest_step_ms the longest step
-    stamp. With no FirstView in the open both read 0. The row prints
-    both and judges neither.
+    stamp; with no FirstView in the open both read 0. deferred_parts is
+    the frame's content stamp's `unbuilt`: the shown parts its first frame
+    left to the steps. A step count would not tell them apart from hidden
+    parts, which every first view leaves to the steps, a first view that
+    builds every shown part included. The row judges deferred_parts where
+    a place must defer, and prints the times and judges none of them.
 """
-from fnmatch import fnmatchcase
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -133,8 +137,7 @@ SUMMON = "shell/Hosts/SummonHost.qml"
 PANES = "shell/Hosts/PaneHost.qml"
 VIEW = "shell/Ui/layout/FirstView.qml"
 TREES = {"tree-open-split", "tree-open-split-jarvis", "tree-open-split-control", "tree-open-split-eager",
-         "tree-open-split-tailscale-control", "tree-power-base-before", "tree-pane-power",
-         "tree-power-base-after"}
+         "tree-open-split-tailscale-control"}
 
 PANE = '"pane"'
 
@@ -198,8 +201,12 @@ CONTENT = dedent(r"""
         visit(instance, true);
         items.sort();
         let views = 0;
+        let unbuilt = 0;
         const count = item => {
-            if (item.firstViewRoot === true) views++;
+            if (item.firstViewRoot === true) {
+                views++;
+                unbuilt += item.parts.filter(part => part.visible && part.remaining()).length;
+            }
             for (const child of item.children) count(child);
         };
         count(instance);
@@ -211,7 +218,7 @@ CONTENT = dedent(r"""
             labels: powerLabels
         };
         return { target: focus === null ? null : String(focus), focus: focus !== null && focus.activeFocus === true,
-            active: win.active === true, views: views, items: items,
+            active: win.active === true, views: views, unbuilt: unbuilt, items: items,
             tailscaleContainer: tailscaleContainer, tailscaleLoading: tailscaleLoading, geometry: geometry };
 """).strip()
 
@@ -477,6 +484,14 @@ def reading(events, kind, id_):
     opened["first_content_ms"] = None if returned is None or "frame" not in stamps_of else stamps_of["frame"] - returned
     opened["frame_start_ms"] = None if returned is None or "start" not in stamps_of else stamps_of["start"] - returned
     opened.update(deferral(events, target))
+    if target is not None and "frame" in target["stamps"]:
+        frame_content = first_frame_content(events, kind, id_) or {}
+        unbuilt = frame_content.get("unbuilt")
+        opened["deferred_parts"] = unbuilt if type(unbuilt) is int else None
+        if opened["deferred_parts"] is None:
+            missing.append("deferred_parts")
+    else:
+        opened["deferred_parts"] = None
     return {"open": opened, "builds": rows}, missing
 
 
@@ -489,9 +504,9 @@ def deferral(events, target):
     frame = target["stamps"]["frame"]
     settles = [e["t"] for e in events if e["kind"] == "view" and e["e"] == "settled"]
     end = max([frame] + [t for t in settles if t >= frame])
-    steps = [e.get("ms", 0) for e in events if e["kind"] == "view" and e["e"] == "step" and frame <= e["t"] <= end]
+    steps = [e for e in events if e["kind"] == "view" and e["e"] == "step" and frame <= e["t"] <= end]
     figures["settle_ms"] = end - frame
-    figures["longest_step_ms"] = max(steps, default=0)
+    figures["longest_step_ms"] = max((e.get("ms", 0) for e in steps), default=0)
     return figures
 
 
@@ -614,76 +629,7 @@ def figure(value):
     return "-" if value is None else str(value)
 
 
-def timing_scope(path, inputs):
-    """Classify a complete NUL-delimited Git path list for one timed opening."""
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        return "unknown"
-    if not inputs or (raw and not raw.endswith(b"\0")):
-        return "unknown"
-    paths = raw.split(b"\0")[:-1]
-    if any(part in (b"", b".", b"..") for path in paths for part in path.split(b"/")):
-        return "unknown"
-    prefixes = tuple(os.fsencode(name) for name in inputs)
-    below = tuple(prefix + b"/" for prefix in prefixes)
-    patterns = tuple(prefix for prefix in prefixes if b"*" in prefix)
-    touched = any(path in prefixes or path.startswith(below) or any(fnmatchcase(path, pattern) for pattern in patterns)
-                  for path in paths)
-    return "touched" if touched else "untouched"
-
-
-# The original Home calibration (named in the row) saw these spreads.
-# Two adjacent base readings can raise the observed spread for their pair.
-POWER_SPREAD = {"first": (18, 11), "reopen-1": (24, 49), "reopen-2": (24, 49)}
-POWER_METRICS = ("sync_ms", "first_content_ms")
-
-
-class PowerPressureMismatch(ValueError):
-    pass
-
-
-def power_pair(phase, pressure_limit, readings):
-    def pressure_tenths(text):
-        if not isinstance(text, str) or not re.fullmatch(r"[0-9]+\.[0-9]", text):
-            raise ValueError("open-split: power-pair: unread pressure")
-        return int(text.replace(".", ""))
-
-    maximum = pressure_tenths(pressure_limit)
-    pressures, figures = [], []
-    for reading in readings:
-        if not isinstance(reading, dict) or reading.get("missing") != [] or not isinstance(reading.get("open"), dict):
-            raise ValueError("open-split: power-pair: incomplete opening")
-        pressures.append(pressure_tenths(reading.get("cpu_some_pct")))
-        figures.append(reading["open"])
-    # Adjacent readings in the same world can straddle a reported tenth.
-    if max(pressures) > maximum or max(pressures) - min(pressures) > 1:
-        raise PowerPressureMismatch("open-split: power-pair: unmatched pressure")
-    result = []
-    for metric, floor in zip(POWER_METRICS, POWER_SPREAD[phase]):
-        before, candidate, after = (sample.get(metric) for sample in figures)
-        if not all(type(value) is int and value >= 0 for value in (before, candidate, after)):
-            raise ValueError("open-split: power-pair: unread latency")
-        budget = max(before, after) + max(abs(before - after), floor)
-        pressure = tuple(reading["cpu_some_pct"] for reading in readings)
-        result.append((metric.removesuffix("_ms"), candidate, budget, before, after, *pressure))
-    return result
-
-
 def main(argv):
-    if len(argv) == 7 and argv[1] == "power-pair" and argv[2] in POWER_SPREAD:
-        readings = [json.loads(Path(path).read_text()) for path in argv[4:]]
-        try:
-            pair = power_pair(argv[2], argv[3], readings)
-        except PowerPressureMismatch as error:
-            print(error, file=sys.stderr)
-            return 77
-        for fields in pair:
-            print(*fields)
-        return 0
-    if len(argv) >= 4 and argv[1] == "timing-scope":
-        print(timing_scope(argv[2], argv[3:]))
-        return 0
     if len(argv) == 3 and argv[1] == "prepare":
         prepare(Path(argv[2]))
         return 0
@@ -718,7 +664,7 @@ def main(argv):
             print(f"open-split: place={place} open={open_} part=open kind={kind} id={id_} "
                   f"sync_ms={figure(o['sync_ms'])} first_content_ms={figure(o['first_content_ms'])} "
                   f"frame_start_ms={figure(o['frame_start_ms'])} settle_ms={figure(o['settle_ms'])} "
-                  f"longest_step_ms={figure(o['longest_step_ms'])} "
+                  f"longest_step_ms={figure(o['longest_step_ms'])} deferred_parts={figure(o['deferred_parts'])} "
                   f"cpu_some_pct={pressure}")
         if missing:
             print(f"open-split: place={place} open={open_} missing={','.join(missing)}")
@@ -752,8 +698,6 @@ def main(argv):
     print("usage: open-split.py prepare TREE | framed LOG OFFSET KIND ID | settled LOG OFFSET"
           " | content LOG OFFSET KIND ID SETTLED_JSON | sweep TREE SOURCES FLOOR..."
           " | delay-tailscale-spinner TREE | tailscale-loading LOG OFFSET"
-          " | timing-scope PATHS INPUT..."
-          " | power-pair PHASE PRESSURE_LIMIT BEFORE CANDIDATE AFTER"
           " | reading LOG OFFSET KIND ID PLACE OPEN CPU_SOME_PCT OUT_JSON", file=sys.stderr)
     return 2
 

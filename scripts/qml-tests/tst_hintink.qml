@@ -8,7 +8,8 @@ import "../../shell/Commons/ThemeLogic.js" as Logic
 
 // Shared hint reuse preserves the executing solver's exact answer. The
 // getter counts real solver reads, not elapsed time: equivalent delegates
-// must not solve again, and eviction must release older grounds.
+// must not solve again, also through Theme.keyHintInk, and eviction must
+// release older grounds.
 Item {
     width: 400
     height: 100
@@ -78,6 +79,24 @@ Item {
             const afterChurn = reads.count;
             compare(resolve(first, "key"), expected);
             verify(reads.count > afterChurn, "the evicted ground is no longer retained");
+        }
+
+        // Theme.keyHintInk answers through the resolver Theme publishes: the
+        // getter sits on the values that resolver captures, handed to
+        // Theme through its source as a publication would.
+        function test_theme_ink_solves_an_equivalent_ground_once() {
+            const values = Logic.defaults(Tokens.TOKENS).values;
+            const kbd = values.kbd;
+            const reads = { count: 0 };
+            Object.defineProperty(values, "kbd", { get: function () { reads.count++; return kbd; } });
+            UnitTheme.source.values = values;
+            const ground = context("#17191c", "#24ffffff", "#08ffffff");
+            const before = reads.count;
+            const expected = Theme.keyHintInk(ground, "key");
+            const afterFirst = reads.count;
+            verify(afterFirst > before, "the first ground enters the solver");
+            compare(Theme.keyHintInk(context(ground.fill, ground.plate, ground.sheen), "key"), expected);
+            compare(reads.count, afterFirst, "an equivalent ground does not enter the solver again");
         }
 
         // All channels, including alpha below a byte, participate. Mutable

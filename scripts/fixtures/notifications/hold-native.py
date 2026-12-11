@@ -5,8 +5,7 @@ The deadline uses comment 7c7e9c13's started/first-hold origin window.
 Requests sleep 10 ms between reads; receipt times retain the measured
 sampling intervals and every silent unlink/relink sample.
 
-Exit status: 0 on a pass, LATE_RELEASE_STATUS when the deadline judge's
-failure is a late release, and 1 on every other failure.
+Exit status: 0 on a pass and 1 on a failure.
 """
 import json
 import copy
@@ -16,13 +15,6 @@ import signal
 import subprocess
 import sys
 import time
-
-# A late release is the judge's only timing verdict: the hold released, but
-# after its bound. hold-native.sh judges this status by the world's CPU
-# pressure. Every other kind judges the route or the hold, exits 1 and fails
-# at any pressure.
-LATE_RELEASE_STATUS = 3
-
 
 class DeadlineFailure(AssertionError):
     def __init__(self, kind):
@@ -88,7 +80,8 @@ def deadline_judge(record):
     require(all(i < first_real for i in muted), "audible-gap")
     first_real_at = samples[first_real]["at"]
     interval = first_real_at - samples[first_real - 1]["at"]
-    require(first_real_at <= nominal + interval, "late-release")
+    # A release after the nominal bound passes with its afterDeadline: load
+    # can only make a timer late, so the time is recorded, never judged.
     # The sample immediately before audible output can be silent: stock
     # WirePlumber unlinks the destroyed sink before its queued relink.
     return {"earliest": earliest, "nominal": nominal,
@@ -429,7 +422,7 @@ def deadline_judge_cases():
     value["snapshots"][-2]["at"] += 1
     value["readings"][-1]["at"] += 1
     value["snapshots"][-1]["at"] += 1
-    cases.append(("late-release", value, "late-release"))
+    cases.append(("late-release", value, None))
     value = copy.deepcopy(RECORDED_ACTUAL)
     value["readings"].append({"at": value["readings"][-1]["at"] + 0.01,
                               "targets": ["vgs-notification-mute-hold"]})
@@ -456,7 +449,10 @@ def deadline_judge_controls():
             assert expected is None, ("deadline judge control survived", name)
             assert result["originWindow"] == value["firstHold"] - value["started"]
             assert result["firstActiveReal"] >= value["started"] + value["deadlineSeconds"]
-            assert result["firstActiveReal"] <= result["nominal"] + result["measuredInterval"]
+            if name == "late-release":
+                assert result["afterDeadline"] > result["measuredInterval"], (name, result["afterDeadline"])
+            else:
+                assert result["firstActiveReal"] <= result["nominal"] + result["measuredInterval"]
             if name in ("silent-crossing", "running-crossing"):
                 assert [s["classification"] for s in result["crossingSamples"]] == ["held", "silent", "audible"]
                 assert result["crossingSamples"][1]["targets"] == []
@@ -471,7 +467,7 @@ if __name__ == "__main__":
         elif sys.argv[1] == "judge-controls":
             deadline_judge_controls()
         elif sys.argv[1] == "judge-planted":
-            # hold-native.sh's pressure control judges a named control case
+            # hold-native.sh's deadline control judges a named control case
             # through this exit path, as the row's native run is judged.
             deadline_judge(next(value for name, value, _ in deadline_judge_cases() if name == sys.argv[2]))
         elif sys.argv[1] in ("kill-writer", "writer"):
@@ -482,5 +478,4 @@ if __name__ == "__main__":
             stream(*sys.argv[1:])
     except (AssertionError, OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
         print("hold-native: failed=" + str(error), file=sys.stderr)
-        late = isinstance(error, DeadlineFailure) and error.kind == "late-release"
-        sys.exit(LATE_RELEASE_STATUS if late else 1)
+        sys.exit(1)

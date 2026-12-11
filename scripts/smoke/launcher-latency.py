@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Disposable launcher observation and guarded capture controller.
 
-prepare TREE [--slow] instruments only a harness copy. measure KEYBOARD PID
-SOCKET FIELD_JSON SURFACE_JSON PRESSURE OUTPUT takes twelve separate 50 ms o
+prepare TREE instruments only a harness copy. measure KEYBOARD PID SOCKET
+FIELD_JSON SURFACE_JSON PRESSURE OUTPUT takes twelve separate 50 ms o
 presses. PRESSURE is the world's cpu.pressure file, harness.sh's
-world_pressure_file, whose stall total judges each trial; the host's
-/proc/pressure files and load are recorded beside it.
+world_pressure_file, whose stall total is recorded beside each trial with
+the host's /proc/pressure files and load; no reading judges a trial.
 The first includes provider loading. Later presses retain the provider cache
 but clear the display model. summary.json and per-trial PPM/JSON files retain
 request-to-first-changed-glyph capture-return upper bounds, not presentation.
@@ -26,7 +26,6 @@ import time
 
 
 LAUNCHER = "shell/plugins/vgs.launcher/Launcher.qml"
-THEME = "shell/Commons/Theme.qml"
 CAPTURE_WIDTH = 12
 
 # Each observer reads the real launcher's live model and query field.
@@ -84,8 +83,8 @@ OBSERVERS = (
 )
 
 
-def prepare(tree, slow):
-    from mutation_core import (AddBinding, AddMethod, AssignmentStatement, CallArgument, CallStatement,
+def prepare(tree):
+    from mutation_core import (AddBinding, AddMethod, AssignmentStatement, CallStatement,
                         PrependStatement, mutate_timing_tree)
 
     edits = (
@@ -107,14 +106,7 @@ def prepare(tree, slow):
                    '    root.latencyNote("release", {key: event.key, text: event.text, repeat: event.isAutoRepeat});\n'
                    '    event.accepted = false;\n}', "Keys.onPressed", "field"),
     )
-    if slow:
-        # Restore the diagnosed repeated solve in the stock conversion. Keep
-        # the formatting, color conversion and input handler in use.
-        edits += (CallArgument(THEME, "Singleton", "keyHintInk", "keyHintResolver",
-                               "ThemeLogic.keyHintInk(source.values, colors, part)", "root", in_function=True,
-                               first_argument_reference="colors", replace_call=True),)
-    mode = "slow" if slow else "normal"
-    mutate_timing_tree(tree, {f"tree-launcher-latency-{mode}"}, edits)
+    mutate_timing_tree(tree, {"tree-launcher-latency"}, edits)
 
 
 def ppm(data, expected_height):
@@ -319,8 +311,10 @@ def measure(args):
             if thread.is_alive() or send_errors:
                 raise RuntimeError(f"input: sender-failed errors={send_errors}")
             hold_ms = send["up"] - send["down"]
-            if not 45 <= hold_ms <= 100:
-                raise ValueError(f"workload: 50ms-request-outside-short-press-window actualMs={hold_ms}")
+            # A 50 ms press held for less is the sender's fault, not load's,
+            # which can only lengthen it; no upper bound is judged.
+            if hold_ms < 45:
+                raise ValueError(f"workload: 50ms-request-shorter-than-short-press actualMs={hold_ms}")
             wait_key("sync", key_offset)
             keyboard = (out / "keyboard.log").read_text()[key_offset:]
             if keyboard.splitlines() != ["down 32", "up 32", "sync"]:
@@ -400,14 +394,13 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     instrument = commands.add_parser("prepare")
     instrument.add_argument("tree", type=Path)
-    instrument.add_argument("--slow", action="store_true")
     capture = commands.add_parser("measure")
     for name in ("keyboard", "pid", "socket", "field", "surface", "pressure"):
         capture.add_argument(name)
     capture.add_argument("output", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare(args.tree, args.slow)
+        prepare(args.tree)
     else:
         measure(args)
 

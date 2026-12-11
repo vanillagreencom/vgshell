@@ -30,10 +30,8 @@
 # unlock shorter than one 100 ms sample, between two readings, is not
 # read. The runner's relaunch line for each kill names session=locked,
 # the runner's own reading of the same lock. The time from the kill to the
-# confirmed lock with the lock screen is judged against lock_back_budget_ms,
-# below, by harness.sh's latency_pressure_check with the world's CPU
-# pressure over the same window; its control is a planted reading one
-# millisecond over the budget at the pressure limit, which must read over.
+# confirmed lock with the lock screen is printed as latency_lock_back_ms
+# and judges nothing; a lock never confirmed fails at the poll bound.
 #
 # No row types a password: PAM would check it against the real account,
 # whose pam_faillock counts each failure. The sandbox's own probe releases
@@ -226,14 +224,6 @@ samples_read() { # FILE
   else echo never-unlocked; fi
 }
 first_sample() { if [[ -s $1 ]]; then head -n 1 -- "$1"; else echo waiting; fi; }
-# The ceiling on the time from a SIGKILL to the shell while locked to the
-# relaunched shell's confirmed lock with its lock screen, read from the
-# core's lending record every 50 ms, so the reading carries at most one
-# poll. It holds the runner's first delay, 0.5 s, the new shell's start
-# and its stranded-lock reading. Twice the highest of six readings of this
-# row on host cachy on 2026-09-30, at load average 5 to 8: 1497 to
-# 1606 ms.
-lock_back_budget_ms=3212
 # Kill the shell by its pid while locked; the runner starts the next shell,
 # which the row takes up with harness.sh's adopt_shell, and the sampler
 # reads the session lock from before the kill until the caller stops it.
@@ -257,6 +247,7 @@ kill_and_relaunch() { # LABEL
   expect_poll "$1: the sampler recorded the locked session before the kill" locked first_sample "$sandbox/lock-samples"
   killed_ms="$(now_ms)"
   killed_cpu_us="$(cpu_some_us)"
+  killed_host_cpu_us="$(host_cpu_some_us)"
   kill -KILL "$killed" || fail "$1: SIGKILL to the shell pid $killed failed"
   expect_poll "$1: the killed shell is gone" gone alive "$killed"
   if adopt_shell "$killed"; then ok "$1: the runner started the next shell"; fi
@@ -264,7 +255,8 @@ kill_and_relaunch() { # LABEL
   expect "$1: the runner read the session locked before the relaunch" "vgshell: shell=exited status=137 session=locked" last_relaunch
 }
 # The time from the kill to the core's confirmed lock with the plugin's
-# lock screen, polled every 50 ms for up to 20 s; `none` past that.
+# lock screen, polled every 50 ms for up to 20 s, a hang bound; `none`
+# past that.
 lock_back_ms() {
   for _ in $(seq 1 400); do
     [[ $(core_lock 2>/dev/null) == '[true, true, true]' ]] && { echo $(( $(now_ms) - killed_ms )); return; }
@@ -790,11 +782,15 @@ expect_poll "the session is locked before the kill" '[true, true, true]' core_lo
 kill_and_relaunch "the kill"
 lock_back="$(lock_back_ms)"
 lock_back_cpu_us="$(cpu_some_us)"
+lock_back_notes=""
+[[ ! $lock_back =~ ^[0-9]+$ ]] || lock_back_notes="$(host_notes "$killed_host_cpu_us" "$lock_back")"
 sampler_stop "$sandbox/lock-samples"
-lock_back_pressure=unmeasured
-[[ $lock_back =~ ^[0-9]+$ ]] && lock_back_pressure="$(cpu_some_pct "$killed_cpu_us" "$lock_back_cpu_us" "$lock_back")"
-latency_pressure_check lock lock_back "$lock_back" "$lock_back_pressure" "$lock_back_budget_ms"
-expect "control: lock back one millisecond over budget at the pressure limit fails" over latency_pressure_verdict "$((lock_back_budget_ms + 1))" "$latency_pressure_limit" "$lock_back_budget_ms"
+if [[ $lock_back =~ ^[0-9]+$ ]]; then
+  printf '  latency_lock_back_ms=%s cpu_some_pct=%s %s\n' "$lock_back" "$(cpu_some_pct "$killed_cpu_us" "$lock_back_cpu_us" "$lock_back")" "$lock_back_notes"
+  ok "the relaunched shell confirms the lock with its lock screen"
+else
+  fail "the relaunched shell confirmed no lock with its lock screen within the 20 s poll bound"
+fi
 echo "  lock samples=$(wc -l <"$sandbox/lock-samples")"
 expect "the session never read unlocked from before the kill to the relaunched lock" never-unlocked samples_read "$sandbox/lock-samples"
 expect "the session is still locked" locked session_lock

@@ -27,23 +27,24 @@
 # keeps 600 samples; a reading is their 90th percentile. GPU timestamps
 # keep compositor pacing out of GPU cost.
 # A scene after which the output no longer reads the held mode fails.
-# The quiet-host hold covers the fresh 1 s gate and scene. The scene line
+# The quiet-host hold covers the fresh 1 s CPU pressure reading and scene,
+# which prints its world CPU pressure and stops nothing. The scene line
 # records UTC epoch start/end in ms, world CPU pressure, mean foreign GPU
 # load, GPU peers, device-wide mean and peak, and GPU clocks. If the hold
 # wait reaches VGS_SMOKE_IDLE_SECS (default 600), the window runs without
 # the hold and logs hold=none.
 # Vulkan is required for device identity and timestamps. QSG_NO_VSYNC=1
 # requests swap interval 0; Wayland can still pace frameSwapped callbacks.
-# In check mode an over-limit or unread gate ends a partial run. In either
-# mode the compilation gate can stop the run. Both modes retake a scene
-# once if mean foreign GPU load exceeds its limit or is unread, or if its
+# In either mode the compilation gate can stop the run. Both modes retake
+# a scene once if mean foreign GPU load exceeds its limit or is unread, or if its
 # clock record is unread, its P-state or memory clock changes within the
 # window, or either differs from its off scene's. The core (SM) boost
 # clock moves within one P-state: each scene's load record keeps its
 # min/median/max as evidence, not as a gate. On amdgpu, which has no
 # P-state, the clock record is unread or changed if its DPM performance
 # level is, and both clocks are evidence.
-# Calibration also retakes for CPU load and refuses a ceiling after a
+# Calibration also retakes for CPU load, a fresh reading or scene window
+# above latency_pressure_limit or unread, and refuses a ceiling after a
 # second loaded attempt.
 # Check mode reports an over-ceiling GPU cost as not measured if its on or
 # off scene remains loaded by foreign GPU use or clocks. Within-ceiling
@@ -188,25 +189,38 @@ timeout_s=90
 plugin_set=smoke
 harness_scene_only=true
 source "$repo/scripts/smoke/harness.sh"
+# The pressure ceiling comes from the owner-approved cachy measurement:
+# Ryzen 9 9950X, 2026-10-08, VGS-1100 note 1791448368, highest 1.4%.
+# VGS-1064 directive 1791486985 excludes every reading above twice that
+# pressure, including fast readings. That 1.4% was a reading of the
+# host's file; 2.8 judges the world's. Calibration retakes a scene above
+# it, and scripts/shader/readings.py qualifies a shader's CPU readings by
+# it.
+latency_pressure_limit=2.8
 # The preceding costly scene can leave avg10 high after its process ends.
-# Sample a fresh window after teardown instead of judging that history.
-# The scene's own window still judges its CPU readings.
+# Sample a fresh window after teardown instead of reading that history.
+# The scene's own window still qualifies its CPU readings.
 shader_pressure_gate() {
-  local scene="$1" pressure start_us start_ms end_us elapsed_ms result
+  local scene="$1" pressure start_us start_ms end_us elapsed_ms
   start_us="$(cpu_some_us)"
   start_ms="$(now_ms)"
   sleep 1
   end_us="$(cpu_some_us)"
   elapsed_ms="$(( $(now_ms) - start_ms ))"
   pressure="$(cpu_some_pct "$start_us" "$end_us" "$elapsed_ms")"
-  result="$(latency_pressure_verdict 0 "$pressure" 0)"
-  gate_cpu_some_pct="$pressure" gate_result="$result"
-  printf 'shader-cost: pressure-gate scene=%s cpu_some_pct=%s window_ms=%s limit=%s result=%s\n' "$scene" "$pressure" "$elapsed_ms" "$latency_pressure_limit" "$result"
-  [[ $result == within ]] || {
-    [[ $scene != setup && ${choice[0]} == --calibrate ]] && return 0
-    printf 'shader-cost: status=not-measured reason=cpu-pressure scene=%s cpu_some_pct=%s window_ms=%s limit=%s result=%s\n' "$scene" "$pressure" "$elapsed_ms" "$latency_pressure_limit" "$result"
-    return 77
-  }
+  gate_cpu_some_pct="$pressure"
+  printf 'shader-cost: pressure-gate scene=%s cpu_some_pct=%s window_ms=%s\n' "$scene" "$pressure" "$elapsed_ms"
+}
+# shader_cpu_quiet CPU_SOME_PCT...: whether every reading is a pressure at
+# or below latency_pressure_limit; an unread one is not quiet. It is the
+# rule of readings.py's unmeasured_cpu, which judges a finished pass's on
+# scenes and has no entry for one reading, so this retake, decided per
+# attempt during the run, keeps its own copy over one-decimal readings.
+shader_cpu_quiet() {
+  local pct limit=$((10#${latency_pressure_limit%.*} * 10 + 10#${latency_pressure_limit#*.}))
+  for pct; do
+    [[ $pct =~ ^[0-9]+\.[0-9]$ ]] && ((10#${pct%.*} * 10 + 10#${pct#*.} <= limit)) || return 1
+  done
 }
 shader_pressure_gate setup
 compiler="$(shader_judge "$source_repo/scripts/check-voiceorb-shader.py" compiler)" || exit 1
@@ -289,10 +303,9 @@ shader_window() {
   smoke_hold_begin shader-cost "$label"
   if ((failures)); then
     status=1
-  elif shader_pressure_gate "$label"; then
-    measure_held_scene "$scale" "$scene" "$stem" || status=$?
   else
-    status=$?
+    shader_pressure_gate "$label"
+    measure_held_scene "$scale" "$scene" "$stem" || status=$?
   fi
   smoke_hold_end
   return "$status"
@@ -359,9 +372,7 @@ shader_attempts() {
     fi
     cpu_quiet=true
     if [[ ${choice[0]} == --calibrate ]]; then
-      if [[ $gate_result != within || $(latency_pressure_verdict 0 "$scene_cpu_some_pct" 0) != within ]]; then
-        cpu_quiet=false
-      fi
+      shader_cpu_quiet "$gate_cpu_some_pct" "$scene_cpu_some_pct" || cpu_quiet=false
     fi
     if [[ $cpu_quiet == true && $scene_gpu_foreign_pct != unmeasured && $clock_state == steady ]] \
       && ((scene_gpu_foreign_pct <= shader_gpu_busy_limit)); then

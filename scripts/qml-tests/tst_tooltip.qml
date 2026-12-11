@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import QtTest
+import Quickshell
 import qs.Commons
 import qs.Ui
 import qs.Unit
@@ -17,7 +18,8 @@ import qs.Unit
 // the real pointer, the real keys and the popup's surface. With the
 // user's glass on, the tooltip draws its glass solid. One tooltip shows at
 // a time, and the pointer's wins over the focus's. A tooltip closed
-// because its item scrolled out of view opens again on the next rest.
+// because its item scrolled out of view opens again on the next rest. A
+// tooltip owns a popup window only while it shows.
 Item {
     id: root
     width: 300
@@ -104,6 +106,28 @@ Item {
         function hoverOpen(item) {
             mouseMove(item, item.width / 2, item.height / 2);
             opened(item);
+        }
+
+        // The popup windows NODE owns, through the object lists it holds
+        // and the item a loader built, which no list holds.
+        function popupWindows(node, seen) {
+            if (node === null || node === undefined || seen.indexOf(node) !== -1) return 0;
+            seen.push(node);
+            const owned = node.data === undefined ? [] : Array.from(node.data);
+            if (node.active !== undefined && node.item !== undefined) owned.push(node.item);
+            return owned.reduce((count, child) => count + popupWindows(child, seen), node instanceof PopupWindow ? 1 : 0);
+        }
+
+        // Key Hints declares one tooltip per bind row, so a window built
+        // before its tooltip shows costs every row at the view's first
+        // frame.
+        function test_a_tooltip_owns_its_window_only_while_it_shows() {
+            compare(popupWindows(bare.tip, []), 0, "a tooltip never shown owns no window");
+            hoverOpen(bare);
+            compare(popupWindows(bare.tip, []), 1, "an open tooltip owns its window");
+            away();
+            tryCompare(bare.tip, "opened", false);
+            compare(popupWindows(bare.tip, []), 0, "a closed tooltip owns no window");
         }
 
         // The names of the items whose tooltip shows.

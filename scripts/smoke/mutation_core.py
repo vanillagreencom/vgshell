@@ -298,7 +298,6 @@ class RemoveChild(QmlSelector):
     file: str
     component: str
     object_id: str | None = None
-    keep_child: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -969,12 +968,6 @@ def remove_child(text, mutation):
     _, start = unique([(block, at) for block, at in declared_children(code, child.parent, location)
                        if block is child], location)
     stop = child.close_at + 1
-    if mutation.keep_child is not None:
-        kept, kept_at = unique(list(declared_children(code, child, location)), f"{location}.child")
-        child_type, child_id = mutation.keep_child
-        if kept.type != child_type or OBJECT_ID.findall(kept.own_text()) != [child_id]:
-            raise Refused(f"locator={location}.child expected={child_type}#{child_id}")
-        return text[:start] + text[kept_at:kept.close_at + 1] + text[stop:]
     separator = re.match(r"[^\S\n]*;", code[stop:child.parent.close_at])
     if separator is not None:
         stop += separator.end()

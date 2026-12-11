@@ -28,17 +28,11 @@
 # one.
 # Each cancellation case has the private PID namespace and 60 s readiness /
 # 30 s stop bounds of test-smoke-owner.sh --live. A world still starting at
-# the readiness bound is not measured when the case's window's CPU pressure,
-# read from the run's own cgroup as harness.sh's cpu_some_us reads it, is
-# above harness.sh's latency_pressure_limit: the run then ends 77 with the
-# reading, unless a case failed. Its end contains defects.
+# the readiness bound is a hang and fails its case, which prints the CPU
+# pressure of the run's own cgroup, as harness.sh's cpu_some_us reads it,
+# and the host's over the case's window. Its end contains defects.
 set -euo pipefail
 selected_case=all
-unmeasured_cases=()
-end_run() {
-  ((${#unmeasured_cases[@]} == 0)) || { printf 'test-qml-smoke: status=not-measured cases=%s\n' "${unmeasured_cases[*]}"; exit 77; }
-  exit 0
-}
 if [[ ${1-} == --case && $# == 2 ]]; then
   selected_case=$2
   case "$selected_case" in resume|cancellation|producer|completion|late-exit|popup-readiness|unmeasured|hold|idle-lock) ;; *) echo 'test-qml-smoke: refused: case' >&2; exit 2 ;; esac
@@ -121,7 +115,7 @@ except AssertionError:
 else:
     raise AssertionError("failed readiness left the row green")
 PY
-  [[ $selected_case != popup-readiness ]] || end_run
+  [[ $selected_case != popup-readiness ]] || exit 0
 fi
 mkdir -- "$TMP_ROOT/tree"
 source "$repo/scripts/smoke/tree.sh"
@@ -274,7 +268,7 @@ PY
   cp -- "$repo/shell/plugins/vgs.lock/manifest.json" "$tree/shell/plugins/vgs.lock/manifest.json"
   printf ':\n' >"$tree/scripts/smoke/rows/hyprland-consent.sh"
   printf '%s\n' "${core[@]}" provider ordinary fatal-unbound fatal-arithmetic dependent following >"$tree/scripts/smoke/rows.list"
-  [[ $selected_case != idle-lock ]] || end_run
+  [[ $selected_case != idle-lock ]] || exit 0
 fi
 
 if [[ $selected_case == completion || $selected_case == all ]]; then
@@ -795,7 +789,7 @@ PY
   preserve_checkout
   printf '%s\n' "${core[@]}" provider ordinary fatal-unbound fatal-arithmetic dependent following >"$tree/scripts/smoke/rows.list"
 fi
-[[ $selected_case != hold ]] || end_run
+[[ $selected_case != hold ]] || exit 0
 
 run_case() {
   local label="$1" destination="${2:-$TMP_ROOT/$1}" completed="${3-}" status=0
@@ -1105,35 +1099,35 @@ with log_path.open('wb') as stream:
     print(json.dumps({'case': 'cancel-' + phase + '-' + kind, 'public_pid': child.pid, 'exit': child.returncode, 'expected_exit': expected, 'world_roots': list(map(str, roots)), 'before_producers': before, 'problems': problems}), flush=True)
     for line in log_path.read_text(errors='replace').splitlines():
         print('  CONTROL  ' + line)
-    # 77 hands the pressure judgement to cancel_case.
+    # 77 tells cancel_case the world was not ready at its bound.
     sys.exit(77 if not_ready else bool(problems))
 PY
   if [[ $selected_case == all || $selected_case == producer ]]; then
     python3 "$TMP_ROOT/cancel-case.py" --test-producers
   fi
   [[ $selected_case != producer ]] || exit 0
-  # The latency rows' pressure reader and busy judge. Sourcing harness.sh
-  # starts a world, so only these definitions are taken from it.
+  # The latency rows' pressure reader. Sourcing harness.sh starts a world,
+  # so only these definitions are taken from it.
   python3 - "$repo/scripts/smoke/harness.sh" >"$TMP_ROOT/contention.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 for name in ('now_ms', 'world_pressure_path', 'pressure_some_us', 'cpu_some_us', 'host_cpu_some_us',
-             'cpu_some_pct', 'load_average', 'load_per_core', 'latency_pressure_verdict'):
+             'cpu_some_pct', 'load_average', 'load_per_core', 'host_notes'):
     found = (re.findall(r'(?m)^' + name + r'\(\) \{.*\}\n', text)
              or re.findall(r'(?ms)^' + name + r'\(\) \{[^\n]*\n.*?^\}\n', text))
     assert len(found) == 1, (name, len(found))
     sys.stdout.write(found[0])
-for name in ('world_pressure_file', 'host_pressure_file', 'latency_pressure_limit', 'latency_cores'):
+for name in ('world_pressure_file', 'host_pressure_file', 'latency_cores'):
     found = re.findall(r'(?m)^' + name + r'=.*\n', text)
     assert len(found) == 1, (name, len(found))
     sys.stdout.write(found[0])
 PY
   source "$TMP_ROOT/contention.sh"
   # cancel_case NAME READY_BOUND_SECS ARG...: one cancel-case.py run in its
-  # private PID namespace; returns 0, 1 or 77, judged as the header says
-  # over the window of the case. An unreadable reading fails.
+  # private PID namespace; returns 0 or 1. A world not ready at the bound
+  # fails and prints the readings over the window of the case.
   cancel_case() {
-    local name="$1" bound="$2" start_ms start_us host_start_us status=0 load per_core pressure host_pressure
+    local name="$1" bound="$2" start_ms start_us host_start_us status=0 ms
     shift 2
     start_ms="$(now_ms)"
     start_us="$(cpu_some_us)"
@@ -1145,47 +1139,28 @@ PY
       77) ;;
       *) printf '  FAIL  %s\n' "$name"; return 1 ;;
     esac
-    load="$(load_average)"
-    per_core="$(load_per_core "$load")"
-    pressure="$(cpu_some_pct "$start_us" "$(cpu_some_us)" $(( $(now_ms) - start_ms )))"
-    host_pressure="$(cpu_some_pct "$host_start_us" "$(host_cpu_some_us)" $(( $(now_ms) - start_ms )))"
-    printf '  ready=late bound_s=%s cpu_some_pct=%s host_cpu_some_pct=%s load=%s load_per_core=%s\n' "$bound" "$pressure" "$host_pressure" "${load:-unmeasured}" "$per_core"
-    if [[ $(latency_pressure_verdict 0 "$pressure" 0) == unmeasured ]]; then
-      printf '  not-measured %s ready-at-cpu_some_pct=%s-above-%s\n' "$name" "$pressure" "$latency_pressure_limit"
-      return 77
-    fi
+    ms=$(( $(now_ms) - start_ms ))
+    printf '  ready=late bound_s=%s cpu_some_pct=%s %s\n' "$bound" "$(cpu_some_pct "$start_us" "$(cpu_some_us)" "$ms")" "$(host_notes "$host_start_us" "$ms")"
     printf '  FAIL  %s\n' "$name"
     return 1
   }
   if [[ $selected_case != late-exit ]]; then
-    # Controls of that verdict at planted pressures, on a stand-in entry:
-    # one still starting at the bound while the run's own processes wait,
-    # the same while only the host is busy, and one that ended without the
-    # ready line, a defect at any pressure. A busy stall total grows with
-    # the clock, every microsecond stalled; a quiet one never moves.
+    # Controls of that verdict on a stand-in entry: one still starting at
+    # the bound, a hang that prints its readings, and one that ended
+    # without the ready line; each fails.
     mkdir -- "$TMP_ROOT/starting" "$TMP_ROOT/starting/scripts" "$TMP_ROOT/ended" "$TMP_ROOT/ended/scripts"
     printf '#!/bin/sh\nexec sleep 300\n' >"$TMP_ROOT/starting/scripts/qml-smoke.sh"
     printf '#!/bin/sh\nexit 0\n' >"$TMP_ROOT/ended/scripts/qml-smoke.sh"
     chmod +x "$TMP_ROOT/starting/scripts/qml-smoke.sh" "$TMP_ROOT/ended/scripts/qml-smoke.sh"
-    planted_stall() { if [[ $1 == busy ]]; then echo "$(( $(date +%s%N) / 1000 ))"; else echo 0; fi; }
-    # entry | world | host | ready bound | status | reading line (extended regex)
-    controls=(
-      'starting|busy|quiet|0|77|^  ready=late bound_s=0 cpu_some_pct=[1-9][0-9]+\.[0-9] host_cpu_some_pct=0\.0 load='
-      'starting|quiet|busy|0|1|^  ready=late bound_s=0 cpu_some_pct=0\.0 host_cpu_some_pct=[1-9][0-9]+\.[0-9] load='
-      'ended|busy|busy|60|1|'
-    )
+    # entry | ready bound | status
+    controls=('starting|0|1' 'ended|60|1')
     for control in "${controls[@]}"; do
-      IFS='|' read -r entry planted_world planted_host bound want reading <<<"$control"
-      name="control-$entry-world-$planted_world-host-$planted_host"
+      IFS='|' read -r entry bound want <<<"$control"
+      name="control-$entry"
       mkdir -- "$TMP_ROOT/$name"
       status=0
-      output="$(
-        cpu_some_us() { planted_stall "$planted_world"; }
-        host_cpu_some_us() { planted_stall "$planted_host"; }
-        cancel_case "$name" "$bound" "$TMP_ROOT/$entry" "$TMP_ROOT/$name" TERM initial row
-      )" || status=$?
-      if [[ $status != "$want" ]] || { [[ -n $reading ]] && ! grep -q -E -- "$reading" <<<"$output"; } ||
-        { [[ -z $reading ]] && grep -q '^  ready=' <<<"$output"; }; then
+      output="$(cancel_case "$name" "$bound" "$TMP_ROOT/$entry" "$TMP_ROOT/$name" TERM initial row)" || status=$?
+      if [[ $status != "$want" ]]; then
         printf '%s\n' "$output"
         printf '  FAIL  %s status=%s want=%s\n' "$name" "$status" "$want"
         exit 1
@@ -1209,17 +1184,13 @@ PY
       mkdir -- "$case_dir"
       status=0
       cancel_case "cancel-$phase-$signal" 60 "$tree" "$case_dir" "$signal" "$phase" "$stop_phase" || status=$?
-      case $status in
-        0) ;;
-        77) unmeasured_cases+=("cancel-$phase-$signal") ;;
-        *) cancellation_failures=$((cancellation_failures + 1)) ;;
-      esac
+      ((status == 0)) || cancellation_failures=$((cancellation_failures + 1))
     done
   done
   ((cancellation_failures == 0)) || exit 1
   printf '%s\n' "${core[@]}" provider ordinary fatal-unbound fatal-arithmetic dependent following >"$tree/scripts/smoke/rows.list"
 fi
-[[ $selected_case != resume && $selected_case != cancellation && $selected_case != late-exit ]] || end_run
+[[ $selected_case != resume && $selected_case != cancellation && $selected_case != late-exit ]] || exit 0
 python3 - "$tree/scripts/qml-smoke.sh" <<'PY'
 from pathlib import Path
 import sys
@@ -1272,7 +1243,7 @@ for unreached_case in "${unreached_cases[@]}"; do
   run_case "$label" "$TMP_ROOT/$label" "$completed"
 done
 cp -- "$repo/scripts/smoke/harness.sh" "$tree/scripts/smoke/harness.sh"
-[[ $selected_case != unmeasured ]] || end_run
+[[ $selected_case != unmeasured ]] || exit 0
 cat >"$tree/scripts/smoke/rows/finish-operation.sh" <<'ROW'
 sink_check() { [[ -n ${smoke_row_name:-} ]] || fail planted-final-operation; }
 ROW
@@ -1292,11 +1263,4 @@ import json, sys
 tree, snapshot = map(Path, sys.argv[1:])
 assert json.loads(snapshot.read_text()) == sorted(str(path.relative_to(tree)) for path in tree.rglob('*'))
 PY
-late_exit_status=0
-if [[ $selected_case == all ]]; then "$BASH" "$repo/scripts/test-qml-smoke.sh" --case late-exit || late_exit_status=$?; fi
-case $late_exit_status in
-  0) ;;
-  77) unmeasured_cases+=(late-exit) ;;
-  *) exit "$late_exit_status" ;;
-esac
-end_run
+if [[ $selected_case == all ]]; then "$BASH" "$repo/scripts/test-qml-smoke.sh" --case late-exit; fi

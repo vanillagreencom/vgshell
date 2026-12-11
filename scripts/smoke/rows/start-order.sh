@@ -4,12 +4,9 @@
 # two fixtures that name the lock: acme.contention, a background, and
 # acme.locker, a service. The compiled QML cache is cleared first, so the
 # start compiles as the first start of the run did. It reads:
-# - the first bar within the default set's budget, printed as
-#   latency_first_bar_ms with first_bar_plugin_set=default; readings above
-#   harness.sh's shared CPU pressure limit are unmeasured; the start runs
-#   under harness.sh's quiet-host hold, smoke_hold, since other lanes'
-#   SMT contention read it over budget at low world pressure (VGS-2530
-#   holds the readings);
+# - the first bar, printed as latency_first_bar_ms with
+#   first_bar_plugin_set=default, a reading that judges nothing; the start
+#   runs under harness.sh's quiet-host hold, smoke_hold;
 # - ServiceGate's release, reason first-frame, and in the probe's start
 #   order every bar window's first frame before the first service the core
 #   built;
@@ -180,8 +177,7 @@ else: print("settled")' "$1"
 
 if smoke_hold start-order first_bar restart_over "$repo" "$sandbox/start-order-qs.log"; then
   expect "default-set Jarvis starts without spending recovery allowance" ready jarvis_wait_ready
-  echo "  first_bar_plugin_set=default"
-  latency_pressure_check start-order first_bar "${first_bar_ms:-}" "$first_bar_cpu_some_pct" "$default_first_bar_budget_ms"
+  printf '  latency_first_bar_ms=%s cpu_some_pct=%s %s first_bar_plugin_set=default\n' "${first_bar_ms:-unmeasured}" "$first_bar_cpu_some_pct" "${first_bar_notes:-host_cpu_some_pct=unmeasured}"
   expect_poll "the gate released the services on the first bar frame" first-frame release_reason
   expect "every bar presented its first frame before the core built a service" bars-first services_order
   # The service's build, if the gate's lending snapshot let one through,

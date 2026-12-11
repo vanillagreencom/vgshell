@@ -32,7 +32,8 @@
 # was after each.
 # The keyboard install reading also reports the world's CPU pressure over its
 # timed idle read as run_end_contention.cpu_some_pct (null if unavailable).
-# The ceiling and 0.2 s poll interval remain expect_run_end's in harness.sh.
+# The 0.2 s poll interval and the hang bound remain expect_run_end's in
+# harness.sh.
 # loads: scripts/smoke/rows/status.sh scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/Hosts/AppWindow.qml -- a startup file the row observes
 # loads: shell/plugins/*/manifest.json -- a catalog read of every plugin's manifest

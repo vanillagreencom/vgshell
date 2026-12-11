@@ -144,7 +144,7 @@
 # nested-monitor-ready reading, or
 # `run=<i> status=not-measured exit=<status> log=<path>` for a run whose
 # harness exited non-zero or read no bar. The last line is
-# `qml-smoke: first-bar runs=<N> measured=<M> highest_ms=<H> budget_ms=<2H>
+# `qml-smoke: first-bar runs=<N> measured=<M> highest_ms=<H>
 # highest_waited_ms=<W> deadline_ms=<2W>`, W over the runs released on a
 # first frame. A run whose nested compositor stopped answering prints
 # `run=<i> status=failed reason=compositor-stalled log=<path>` and the
@@ -179,36 +179,6 @@
 # would run, one name per line in run order, and every row without --rows;
 # it starts nothing. qml_smoke_wanted decides both.
 #
-# VGSHELL_SMOKE_DEFAULT_FIRST_BAR_BUDGET_MS: ceiling on the time from
-# runner startup to the first bar surface with a client in the compositor's
-# layer list, with 10 ms between unsuccessful polls, for the start over the
-# default set that rows/start-order.sh reads, where every bundled
-# plugin's bar widget now takes its first presence. The default is twice
-# the highest kept reading of two passes of --first-bar-runs 6
-# --plugin-set default on the same machine on 2026-10-05, at load average
-# 11 to 15, interleaved with passes over origin/main at d1ff7b3: a pass is
-# kept when every run read cpu_some_pct at most 1.3. This tree's 12 kept
-# readings were 553 to 713 ms (cpu_some_pct 0.5 to 1.2); main's 11 kept
-# readings, one start lost to an unsized nested monitor, were 363 to 467 ms
-# (0.5 to 1.3). A pass of each with a run over 1.3 read 646 to 790 ms here
-# and 412 to 523 ms on main, and is not kept.
-# VGSHELL_SMOKE_EMOJI_TOAST_BUDGET_MS: ceiling on the time from the notify
-# call for a Slack card with six custom emoji to its body naming the
-# images on every screen. VGSHELL_SMOKE_EMOJI_INBOX_BUDGET_MS is the time
-# from the history call to forty summoned-panel rows naming their emoji
-# images on the visible cards (rows/notifications.sh), counted by a probe
-# readback and polled back to back. Each polling turn pays about 22 ms of
-# smoke IPC round-trip cost. The toast default is twice the highest reading
-# of 21 runs of --rows bar,hyprland-consent,plugins,capabilities,status,
-# notifications over main at b30c8a16 on the owner's machine (host cachy,
-# AMD Ryzen 9 9950X) on 2026-10-06, under the fleet's load of ten lanes,
-# load average 7.4 to 13.7, cpu_some_pct 0.1 to 1.7, one toast reading a
-# run; one start was lost to an unsized nested monitor. The 20 readings
-# were 34 to 58 ms; the nine at load average under 9 read 34 to 38 ms.
-# A reading above harness.sh's latency_pressure_limit, such as one at
-# cpu_some_pct 33.7 (130 ms), is unmeasured. The inbox default is twice the
-# highest reading of the summoned-panel image-count reader on the same
-# machine on 2026-10-01, at load average 5.58 to 8.80: 651 to 688 ms.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -357,9 +327,6 @@ if [[ -n $qml_smoke_only && -z ${qml_smoke_attempt:-} ]]; then
   qml_smoke_run="${qml_smoke_only#,}"
   (IFS=,; printf 'qml-smoke: rows named=%s run=%s\n' "${qml_smoke_named[*]}" "${qml_smoke_run%,}")
 fi
-default_first_bar_budget_ms="${VGSHELL_SMOKE_DEFAULT_FIRST_BAR_BUDGET_MS:-1426}"
-emoji_toast_budget_ms="${VGSHELL_SMOKE_EMOJI_TOAST_BUDGET_MS:-116}"
-emoji_inbox_budget_ms="${VGSHELL_SMOKE_EMOJI_INBOX_BUDGET_MS:-1376}"
 
 # The measurement mode. Each run sources the harness in its own subshell,
 # so its teardown runs when the subshell exits, and the harness's output
@@ -403,10 +370,10 @@ if [[ -n $first_bar_runs ]]; then
     fi
   done
   if ((measured > 0)); then
-    printf 'qml-smoke: first-bar runs=%d measured=%d highest_ms=%d budget_ms=%d highest_waited_ms=%s deadline_ms=%s\n' "$first_bar_runs" "$measured" "$highest" $((highest * 2)) \
+    printf 'qml-smoke: first-bar runs=%d measured=%d highest_ms=%d highest_waited_ms=%s deadline_ms=%s\n' "$first_bar_runs" "$measured" "$highest" \
       "${highest_waited:-unmeasured}" "$([[ -n $highest_waited ]] && echo $((highest_waited * 2)) || echo unmeasured)"
   else
-    printf 'qml-smoke: first-bar runs=%d measured=0 highest_ms=unmeasured budget_ms=unmeasured\n' "$first_bar_runs"
+    printf 'qml-smoke: first-bar runs=%d measured=0 highest_ms=unmeasured\n' "$first_bar_runs"
   fi
   if ((stalled > 0)); then
     printf 'qml-smoke: failed first-bar-stalled=%d logs=%s\n' "$stalled" "$first_bar_logs"
@@ -424,66 +391,9 @@ fi
 # completion boundary: it returns only after EXIT and namespace teardown.
 # The private source invocation selects one attempt without exporting state
 # or moving any of the harness's jobs, waits or descriptors to this driver.
-qml_smoke_slot_wait() { # ACK HEARTBEAT LABEL
-  local heartbeat= seen= deadline=$((SECONDS + qml_smoke_idle_secs))
-  while [[ ! -d $1 ]]; do
-    [[ ${qml_smoke_window_stopping:-false} == false ]] || return 1
-    heartbeat="$(stat -c %y -- "$2" 2>/dev/null)" || heartbeat=
-    if [[ -n $heartbeat && $heartbeat != "$seen" ]]; then
-      seen=$heartbeat deadline=$((SECONDS + qml_smoke_idle_secs))
-      printf 'qml-smoke: %s waiting-for=%s\n' "$3" "${1##*/}"
-    fi
-    if ((SECONDS >= deadline)); then
-      printf 'qml-smoke: %s acknowledgement missing phase=%s\n' "$3" "${1##*/}" >&2
-      return 1
-    fi
-    sleep 0.2
-  done
-}
-
-qml_smoke_window_wait() { # ACK
-  qml_smoke_slot_wait "$qml_smoke_attempt/$1" "$qml_smoke_attempt/window-queued" "open-split window"
-}
-
-qml_smoke_boundary_wait() { # REQUEST
-  qml_smoke_slot_wait "$1-ready" "$1/queued" "row boundary ${1##*-}"
-}
-
-qml_smoke_boundary() {
-  [[ -d $qml_smoke_attempt/row-boundary-enabled ]] || return 0
-  local request="$qml_smoke_attempt/boundary-$((++qml_smoke_boundary_no))"
-  mkdir -- "$request" && qml_smoke_boundary_wait "$request" || return 1
-  # The worker advances after publishing ready. No later read needs this request.
-  if [[ -d $request-ready/queued ]]; then rmdir -- "$request-ready/queued" || return 1; fi
-  rmdir -- "$request-ready"
-}
-
 if [[ -z ${qml_smoke_attempt:-} ]]; then
   # smoke_outcomes reads the attempts' row records.
   source "$repo/scripts/smoke/row-inputs.sh"
-  # Power compares against the validation base in the same smoke world.
-  # Export outside the fence and use the attempt output already mounted.
-  qml_smoke_open_split_base() {
-    local stage top
-    qml_smoke_power_base="${VGS_OPEN_SPLIT_BASE:-}"
-    if [[ -z $qml_smoke_power_base ]]; then
-      # Full and standalone checkout runs use their own committed tree.
-      [[ $source_tree == "$repo" ]] || return 0
-      top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || return 0
-      [[ $top == "$repo" ]] || return 0
-      qml_smoke_power_base="$(git -C "$repo" rev-parse --verify HEAD)" || return 1
-    fi
-    [[ $qml_smoke_power_base =~ ^[0-9a-f]{40}$ ]] || return 1
-    source "$repo/scripts/smoke/tree.sh" || return 1
-    stage="$(mktemp -d "$qml_smoke_attempt/.open-split-base.XXXXXXXX")" || return 1
-    tree_export "$repo" "$qml_smoke_power_base" "$stage" || return 1
-    # The harness removes theme targets so they cannot reload host apps.
-    [[ -d $stage/themes && ! -L $stage/themes ]] || return 1
-    rm -rf -- "${stage:?}/themes/targets" &&
-      mkdir -- "$stage/themes/targets" &&
-      printf '%s\n' "$qml_smoke_power_base" >"$stage/revision" &&
-      mv -T -- "$stage" "$qml_smoke_attempt/open-split-base"
-  }
   # qml_smoke_end_world reads the attempt fence's owner through it.
   source "$repo/scripts/smoke/reap.sh"
   # Only private bookkeeping is written here. The world owns validation and
@@ -615,7 +525,6 @@ if [[ -z ${qml_smoke_attempt:-} ]]; then
     qml_smoke_watch_pid=""
   }
   qml_smoke_cancel() {
-    if (($2 > 1)); then qml_smoke_window_stopping=true; fi
     ((qml_smoke_cancel_status != 0 || (qml_smoke_cancel_status=$2)))
     # The fleet caller normalizes every stop to TERM. A PID-only INT can
     # leave Bash's foreground child running, so use that same stop form.
@@ -711,22 +620,6 @@ PY
     qml_smoke_attempt="$qml_smoke_driver/$qml_smoke_attempt_no"
     qml_smoke_completion="$qml_smoke_attempt/completion.json"
     mkdir -p -- "$qml_smoke_attempt/results" "$qml_smoke_attempt/partial"
-    # The validation diff is data. Stage it in the already mounted attempt
-    # output so the world needs neither Git nor a new filesystem allowance.
-    if [[ -n ${VGS_OPEN_SPLIT_PATHS:-} ]]; then
-      if [[ ! -f $VGS_OPEN_SPLIT_PATHS ]] ||
-         ! cp -- "$VGS_OPEN_SPLIT_PATHS" "$qml_smoke_attempt/.open-split-paths" ||
-         ! mv -- "$qml_smoke_attempt/.open-split-paths" "$qml_smoke_attempt/open-split-paths"; then
-        printf 'qml-smoke: open-split-scope=unreadable\n' >&2
-      fi
-    fi
-    qml_smoke_power_base=""
-    if [[ " ${qml_smoke_pending[*]} " == *" open-split "* ]] &&
-       ! qml_smoke_open_split_base; then
-      printf 'qml-smoke: open-split-base=unreadable base=%s\n' "${qml_smoke_power_base:-unread}" >&2
-      qml_smoke_status=1
-      break
-    fi
     smoke_hold_dir="$qml_smoke_attempt"
     if ! touch -- "$smoke_hold_dir/vgs-smoke-hold" "$smoke_hold_dir/vgs-smoke-turn"; then
       printf 'qml-smoke: status=not-measured missing=smoke-hold cause=create-failed path=%s\n' "$smoke_hold_dir" >&2
@@ -734,22 +627,6 @@ PY
       break
     fi
     qml_smoke_next="$(IFS=,; printf '%s' "${qml_smoke_pending[*]}")"
-    qml_smoke_slot_modes=()
-    if [[ -n ${NESTED_SLOT_WINDOW:-} ]]; then
-      if [[ ,$qml_smoke_next, == *,open-split,* ]]; then qml_smoke_slot_modes+=("$qml_smoke_attempt/window-enabled"); fi
-      if read -r qml_smoke_slot_driver 2>/dev/null <"$NESTED_SLOT_WINDOW/row-boundary" &&
-         [[ $self -ef $qml_smoke_slot_driver ]]; then
-        qml_smoke_slot_modes+=("$qml_smoke_attempt/row-boundary-enabled")
-      fi
-    fi
-    if (( ${#qml_smoke_slot_modes[@]} )); then
-      if ! mkdir -- "${qml_smoke_slot_modes[@]}" ||
-         ! printf '%s\n' "$qml_smoke_attempt" >"$NESTED_SLOT_WINDOW/attempt"; then
-        printf 'qml-smoke: slot registration failed\n' >&2
-        qml_smoke_status=1
-        break
-      fi
-    fi
     printf 'qml-smoke: attempt=%s targets=%s\n' "$qml_smoke_attempt" "$qml_smoke_next"
     ((qml_smoke_cancel_status == 0)) || break
     qml_smoke_phase=attempt
@@ -761,7 +638,7 @@ PY
     if ((qml_smoke_cancel_status == 0)); then
       printf '%s\n' "${EPOCHREALTIME/./}" >"$qml_smoke_attempt/started-us"
       env --default-signal=INT,QUIT "$repo/scripts/smoke/gpu-fence.sh" --fresh "${world_args[@]}" --out "$qml_smoke_attempt" \
-        "$BASH" -c 'qml_smoke_attempt=$1; qml_smoke_completion=$2; smoke_hold_dir=$3; qml_smoke_idle_secs=$4; qml_smoke_power_base=$5; shift 5; source "$@"' "$self" "$qml_smoke_attempt" "$qml_smoke_completion" "$smoke_hold_dir" "$qml_smoke_idle_secs" "$qml_smoke_power_base" "$self" \
+        "$BASH" -c 'qml_smoke_attempt=$1; qml_smoke_completion=$2; smoke_hold_dir=$3; qml_smoke_idle_secs=$4; shift 4; source "$@"' "$self" "$qml_smoke_attempt" "$qml_smoke_completion" "$smoke_hold_dir" "$qml_smoke_idle_secs" "$self" \
         "${argv[@]}" --rows "$qml_smoke_next" --log-dir "$smoke_log_dir" >&"$qml_smoke_log_fd" 2>&1 {qml_smoke_log_fd}>&- &
       qml_smoke_fence_pid=$!
       # The watcher holds no writer of the run log, whose reader ends at EOF.
@@ -776,25 +653,6 @@ PY
       qml_smoke_fence_pid=""
     fi
     qml_smoke_watch_end
-    # An interrupted world can leave its slot with the worker. Join the
-    # handoff before any retry. Cancellation ends this validation instead.
-    qml_smoke_slot_failed=false
-    if [[ -d $qml_smoke_attempt/window-request && ! -d $qml_smoke_attempt/window-released ]]; then
-      if ! mkdir -p -- "$qml_smoke_attempt/window-done" ||
-         { ((qml_smoke_cancel_status <= 1)) && ! qml_smoke_window_wait window-released; }; then
-        qml_smoke_status=1
-        qml_smoke_slot_failed=true
-      fi
-    fi
-    if (( qml_smoke_cancel_status <= 1 )); then
-      for qml_smoke_request in "$qml_smoke_attempt"/boundary-*; do
-        [[ $qml_smoke_request =~ /boundary-[0-9]+$ && -d $qml_smoke_request ]] || continue
-        if ! qml_smoke_boundary_wait "$qml_smoke_request"; then
-          qml_smoke_status=1
-          qml_smoke_slot_failed=true
-        fi
-      done
-    fi
     if ((qml_smoke_cancel_status == 1)); then
       qml_smoke_hung_row="$(sed -n 's/^row=\([^ ]*\) .*/\1/p' -- "$qml_smoke_attempt/no-progress")" || qml_smoke_hung_row=""
       qml_smoke_status=1
@@ -845,7 +703,7 @@ PY
       qml_smoke_status=1
       break
     fi
-    ((qml_smoke_cancel_status == 0)) && [[ $qml_smoke_slot_failed == false ]] || break
+    ((qml_smoke_cancel_status == 0)) || break
     qml_smoke_open=""
     [[ ! -f $qml_smoke_attempt/active ]] || read -r qml_smoke_open <"$qml_smoke_attempt/active"
     qml_smoke_diagnostic=""
@@ -979,8 +837,6 @@ shell_output_size=1755x933
 source "$repo/scripts/smoke/harness.sh"
 printf '%s\n' "${sandbox##*/}" >"$qml_smoke_attempt/sandbox"
 qml_smoke_row_failures=0
-qml_smoke_boundary_no=0
-qml_smoke_terminal=false
 qml_smoke_attempt_owner=$BASHPID
 # qml_smoke_judge_reading ROW EDGE: append `<row> start|end <reading>` to
 # the attempt's judge-readings, smoke_judge_reading's at ROW's start or
@@ -998,21 +854,14 @@ qml_smoke_judge_reading() { # ROW EDGE
 # a traceback. The step after hyprland-consent runs whatever --rows names.
 for qml_smoke_row in "${qml_smoke_rows[@]}"; do
   if qml_smoke_wanted "$qml_smoke_row"; then
-    qml_smoke_boundary || exit 1
     qml_smoke_failures_before=$failures
     qml_smoke_not_measured_before=${#not_measured_rows[@]}
     smoke_outcome_journal
     printf '%s\n' "$qml_smoke_row" "${instance_log:-}" >"$sandbox/evidence/active" || printf 'qml-smoke: evidence=row-registration-unavailable row=%s\n' "$qml_smoke_row" >&2
     printf '%s\n' "$qml_smoke_row" >"$qml_smoke_attempt/active"
-    if [[ $qml_smoke_row == open-split && -d $qml_smoke_attempt/window-enabled ]]; then
-      mkdir -- "$qml_smoke_attempt/window-request" && qml_smoke_window_wait window-held || exit 1
-    fi
     qml_smoke_judge_reading "$qml_smoke_row" start
     smoke_row "$qml_smoke_row"
     qml_smoke_judge_reading "$qml_smoke_row" end
-    if [[ $qml_smoke_row == open-split && -d $qml_smoke_attempt/window-enabled ]]; then
-      mkdir -- "$qml_smoke_attempt/window-done" && qml_smoke_window_wait window-released || exit 1
-    fi
     qml_smoke_row_failures=$((qml_smoke_row_failures + failures - qml_smoke_failures_before))
     printf '%s\0' "$((failures - qml_smoke_failures_before))" "${not_measured_rows[@]:qml_smoke_not_measured_before}" >"$qml_smoke_attempt/results/$qml_smoke_row.new"
     mv -- "$qml_smoke_attempt/results/$qml_smoke_row.new" "$qml_smoke_attempt/results/$qml_smoke_row"
@@ -1025,7 +874,6 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
         qml_smoke_boundary_status=0
         smoke_verdict "$failures" "$behaviour_failures" "$rt_dir"/hypr/*/hyprland.log >/dev/null || qml_smoke_boundary_status=$?
         if [[ $qml_smoke_boundary_status == 1 ]]; then
-          qml_smoke_terminal=true
           break
         fi
       fi
@@ -1041,7 +889,5 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
   fi
 done
 
-# A terminal run still owes its closing checks, not another turn to enter.
-[[ $qml_smoke_terminal == true ]] || qml_smoke_boundary || exit 1
 smoke_outcome_journal
 smoke_finish

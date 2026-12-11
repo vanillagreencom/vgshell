@@ -973,8 +973,6 @@ measure_held_scene 2 on "$HOME/scale-2-on"
         (scripts / "smoke/harness.sh").write_text('''
 world_pressure_file="$HOME/pressure"
 printf 'some avg10=7.30 avg60=0.00 avg300=0.00 total=0\\n' >"$world_pressure_file"
-latency_pressure_limit=7.3
-latency_pressure_verdict() { if [[ $2 == 7.3 ]]; then echo within; else echo unmeasured; fi; }
 # These providers inject a pressure window; harness.sh owns the PSI math.
 # No runner test waits on real time.
 now_ms() {
@@ -1063,7 +1061,7 @@ exit 0
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("shader-test: harness-reached", result.stdout)
 
-    def test_pressure_stops_before_compilation_or_next_scene(self):
+    def test_pressure_is_read_from_a_fresh_window_and_stops_nothing(self):
         harness = '''
 home="$HOME"; sandbox="$HOME/sandbox"; mkdir -p "$sandbox"
 failures=0; mode_hold=()
@@ -1084,11 +1082,8 @@ measure_held_scene() {
 }
 '''
         text = RUNNER.read_text()
-        needle = '  [[ $result == within ]] || {'
-        self.assertEqual(text.count(needle), 1)
-        mutant = text.replace(needle, '  true || {')
-        # Restoring the old avg10 reading makes only the ended-costly
-        # regression refuse: the next fresh window itself is quiet.
+        # Restoring the old avg10 reading prints the ended costly scene's
+        # history in place of the fresh window after it.
         window = 'pressure="$(cpu_some_pct "$start_us" "$end_us" "$elapsed_ms")"'
         self.assertEqual(text.count(window), 1)
         historical = text.replace(window, r"""pressure=unmeasured
@@ -1096,30 +1091,35 @@ measure_held_scene() {
     if [[ $kind == some && $rest =~ avg10=([0-9]+\.[0-9])[0-9]($|[[:space:]]) ]]; then pressure="${BASH_REMATCH[1]}"; break; fi
   done <"$world_pressure_file"
 """)
+        gate = re.compile(r"^shader-cost: pressure-gate scene=(\S+) cpu_some_pct=(\S+) window_ms=([0-9]+)$", re.M)
         with tempfile.TemporaryDirectory() as scratch:
-            for name, seed, count in (("loaded", "some avg10=7.40 total=0", 0),
-                                      ("unread", "full avg10=0.00 total=0", 0),
-                                      ("later", "some avg10=7.30 total=0", 1),
-                                      ("ended-costly", "some avg10=7.30 total=0", 3)):
-                for index, source in enumerate((text, mutant, historical)):
+            for name, seed, first in (("loaded", "some avg10=7.40 total=0", "7.4"),
+                                      ("unread", "full avg10=0.00 total=0", "unmeasured"),
+                                      ("ended-costly", "some avg10=7.30 total=0", "7.3")):
+                # Only the ended costly scene tells the fresh window from
+                # the avg10 history.
+                sources = (text, historical) if name == "ended-costly" else (text,)
+                for index, source in enumerate(sources):
                     with self.subTest(case=name, mutant=index):
                         root = Path(scratch) / f"{name}-{index}"
                         setup = harness + f"printf '%s\\n' '{seed}' >\"$world_pressure_file\"\n"
                         if name == "ended-costly":
                             setup += 'dirty_after=costly\ncpu_some_pct() { echo 7.3; }\n'
                         result = self.runner_copy(root, setup, source, scene=scene, readings="pass\n")
-                        self.assertEqual(set(re.findall(r"window_ms=([0-9]+)", result.stdout)), {"1000"})
-                        admitted = index == 1 or (name == "ended-costly" and index == 0)
-                        self.assertEqual(result.returncode, 0 if admitted else 77, result.stdout + result.stderr)
-                        measured = root / "home/scenes"
-                        expected_count = 6 * len(SCENES) if admitted else count
-                        self.assertEqual(len(measured.read_text().splitlines()) if measured.exists() else 0,
-                                         expected_count)
-                        if not admitted:
-                            self.assertIn("status=not-measured reason=cpu-pressure", result.stdout)
-                            next_scene = "run-1/plasma/scale-1-off" if name == "ended-costly" else "run-1/voiceorb/scale-1-on" if count else "setup"
-                            self.assertIn("scene=" + next_scene, result.stdout)
-                            self.assertEqual((root / "home/compiler-calls").exists(), expected_count > 0)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        gates = gate.findall(result.stdout)
+                        self.assertEqual(len(gates), 1 + 6 * len(SCENES), result.stdout)
+                        self.assertEqual({window_ms for *_, window_ms in gates}, {"1000"})
+                        self.assertEqual(gates[0][:2], ("setup", first))
+                        self.assertNotIn("status=not-measured", result.stdout)
+                        self.assertEqual(len((root / "home/scenes").read_text().splitlines()), 6 * len(SCENES))
+                        self.assertTrue((root / "home/compiler-calls").exists())
+                        if name == "ended-costly":
+                            readings = {pressure for scene_name, pressure, _ in gates[1:]}
+                            if index == 0:
+                                self.assertEqual(readings, {"7.3"})
+                            else:
+                                self.assertIn("7.4", readings)
 
     def test_pass_loop(self):
         # The harness, the scene owner and the reader are stand-ins that
@@ -1128,22 +1128,23 @@ measure_held_scene() {
 home="$HOME"; sandbox="$HOME/sandbox"
 shell_env=(env -i PATH=/usr/bin:/bin HOME="$HOME")
 mkdir -p -- "$sandbox"
-failures=0; mode_hold=(); latency_pressure_limit=7.3
+failures=0; mode_hold=()
 first_name() { echo WAYLAND-1; }
 unscaled_mode_of() { echo 1755x933; }
 hidpi_mode_of() { echo 3510x1866; }
 hold_mode() { mode_hold=("$2" "$3 scale=$4"); }
 release_mode() { mode_hold=(); }
+cpu_some_pct() { echo 0.5; }
 """
         scene = """
 measure_held_scene() {
   printf 'held %s %s %s style=%s reduced=%s\\n' "$1" "$2" "${3#"$logs"/}" "$orb_style" "$orb_reduced" >>"$home/scenes"
-  scene_cpu_some_pct=7.3 scene_gpu_foreign_pct=1 scene_gpu_pct=2 scene_gpu_peak_pct=4
+  scene_cpu_some_pct=0.5 scene_gpu_foreign_pct=1 scene_gpu_pct=2 scene_gpu_peak_pct=4
   write_quiet_clock "$3"
 }
 measure_scene() {
   printf 'bare %s %s %s style=%s reduced=%s\\n' "$1" "$2" "${3#"$logs"/}" "$orb_style" "$orb_reduced" >>"$home/scenes"
-  scene_cpu_some_pct=7.3 scene_gpu_foreign_pct=1 scene_gpu_pct=2 scene_gpu_peak_pct=4
+  scene_cpu_some_pct=0.5 scene_gpu_foreign_pct=1 scene_gpu_pct=2 scene_gpu_peak_pct=4
   write_quiet_clock "$3"
 }
 """
@@ -1186,7 +1187,7 @@ with open(pathlib.Path(__file__).with_name("readings-args"), "a") as calls:
                         calls = [json.loads(line) for line in (root / "scripts/shader/readings-args").read_text().splitlines()]
                         held = (scenes == want and calls == [
                             [f"{logs[0]}/run-{run}/{shader}" for run in range(1, passes + 1)]
-                            + ["--shader", shader, "--calibrate", "out.json", "--cpu-pressure-limit", "7.3"] for shader in shaders])
+                            + ["--shader", shader, "--calibrate", "out.json", "--cpu-pressure-limit", "2.8"] for shader in shaders])
                         # The fourth plant drops every shader but the first,
                         # and the seventh leaves each scene the orb words the
                         # costly loop set last, which one chosen shader cannot see.
@@ -1202,16 +1203,13 @@ with open(pathlib.Path(__file__).with_name("readings-args"), "a") as calls:
         # from the final off record.
         harness = r'''
 home="$HOME"; sandbox="$HOME/sandbox"; mkdir -p "$sandbox"
-failures=0; mode_hold=(); latency_pressure_limit=2.8
+failures=0; mode_hold=()
 first_name() { echo WAYLAND-1; }
 unscaled_mode_of() { echo 1920x1080; }
 hidpi_mode_of() { echo 3840x2160; }
 hold_mode() { mode_hold=("$2" "$3 scale=$4"); }
 release_mode() { mode_hold=(); }
 window= gate_pressure=0.5
-latency_pressure_verdict() {
-  case "$2" in 0.5|2.8) echo within ;; unmeasured) echo unread ;; *) echo unmeasured ;; esac
-}
 cpu_some_pct() { echo "$gate_pressure"; }
 smoke_hold_begin() {
   window="$2"
@@ -1279,7 +1277,7 @@ measure_held_scene() {
 '''
         text = RUNNER.read_text()
         begin = '  smoke_hold_begin shader-cost "$label"'
-        gate = '  elif shader_pressure_gate "$label"; then'
+        gate = '    shader_pressure_gate "$label"'
         retake = '    [[ $action == retake ]] || return 0'
         foreign_gate = '((scene_gpu_foreign_pct <= shader_gpu_busy_limit))'
         clock_gate = ' && $clock_state == steady'
@@ -1408,13 +1406,12 @@ measure_held_scene() {
         # the row's record, and the real reader writes the calibration.
         harness = '''
 home="$HOME"; sandbox="$HOME/sandbox"; mkdir -p "$sandbox"
-failures=0; mode_hold=(); latency_pressure_limit=2.8
+failures=0; mode_hold=()
 first_name() { echo WAYLAND-1; }
 unscaled_mode_of() { echo 1920x1080; }
 hidpi_mode_of() { echo 3840x2160; }
 hold_mode() { mode_hold=("$2" "$3 scale=$4"); }
 release_mode() { mode_hold=(); }
-latency_pressure_verdict() { echo within; }
 cpu_some_pct() { echo 0.5; }
 '''
         scene = r'''
@@ -1529,7 +1526,7 @@ pathlib.Path(__file__).with_name("judged").write_text(" ".join(sys.argv[1:]))
 home="$HOME"; sandbox="$HOME/sandbox"
 shell_env=(env -i PATH=/usr/bin:/bin HOME="$HOME")
 mkdir -p -- "$sandbox"
-failures=0; mode_hold=(); latency_pressure_limit=7.3
+failures=0; mode_hold=()
 first_name() { echo WAYLAND-1; }
 unscaled_mode_of() { echo 1755x933; }
 hidpi_mode_of() { echo 3510x1866; }
