@@ -7,8 +7,10 @@ pick, the tier ready now (null for none) and the Local voice setting's offers,
 `auto` labelled with the pick first, then every other tier this machine can
 run, in declaration order. The TUI calls `plan [TIER]` for its header line
 and question, `release VGSHELL` to have Jarvis close its local voice, then
-`install [TIER]`; with no tier it installs the pick. The service calls `status`, which emits one status value
-for localRuntime. `probe` runs only inside a network namespace. Exit 77 means
+`install [TIER]`; with no tier it installs the pick. The service calls `status`,
+which emits one status value for localRuntime, and `update` after releasing
+the voice when that status reports changed package lists. `probe` runs only
+inside a network namespace. Exit 77 means
 unavailable, never ready; 69 is a refusal before anything ran, whose sentence
 names the step the user takes first. No audio device or host setting is
 opened. The state lock covers invalidation, installation and publication.
@@ -72,6 +74,15 @@ MEDIUM_THREADS = 32
 # requirement scan starts both; an install holds it for its whole download,
 # so a second install still ends busy. The bound is chosen, not measured.
 LOCK_WAIT = 30
+LOCKS = ("requirements-local.lock", "requirements-local-cpu.lock")
+# VGS-2884 changed both locks in bed9af95f. The combined v1/v2 identity
+# can authorize an update only if it matches one of the published pairs.
+LEGACY_LOCKS = (
+    ("8331d06c9e895b04aa4ddd0e80c78427bf2b889e334ff1e67bcb5569717ef6e5",
+     "d6de70a5226813c4e23fd50d28d7721820173b8f65a9c031d91a6dd05e6a96a2"),
+    ("a70d9d488b692dfd44584538d11503e6089a21bc87e749cfaacea1846bf80e41",
+     "62317157127811a37f579248d5eaf9a65cf2019c05f1b2e64813c125a6a70b52"),
+)
 # One tier's environment and models. uv's cache and managed Python stay.
 RUNTIME = ("venv", "models", "requirements-cuda.lock")
 # The cloned voice's artifact, the folder below the data root that holds its
@@ -369,49 +380,67 @@ def identity_inputs(value, tier):
     }
 
 
-def identity(judge, tier, data, previous=False):
+def lock_hashes(judge):
+    return tuple(judge.sha256(HERE / name) for name in LOCKS)
+
+
+def identity(judge, tier, data, locks=None, legacy=0):
     """Bind readiness to bytes that decide the installed runtime and models.
 
-    The digest uses selected artifact URLs and hashes, lock and fixture bytes,
+    The digest uses selected artifact URLs and hashes, fixture bytes,
     installed runtime files, the resolved interpreter and every installed
     file of the selected artifacts' auxiliary directories. The manifest pins
     no auxiliary file: install compares them with their archive just before
     it takes this identity, and a status read holds them to it. Display text
-    and setup code are excluded. PREVIOUS gives the version 1 identity, which
-    bound no auxiliary file; only the migration asks for it.
+    and setup code are excluded. The package lists have their own hashes,
+    so a later read can tell a change to them from a damaged installation.
+    The migration alone asks for the combined legacy digests. Version 1
+    bound no auxiliary file.
     """
     value = judge.manifest(HERE / "artifacts.json")
     hashed_files = [
-        ("requirements-local.lock", HERE / "requirements-local.lock"),
-        ("requirements-local-cpu.lock", HERE / "requirements-local-cpu.lock"),
         (value["fixture"]["audio"], HERE / value["fixture"]["audio"]),
         (value["fixture"]["transcript"], HERE / value["fixture"]["transcript"]),
     ]
-    if not previous:
+    if legacy != 1:
         models = data / "models"
         for artifact in selected(value, tier)[0]:
             for name in artifact.get("auxiliaryDirectories", []):
                 hashed_files += [("models/" + str(path.relative_to(models)), path)
                                  for path in sorted((models / artifact["directory"] / name).rglob("*"))
                                  if path.is_file()]
-    return {"schemaVersion": 1 if previous else 2, "tier": tier, "data": str(data.resolve()),
-            "inputs": installed(judge, identity_inputs(value, tier), hashed_files, data / "venv")}
+    locks = lock_hashes(judge) if locks is None else locks
+    record = {"schemaVersion": legacy or 3, "tier": tier, "data": str(data.resolve())}
+    digests = installed(judge, identity_inputs(value, tier), hashed_files, data / "venv",
+                        dict.fromkeys((locks, *LEGACY_LOCKS)) if legacy else (locks,))
+    if legacy:
+        return {digest: (dict(record, inputs=digest), pair) for pair, digest in digests.items()}
+    return dict(record, inputs=digests[locks], locks=list(locks))
 
 
-def installed(judge, inputs, hashed_files, runtime):
+def installed(judge, inputs, hashed_files, runtime, lock_pairs=None):
     """The digest of INPUTS, each (name, path) of HASHED_FILES, every
     installed file of the environment RUNTIME and its resolved interpreter."""
     files = sorted(path for path in runtime.rglob("*")
                    if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc")
     if not files or not (runtime / "bin/python").is_file():
         raise judge.Unavailable("runtime=missing")
-    digest = hashlib.sha256()
-    digest.update(json.dumps(inputs, sort_keys=True).encode() + b"\0")
+    base = json.dumps(inputs, sort_keys=True).encode() + b"\0"
+    digests = {}
+    for pair in ((),) if lock_pairs is None else lock_pairs:
+        digest = hashlib.sha256(base)
+        for name, hashed in zip(LOCKS, pair):
+            digest.update(name.encode() + b"\0" + hashed.encode() + b"\0")
+        digests[pair] = digest
     for name, path in hashed_files + [
             ("venv/" + str(path.relative_to(runtime)), path) for path in files]:
-        digest.update(name.encode() + b"\0" + judge.sha256(path).encode() + b"\0")
-    digest.update(str((runtime / "bin/python").resolve()).encode())
-    return digest.hexdigest()
+        entry = name.encode() + b"\0" + judge.sha256(path).encode() + b"\0"
+        for digest in digests.values():
+            digest.update(entry)
+    interpreter = str((runtime / "bin/python").resolve()).encode()
+    for digest in digests.values():
+        digest.update(interpreter)
+    return digests[()].hexdigest() if lock_pairs is None else {pair: digest.hexdigest() for pair, digest in digests.items()}
 
 
 def reuse(judge, value, models, artifacts):
@@ -538,12 +567,18 @@ def room(data, need, advice):
                          f"This setup needs {size(need)} free in {shown(data)}, which has {size(free)}. " + advice)
 
 
-# The record of the last install that did not finish, which status answers
-# until an install finishes: {"cause", "tier", "log"}, CAUSE one of
+# The record of the last tier setup that did not finish, which status
+# answers until a setup finishes: {"cause", "tier", "log"}, CAUSE one of
 # FAILURE_CAUSES, TIER the tier it installed and LOG the log that holds its
 # keyed line. The Voice step words each cause (SetupGate.voiceStep) and
 # links that log.
 FAILED = "local-setup-failed.json"
+# The record of the last in-place update of the ready tier that did not
+# finish, in the same shape. An update and a tier setup are separate
+# attempts, so neither replaces the other's record. It stands until an
+# update finishes or a setup replaces the installation it updated, and
+# while it stands no update starts.
+UPDATE_FAILED = "local-update-failed.json"
 # The setup window's log: its keyed lines, the children's error lines and
 # the probe's engine output, the one log every failure names.
 LOG = "setup-local.log"
@@ -600,25 +635,31 @@ def missing_arm_wheel(lock, included=None):
     return None
 
 
-def install(judge, state, data, tier, reading, progress):
-    """Refuse before any effect, invalidate, and publish only after real inference.
-
-    A refused attempt keeps an earlier ready installation. A failed one removes
-    this tier's environment and models and states what it kept for reuse.
-    """
+def install(judge, state, data, tier, reading, progress, update=False):
+    """Refuse before effects, invalidate, and publish after real inference."""
+    if update and not state.is_dir():
+        return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with exclusive(state / "local-setup.lock"):
+    with exclusive(state / "local-setup.lock"), update_failure(state, progress):
+        if update:
+            tier = update_target(judge, state, data)
+            if tier is None:
+                return
+            progress["update"] = tier
         value = judge.manifest(HERE / "artifacts.json")
         if tier not in value["tiers"]:
             raise ValueError(f"tier=unknown tier={tier}\n"
                              "This model is no longer offered. Under Local voice on the Jarvis page, choose another model.")
         artifacts, provider = selected(value, tier)
-        if not runnable(provider, reading):
+        # The ready marker proves the tier passed its probe on this machine,
+        # and the update probes it again, so an unread GPU stops no update.
+        if not update and not runnable(provider, reading):
             raise ValueError(f"gpu=unavailable tier={tier}\n"
                              "This model needs an NVIDIA graphics card, which this computer does not have. "
                              "Under Local voice on the Jarvis page, choose a model that runs on any computer.")
         shared_lock = HERE / "requirements-local.lock"
         requirements = HERE / "requirements-local-cpu.lock" if provider == "cpu" else shared_lock
+        locks = lock_hashes(judge)
         wheel = value["runtimes"]["sherpa-onnx"]["cudaWheel"]
         abi = wheel["python"]
         if os.uname().machine == "aarch64":
@@ -643,20 +684,28 @@ def install(judge, state, data, tier, reading, progress):
         room(data, 2 * value["tiers"][tier]["downloadBytes"] - stored(*(data / name for name in RUNTIME)),
              "Free some space, or choose a smaller model under Local voice on the Jarvis page.")
         marker = state / "local-ready.json"
+        if update:
+            # A killed process cannot report its cause after changing files.
+            record_update_failure(state, tier, "cancelled")
+            progress["changing"] = True
+        else:
+            # The installation the update record names goes now.
+            (state / UPDATE_FAILED).unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
         judge.clip(value)
         log = state / LOG
         try:
             models = data / "models"
-            verified = reuse(judge, value, models, artifacts)
-            remove_runtime(data, ("venv", "requirements-cuda.lock"))
-            models.mkdir(mode=0o700, exist_ok=True)
             python = data / "venv/bin/python"
             progress["stage"] = "runtime"
             print("jarvis-setup: step=runtime", flush=True)
             print("Preparing the tools for local voice", flush=True)
-            command(["uv", "--no-config", "venv", "--managed-python", "--python", abi,
-                     str(data / "venv")], data, log=log)
+            if not update:
+                verified = reuse(judge, value, models, artifacts)
+                remove_runtime(data, ("venv", "requirements-cuda.lock"))
+                models.mkdir(mode=0o700, exist_ok=True)
+                command(["uv", "--no-config", "venv", "--managed-python", "--python", abi,
+                         str(data / "venv")], data, log=log)
             if provider == "cuda":
                 requirements = data / "requirements-cuda.lock"
                 requirements.write_text(shared_lock.read_text() +
@@ -665,7 +714,7 @@ def install(judge, state, data, tier, reading, progress):
                      "--require-hashes", "--only-binary", ":all:", str(requirements)], data, log=log)
             # A tier downloads several files: each line names its file by
             # place, so no two lines read the same.
-            for index, artifact in enumerate(artifacts, start=1):
+            for index, artifact in enumerate(() if update else artifacts, start=1):
                 place = f"{value['tiers'][tier]['name']}: file {index} of {len(artifacts)}"
                 if artifact["id"] in verified:
                     print(f"jarvis-setup: step=model id={artifact['id']} reused", flush=True)
@@ -679,7 +728,7 @@ def install(judge, state, data, tier, reading, progress):
                 if artifact["directory"] != ".":
                     extract(target, models)
             judge.verify(value, models, artifacts)
-            ready = identity(judge, tier, data)
+            ready = identity(judge, tier, data, locks)
             progress["stage"] = "probe"
             print("jarvis-setup: step=probe", flush=True)
             print("Checking local voice on this computer", flush=True)
@@ -705,84 +754,146 @@ def install(judge, state, data, tier, reading, progress):
             ready["memory"] = need
             publish(marker, ready)
         except BaseException:
-            remove_runtime(data)
-            kept = stored(data)
-            print(f"jarvis-setup: kept={data} bytes={kept}", file=sys.stderr)
-            print("Removed the local voice models and tools."
-                  + (f" Kept {size(kept)} of downloaded files in {shown(data)}, which the next setup reuses." if kept else ""),
-                  file=sys.stderr)
+            if not update:
+                remove_runtime(data)
+                kept = stored(data)
+                print(f"jarvis-setup: kept={data} bytes={kept}", file=sys.stderr)
+                print("Removed the local voice models and tools."
+                      + (f" Kept {size(kept)} of downloaded files in {shown(data)}, which the next setup reuses." if kept else ""),
+                      file=sys.stderr)
             raise
+        (state / (UPDATE_FAILED if update else FAILED)).unlink(missing_ok=True)
         print("jarvis-setup: ready=" + tier, flush=True)
         print(value["tiers"][tier]["name"] + " is ready", flush=True)
 
 
-def migrated(judge, saved, data):
-    """The version 2 marker for the version 1 marker SAVED.
-
-    Version 1 bound no auxiliary file and compared them with their archive
-    on each status read. This binds the auxiliary bytes installed now, while
-    the rest of SAVED's identity still holds, and opens no archive: the
-    service ends a status read long before an archive comparison finishes.
-    """
-    if {key: item for key, item in saved.items() if key != "memory"} != identity(
-            judge, saved["tier"], data, previous=True):
+def migrated(judge, record, tier, data, current):
+    """Recover the package lists from an intact combined v1/v2 marker."""
+    version = record["schemaVersion"]
+    match, locks = identity(judge, tier, data, current, legacy=version).get(record["inputs"], (None, current))
+    if record != match:
         raise ValueError("marker=stale")
-    return dict(identity(judge, saved["tier"], data), memory=saved["memory"])
+    # Version 1 did not bind auxiliary files. Bind the installed bytes as
+    # before, without opening the archive during a status read.
+    if version == 1:
+        return identity(judge, tier, data, locks)
+    return dict(record, schemaVersion=3, locks=list(locks))
 
 
-def failed_record(judge, state):
-    """The record of the last install that did not finish, with `text`
-    naming its tier as the Voice step reads it, or None for none."""
+def checked_marker(judge, marker, data):
+    """The verified marker, whether converted, and, when the package lists
+    changed since it was published, their current hashes as one key."""
+    saved = json.loads(marker.read_text())
+    tier = saved["tier"]
+    value = judge.manifest(HERE / "artifacts.json")
+    artifacts, _ = selected(value, tier)
+    judge.validate_memory(saved["memory"], value["tiers"][tier]["provider"])
+    record = {key: item for key, item in saved.items() if key != "memory"}
+    version = saved["schemaVersion"]
+    if type(version) is not int or version not in (1, 2, 3):
+        raise ValueError("marker=version")
+    current = lock_hashes(judge)
+    if version != 3:
+        record = migrated(judge, record, tier, data, current)
+    locks = record["locks"]
+    if (not isinstance(locks, list) or len(locks) != len(LOCKS)
+            or not all(isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) for item in locks)):
+        raise ValueError("marker=locks")
+    if record != identity(judge, tier, data, tuple(locks)):
+        raise ValueError("marker=stale")
+    judge.clip(value)
+    judge.verify_inputs(data / "models", artifacts)
+    return dict(record, memory=saved["memory"]), version != 3, None if tuple(locks) == current else " ".join(current)
+
+
+def failed_record(judge, state, name=FAILED):
+    """The record NAME, FAILED or UPDATE_FAILED, with `text` as the Voice
+    step reads it, or None for none."""
     try:
-        value = json.loads((state / FAILED).read_text())
+        value = json.loads((state / name).read_text())
     except (OSError, ValueError):
         return None
     if (not isinstance(value, dict) or value.get("cause") not in FAILURE_CAUSES
             or not isinstance(value.get("tier"), str) or not isinstance(value.get("log"), str)):
         return None
+    record = {"cause": value["cause"], "tier": value["tier"], "log": value["log"]}
+    if name == UPDATE_FAILED:
+        return dict(record, text="Local voice update failed")
     tiers = judge.manifest(HERE / "artifacts.json")["tiers"]
     # A tier the manifest retired since is named as the user chose it.
-    name = tiers[value["tier"]]["name"] if value["tier"] in tiers else value["tier"]
-    return {"cause": value["cause"], "tier": value["tier"], "log": value["log"], "text": name + " is not set up"}
+    shown_name = tiers[value["tier"]]["name"] if value["tier"] in tiers else value["tier"]
+    return dict(record, text=shown_name + " is not set up")
+
+
+def record_update_failure(state, tier, cause):
+    publish(state / UPDATE_FAILED, {"cause": cause, "tier": tier, "log": str(state / LOG)})
+
+
+def update_target(judge, state, data):
+    """The ready tier whose package lists changed, unless an update of it
+    failed since its setup; else None."""
+    if failed_record(judge, state, UPDATE_FAILED) is not None:
+        return None
+    try:
+        saved, _, update = checked_marker(judge, state / "local-ready.json", data)
+        return saved["tier"] if update else None
+    except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
+        return None
+
+
+@contextmanager
+def update_failure(state, progress):
+    """Record a failed update before releasing the installation lock."""
+    try:
+        yield
+    except BaseException as error:
+        cause = failure_cause(error, progress["stage"])
+        # A cancel before the first change leaves the installation as it
+        # was, so the next status read asks for the update again.
+        if "update" in progress and (cause != "cancelled" or "changing" in progress):
+            record_update_failure(state, progress["update"], cause)
+        raise
 
 
 def status(judge, state, data):
     """A missing, busy, stale or unverifiable installation never reports ready.
 
-    The last install that did not finish rides beside any answer but a busy
-    one as `failure` (failed_record): a failed replacement leaves the tier
-    before it ready, and the Voice step judges which tier the user wants."""
+    The last tier setup that did not finish rides beside any answer but a
+    busy one as `failure` (failed_record): a failed replacement leaves the
+    tier before it ready, and the Voice step judges which tier the user
+    wants. The last update that did not finish rides as `updateFailure`
+    beside any answer but a busy or ready one, and its words replace an
+    answer that asks for an update. `update`, the current package lists'
+    key, states that they changed since the ready tier was set up; the
+    service then runs `update`."""
     report = {"tone": "warning", "text": "Not set up", "action": True}
     marker = state / "local-ready.json"
     if not state.is_dir():
         return report
-    failure = failed_record(judge, state)
-    if failure is not None:
-        report = {"tone": "warning", "text": failure["text"], "action": True, "failure": failure}
     with shared(state / "local-setup.lock") as held:
         if not held:
             return {"tone": "info", "text": "Setting up", "action": False}
+        failure = failed_record(judge, state)
+        update_failure = failed_record(judge, state, UPDATE_FAILED)
+        beside = {} if failure is None else {"failure": failure}
+        if failure is not None:
+            report = {"tone": "warning", "text": failure["text"], "action": True, "failure": failure}
+        if update_failure is not None:
+            report = dict(report, text=update_failure["text"], updateFailure=update_failure)
         if not marker.is_file():
             return report
         try:
-            saved = json.loads(marker.read_text())
-            tier = saved["tier"]
-            value = judge.manifest(HERE / "artifacts.json")
-            artifacts, _ = selected(value, tier)
-            previous = saved["schemaVersion"] == 1
-            if previous:
-                saved = migrated(judge, saved, data)
-            judge.validate_memory(saved["memory"], value["tiers"][tier]["provider"])
-            if {key: item for key, item in saved.items() if key != "memory"} != identity(judge, tier, data):
-                raise ValueError("marker=stale")
-            judge.clip(value)
-            judge.verify_inputs(data / "models", artifacts)
-            # Only a marker this read judged ready replaces the version 1 one.
-            if previous:
-                publish(marker, saved)
-            ready = {"tone": "ok", "text": "Ready: " + tier, "action": False}
-            return ready if failure is None else dict(ready, failure=failure)
+            ready_marker, converted, update = checked_marker(judge, marker, data)
+            if update is not None:
+                if update_failure is not None:
+                    return report
+                return dict({"tone": "info", "text": "Needs an update", "action": False, "update": update}, **beside)
+            if converted:
+                publish(marker, ready_marker)
+            return dict({"tone": "ok", "text": "Ready: " + ready_marker["tier"], "action": False}, **beside)
         except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
+            if update_failure is not None:
+                return report
             return {"tone": "warning", "text": "Setup needs verification", "action": True}
 
 
@@ -1037,7 +1148,7 @@ def main():
     """Keep chosen tiers within the producer's current declaration."""
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "probe", "clone"))
+    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "update", "probe", "clone"))
     parser.add_argument("tier", nargs="?", help="the tier; after clone, its verb; after release, bin/vgshell")
     args = parser.parse_args()
     judge = measurement()
@@ -1060,7 +1171,7 @@ def main():
         else:
             parser.error("clone takes check, install, record, probe, remove or status")
         return
-    if args.verb in ("choices", "status") and args.tier is not None:
+    if args.verb in ("choices", "status", "update") and args.tier is not None:
         parser.error(f"{args.verb} takes no tier")
     if args.verb == "choices":
         ready = ready_tier(judge, state, data)
@@ -1068,6 +1179,28 @@ def main():
         return
     if args.verb == "status":
         print(json.dumps(status(judge, state, data)))
+        return
+    if args.verb == "update":
+        progress = {"stage": "start"}
+        try:
+            install(judge, state, data, None, None, progress, update=True)
+        except BaseException as error:
+            # The service reads this line for the update's cause, including
+            # a failure the record could not hold: a busy lock, which ends
+            # the run before its record, or a full disk, which refuses it.
+            cause = failure_cause(error, progress["stage"])
+            log = state / LOG
+            try:
+                with log.open("a") as output:
+                    first = str(error).partition("\n")[0]
+                    print(f"jarvis-setup: update-failed={cause} stage={progress['stage']} error={first}", file=output)
+            except OSError:
+                # A full disk can refuse this line too; the line below still names the cause.
+                pass
+            print(f"jarvis-setup: update-failed={cause}" + (f" log={log}" if log.is_file() else ""), file=sys.stderr)
+            if cause == "disk" and isinstance(error, OSError):
+                raise ValueError(f"disk=full stage={progress['stage']}") from error
+            raise
         return
     if args.verb == "plan":
         value = judge.manifest(HERE / "artifacts.json")
@@ -1106,7 +1239,6 @@ def main():
             if cause == "disk" and isinstance(error, OSError):
                 raise ValueError(f"disk=full stage={progress['stage']}\n{DISK_FULL}") from error
             raise
-        (state / FAILED).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

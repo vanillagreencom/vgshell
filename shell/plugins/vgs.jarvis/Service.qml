@@ -565,7 +565,8 @@ Item {
         values.setupVoice = Gate.setupValue(values.setupVoice, Gate.actionRequires(values.setupVoice, shell.manifest), shell.requirements.missing, true);
         values.setupVoice = Gate.voiceStep(values.setupVoice, { provider: provider, voice: voice, causes: merged.kind === "answered" ? merged.causes : [], talk: talk,
             keys: accountReader.voiceKeys === undefined ? 0 : Gate.voiceKeys(accountReader.voiceKeys, voice).length,
-            size: localTier.pickSize, failure: Gate.localFailure(localRuntime.reading, localTier.wantedTier, localTier.readyTier) });
+            size: localTier.pickSize, updating: localRuntime.updateActive,
+            failure: Gate.localFailure(localRuntime.reading, localTier.wantedTier, localTier.readyTier) || localRuntime.updateFailure || null });
         values.setupModel = Gate.modelStep(values.setupModel, shell.status.values["keys"], accountReader.modelAccess);
         values.setupModel = Gate.modelDone(values.setupModel, shell.status.values["brains"], shell.settings.brain);
         for (const key of Object.keys(values)) {
@@ -1012,14 +1013,26 @@ Item {
     property string localSetupRelease: "none"
     // The childSerial of the daemon last told the run started.
     property int localSetupChild: -1
-    readonly property bool localSetupRunning: shell !== null && shell.tui.state["setup-local"] !== undefined && shell.tui.state["setup-local"].running
+    readonly property bool localSetupTuiRunning: shell !== null && shell.tui.state["setup-local"] !== undefined && shell.tui.state["setup-local"].running
+    // The in-place update a status read asks for (SetupGate.localUpdateAfterRead).
+    // Keep the sidecar released through the next status read so it starts
+    // from the publication the update left.
+    property var localUpdate: Gate.UPDATE_IDLE
+    readonly property bool localUpdateActive: localUpdate.kind === "waiting" || localUpdate.kind === "running" || localUpdate.kind === "checking"
+    readonly property bool localSetupRunning: localSetupTuiRunning || localUpdateActive
+    // A setup window's run changes the installation an ended attempt read,
+    // so the read after it decides afresh.
+    onLocalSetupTuiRunningChanged: if (!localSetupTuiRunning && (localUpdate.kind === "done" || localUpdate.kind === "timed-out")) localUpdate = Gate.UPDATE_IDLE
     onLocalSetupRunningChanged: {
         if (localSetupRunning || localSetupRelease === "none") return;
         localSetupRelease = "none";
         sendLocalSetup(false);
     }
     readonly property bool daemonRunning: child.running
-    onDaemonRunningChanged: if (!daemonRunning && localSetupRelease === "waiting") localSetupRelease = "released"
+    // A daemon that refused the update's ask while it still ran can still
+    // hold the sidecar, so that release comes once it has ended.
+    onDaemonRunningChanged: if (!daemonRunning && (localSetupRelease === "waiting"
+            || localSetupRelease === "none" && localUpdate.kind === "waiting")) localSetupRelease = "released"
     function sendLocalSetup(running) {
         if (shell === null || cause !== "" || !child.running) return false;
         localSetupChild = childSerial;
@@ -1044,6 +1057,21 @@ Item {
         return "waiting";
     }
     onLifetimeChanged: if (lifetime.kind === "ready" && localSetupRelease === "waiting" && localSetupChild !== childSerial) sendLocalSetup(true)
+    onLocalSetupReleaseChanged: if (localSetupRelease === "released" && localUpdate.kind === "waiting") runLocalUpdate()
+    function localUpdateRead() {
+        if (localUpdate.kind === "checking" && localRuntime.pending) return;
+        const next = Gate.localUpdateAfterRead(localUpdate, localRuntime.reading, localSetupTuiRunning);
+        if (next.kind === localUpdate.kind && next.key === localUpdate.key) return;
+        localUpdate = next;
+        if (next.kind !== "waiting") return;
+        const release = localSetup("begin");
+        if (release === "released") runLocalUpdate();
+        else if (release !== "waiting" && !child.running) localSetupRelease = "released";
+    }
+    function runLocalUpdate() {
+        localUpdate = Object.assign({}, localUpdate, { kind: "running" });
+        localUpdateProcess.running = true;
+    }
 
     // Play VOICE, an offer of the Voice list, in the voice provider now
     // chosen: one fixed sentence, through the daemon's one preview route.
@@ -2055,6 +2083,8 @@ Item {
     Jarvis.LocalRuntime {
         id: localRuntime
         readonly property string provider: root.voiceProvider
+        readonly property bool updateActive: root.localUpdateActive
+        readonly property var updateFailure: root.localSetupTuiRunning ? null : Gate.localUpdateFailure(reading, root.localUpdate)
         shell: root.shell
         // The binding's value is the function: QML records the properties
         // a binding reads while it evaluates (Qt 6 Property Binding), so
@@ -2063,9 +2093,53 @@ Item {
         shape: value => Gate.localVoiceStep(value, localRuntime.provider, root.voiceStep)
         onProviderChanged: refresh()
         onRefreshed: {
+            root.localUpdateRead();
             if (!root.publishShellSetup()) return;
             root.hello();
             cloneRuntime.refresh();
+        }
+    }
+    Timer {
+        // Match setup-local release's LOCK_WAIT. In the Quickshell 0.3.1
+        // guide, Timer.running controls whether its countdown is active.
+        interval: 30000
+        running: root.localUpdate.kind === "waiting"
+        repeat: false
+        onTriggered: {
+            if (root.localUpdate.kind !== "waiting") return;
+            root.localUpdate = Object.assign({}, root.localUpdate, { kind: "timed-out" });
+            root.publishShellSetup();
+        }
+    }
+    // Process owns the updater and its descendants when the shell exits
+    // (Quickshell 0.3.1, Quickshell.Io/Process, and the engine's owned-process patch).
+    Process {
+        id: localUpdateProcess
+        command: ["python3", "-I", localRuntime.program, "update"]
+        clearEnvironment: true
+        environment: ({
+            PATH: Quickshell.env("PATH"), HOME: Quickshell.env("HOME"),
+            XDG_STATE_HOME: Quickshell.env("XDG_STATE_HOME"),
+            XDG_DATA_HOME: Quickshell.env("XDG_DATA_HOME"), LC_ALL: "C.UTF-8"
+        })
+        stdout: SplitParser {}
+        // The run's cause, also one its record could not hold. SplitParser
+        // emits read once per line by default (Quickshell 0.3.1,
+        // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/SplitParser/).
+        // That page leaves its order against the exit unstated, so a line
+        // counts until the status read the exit starts has settled.
+        stderr: SplitParser {
+            onRead: data => {
+                const ended = Gate.localUpdateLine(data);
+                if (ended !== null && (root.localUpdate.kind === "running" || root.localUpdate.kind === "checking"))
+                    root.localUpdate = Object.assign({}, root.localUpdate, ended);
+            }
+        }
+        onRunningChanged: {
+            if (running || root.localUpdate.kind !== "running") return;
+            root.localUpdate = Object.assign({}, root.localUpdate, { kind: "checking" });
+            localRuntime.refresh();
+            localTier.refresh();
         }
     }
     // The Voice step names the download size and a failed setup from the

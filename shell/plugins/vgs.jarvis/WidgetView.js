@@ -308,6 +308,8 @@ function homeText(values) {
 function unconfiguredText(values) {
     var voice = values.setupVoice;
     if (voice && voice.tone === "warning" && voice.action === "key") return VOICE_KEY_TEXT;
+    if (voice && voice.text === Gate.UPDATE_FAILED)
+        return { statusTitle: voice.text, action: SETUP_TEXT[0][1].action + " " + voice.hint };
     for (var i = 0; i < SETUP_TEXT.length; i++) {
         var step = values[SETUP_TEXT[i][0]];
         if (step && step.tone === "warning" && step.action === "signIn" && step.hint)
@@ -474,6 +476,8 @@ function stateView(values, voice) {
     var down = gateDown(state.gate);
     if (down && state.gate.reason === "starting") return textLook("loading", GATE_TEXT.starting);
     if (micMuted) return look("muted");
+    if ((!down || state.gate.reason === "unconfigured") && values.setupVoice?.text === Gate.UPDATING_VOICE.text)
+        return textLook("loading", { statusTitle: Gate.UPDATING_VOICE.text });
     if (down && state.gate.reason === "unconfigured" && homeRefused(values)) return textLook("off", homeText(values));
     if (down && state.gate.reason === "unconfigured" && setupChecking(values)) return look("loading", "Checking setup");
     if ((!down || state.gate.reason === "unconfigured") && voiceLoading(values)) return look("loading",

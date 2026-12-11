@@ -332,23 +332,14 @@ esac
         with self.assertRaises(AssertionError):
             self.not_ready()
 
-    def test_identity_and_controls(self):
-        cases = [
-            ("requirements-local.lock", "lock"),
-            ("venv/installed", "runtime"),
-        ]
-        for filename, name in cases:
-            with self.subTest(name=name):
-                self.install()
-                path = self.data / filename if filename.startswith("venv/") else self.plugin / filename
-                original = path.read_bytes()
-                path.write_bytes(original + b"\n# changed\n")
-                self.not_ready()
-                needle = 'if {key: item for key, item in saved.items() if key != "memory"} != identity(judge, tier, data):'
-                self.mutant(needle, 'if False and ' + needle[3:])
-                self.ready()
-                path.write_bytes(original)
-                (self.plugin / "setup-local").write_text((PLUGIN / "setup-local").read_text())
+    def test_installed_runtime_integrity_and_control(self):
+        self.install()
+        runtime = self.data / "venv/installed"
+        runtime.write_bytes(runtime.read_bytes() + b"changed")
+        self.not_ready()
+        needle = 'if record != identity(judge, tier, data, tuple(locks)):'
+        self.mutant(needle, 'if False and ' + needle[3:])
+        self.ready()
 
     def test_identity_ignores_display_text_and_pins_selected_artifacts(self):
         self.install()
@@ -377,7 +368,7 @@ esac
         artifact["sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
         (self.plugin / "artifacts.json").write_text(json.dumps(self.spec))
         self.not_ready()
-        needle = 'if {key: item for key, item in saved.items() if key != "memory"} != identity(judge, tier, data):'
+        needle = 'if record != identity(judge, tier, data, tuple(locks)):'
         self.mutant(needle, 'if False and ' + needle[3:])
         self.ready()
         (self.plugin / "setup-local").write_text((PLUGIN / "setup-local").read_text())
@@ -401,7 +392,7 @@ esac
                         if a["id"] == self.spec["tiers"]["small"]["artifacts"][0])
         artifact["url"] = artifact["url"].replace("https://fixture.invalid/", "https://mirror.invalid/")
         (self.plugin / "artifacts.json").write_text(json.dumps(self.spec))
-        needle = 'if {key: item for key, item in saved.items() if key != "memory"} != identity(judge, tier, data):'
+        needle = 'if record != identity(judge, tier, data, tuple(locks)):'
         self.mutant(needle, 'if False and ' + needle[3:])
         self.ready()
         (self.plugin / "setup-local").write_text((PLUGIN / "setup-local").read_text())
@@ -416,7 +407,7 @@ esac
     def test_status_binds_installed_model_bytes_and_controls(self):
         artifact, auxiliary = self.auxiliary()
         pinned = self.data / "models" / artifact["directory"] / next(iter(artifact["files"]))
-        unbound = ("if not previous:", "if False and not previous:")
+        unbound = ("if legacy != 1:", "if False and legacy != 1:")
         unverified = ('judge.verify_inputs(data / "models", artifacts)',
                       'False and judge.verify_inputs(data / "models", artifacts)')
         for name, path, control in (("auxiliary file changed", auxiliary, unbound),
@@ -448,32 +439,42 @@ esac
         self.ready()
         self.assertEqual([call[-1] for call in self.calls() if call[0] == "curl"], [artifact["url"]])
 
-    def version_1_marker(self, memory):
-        """The marker the version 1 setup-local published for the installed
-        small tier, built from that format and not by the copy under test."""
+    def legacy_marker(self, memory, version, recorded_locks=None):
+        """The combined marker the legacy setup-local published for a CPU tier."""
+        tier = self.config["tier"]
         by_id = {artifact["id"]: artifact for artifact in self.spec["artifacts"]}
+        artifacts = [by_id[name] for name in self.spec["tiers"][tier]["artifacts"]]
         inputs = {"provider": "cpu", "cudaWheel": {"python": self.spec["runtimes"]["sherpa-onnx"]["cudaWheel"]["python"]},
-                  "artifacts": [{key: by_id[name][key] for key in ("id", "url", "sha256", "directory")}
-                                for name in self.spec["tiers"]["small"]["artifacts"]]}
+                  "artifacts": [{key: artifact[key] for key in ("id", "url", "sha256", "directory")}
+                                for artifact in artifacts]}
         venv = self.data / "venv"
         files = [(name, self.plugin / name) for name in (
             "requirements-local.lock", "requirements-local-cpu.lock",
             self.spec["fixture"]["audio"], self.spec["fixture"]["transcript"])]
+        if version == 2:
+            models = self.data / "models"
+            for artifact in artifacts:
+                for directory in artifact.get("auxiliaryDirectories", []):
+                    files += [("models/" + str(path.relative_to(models)), path)
+                              for path in sorted((models / artifact["directory"] / directory).rglob("*")) if path.is_file()]
         files += [("venv/" + str(path.relative_to(venv)), path) for path in sorted(venv.rglob("*"))
                   if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"]
         digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode() + b"\0")
         for name, path in files:
-            digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\0")
+            hashed = recorded_locks.get(name) if recorded_locks else None
+            if hashed is None:
+                hashed = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest.update(name.encode() + b"\0" + hashed.encode() + b"\0")
         digest.update(str((venv / "bin/python").resolve()).encode())
-        return {"schemaVersion": 1, "tier": "small", "data": str(self.data.resolve()),
+        return {"schemaVersion": version, "tier": tier, "data": str(self.data.resolve()),
                 "inputs": digest.hexdigest(), "memory": memory}
 
     def test_version_1_marker_migrates_in_place_and_controls(self):
         self.install()
         marker = self.state / "local-ready.json"
         current = json.loads(marker.read_text())
-        self.assertEqual(current["schemaVersion"], 2)
-        old = self.version_1_marker(current["memory"])
+        self.assertEqual(current["schemaVersion"], 3)
+        old = self.legacy_marker(current["memory"], 1)
         marker.write_text(json.dumps(old))
         self.ready()
         self.assertEqual(json.loads(marker.read_text()), current)
@@ -484,13 +485,13 @@ esac
         self.ready()
         self.assertEqual(marker.stat().st_ino, published)
         # Not ready, and left as planted: an unknown version, a version 1
-        # marker whose tier fails the version 2 judge, and one whose own
+        # marker whose tier fails the current judge, and one whose own
         # identity no longer holds.
         artifact, _ = self.auxiliary()
         pinned = self.data / "models" / artifact["directory"] / next(iter(artifact["files"]))
         installed = self.data / "venv/installed"
-        for name, planted, path in (("unknown version", dict(current, schemaVersion=3), None),
-                                    ("version 2 judge", old, pinned),
+        for name, planted, path in (("unknown version", dict(current, schemaVersion=4), None),
+                                    ("current judge", old, pinned),
                                     ("version 1 identity", old, installed)):
             with self.subTest(case=name):
                 marker.write_text(json.dumps(planted))
@@ -502,11 +503,186 @@ esac
                 if path:
                     path.write_bytes(original)
         # The copy that skips the version 1 identity migrates that marker.
-        self.mutant('data, previous=True):\n        raise ValueError("marker=stale")',
-                    'data, previous=True) and False:\n        raise ValueError("marker=stale")')
+        self.mutant('if record != match:', 'if False and record != match:')
         installed.write_bytes(installed.read_bytes() + b"changed")
         self.ready()
-        self.assertEqual(json.loads(marker.read_text())["schemaVersion"], 2)
+        self.assertEqual(json.loads(marker.read_text())["schemaVersion"], 3)
+
+    def test_changed_package_list_updates_the_installed_tier(self):
+        data = self.data.resolve()
+        self.assertTrue(data.is_relative_to(self.root))
+        self.config["tier"] = "medium"
+        self.write_config()
+        self.install()
+        marker = self.state / "local-ready.json"
+        self.assertEqual(Path(json.loads(marker.read_text())["data"]), data)
+        self.ready()
+        lock = self.plugin / "requirements-local-cpu.lock"
+        lock.write_bytes(lock.read_bytes() + b"\n# Updated packages\n")
+        self.reset_calls()
+        self.assertIsInstance(self.report().get("update"), str)
+        self.assertEqual(self.calls(), [])
+        result = self.run_command("update")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.ready()
+        updated = json.loads(marker.read_text())
+        self.assertEqual(Path(updated["data"]), data)
+        self.assertEqual(updated["schemaVersion"], 3)
+        self.assertEqual(updated["locks"][-1], hashlib.sha256(lock.read_bytes()).hexdigest())
+        self.assertEqual([call[2:4] for call in self.calls() if call[0] == "uv"], [["pip", "sync"]])
+        self.assertFalse(any(call[0] == "curl" for call in self.calls()))
+
+    def test_published_version_2_lock_pair_requests_update(self):
+        self.install()
+        marker = self.state / "local-ready.json"
+        current = json.loads(marker.read_text())
+        # SHA-256 of the two lock files in 042a3f4, before VGS-2884.
+        recorded = {
+            "requirements-local.lock": "8331d06c9e895b04aa4ddd0e80c78427bf2b889e334ff1e67bcb5569717ef6e5",
+            "requirements-local-cpu.lock": "d6de70a5226813c4e23fd50d28d7721820173b8f65a9c031d91a6dd05e6a96a2",
+        }
+        prior = self.legacy_marker(current["memory"], 2, recorded)
+        marker.write_text(json.dumps(prior))
+        self.reset_calls()
+        self.assertIsInstance(self.report().get("update"), str)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(json.loads(marker.read_text()), prior)
+
+    def test_ineligible_package_update_changes_no_files(self):
+        self.install()
+        marker = self.state / "local-ready.json"
+        saved = json.loads(marker.read_text())
+        lock = self.plugin / "requirements-local.lock"
+        lock.write_bytes(lock.read_bytes() + b"\n# Updated packages\n")
+        for changed in ({"schemaVersion": 4}, {"data": str(self.root)}, {"inputs": "0" * 64}, {"locks": ["0" * 64] * 2}):
+            with self.subTest(changed=changed):
+                planted = json.dumps(dict(saved, **changed))
+                marker.write_text(planted)
+                self.reset_calls()
+                self.assertFalse(self.report().get("update", False))
+                self.assertEqual(self.run_command("update").returncode, 0)
+                self.assertEqual(marker.read_text(), planted)
+                self.assertEqual(self.calls(), [])
+
+    def test_failed_package_update_reports_cause_without_retry(self):
+        self.install()
+        lock = self.plugin / "requirements-local.lock"
+        lock.write_bytes(lock.read_bytes() + b"\n# Updated packages\n")
+        self.config["uv_exit"] = 7
+        self.write_config()
+        self.assertTrue(self.report()["update"])
+        self.assertEqual(self.run_command("update").returncode, 7)
+        report = self.report()
+        self.assertEqual([report["action"], report["updateFailure"]["cause"], "update" in report, "failure" in report],
+                         [True, "download", False, False])
+        self.reset_calls()
+        self.assertEqual(self.run_command("update").returncode, 0)
+        self.assertEqual(self.calls(), [])
+        del self.config["uv_exit"]
+        self.write_config()
+        self.install()
+        self.ready()
+
+    def change_package_list(self):
+        lock = self.plugin / "requirements-local.lock"
+        lock.write_bytes(lock.read_bytes() + b"\n# Updated packages\n")
+
+    def test_update_keeps_a_tier_setup_failure(self):
+        # Small is ready and a switch to Large was refused, so its record
+        # names Large. An update of Small, finished or failed, leaves it.
+        self.install()
+        self.config.update(tier="large", gpu_exit=9)
+        self.write_config()
+        self.install(1)
+        large = (self.state / "local-setup-failed.json").read_bytes()
+        self.config = {"tier": "small"}
+        self.write_config()
+        self.change_package_list()
+        self.assertEqual(self.run_command("update").returncode, 0)
+        report = self.report()
+        self.assertEqual([report["tone"], report["failure"]["tier"], "updateFailure" in report], ["ok", "large", False])
+        self.change_package_list()
+        self.config["uv_exit"] = 7
+        self.write_config()
+        self.assertEqual(self.run_command("update").returncode, 7)
+        report = self.report()
+        self.assertEqual([report["failure"]["tier"], report["failure"]["cause"], report["updateFailure"]["cause"]],
+                         ["large", "unavailable", "download"])
+        self.assertEqual((self.state / "local-setup-failed.json").read_bytes(), large)
+        # A tier setup replaces the installation the update record names.
+        del self.config["uv_exit"]
+        self.write_config()
+        self.install()
+        self.assertFalse((self.state / "local-update-failed.json").exists())
+
+    def test_update_names_a_cause_its_record_cannot_hold(self):
+        # The service reads the keyed line (SetupGate.localUpdateLine).
+        self.install()
+        self.change_package_list()
+        log = self.state / "setup-local.log"
+        marker = (self.state / "local-ready.json").read_bytes()
+        cases = (
+            ("busy", ("LOCK_WAIT = 30\n", "LOCK_WAIT = 0.2\n"), True),
+            ("disk", ('def record_update_failure(state, tier, cause):\n',
+                      'def record_update_failure(state, tier, cause):\n'
+                      '    raise OSError(errno.ENOSPC, "planted")\n'), False),
+        )
+        for cause, (needle, replacement), hold in cases:
+            with self.subTest(cause=cause):
+                self.mutant(needle, replacement)
+                if hold:
+                    self.hold_lock()
+                result = self.run_command("update")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"jarvis-setup: update-failed={cause} log={log}", result.stderr.splitlines())
+                self.assertTrue(any(line.startswith(f"jarvis-setup: update-failed={cause} ")
+                                    for line in log.read_text().splitlines()))
+                self.assertFalse((self.state / "local-update-failed.json").exists())
+                self.assertEqual((self.state / "local-ready.json").read_bytes(), marker)
+                if hold:
+                    (self.root / "holder-release").touch()
+                (self.plugin / "setup-local").write_text((PLUGIN / "setup-local").read_text())
+
+    def test_update_reads_no_graphics_card(self):
+        # An unread GPU in update mode neither refuses nor records.
+        self.config["tier"] = "large"
+        self.write_config()
+        self.install()
+        self.change_package_list()
+        self.config["gpu_exit"] = 9
+        self.write_config()
+        result = self.run_command("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.ready()
+        self.assertFalse((self.state / "local-update-failed.json").exists())
+
+    def test_update_cancelled_before_a_change_records_nothing(self):
+        self.install()
+        self.change_package_list()
+        marker = (self.state / "local-ready.json").read_bytes()
+        self.mutant('        room(data, 2 * value["tiers"][tier]["downloadBytes"]',
+                    '        os.kill(os.getpid(), signal.SIGTERM)\n        room(data, 2 * value["tiers"][tier]["downloadBytes"]')
+        result = self.run_command("update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"jarvis-setup: update-failed=cancelled log={self.state / 'setup-local.log'}", result.stderr.splitlines())
+        self.assertFalse((self.state / "local-update-failed.json").exists())
+        self.assertEqual((self.state / "local-ready.json").read_bytes(), marker)
+        self.assertIsInstance(self.report().get("update"), str)
+
+    def test_update_key_follows_each_package_list_change(self):
+        # The service makes one attempt a key (SetupGate.localUpdateAfterRead).
+        self.install()
+        lock = self.plugin / "requirements-local.lock"
+        original = lock.read_bytes()
+        keys = []
+        for change in (b"\n# first\n", b"\n# second\n"):
+            lock.write_bytes(original + change)
+            report = self.report()
+            self.assertEqual([report["tone"], report["action"]], ["info", False])
+            keys.append(report["update"])
+        self.assertNotEqual(keys[0], keys[1])
+        lock.write_bytes(original)
+        self.ready()
 
     def test_install_reuses_verified_models_and_redownloads_only_corrupt_model(self):
         self.install()
@@ -1365,7 +1541,7 @@ else if (!["describe", "install"].includes(verb)) process.exitCode = 2;
         self.assertEqual(self.report(), {"tone": "ok", "text": "Ready: small", "action": False,
             "failure": {"cause": "unavailable", "tier": "large", "log": str(self.state / "setup-local.log"),
                         "text": self.spec["tiers"]["large"]["name"] + " is not set up"}})
-        self.mutant("if not runnable(provider, reading):", "if False and not runnable(provider, reading):")
+        self.mutant("if not update and not runnable(provider, reading):", "if False and not runnable(provider, reading):")
         self.install()
         self.ready()
 
@@ -1420,8 +1596,8 @@ else if (!["describe", "install"].includes(verb)) process.exitCode = 2;
                     '"probe", tier], data, offline=True, stdout=reading)')
         self.assertIn("Traceback", self.install(1).stderr)
         (self.plugin / "setup-local").write_text(original)
-        self.mutant("except BaseException:\n            remove_runtime(data)",
-                    "except BaseException:\n            False and remove_runtime(data)")
+        self.mutant("                remove_runtime(data)\n",
+                    "                False and remove_runtime(data)\n")
         self.install(1)
         self.assertTrue((self.data / "venv").exists(), "cleanup control did not reach the runtime")
 

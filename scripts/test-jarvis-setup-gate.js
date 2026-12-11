@@ -2508,6 +2508,90 @@ function verifyLocalSetup(gate) {
     verifyLocalTierRuns(gate);
 }
 
+// The Service's in-place update of the ready local voice: one attempt for
+// each package lists' key setup-local status asks for, its cause from the
+// run's keyed line or the record status reads, and a Local voice row that
+// agrees with the Voice step whatever runs.
+function verifyLocalUpdate(gate) {
+    const log = "/home/user/.local/state/vgshell/jarvis/setup-local.log";
+    const asks = key => ({ tone: "info", text: "Needs an update", action: false, update: key });
+    const ready = { tone: "ok", text: "Ready: small", action: false };
+    const recorded = { tone: "warning", text: "Local voice update failed", action: true,
+        updateFailure: { cause: "download", tier: "small", log, text: "Local voice update failed" } };
+    const idle = plain(gate.UPDATE_IDLE);
+    // [label, state, reading, setup window runs, next state]
+    for (const [label, state, reading, setup, next] of [
+        ["an idle read that asks", idle, asks("k1"), false, { kind: "waiting", key: "k1" }],
+        ["an idle read that asks while a setup window runs", idle, asks("k1"), true, idle],
+        ["an idle ready read", idle, ready, false, idle],
+        ["no reading", idle, null, false, idle],
+        ["a checked run whose lists still ask", { kind: "checking", key: "k1", cause: "busy" }, asks("k1"), false, { kind: "done", key: "k1", cause: "busy" }],
+        ["a checked run that finished", { kind: "checking", key: "k1" }, ready, false, idle],
+        ["a checked run that recorded its failure", { kind: "checking", key: "k1" }, recorded, false, idle],
+        ["a done attempt read again", { kind: "done", key: "k1" }, asks("k1"), false, { kind: "done", key: "k1" }],
+        ["a done attempt whose lists changed again", { kind: "done", key: "k1" }, asks("k2"), false, { kind: "waiting", key: "k2" }],
+        ["a timed-out attempt read again", { kind: "timed-out", key: "k1" }, asks("k1"), false, { kind: "timed-out", key: "k1" }],
+        ["a timed-out attempt a setup replaced", { kind: "timed-out", key: "k1" }, { tone: "warning", text: "Large is not set up", action: true }, false, idle],
+        ["a timed-out attempt whose lists changed again", { kind: "timed-out", key: "k1" }, asks("k2"), false, { kind: "waiting", key: "k2" }],
+        ["a waiting attempt", { kind: "waiting", key: "k1" }, asks("k1"), false, { kind: "waiting", key: "k1" }],
+        ["a running attempt", { kind: "running", key: "k1" }, asks("k1"), false, { kind: "running", key: "k1" }]
+    ]) assert.deepEqual(plain(gate.localUpdateAfterRead(state, reading, setup)), next, "update state: " + label);
+    // [label, stderr line, { cause, log } or null]
+    for (const [label, line, want] of [
+        ["busy with its log", "jarvis-setup: update-failed=busy log=" + log, { cause: "busy", log }],
+        ["disk with no log", "jarvis-setup: update-failed=disk", { cause: "disk" }],
+        ["a cause the step does not word", "jarvis-setup: update-failed=planted log=" + log, { cause: "other", log }],
+        ["the refusal line after it", "jarvis-setup: failed=setup=busy holder=1 program=jarvisd", null],
+        ["an empty line", "", null]
+    ]) assert.deepEqual(plain(gate.localUpdateLine(line)), want, "update line: " + label);
+    const update = (cause, extra) => ({ cause, text: gate.UPDATE_FAILED, update: true, ...extra });
+    // [label, reading, state, failure]
+    for (const [label, reading, state, want] of [
+        ["the record status reads", recorded, idle, update("download", { log })],
+        ["a ready reading", ready, { kind: "done", key: "k1", cause: "busy" }, null],
+        ["a timed-out attempt", asks("k1"), { kind: "timed-out", key: "k1" }, update("busy")],
+        ["a timed-out attempt for other lists", asks("k2"), { kind: "timed-out", key: "k1" }, null],
+        ["a run that named a full disk", asks("k1"), { kind: "done", key: "k1", cause: "disk", log }, update("disk", { log })],
+        ["a run that named no cause", asks("k1"), { kind: "done", key: "k1" }, update("other")],
+        ["a done attempt whose reading asks for none", { tone: "warning", text: "Not set up", action: true }, { kind: "done", key: "k1" }, null],
+        ["an attempt still waiting", asks("k1"), { kind: "waiting", key: "k1" }, null],
+        ["an idle read that asks", asks("k1"), idle, null]
+    ]) assert.deepEqual(plain(gate.localUpdateFailure(reading, state)), want, "update failure: " + label);
+    // The Local voice row says what the Voice step says of the update.
+    const facts = (failure, updating) => ({ provider: "local", voice: null, causes: [], talk: "Hold Super+J while you speak", keys: 0, size: "", failure, updating });
+    const answer = asks("k1");
+    const value = { tone: "info", text: "Loading", action: false };
+    for (const [label, voice] of [
+        ["an update that runs", gate.voiceStep(value, facts(null, true))],
+        ["an update that timed out", gate.voiceStep(value, facts(gate.localUpdateFailure(answer, { kind: "timed-out", key: "k1" }), false))],
+        ["an update that named its cause", gate.voiceStep(value, facts(gate.localUpdateFailure(answer, { kind: "done", key: "k1", cause: "busy", log }), false))]]) {
+        const row = plain(gate.localVoiceStep(answer, "local", voice));
+        assert.equal(row.text, voice.text, "the Local voice row agrees with the Voice step: " + label);
+        assert.equal(judge.statusWrite(manifest, {}, "localRuntime", row).ok, true, label + ": the manifest judge accepts the row");
+    }
+    const failed = gate.voiceStep(value, facts(gate.localUpdateFailure(answer, { kind: "timed-out", key: "k1" }), false));
+    assert.deepEqual([failed.tone, failed.action], ["warning", "setup"], "a failed update offers Set up local voice");
+    const quiet = plain(gate.localVoiceStep(answer, "local", gate.voiceStep(value, facts(null, false))));
+    assert.notEqual(quiet.text, gate.UPDATING_VOICE.text, "the Local voice row claims no update while none runs");
+    // The Voice step while an update runs is one the manifest judge accepts.
+    for (const provider of ["local", "elevenlabs"]) {
+        const updating = plain(gate.voiceStep(value, { ...facts(null, true), provider }));
+        assert.equal(updating.text, gate.UPDATING_VOICE.text, provider + ": the Voice step says the update runs");
+        assert.equal(judge.statusWrite(manifest, {}, "setupVoice", updating).ok, true, provider + ": the manifest judge accepts the updating Voice step");
+    }
+    // A recorded update failure reaches the row through every branch the
+    // status judge must accept: each voice provider beside a Voice step
+    // still checking, done, or offering the setup the failure asks for.
+    const steps = [["checking", readiness(gate, { kind: "checking" }).setupVoice], ["done", gate.voiceCheck(gate.DONE, null)],
+        ["failed update", gate.voiceStep(value, facts(gate.localUpdateFailure(recorded, idle), false))]];
+    for (const option of manifest.schema.voiceProvider.options)
+        for (const [label, voice] of steps) {
+            const row = plain(gate.localVoiceStep(recorded, option.value, voice));
+            assert.equal(judge.statusWrite(manifest, {}, "localRuntime", row).ok, true,
+                "a recorded update failure under " + option.value + " beside a " + label + " Voice step: the manifest judge accepts the row");
+        }
+}
+
 // LocalTier's own functions under node, with a stand-in shell: a read that
 // answers after any change of the setting opens no run, a choice on the
 // page does, also one made before its read answered, and a choice of a
@@ -2729,6 +2813,7 @@ function verify(gate) {
     }
     verifyWordedText(gate);
     verifyHintStops(gate);
+    verifyLocalUpdate(gate);
 }
 
 // The deployed producers publish typed causes. Their presentation must keep

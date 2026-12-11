@@ -519,14 +519,17 @@ var LOCAL_FAILURES = {
     other: "The setup stopped before it finished: try again"
 };
 var LOCAL_SETUP_INFO = "Setup downloads voice models that run on this computer, so your speech stays here.";
+var UPDATE_FAILED = "Local voice update failed";
 
 // The Voice step as the page shows it, from VALUE, the step readiness,
 // voiceCheck and setupValue made, and FACTS: `provider` (voiceProvider),
 // `voice`, that provider as AccountProviders.cloudVoice gives it, null for
 // Local, `causes`, the daemon's last setup causes, `talk` (talkHint), `keys`, how
 // many keys of the provider are stored, `size`, the download size of the
-// local voice setup-local picks or "", and `failure`, the last failed local
-// setup of the tier the user wants (localFailure) or null. A done step names
+// local voice setup-local picks or "", `updating`, whether the Service
+// updates the local voice now, and `failure`, the last failed local setup of
+// the tier the user wants (localFailure), else the failed update
+// (localUpdateFailure), else null. A done step names
 // the voice and how to talk; a cloud voice without its key names the key and
 // offers Add API key; a voice that hears on this computer whose wanted tier's
 // setup failed names that tier and why, and offers Set up local voice, also
@@ -535,6 +538,7 @@ var LOCAL_SETUP_INFO = "Setup downloads voice models that run on this computer, 
 function voiceStep(value, facts) {
     var voice = facts.voice;
     var failed = facts.failure !== null && hearsLocally(facts.provider);
+    if (facts.updating === true && hearsLocally(facts.provider)) return UPDATING_VOICE;
     if (value.tone === "ok" && value.text === "Done" && !failed) return { tone: "ok", text: voice === null ? "Local voice" : voice.product, hint: facts.talk };
     var has = function (cause) { return facts.causes.indexOf(cause) !== -1; };
     // Only a cloud voice takes a key, so only its key causes name one.
@@ -544,7 +548,14 @@ function voiceStep(value, facts) {
         return facts.keys > 0 ? { tone: "warning", text: "No key chosen", hint: "Choose your " + voice.company + " key in [API key](page:vgs.jarvis/Settings/voiceAccount), or add one", action: "key" }
             : { tone: "warning", text: "No " + voice.company + " key", hint: voice.product + " needs your " + voice.company + " key", action: "key" };
     // A step another action mends, such as a missing tool, keeps it.
-    if (failed && (value.action === "setup" || value.tone === "ok")) {
+    if (failed && (value.action === "setup" || value.tone === "ok" || facts.failure.update === true && value.tone === "info")) {
+        if (facts.failure.update === true) {
+            var cause = facts.failure.cause;
+            var detail = cause === "cancelled" ? "The update was interrupted" : cause === "other" ? "The update stopped before it finished"
+                : Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, cause) ? LOCAL_FAILURES[cause] : LOCAL_FAILURES.other;
+            var hint = facts.failure.log === undefined ? detail : detail + ". " + Commons.PageReference.fileReference("Open the setup log", facts.failure.log) + ".";
+            return { tone: "warning", text: UPDATE_FAILED, action: "setup", info: LOCAL_SETUP_INFO, hint: hint };
+        }
         var reason = Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, facts.failure.cause) ? LOCAL_FAILURES[facts.failure.cause] : LOCAL_FAILURES.other;
         return { tone: "warning", text: facts.failure.text, action: "setup", info: LOCAL_SETUP_INFO,
             hint: reason + ". " + Commons.PageReference.fileReference("Open the setup log", facts.failure.log) + "." };
@@ -567,6 +578,56 @@ function localFailure(reading, wanted, ready) {
     if (typeof failure.cause !== "string" || typeof failure.log !== "string" || typeof failure.text !== "string") return null;
     if (failure.tier !== wanted || ready === wanted) return null;
     return { cause: failure.cause, log: failure.log, text: failure.text };
+}
+
+// The Service's in-place update of the ready local voice (Service.localUpdate)
+// as one tagged value: `idle`; `waiting` for the sidecar's release;
+// `running`; `checking`, until the status read after its run; `done`; or
+// `timed-out`, when no release came. Each but `idle` carries `key`, the
+// package lists' key (setup-local status `update`) it was asked for, and an
+// ended run the `cause` and `log` its keyed line named (localUpdateLine).
+var UPDATE_IDLE = { kind: "idle" };
+
+// The update state after STATE once READING, setup-local's status answer,
+// has settled, while SETUP tells whether a setup window run is running: a
+// checked run is done; a done or timed-out attempt ends once the reading asks
+// for other package lists or none, so each change of them gets one attempt;
+// an idle state asks for the release when the reading asks for an update and
+// no setup window runs. STATE itself when nothing changes.
+function localUpdateAfterRead(state, reading, setup) {
+    var key = reading !== null && typeof reading === "object" && typeof reading.update === "string" ? reading.update : null;
+    var next = state.kind === "checking" ? Object.assign({}, state, { kind: "done" }) : state;
+    if ((next.kind === "done" || next.kind === "timed-out") && next.key !== key) next = UPDATE_IDLE;
+    if (next.kind === "idle" && key !== null && !setup) return { kind: "waiting", key: key };
+    return next;
+}
+
+// The cause and log LINE, a line of setup-local update's stderr, names as
+// `jarvis-setup: update-failed=<cause>[ log=<path>]`, else null. A cause
+// the Voice step does not word reads as `other`.
+function localUpdateLine(line) {
+    var match = /^jarvis-setup: update-failed=([a-z]+)(?: log=(.+))?$/.exec(line);
+    if (match === null) return null;
+    var cause = Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, match[1]) ? match[1] : "other";
+    return match[2] === undefined ? { cause: cause } : { cause: cause, log: match[2] };
+}
+
+// The failed update of the local voice the Voice step words, as { cause,
+// log, text, update }, from READING, setup-local's status answer, and
+// STATE, the Service's update: the record the reading carries, else an
+// attempt that ended while the package lists it was for still ask for an
+// update, else null. A ready reading has none.
+function localUpdateFailure(reading, state) {
+    if (reading === null || typeof reading !== "object" || reading.tone === "ok") return null;
+    var record = reading.updateFailure;
+    if (record !== null && typeof record === "object" && typeof record.cause === "string" && typeof record.log === "string")
+        return { cause: record.cause, log: record.log, text: UPDATE_FAILED, update: true };
+    if (typeof reading.update !== "string" || reading.update !== state.key) return null;
+    if (state.kind === "timed-out") return { cause: "busy", text: UPDATE_FAILED, update: true };
+    if (state.kind !== "done") return null;
+    var failure = { cause: state.cause === undefined ? "other" : state.cause, text: UPDATE_FAILED, update: true };
+    if (state.log !== undefined) failure.log = state.log;
+    return failure;
 }
 
 // Whether the user's choice on the Jarvis page of AFTER as the Voice
@@ -596,6 +657,10 @@ var LOADING = { tone: "info", text: "Loading", action: false };
 // sidecar for it (ChainedEngine.localSetup) and starts it once the setup
 // window closes.
 var SETTING_UP = { tone: "info", text: "Setting up", action: false };
+// The Voice step while the Service updates the local voice in place. The
+// step declares named actions alone, so the value carries none: the
+// manifest judge refuses a boolean on it.
+var UPDATING_VOICE = { tone: "info", text: "Updating local voice" };
 // The Voice step's word while the cloud voice's provider refused its key,
 // which the bar widget tells from the step (WidgetView.unconfiguredText).
 var KEY_REFUSED = "Key refused";
@@ -1275,9 +1340,14 @@ var LOCAL_VOICE_UNUSED = "Not used with the voice you chose in [Provider](page:v
 function localVoiceStep(value, provider, voice) {
     var reading = noAction(value);
     delete reading.failure;
+    delete reading.update;
+    delete reading.updateFailure;
+    if (voice.text === UPDATING_VOICE.text) reading = noAction(UPDATING_VOICE);
     if (voice.action === "setup") {
         if (value.tone === "ok") return reading;
         var row = { tone: "info", text: value.text };
+        // A failed update the Service saw leaves the reading asking for one.
+        if (voice.text === UPDATE_FAILED) row.text = UPDATE_FAILED;
         var lines = (value.lines || []).concat(value.action === true && value.hint === undefined ? [LOCAL_VOICE_NEEDED] : []);
         if (lines.length > 0) row.lines = lines;
         if (value.hint !== undefined) row.hint = value.hint;
