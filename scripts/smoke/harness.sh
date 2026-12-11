@@ -618,10 +618,8 @@ if ! wayland_protocols="$(pkg-config --variable=pkgdatadir wayland-protocols)" |
   exit 77
 fi
 build_helper sink sink "$repo/scripts/smoke/sink/sink.c" "$repo/scripts/smoke/toplevel/xdg-shell.xml" "$wayland_protocols/stable/linux-dmabuf/linux-dmabuf-v1.xml" wayland-server egl gbm libdrm
-render_node=""
-for candidate in /dev/dri/renderD*; do
-  [[ -c $candidate ]] && { render_node="$candidate"; break; }
-done
+source "$repo/scripts/smoke/render-node.sh"
+read_render_node
 if [[ -z $render_node ]]; then
   printf 'qml-smoke: status=not-measured missing=render-node\n'
   exit 77

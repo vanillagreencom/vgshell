@@ -92,10 +92,16 @@
 # every run holds /tmp/.vgshell-qml-unit-xvfb.lock with flock for its whole
 # xvfb-run call, and a missing flock is not measured like a missing Xvfb.
 #
+# The shader tests draw with software GL, which aborts where no render
+# node is visible, as in a confined lane. The run reads the node as the
+# nested sandbox does, through scripts/smoke/render-node.sh. With none, it
+# starts no shader test and no Xvfb, runs the rest and prints once:
+#   qml-unit: status=not-measured missing=render-node
+#
 # QML_UNIT_RUNNER names the qmltestrunner binary; unset, the one on PATH
 # or under /usr/lib/qt6/bin is used. Exit 0 when every test passed, 1 when
 # one failed, logged an unexpected line or could not load, 2 on a refusal,
-# 77 when no runner was found:
+# 77 when no runner was found or, with no other failure, no render node:
 #   qml-unit: status=not-measured missing=qmltestrunner
 # loads: scripts/qml-tests/stand-ins/* -- the runner copies every stand-in it lists
 set -euo pipefail
@@ -389,17 +395,30 @@ sys.exit(status)
 PY
 }
 
+source "$repo/scripts/smoke/render-node.sh"
+read_render_node
+
 # Every test file runs in its own process, so a file that fails to load
 # names itself, and one file's singleton state never reaches another.
 status=0
+unmeasured=false
 for file in "${files[@]}"; do
+  shader=false
+  case ${file##*/} in
+    tst_notification_scroll.qml|tst_notification_tray.qml|tst_scroll.qml|tst_settings_window_height.qml|tst_radialbackdrop.qml|tst_jarvis_plates.qml|tst_glasssurface.qml) shader=true ;;
+  esac
+  if [[ $shader == true && -z $render_node ]]; then
+    [[ $unmeasured == true ]] || echo "qml-unit: status=not-measured missing=render-node"
+    unmeasured=true
+    continue
+  fi
   echo "== $(basename -- "$file")"
   file_status=0
   judge_bare_wait "$file" || file_status=1
   render_command=(env -i)
   render_environment=()
   platform_environment=(QT_QPA_PLATFORM="offscreen:configfile=$root/screens.json" QT_SCREEN_SCALE_FACTORS="one=1;two=2")
-  if [[ ${file##*/} == tst_notification_scroll.qml || ${file##*/} == tst_notification_tray.qml || ${file##*/} == tst_scroll.qml || ${file##*/} == tst_settings_window_height.qml || ${file##*/} == tst_radialbackdrop.qml || ${file##*/} == tst_jarvis_plates.qml || ${file##*/} == tst_glasssurface.qml ]]; then
+  if [[ $shader == true ]]; then
     # Offscreen defaults to Qt's Software renderer, which cannot paint
     # MultiEffect. An isolated X display supplies a software OpenGL
     # context for these shader tests. xvfb-run owns its auth file and
@@ -455,5 +474,6 @@ for file in "${files[@]}"; do
     echo "qml-unit: failed file=$(basename -- "$file") status=$file_status"
   fi
 done
+[[ $status -eq 0 && $unmeasured == true ]] && exit 77
 [[ $status -eq 0 ]] && echo "qml-unit: ok files=${#files[@]}"
 exit "$status"

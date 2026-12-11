@@ -8,7 +8,9 @@
 # lock fails. One row requires every qmltestrunner start, offscreen and
 # shader, to get the QV4_ Env pragmas of shell/shell.qml, which a copy of
 # the runner that does not apply them fails, and an Env pragma with no `=`
-# to be refused. The final count requires no qml-unit.* folder in the
+# to be refused. One row hides /dev/dri under bubblewrap and requires the
+# runner to start no xvfb-run, still start the offscreen test and exit 77
+# with one render-node line. The final count requires no qml-unit.* folder in the
 # world's TMPDIR; a copy without its exit trap leaves one under a case's
 # own TMPDIR.
 #
@@ -161,6 +163,29 @@ PY
   done
 }
 
+# A shader test and an offscreen test where no render node is visible: the
+# shader test starts no xvfb-run, the offscreen one still runs, and the run
+# is not a pass. A tmpfs over /dev/dri hides every node the host has.
+no_render_node_case() {
+  local dir="$tmp/no-render-node" status=0 out starts
+  mkdir -p -- "$dir/bin" "$dir/tests"
+  printf '#!/bin/sh\necho "xvfb-run" >>"%s/starts"\n' "$dir" >"$dir/bin/xvfb-run"
+  printf '#!/bin/sh\n' | tee "$dir/bin/Xvfb" >"$dir/bin/xauth"
+  printf '#!/bin/sh\necho "qmltestrunner" >>"%s/starts"\n' "$dir" >"$dir/runner"
+  chmod +x "$dir/bin/xvfb-run" "$dir/bin/Xvfb" "$dir/bin/xauth" "$dir/runner"
+  printf 'import QtTest\nTestCase { name: "plain" }\n' | tee "$dir/tests/tst_plain.qml" >"$dir/tests/tst_notification_scroll.qml"
+  out="$(PATH="$dir/bin:$PATH" QML_UNIT_RUNNER="$dir/runner" bwrap --dev-bind / / --tmpfs /dev/dri -- \
+    "$runner" --tests "$repo/scripts/qml-tests" "$dir/tests/tst_notification_scroll.qml" "$dir/tests/tst_plain.qml" 2>&1)" || status=$?
+  starts="$(cat -- "$dir/starts" 2>/dev/null)" || starts=""
+  if [[ $status -eq 77 && $starts == qmltestrunner ]] \
+    && [[ $(grep -cFx -- 'qml-unit: status=not-measured missing=render-node' <<<"$out") -eq 1 ]]; then
+    ok "with no render node the shader test starts no display and the run is not a pass"
+  else
+    fail "no render node: exit $status, starts [${starts//$'\n'/ }], want 77 and [qmltestrunner]"
+    printf '%s\n' "$out" | tail -n 5
+  fi
+}
+
 cleanup_case() {
   local dir="$tmp/cleanup" tree="$tmp/cleanup/tree" count status=0
   mkdir -p -- "$dir/tmp" "$tree/scripts"
@@ -278,6 +303,7 @@ run_case() { # KIND [INDEX]
       if out="$("$runner" --nope 2>&1)"; then fail "an unknown argument passed"; elif [[ $out == "qml-unit: refused: argument=--nope" ]]; then ok "an unknown argument is refused"; else fail "an unknown argument: got $out"; fi ;;
     xvfb-lock) xvfb_lock_case ;;
     cleanup) cleanup_case ;;
+    no-render-node) no_render_node_case ;;
     gc-mode) gc_mode_case ;;
     log) log_case "$2" ;;
     *) fail "test-qml-unit: case=$1 unknown" ;;
@@ -319,7 +345,7 @@ run_cases() {
   done
 }
 
-cases=(missing-runner unknown-argument xvfb-lock gc-mode cleanup)
+cases=(missing-runner unknown-argument xvfb-lock gc-mode cleanup no-render-node)
 for index in "${!logs[@]}"; do cases+=("log $index"); done
 run_cases
 
