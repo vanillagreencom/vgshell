@@ -16,7 +16,11 @@ Scope {
 
     // Ids open now, the Variants model, replaced whole on every change.
     property var openIds: []
-    // id -> { payloadJson, anchor, screen, presentation }: each summon's intent.
+    // id -> { payloadJson, anchor, screen, presentation, zone }: each
+    // summon's intent. `zone` is the bar section the opening summon's
+    // payload names (PluginLogic.summonZone), kept while the surface stays
+    // open, so a later summon that hands it a new payload leaves it where
+    // it opened.
     property var requests: ({})
     // id -> the built instance, set when its slot builds.
     property var instances: ({})
@@ -80,6 +84,7 @@ Scope {
             anchored: anchored,
             presentation: presentation,
             screen: screen,
+            zone: PluginLogic.summonZone(payloadJson),
             returnFocus: origin && origin.returnFocus ? origin.returnFocus : null,
             returnFocusWasVisual: !!(origin && origin.returnFocusWasVisual)
         };

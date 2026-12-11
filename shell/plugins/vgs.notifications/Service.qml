@@ -18,9 +18,10 @@ Item {
     // seconds; the manifest's default and the schema's bounds make it a
     // number from 2 to 30.
     readonly property int normalLifetime: shell === null ? 0 : shell.settings.duration * 1000
-    // Where every screen's stack and the inbox sit, the `placement`
-    // setting, which the core reads too to place the inbox
-    // (NotificationLogic.placementEdges).
+    // Where every screen's stack and the inbox SUPER+N opens sit, the
+    // `placement` setting, which the core reads too to place that inbox
+    // (NotificationLogic.placementEdges); the bell's inbox sits under the
+    // bell's bar section (Widget.qml).
     readonly property string placement: shell === null ? "" : shell.settings.placement
     onPlacementChanged: {
         const edges = Logic.placementEdges(placement);
@@ -1029,9 +1030,13 @@ Item {
     }
 
 
+    // SUPER+N and the `inbox` handler: the summon host's toggle opens or
+    // closes the inbox from the host's own state, and the inbox opens where
+    // the `placement` setting puts it.
     function togglePanel() {
-        if (panelOpen) return closePanel();
-        return showPanel("inbox");
+        const reply = shell.surfaces.toggle("panel", JSON.stringify({ mode: "inbox" }));
+        if (reply !== "ok") console.warn("notifications: panel " + reply);
+        return reply;
     }
 
     function showPanel(mode) {

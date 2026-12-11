@@ -9,7 +9,9 @@ import "AccountProviders.js" as Providers
 // ready, listening, working, speaking, muted and problem. The tooltip
 // names the current status. A click,
 // Space (which the button turns into a click), Return and keypad Enter
-// call the service's `console` IPC handler, which opens the console.
+// call the service's `console-toggle` IPC handler, which opens the
+// console at a shown reply card's answer and otherwise opens or closes it
+// (Service.toggleConsole).
 // The bar menu exposes the call controls and its own Settings route.
 // While the reply card shows, the J's tooltip stays closed, and the card's
 // box is this widget's `cover`.
@@ -55,9 +57,9 @@ BarWidget {
         }
     }
 
-    // Open the console through the service; answers the handler's reply.
+    // Open or close the console; answers the handler's reply.
     function openConsole() {
-        const reply = shell.ipc.call("console", "");
+        const reply = shell.ipc.call("console-toggle", "");
         if (reply !== "ok") console.warn("jarvis widget: console " + reply);
         return reply;
     }

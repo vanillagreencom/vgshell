@@ -38,7 +38,6 @@
     "notifications": ["service", "panel"],
     "notify": ["service", "panel"],
     "shortcut": ["service", "panel"],
-    "surfaces": ["service", "panel"],
     "tui": ["service", "panel"],
     "secrets": ["service", "panel"],
     "sounds": ["service", "panel"],

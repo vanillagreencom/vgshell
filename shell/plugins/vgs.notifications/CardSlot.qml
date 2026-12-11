@@ -157,7 +157,11 @@ Item {
         caption: slot.refusal !== "" ? slot.refusal
             : slot.service !== null && slot.leaving === "" ? slot.service.rowCaption(slot.key) : ""
         orb: slot.orbness * slot.orbness
-        edgeVisible: slot.hover > 0 || (slot.service !== null && !slot.service.panelOpen)
+        // A toast lights from the moment it arrives on screen. Under the
+        // open inbox its stack hides (Stack.qml), and a hidden glass runs
+        // no light (GlassSurface.lightsRunning reads `visible`), so the
+        // rule reads no panel state.
+        edgeVisible: true
         edgeSpin: slot.look.edge.spin * slot.orbness
         edgeBoost: 1 + slot.look.edge.orbBoost * slot.orbness + slot.look.edge.hoverBoost * slot.hover
         onHoverRequested: (key, on) => {

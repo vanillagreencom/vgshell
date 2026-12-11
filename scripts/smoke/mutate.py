@@ -1595,8 +1595,8 @@ MUTATIONS = {
             "listScroll.flickable.layer.enabled = !hovered", "id", "pointer",
         ),
         AddBinding(
-            "shell/plugins/vgs.notifications/Panel.qml", "Column", "onActiveFocusChanged",
-            "listScroll.flickable.layer.enabled = !activeFocus", "focus", "list",
+            "shell/plugins/vgs.notifications/Panel.qml", "T.Control", "onActiveFocusChanged",
+            "listScroll.flickable.layer.enabled = !activeFocus", "focus", "listFocus",
         ),
     ),
     "notifications-panel-events": (

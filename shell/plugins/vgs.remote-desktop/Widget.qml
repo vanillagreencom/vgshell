@@ -6,7 +6,8 @@ import "Remote.js" as Remote
 // The red remote session indicator, after Omarchy's RemoteSession.qml,
 // with who is viewing on hover. Idle, it draws nothing and takes no room.
 // A click opens System Settings › Remote desktop, the keyboard path, since
-// the bar takes no keyboard focus.
+// the bar takes no keyboard focus, and closes it again while that page
+// shows, through the shell's surface toggle.
 BarWidget {
     id: widget
 
@@ -27,7 +28,7 @@ BarWidget {
         tooltip: widget.tip.title
         tooltipDetails: widget.tip.details
         onClicked: {
-            const reply = widget.shell.surfaces.summon("pane", "{}");
+            const reply = widget.shell.surfaces.toggle("pane", "{}");
             if (reply !== "ok") console.warn("remote-desktop widget: pane " + reply);
         }
     }

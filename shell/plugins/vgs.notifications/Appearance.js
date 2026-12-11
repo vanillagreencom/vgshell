@@ -23,6 +23,23 @@ function wait(value) { return number(value, 0, 10000); }
 function curve(x1, y1, x2, y2) { return { x1: share(x1), y1: share(y1), x2: share(x2), y2: share(y2) }; }
 function ink(alpha) { return color("alpha({text.foreground}, " + alpha + ")"); }
 
+// The visible gap between a notification and each screen edge its
+// placement puts it at, the same at the top, the bottom and the sides: the
+// stack's edge gap plus the gap a card keeps beside it. The banners
+// (Stack.qml) and the inbox (Panel.qml) stand their cards this far in.
+function edgeGap(look) { return look.stack.edge + look.card.gap; }
+
+// How far a card column's box (CardScroll) stands from a screen edge so
+// its nearest card stands edgeGap from it: at a side, less the shadow room
+// the box keeps beside its cards (stack.pad); at the foot, less the gap
+// the last card keeps under it and the scroll tail. Negative where that
+// room hangs past the edge. The banners (Stack.qml) and the inbox
+// (Panel.qml) place their boxes by it.
+function cardInsets(look) {
+    var gap = edgeGap(look);
+    return { side: gap - look.stack.pad, bottom: gap - look.card.gap - look.stack.tail };
+}
+
 var TOKENS = {
     // The theme's accent replaces this default. It colours a notice's page
     // link.

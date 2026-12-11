@@ -6882,28 +6882,64 @@ function layerCatchesOutside(kind) {
     return !capturesOverlayKeyboard(kind, false);
 }
 
+// The bar sections a summon's payload names as `zone`, and where each
+// places a panel or menu with no item anchor: at the top of its screen on
+// the side of the bar the summoning widget sits in.
+var ZONE_PLACEMENTS = { left: "top-left", center: "top", right: "top-right" };
+
+// The `zone` a summon's PAYLOAD_JSON names, as given, or "" when it names
+// none. The payload is the plugin's own JSON; one that does not parse as
+// an object names no zone, and surfacePlacement judges the value.
+function summonZone(payloadJson) {
+    var payload;
+    try {
+        payload = JSON.parse(String(payloadJson));
+    } catch (e) {
+        return "";
+    }
+    return isPlainObject(payload) && payload.zone !== undefined ? payload.zone : "";
+}
+
 // Layer placement for a summon without an item anchor. Popups delegate
-// anchored placement to the compositor. Unknown user placement falls back
-// to center and returns an error for the host to report. A centred panel or
+// anchored placement to the compositor. ZONE, a summon's bar section
+// (summonZone), places by ZONE_PLACEMENTS in place of the `placement`
+// setting. Unknown user placement or zone falls back to the setting or
+// center and returns an error for the host to report. A centred panel or
 // menu ignores reserved space, so it sits on the middle of the whole
-// monitor; every other placement keeps clear of it.
-function surfacePlacement(kind, settings, gap) {
+// monitor; every other placement keeps clear of it. GAP is the host's
+// margin at each placed edge; INSETS, { top, bottom, side } in pixels,
+// replaces it for a plugin that keeps its own room at the screen edges,
+// and may be negative where that room hangs off the screen.
+function surfacePlacement(kind, settings, gap, zone, insets) {
     var zero = { top: 0, bottom: 0, left: 0, right: 0 };
     var layer = kind === "panel" ? "top" : "overlay";
     if (kind === "overlay")
         return { anchors: { top: true, bottom: true, left: true, right: true }, margins: zero, exclusion: "ignore", layer: layer, placement: "fill", error: "" };
+    var errors = [];
+    var zoned = zone !== undefined && zone !== "";
+    if (zoned && !(typeof zone === "string" && hasOwn(ZONE_PLACEMENTS, zone))) {
+        errors.push("zone=" + JSON.stringify(zone) + " unknown");
+        zoned = false;
+    }
     var asked = isPlainObject(settings) ? settings.placement : undefined;
     var known = asked === undefined || PLACEMENTS.indexOf(asked) !== -1;
-    var placement = asked !== undefined && known ? asked : "center";
+    if (!zoned && !known) errors.push("placement=" + JSON.stringify(asked) + " unknown");
+    var placement = zoned ? ZONE_PLACEMENTS[zone] : asked !== undefined && known ? asked : "center";
+    var room = { top: gap, bottom: gap, side: gap };
+    if (insets !== undefined) {
+        var whole = isPlainObject(insets) && ["top", "bottom", "side"].every(function (key) { return typeof insets[key] === "number" && isFinite(insets[key]); });
+        if (whole) room = insets;
+        else errors.push("edgeInsets=" + JSON.stringify(insets) + " want { top, bottom, side } numbers");
+    }
     var anchors = { top: false, bottom: false, left: false, right: false };
     var margins = { top: 0, bottom: 0, left: 0, right: 0 };
     var parts = placement.split("-");
     parts.forEach(function (edge) {
         if (edge === "center") return;
         anchors[edge] = true;
-        margins[edge] = gap;
+        margins[edge] = edge === "left" || edge === "right" ? room.side : room[edge];
     });
-    return { anchors: anchors, margins: margins, exclusion: placement === "center" ? "ignore" : "normal", layer: layer, placement: placement, error: known ? "" : "placement=" + JSON.stringify(asked) + " unknown" };
+    return { anchors: anchors, margins: margins, exclusion: placement === "center" ? "ignore" : "normal", layer: layer, placement: placement, error: errors.join(" ") };
 }
 
 // The longest idle watch the `idle` capability takes, one day in seconds.

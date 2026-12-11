@@ -35,10 +35,13 @@ Item {
     transform: Translate { y: header.shown ? 0 : -header.look.header.drop }
     Behavior on opacity { Anim { duration: header.look.motion.duration.medium1; curve: header.look.motion.curve.standard } }
 
+    // The header is no notification: it shows no edge light, so an inbox
+    // just opened lights nothing until the pointer or the keys pick a card.
     GlassSurface {
         anchors.fill: parent
         surface: "notifications"
         radius: header.look.radius.card
+        edgeShown: false
     }
 
     Column {

@@ -10,7 +10,7 @@ import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // The Jarvis bar widget: the icon and tone it draws for the status values a
 // stand-in `shell` hands it, that a click, Space, Return and keypad Enter
-// each make exactly one `console` call through `shell.ipc`, and that the
+// each make exactly one `console-toggle` call through `shell.ipc`, and that the
 // right-click menu holds the Jarvis menu, each entry making one call of its
 // intent's handler or opening its page. The bar
 // layer takes no keyboard focus in the live shell, so this test is where
@@ -251,10 +251,10 @@ Item {
             compare(button().count, consoleCount === undefined ? "" : String(consoleCount), "the console's Needs you says the same number");
         }
 
-        function test_a_click_calls_console_once() {
+        function test_a_click_calls_console_toggle_once() {
             verify(typeof root.handlers["compose-draft"] === "function", "the real Console registers its draft receiver");
             mouseClick(button());
-            compare(JSON.stringify(root.calls), '[["console",""]]');
+            compare(JSON.stringify(root.calls), '[["console-toggle",""]]');
         }
 
         function test_bar_key_hints_opens_the_keys_section() {
@@ -428,13 +428,13 @@ Item {
             menu.close();
         }
 
-        function test_space_return_and_enter_each_call_console_once() {
+        function test_space_return_and_enter_each_call_console_toggle_once() {
             for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
                 root.calls = [];
                 button().forceActiveFocus();
                 verify(button().activeFocus, "the button holds focus");
                 keyClick(key);
-                compare(JSON.stringify(root.calls), '[["console",""]]', "key " + key);
+                compare(JSON.stringify(root.calls), '[["console-toggle",""]]', "key " + key);
             }
         }
 

@@ -7,9 +7,10 @@ import "NotificationLogic.js" as Logic
 // service publishes as `bell`, drawn as NotificationLogic.bellView and
 // bellCount say. Until the service's first publish it draws the plain bell
 // with no count, and its name claims no state. A click opens or closes the
-// inbox through the service's `inbox` handler, the one SUPER+N runs, so the
-// inbox opens where the placement setting puts it. The bar takes no
-// keyboard focus: SUPER+N is the keyboard path.
+// inbox through the summon host's toggle, which decides from the host's
+// own state, on the bell's screen at the top on the side of the bar the
+// bell sits in, its section (`zone`, PluginLogic.surfacePlacement). The
+// bar takes no keyboard focus: SUPER+N is the keyboard path.
 BarWidget {
     id: widget
 
@@ -21,9 +22,15 @@ BarWidget {
     implicitWidth: button.implicitWidth
     implicitHeight: barSize
 
-    // Open or close the inbox; answers the service's reply.
+    // The bar section the bell sits in: the core parents a placed widget
+    // to its bar's section container (vgs-plugin api.md, `leftSection`,
+    // `centerSection`, `rightSection`); "" while a drag holds it on the bar.
+    readonly property string zone: bar === null || parent === null ? ""
+        : parent === bar.leftSection ? "left" : parent === bar.centerSection ? "center" : parent === bar.rightSection ? "right" : ""
+
+    // Open or close the inbox; answers the host's reply.
     function toggle() {
-        const reply = shell.ipc.call("inbox", "");
+        const reply = shell.surfaces.toggle("panel", JSON.stringify({ mode: "inbox", zone: zone }));
         if (reply !== "ok") console.warn("notifications widget: inbox " + reply);
         return reply;
     }
