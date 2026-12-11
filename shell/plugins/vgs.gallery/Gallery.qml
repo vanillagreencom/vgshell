@@ -1036,7 +1036,7 @@ Item {
                             header: [ TextField { id: sidePanelSearch; variant: "search"; leadingIcon: "search"; placeholderText: "Search"; width: sidePanelPane.headerWidth } ]
                             Repeater {
                                 model: [{ title: "Morning sync", detail: "Today" }, { title: "Theme update", detail: "This week" }, { title: "Backup check", detail: "Earlier" }]
-                                ContentRow { required property var modelData; width: parent.width; text: modelData.title; secondary: modelData.detail }
+                                ContentRow { required property var modelData; width: sidePanelPane.contentWidth; text: modelData.title; secondary: modelData.detail }
                             }
                             Button { id: sidePanelConfirm; text: "Confirm…"; variant: "secondary"; onClicked: { sidePanelFrame.confirming = true; sidePanelDialog.takeFocus(); } }
                         }
