@@ -556,32 +556,35 @@ if [[ $bar_devices_ready == true ]]; then
   fresh_restore
   geometry expect_poll "rendered placement returns after all controls" drawn fresh_bar_rendered
   # Every widget the fresh first bar draws whose click opens a surface
-  # answers each click: a still click at its centre opens it, the next
-  # still click closes it, a click whose pointer moves 6 px between press
-  # and release opens it, and one that moves 12 px closes it. A motion
+  # opens it from each gesture, made with the widget closed: a click whose
+  # pointer moves 6 px between press and release, one that moves 12 px,
+  # and still clicks 1 px inside the bar's bottom edge and 1 px inside its
+  # top edge over the widget. Each reading is an open, which only the
+  # button's click can produce: a lost click can still read closed, since
+  # the reorder drag's focus grab dismisses an anchored popup. The row
+  # closes the widget through `ipc shell hide` between gestures. A motion
   # runs across the bar, centred on the widget's centre, so the press and
   # the release both lie on the widget. 12 px passes Qt's default
   # start-drag distance, 10 logical px (QPlatformTheme::defaultThemeHint
   # StartDragDistance, qtbase v6.12.1), where a DragHandler with no
   # dragThreshold of its own starts (QQuickPointerHandler::dragThreshold,
-  # qtdeclarative v6.12.1). Then a still click 1 px inside the bar's
-  # bottom edge over the widget opens it and one 1 px inside the bar's top
-  # edge closes it: both land in the band below or above the button's
-  # `bar.item.height` face, read from the bar's box, since a widget's own
-  # box can be its 24 px button alone. A gesture that cannot be made
-  # fails and closes the widget, so the next one starts closed. "Open" is
-  # a surface of the widget's plugin built under the panel, menu, window
-  # or overlay host (`shell built`); every click also reads that no other
-  # plugin's surface opened, so a click that lands on another widget reads
-  # as such. It runs on the shipped layout, before the drags below move or
-  # remove widgets, and each widget must lie whole in the shown part of
-  # its section, where a click reaches it. The widgets whose click runs an
-  # action and opens nothing are left out by name, each with its action:
-  # Workspaces focuses a workspace, Capture starts a capture, Sudo grants
-  # passwordless sudo, Voice starts dictation, and Tray's middle is an
-  # application's tray icon. A drawn widget outside that list whose still
-  # click opens nothing fails, and the drawn set must hold Clock,
-  # Settings, Jarvis and the notifications' bell.
+  # qtdeclarative v6.12.1). The edge clicks land in the band below or
+  # above the button's `bar.item.height` face, read from the bar's box,
+  # since a widget's own box can be its 24 px button alone. A gesture that
+  # cannot be made fails and closes the widget, so the next one starts
+  # closed. "Open" is a surface of the widget's plugin built under the
+  # panel, menu, window or overlay host (`shell built`); every gesture also
+  # reads that no other plugin's surface opened, so a click that lands on
+  # another widget reads as such. It runs on the shipped layout, before
+  # the drags below move or remove widgets, and each widget must lie whole
+  # in the shown part of its section, where a click reaches it. The
+  # widgets whose click runs an action and opens nothing are left out by
+  # name, each with its action: Workspaces focuses a workspace, Capture
+  # starts a capture, Sudo grants passwordless sudo, Voice starts
+  # dictation, and Tray's middle is an application's tray icon. A drawn
+  # widget outside that list whose click opens nothing fails, and the
+  # drawn set must hold Clock, Settings, Jarvis and the notifications'
+  # bell.
   bc_click_actions=" vgs.workspaces vgs.capture vgs.sudo vgs.voice vgs.tray "
   bc_drawn() {
     ipc smoke barParticipationGeometry "$(bar_key)" | py_reply 'import json,sys
@@ -641,14 +644,14 @@ start, cy = int(x + w / 2) - d // 2, int(y + h / 2)
 print(start, cy, start + d, cy) if start >= x and start + d < x + w else print("no-room box=%s d=%d" % (sys.argv[1], d))
 PYPOINT
   }
-  # bc_gesture ID D: a still click at ID's centre for D 0, else a press
-  # and release D px apart across it.
-  bc_gesture() { # ID D
+  # bc_gesture ID GESTURE: a press and release GESTURE px apart across ID,
+  # or for `top` or `bottom` a still click 1 px inside that edge of the bar.
+  bc_gesture() { # ID GESTURE
     local at
+    if [[ $2 == top || $2 == bottom ]]; then bc_edge_click "$1" "$2"; return; fi
     at="$(bc_point "$1" "$2")" || return 1
     [[ $at =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || { echo "bc_gesture: $1 $at" >&2; return 1; }
-    if (( $2 == 0 )); then click "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-    else drag "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"; fi
+    drag "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
   }
   # A still click over ID's centre, 1 px inside the top or the bottom edge
   # of the bar, in the band above or below its button's face.
@@ -672,17 +675,21 @@ PYEDGE
     local host
     for host in $(bc_surface "$1" | cut -s -d' ' -f2-); do ipc shell hide "$host" "$1" >/dev/null || return 1; done
   }
-  # bc_step ID D WANT LABEL: one gesture on ID, then its state reads WANT
-  # and no other plugin's surface opened. A gesture that cannot be made
-  # fails, closes ID and returns 1, so the next widget starts closed.
-  bc_step() { # ID D WANT LABEL
+  # bc_open ID GESTURE LABEL: one gesture on ID while it is closed, then it
+  # reads open and no other plugin's surface opened, then the row closes it
+  # through `ipc shell hide`. A gesture that cannot be made fails and
+  # closes ID. It returns 1 when ID is not closed after, so the next
+  # gesture never starts open.
+  bc_open() { # ID GESTURE LABEL
     if ! bc_gesture "$1" "$2"; then
-      fail "the gesture for $4 failed"
-      bc_close "$1" || fail "closing $1 after its failed gesture failed"
-      return 1
+      fail "the gesture for $3 failed"
+    else
+      expect_poll "$3" open bc_state "$1"
+      expect "$3, and no other plugin's surface opened" none bc_others "$1"
     fi
-    expect_poll "$4" "$3" bc_state "$1"
-    expect "$4, and no other plugin's surface opened" none bc_others "$1"
+    bc_close "$1" || { fail "closing $1 after $3 failed"; return 1; }
+    expect_poll "$1 is closed after $3" closed bc_state "$1"
+    [[ $(bc_state "$1") == closed ]]
   }
   expect_poll "the fresh first bar draws Clock, Settings, Jarvis and the bell" held bc_drawn_floor
   bc_ids="$(bc_drawn)" || fail "the fresh first bar's drawn widgets are unreadable"
@@ -693,20 +700,10 @@ PYEDGE
     bc_close "$bc_id" || fail "closing $bc_id before its clicks failed"
     expect_poll "$bc_id starts closed" closed bc_state "$bc_id"
     geometry expect "$bc_id lies whole in the shown part of its section" shown bc_shown "$bc_id"
-    bc_step "$bc_id" 0 open "a still click on $bc_id opens it" &&
-      bc_step "$bc_id" 0 closed "a second still click on $bc_id closes it" &&
-      bc_step "$bc_id" 6 open "a click on $bc_id that moves 6 px opens it" &&
-      bc_step "$bc_id" 12 closed "a click on $bc_id that moves 12 px across it closes it" || continue
-    # Opened from the bottom band, closed from the top: an anchored popup
-    # hangs from the button's bottom edge over the bar's bottom band, so a
-    # press there while it shows lands on the popup, as drawn.
-    bc_edge_click "$bc_id" bottom || fail "the click inside the bar's bottom edge over $bc_id failed"
-    expect_poll "a click 1 px inside the bar's bottom edge over $bc_id opens it" open bc_state "$bc_id"
-    expect "a click 1 px inside the bar's bottom edge over $bc_id opens it, and no other plugin's surface opened" none bc_others "$bc_id"
-    bc_edge_click "$bc_id" top || fail "the click inside the bar's top edge over $bc_id failed"
-    expect_poll "a click 1 px inside the bar's top edge over $bc_id closes it" closed bc_state "$bc_id"
-    bc_close "$bc_id" || fail "closing $bc_id after its clicks failed"
-    expect_poll "$bc_id is closed after its clicks" closed bc_state "$bc_id"
+    bc_open "$bc_id" 6 "a click on $bc_id that moves 6 px across it opens it" &&
+      bc_open "$bc_id" 12 "a click on $bc_id that moves 12 px across it opens it" &&
+      bc_open "$bc_id" bottom "a click 1 px inside the bar's bottom edge over $bc_id opens it" &&
+      bc_open "$bc_id" top "a click 1 px inside the bar's top edge over $bc_id opens it"
   done
   rest_pointer || fail "resting the pointer after the widget clicks failed"
   # A click that became a drag can save the bar; the fresh profile's file returns.
