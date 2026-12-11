@@ -364,6 +364,10 @@ expect "a second console key press keeps one Jarvis window" 1 jarvis_console_cli
 expect_poll "the console text field has focus" true jarvis_console_composer_focused
 jarvis_asks_contract_check
 jarvis_asks_ui_path
+# Closing Needs you gives the keys back to the header icon that opened it
+# (SidePanel), so a click puts them in the message box.
+click_item window:Jarvis window vgs.jarvis TextArea "" || fail "reaching the message box after Needs you failed"
+expect_poll "Chat has composer focus after Needs you closes" true jarvis_console_composer_focused
 say_before="$(jarvis_console_say_count)"
 type_keys "typed from console" || fail "typing into the console failed"
 type_keys -k Return || fail "pressing Enter in the console failed"

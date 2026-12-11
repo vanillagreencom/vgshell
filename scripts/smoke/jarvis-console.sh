@@ -253,7 +253,10 @@ jarvis_asks_button_reason() { # LABEL
 jarvis_asks_ui_path() {
   jarvis_console_view needs || fail "opening Needs you failed"
   expect_poll "Needs you shares the canonical bar count" 3 jarvis_asks_badge
-  expect_poll "Needs you shares the canonical header count" 3 jarvis_asks_needs_count
+  # The contract check's accepted Reply to the briefing ask stays in the
+  # service's answered record, which outlives a page and the console
+  # window, so the header leaves that ask out of the bar's count.
+  expect_poll "the header count leaves out the ask already replied to" 2 jarvis_asks_needs_count
   jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the original ask's Reply failed"
   expect_poll "Reply gives its editor keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
   expect "an empty reply explains why Send reply is unavailable" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
