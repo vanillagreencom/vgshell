@@ -441,9 +441,11 @@ Singleton {
         const holder = root.panesHolderId();
         if (holder === "") return "refused: panes=no-holder";
         if (verb === "hide") return Plugins.currentPaneId() === id ? Plugins.route("hide", "window", holder, "", null) : "ok";
-        if (verb === "toggle" && Plugins.currentPaneId() === id) return Plugins.route("hide", "window", holder, "", null);
         const payload = panePayload(id, payloadJson);
         if (!payload.ok) return payload.answer;
+        // A toggle of the page the holder shows is the holder window's own
+        // toggle: it hides the window in front and raises a buried one.
+        if (verb === "toggle" && Plugins.currentPaneId() === id) return Plugins.route("toggle", "window", holder, payload.payloadJson, origin);
         return Plugins.route("summon", "window", holder, payload.payloadJson, origin);
     }
 

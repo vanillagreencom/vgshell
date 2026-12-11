@@ -6389,7 +6389,6 @@ Scope {
         if (reading.first >= 0) { reading.frames.push(elapsed); return; }
         const pending = [view.contentItem];
         let visible = 0, built = 0, bottom = -Infinity, pendingCards = false;
-        let firstFace = null, firstTop = Infinity;
         while (pending.length > 0) {
             const slot = pending.pop();
             const children = Array.from(slot.children || []);
@@ -6416,10 +6415,6 @@ Scope {
             if (slot.height <= 0 || top >= view.height || top + slot.height <= 0) continue;
             ++visible;
             bottom = Math.max(bottom, top + slot.height);
-            if (face.visible && face.opacity > 0 && top < firstTop) {
-                firstFace = face;
-                firstTop = top;
-            }
         }
         if (pendingCards || visible === 0 || bottom < view.height) return;
         reading.modelRows = panel.rows.length;
@@ -6431,14 +6426,7 @@ Scope {
             reading.firstVisible = visible;
             reading.firstContentHeight = view.contentHeight;
             reading.retained = reading.operation === "open" || keptFace === find(panel, "CardFace");
-            const edge = find(firstFace, "GlassSurface");
-            // GlassSurface's paced Timer keeps its previous tick in last.
-            // Read the timer on the first visible card that made this frame.
-            // https://doc.qt.io/qt-6/qml-qtqml-timer.html#running-prop
-            const edgeClock = edge === null ? undefined : Array.from(edge.data).find(child => typeof child.last === "number" && child.repeat === true);
-            reading.firstAnimations = { edgeRunning: edge !== null && edge.lightsRunning, edgeVisible: edge !== null && edge.lightsShown,
-                edgeClockRunning: edgeClock !== undefined && edgeClock.running === true,
-                motionScale: panel.look.motion.scale, panelHeight: panel.height };
+            reading.firstAnimations = { motionScale: panel.look.motion.scale, panelHeight: panel.height };
             reading.firstObserverMs = Date.now() - reading.started - elapsed;
         }
     }
@@ -6554,7 +6542,8 @@ smoke_hold_end
 # print beside the world CPU pressure and judge nothing. The checks are
 # the frames' content: the scroll height, the retention, the cards built
 # only for the view, the open's frames in order from its first full frame
-# and its motion running.
+# and its motion on. The open lights no card (notifications-bell checks it),
+# so no edge light runs in this window.
 python3 - "$panel_latency_dir" <<'PYVERDICT' || fail "the hundred-row notification panel fails its frame, height or retention checks"
 import json,pathlib,statistics,sys
 root=pathlib.Path(sys.argv[1]);failed=[]
@@ -6576,8 +6565,7 @@ for state in ('loaded','refused'):
         if action=='open':
             if any(len(v['frames'])<2 or v['frames'][0]!=v['first']
                 or any(b<a for a,b in zip(v['frames'],v['frames'][1:])) for v in readings):failed.append(f'{state}-motion-window')
-            if any(v.get('firstAnimations',{}).get('edgeClockRunning') is not True
-                or v.get('firstAnimations',{}).get('motionScale')!=1 for v in readings):failed.append(f'{state}-motion-inactive')
+            if any(v.get('firstAnimations',{}).get('motionScale')!=1 for v in readings):failed.append(f'{state}-motion-inactive')
             gaps=[b-a for v in readings for a,b in zip(v['frames'],v['frames'][1:]) if a<v['first']+400]
             print(f'notification-panel-latency: store={state} open_frame_gap_max_ms={max(gaps) if gaps else None}')
     print(f'notification-panel-latency: store={state} cpu_some_pct={pressure}')

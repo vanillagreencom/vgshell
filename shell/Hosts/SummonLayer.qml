@@ -19,9 +19,21 @@ PanelWindow {
     signal built(var instance)
     signal dismissed()
 
+    // Placed by the opening summon's bar section when it names one, else by
+    // the plugin's `placement` setting. A plugin whose box keeps its own
+    // room at the screen edges declares it as `edgeInsets`, { top, bottom,
+    // side }, which replaces the host's gap (PluginLogic.surfacePlacement).
     readonly property var place: {
         const settings = Registry.settingsOf(pluginId);
-        return PluginLogic.surfacePlacement(kind, settings, Theme.space.md);
+        const insets = slot.instance !== null ? slot.instance.edgeInsets : undefined;
+        return PluginLogic.surfacePlacement(kind, settings, Theme.space.md, request ? request.zone : "", insets);
+    }
+    readonly property string placeError: place.error
+    // At completion for the first placement, which emits no change, and on
+    // each change, as an entry's edgeInsets arrive once its slot builds.
+    onPlaceErrorChanged: reportPlace()
+    function reportPlace() {
+        if (placeError !== "") console.error("summon host: " + pluginId + " " + placeError);
     }
     readonly property bool catches: PluginLogic.layerCatchesOutside(kind)
 
@@ -56,7 +68,7 @@ PanelWindow {
 
     Component.onCompleted: {
         glassMaterial = glassMaterial;
-        if (place.error !== "") console.error("summon host: " + pluginId + " " + place.error);
+        reportPlace();
         if (exclusiveKeyboard) keyboardRelease = Compositor.keyboardLayer(WlrLayershell.namespace);
     }
     // The release stays with the destruction, which every way out reaches.

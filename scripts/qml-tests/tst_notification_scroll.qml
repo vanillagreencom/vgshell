@@ -344,7 +344,7 @@ Item {
                 mouseMove(parts.slots[1], parts.slots[1].width / 2, parts.slots[1].height / 2);
                 tryCompare(face, "hovered", true);
             } else {
-                parts.slots[0].parent.forceActiveFocus(Qt.TabFocusReason);
+                panel.initialFocus.forceActiveFocus(Qt.TabFocusReason);
                 keyClick(Qt.Key_Down);
                 compare(panel.currentIndex, 1);
             }
@@ -553,7 +553,6 @@ Item {
             const view = parts.view;
             const face = bringRowIntoView(parts, 6);
             const slot = parts.slots[6];
-            const list = slot.parent;
             if (row.keyboard) panel.selectIndex(6);
             // Place the card's face in the band: its top just under the
             // header's edge, or its bottom just above the view's bottom.
@@ -574,8 +573,8 @@ Item {
                 verify(rows.length > 2, "the slot crosses the band");
                 const rest = grabPanel();
                 if (row.keyboard) {
-                    list.forceActiveFocus(Qt.TabFocusReason);
-                    tryCompare(list, "activeFocus", true);
+                    panel.initialFocus.forceActiveFocus(Qt.TabFocusReason);
+                    tryCompare(panel.initialFocus, "activeFocus", true);
                 } else {
                     mouseMove(slot, slot.width / 2, row.top ? slot.height - 4 : 4);
                     tryCompare(face, "hovered", true);
@@ -591,7 +590,7 @@ Item {
                 verify(faded > 0, "the sampled card lies in the band's fade");
             } finally {
                 ink.destroy();
-                list.focus = false;
+                panel.initialFocus.focus = false;
             }
         }
 
@@ -720,11 +719,10 @@ Item {
         function test_keyboard_reveal_clears_the_bands() {
             const parts = showPanel(480);
             const view = parts.view;
-            const list = parts.slots[0].parent;
             verify(parts.slots.every(slot => slot.height <= view.height - 2 * parts.scroll.fadeExtent),
                 "every card fits between the bands");
-            list.forceActiveFocus(Qt.TabFocusReason);
-            tryCompare(list, "activeFocus", true);
+            panel.initialFocus.forceActiveFocus(Qt.TabFocusReason);
+            tryCompare(panel.initialFocus, "activeFocus", true);
             const check = (index, key) => {
                 compare(panel.currentIndex, index);
                 waitViewport(parts);
@@ -756,7 +754,7 @@ Item {
                 keyClick(Qt.Key_Up);
                 check(index, "Up");
             }
-            list.focus = false;
+            panel.initialFocus.focus = false;
         }
 
         function test_edge_fades_data() {

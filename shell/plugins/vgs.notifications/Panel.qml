@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Quickshell.Hyprland
 import qs.Commons
 import qs.Ui
@@ -108,6 +109,10 @@ FocusScope {
     }
     readonly property int rowCount: rows.length
     property int currentIndex: 0
+    // Whether a key has moved the selection since the inbox opened. The
+    // selected card shows its edge light only then, as a focus ring shows
+    // for keyboard focus alone: the selection an open makes lights nothing.
+    property bool keySelected: false
     property int actionIndex: -1
     property string selectedKey: ""
     property string selectedHoverKey: ""
@@ -119,8 +124,19 @@ FocusScope {
     Component.onCompleted: Qt.callLater(() => initialLayoutReady = true)
     property bool refreshing: false
     property int refreshQueuedFor: -1
-    property Item initialFocus: list
+    property Item initialFocus: listFocus
     readonly property Item settingsHost: parent
+
+    // The room the summon host leaves between this box and each screen
+    // edge its placement puts it at (SummonLayer, edgeInsets), so the
+    // header and the cards stand the banners' edge gap from the screen
+    // (Appearance.edgeGap): the header starts the column's top padding
+    // down the box, and the cards' box stands where a banner column's does
+    // (Appearance.cardInsets) inside the column's inset.
+    readonly property var edgeInsets: {
+        const cards = Appearance.cardInsets(look);
+        return { top: Appearance.edgeGap(look) - column.topPadding, side: cards.side - column.contentInset, bottom: cards.bottom };
+    }
 
     // As wide as the column: the cards with their side room, where the
     // scroll bar sits, wider than the header they sit under.
@@ -205,7 +221,10 @@ FocusScope {
         // user stays on the row that took the chosen one's place.
         const reopen = opened && mode === payload.mode;
         mode = payload.mode;
-        if (!opened) windowTook = false;
+        if (!opened) {
+            windowTook = false;
+            keySelected = false;
+        }
         opened = true;
         actionIndex = -1;
         call("panel-opened", mode);
@@ -369,7 +388,7 @@ FocusScope {
             if (!opened) return;
             refresh();
             if (reply === "left") dropLocal(key);
-            list.forceActiveFocus(Qt.TabFocusReason);
+            KeyNavLogic.returnFocus(listFocus);
         });
         return reply;
     }
@@ -506,7 +525,6 @@ FocusScope {
                 horizontalAlignment: Text.AlignHCenter
             }
 
-            // focus-indicator: the selected notification card shows its edge light and its actions
             Column {
                 id: list
                 Layout.preferredWidth: root.look.card.width
@@ -517,11 +535,23 @@ FocusScope {
                         if (slot !== null) slot.positioned = true;
                     }
                 }
-                activeFocusOnTab: true
-                focusPolicy: Qt.StrongFocus
-                focus: true
-                Accessible.name: "Notifications list"
-                Keys.onPressed: event => event.accepted = nav.handle(event)
+                // The list's keyboard focus. Qt 6.12 Item exposes no focus
+                // reason; a Control's visualFocus holds only for Tab,
+                // Backtab and shortcut focus (QQuickControl::hasVisualFocus,
+                // qtdeclarative v6.12.1), so Tab and Shift+Tab back to the
+                // list light the selected card, and the focus an open gives
+                // lights none. It draws nothing and takes no room.
+                // focus-indicator: the card the keys select shows its edge light and its actions
+                T.Control {
+                    id: listFocus
+                    width: 0
+                    height: 0
+                    activeFocusOnTab: true
+                    focusPolicy: Qt.StrongFocus
+                    focus: true
+                    Accessible.name: "Notifications list"
+                    Keys.onPressed: event => event.accepted = nav.handle(event)
+                }
 
                 KeyNav {
                     id: nav
@@ -542,10 +572,16 @@ FocusScope {
                         const row = root.rowAt(index);
                         return row === null ? "" : row.summary;
                     }
-                    onMoved: index => root.selectIndex(index)
+                    onMoved: index => {
+                        root.keySelected = true;
+                        root.selectIndex(index);
+                    }
                     onActivated: index => root.actionIndex >= 0 ? root.pressAction() : root.openSelected()
                     onRemoved: index => root.dismissSelected()
-                    onCrossed: delta => root.moveAction(delta)
+                    onCrossed: delta => {
+                        root.keySelected = true;
+                        root.moveAction(delta);
+                    }
                 }
 
                 Repeater {
@@ -565,7 +601,11 @@ FocusScope {
                         readonly property var entry: JSON.parse(payload)
                         required property int index
                         readonly property bool selected: root.currentIndex === index
-                        readonly property real hover: selected || pointer.hovered ? 1 : 0
+                        // The edge light: the card under the pointer, or the
+                        // selected card while the list holds the keyboard and
+                        // the keys moved the selection or Tab or Shift+Tab
+                        // brought focus there.
+                        readonly property real hover: pointer.hovered || (selected && listFocus.activeFocus && (root.keySelected || listFocus.visualFocus)) ? 1 : 0
                         width: root.look.card.width
                         height: extent
                         readonly property var face: faceLoader.item

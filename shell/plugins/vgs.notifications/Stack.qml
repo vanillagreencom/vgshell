@@ -22,18 +22,19 @@ Item {
     readonly property bool fromBottom: edges.vertical === "bottom"
     readonly property string side: edges.side
     // The visible gap between the nearest card and each edge the stack is
-    // placed at, the same at the top, the bottom and the sides: the top
-    // gap the stack keeps plus the gap a slot keeps beside its card. The
+    // placed at, the same at the top, the bottom and the sides
+    // (Appearance.edgeGap, which the inbox stands its cards at too). The
     // column's box carries room past the card, for the cards' shadows at
     // the sides and the scroll tail and a slot's gap under a bottom stack's
     // newest card, so the box sits that much past the edge: off the
     // surface, where nothing draws. The slim bar beside a right stack's
     // cards stays on the surface while scrollbar.gap plus half of
     // scrollbar.width and of scrollbar.wide fits in this gap.
-    readonly property real gap: look.stack.edge + look.card.gap
-    readonly property real sideInset: gap - look.stack.pad
+    readonly property real gap: Appearance.edgeGap(look)
+    readonly property var cardInsets: Appearance.cardInsets(look)
+    readonly property real sideInset: cardInsets.side
     readonly property real topInset: gap - look.card.gap
-    readonly property real bottomInset: gap - look.card.gap - look.stack.tail
+    readonly property real bottomInset: cardInsets.bottom
     // A top stack starts below a box a bar widget draws under the bar on
     // this screen across the column's span, such as Jarvis's reply card,
     // its top gap below that box's bottom: both count from the bar's

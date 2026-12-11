@@ -1584,8 +1584,8 @@ MUTATIONS = {
             "listScroll.flickable.layer.enabled = !hovered", "id", "pointer",
         ),
         AddBinding(
-            "shell/plugins/vgs.notifications/Panel.qml", "Column", "onActiveFocusChanged",
-            "listScroll.flickable.layer.enabled = !activeFocus", "focus", "list",
+            "shell/plugins/vgs.notifications/Panel.qml", "T.Control", "onActiveFocusChanged",
+            "listScroll.flickable.layer.enabled = !activeFocus", "focus", "listFocus",
         ),
     ),
     "notifications-panel-events": (
@@ -1638,8 +1638,8 @@ MUTATIONS = {
             "                    }", "nav",
         ),
     ),
-    "notifications-summon-only": IfCondition(
-        "shell/plugins/vgs.notifications/Service.qml", "Item", "togglePanel", "panelOpen", "false", "root",
+    "notifications-summon-only": FunctionBody(
+        "shell/plugins/vgs.notifications/Service.qml", "Item", "togglePanel", 'return showPanel("inbox");', "root",
     ),
     "notifications-retained-action": AssignmentStatement(
         "shell/plugins/vgs.notifications/Panel.qml", "FocusScope", "open", "actionIndex", None, "root",

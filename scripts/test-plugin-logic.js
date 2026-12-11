@@ -3348,21 +3348,47 @@ function suite(ctx, configLogic, check) {
         check("unknownIds: " + name, ctx.unknownIds(config, manifests), want);
     }
 
-    // surfacePlacement rows: [name, kind, settings, want subset]
+    // surfacePlacement rows: [name, kind, settings, zone, insets, want
+    // subset], zone a summon's bar section and insets a plugin's edge room,
+    // undefined for none; the host's gap is 8.
+    const insets = { top: 13, bottom: -29, side: -27 };
     const placementRows = [
-        ["an overlay fills its screen on the overlay layer", "overlay", {}, { anchors: { top: true, bottom: true, left: true, right: true }, exclusion: "ignore", layer: "overlay", placement: "fill" }],
-        ["no placement setting centres on the whole monitor", "panel", {}, { anchors: { top: false, bottom: false, left: false, right: false }, exclusion: "ignore", layer: "top", placement: "center" }],
-        ["center ignores reserved space", "menu", { placement: "center" }, { exclusion: "ignore", placement: "center" }],
-        ["top-right keeps clear of reserved space", "panel", { placement: "top-right" }, { exclusion: "normal" }],
-        ["top-right keeps a gap from both edges", "panel", { placement: "top-right" }, { anchors: { top: true, bottom: false, left: false, right: true }, margins: { top: 8, bottom: 0, left: 0, right: 8 }, placement: "top-right" }],
-        ["bottom anchors one edge", "menu", { placement: "bottom" }, { anchors: { top: false, bottom: true, left: false, right: false }, layer: "overlay", placement: "bottom" }],
-        ["an unknown placement is reported and centres", "panel", { placement: "middle" }, { placement: "center", error: "placement=\"middle\" unknown" }],
+        ["an overlay fills its screen on the overlay layer", "overlay", {}, undefined, undefined, { anchors: { top: true, bottom: true, left: true, right: true }, exclusion: "ignore", layer: "overlay", placement: "fill" }],
+        ["no placement setting centres on the whole monitor", "panel", {}, undefined, undefined, { anchors: { top: false, bottom: false, left: false, right: false }, exclusion: "ignore", layer: "top", placement: "center" }],
+        ["center ignores reserved space", "menu", { placement: "center" }, undefined, undefined, { exclusion: "ignore", placement: "center" }],
+        ["top-right keeps clear of reserved space", "panel", { placement: "top-right" }, undefined, undefined, { exclusion: "normal" }],
+        ["top-right keeps a gap from both edges", "panel", { placement: "top-right" }, undefined, undefined, { anchors: { top: true, bottom: false, left: false, right: true }, margins: { top: 8, bottom: 0, left: 0, right: 8 }, placement: "top-right" }],
+        ["bottom anchors one edge", "menu", { placement: "bottom" }, undefined, undefined, { anchors: { top: false, bottom: true, left: false, right: false }, layer: "overlay", placement: "bottom" }],
+        ["an unknown placement is reported and centres", "panel", { placement: "middle" }, undefined, undefined, { placement: "center", error: "placement=\"middle\" unknown" }],
+        ["a left zone places top-left over the setting", "panel", { placement: "bottom-right" }, "left", undefined, { anchors: { top: true, bottom: false, left: true, right: false }, placement: "top-left", exclusion: "normal", error: "" }],
+        ["a center zone places top", "panel", { placement: "bottom-left" }, "center", undefined, { anchors: { top: true, bottom: false, left: false, right: false }, placement: "top", error: "" }],
+        ["a right zone places top-right with the host's gap", "menu", {}, "right", undefined, { margins: { top: 8, bottom: 0, left: 0, right: 8 }, placement: "top-right", error: "" }],
+        ["no zone keeps the setting", "panel", { placement: "bottom-left" }, "", undefined, { placement: "bottom-left", error: "" }],
+        ["an unknown zone is reported and the setting places", "panel", { placement: "bottom" }, "up", undefined, { placement: "bottom", error: "zone=\"up\" unknown" }],
+        ["a zone that is no string is reported", "panel", {}, 3, undefined, { placement: "center", error: "zone=3 unknown" }],
+        ["insets replace the gap at each placed edge, negative too", "panel", {}, "right", insets, { margins: { top: 13, bottom: 0, left: 0, right: -27 }, error: "" }],
+        ["the bottom inset holds at a bottom placement", "panel", { placement: "bottom-left" }, "", insets, { margins: { top: 0, bottom: -29, left: -27, right: 0 }, error: "" }],
+        ["insets with a missing edge are reported and the gap holds", "panel", { placement: "top-right" }, "", { top: 13, side: -27 }, { margins: { top: 8, bottom: 0, left: 0, right: 8 }, error: "edgeInsets={\"top\":13,\"side\":-27} want { top, bottom, side } numbers" }],
+        ["an overlay fills its screen whatever the zone and insets", "overlay", {}, "left", insets, { placement: "fill", margins: { top: 0, bottom: 0, left: 0, right: 0 }, error: "" }],
     ];
-    for (const [name, kind, settings, want] of placementRows) {
-        const got = ctx.surfacePlacement(kind, settings, 8);
+    for (const [name, kind, settings, zone, edges, want] of placementRows) {
+        const got = ctx.surfacePlacement(kind, settings, 8, zone, edges);
         const picked = {};
         for (const k of Object.keys(want)) picked[k] = got[k];
         check("surfacePlacement: " + name, picked, want);
+    }
+
+    // summonZone rows: [name, payloadJson, want]
+    const summonZoneRows = [
+        ["a payload's zone", JSON.stringify({ mode: "inbox", zone: "right" }), "right"],
+        ["a payload with no zone names none", JSON.stringify({ mode: "inbox" }), ""],
+        ["an empty payload names none", "", ""],
+        ["a payload that does not parse names none", "{", ""],
+        ["a payload that is no object names none", JSON.stringify(["right"]), ""],
+        ["a zone that is no string is handed on to be judged", JSON.stringify({ zone: 3 }), 3],
+    ];
+    for (const [name, payloadJson, want] of summonZoneRows) {
+        check("summonZone: " + name, ctx.summonZone(payloadJson), want);
     }
 
     // A plugin with two Hyprland binds, for the key rows.

@@ -577,7 +577,9 @@ if [[ $bar_devices_ready == true ]]; then
   # reads that no other plugin's surface opened, so a click that lands on
   # another widget reads as such. It runs on the shipped layout, before
   # the drags below move or remove widgets, and each widget must lie whole
-  # in the shown part of its section, where a click reaches it. The
+  # in the shown part of its section, where a click reaches it. Then a
+  # still click at its centre opens it and the next still click closes
+  # it, since a second press on a widget toggles its surface. The
   # widgets whose click runs an action and opens nothing are left out by
   # name, each with its action: Workspaces focuses a workspace, Capture
   # starts a capture, Sudo grants passwordless sudo, Voice starts
@@ -691,6 +693,18 @@ PYEDGE
     expect_poll "$1 is closed after $3" closed bc_state "$1"
     [[ $(bc_state "$1") == closed ]]
   }
+  # bc_step ID WANT LABEL: one still click at ID's centre, then its state
+  # reads WANT and no other plugin's surface opened. A click that cannot be
+  # sent fails, closes ID and returns 1, so the next widget starts closed.
+  bc_step() { # ID WANT LABEL
+    if ! click_centre "$(bar_key)" "$1"; then
+      fail "the click for $3 failed"
+      bc_close "$1" || fail "closing $1 after its failed click failed"
+      return 1
+    fi
+    expect_poll "$3" "$2" bc_state "$1"
+    expect "$3, and no other plugin's surface opened" none bc_others "$1"
+  }
   expect_poll "the fresh first bar draws Clock, Settings, Jarvis and the bell" held bc_drawn_floor
   bc_ids="$(bc_drawn)" || fail "the fresh first bar's drawn widgets are unreadable"
   printf '  info  the fresh first bar draws: %s\n' "$bc_ids"
@@ -703,7 +717,11 @@ PYEDGE
     bc_open "$bc_id" 6 "a click on $bc_id that moves 6 px across it opens it" &&
       bc_open "$bc_id" 12 "a click on $bc_id that moves 12 px across it opens it" &&
       bc_open "$bc_id" bottom "a click 1 px inside the bar's bottom edge over $bc_id opens it" &&
-      bc_open "$bc_id" top "a click 1 px inside the bar's top edge over $bc_id opens it"
+      bc_open "$bc_id" top "a click 1 px inside the bar's top edge over $bc_id opens it" &&
+      bc_step "$bc_id" open "a still click on $bc_id opens it" &&
+      bc_step "$bc_id" closed "a second still click on $bc_id closes it" || continue
+    bc_close "$bc_id" || fail "closing $bc_id after its clicks failed"
+    expect_poll "$bc_id is closed after its clicks" closed bc_state "$bc_id"
   done
   rest_pointer || fail "resting the pointer after the widget clicks failed"
   # A click that became a drag can save the bar; the fresh profile's file returns.

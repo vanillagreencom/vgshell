@@ -405,6 +405,7 @@ Item {
             shell.ipc.handle("local-setup", step => localSetup(step));
             // The bar widget's click opens the console, as the Console key does.
             shell.ipc.handle("console", () => { summonConsole(); return "ok"; });
+            shell.ipc.handle("console-toggle", () => root.toggleConsole());
             // The console's open and close: while it shows, its model and
             // effort choices read the sign-in's list (Accounts.qml).
             shell.ipc.handle("console-choices", text => {
@@ -957,6 +958,21 @@ Item {
             answer({ output: monitor.name, x: client.at[0] - monitor.x - reserved[0],
                 y: client.at[1] - monitor.y - reserved[1], width: client.size[0], height: client.size[1] });
         });
+    }
+
+    // The bar J's click: while the reply card shows an answer, the console
+    // opens at it, as a click on the card does; otherwise, a fault card
+    // included, the summon host's toggle opens or closes the console from
+    // the host's own state.
+    function toggleConsole() {
+        if (shell === null) return "refused: jarvis=not-ready";
+        if (replyShown !== null && replyShown.answer !== null) {
+            summonConsole();
+            return "ok";
+        }
+        const reply = shell.surfaces.toggle("window", "{}");
+        if (reply !== "ok") console.warn("jarvis: console " + reply);
+        return reply;
     }
 
     function summonConsole() {
