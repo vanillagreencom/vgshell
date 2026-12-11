@@ -974,7 +974,7 @@ Item {
         return String(message).replace(/^jarvis: protocol=/, "");
     }
 
-    // The console on its History tab's Problems list (Console.openProblems).
+    // The console's History panel on its Problems filter (Console.openProblems).
     function summonProblems() {
         if (shell === null) return;
         const reply = shell.surfaces.summon("window", JSON.stringify({ problems: true }));
@@ -1279,6 +1279,7 @@ Item {
             return true;
         }
         const answered = setOwnerAskOperation(Object.assign({}, operation, { kind: "answered", result: message.result }));
+        if (answered === "ok") recordOwnerAskReply(operation, message.result);
         if (answered !== "refused: status=ownerAskAnswer reason=size") return answered === "ok";
         // A larger receipt can lose its room after reservation. Keep the exact
         // retry, or the smaller known-not-sent terminal, rather than lose the action.
@@ -1287,6 +1288,39 @@ Item {
             { kind: message.result.kind === "not-sent" ? "not-sent" : "unknown" }));
         if (!shell.status.isOk(retained)) throw new Error("jarvis: " + retained);
         return retained === "ok";
+    }
+
+    // The console's answered questions (History.answered): each Reply the
+    // package accepted, newest first, under the home it was sent from. The
+    // package lists no answered view, so this shell-memory value is the only
+    // record. The bounds keep 20 rows of ASCII text near 15 KiB.
+    function recordOwnerAskReply(operation, result) {
+        const ROWS = 20, QUESTION_CHARS = 200, REPLY_CHARS = 500;
+        if (result.kind !== "accepted" || operation.request.action !== "reply") return;
+        const held = shell.status.values.ownerAsksAnswered;
+        const rows = held === undefined || held === null || held.home !== operation.home ? [] : held.rows;
+        // A Retry replays the package's stored receipt for the same request.
+        if (rows.some(row => row.requestId === result.requestId)) return;
+        // The daemon writes the receipt before it reads the list again and
+        // starts no other read while the action runs, so the page is still
+        // the one the reply was sent from.
+        const page = shell.status.values.ownerAsks;
+        const ask = page === undefined || page === null || page.kind !== "ready" ? undefined
+            : page.active.concat(page.snoozed).find(row => row.id === operation.request.id);
+        if (ask === undefined) {
+            console.warn("jarvis: owner-asks answered=unrecorded cause=row-unread");
+            return;
+        }
+        const cut = (text, chars) => Array.from(text).slice(0, chars).join("");
+        const row = { requestId: result.requestId, id: ask.id, what: cut(ask.what.trim().split("\n")[0], QUESTION_CHARS),
+            askedBy: ask.askedBy.name, askedAt: ask.askedAt, repliedAt: Date.now(), text: cut(operation.request.text, REPLY_CHARS) };
+        // status.set, not StatusPublication.write: that writer releases the
+        // ask page to make room, and this optional record must never take
+        // the Needs you page's place.
+        const reply = shell.status.set("ownerAsksAnswered", { home: operation.home, rows: [row].concat(rows).slice(0, ROWS) });
+        if (shell.status.isOk(reply)) return;
+        if (reply === "refused: status=ownerAsksAnswered reason=size") console.warn("jarvis: owner-asks answered=refused");
+        else throw new Error("jarvis: " + reply);
     }
 
     function stopTask(task) {

@@ -155,6 +155,7 @@
     "alwaysAllow": {"type": "rows", "label": "Always allowed", "settings": true, "icon": "shield-check", "hint": "Jarvis does these without asking you first", "rowActions": {"remove": {"label": "Remove", "tui": "remove-grant", "tone": "danger"}}},
     "ownerAsks": {"type": "data", "label": "Owner asks"},
     "ownerAskAnswer": {"type": "data", "label": "Owner ask answer"},
+    "ownerAsksAnswered": {"type": "data", "label": "Answered questions"},
     "input": {"type": "state", "label": "Desktop input", "hint": "Jarvis never clicks or types on VGS panels, the lock screen, password prompts or the space around them, and acts only in apps the launcher lists", "action": {"label": "Check input", "tui": "setup-input"}, "setup": "optional"},
     "setup": {"type": "state", "label": "Setup summary", "hidden": true},
     "setupHome": {"type": "state", "label": "Home folder", "hint": "Change this folder in [Home folder in Settings](page:vgs.jarvis/Settings/home)", "setup": true, "actions": {"setup": {"label": "Set up", "tui": "setup-home"}, "clone": {"label": "Use your Jarvis home from another computer", "tui": "clone-home"}, "repair": {"label": "Repair", "tui": "repair-home"}, "agents": {"label": "Open AGENTS.md", "file": true}, "skills": {"label": "Open skills folder", "file": true}}, "info": "Your Home folder holds your instructions, memory notes and skills."},

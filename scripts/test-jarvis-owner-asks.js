@@ -29,7 +29,7 @@ function statusWith(values = {}) {
     return status;
 }
 function service(source = serviceSource, values = {}, policy = publication) {
-    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "start", "ended", "refuseStart", "restartRefused", "broken", "publishEchoCancel", "publishMainReach"];
+    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "recordOwnerAskReply", "start", "ended", "refuseStart", "restartRefused", "broken", "publishEchoCancel", "publishMainReach"];
     const methods = names.map(name => {
         const match = source.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(match, "shipped Service method " + name); return match[0];
@@ -631,7 +631,7 @@ function client(extra = {}) {
     }
     // A valid memory-inbox publication can use more than the entire status
     // quota. Find the boundary with its real Protocol and core judges.
-    function fillStatus(status) {
+    function fillStatus(status, write = publication.write) {
         function entries(length) {
             return Array.from({ length: 4 }, (_, i) => ({ id: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"),
                 target: "note-" + i + ".md", kind: "propose", title: "Memory note", labels: ["file"],
@@ -641,11 +641,11 @@ function client(extra = {}) {
         while (low < high) {
             const middle = Math.ceil((low + high) / 2), value = entries(middle);
             Protocol.accept(JSON.stringify({ v: 1, type: "memory-inbox", gen: 0, revision: "a".repeat(64), entries: value }), "daemon");
-            const result = publication.write(status, "memoryInbox", value);
+            const result = write(status, "memoryInbox", value);
             if (result === "ok") low = middle;
             else { assert.equal(result, "refused: status=memoryInbox reason=size"); high = middle - 1; }
         }
-        assert.equal(publication.write(status, "memoryInbox", entries(low)), "ok");
+        assert.equal(write(status, "memoryInbox", entries(low)), "ok");
     }
     const full = service(serviceSource, { ownerAsks: null });
     fillStatus(full.status);
@@ -688,6 +688,78 @@ function client(extra = {}) {
         '    if (key === "ownerAskAnswer" && reply === "refused: status=" + key + " reason=size") return set("ownerAsks", null);\n' + receiptQuotaNeedle));
     assert.throws(() => receiptQuotaContract(load(path.join(mutationRoot, "StatusPublication.js")), "accepted", "first-pending"), assert.AssertionError,
         "control: reporting an optional page clear as a retained receipt must fail");
+
+    // The console's answered questions: Service records each Reply the
+    // package accepted, with the question and asker from the page it was
+    // sent from, in shell memory under its home.
+    const asked = { ...accepted.active[0], id: retainedRequest.id, what: "Q".repeat(250) + "\nSecond line",
+        askedBy: { id: "overseer", name: "VGS overseer" } };
+    const askPage = { ...accepted, active: [asked], snoozed: [], activeCount: 1, snoozedCount: 0,
+        activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
+    Protocol.ownerAsksSnapshot(askPage);
+    const answeredRows = h => h.status.values.ownerAsksAnswered === undefined ? [] : plain(h.status.values.ownerAsksAnswered.rows);
+    const answeredLogs = h => h.warnings.filter(line => line.startsWith("jarvis: owner-asks answered="));
+    const priorRow = { requestId: "prior", id: "older-ask", what: "Earlier question?", askedBy: "Jarvis",
+        askedAt: asked.askedAt, repliedAt: 1, text: "Earlier reply." };
+    function sendReply(h, requestId, text = "One reply.") {
+        assert.equal(h.admit({ ...retainedRequest, requestId, text }), "ok");
+        assert.equal(h.answer({ ...receipt("accepted"), requestId }), true);
+    }
+    function answeredContract(source) {
+        const h = service(source, { ownerAsks: askPage });
+        const before = Date.now();
+        sendReply(h, "answered-1", "🦉".repeat(600));
+        const [row] = answeredRows(h);
+        assert.ok(row.repliedAt >= before && row.repliedAt <= Date.now());
+        assert.deepEqual({ ...row, repliedAt: 0 }, { requestId: "answered-1", id: retainedRequest.id, what: "Q".repeat(200),
+            askedBy: "VGS overseer", askedAt: asked.askedAt, repliedAt: 0, text: "🦉".repeat(500) },
+            "the question's first line and the reply, each cut whole characters short");
+        assert.equal(h.status.values.ownerAsksAnswered.home, "");
+        sendReply(h, "answered-1", "🦉".repeat(600));
+        assert.deepEqual(answeredRows(h).map(held => held.requestId), ["answered-1"], "a replayed receipt records once");
+    }
+    answeredContract(serviceSource);
+    for (const [action, kind] of [["reply", "refused"], ["reply", "not-sent"], ["reply", "unknown"], ["done", "accepted"], ["later", "accepted"]]) {
+        const h = service(serviceSource, { ownerAsks: askPage });
+        const request = { ...retainedRequest, requestId: action + "-" + kind, action, text: action === "reply" ? "One reply." : "",
+            until: action === "later" ? new Date(Date.now() + 86400000).toISOString() : null };
+        assert.equal(h.admit(request), "ok");
+        h.answer({ ...receipt(kind), requestId: request.requestId,
+            state: kind !== "accepted" ? null : action === "done" ? "checking" : action === "later" ? "snoozed" : "open" });
+        assert.equal(h.status.values.ownerAsksAnswered, undefined, action + "/" + kind + " records nothing");
+    }
+    for (const [name, page] of [["off the page", { ...askPage, active: [{ ...asked, id: "another-ask" }] }],
+        ["page reading", { kind: "reading" }], ["page released", null]]) {
+        const h = service(serviceSource, { ownerAsks: page });
+        sendReply(h, "unread-row");
+        assert.equal(h.status.values.ownerAskAnswer.kind, "answered", name);
+        assert.equal(h.status.values.ownerAsksAnswered, undefined, name);
+        assert.deepEqual(answeredLogs(h), ["jarvis: owner-asks answered=unrecorded cause=row-unread"], name);
+    }
+    const many = service(serviceSource, { ownerAsks: askPage });
+    for (let index = 1; index <= 21; index++) sendReply(many, "reply-" + index);
+    const newest = Array.from({ length: 20 }, (_, index) => "reply-" + (21 - index));
+    assert.deepEqual(answeredRows(many).map(row => row.requestId), newest, "the newest 20 replies stay");
+    many.root.start();
+    assert.deepEqual(answeredRows(many).map(row => row.requestId), newest, "a daemon restart keeps the record");
+    const moved = service(serviceSource, { ownerAsks: askPage, ownerAsksAnswered: { home: "/elsewhere", rows: [priorRow] } });
+    sendReply(moved, "after-move");
+    assert.deepEqual([moved.status.values.ownerAsksAnswered.home, answeredRows(moved).map(row => row.requestId)], ["", ["after-move"]],
+        "a write under another home starts fresh");
+    // Near the core's cap: the answered operation fits, the longer record
+    // does not, and the ask page keeps its place.
+    const crowded = service(serviceSource, { ownerAsks: askPage, ownerAsksAnswered: { home: "", rows: [priorRow] } });
+    const crowdedReceipt = { ...receipt("accepted"), requestId: "crowded" };
+    assert.equal(crowded.admit({ ...retainedRequest, requestId: "crowded" }), "ok");
+    const pending = plain(crowded.status.values.ownerAskAnswer);
+    assert.equal(crowded.status.set("ownerAskAnswer", { ...pending, kind: "answered", result: crowdedReceipt }), "ok");
+    fillStatus(crowded.status, (status, key, value) => status.set(key, value));
+    assert.equal(crowded.status.set("ownerAskAnswer", pending), "ok");
+    assert.equal(crowded.answer(crowdedReceipt), true);
+    assert.equal(crowded.status.values.ownerAskAnswer.kind, "answered");
+    assert.deepEqual(answeredRows(crowded), [priorRow], "a refused write keeps the previous list");
+    assert.deepEqual(plain(crowded.status.values.ownerAsks), plain(askPage), "the record never releases the ask page");
+    assert.deepEqual(answeredLogs(crowded), ["jarvis: owner-asks answered=refused"]);
 
     const identities = service(serviceSource, { ownerAskAnswer: operation("unknown") });
     for (const change of [

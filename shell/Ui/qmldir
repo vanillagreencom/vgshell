@@ -65,6 +65,7 @@ ScrollArea 1.0 layout/ScrollArea.qml
 TouchpadScroll 1.0 layout/TouchpadScroll.qml
 SlimScrollBar 1.0 layout/SlimScrollBar.qml
 Pane 1.0 layout/Pane.qml
+SidePanel 1.0 layout/SidePanel.qml
 SurfaceHeight 1.0 layout/SurfaceHeight.qml
 FirstView 1.0 layout/FirstView.qml
 Tabs 1.0 layout/Tabs.qml

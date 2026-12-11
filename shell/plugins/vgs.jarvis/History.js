@@ -75,7 +75,15 @@ function faultProblem(row) {
         action: settings ? "Jarvis settings" : "Ask Jarvis again", settings: settings };
 }
 
+// A problem carries its audit record's time, which History groups and
+// sorts it by (entries).
 function problem(row) {
+    var shown = explain(row);
+    shown.at = Date.parse(row.time);
+    return shown;
+}
+
+function explain(row) {
     if (row.kind === "fault") return faultProblem(row);
     var voice = {
         "key-refused": "The voice service refused the saved key.",
@@ -142,6 +150,47 @@ function problem(row) {
 function problems(rows, query) {
     return rows.map(function (row) {
         var shown = problem(row);
-        return { title: shown.title, body: shown.body, action: shown.action, settings: shown.settings };
+        return { title: shown.title, body: shown.body, action: shown.action, settings: shown.settings, at: shown.at };
     }).filter(function (row) { return matches(query, [row.title, row.body]); });
+}
+
+// The service's answered-question record (Service.qml recordOwnerAskReply)
+// belongs to the home it was written under; another home shows none.
+function answered(record, home) {
+    return record === undefined || record === null || record.home !== home ? [] : record.rows;
+}
+
+var KINDS = ["all", "conversation", "task", "problem", "answered"];
+
+// One History list, newest first. Each entry's key stays the same across
+// republishes of its source, so a keyed model keeps the row's delegate; the
+// kind prefix keeps an id of one kind from matching another's. Equal times
+// order by key, so the order never depends on the engine's sort.
+function entries(sources, query, kind) {
+    if (KINDS.indexOf(kind) === -1) throw new Error("jarvis history: kind=" + JSON.stringify(kind) + " unexpected");
+    var rows = [];
+    var add = function (name, list, key, at) {
+        if (kind !== "all" && kind !== name) return;
+        for (var row of list) rows.push({ key: name + ":" + key(row), kind: name, at: at(row), row: row });
+    };
+    add("conversation", search(sources.sessions, query), function (row) { return row.id; }, function (row) { return row.started; });
+    add("task", tasks(sources.tasks, query), function (row) { return row.id; }, function (row) { return row.createdAt; });
+    add("problem", problems(sources.problems, query), function (row) { return row.at + ":" + row.title; }, function (row) { return row.at; });
+    add("answered", sources.answered.filter(function (row) { return matches(query, [row.what, row.askedBy, row.text]); }),
+        function (row) { return row.requestId; }, function (row) { return row.repliedAt; });
+    return rows.sort(function (a, b) { return b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0); });
+}
+
+// Today runs from local midnight, and This week holds the six calendar days
+// before it. Date's calendar arithmetic keeps both bounds on local midnight
+// across a daylight-saving change, when a day is 23 or 25 hours long.
+function groups(rows, now) {
+    var day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    var today = day.getTime();
+    day.setDate(day.getDate() - 6);
+    var week = day.getTime();
+    var named = [{ name: "Today", rows: [] }, { name: "This week", rows: [] }, { name: "Earlier", rows: [] }];
+    for (var row of rows) named[row.at >= today ? 0 : row.at >= week ? 1 : 2].rows.push(row);
+    return named.filter(function (group) { return group.rows.length > 0; });
 }
