@@ -125,25 +125,36 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "the bar badge shows the same three asks" 3 jarvis_asks_badge
   park_pointer
   take_posed "jarvis-console-$1-needs-you"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Snooze >/dev/null || fail "revealing the fleet row actions failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" IconButton Snooze >/dev/null || fail "revealing the task row's actions failed"
   park_pointer
   take_posed "jarvis-console-$1-needs-you-bottom"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" Button Snooze >/dev/null || fail "revealing the tracker-item ask failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null || fail "revealing the tracker-item ask failed"
   expect_poll "the tracker-item ask stands open at rest" tracker-item:open jarvis_console_ask_kind "Review the console design"
-  take "jarvis-console-$1-needs-you-tracker"
+  # Every card's Snooze shares its tooltip, so the read asks whether any is open.
+  jarvis_console_tip_open() { ipc smoke itemValues window vgs.jarvis Tooltip text,opened | py_reply 'import json,sys; print(str(any(r.get("text")==sys.argv[1] and r.get("opened") is True for r in json.load(sys.stdin))).lower())' "$1"; }
+  point_item "scoped:Jarvis" window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null \
+    || fail "resting the pointer on the tracker-item ask's Snooze failed"
+  expect_poll "the tracker-item ask's Snooze says what it does" true jarvis_console_tip_open "Hide this question until a time you choose. Nothing is sent."
+  take_posed "jarvis-console-$1-needs-you-tracker"
+  park_pointer
   ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top failed"
+  jarvis_console_unread_sheet "$1"
   jarvis_console_ask_dialog_sheets "$1"
   ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after dialog images failed"
+  jarvis_console_reply_sheets "$1"
+  jarvis_console_refused_sheet "$1"
+  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the reply images failed"
   jarvis_console_recovery_sheet "$1"
+  jarvis_console_checking_sheet "$1"
   jarvis_asks_states
-  expect_poll "the state image badge excludes its snoozed ask" 2 jarvis_asks_badge
-  expect_poll "the state image tab count excludes its snoozed ask" 2 jarvis_asks_tab_badge
+  expect_poll "the state image badge excludes its snoozed and checking asks" 1 jarvis_asks_badge
+  expect_poll "the state image tab counts no ask that waits on its asker" absent jarvis_asks_tab_badge
   click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "opening the snoozed state for its image failed"
   expect_poll "the state image includes its snoozed asks" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
   park_pointer
   take_posed "jarvis-console-$1-needs-you-states"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Approve the update on px13" Button Snooze >/dev/null || fail "revealing the snoozed date and actions failed"
-  expect_poll "the scrolled snoozed image retains count two" 2 jarvis_asks_badge
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null || fail "revealing the snoozed date and actions failed"
+  expect_poll "the scrolled snoozed image retains count one" 1 jarvis_asks_badge
   park_pointer
   take_posed "jarvis-console-$1-needs-you-states-bottom"
   jarvis_asks_tab History || fail "opening History for its image failed"
@@ -196,7 +207,7 @@ jarvis_console_ask_dialog_sheets() { # MODE
   expect_poll "Cancel closes Reply without submitting it" closed jarvis_asks_editing
   expect "the cancelled Reply sends no package action" 0 jarvis_asks_calls reply count
 
-  jarvis_asks_action "Approve the update on px13" Snooze || fail "opening the Snooze dialog for images failed"
+  jarvis_asks_action "Review the console design" Snooze || fail "opening the Snooze dialog for images failed"
   expect_poll "the Later dialog opens its date editor" '"later"' jarvis_asks_editor
   expect_poll "the Later date field has keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis DateField
   type_keys -k Down || fail "opening the Later calendar for its image failed"
@@ -217,23 +228,87 @@ jarvis_console_ask_dialog_sheets() { # MODE
 }
 
 # A Done whose receipt is lost: the package records it and answers nothing
-# readable, so Needs you holds the request unconfirmed and names it in its
-# recovery notice. Its Retry sends the same request once the
+# readable, so Needs you holds the request unconfirmed and shows it on the
+# ask's card with Send again, which sends the same request once the
 # package answers again, which confirms it from the recorded receipt.
 jarvis_console_recovery_sheet() { # MODE
   jarvis_console_unconfirmed() { ipc smoke readInstance window vgs.jarvis unconfirmedRequest | py_reply 'import json,sys; v=json.load(sys.stdin); print("none" if v is None else v["action"]+":"+v["id"])'; }
   jarvis_console_recovery_shown() { ipc smoke readInstance window vgs.jarvis askRecoveryText | py_reply 'import json,sys; print(str(json.load(sys.stdin)!="").lower())'; }
   jarvis_asks_control --mode receipt-malformed || fail "losing the package receipt for the recovery image failed"
-  expect "the recovery image sends Done through the package boundary" ok jarvis_asks_request done tracker-design "The design has been checked."
+  expect "the recovery image sends Done through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
   expect_poll "the lost receipt leaves Done unconfirmed" unknown jarvis_asks_answer
-  expect_poll "Needs you holds the unconfirmed Done" done:tracker-design jarvis_console_unconfirmed
+  expect_poll "Needs you holds the unconfirmed Done" done:fleet-update jarvis_console_unconfirmed
   expect_poll "Needs you shows its recovery line" true jarvis_console_recovery_shown
   take "jarvis-console-$1-needs-you-recovery"
   jarvis_asks_control --mode ready || fail "restoring the package receipt after the recovery image failed"
-  click_item window:Jarvis window vgs.jarvis RowAction "Retry" || fail "retrying the unconfirmed Done failed"
+  click_item window:Jarvis window vgs.jarvis RowAction "Send again" || fail "sending the unconfirmed Done again failed"
   expect_poll "the retried Done is confirmed" accepted jarvis_asks_answer
   expect_poll "the confirmed Done leaves nothing to recover" none jarvis_console_unconfirmed
-  expect_poll "the confirmed Done reads as checking" checking jarvis_asks_read row tracker-design
+  expect_poll "the confirmed Done reads as checking" checking jarvis_asks_read row fleet-update
+}
+
+# A partial package read: one warning over the list, whose sources Details
+# alone names. Ready mode restores the whole read.
+jarvis_console_unread_sheet() { # MODE
+  jarvis_asks_control --mode partial || fail "making the package read partial for the unread image failed"
+  expect "the unread image refreshes the asks" ok jarvis_asks_refresh
+  expect_poll "the unread image shows its one notice" true jarvis_asks_unread_notice
+  expect "the unread image names no source outside Details" none jarvis_asks_raw_sources
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-unread"
+  jarvis_asks_control --mode ready || fail "restoring the whole package read after the unread image failed"
+  expect "the unread image's whole read is refreshed" ok jarvis_asks_refresh
+  expect_poll "a whole read drops the unread notice" false jarvis_asks_unread_notice
+}
+
+# A Reply in flight on its card, then the same Reply confirmed: the card
+# shows the person's words and waits for its asker. The package records the
+# receipt and holds its answer until the command's deadline, so the console
+# holds the Reply as sending, then unconfirmed; its Send again confirms it from
+# the recorded receipt.
+jarvis_console_reply_sheets() { # MODE
+  local reply="Use the current voice for tomorrow's briefing."
+  jarvis_console_sending() { ipc smoke readInstance window vgs.jarvis pendingAsk | py_reply 'import json,sys; print(str(json.load(sys.stdin)!="").lower())'; }
+  jarvis_asks_control --mode receipt-timeout || fail "holding the package answer for the sending image failed"
+  expect "the sending image sends Reply through the package boundary" ok jarvis_asks_request reply jarvis-briefing "$reply"
+  expect_poll "Needs you holds the Reply in flight" true jarvis_console_sending
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-sending"
+  expect_poll "the held Reply goes unconfirmed at its deadline" unknown jarvis_asks_answer
+  jarvis_asks_control --mode ready || fail "restoring the package answer after the sending image failed"
+  click_scoped_in window:Jarvis window vgs.jarvis MessageRow "Choose the voice for tomorrow's briefing" RowAction "Send again" \
+    || fail "sending the unconfirmed Reply again failed"
+  expect_poll "the retried Reply is confirmed" accepted jarvis_asks_answer
+  expect_poll "the replied card shows the person's words" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Label "You replied: $reply"
+  expect_poll "the replied card waits for its asker" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Badge "Waiting for Jarvis"
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-replied"
+}
+
+# The Done the recovery image confirmed: the task's card waits for its
+# asker, as a replied card does.
+jarvis_console_checking_sheet() { # MODE
+  expect_poll "the checking card waits for its asker" shown jarvis_asks_row_shows "Restart px13 after its update" Badge "Waiting for the VGS overseer"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" Badge "Waiting for the VGS overseer" >/dev/null \
+    || fail "revealing the checking card failed"
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-checking"
+  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the checking image failed"
+}
+
+# A Done the package refuses: the task's card shows the package's cause,
+# and the person acts again from the same card.
+jarvis_console_refused_sheet() { # MODE
+  jarvis_asks_control --mode refuse || fail "making the package refuse for the refused image failed"
+  expect "the refused image sends Done through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
+  expect_poll "the package refuses the Done" refused jarvis_asks_answer
+  expect_poll "the task's card shows the refusal's cause" shown jarvis_asks_row_shows "Restart px13 after its update" Callout "This ask changed. Refresh before trying again."
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" Callout "This ask changed. Refresh before trying again." >/dev/null \
+    || fail "revealing the refused card failed"
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-refused"
+  jarvis_asks_control --mode ready || fail "restoring the package answer after the refused image failed"
+  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the refused image failed"
 }
 
 # A long Needs you ask, open, whose question is formatted text with each

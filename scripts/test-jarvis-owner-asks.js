@@ -155,23 +155,23 @@ function client(extra = {}) {
     const call = calls.find(call => call.argv[1] === "reply");
     assert.equal(call.input.text, reply.text);
     assert.equal(call.argv.includes(reply.text), false, "owner text travels only through stdin");
-    await c.owner.act(request("done", "tracker-design", "The design was checked."));
-    assert.equal(c.current().active.find(row => row.id === "tracker-design").state, "checking");
+    await c.owner.act(request("done", "fleet-update", "px13 is back after its restart."));
+    assert.equal(c.current().active.find(row => row.id === "fleet-update").state, "checking");
     assert.equal(c.current().activeCount, 7, "Done does not close an unverified ask");
-    control("--verify", folder, "tracker-design");
+    control("--verify", folder, "fleet-update");
     await c.owner.refresh();
     assert.equal(c.current().activeCount, 6);
-    assert.equal(c.current().active.some(row => row.id === "tracker-design"), false);
-    await c.owner.act(request("later", "fleet-update"));
+    assert.equal(c.current().active.some(row => row.id === "fleet-update"), false);
+    await c.owner.act(request("later", "tracker-design"));
     assert.equal(c.current().activeCount, 5);
     assert.equal(c.current().snoozedCount, 1);
-    assert.equal(c.current().snoozed[0].id, "fleet-update");
+    assert.equal(c.current().snoozed[0].id, "tracker-design");
     assert.equal(c.current().snoozed[0].state, "snoozed");
 
     const oldPage = c.current();
     assert.notEqual(oldPage.activeNextCursor, null);
     control("--verify", folder, "ask-3");
-    control("--verify", folder, "fleet-update");
+    control("--verify", folder, "tracker-design");
     await c.owner.page("active", oldPage.activeNextCursor, oldPage.revision);
     assert.equal(c.current().kind, "unavailable");
     assert.match(c.current().cause, /changed.*Refresh/, "a stale continuation tells the owner how to reload the list");
@@ -239,6 +239,13 @@ function client(extra = {}) {
     const expected = { ...mixed, rows: [checking, mixed.rows[1]] };
     const extended = { ...expected, rows: [{ ...checking, futureField: { label: "Used only by the package" } }, mixed.rows[1]] };
     assert.deepEqual(plain(Protocol.ownerAsksPage(extended, "active", null)), expected);
+    for (const askType of ["task", "decision"]) {
+        const typed = { ...mixed, rows: [{ ...linked, askType }, mixed.rows[1]] };
+        assert.deepEqual(plain(Protocol.ownerAsksPage(typed, "active", null)), typed, "the reader keeps the ask's " + askType + " type");
+        assert.deepEqual(plain(Protocol.ownerAsksPage(typed, "active", null, true)), typed, "the wire carries the " + askType + " type");
+    }
+    for (const askType of ["", "Task", "question", null, 1])
+        assert.throws(() => Protocol.ownerAsksPage({ ...mixed, rows: [{ ...linked, askType }], activeCount: 1 }, "active", null), /protocol=owner-ask-row$/);
     const invalidExtended = { ...extended, rows: [{ ...extended.rows[0], id: "" }, extended.rows[1]] };
     assert.throws(() => Protocol.ownerAsksPage(invalidExtended, "active", null), /protocol=owner-ask-row$/);
     assert.doesNotThrow(() => Protocol.ownerAsksPage({ ...mixed, observedAt: "2026-11-28T03:34:38.990240+00:00" }, "active", null),

@@ -23,7 +23,9 @@ BarWidget {
         : View.view(shell.status.values, Providers.cloudVoice(shell.settings.voiceProvider))
 
     readonly property var ownerAsks: shell === null || shell.status.values.ownerAsks === undefined ? null : shell.status.values.ownerAsks
-    readonly property bool hasAsks: ownerAsks !== null && ownerAsks.kind === "ready" && ownerAsks.activeCount > 0
+    // The asks still on the person, the number the console's Needs you says.
+    readonly property int asksCount: View.asksNeedingYou(ownerAsks)
+    readonly property bool hasAsks: asksCount > 0
     implicitWidth: item.implicitWidth
     implicitHeight: barSize
     readonly property var detail: shell === null || shell.status.values.detail === undefined ? null : shell.status.values.detail
@@ -71,11 +73,11 @@ BarWidget {
     BarItem {
         id: item
         anchors.centerIn: parent
-        label: root.view.tooltip + (root.hasAsks ? ", " + root.ownerAsks.activeCount + " asks need you" : "")
+        label: root.view.tooltip + (root.hasAsks ? ", " + root.asksCount + " asks need you" : "")
         iconName: root.view.icon
         tone: root.toneColor(root.view.tone)
         stateDot: root.view.stateDot
-        count: root.hasAsks ? String(root.ownerAsks.activeCount) : ""
+        count: root.hasAsks ? String(root.asksCount) : ""
         tooltip: reply.drawing ? "" : root.view.tooltip
         tooltipDetails: reply.drawing ? [] : root.view.tooltipDetails
         onTooltipPageActivated: (page, tab) => root.frame.openPage(page, tab)

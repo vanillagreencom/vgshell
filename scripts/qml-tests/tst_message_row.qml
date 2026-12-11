@@ -12,7 +12,10 @@ import qs.Unit
 // `bodyComponent` draws its item in the body's place; `marked` stands the
 // row on `messageRow.mark` over its whole box and moves no text; a source
 // link ends the buttons' line while it fits there `stack.page` clear of
-// them, goes under them when it does not, and answers its own keys.
+// them, goes under them when it does not, and answers its own keys. An
+// action with `iconName` draws as an IconButton, muted at rest and lit for
+// the pointer and the keyboard focus, and `sourceLabel` puts the source
+// icon at the end of the action line.
 // Expected values are worked by hand from the defaults in Tokens.js: a
 // 24 px avatar and a 12 px group gap.
 Item {
@@ -48,6 +51,17 @@ Item {
         actions: [{ id: "reply", label: "Reply" }, { id: "done", label: "Done" }, { id: "later", label: "Later" }]
     }
     SignalSpy { id: sourceSpy; target: asked; signalName: "sourceActivated" }
+    MessageRow {
+        id: iconed
+        y: 580
+        width: 600
+        sender: "Jarvis"
+        title: "Choose the cover"
+        sourceLabel: "Open Slack thread"
+        actions: [{ id: "reply", iconName: "reply", label: "Reply", tooltip: "Send your answer." },
+            { id: "later", iconName: "clock", label: "Snooze", tooltip: "Hide this question." }]
+    }
+    SignalSpy { id: iconSourceSpy; target: iconed; signalName: "sourceActivated" }
 
     UnitCase {
         name: "message_row"
@@ -60,6 +74,7 @@ Item {
             row.bodyText = "A short answer.";
             asked.width = 600;
             sourceSpy.clear();
+            iconSourceSpy.clear();
             // Resetting a long body leaves the content Column's layout pending.
             // https://doc.qt.io/qt-6/qml-qttest-testcase.html#waitForPolish-method
             verify(waitForPolish(scene.Window.window));
@@ -138,6 +153,61 @@ Item {
             compare([after.x, after.y], [before.x, before.y], "the mark moves no text");
             row.marked = false;
             tryCompare(plate, "opacity", 0);
+        }
+
+        function sourceIcon(item) {
+            return allChildren(item).find(child => child instanceof IconButton && child.iconName === "external-link");
+        }
+
+        function test_icon_actions_draw_icon_buttons_named_by_their_labels() {
+            const icons = [0, 1].map(index => iconed.actionAt(index));
+            verify(icons.every(button => button instanceof IconButton), "an entry with iconName draws an IconButton");
+            compare(icons.map(button => button.label), ["Reply", "Snooze"]);
+            compare(icons.map(button => button.tooltip), ["Send your answer.", "Hide this question."]);
+            compare(icons.map(button => button.Accessible.description), ["Send your answer.", "Hide this question."]);
+            compare(icons[1].mapToItem(iconed, 0, 0).x - icons[0].mapToItem(iconed, icons[0].width, 0).x, Theme.stack.inline,
+                "icons alone stand stack.inline apart");
+            const text = asked.actionAt(0);
+            verify(!(text instanceof IconButton) && text.text === "Reply", "an entry without iconName keeps its text button");
+            asked.linkControl.forceActiveFocus(Qt.TabFocusReason);
+            for (const control of icons.concat([sourceIcon(iconed)])) {
+                keyClick(Qt.Key_Tab);
+                verify(control.activeFocus, "Tab reaches " + control.label + " in order");
+            }
+        }
+
+        function test_icon_actions_rest_muted_and_light_for_pointer_and_focus() {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            const button = iconed.actionAt(0);
+            const glyph = button.contentItem;
+            const rest = () => {
+                mouseMove(scene, 1, 1);
+                scene.forceActiveFocus();
+                tryVerify(() => Qt.colorEqual(glyph.color, Theme.color.textMuted), 1000, "the icon rests muted");
+            };
+            verify(!Qt.colorEqual(button.activeColor, Theme.color.textMuted), "the lit colour differs from the rest colour");
+            rest();
+            mouseMove(button, button.width / 2, button.height / 2);
+            tryVerify(() => Qt.colorEqual(glyph.color, button.activeColor), 1000, "the pointer lights the icon");
+            rest();
+            button.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => Qt.colorEqual(glyph.color, button.activeColor), 1000, "the keyboard focus lights the icon");
+            rest();
+        }
+
+        function test_the_source_icon_ends_the_action_line() {
+            const source = sourceIcon(iconed);
+            verify(source !== undefined, "sourceLabel draws the source icon");
+            compare(source.label, "Open Slack thread");
+            compare(sourceIcon(asked), undefined, "a text link draws no source icon");
+            const first = iconed.actionAt(0);
+            const at = source.mapToItem(iconed, 0, 0);
+            const firstAt = first.mapToItem(iconed, 0, 0);
+            compare(at.x + source.width, iconed.width - iconed.paddingX, "the icon ends at the text's end edge");
+            fuzzyCompare(at.y + source.height / 2, firstAt.y + first.height / 2, 1, "the icon centres on the actions' line");
+            source.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(iconSourceSpy.count, 1, "Return on the icon opens the source");
         }
 
         function buttonsBottom(item) {

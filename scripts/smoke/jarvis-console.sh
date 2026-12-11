@@ -100,9 +100,24 @@ jarvis_asks_refresh() { ipc vgs.jarvis invoke owner-asks-refresh ''; }
 jarvis_asks_tab() { # Chat|Needs you|History
   click_item window:Jarvis window vgs.jarvis QQuickTabButton "$1"
 }
+# An ask's actions are IconButtons the probe finds by their label.
 jarvis_asks_action() { # QUESTION ACTION
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "$1" Button "$2" >/dev/null || return 1
-  click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$1" Button "$2"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "$1" IconButton "$2" >/dev/null || return 1
+  click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$1" IconButton "$2"
+}
+# The partial read's one notice: `true` while exactly one shows.
+jarvis_asks_unread_notice() {
+  ipc smoke itemValues window vgs.jarvis Callout objectName,visible | py_reply 'import json,sys; print(str(sum(1 for r in json.load(sys.stdin) if r.get("objectName")=="askUnreadNotice" and r.get("visible"))==1).lower())'
+}
+# `none` while no text the console's pane draws holds an unread source
+# summary of the partial fixture, else `shown`.
+jarvis_asks_raw_sources() {
+  ipc smoke itemTexts window vgs.jarvis Pane | py_reply 'import json,sys; texts=[t for row in json.load(sys.stdin) for t in row]; print("shown" if any("ssh:" in t or "more unread sources" in t for t in texts) else "none")'
+}
+jarvis_asks_list_calls_after() { # COUNT
+  local now
+  now="$(jarvis_asks_calls list count)" || return 1
+  if (( now > $1 )); then echo more; else echo "$now"; fi
 }
 # `shown` while the shown ask row that draws QUESTION holds a shown TYPE
 # reading TEXT, which the probe answers as its box, four numbers; else the
@@ -206,10 +221,10 @@ jarvis_asks_ui_path() {
   expect_poll "Reply closes only after its canonical answer" closed jarvis_asks_editing
   expect_poll "Reply reaches the package once" 1 jarvis_asks_calls reply count
   expect "Reply preserves its original-thread text through stdin" '"Answer from Needs you"' jarvis_asks_call_text reply
-  jarvis_asks_action "Review the console design" "Mark done" || fail "claiming Mark done for the tracker ask failed"
-  expect_poll "Done shows canonical checking" checking jarvis_asks_read row tracker-design
-  expect_poll "Done keeps the canonical unread count until verified" 3 jarvis_asks_badge
-  jarvis_asks_action "Approve the update on px13" Snooze || fail "opening the fleet ask's Snooze failed"
+  jarvis_asks_action "Restart px13 after its update" "Mark done" || fail "claiming Mark done for the task failed"
+  expect_poll "Done shows canonical checking" checking jarvis_asks_read row fleet-update
+  expect_poll "the checking task leaves the bar count" 2 jarvis_asks_badge
+  jarvis_asks_action "Review the console design" Snooze || fail "opening the tracker ask's Snooze failed"
   expect_poll "Later opens its date editor" '"later"' jarvis_asks_editor
   expect_poll "Later focuses its date field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
   type_keys -k Down || fail "opening Later's calendar by keyboard failed"
@@ -223,18 +238,36 @@ jarvis_asks_ui_path() {
   expect_poll "Later's Snooze button is reachable" true jarvis_asks_button_focus Snooze
   type_keys -k Return || fail "snoozing by keyboard failed"
   expect_poll "Snooze closes only after its canonical answer" closed jarvis_asks_editing
-  expect_poll "Later publishes its snoozed row" snoozed jarvis_asks_read row fleet-update
+  expect_poll "Later publishes its snoozed row" snoozed jarvis_asks_read row tracker-design
   expect_poll "Later updates the canonical counts" '[2, 1]' jarvis_asks_read counts
-  expect_poll "the bar badge excludes the snoozed ask" 2 jarvis_asks_badge
-  expect_poll "the tab badge excludes the snoozed ask" 2 jarvis_asks_tab_badge
+  # The bar counts the replied ask, which the snapshot does not mark, and
+  # leaves out the checking task and the snoozed ask.
+  expect_poll "the bar badge excludes the snoozed and the checking asks" 1 jarvis_asks_badge
+  # The replied ask and the checking task wait on their askers, so no
+  # active ask is still on the person.
+  expect_poll "the tab badge counts no ask that waits on its asker" absent jarvis_asks_tab_badge
   click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "showing the canonical snoozed asks failed"
   expect_poll "the snoozed asks show" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
-  expect_poll "the visible snoozed row uses the canonical state" shown jarvis_asks_row_shows "Approve the update on px13" Badge Snoozed
+  expect_poll "the visible snoozed row uses the canonical state" shown jarvis_asks_row_shows "Review the console design" Badge Snoozed
   jarvis_asks_control --seed 3
   expect "the UI path restores its three asks" ok jarvis_asks_refresh
   expect_poll "the refresh publishes the restored counts" '[3, 0]' jarvis_asks_read counts
+  jarvis_asks_control --mode partial
+  expect "a partial read starts with a refresh" ok jarvis_asks_refresh
+  expect_poll "the partial read carries its unread sources" 9 jarvis_asks_unread_count
+  expect_poll "one notice says the list may be incomplete" true jarvis_asks_unread_notice
+  expect "no unread source shows outside Details" none jarvis_asks_raw_sources
+  local lists
+  lists="$(jarvis_asks_calls list count)" || fail "reading the package's list calls failed"
+  click_scoped_in window:Jarvis window vgs.jarvis Callout "Questions from vg-control and vg-build could not be loaded, so this list may be incomplete." RowAction Retry \
+    || fail "pressing the partial notice's Retry failed"
+  expect_poll "Retry reads the asks again" more jarvis_asks_list_calls_after "${lists:-0}"
+  jarvis_asks_control --mode ready
+  expect "the UI path clears its partial read" ok jarvis_asks_refresh
+  expect_poll "a whole read drops the notice" false jarvis_asks_unread_notice
   jarvis_asks_tab Chat || fail "returning to Chat after asks failed"
 }
+jarvis_asks_unread_count() { jarvis_asks_read unread | py_reply 'import json,sys; v=json.load(sys.stdin); print(len(v) if isinstance(v,list) else "none")'; }
 jarvis_asks_calls() { # VERB FIELD
   python3 - "$jarvis_asks_home/.owner-asks-fixture-calls.jsonl" "$1" "$2" <<'PYASKCALLS'
 import json,sys
@@ -298,15 +331,15 @@ jarvis_asks_tomorrow() {
 }
 
 jarvis_asks_states() {
-  expect "Done sends evidence through the package boundary" ok jarvis_asks_request done tracker-design "The design has been checked."
+  expect "Done sends evidence through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
   expect_poll "the package accepts Done for this exact request" accepted jarvis_asks_answer
-  expect_poll "Done stays checking until the package verifies it" checking jarvis_asks_read row tracker-design
+  expect_poll "Done stays checking until the package verifies it" checking jarvis_asks_read row fleet-update
   expect_poll "checking retains all three active asks" '[3, 0]' jarvis_asks_read counts
   local until
   until="$(jarvis_asks_tomorrow)" || return 1
-  expect "Later sends the chosen date through the package boundary" ok jarvis_asks_request later fleet-update "" "$until"
+  expect "Later sends the chosen date through the package boundary" ok jarvis_asks_request later tracker-design "" "$until"
   expect_poll "the package accepts Later for this exact request" accepted jarvis_asks_answer
-  expect_poll "Later moves the ask into the canonical snoozed page" snoozed jarvis_asks_read row fleet-update
+  expect_poll "Later moves the ask into the canonical snoozed page" snoozed jarvis_asks_read row tracker-design
   expect_poll "the canonical count excludes the snoozed ask" '[2, 1]' jarvis_asks_read counts
 }
 
@@ -318,9 +351,9 @@ jarvis_asks_contract_check() {
   jarvis_asks_ready
   expect "the package receives reply text through JSON stdin" $'"Use the existing voice.\\nKeep this reply in the briefing thread."' jarvis_asks_call_text reply
   jarvis_asks_states
-  jarvis_asks_control --verify tracker-design
+  jarvis_asks_control --verify fleet-update
   expect "a package verification refresh is requested" ok jarvis_asks_refresh
-  expect_poll "the package alone closes the verified ask" absent jarvis_asks_read row tracker-design
+  expect_poll "the package alone closes the verified ask" absent jarvis_asks_read row fleet-update
   expect_poll "verification changes the canonical active count" '[1, 1]' jarvis_asks_read counts
 
   jarvis_asks_control --seed 7

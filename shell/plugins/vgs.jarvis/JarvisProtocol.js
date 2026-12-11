@@ -100,6 +100,8 @@ function ownerAskRows(rows, view, wire) {
         if (!object(input)) fail("shape-owner-ask-row");
         var fields = ["id", "revision", "kind", "what", "askedBy", "askedAt", "link", "threadRef", "state", "snoozedUntil", "actions"];
         if (input.statusText !== undefined) fields.push("statusText");
+        // A task can be marked done; a decision, or a row without a type, cannot.
+        if (input.askType !== undefined) fields.push("askType");
         // Package rows can gain metadata. Keep it out of the daemon's wire snapshot.
         var row = input;
         if (!wire) {
@@ -118,7 +120,8 @@ function ownerAskRows(rows, view, wire) {
                 || ["open", "checking", "snoozed"].indexOf(row.state) === -1
                 || (view === "snoozed") !== (row.state === "snoozed")
                 || (row.state === "snoozed" ? !instant(row.snoozedUntil) : row.snoozedUntil !== null)
-                || row.statusText !== undefined && !printable(row.statusText, 0, 200)) fail("owner-ask-row");
+                || row.statusText !== undefined && !printable(row.statusText, 0, 200)
+                || row.askType !== undefined && ["task", "decision"].indexOf(row.askType) === -1) fail("owner-ask-row");
         ids[row.id] = true;
         keys(row.askedBy, ["id", "name"], "owner-ask-sender");
         if (!printable(row.askedBy.id, 1, 128) || !printable(row.askedBy.name, 1, 100)) fail("owner-ask-sender");

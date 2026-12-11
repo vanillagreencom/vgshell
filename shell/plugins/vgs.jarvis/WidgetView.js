@@ -441,6 +441,17 @@ function reportLook(state, value) { return look(state, undefined, value.hint ===
 
 // One status reading for the bar. Key hints and the console's model and
 // voice information belong to their own views.
+// The active asks still on the person, as the bar's count and the
+// console's Needs you both say it: the published snapshot's count across
+// every page less its loaded active rows in state checking, which wait on
+// their asker; 0 unless the snapshot is ready. A checking row on another
+// page stays counted.
+function asksNeedingYou(ownerAsks) {
+    if (ownerAsks === null || ownerAsks === undefined || ownerAsks.kind !== "ready") return 0;
+    var checking = ownerAsks.active.filter(function (row) { return row.state === "checking"; }).length;
+    return Math.max(0, ownerAsks.activeCount - checking);
+}
+
 function view(values, voice) {
     var out = stateView(values, voice);
     var detail = values.detail;

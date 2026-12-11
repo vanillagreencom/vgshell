@@ -50,7 +50,7 @@ FocusScope {
         ? askOperation.request.requestId : ""
     readonly property var unconfirmedRequest: askOperation !== null && (askOperation.kind === "unknown" || askOperation.kind === "retry-pending")
         ? askOperation.request : null
-    // An action Jarvis has not confirmed, waiting for the person's Retry.
+    // An action Jarvis has not confirmed, waiting for the person's Send again.
     readonly property bool askUnconfirmed: askOperation !== null && askOperation.kind === "unknown"
     readonly property string askOutcome: askOperation === null ? "" : askOperation.kind === "not-sent" ? "The action was not sent. Try again."
         : askAnswer !== null && askAnswer.kind !== "accepted" ? askAnswer.cause : ""
@@ -64,6 +64,21 @@ FocusScope {
     property string editingHome: ""
     property string editingAction: ""
     property Item returnAskFocus: null
+    property bool unreadDetailsOpen: false
+    property var unreadReturn: null
+    // Each unread source summary once, in its first place, a repeated one
+    // with its count: a package can name one source many times.
+    readonly property var unreadLines: {
+        const unread = asksReady && Array.isArray(asksState.unread) ? asksState.unread : [];
+        const order = [];
+        const counts = Object.create(null);
+        for (const source of unread) {
+            if (counts[source] === undefined) { order.push(source); counts[source] = 0; }
+            counts[source]++;
+        }
+        return order.map(source => counts[source] > 1 ? source + " (" + counts[source] + " times)" : source);
+    }
+    onUnreadLinesChanged: if (unreadLines.length === 0) closeUnreadDetails()
     property string historyQuery: ""
     property int historyType: 0
     property string selectedSession: ""
@@ -78,10 +93,35 @@ FocusScope {
     readonly property bool showProblems: tab === 2 && !readingHistory && (historyType === 0 || historyType === 3)
     readonly property Item sessionList: conversationsBlock.item === null ? null : conversationsBlock.item.list
     readonly property string currentHome: shell === null ? "" : shell.settings.home
-    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askPageProblem = ""; askLinkProblem = ""; }
+    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askPageProblem = ""; askLinkProblem = ""; repliedAsks = ({}); }
+    // The person's accepted replies this session, by ask id, until the ask
+    // leaves the list: the package's row does not carry them.
+    property var repliedAsks: ({})
+    // The active asks still on the person: the bar's count
+    // (WidgetView.asksNeedingYou) less the loaded active rows the person
+    // replied to this session, which the snapshot does not mark.
+    readonly property int needsYouCount: Math.max(0, WidgetView.asksNeedingYou(asksState)
+        - activeAsks.filter(row => row.state !== "checking" && repliedText(row) !== "").length)
+    // Whether the operation's ask draws a card now; an action on an ask
+    // off this page keeps its notice at the list's top.
+    readonly property bool askOnPage: askOperation !== null
+        && activeAsks.concat(snoozedExpanded ? snoozedAsks : []).some(row => row.id === askOperation.request.id)
+    // It reads asksState alone, for the same reason acceptedReply does: a
+    // sibling binding can lag the one whose change runs this.
+    function pruneReplies() {
+        if (asksState.kind !== "ready") return;
+        const ids = asksState.active.concat(asksState.snoozed).map(row => row.id);
+        const kept = {};
+        for (const id of Object.keys(repliedAsks)) if (ids.indexOf(id) !== -1) kept[id] = repliedAsks[id];
+        if (Object.keys(kept).length !== Object.keys(repliedAsks).length) repliedAsks = kept;
+    }
+    onActiveAsksChanged: pruneReplies()
+    onSnoozedAsksChanged: pruneReplies()
     onAskOperationKeyChanged: {
         askProblem = "";
         askPageProblem = "";
+        const reply = acceptedReply();
+        if (reply !== null) repliedAsks = Object.assign({}, repliedAsks, { [reply.id]: reply.text });
         if (askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
                 && editingAsk !== null && editingAsk.id === askOperation.request.id && editingAsk.revision === askOperation.request.expectedRevision
                 && editingAction === askOperation.request.action && (editingAction === "reply" ? replyField.text === askOperation.request.text
@@ -101,12 +141,101 @@ FocusScope {
         const reply = shell.ipc.call("owner-asks-page", JSON.stringify({ view: view, cursor: cursor, expectedRevision: asksState.revision }));
         askPageProblem = reply === "ok" ? "" : "This page changed. Press Refresh to start again.";
     }
+    // Mark done is offered on a Jarvis ask that is a task, until it was
+    // sent; a row without a type is a decision, and a fleet approval or a
+    // tracker item is an approval, never a task. A card that waits on its
+    // asker offers no Snooze, and its Reply adds to the answer. Each
+    // tooltip says what is sent, to whom, and what becomes of the card.
     function askActions(row) {
-        return ["reply", "done", "later"].map(action => ({ id: action,
-            label: action === "reply" ? "Reply" : action === "done" ? "Mark done" : "Snooze",
+        const asker = askerInSentence(row.askedBy.name);
+        const waiting = askWaiting(row);
+        return [
+            { id: "reply", iconName: "reply", label: "Reply", tooltip: waiting ? "Add to your answer to " + asker + "." : "Send your answer to " + asker + "." },
+            { id: "done", iconName: "check", label: "Mark done", tooltip: "Tell " + asker + " it is done. The question closes once they confirm it." },
+            { id: "later", iconName: "clock", label: "Snooze", tooltip: "Hide this question until a time you choose. Nothing is sent." }
+        ].filter(offer => offer.id === "reply"
+            || offer.id === "done" && row.kind === "jarvis-ask" && row.askType === "task" && row.state !== "checking"
+            || offer.id === "later" && !waiting).map(offer => Object.assign(offer, {
             disabledReason: pendingAsk !== "" ? "Wait for the current ask action to finish."
-                : unconfirmedRequest !== null ? "Retry your previous ask action first."
-                : row.actions[action].allowed ? "" : row.actions[action].reason }));
+                : unconfirmedRequest !== null ? "Send your previous action again first."
+                : row.actions[offer.id].allowed ? "" : row.actions[offer.id].reason }));
+    }
+    // The places an unread source summary names, each once in first order:
+    // a route reads "ssh:USER@HOST · operation · cause", whose place is its
+    // host, and any other route is this computer's own; a summary with no
+    // route, such as "3 more unread sources", names none.
+    function unreadPlaces(unread) {
+        const places = [];
+        for (const source of unread) {
+            const parts = String(source).split(" · ");
+            if (parts.length < 2) continue;
+            const place = parts[0].startsWith("ssh:") ? parts[0].slice(4).split("@").pop() : "this computer";
+            if (place !== "" && places.indexOf(place) === -1) places.push(place);
+        }
+        return places;
+    }
+    function unreadText(places) {
+        if (places.length === 0) return "Some questions could not be loaded, so this list may be incomplete.";
+        const named = places.length === 1 ? places[0] : places.slice(0, -1).join(", ") + " and " + places[places.length - 1];
+        return "Questions from " + named + " could not be loaded, so this list may be incomplete.";
+    }
+    function askSource(row) { return row.link === null ? "" : "Open " + row.link.label; }
+    // The reply request the package accepted in the current operation, or
+    // null. It reads askOperation alone: askAnswer, a binding of its own,
+    // can still hold the last operation's result when the key's handler runs.
+    function acceptedReply() {
+        return askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
+            && askOperation.request.action === "reply" ? askOperation.request : null;
+    }
+    // The reply the person sent to ROW this session, or "": the accepted
+    // operation itself, which a recreated console still reads, or one kept
+    // since.
+    function repliedText(row) {
+        const reply = acceptedReply();
+        if (reply !== null && reply.id === row.id) return reply.text;
+        return repliedAsks[row.id] === undefined ? "" : repliedAsks[row.id];
+    }
+    // NAME as it reads inside a sentence: an overseer is a role and takes
+    // "the", as in "the VGS overseer"; a name, such as Jarvis, reads alone.
+    function askerInSentence(name) { return /overseer$/i.test(name) ? "the " + name : name; }
+    // The active asks in the package's order, those still on the person
+    // first and those that wait on their asker after them.
+    readonly property var orderedActiveAsks: activeAsks.filter(row => !askWaiting(row)).concat(activeAsks.filter(row => askWaiting(row)))
+    // A checking row, or one the person replied to, waits for its asker.
+    function askWaiting(row) { return row.state === "checking" || row.state !== "snoozed" && repliedText(row) !== ""; }
+    // The action notice ROW's card shows: sending, unconfirmed with Send
+    // again, or refused or not sent; null for another ask or while the
+    // editor, which shows its own, is open.
+    function askNotice(row) {
+        if (row === null || askOperation === null || askOperation.request.id !== row.id || editingAsk !== null) return null;
+        const request = askOperation.request;
+        if (pendingAsk !== "") return { tone: "info", text: request.action === "reply" ? "Sending your reply…" : "Sending…", retry: false };
+        const asker = askerInSentence(row.askedBy.name);
+        // Jarvis's own ask: Jarvis is both the one that could not confirm and the asker.
+        const own = asker === "Jarvis";
+        if (askUnconfirmed) return { tone: "warning", retry: true, text: request.action === "reply"
+                ? (own ? "Jarvis could not confirm it received your answer." : "Jarvis could not confirm your answer reached " + asker + ".")
+            : request.action === "done" ? (own ? "Jarvis could not confirm it was told this is done." : "Jarvis could not confirm that " + asker + " was told it is done.")
+            : "Jarvis could not confirm your snooze until " + when(Date.parse(request.until)) + "." };
+        return askOutcome === "" ? null : { tone: "danger", text: askOutcome, retry: false };
+    }
+    // The details open over the console from the control that asked for
+    // them, Details, and close back to it with the reason it had.
+    function openUnreadDetails() {
+        const focused = root.Window.activeFocusItem;
+        unreadReturn = focused === null ? null : { item: focused, reason: "focusReason" in focused ? focused.focusReason : Qt.OtherFocusReason };
+        unreadDetailsOpen = true;
+        Qt.callLater(() => unreadDialog.forceActiveFocus(Qt.OtherFocusReason));
+    }
+    function closeUnreadDetails() {
+        if (!unreadDetailsOpen) return;
+        unreadDetailsOpen = false;
+        const back = unreadReturn;
+        unreadReturn = null;
+        Qt.callLater(() => {
+            if (back !== null && back.item.visible) back.item.forceActiveFocus(back.reason);
+            else if (root.tab === 1) asksBody.forceActiveFocus(Qt.OtherFocusReason);
+        });
     }
     function chooseAsk(action, row, source) {
         if (pendingAsk !== "" || unconfirmedRequest !== null || !row.actions[action].allowed) return;
@@ -139,7 +268,7 @@ FocusScope {
         return new Date(date.y, date.m - 1, date.d, [9, 12, 17][laterTime.currentIndex]).toISOString();
     }
     function editorReason() {
-        if (unconfirmedRequest !== null) return "Close this dialog and retry your previous action.";
+        if (unconfirmedRequest !== null) return "Close this dialog and send your previous action again.";
         if (editingAsk === null || !asksReady || asksState.homeId !== editingHome) return "This ask changed. Close this dialog and refresh.";
         if (pendingAsk !== "") return "Wait for the current ask action to finish.";
         if (editingAction === "reply") return replyField.text.trim() === "" ? "Write your reply first."
@@ -159,8 +288,8 @@ FocusScope {
             requestId: requestId, expectedRevision: row.revision, text: text, until: until };
         sendAskRequest(request);
     }
-    // The recovery notice's Retry: the same held request again, or why it
-    // cannot go now.
+    // The recovery notice's Send again: the same held request again, or why
+    // it cannot go now.
     function retryAsk() {
         if (unconfirmedRequest === null) return;
         askPageProblem = "";
@@ -171,7 +300,7 @@ FocusScope {
         if (shell === null || pendingAsk !== "") return;
         const reply = shell.ipc.call("owner-ask-action", JSON.stringify(request));
         if (reply !== "ok") askProblem = unconfirmedRequest === null ? "This ask could not be sent. Refresh before trying again."
-            : "The retry could not be sent. Your previous action is still unconfirmed.";
+            : "Your previous action could not be sent again. It is still unconfirmed.";
     }
     // An ask's own link and each link of its question open through here.
     // URL is an http or https address: JarvisProtocol refuses any other
@@ -214,7 +343,7 @@ FocusScope {
         onActivated: words => { if (words === "More..") moreActivated(); }
         onAddressActivated: url => root.openAskLink(url)
     }
-    // One ask card's question, instruction and source, in MessageRow's body.
+    // One ask card's question and instruction, in MessageRow's body.
     // Closed, the card shows the question's first line; open, the whole
     // question with Show less under it. CARD holds `open` and is kept per
     // ask id (ScriptModel), so an open ask stays open across a refresh. The
@@ -227,17 +356,17 @@ FocusScope {
         property var card: null
         readonly property var ask: card !== null && card.live ? card.ask : null
         readonly property bool open: card !== null && card.open
-        readonly property var link: ask === null ? null : ask.link
+        readonly property var notice: ask === null ? null : root.askNotice(ask)
+        readonly property string replied: ask === null ? "" : root.repliedText(ask)
         width: parent ? parent.width : 0
-        implicitHeight: Math.max(body.implicitHeight, sourceButton.visible ? sourceButton.y + sourceButton.height : 0)
+        implicitHeight: body.implicitHeight
         Column {
             id: body
             width: askBody.width
             spacing: Theme.row.lineGap
-            topPadding: sourceButton.visible ? Math.max(0, (sourceButton.height - Theme.bodyLineBox) / 2) : 0
             AskText {
                 id: question
-                width: Math.max(0, body.width - (sourceButton.visible ? sourceButton.width + Theme.stack.inline : 0))
+                width: body.width
                 role: askBody.open ? "body" : "bodyStrong"
                 question: askBody.ask === null ? "" : askBody.ask.what
                 summary: !askBody.open
@@ -270,26 +399,34 @@ FocusScope {
                 visible: text !== ""
                 width: parent.width
                 role: "body"
-                text: askBody.ask === null || askBody.ask.statusText === undefined ? "" : askBody.ask.statusText
+                // The waiting badge already says what a package's line says
+                // of a card that waits on its asker.
+                text: askBody.ask === null || askBody.ask.statusText === undefined || root.askWaiting(askBody.ask) ? "" : askBody.ask.statusText
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
-        }
-        // Keep the source after Show less in Qt Quick's child-order Tab chain.
-        IconButton {
-            id: sourceButton
-            visible: askBody.link !== null
-            anchors.right: parent.right
-            y: Math.max(0, (Theme.bodyLineBox - height) / 2)
-            size: "sm"
-            iconName: "external-link"
-            label: askBody.link === null ? "Open source" : "Open " + askBody.link.label
-            onClicked: root.openAskLink(askBody.link.url)
+            Label {
+                visible: askBody.replied !== ""
+                width: parent.width
+                role: "body"
+                text: visible ? "You replied: " + askBody.replied : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            Callout {
+                objectName: "askCardNotice"
+                visible: askBody.notice !== null
+                tone: visible ? askBody.notice.tone : "info"
+                plain: true
+                text: visible ? askBody.notice.text : ""
+                linkText: visible && askBody.notice.retry ? "Send again" : ""
+                onActivated: root.retryAsk()
+            }
         }
     }
     // The one sentence for the ask and the action a pending or unconfirmed
     // REQUEST holds: what is being sent, or what Jarvis has not confirmed,
-    // which the notice's Retry sends again. An ask off the current page
+    // which the notice's Send again repeats. An ask off the current page
     // keeps its action without its words.
     function recoveryText(request, sending) {
         const ask = activeAsks.concat(snoozedAsks).find(row => row.id === request.id);
@@ -302,7 +439,8 @@ FocusScope {
         const until = when(Date.parse(request.until));
         return sending ? "Snoozing " + what + " until " + until + "." : "Jarvis has not confirmed your snooze of " + what + " until " + until + ".";
     }
-    function askState(row) { return row.state === "checking" ? "Checking…" : row.state === "snoozed" ? "Snoozed" : row.kind === "fleet-approval" ? "Fleet approval" : row.kind === "tracker-item" ? "Your approval" : ""; }
+    // A card's badge names a state alone: waiting on its asker, or snoozed.
+    function askState(row) { return askWaiting(row) ? "Waiting for " + askerInSentence(row.askedBy.name) : row.state === "snoozed" ? "Snoozed" : ""; }
     function problemAction(row) {
         if (row.settings) root.shell.surfaces.openPage("vgs.jarvis", "Settings");
         else { root.tab = 0; Qt.callLater(() => root.composerFocus.forceActiveFocus()); }
@@ -858,8 +996,10 @@ FocusScope {
         // Memory cards and a long transcript scroll inside the console, so
         // the window keeps its own height. The bubble places itself.
         maximumHeight: root.implicitHeight
-        // The transcript is the pane's body, so the pane's one divider
-        // marks it scrolled under the title and over the composer.
+        // The tabs' track is the header's edge, as on the plugin settings
+        // pages, so only the divider over the composer marks the body
+        // scrolled.
+        dividerUnderHeader: false
         Component.onCompleted: scrollArea.keyboardScroll = true
 
         title: "Jarvis"
@@ -930,7 +1070,7 @@ FocusScope {
                 Keys.onPressed: event => root.traverseKey(event)
                 width: parent.width
                 model: ["Chat", "Needs you", "History"]
-                unreadCounts: root.asksReady && root.asksState.activeCount > 0 ? ({ "Needs you": root.asksState.activeCount }) : ({})
+                unreadCounts: root.needsYouCount > 0 ? ({ "Needs you": root.needsYouCount }) : ({})
                 currentIndex: root.tab
                 onCurrentIndexChanged: root.tab = currentIndex
             }
@@ -1132,12 +1272,12 @@ FocusScope {
                     height: Math.max(askCount.implicitHeight, askControls.height)
                     Label {
                         id: askCount
-                        visible: !unreadNotice.visible || root.asksState.activeCount > 0
+                        visible: !unreadNotice.visible || root.needsYouCount > 0
                         width: parent.width - askControls.width - Theme.stack.group
                         anchors.verticalCenter: parent.verticalCenter
                         role: "bodyStrong"
                         wrapMode: Text.Wrap
-                        text: root.asksReady ? root.asksState.activeCount + " waiting for you" : root.asksState.kind === "reading" ? "Reading your asks…" : "Your asks are unavailable"
+                        text: root.asksReady ? root.needsYouCount + " waiting for you" : root.asksState.kind === "reading" ? "Reading your asks…" : "Your asks are unavailable"
                     }
                     Row {
                         id: askControls
@@ -1178,32 +1318,35 @@ FocusScope {
                     linkText: "Refresh"
                     onActivated: root.refreshAsks()
                 }
-                Label {
+                // The sources themselves are another program's words, read
+                // in Details alone.
+                Callout {
                     id: unreadNotice
                     objectName: "askUnreadNotice"
                     visible: root.asksReady && root.asksState.unread !== undefined
-                    width: parent.width
-                    role: "hint"
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: visible ? "Couldn't read: " + root.asksState.unread.join(", ") : ""
+                    tone: "warning"
+                    iconName: "triangle-alert"
+                    text: root.unreadText(root.unreadPlaces(visible ? root.asksState.unread : []))
+                    links: ["Retry", "Details"]
+                    onActionActivated: index => { if (index === 0) root.refreshAsks(); else root.openUnreadDetails(); }
                 }
                 Callout {
                     visible: text !== ""
                     tone: "danger"
                     iconName: "circle-alert"
                     plain: true
-                    text: [root.askProblem || root.askOutcome, root.askPageProblem, root.askLinkProblem].filter(line => line !== "").join(" ")
+                    text: [root.askProblem || (root.askOnPage ? "" : root.askOutcome), root.askPageProblem, root.askLinkProblem].filter(line => line !== "").join(" ")
                 }
                 // One notice for the ask action Jarvis has not confirmed, or
-                // is sending, with Retry while it waits for the person.
+                // is sending, with Send again while it waits for the person, when
+                // its ask has no card here to show it.
                 Callout {
-                    visible: root.editingAsk === null && root.askRecoveryText !== ""
+                    visible: root.editingAsk === null && root.askRecoveryText !== "" && !root.askOnPage
                     tone: root.askUnconfirmed ? "warning" : "info"
                     iconName: root.askUnconfirmed ? "triangle-alert" : "info"
                     plain: true
                     text: root.askRecoveryText
-                    linkText: root.askUnconfirmed ? "Retry" : ""
+                    linkText: root.askUnconfirmed ? "Send again" : ""
                     onActivated: root.retryAsk()
                 }
                 Column {
@@ -1212,7 +1355,7 @@ FocusScope {
                     Repeater {
                         id: activeAskRows
                         // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical page (DeviceList.qml).
-                        model: ScriptModel { values: root.activeAsks.map(row => row.id) }
+                        model: ScriptModel { values: root.orderedActiveAsks.map(row => row.id) }
                         Card {
                             id: activeCard
                             required property var modelData
@@ -1228,9 +1371,11 @@ FocusScope {
                                 timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
                                 bodyComponent: activeBody
                                 stateText: activeCard.live ? root.askState(activeCard.ask) : ""
-                                stateTone: activeCard.live && activeCard.ask.state === "checking" ? "info" : "warning"
+                                stateTone: activeCard.live && root.askWaiting(activeCard.ask) ? "info" : "warning"
                                 actions: activeCard.live ? root.askActions(activeCard.ask) : []
-                                onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
+                                sourceLabel: activeCard.live ? root.askSource(activeCard.ask) : ""
+                                onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
+                                onSourceActivated: if (activeCard.live && activeCard.ask.link !== null) root.openAskLink(activeCard.ask.link.url)
                             }
                             Component {
                                 id: activeBody
@@ -1260,7 +1405,9 @@ FocusScope {
                                 bodyComponent: snoozedBody
                                 stateText: "Snoozed"
                                 actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
-                                onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(["reply", "done", "later"].indexOf(action))); }
+                                sourceLabel: snoozedCard.live ? root.askSource(snoozedCard.ask) : ""
+                                onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
+                                onSourceActivated: if (snoozedCard.live && snoozedCard.ask.link !== null) root.openAskLink(snoozedCard.ask.link.url)
                             }
                             Component {
                                 id: snoozedBody
@@ -1588,7 +1735,7 @@ FocusScope {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width - 2 * Theme.dialog.margin)
             availableHeight: parent.height - 2 * Theme.dialog.margin
-            title: root.editingAction === "reply" ? "Reply to " + (root.editingAsk === null ? "" : root.editingAsk.askedBy.name) : "Snooze this question"
+            title: root.editingAction === "reply" ? "Reply to " + (root.editingAsk === null ? "" : root.askerInSentence(root.editingAsk.askedBy.name)) : "Snooze this question"
             initialFocus: root.editingAction === "reply" ? replyField : laterDate.input
             // The question's links, then its scroll stop while it overflows,
             // so a keyboard reaches all of a long question.
@@ -1671,6 +1818,37 @@ FocusScope {
                             disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."
                             onClicked: root.closeAskEditor()
                         }
+                    }
+                }
+            }
+        }
+    }
+    // The sources the package could not read, each once.
+    Item {
+        anchors.fill: parent
+        visible: root.unreadDetailsOpen
+        Scrim { onClicked: root.closeUnreadDetails() }
+        Dialog {
+            id: unreadDialog
+            objectName: "askUnreadDetails"
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 2 * Theme.dialog.margin)
+            availableHeight: parent.height - 2 * Theme.dialog.margin
+            title: "Sources that could not be read"
+            actions: [{ label: "Close", role: "cancel", focused: true }]
+            onRejected: root.closeUnreadDetails()
+            Column {
+                width: parent.width
+                spacing: Theme.row.lineGap
+                Repeater {
+                    model: root.unreadLines
+                    Label {
+                        required property string modelData
+                        width: parent.width
+                        role: "body"
+                        text: modelData
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
                     }
                 }
             }

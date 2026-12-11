@@ -29,7 +29,9 @@ import qs.Ui
 // below the view, one runs over the footer; both span the box from the
 // container's frame on one side to its frame on the other, meeting the
 // border and never covering it. Each is the only line on its edge: the
-// body's ScrollArea marks an edge by its content fade alone. Inside a summoned plugin whose host names
+// body's ScrollArea marks an edge by its content fade alone. A header that
+// draws its own edge, such as a tab track, sets `dividerUnderHeader`
+// false: the pane keeps the divider over its footer alone. Inside a summoned plugin whose host names
 // a Settings page (PluginSlot's `settingsPage`), the outermost pane draws
 // a gear at the header's end that opens that page, and the header takes
 // `headerWidth`, which leaves the gear its room. A panel whose Settings
@@ -71,6 +73,7 @@ Item {
     // and its colour.
     property real dividerWidth: Theme.divider.thickness
     property color dividerColor: Theme.divider.color
+    property bool dividerUnderHeader: true
     // The width of the frame the container draws at each side, which a
     // divider meets.
     property real frameBorder: frameBorderOf(container)
@@ -526,7 +529,7 @@ Item {
     Rule {
         id: headerDivider
         y: root.topPadding + root.headerHeight + Math.min(root.contentInset, root.headerGap - root.ringRoom - height)
-        visible: root.headerHeight > 0 && scroll.contentY > 0
+        visible: root.dividerUnderHeader && root.headerHeight > 0 && scroll.contentY > 0
     }
 
     Rule {

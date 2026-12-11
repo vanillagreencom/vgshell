@@ -224,6 +224,33 @@ Item {
             if (data.count !== "") verify(dot.x + dot.width <= count.x, "dot and count do not overlap");
         }
 
+        // The bar counts what the console's Needs you counts: the active asks
+        // less the loaded ones in state checking, which wait on their asker.
+        // Its tooltip and its hidden-at-0 badge follow that one number.
+        function test_count_leaves_out_asks_that_wait_on_their_asker_data() {
+            return [
+                { tag: "one-checking", total: 3, states: ["open", "checking", "open"], count: "2" },
+                { tag: "all-checking", total: 2, states: ["checking", "checking"], count: "" },
+                { tag: "checking-and-next-page", total: 5, states: ["open", "checking", "open"], count: "4" }
+            ];
+        }
+        function test_count_leaves_out_asks_that_wait_on_their_asker(data) {
+            const values = root.ready({});
+            const row = (state, index) => ({ id: "ask-" + index, revision: "one", kind: "jarvis-ask", askType: "task", what: "Ask " + index,
+                askedBy: { id: "vgs-overseer", name: "VGS overseer" }, askedAt: "2026-11-06T15:00:00.000Z", link: null, state: state,
+                snoozedUntil: null, actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } });
+            values.ownerAsks = { kind: "ready", homeId: "fixture-home", revision: "fixture-revision", observedAt: "2026-11-06T15:00:00.000Z",
+                activeCount: data.total, snoozedCount: 0, active: data.states.map(row), snoozed: [], activeCursor: null,
+                activeNextCursor: data.total > data.states.length ? "fixture-next-page" : null, snoozedCursor: null, snoozedNextCursor: null };
+            widget.shell = root.shellWith(values);
+            compare(button().count, data.count);
+            compare(button().label.indexOf("asks need you") !== -1, data.count !== "", "the tooltip names asks only while the badge shows");
+            if (data.count !== "") verify(button().label.indexOf(data.count + " asks need you") !== -1, "the tooltip says the badge's number");
+            const tabs = find(jarvisConsole, n => n.unreadCounts !== undefined && n.model !== undefined);
+            const consoleCount = tabs.unreadCounts["Needs you"];
+            compare(button().count, consoleCount === undefined ? "" : String(consoleCount), "the console's Needs you says the same number");
+        }
+
         function test_a_click_calls_console_once() {
             verify(typeof root.handlers["compose-draft"] === "function", "the real Console registers its draft receiver");
             mouseClick(button());

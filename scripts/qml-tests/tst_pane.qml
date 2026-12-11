@@ -913,6 +913,19 @@ Item {
             compare(divider(pane).visible, false);
         }
 
+        // A header that draws its own edge drops the divider under it and
+        // keeps the one over the footer.
+        function test_a_pane_without_the_header_divider_keeps_the_footer_one() {
+            verify(scroll(pane).contentHeight > scroll(pane).height + 20, "the fixture overflows past the scroll");
+            pane.dividerUnderHeader = false;
+            scroll(pane).contentY = 20;
+            compare(divider(pane).visible, false, "no divider runs under the header");
+            compare(footerDivider(pane).visible, true, "the footer divider still shows while more lies below");
+            pane.dividerUnderHeader = true;
+            compare(divider(pane).visible, true);
+            scroll(pane).contentY = 0;
+        }
+
         // A host shorter than the fitted height keeps the footer inside
         // the box it gives: the body shrinks and scrolls, and the pane
         // still asks for its fitted height.

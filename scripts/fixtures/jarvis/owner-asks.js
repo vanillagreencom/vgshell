@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Test-only package command, copied to HOME/.agents/skills/jarvis/scripts/jarvis-session.
 // --seed HOME [COUNT], --state HOME, --mode HOME MODE and --verify HOME ID
-// are fixture controls. Product callers use only the actual owner-asks CLI
+// are fixture controls; MODE "partial" answers the seeded rows with
+// repeated unread source summaries, as a package that could not reach
+// every mailbox does, and MODE "refuse" refuses every action as a changed
+// ask. Product callers use only the actual owner-asks CLI
 // and the main's `main-host --get` and `status --main`.
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
@@ -18,9 +21,10 @@ function seed(home, count = 3) {
     const common = { revision: "1", askedAt: new Date(Date.now() - 3600000).toISOString(), state: "open", snoozedUntil: null,
         actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
     const rows = [
-        { id: "jarvis-briefing", kind: "jarvis-ask", what: "Choose the voice for tomorrow's briefing", askedBy: { id: "jarvis", name: "Jarvis" }, link: { label: "Briefing thread", url: "https://example.invalid/briefing" } },
-        { id: "tracker-design", kind: "tracker-item", what: "Review the console design", askedBy: { id: "overseer", name: "Shell overseer" }, link: { label: "VGS-2185", url: "https://linear.app/vanillagreen/issue/VGS-2185" } },
-        { id: "fleet-update", kind: "fleet-approval", what: "Approve the update on px13", askedBy: { id: "fleet", name: "Fleet" }, link: null }
+        { id: "jarvis-briefing", kind: "jarvis-ask", askType: "decision", what: "Choose the voice for tomorrow's briefing", askedBy: { id: "jarvis", name: "Jarvis" }, link: { label: "Briefing thread", url: "https://example.invalid/briefing" } },
+        { id: "tracker-design", kind: "tracker-item", askType: "decision", what: "Review the console design", askedBy: { id: "kendex-overseer", name: "Kendex overseer" }, link: { label: "VGS-2185", url: "https://linear.app/vanillagreen/issue/VGS-2185" } },
+        // The one task, which Mark done answers.
+        { id: "fleet-update", kind: "jarvis-ask", askType: "task", what: "Restart px13 after its update", askedBy: { id: "vgs-overseer", name: "VGS overseer" }, link: null }
     ];
     for (let i = rows.length; i < count; i++) rows.push({ ...rows[0], id: "ask-" + i, what: "Review ask " + i });
     write(home, { revision: 1, mode: "ready", receipts: {}, rows: rows.slice(0, count).map(row => ({ ...common, ...row, threadRef: "thread:" + row.id })) });
@@ -57,6 +61,9 @@ const verb = args[1];
 const input = verb === "list" ? null : JSON.parse(fs.readFileSync(0, "utf8"));
 fs.appendFileSync(callsAt(home), JSON.stringify({ argv: args, input }) + "\n");
 if (state.mode === "unavailable") { output({ v: 1, kind: "unavailable", cause: "The owner-asks route is unavailable." }); process.exit(2); }
+// Within the protocol's nine summaries: eight sources and one overflow.
+const UNREAD = [...Array(6).fill("ssh:admin@vg-control · mailbox-read · timeout"),
+    ...Array(2).fill("ssh:admin@vg-build · mailbox-read · refused"), "3 more unread sources"];
 if (state.mode === "malformed") { process.stdout.write("unreadable\n"); process.exit(0); }
 if (verb === "list") {
     const view = args[args.indexOf("--view") + 1];
@@ -68,12 +75,13 @@ if (verb === "list") {
     const next = at + page.length < rows.length ? state.revision + ":" + (at + page.length) : null;
     output({ v: 1, homeId: "fixture-home", revision: String(state.revision), observedAt: new Date().toISOString(),
         activeCount: state.rows.filter(row => row.state !== "snoozed").length,
-        snoozedCount: state.rows.filter(row => row.state === "snoozed").length, rows: page, nextCursor: next, complete: next === null });
+        snoozedCount: state.rows.filter(row => row.state === "snoozed").length, rows: page, nextCursor: next, complete: next === null,
+        ...(state.mode === "partial" ? { unread: UNREAD } : {}) });
 } else {
     if (state.receipts[input.requestId] !== undefined) { output(state.receipts[input.requestId]); process.exit(0); }
     const id = args[args.indexOf("--id") + 1], row = state.rows.find(row => row.id === id);
     let receipt;
-    if (!row || row.revision !== input.expectedRevision) receipt = { v: 1, requestId: input.requestId, kind: "refused", state: row ? row.state : "closed", cause: "This ask changed. Refresh before trying again." };
+    if (!row || row.revision !== input.expectedRevision || state.mode === "refuse") receipt = { v: 1, requestId: input.requestId, kind: "refused", state: row ? row.state : "closed", cause: "This ask changed. Refresh before trying again." };
     else if (!row.actions[verb].allowed) receipt = { v: 1, requestId: input.requestId, kind: "refused", state: row.state, cause: row.actions[verb].reason };
     else if (verb === "later" && Date.parse(input.until) <= Date.now()) receipt = { v: 1, requestId: input.requestId, kind: "refused", state: row.state, cause: "Choose a future date and time." };
     else {

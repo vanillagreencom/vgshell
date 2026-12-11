@@ -9,7 +9,9 @@ import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 // The message box keeps a visible keyboard target as typing turns off and
 // on, and leaves another tab or control's focus alone, and its locked
 // reason opens inside the box, off the notice above it. Each History task
-// row offers its own Open and Stop, with no selection.
+// row offers its own Open and Stop, with no selection. An ask card's
+// actions are icons that light for the pointer and the focus, unread
+// sources fold into one notice, and no divider runs under the tabs.
 Item {
     id: root
     width: 760
@@ -96,6 +98,14 @@ Item {
             const card = askCard(console, id);
             return card === undefined ? undefined : collect(card, n => n instanceof MessageRow, [])[0];
         }
+        // The control ROW draws for its action ID.
+        function askAction(row, id) {
+            return row.actionAt(row.actions.findIndex(action => action.id === id));
+        }
+        // The source icon ITEM draws.
+        function sourceOf(item) {
+            return collect(item, n => n instanceof IconButton && n.visible && n.iconName === "external-link", [])[0];
+        }
         // The question ITEM draws: the shown LinkText of a question, the
         // one that names it.
         function askText(item) {
@@ -147,6 +157,8 @@ Item {
                 root.recoveryConsole = null;
             }
             jarvisConsole.closeAskEditor();
+            jarvisConsole.closeUnreadDetails();
+            jarvisConsole.repliedAsks = ({});
             jarvisConsole.snoozedExpanded = false;
             jarvisConsole.visible = true;
             wait(0);
@@ -169,15 +181,295 @@ Item {
             verify(renderedFrame(jarvisConsole), "Needs you draws the list");
             const notice = findChild(jarvisConsole, "askUnreadNotice");
             compare(notice.visible, data.partial);
-            if (data.partial) {
-                compare(notice.textFormat, Text.PlainText);
-                verify(notice.text.includes(source));
-                compare(notice.lineCount, 1);
-            }
             const words = displayedTextItems(jarvisConsole).map(displayedText);
+            verify(!words.some(text => text.includes(source)), "the source shows in Details alone");
             compare(words.includes("0 waiting for you"), !data.partial);
             verify(!words.includes("Your asks are unavailable"));
             compare(askRow(jarvisConsole, "partial-ask") !== undefined, data.row);
+        }
+
+        // Repeated unread sources make one warning with Retry and Details;
+        // Details lists each source once, a repeated one with its count, and
+        // closes back to Details.
+        function test_unread_sources_fold_into_one_notice_with_details() {
+            const timeout = "ssh:admin@vg-control · mailbox-read · timeout";
+            const refused = "ssh:admin@vg-build · mailbox-read · refused";
+            const calls = [];
+            showAsks(jarvisConsole, [ask("partial-ask", "Choose a title for the reading shelf.")], shell => {
+                shell.status.values.ownerAsks.unread = [timeout, timeout, refused, timeout, "3 more unread sources"];
+                shell.ipc.call = (name, arg) => { calls.push(name); return "ok"; };
+            });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the list");
+            const notice = findChild(jarvisConsole, "askUnreadNotice");
+            verify(notice.visible);
+            compare(notice.tone, "warning");
+            compare(notice.text, "Questions from vg-control and vg-build could not be loaded, so this list may be incomplete.",
+                "the notice names the places in plain words");
+            compare(collect(jarvisConsole.asksBody, n => n instanceof Callout && n.visible, []).length, 1, "one notice holds the partial list");
+            verify(!displayedTextItems(jarvisConsole).map(displayedText).some(text => text.includes("ssh:")), "no source shows outside Details");
+            const action = text => collect(notice, n => n instanceof RowAction && n.visible && n.text === text, [])[0];
+            action("Retry").forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(calls.filter(name => name === "owner-asks-refresh").length, 1, "Retry refreshes the asks");
+            const details = action("Details");
+            details.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            tryVerify(() => shownDialog(jarvisConsole) !== undefined, 1000, "Details opens its dialog");
+            const dialog = shownDialog(jarvisConsole);
+            const lines = displayedTextItems(dialog).map(displayedText);
+            const timeouts = lines.filter(line => line.startsWith(timeout));
+            compare(timeouts.length, 1, "a repeated source shows once");
+            verify(timeouts[0] !== timeout && timeouts[0].includes("3"), "it carries its count");
+            compare(lines.filter(line => line === refused).length, 1, "a single source shows as it is");
+            verify(lines.includes("3 more unread sources"));
+            const inDialog = () => { for (let at = dialog.Window.activeFocusItem; at !== null; at = at.parent) if (at === dialog) return true; return false; };
+            tryVerify(inDialog, 1000, "the dialog takes the keys");
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => shownDialog(jarvisConsole) === undefined, 1000, "Escape closes Details");
+            tryCompare(details, "activeFocus", true, 1000, "the focus returns to Details");
+        }
+
+        // The places a notice names, from the package's source summaries:
+        // an ssh route's host, this computer for any other route, each once;
+        // a summary with no route names none.
+        function test_unread_places_name_each_host_once_data() {
+            return [
+                { tag: "empty", unread: [], places: [], text: "Some questions could not be loaded, so this list may be incomplete." },
+                { tag: "user-at-host", unread: ["ssh:admin@vg-control · mailbox-read · timeout"], places: ["vg-control"],
+                    text: "Questions from vg-control could not be loaded, so this list may be incomplete." },
+                { tag: "host-alone", unread: ["ssh:vg-control · project-list · registration-unreadable unreadable"], places: ["vg-control"] },
+                { tag: "repeated", unread: ["ssh:admin@vg-control · mailbox-read · timeout", "ssh:admin@vg-control · mailbox-read · refused"], places: ["vg-control"] },
+                { tag: "local", unread: ["home · mailbox-read · unreadable"], places: ["this computer"],
+                    text: "Questions from this computer could not be loaded, so this list may be incomplete." },
+                { tag: "summary-only", unread: ["3 more unread sources"], places: [] },
+                { tag: "three", unread: ["ssh:a@one · list · timeout", "3 more unread sources", "ssh:b@two · list · timeout", "local · list · timeout"],
+                    places: ["one", "two", "this computer"], text: "Questions from one, two and this computer could not be loaded, so this list may be incomplete." }
+            ];
+        }
+        function test_unread_places_name_each_host_once(data) {
+            const places = jarvisConsole.unreadPlaces(data.unread);
+            compare(JSON.stringify(places), JSON.stringify(data.places));
+            if (data.text !== undefined) compare(jarvisConsole.unreadText(places), data.text);
+        }
+
+        // An overseer is a role and reads with "the" inside a sentence; a
+        // name reads alone. Every tooltip and badge that names the asker
+        // reads it so.
+        function test_an_overseer_reads_with_the_data() {
+            return [
+                { tag: "overseer", name: "VGS overseer", phrase: "the VGS overseer" },
+                { tag: "other-overseer", name: "Kendex overseer", phrase: "the Kendex overseer" },
+                { tag: "name", name: "Jarvis", phrase: "Jarvis" }
+            ];
+        }
+        function test_an_overseer_reads_with_the(data) {
+            compare(jarvisConsole.askerInSentence(data.name), data.phrase);
+            const row = Object.assign(ask("asked", "Restart px13"), { askType: "task", askedBy: { id: "asker", name: data.name } });
+            const tips = jarvisConsole.askActions(row).map(action => action.tooltip);
+            compare(tips.slice(0, 2), ["Send your answer to " + data.phrase + ".",
+                "Tell " + data.phrase + " it is done. The question closes once they confirm it."]);
+            const checking = Object.assign({}, row, { state: "checking" });
+            compare(jarvisConsole.askState(checking), "Waiting for " + data.phrase);
+        }
+
+        // Cards still on the person come first; a card that waits on its
+        // asker moves below them, in the package's order, and keeps its
+        // controls and their focus through the move.
+        function test_waiting_cards_sort_below_open_ones() {
+            const replied = ask("replied", "Choose the cover");
+            const checked = Object.assign(ask("checked", "Restart px13"), { askType: "task" });
+            const open = ask("open", "Choose the title");
+            let shell;
+            showAsks(jarvisConsole, [replied, checked, open], fixture => { shell = fixture; });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
+            const top = id => askCard(jarvisConsole, id).mapToItem(jarvisConsole.asksBody, 0, 0).y;
+            tryVerify(() => top("replied") < top("checked") && top("checked") < top("open"), 1000, "the package's order at rest");
+            const reply = askAction(askRow(jarvisConsole, "replied"), "reply");
+            reply.forceActiveFocus(Qt.TabFocusReason);
+            verify(reply.activeFocus);
+            const request = { action: "reply", id: "replied", requestId: "sorted", expectedRevision: "one", text: "Blue.", until: null };
+            const values = Object.assign({}, shell.status.values, {
+                ownerAsks: Object.assign({}, shell.status.values.ownerAsks, { active: [replied, Object.assign({}, checked, { state: "checking" }), open] }),
+                ownerAskAnswer: { kind: "answered", home: "", request: request, result: { v: 1, requestId: "sorted", kind: "accepted", state: "open", cause: "" } } });
+            jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
+            tryVerify(() => top("open") < top("replied") && top("replied") < top("checked"), 1000, "waiting cards follow the open one in the package's order");
+            compare(askAction(askRow(jarvisConsole, "replied"), "reply"), reply, "the moved card keeps its Reply");
+            verify(reply.activeFocus, "the focus moves with the card");
+        }
+
+        // Mark done shows on a Jarvis ask that is a task and not yet sent;
+        // an approval is never a task, and a decision has no Done.
+        function test_mark_done_shows_only_on_a_jarvis_task_data() {
+            return [
+                { tag: "jarvis-task", kind: "jarvis-ask", askType: "task", state: "open", done: true },
+                { tag: "jarvis-decision", kind: "jarvis-ask", askType: "decision", state: "open", done: false },
+                { tag: "jarvis-untyped", kind: "jarvis-ask", askType: undefined, state: "open", done: false },
+                { tag: "tracker-task", kind: "tracker-item", askType: "task", state: "open", done: false },
+                { tag: "fleet-task", kind: "fleet-approval", askType: "task", state: "open", done: false },
+                { tag: "task-checking", kind: "jarvis-ask", askType: "task", state: "checking", done: false }
+            ];
+        }
+        function test_mark_done_shows_only_on_a_jarvis_task(data) {
+            const row = Object.assign(ask("rule", "Choose the rule"), { kind: data.kind, state: data.state });
+            if (data.askType !== undefined) row.askType = data.askType;
+            compare(jarvisConsole.askActions(row).some(action => action.id === "done"), data.done);
+        }
+
+        // The header and the Needs you tab count only the active asks still
+        // on the person: a checking row and a row he replied to wait on
+        // their askers.
+        function test_needs_you_counts_only_what_waits_on_the_person() {
+            const request = { action: "reply", id: "replied", requestId: "counted", expectedRevision: "one", text: "Blue.", until: null };
+            showAsks(jarvisConsole, [ask("open", "Choose the cover"), ask("replied", "Choose the title"),
+                Object.assign(ask("checked", "Restart the runner"), { askType: "task", state: "checking" })], shell => {
+                shell.status.values.ownerAsks.activeCount = 5;
+                shell.status.values.ownerAsks.activeNextCursor = "second-page";
+                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
+                    result: { v: 1, requestId: "counted", kind: "accepted", state: "open", cause: "" } };
+            });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
+            compare(jarvisConsole.needsYouCount, 3, "five active asks less the two loaded ones that wait");
+            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "3 waiting for you"));
+            compare(composerControls().tabs.unreadCounts["Needs you"], 3, "the tab counts the same asks");
+        }
+
+        // An ask action's state shows on its own card, through a notice in
+        // the card's tone for it, and the list's top repeats none of it;
+        // an unconfirmed action's Send again sends the held request again.
+        function test_an_ask_action_shows_on_its_card_data() {
+            return [
+                { tag: "sending-reply", kind: "first-pending", action: "reply", tone: "info", retry: false },
+                { tag: "sending-done", kind: "first-pending", action: "done", tone: "info", retry: false },
+                { tag: "unconfirmed", kind: "unknown", action: "done", tone: "warning", retry: true, text: "Jarvis could not confirm it was told this is done." },
+                { tag: "unconfirmed-reply", kind: "unknown", action: "reply", tone: "warning", retry: true, text: "Jarvis could not confirm it received your answer." },
+                { tag: "not-sent", kind: "not-sent", action: "reply", tone: "danger", retry: false },
+                { tag: "refused", kind: "answered", action: "reply", tone: "danger", retry: false, cause: "This ask changed. Refresh before trying again." }
+            ];
+        }
+        function test_an_ask_action_shows_on_its_card(data) {
+            const request = { action: data.action, id: "target", requestId: "held", expectedRevision: "one",
+                text: data.action === "reply" ? "Use the blue cover." : "", until: null };
+            const sent = [];
+            showAsks(jarvisConsole, [Object.assign(ask("target", "Choose the cover"), { askType: "task" }), ask("other", "Choose the title")], shell => {
+                shell.status.values.ownerAskAnswer = { kind: data.kind, home: "", request: request,
+                    result: data.kind === "answered" ? { v: 1, requestId: "held", kind: "refused", state: "open", cause: data.cause } : null };
+                shell.ipc.call = (name, arg) => { if (name === "owner-ask-action") sent.push(JSON.parse(arg)); return "ok"; };
+            });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
+            const noticeOf = id => collect(askCard(jarvisConsole, id), n => n.objectName === "askCardNotice" && n.visible, [])[0];
+            const notice = noticeOf("target");
+            verify(notice !== undefined, "the target card shows its action's state");
+            compare(notice.tone, data.tone);
+            compare(noticeOf("other"), undefined, "another card shows nothing");
+            if (data.cause !== undefined) compare(notice.text, data.cause, "a refusal shows its cause");
+            if (data.text !== undefined) compare(notice.text, data.text, "the notice names the asker the action did not reach");
+            compare(collect(jarvisConsole.asksBody, n => n instanceof Callout && n.visible && n.objectName !== "askCardNotice", []).length, 0,
+                "the list's top repeats none of it");
+            const retry = collect(notice, n => n instanceof RowAction && n.visible && n.text === "Send again", [])[0];
+            compare(retry !== undefined, data.retry);
+            if (data.retry) {
+                retry.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Return);
+                compare(sent.length, 1, "Send again sends once");
+                compare(JSON.stringify(sent[0]), JSON.stringify(request), "Send again sends the held request again");
+            }
+        }
+
+        // An accepted reply shows on its card for the session, which waits
+        // for its asker as a checking row does, until the row leaves.
+        function test_an_accepted_reply_shows_on_its_card_and_waits() {
+            const request = { action: "reply", id: "target", requestId: "replied", expectedRevision: "one", text: "Use the <b>blue</b> cover.", until: null };
+            const target = ask("target", "Choose the cover");
+            const checked = Object.assign(ask("checked", "Choose the title"), { askType: "task", state: "checking",
+                statusText: "Jarvis is checking your evidence before closing this ask." });
+            let shell;
+            showAsks(jarvisConsole, [target, checked], fixture => {
+                shell = fixture;
+                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
+                    result: { v: 1, requestId: "replied", kind: "accepted", state: "open", cause: "" } };
+            });
+            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
+            const replied = () => collect(askCard(jarvisConsole, "target"), n => n instanceof Label && n.visible && displayedText(n).includes(request.text), [])[0];
+            const line = replied();
+            verify(line !== undefined, "the card shows the reply");
+            compare(displayedText(line), "You replied: " + request.text);
+            compare(line.textFormat, Text.PlainText, "the reply shows as the characters he wrote");
+            const message = askRow(jarvisConsole, "target");
+            compare(message.stateText, "Waiting for Jarvis");
+            compare(message.stateTone, "info");
+            const waiting = askRow(jarvisConsole, "checked");
+            compare([waiting.stateText, waiting.stateTone], [message.stateText, message.stateTone], "a checking row reads as waiting alike");
+            verify(askAction(message, "reply").enabled, "a waiting card keeps its Reply");
+            compare(askAction(message, "reply").tooltip, "Add to your answer to Jarvis.", "a waiting card's Reply adds to the answer");
+            compare(waiting.actions.map(action => action.id), ["reply"], "a waiting card offers neither Snooze nor a second Done");
+            compare(message.actions.map(action => action.id), ["reply"]);
+            verify(!displayedTextItems(askCard(jarvisConsole, "checked")).some(item => displayedText(item) === checked.statusText),
+                "the waiting badge stands for the package's checking line");
+            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "0 waiting for you"), "a waiting card is not counted as on the person");
+
+            const later = values => { jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } }); wait(0); };
+            const base = shell.status.values;
+            later(Object.assign({}, base, { ownerAskAnswer: { kind: "answered", home: "", result: { v: 1, requestId: "done", kind: "accepted", state: "checking", cause: "" },
+                request: { action: "done", id: "checked", requestId: "done", expectedRevision: "one", text: "", until: null } } }));
+            verify(replied() !== undefined, "the reply stays after the next action");
+            later(Object.assign({}, base, { ownerAskAnswer: null, ownerAsks: Object.assign({}, base.ownerAsks, { active: [checked], activeCount: 1 }) }));
+            later(Object.assign({}, base, { ownerAskAnswer: null }));
+            verify(askRow(jarvisConsole, "target") !== undefined);
+            compare(replied(), undefined, "a row that left the list keeps no reply");
+            compare(askRow(jarvisConsole, "target").stateText, "", "nor waits");
+        }
+
+        // An ask card's action icons rest muted and light for the pointer
+        // and the keyboard focus; its source icon ends their line.
+        function test_an_ask_cards_actions_light_for_the_pointer_and_the_focus() {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            showAsks(jarvisConsole, [Object.assign(ask("cover", "Choose the cover"), { askType: "task" })]);
+            verify(renderedFrame(jarvisConsole), "Needs you draws the card");
+            const message = askRow(jarvisConsole, "cover");
+            tryVerify(() => message.actionAt(2) != null);
+            const actions = [0, 1, 2].map(index => message.actionAt(index));
+            compare(actions.map(button => button.label), ["Reply", "Mark done", "Snooze"], "a task offers Mark done");
+            verify(actions.every(button => button instanceof IconButton));
+            verify(actions.every(button => button.tooltip !== button.label), "each tooltip says what the action does");
+            const source = sourceOf(message);
+            fuzzyCompare(source.mapToItem(message, 0, source.height / 2).y, actions[0].mapToItem(message, 0, actions[0].height / 2).y, 1,
+                "the source icon centres on the actions' line");
+            compare(source.mapToItem(message, source.width, 0).x, message.width, "the source icon ends the line");
+            for (const button of actions) {
+                const glyph = button.contentItem;
+                mouseMove(root, 1, 1);
+                outside.forceActiveFocus();
+                tryVerify(() => Qt.colorEqual(glyph.color, Theme.color.textMuted), 1000, button.label + " rests muted");
+                mouseMove(button, button.width / 2, button.height / 2);
+                tryVerify(() => !Qt.colorEqual(glyph.color, Theme.color.textMuted), 1000, "the pointer lights " + button.label);
+                mouseMove(root, 1, 1);
+                tryVerify(() => Qt.colorEqual(glyph.color, Theme.color.textMuted), 1000);
+                button.forceActiveFocus(Qt.TabFocusReason);
+                tryVerify(() => !Qt.colorEqual(glyph.color, Theme.color.textMuted), 1000, "the keyboard focus lights " + button.label);
+            }
+            outside.forceActiveFocus();
+        }
+
+        // The tabs' track is the header's edge while the body scrolls, as
+        // on the plugin settings pages; the divider over the composer stays.
+        function test_no_divider_runs_under_the_tabs_while_scrolled() {
+            const values = root.values({});
+            const session = values.detail.conversationId;
+            const long = Array(800).fill("word").join(" ");
+            values.conversation = [{ gen: 1, role: "user", text: "question", stage: "final", at: 10, session: session },
+                { gen: 1, role: "assistant", text: long, stage: "final", at: 20, session: session }];
+            jarvisConsole.shell = root.shellWith(values);
+            verify(renderedFrame(jarvisConsole));
+            const pane = collect(jarvisConsole, n => n instanceof Pane && n.container === "window", [])[0];
+            const view = pane.scrollArea;
+            tryVerify(() => view.contentHeight > view.height + 100, 1000, "the transcript overflows");
+            view.contentY = 50;
+            const middle = view.mapToItem(pane, 0, view.height / 2).y;
+            const rules = pane.children.filter(n => n.visible && n.color !== undefined && n.height === pane.dividerWidth
+                && Qt.colorEqual(n.color, pane.dividerColor) && n.width > pane.contentWidth);
+            compare(rules.filter(rule => rule.y < middle).length, 0, "no divider runs under the header");
+            compare(rules.filter(rule => rule.y > middle).length, 1, "the divider over the composer stays");
+            view.contentY = 0;
         }
 
         // An open from Jarvis's reply card names its answer: the console
@@ -253,7 +545,7 @@ Item {
             wait(0);
             const row = askRow(jarvisConsole, ask.id);
             verify(row !== undefined);
-            const action = row.actionAt(data.action === "reply" ? 0 : 2);
+            const action = askAction(row, data.action);
             action.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(jarvisConsole.editingAsk, ask, "the shipped row action opens this ask");
@@ -434,7 +726,7 @@ Item {
             replacement.shell = shell;
             wait(0);
             compare(JSON.stringify(replacement.unconfirmedRequest), JSON.stringify(request));
-            const retry = collect(replacement, n => n.text === "Retry" && n.visible, [])[0];
+            const retry = collect(replacement, n => n.text === "Send again" && n.visible, [])[0];
             verify(retry !== undefined);
             compare(retry.disabledReason, "");
             retry.forceActiveFocus(Qt.TabFocusReason);
@@ -502,7 +794,7 @@ Item {
             jarvisConsole.tab = 1;
             wait(0);
             const card = what => askRow(jarvisConsole, what.slice("Choose ".length));
-            const links = message => collect(message, n => n instanceof IconButton && n.visible, []);
+            const links = message => collect(message, n => n instanceof IconButton && n.visible && n.iconName === "external-link", []);
             const linked = card("Choose linked");
             for (const [what, state] of [["Choose unposted", linked.stateText], ["Choose resting", "Snoozed"]]) {
                 const message = card(what);
@@ -529,16 +821,20 @@ Item {
             compare(message.stateText, "");
             compare(question.plain, row.what);
             compare(question.links.length, 0, "a short question offers no More..");
-            tryVerify(() => message.actionAt(2) != null);
-            compare([0, 1, 2].map(index => message.actionAt(index).text), ["Reply", "Mark done", "Snooze"]);
-            const source = collect(card, n => n instanceof IconButton && n.visible, [])[0];
+            tryVerify(() => message.actionAt(1) != null);
+            compare([0, 1].map(index => message.actionAt(index).label), ["Reply", "Snooze"], "a decision offers no Mark done");
+            const source = sourceOf(card);
             verify(source !== undefined);
             compare(source.label, "Open Slack thread");
             const refresh = collect(jarvisConsole, n => n instanceof IconButton && n.visible && n.label === "Refresh", [])[0];
             verify(refresh !== undefined);
             refresh.forceActiveFocus(Qt.TabFocusReason);
+            for (const index of [0, 1]) {
+                keyClick(Qt.Key_Tab);
+                verify(message.actionAt(index).activeFocus, "Tab reaches " + message.actions[index].label + " in order");
+            }
             keyClick(Qt.Key_Tab);
-            verify(source.activeFocus, "Tab goes from Refresh to the question's source");
+            verify(source.activeFocus, "the source follows the actions");
             keyClick(Qt.Key_Return);
             compare(opened, [["gio", "open", row.link.url]]);
             verify(!card.open, "opening the source leaves the question collapsed");
@@ -577,7 +873,7 @@ Item {
                 const card = () => askRow(jarvisConsole, row.id);
                 tryVerify(() => card() !== undefined);
                 const message = card();
-                const source = collect(message, n => n instanceof IconButton && n.visible, [])[0];
+                const source = sourceOf(message);
                 verify(source !== undefined);
                 compare(source.label, "Open Slack thread");
                 // Closed, the row reads the question's first line whole,
@@ -596,10 +892,12 @@ Item {
                 verify(less !== undefined);
                 tryCompare(less, "activeFocus", true, 1000, "the focus moves from the More.. link that went");
                 keyClick(Qt.Key_Tab);
-                verify(source.activeFocus, "the source follows Show less");
+                verify(message.actionAt(0).activeFocus, "the actions follow Show less");
+                for (let index = 1; index <= message.actions.length; index++) keyClick(Qt.Key_Tab);
+                verify(source.activeFocus, "the source ends the actions' line");
                 keyClick(Qt.Key_Return);
                 compare(opened.pop(), ["gio", "open", ask.link.url]);
-                keyClick(Qt.Key_Backtab);
+                for (let index = 0; index <= message.actions.length; index++) keyClick(Qt.Key_Backtab);
                 verify(less.activeFocus);
                 keyClick(Qt.Key_Return);
                 compare(question.plain, preview + "\u00a0More..");
@@ -612,11 +910,11 @@ Item {
                 tryCompare(less, "activeFocus", true, 1000);
                 keyClick(Qt.Key_Return);
                 tryCompare(question, "activeFocus", true, 1000);
-                compare(message.stateText, resting ? "Snoozed" : "Fleet approval");
+                compare(message.stateText, resting ? "Snoozed" : "", "a badge names a state, never a kind");
                 verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
                 tryVerify(() => message.actionAt(0) != null);
                 const reply = message.actionAt(0);
-                verify(reply.visible && reply.text === "Reply");
+                verify(reply.visible && reply.label === "Reply");
                 reply.forceActiveFocus(Qt.TabFocusReason);
                 keyClick(Qt.Key_Return);
                 compare(jarvisConsole.editingAsk, row);
@@ -691,7 +989,7 @@ Item {
             let holder = row;
             if (data.place === "open") clickWords(askText(row), "More..");
             if (data.place === "reply" || data.place === "later") {
-                row.actionAt(data.place === "reply" ? 0 : 2).clicked();
+                askAction(row, data.place).clicked();
                 holder = shownDialog(jarvisConsole);
                 verify(holder !== undefined, "the action shows its dialog");
             }
@@ -738,7 +1036,7 @@ Item {
             root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: data.width, height: data.height });
             const sized = root.recoveryConsole;
             const opened = showAsks(sized, [ask("long", what)]);
-            askRow(sized, "long").actionAt(data.action === "reply" ? 0 : 2).clicked();
+            askAction(askRow(sized, "long"), data.action).clicked();
             const dialog = shownDialog(sized);
             verify(dialog !== undefined, "the action shows its dialog");
             tryVerify(() => dialog.height > 0);

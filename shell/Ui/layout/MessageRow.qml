@@ -10,6 +10,13 @@ import qs.Ui
 // with no buttons.
 // Buttons take { id, label, disabledReason }; each keeps the shared reason,
 // keyboard and focus behavior. The row itself takes no click or focus.
+// An entry with `iconName` draws as a small ghost IconButton instead, after
+// the text buttons, `label` its accessible name and `tooltip`, when set,
+// its tooltip and description; a line of icons alone stands
+// `stack.inline` apart, as a header's icon buttons do. `sourceLabel`
+// draws the source as the external-link IconButton at the right end of
+// the buttons' line, centred on it, `sourceLabel` its name and tooltip;
+// a row sets it or `linkText`, never both.
 // The avatar draws only while `initials` or `avatarIcon` names one; without
 // it the name reads as a muted hint over the title, as a card's source
 // line does. `turn` draws a conversation turn instead, with no avatar, name
@@ -43,6 +50,7 @@ Item {
     property int titleLines: 0
     property string bodyText: ""
     property string linkText: ""
+    property string sourceLabel: ""
     property string stateText: ""
     property string stateTone: "neutral"
     property string above: ""
@@ -73,7 +81,22 @@ Item {
     signal sourceActivated()
     signal actionTriggered(string id)
 
-    function actionAt(index) { return actionItems.itemAt(index); }
+    readonly property var textKeys: actions.filter(action => !action.iconName).map(action => String(action.id))
+    readonly property var iconKeys: actions.filter(action => !!action.iconName).map(action => String(action.id))
+
+    // The control that draws `actions[index]`, or null.
+    function actionAt(index) {
+        const action = actions[index];
+        if (action === undefined) return null;
+        const icon = !!action.iconName;
+        return (icon ? iconItems : actionItems).itemAt((icon ? iconKeys : textKeys).indexOf(String(action.id)));
+    }
+    // Read payloads from the owner to support Quickshell 0.3.1 even when
+    // actions move and their current reason changes.
+    function actionOf(key) {
+        return actions.find(action => String(action.id) === String(key))
+            || ({ id: "", label: "", iconName: "", disabledReason: "Action is no longer available." });
+    }
     function checkTurn() {
         if (turn !== "" && turn !== "own" && turn !== "reply") console.error("MessageRow: no turn named " + JSON.stringify(turn));
     }
@@ -219,37 +242,64 @@ Item {
             id: answers
             readonly property bool hasButtons: root.actions.length > 0
             readonly property bool hasLink: root.linkText !== ""
+            readonly property bool hasSource: root.sourceLabel !== ""
             // The buttons' one-line width and the link's unwrapped width
             // read no width of this item, so the choice holds no loop.
             readonly property bool linkBeside: hasButtons && hasLink
                 && buttons.lineWidth + Theme.stack.page + sourceLink.implicitWidth <= width
-            readonly property real rowTop: hasButtons ? Theme.stack.inline : 0
-            readonly property real rowHeight: linkBeside ? Math.max(buttons.implicitHeight, sourceLink.height) : buttons.implicitHeight
-            visible: hasButtons || hasLink
+            readonly property real rowTop: hasButtons || hasSource ? Theme.stack.inline : 0
+            readonly property real rowHeight: Math.max(buttons.implicitHeight, linkBeside ? sourceLink.height : 0, sourceIcon.height)
+            visible: hasButtons || hasLink || hasSource
             width: parent.width
             implicitHeight: hasLink && !linkBeside ? sourceLink.y + sourceLink.height : rowTop + rowHeight
             RowActions {
                 id: buttons
                 visible: answers.hasButtons
                 y: answers.rowTop + (answers.rowHeight - implicitHeight) / 2
-                width: answers.linkBeside ? lineWidth : parent.width
-                gap: Theme.stack.page
+                width: answers.linkBeside ? lineWidth : parent.width - (answers.hasSource ? sourceIcon.width + Theme.stack.inline : 0)
+                gap: root.textKeys.length === 0 ? Theme.stack.inline : Theme.stack.page
                 Repeater {
                     id: actionItems
                     // Stable keys preserve focused controls on republication.
-                    // Read payloads from the owner to support Quickshell 0.3.1
-                    // even when actions move and their current reason changes.
-                    model: ScriptModel { values: root.actions.map(action => String(action.id)) }
+                    model: ScriptModel { values: root.textKeys }
                     Button {
                         required property var modelData
-                        readonly property var actionData: root.actions.find(action => String(action.id) === String(modelData))
-                            || ({ id: "", label: "", disabledReason: "Action is no longer available." })
+                        readonly property var actionData: root.actionOf(modelData)
                         text: actionData.label
                         variant: "secondary"
                         size: "sm"
                         disabledReason: actionData.disabledReason === undefined ? "" : actionData.disabledReason
                         onClicked: root.actionTriggered(actionData.id)
                     }
+                }
+                Repeater {
+                    id: iconItems
+                    model: ScriptModel { values: root.iconKeys }
+                    IconButton {
+                        required property var modelData
+                        readonly property var actionData: root.actionOf(modelData)
+                        readonly property string sentence: actionData.tooltip === undefined ? "" : actionData.tooltip
+                        size: "sm"
+                        iconName: actionData.iconName
+                        label: actionData.label
+                        tooltip: sentence === "" ? actionData.label : sentence
+                        Accessible.description: sentence
+                        disabledReason: actionData.disabledReason === undefined ? "" : actionData.disabledReason
+                        onClicked: root.actionTriggered(actionData.id)
+                    }
+                }
+            }
+            // Built only with a label, which an IconButton requires.
+            Loader {
+                id: sourceIcon
+                active: answers.hasSource
+                x: parent.width - width
+                y: answers.rowTop + (answers.rowHeight - height) / 2
+                sourceComponent: IconButton {
+                    size: "sm"
+                    iconName: "external-link"
+                    label: root.sourceLabel
+                    onClicked: root.sourceActivated()
                 }
             }
             // After the buttons, so Tab reaches it in the order it reads.
