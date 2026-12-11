@@ -1024,9 +1024,11 @@ function windowNotice(values) {
 }
 
 // One plain Callout keeps the result and the next step together. Engine
-// repair must finish first; a restart remedy already gives the step.
+// repair must finish first; a restart remedy already gives the step. A
+// stop with no remedy leaves the user nothing to do, and the rows already
+// say what is still out of date, so it reads as no run.
 function runNotice(outcome, restartReading) {
-    var run = isPlainObject(outcome) ? outcome : null;
+    var run = isPlainObject(outcome) && !(outcome.ended === "stopped" && outcome.remedy === "") ? outcome : null;
     var reading = isPlainObject(restartReading) ? restartReading : {};
     var owed = reading.owed === true;
     var unread = reading.unread === true;

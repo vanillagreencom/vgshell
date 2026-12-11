@@ -15,6 +15,22 @@ scene_updates_init() {
   return 0
 }
 
+# updates_outcome_plant ENDED TITLE TEXT REMEDY: the last run's outcome.json
+# as tui/pipeline.sh writes it, by rename so the service never reads half.
+updates_outcome_plant() {
+  python3 - "${home:?}/.local/state/vgshell/updates/outcome.json" "$@" <<'PY' || fail "planting the updates outcome failed"
+import json, os, sys, time
+name, ended, title, text, remedy = sys.argv[1:]
+staged = name + ".shots"
+with open(staged, "w") as output:
+    json.dump({"version": 1, "ended": ended, "title": title, "text": text,
+               "remedy": remedy, "endedAt": int(time.time() * 1000)}, output)
+os.replace(staged, name)
+PY
+}
+
+updates_last_run() { ipc vgs.updates invoke status '' | py_reply 'import json,sys; v=json.load(sys.stdin).get("lastRun"); print(v["ended"] if isinstance(v, dict) else "none")'; }
+
 updates_tabs() { ipc smoke itemValues "$settings_kind" vgs.settings TabPages model | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v[0]["model"]) if len(v) == 1 else "tabs=%d" % len(v))'; }
 
 scene_updates() { # MODE
@@ -46,6 +62,19 @@ scene_updates() { # MODE
   expect_poll "the Updates page draws no Setup tab before its Details shot" '["Settings", "Details"]' updates_tabs
   take "updates-$1-details"
   settings_close
+  # The window after a run that stopped with nothing left to do.
+  updates_outcome_plant stopped "Update stopped during System packages" "Nothing after it ran." ""
+  ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || fail "the updates service could not read the planted outcome"
+  expect_poll "the updates service publishes the stopped run" stopped updates_last_run
+  expect "the Updates window opens after a stopped run" ok ipc shell summon window vgs.updates '{}'
+  expect_poll "the Updates window maps after a stopped run" open updates_window
+  park_pointer
+  take "updates-$1-window"
+  expect "the Updates window hides" ok ipc shell hide window vgs.updates
+  expect_poll "the Updates window is gone" closed updates_window
+  rm -f -- "${home:?}/.local/state/vgshell/updates/outcome.json"
+  ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || fail "the updates service could not drop the planted outcome"
+  expect_poll "the updates service drops the planted outcome" none updates_last_run
   expect "the updates service ran no check" False updates_checking
   for command in "${updates_requirement_standins[@]}"; do
     rm -f -- "${shim:?}/$command"

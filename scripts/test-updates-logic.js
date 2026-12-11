@@ -289,28 +289,34 @@ function verify(logic) {
     [Object.assign({}, restart, { remedy: "" }), 1001, 1001, true], [stopped, 1001, 1001, true],
     [restart, null, null, true], [restart, 1000, 1000, true]
   ]) same(logic.pendingOutcome(outcome, start, boot), visible ? outcome : null, "only a completed restart clears its remedy");
-  // The Updates window's plain Callout takes the title and body verbatim.
+  // The Updates window's plain Callout takes the title and body verbatim,
+  // for each ending under each restart reading. A run shows only when it
+  // leaves the user a step: a stop with no remedy reads as no run.
   const failed = { ended: "failed", title: "Update failed", text: "Open the last log.", remedy: "" };
   const repair = { ended: "failed", title: "Quickshell engine needs attention", text: "Run Update all before you restart the shell.", remedy: "update-all" };
-  const owedReading = { owed: true };
-  const unreadReading = { unread: true };
-  const owedAndUnread = { owed: true, unread: true };
+  const stoppedRetry = { ended: "stopped", title: "Update stopped during Quickshell engine", text: "Nothing after it ran. Run Update all and wait for it to succeed before you restart the shell.", remedy: "update-all" };
+  const readings = { none: {}, owed: { owed: true }, unread: { unread: true }, both: { owed: true, unread: true } };
   const restartText = "Restart the computer to finish installing updates.";
   const unreadText = "VGS could not check whether the computer needs a restart.";
   const finishText = "Restart the computer to finish installing them.";
-  for (const [label, outcome, reading, want] of [
-    ["stopped and owed", stopped, owedReading, { tone: "warning", title: stopped.title, text: stopped.text + "\n" + restartText }],
-    ["failed and unread", failed, unreadReading, { tone: "danger", title: failed.title, text: failed.text + "\n" + unreadText }],
-    ["failed and owed but unread", failed, owedAndUnread, { tone: "danger", title: failed.title, text: failed.text + "\n" + restartText }],
-    ["restart remedy and owed", restart, owedReading, { tone: "danger", title: restart.title, text: restart.text }],
-    ["engine repair and owed", repair, owedReading, { tone: "danger", title: repair.title, text: repair.text }],
-    ["finished and owed", finished, owedReading, { tone: "warning", title: "Updates installed", text: finishText }],
-    ["outside update and owed", null, owedReading, { tone: "warning", title: "Restart needed", text: restartText }],
-    ["outside update and owed but unread", null, owedAndUnread, { tone: "warning", title: "Restart needed", text: restartText + "\n" + unreadText }],
-    ["only unread", null, unreadReading, { tone: "warning", title: "", text: unreadText }],
-    ["finished with no restart needed", finished, {}, null],
-    ["nothing to report", null, {}, null]
-  ]) same(logic.runNotice(outcome, reading), want, label);
+  const restartNeeded = { tone: "warning", title: "Restart needed", text: restartText };
+  const restartNeededUnread = { tone: "warning", title: "Restart needed", text: restartText + "\n" + unreadText };
+  const onlyUnread = { tone: "warning", title: "", text: unreadText };
+  const asIs = (run, tone) => ({ tone, title: run.title, text: run.text });
+  for (const [label, outcome, wants] of [
+    ["no run", null, { none: null, owed: restartNeeded, unread: onlyUnread, both: restartNeededUnread }],
+    ["finished", finished, { none: null, owed: { tone: "warning", title: "Updates installed", text: finishText }, unread: onlyUnread,
+      both: { tone: "warning", title: "Updates installed", text: finishText + "\n" + unreadText } }],
+    ["stopped with no remedy", stopped, { none: null, owed: restartNeeded, unread: onlyUnread, both: restartNeededUnread }],
+    ["stopped with the engine retry", stoppedRetry, { none: asIs(stoppedRetry, "warning"), owed: asIs(stoppedRetry, "warning"),
+      unread: asIs(stoppedRetry, "warning"), both: asIs(stoppedRetry, "warning") }],
+    ["failed", failed, { none: asIs(failed, "danger"), owed: { tone: "danger", title: failed.title, text: failed.text + "\n" + restartText },
+      unread: { tone: "danger", title: failed.title, text: failed.text + "\n" + unreadText },
+      both: { tone: "danger", title: failed.title, text: failed.text + "\n" + restartText } }],
+    ["failed with a restart remedy", restart, { none: asIs(restart, "danger"), owed: asIs(restart, "danger"), unread: asIs(restart, "danger"), both: asIs(restart, "danger") }],
+    ["failed with the engine repair", repair, { none: asIs(repair, "danger"), owed: asIs(repair, "danger"), unread: asIs(repair, "danger"), both: asIs(repair, "danger") }]
+  ]) for (const reading of Object.keys(readings))
+    same(logic.runNotice(outcome, readings[reading]), wants[reading], label + ", restart reading " + reading);
   for (const source of ["aur", "verified-file", "deb-file", "rpm-file"]) {
     const reading = logic.rowReading({ source, count: 1, error: null, packages: [] });
     assert.equal(reading.detail, "", "a single-package update adds no detail");

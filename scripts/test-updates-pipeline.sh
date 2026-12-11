@@ -115,7 +115,8 @@ stub() { # DIR NAME BODY
 # after its first answer when $FIX/owner-changes does.
 # `pkg review-custom-mode` fails with 4 while $FIX/fail-custom-mode exists.
 # `pkg run` for a manager ID ends its caller, the pipeline's run, with
-# SIGUSR1 for $FIX/kill-run-<id>, a signal the pipeline traps none of.
+# the signal $FIX/kill-run-<id> names, else SIGUSR1, a signal the pipeline
+# traps none of.
 # pipeline() reads 137 as its own deadline kill, so the case cannot send
 # KILL. SIGUSR1 is not KILL's equal: bash runs the run subshell's EXIT trap
 # on it and skips that trap on KILL (bash 5.3.20: exit 138 with the trap
@@ -126,7 +127,7 @@ stub() { # DIR NAME BODY
 # pending update; a file source answers no row, as one with none of its
 # packages installed does, while $FIX/unused-file-source exists.
 stub "$tree/bin" vgshell 'pkg_run() {
-  [ ! -e "$FIX/kill-run-$5" ] || { kill -USR1 "$PPID"; exit 9; }
+  [ ! -e "$FIX/kill-run-$5" ] || { signal=USR1; [ ! -s "$FIX/kill-run-$5" ] || read -r signal <"$FIX/kill-run-$5"; kill -"$signal" "$PPID"; exit 9; }
   if [ -e "$FIX/devel-status" ] && [ "$5" = aur ]; then
     ( shift 5; paru -Sua "$@" ) || exit "$?"
   fi
@@ -1133,6 +1134,24 @@ row_interrupted() {
   assert "an interrupted step drops the credential, then asks its one check" seq_tail_is "sudo -k" "vgshell ipc call vgs.updates invoke check run"
   assert "an interrupted step's outcome names the part it stopped in" outcome_is stopped "Update stopped during System packages" "Nothing after it ran." ""
   assert "an interrupted step's outcome is written before its check" test -e "$fix/outcome-at-check"
+}
+# A closed window (HUP, 129), a Ctrl-C (130) and a TERM from elsewhere,
+# such as a shell restart (143), each end the run as stopped. The status
+# cannot tell the user's stop from another's, so nothing names a stopper.
+row_stop_endings() {
+  local signal expected
+  while read -r signal expected; do
+    reset_fix
+    if [[ $signal == INT ]]; then touch "$fix/interrupt-flatpak"; else echo "$signal" >"$fix/kill-run-flatpak"; fi
+    pipeline update-source.sh flatpak
+    assert "the $signal stop ends the run with $expected" test "$status" == "$expected"
+    assert "the $signal stop's outcome names the part it stopped in" outcome_is stopped "Update stopped during Flatpak" "Nothing after it ran." ""
+    assert "the $signal stop's terminal names no stopper" eval '! grep -qiF -- "you stopped" "$tmp/out"'
+  done <<'ROWS'
+HUP 129
+INT 130
+TERM 143
+ROWS
 }
 row_reboot() {
   reset_fix
@@ -2335,7 +2354,7 @@ SH
 if [[ $# -gt 0 ]]; then
   [[ $# == 2 && $1 == --case ]] || exit 2
   case "$2" in
-    row_aur_permissions|row_aur_rebuild_stopped|row_build_progress|row_cause|row_orphans|row_failed_end|row_qt_changed|row_review_refused|row_review_start_refused|row_vgs_devel) "$2" ;;
+    row_aur_permissions|row_aur_rebuild_stopped|row_build_progress|row_cause|row_orphans|row_failed_end|row_qt_changed|row_review_refused|row_review_start_refused|row_stop_endings|row_vgs_devel) "$2" ;;
     *) exit 2 ;;
   esac
   rows_done test-updates-pipeline
@@ -2389,7 +2408,7 @@ row_uncaused_outcomes() {
 }
 row_uncaused_outcomes
 row_pty_shell; row_record_whole
-row_full; row_qt_changed; row_engine_rebuild; row_trusted; row_snapshot; row_failure; row_failed_end; row_cause; row_system_failed; row_order; row_answer; row_cause_output; row_stopped; row_interrupted; row_reboot; row_reboot_core; row_reboot_unread; row_orphans; row_yes
+row_full; row_qt_changed; row_engine_rebuild; row_trusted; row_snapshot; row_failure; row_failed_end; row_cause; row_system_failed; row_order; row_answer; row_cause_output; row_stopped; row_interrupted; row_stop_endings; row_reboot; row_reboot_core; row_reboot_unread; row_orphans; row_yes
 row_declined; row_busy; row_review_start_refused; row_aur_command; row_aur_failure; row_aur_permissions; row_review_refused; row_aur_rebuild_stopped; row_build_progress; row_doas; row_vgs_only; row_vgs_helper; row_vgs_git; row_vgs_devel; row_vgs_step; row_source; row_verified_file; row_release_file; row_recheck_failure; row_recheck_replaced_tree; row_recheck_cli; row_helper_configs; row_log
 
 # Controls: each runs one row against a plugin copy whose FILE, relative

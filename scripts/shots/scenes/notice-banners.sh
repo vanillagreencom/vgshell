@@ -271,29 +271,22 @@ os.replace(staged, name)
 PY
 }
 
+# A stopped run with nothing left to do draws no banner, so only the failed
+# run has one to show.
 notice_banner_updates() {
-  local state title message before="$failures"
+  local title='System packages failed' message='VGS could not find the cause. Update again.' before="$failures"
   notice_banner_tools vgs.updates || { fail "the Updates tool fixtures could not be prepared"; return 1; }
   updates_snapshot_plant
   notice_banner_enable vgs.updates
   expect_poll "Updates reads its fresh snapshot" 6 updates_pending
   shots_baseline_safety updates_flyout_open_offline || return 1
   expect_poll "the Updates window maps" open updates_window
-  for state in failed stopped; do
-    if [[ $state == failed ]]; then
-      title='System packages failed'
-      message='VGS could not find the cause. Update again.'
-    else
-      title='Update stopped during System packages'
-      message='Nothing after it ran.'
-    fi
-    notice_banner_updates_outcome "$state" "$title" "$message" || { fail "the $state update outcome could not be written"; return 1; }
-    ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || { fail "Updates could not read its outcome"; return 1; }
-    expect_poll "the $state update banner draws its title" true notice_banner_text window vgs.updates title "$title"
-    [[ $failures == "$before" ]] || return 1
-    notice_banner_show "updates-$state" window vgs.updates "$message" window:Updates
-  done
-  expect "Updates closes after its outcome notices" ok ipc shell hide window vgs.updates
+  notice_banner_updates_outcome failed "$title" "$message" || { fail "the failed update outcome could not be written"; return 1; }
+  ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || { fail "Updates could not read its outcome"; return 1; }
+  expect_poll "the failed update banner draws its title" true notice_banner_text window vgs.updates title "$title"
+  [[ $failures == "$before" ]] || return 1
+  notice_banner_show updates-failed window vgs.updates "$message" window:Updates
+  expect "Updates closes after its outcome notice" ok ipc shell hide window vgs.updates
 }
 
 notice_banner_glass() {
