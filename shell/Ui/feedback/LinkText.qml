@@ -61,9 +61,11 @@ import "../foundation/LineBreak.js" as LineBreak
 // a script, reads as its words. `trailingLink` names words drawn after
 // the document's last word, a no-break space apart, as a link that emits
 // `activated` with them, such as a summary's More.. link. The document
-// keeps the plain mode's rhythm: every line takes the label's line box,
-// and a block gap, `space.sm`, stands between blocks, a paragraph, a list
-// item or a heading alike. The mode keeps no page reference, cited word or
+// is set by the formatted-text rule that docs/architecture/design-system.md
+// § Copy states, `prose`: its blocks in the HTML (`spaced`), and a code
+// block's band and a quote's bar under them (`bands`). A paragraph, a
+// list item and a quote line take the label's line box, a heading and a
+// code line their role's. The mode keeps no page reference, cited word or
 // space wrapping, and its ink readings are its label font's first line,
 // not the document's.
 T.Control {
@@ -88,15 +90,34 @@ T.Control {
     property bool built: false
     property string markdownHitText: ""
     readonly property string plainHitText: !markdown && linked ? plainAnchors(drawn) : ""
-    // The drawn document's line box and the gap between its blocks.
+    // The drawn document's line box and the formatted-text rule
+    // (docs/architecture/design-system.md § Copy). A heading takes the
+    // role of its level, `#` first and every level past the last role
+    // taking that role.
     readonly property real lineBox: label.lineBox
-    readonly property real blockGap: Theme.space.sm
+    readonly property var prose: ({
+        gap: Theme.space.lg,
+        itemGap: Theme.space.xs,
+        headingSpace: Theme.space.xxl,
+        headingGap: Theme.space.xs,
+        headings: [Theme.text.h2, Theme.text.h3, Theme.text.bodyStrong],
+        quoteIndent: Theme.space.lg,
+        quoteInk: Theme.color.textMuted,
+        quoteBar: Theme.border.thick,
+        quoteBarColor: Theme.color.borderStrong,
+        code: Theme.text.code,
+        codeLine: Theme.codeLine
+    })
+    // Each block's kind, one per block of `reading.text` in order, or
+    // none where Qt's export and the document disagree, as a table's
+    // cells do.
+    property var blockKinds: []
     onTextChanged: readMarkdown()
     onMarkdownChanged: readMarkdown()
     onLinkColorChanged: readMarkdown()
     onTrailingLinkChanged: readMarkdown()
     onLineBoxChanged: readMarkdown()
-    onBlockGapChanged: readMarkdown()
+    onProseChanged: readMarkdown()
     property bool dottedUnderline: false
     property bool underlineAtRest: false
     readonly property alias labelItem: label
@@ -159,6 +180,29 @@ T.Control {
     readonly property rect linkBox: linked && !rewriting && shapedLength === drawn.length && run[1] > run[0] && run[1] <= drawn.length
         ? (markdown ? markdownBox() : wordsBox(twin.contentWidth, twin.contentHeight, twin.lineCount))
         : Qt.rect(0, 0, width, height)
+    // Each run of code lines' band and each run of quote lines' bar, as
+    // { kind, x, y, width, height }, from the drawn page's carets: a
+    // band reaches `codeLine.padding` past its lines' glyphs, a bar runs
+    // from the first line's glyphs to the last's. The arguments name what
+    // the page's layout depends on, as for `linkBox`.
+    readonly property var bands: markdown && !rewriting && blockKinds.length > 0 ? blockBands(page.contentHeight, page.width) : []
+    function blockBands(contentHeight, pageWidth) {
+        const text = reading.text, starts = [0];
+        for (let at = 0; at < text.length; at++) if (text.charAt(at) === "\u2029") starts.push(at + 1);
+        const out = [];
+        for (let first = 0; first < starts.length; first++) {
+            const kind = blockKinds[first].kind;
+            if (kind !== "code" && kind !== "quote") continue;
+            let last = first;
+            while (last + 1 < starts.length && blockKinds[last + 1].kind === kind) last++;
+            const top = page.positionToRectangle(starts[first]);
+            const end = page.positionToRectangle(last + 1 < starts.length ? starts[last + 1] - 1 : text.length);
+            const pad = kind === "code" ? prose.codeLine.padding : 0;
+            out.push({ kind: kind, x: 0, y: top.y - pad, width: kind === "code" ? pageWidth : prose.quoteBar, height: end.y + end.height - top.y + 2 * pad });
+            first = last;
+        }
+        return out;
+    }
     readonly property real ringBelow: linkBox.y + linkBox.height + Theme.focusRing.offset + Theme.focusRing.width - height
     // Each occurrence's span on each line it is laid out on, as
     // { line, left, right, index }, under the same wait for the twin: where
@@ -455,36 +499,122 @@ T.Control {
         return "<a href=\"vgs:" + index + "\" style=\"text-decoration:none\">" + markup + "</a>";
     }
 
-    // HTML, Qt's own export of the page, with every block on `lineBox`,
-    // as a fixed line height, and `blockGap` under each block but the
-    // last, in place of the margins Markdown gave it. Qt's export opens
-    // each paragraph, list item, heading and code block with its own tag
-    // and style, and a list item with two style attributes; `white-space:
-    // pre-wrap` keeps a heading's runs of spaces as its stylesheet keeps a
-    // paragraph's. CSS properties:
-    // https://doc.qt.io/qt-6/richtext-html-subset.html
     // The export marks its selection with <!--StartFragment-->, inside the
     // first block's tag, and Qt's import reads only what follows the mark,
     // so with the marks kept the first block takes none of its style
     // (qmltestrunner on the offscreen platform, Qt 6.12.1, 2026-11-29: that
     // block's lines stepped 19 px while the list items' stepped 24).
-    function spaced(html) {
-        const marked = html.replace(/<!--(Start|End)Fragment-->/g, "");
-        const block = /<(p|li|pre|h[1-6])((?:\s[^>]*)?)>/g;
+    function unmarked(html) {
+        return html.replace(/<!--(Start|End)Fragment-->/g, "");
+    }
+
+    // Whether a run's or a block's STYLE draws in code: TextEdit's export
+    // names the item's own family on every run, and Qt's Markdown reading
+    // gives code alone another, the system's fixed font (a windowless
+    // TextEdit under PySide6 6.12.1, 2026-12-10).
+    function inCode(style) {
+        const family = /(?:^|[;\s])font-family\s*:\s*'?([^;',]*)/.exec(style);
+        return family !== null && family[1].trim() !== page.font.family;
+    }
+    // Each block's kind in the page's export of the Markdown it read, one
+    // per block tag, a thematic break's <hr /> included. TextEdit's turn
+    // to rich text keeps headings and a quote's left margin, 40 px a
+    // level, but drops a code line's <pre> (same run), so a code line is a
+    // block whose every run, or an empty one's own style, draws in code.
+    // A paragraph of inline code alone reads as a code line.
+    function kindsOf(html) {
+        const block = /<(p|li|pre|h([1-6])|hr)((?:\s[^>]*)?)>/g;
+        const found = [];
+        for (let match = block.exec(html); match !== null; match = block.exec(html)) found.push(match);
+        return found.map((match, i) => {
+            const content = html.slice(match.index + match[0].length, i + 1 < found.length ? found[i + 1].index : html.length);
+            const runs = [];
+            content.replace(/<span style="([^"]*)">([^<]*)/g, (all, style, words) => { if (words !== "") runs.push(inCode(style)); return all; });
+            const bare = content.replace(/<span[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, "").trim() !== "";
+            const code = !bare && (runs.length > 0 ? runs.every(run => run) : inCode(match[3]));
+            const indent = /margin-left:\s*(\d+)px/.exec(match[3]);
+            const level = indent === null ? 0 : Math.round(Number(indent[1]) / 40);
+            return match[2] !== undefined ? { kind: "heading", level: Number(match[2]) } : match[1] === "li" ? { kind: "item" }
+                : code ? { kind: "code" } : level > 0 ? { kind: "quote", level: level } : { kind: "paragraph" };
+        });
+    }
+
+    function roleOf(kind) {
+        return kind.kind === "code" ? prose.code
+            : kind.kind === "heading" ? prose.headings[Math.min(kind.level, prose.headings.length) - 1] : null;
+    }
+    // The space under a block of kind ABOVE when one of kind BELOW
+    // follows. A code block's band reaches `codeLine.padding` past its
+    // lines, so the gap to its neighbours takes that room too.
+    function gapBetween(above, below) {
+        const code = [above.kind, below.kind].filter(kind => kind === "code").length;
+        if (code === 2) return 0;
+        const base = below.kind === "heading" ? prose.headingSpace : above.kind === "heading" ? prose.headingGap
+            : above.kind === "item" && below.kind === "item" ? prose.itemGap : prose.gap;
+        return base + code * prose.codeLine.padding;
+    }
+    // One CSS declaration of a block's or a run's style.
+    function declaration(name, value) {
+        return " " + name + ":" + value + ";";
+    }
+    // Not `font`: T.Control's font is a final member (qmllint
+    // property-override), and a method of that name shadows it.
+    function typeface(role) {
+        return declaration("font-family", "'" + role.family + "'") + declaration("font-size", role.size + "px") + declaration("font-weight", role.weight);
+    }
+    function css(colour) {
+        const c = typeof colour === "string" ? Qt.color(colour) : colour;
+        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + c.a + ")";
+    }
+    // STYLE, a CSS declaration list, without the properties NAMES matches.
+    function without(style, names) {
+        return style.replace(new RegExp("(^|[;\\s])(" + names + ")\\s*:[^;]*;?", "g"), "$1");
+    }
+
+    // HTML, Qt's own export of the page, with each block set by `prose`
+    // for its kind in KINDS, as a fixed line height, margins and fonts,
+    // in place of the margins and sizes Markdown gave it. Qt's export
+    // opens each block with its own tag and style, and a list item with
+    // two style attributes; a run in code (`inCode`) takes the code role.
+    // A heading's
+    // block is a <p>: an <hN> scales any size its style sets (QTextDocument
+    // under PySide6 6.12.1, 2026-12-10: h1 at 20px drew 30px). `white-space:
+    // pre-wrap` keeps a heading's runs of spaces as its stylesheet keeps a
+    // paragraph's. CSS properties:
+    // https://doc.qt.io/qt-6/richtext-html-subset.html
+    function spaced(html, kinds) {
+        const marked = unmarked(html);
+        const block = /<(p|li|pre|h[1-6]|hr)((?:\s[^>]*)?)>/g;
         const found = [];
         for (let match = block.exec(marked); match !== null; match = block.exec(marked)) found.push(match);
+        const kindAt = i => kinds.length === found.length ? kinds[i] : { kind: "paragraph" };
         let out = "";
         let at = 0;
         for (let i = 0; i < found.length; i++) {
-            const match = found[i];
-            const rules = "margin-top:0px; margin-bottom:" + (i === found.length - 1 ? 0 : blockGap) + "px; line-height:" + lineBox
+            const match = found[i], kind = kindAt(i), role = roleOf(kind);
+            const indent = kind.kind === "quote" ? kind.level * prose.quoteIndent : kind.kind === "code" ? prose.codeLine.padding : 0;
+            let rules = "margin-top:0px; margin-bottom:" + (i === found.length - 1 ? 0 : gapBetween(kind, kindAt(i + 1)))
+                + "px; margin-left:" + indent + "px; margin-right:" + (kind.kind === "code" ? indent : 0)
+                + "px; line-height:" + (role === null ? lineBox : Math.round(role.size * role.lineHeight))
                 + "px; -qt-line-height-type:fixed; white-space:pre-wrap;";
+            if (kind.kind === "heading") rules += typeface(role);
+            if (kind.kind === "quote") rules += declaration("color", css(prose.quoteInk));
             const styles = /\sstyle="([^"]*)"/g;
             let style = "";
             for (let kept = styles.exec(match[2]); kept !== null; kept = styles.exec(match[2])) style += kept[1] + ";";
-            style = style.replace(/(margin-top|margin-bottom|line-height|-qt-line-height-type|white-space)\s*:[^;]*;?/g, "");
-            out += marked.slice(at, match.index) + "<" + match[1] + match[2].replace(/\sstyle="[^"]*"/g, "") + " style=\"" + style + " " + rules + "\">";
+            style = without(style, "margin-[a-z]+|line-height|-qt-line-height-type|white-space|font-[a-z]+|color");
+            out += marked.slice(at, match.index) + (match[1] === "hr" ? match[0]
+                : "<" + (kind.kind === "heading" ? "p" : match[1]) + match[2].replace(/\sstyle="[^"]*"/g, "") + " style=\"" + style + " " + rules + "\">");
             at = match.index + match[0].length;
+            const end = i + 1 < found.length ? found[i + 1].index : marked.length;
+            const content = marked.slice(at, end);
+            out += (kind.kind === "heading" ? content.replace(/<\/h[1-6]>/g, "</p>") : content).replace(/<span style="([^"]*)">/g, (all, span) => {
+                const code = inCode(span);
+                if (!code && kind.kind !== "heading") return all;
+                return "<span style=\"" + without(span, code ? "font-family|font-size|font-weight" : "font-size|font-weight")
+                    + (code ? typeface(prose.code) + (kind.kind === "code" ? "" : declaration("background-color", css(prose.codeLine.background))) : "") + "\">";
+            });
+            at = end;
         }
         return out + marked.slice(at);
     }
@@ -502,7 +632,7 @@ T.Control {
             urls.push(url.replace(/&(amp|quot|lt|gt);/g, (match, name) => entities[name]));
             return marker + words + marker;
         });
-        page.text = spaced(tagged);
+        page.text = unmarked(tagged);
         const text = page.getText(0, page.length);
         const runs = [];
         let end = 0;
@@ -510,7 +640,7 @@ T.Control {
             const start = text.indexOf(marker, end);
             end = text.indexOf(marker, start + marker.length) + marker.length;
             if (start < 0 || end < start + 2 * marker.length) {
-                page.text = spaced(html.replace(/<\/?a(?:\s[^>]*)?>/g, ""));
+                page.text = unmarked(html.replace(/<\/?a(?:\s[^>]*)?>/g, ""));
                 return { runs: [], marker: marker };
             }
             runs.push({ start: start, end: end, url: url });
@@ -535,7 +665,8 @@ T.Control {
     // Markdown sets no line height and TextEdit has none (Qt 6.12
     // qquicktextedit_p.h), and only HTML sets a block's, so the page then
     // turns to rich text, which keeps the document Qt read, and takes its
-    // own HTML again with each block's line box and gap (`spaced`). The
+    // own HTML again with each block set by the formatted-text rule
+    // (`spaced`), for the kinds Qt's first export names (`kindsOf`). The
     // check below holds that the characters came through, and
     // tst_linktext's rhythm case that the formatting and spacing did.
     function readMarkdown() {
@@ -544,6 +675,7 @@ T.Control {
             if (reading.text !== "" || reading.links.length > 0) reading = ({ text: "", links: [] });
             if (page.text !== "") page.text = "";
             markdownHitText = "";
+            blockKinds = [];
             return;
         }
         rewriting = true;
@@ -555,7 +687,9 @@ T.Control {
         page.text = inertMarkdown(text);
         const plain = page.getText(0, page.length);
         page.textFormat = TextEdit.RichText;
-        const tagged = anchorRuns(plain, page.getFormattedText(0, page.length));
+        const first = page.getFormattedText(0, page.length);
+        const kinds = kindsOf(unmarked(first));
+        const tagged = anchorRuns(plain, first);
         const runs = tagged.runs, markerLength = tagged.marker.length;
         const found = [];
         for (let i = 0; i < runs.length; i++) {
@@ -578,7 +712,7 @@ T.Control {
         }
         const join = trailingLink === "" || plain === "" ? "" : "\u00a0";
         if (trailingLink !== "") page.insert(page.length, verbatim(join) + hitLink(verbatim(trailingLink, linkColor), found.length));
-        const hitText = spaced(page.getFormattedText(0, page.length));
+        const hitText = spaced(page.getFormattedText(0, page.length), kinds);
         markdownHitText = found.length > 0 || trailingLink !== "" ? hitText : "";
         page.text = hitText.replace(/<\/?a(?:\s[^>]*)?>/g, "");
         const read = page.getText(0, page.length);
@@ -587,6 +721,7 @@ T.Control {
         if (!same) console.error("LinkText: markdown-rewrite=mismatch");
         const trailing = trailingLink === "" || !loose(read).endsWith(loose(join + trailingLink)) ? []
             : [{ start: read.length - trailingLink.length, end: read.length, words: trailingLink, page: "", tab: "", url: "" }];
+        blockKinds = kinds.length === read.split("\u2029").length ? kinds : [];
         reading = { text: read, links: (same ? found : []).concat(trailing) };
         rewriting = false;
     }
@@ -749,6 +884,22 @@ T.Control {
         wrapMode: label.wrapMode
         horizontalAlignment: label.horizontalAlignment
         LayoutMirroring.enabled: label.LayoutMirroring.enabled
+    }
+    // The code bands and quote bars under the Markdown mode's document.
+    Repeater {
+        model: root.bands
+        Rectangle {
+            required property var modelData
+            readonly property bool code: modelData.kind === "code"
+            x: modelData.x
+            y: modelData.y
+            width: modelData.width
+            height: modelData.height
+            radius: code ? Theme.codeLine.radius : Theme.radius.sm
+            color: code ? root.prose.codeLine.background : root.prose.quoteBarColor
+            border.width: code ? root.prose.codeLine.border : 0
+            border.color: root.prose.codeLine.borderColor
+        }
     }
     // The Markdown mode's document, which readMarkdown builds and which
     // draws itself, so its spans are the drawn text's own. Its HTML names

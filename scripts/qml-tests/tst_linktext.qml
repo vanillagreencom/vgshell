@@ -717,31 +717,77 @@ Item {
             item.destroy();
         }
 
-        // The drawn document keeps the plain mode's rhythm: a wrapped line
-        // follows on the label's line box, and a block gap stands after a
-        // paragraph, a list item and a heading alike. The heading keeps its
-        // larger type and the list item its indent through the spacing.
-        function test_markdown_lines_and_blocks_keep_the_body_rhythm() {
+        // The width of WORDS in the type role ROLE, at WEIGHT when given.
+        function advance(role, words, weight) {
+            const metrics = Qt.createQmlObject("import QtQuick\nTextMetrics {}", root);
+            metrics.font = Qt.font({ family: role.family, pixelSize: role.size, weight: weight === undefined ? role.weight : weight });
+            metrics.text = words;
+            const width = metrics.advanceWidth;
+            metrics.destroy();
+            return width;
+        }
+
+        // The formatted-text rule (design-system.md § Copy), one sample of
+        // each element. A wrapped line follows on the label's line box; a
+        // block gap stands between blocks, a smaller one between list items
+        // and under a heading, a larger one above a heading and none between
+        // code lines, and a code block's band takes its padding from the
+        // gaps around it. Headings draw in their level's role, code in the
+        // code role on its band, and a quote indented past its bar.
+        function test_markdown_sets_each_element_by_the_formatted_text_rule() {
             const words = "The briefing reads the calendar, the weather and the open asks, in that order, and stops at the first question you answer.";
-            const item = made(words + "\n\n- one\n- two\n\n## Heading\n\n**Bold** " + words);
-            compare(item.plain, words + "\u2029one\u2029two\u2029Heading\u2029Bold " + words);
+            const item = made(words + "\n\n**Run** `make check` first.\n\n# Section\n\nBody under it.\n\n## Detail\n\n- one\n- two\n\n"
+                + "> Quoted line\n\n```\ncode one\n  code two\n```\n\nAfter code.");
+            compare(item.plain, words + "\u2029Run make check first.\u2029Section\u2029Body under it.\u2029Detail\u2029one\u2029two"
+                + "\u2029Quoted line\u2029code one\u2029  code two\u2029After code.");
             const page = markdownTwin(item);
-            const top = index => page.positionToRectangle(index).y;
+            const at = index => page.positionToRectangle(index);
+            const top = index => at(index).y;
             const starts = [0];
-            for (let at = 0; at < item.plain.length; at++) if (item.plain.charAt(at) === "\u2029") starts.push(at + 1);
-            const box = item.labelItem.lineBox, gap = Theme.space.sm;
+            for (let i = 0; i < item.plain.length; i++) if (item.plain.charAt(i) === "\u2029") starts.push(i + 1);
+            const box = item.labelItem.lineBox, space = Theme.space, pad = Theme.codeLine.padding;
+            const roleBox = role => Math.round(role.size * role.lineHeight);
             let second = 1;
             while (second < starts[1] && top(second) === top(0)) second++;
             verify(second < starts[1] - 1, "the first paragraph wraps");
             fuzzyCompare(top(second) - top(0), box, 1, "a wrapped line follows on the line box");
-            fuzzyCompare(top(starts[1]) - top(starts[1] - 2), box + gap, 1, "a block gap follows a paragraph");
-            fuzzyCompare(top(starts[2]) - top(starts[1]), box + gap, 1, "and a list item");
-            fuzzyCompare(top(starts[4]) - top(starts[2]), 2 * (box + gap), 1, "and a heading, on one line box");
-            const body = Qt.createQmlObject("import QtQuick\nTextMetrics { text: \"Heading\" }", root);
-            body.font = item.labelItem.font;
-            verify(page.positionToRectangle(starts[3] + 7).x - page.positionToRectangle(starts[3]).x > body.advanceWidth + 1, "the heading keeps its larger type");
-            verify(page.positionToRectangle(starts[1]).x > page.positionToRectangle(0).x, "the list item keeps its indent");
-            body.destroy();
+            fuzzyCompare(top(starts[1]) - top(starts[1] - 2), box + space.lg, 1, "a block gap follows a paragraph");
+            fuzzyCompare(top(starts[3]) - top(starts[1]), box + space.xxl + roleBox(Theme.text.h2) + space.xs, 1, "a heading stands apart from what is above it");
+            fuzzyCompare(top(starts[5]) - top(starts[3]), box + space.xxl + roleBox(Theme.text.h3) + space.xs, 1, "and a subheading");
+            fuzzyCompare(top(starts[6]) - top(starts[5]), box + space.xs, 1, "list items stand closer");
+            fuzzyCompare(top(starts[7]) - top(starts[6]), box + space.lg, 1, "a quote follows on the block gap");
+            fuzzyCompare(top(starts[9]) - top(starts[8]), roleBox(Theme.text.code), 1, "code lines take no gap");
+            fuzzyCompare(top(starts[10]) - top(starts[7]), box + 2 * (space.lg + pad + roleBox(Theme.text.code)), 1, "a code block's band takes its room");
+
+            const width = (from, to) => at(to).x - at(from).x;
+            fuzzyCompare(width(starts[2], starts[3] - 1), advance(Theme.text.h2, "Section"), 1, "a heading draws in the h2 role");
+            fuzzyCompare(width(starts[4], starts[5] - 1), advance(Theme.text.h3, "Detail"), 1, "a subheading in the h3 role");
+            fuzzyCompare(width(0, 3), advance(Theme.text.body, "The"), 1, "prose keeps the body role");
+            fuzzyCompare(width(starts[1], starts[1] + 3), advance(Theme.text.body, "Run", Font.Bold), 1, "bold keeps the body family at its weight");
+            fuzzyCompare(width(starts[1] + 15, starts[2] - 1), advance(Theme.text.body, "first."), 1, "prose after inline code keeps the body role");
+            fuzzyCompare(width(starts[1] + 4, starts[1] + 14), advance(Theme.text.code, "make check"), 1, "inline code in the code role");
+            const fill = (from, to) => page.getFormattedText(from, to).indexOf("background-color") !== -1;
+            verify(fill(starts[1] + 4, starts[1] + 14), "inline code takes the code line's fill");
+            verify(!fill(0, starts[1] - 1) && !fill(starts[1], starts[1] + 3) && !fill(starts[1] + 15, starts[2] - 1), "prose and bold take no fill");
+            fuzzyCompare(width(starts[8], starts[9] - 1), advance(Theme.text.code, "code one"), 1, "a code line in the code role");
+            fuzzyCompare(at(starts[8]).x - at(0).x, pad, 1, "a code line stands inside its band");
+            fuzzyCompare(at(starts[7]).x - at(0).x, space.lg, 1, "a quote is indented");
+            verify(at(starts[5]).x > at(0).x, "a list item keeps its indent");
+
+            const band = item.bands.filter(drawn => drawn.kind === "code");
+            const bar = item.bands.filter(drawn => drawn.kind === "quote");
+            compare(band.length, 1, "one band holds the code block");
+            compare(bar.length, 1, "one bar marks the quote");
+            const quoteEnd = at(starts[8] - 1), codeEnd = at(starts[10] - 1);
+            compare(band[0].width, item.width, "the band runs the text's width");
+            verify(band[0].y <= top(starts[8]) - pad + 1 && band[0].y + band[0].height >= codeEnd.y + codeEnd.height + pad - 1, "the band holds its lines and padding");
+            verify(band[0].y >= quoteEnd.y + quoteEnd.height + space.lg - 1, "the band clears the quote by a block gap");
+            verify(top(starts[10]) >= band[0].y + band[0].height + space.lg - 1, "and the paragraph after it");
+            compare(bar[0].x, 0);
+            compare(bar[0].width, Theme.border.thick);
+            verify(bar[0].y <= top(starts[7]) && bar[0].y + bar[0].height >= quoteEnd.y + quoteEnd.height, "the bar runs beside the quote's line");
+            const filled = item.children.filter(child => child instanceof Rectangle && child.width === item.width);
+            verify(filled.some(child => Qt.colorEqual(child.color, Theme.codeLine.background)), "the band draws in the code line's fill");
             item.destroy();
         }
 

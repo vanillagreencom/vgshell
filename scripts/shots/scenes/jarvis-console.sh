@@ -92,6 +92,7 @@ print("true" if any(row.get("activeFocus") is True for row in json.load(sys.stdi
   park_pointer
   take_posed "jarvis-console-$1-reply"
   jarvis_console_approved_sheets "$1"
+  jarvis_console_long_card_sheet "$1"
   expect "the Jarvis console mutes Jarvis's voice" ok ipc vgs.jarvis invoke voice-mute ''
   expect_poll "muted Jarvis reaches the console" on jarvis_console_voice_mute
   # The README images are cut from this shot, so it waits for rest chrome:
@@ -233,4 +234,91 @@ jarvis_console_recovery_sheet() { # MODE
   expect_poll "the retried Done is confirmed" accepted jarvis_asks_answer
   expect_poll "the confirmed Done leaves nothing to recover" none jarvis_console_unconfirmed
   expect_poll "the confirmed Done reads as checking" checking jarvis_asks_read row tracker-design
+}
+
+# A long Needs you ask, open, whose question is formatted text with each
+# element the formatted-text rule sets (LinkText's markdown mode). The row
+# is written into the fixture's own state, as its controls write it, and
+# the package removes it after the image, so every other take reads the
+# asks the tour left.
+jarvis_console_long_card_sheet() { # MODE
+  local first="Decision for you on the wallpaper download, when a download stops partway: with A the shell tries again by itself; with B you press Retry."
+  local offset=absent dx dy
+  python3 - "$jarvis_asks_home/.owner-asks-fixture.json" "$first" <<'PYLONGASK' || fail "adding the long ask for its image failed"
+import json,sys
+from pathlib import Path
+path=Path(sys.argv[1]); state=json.loads(path.read_text())
+question=sys.argv[2]+"""
+
+**The setup (made up):** at 9:40 the theme Nord starts its wallpaper download. The network drops at 9:41 and the file stops at 60%. Today the background stays on the old picture and nothing says why.
+
+# Two ways to recover
+
+## A. Try again by itself
+
+The shell tries again at 9:42, 9:44 and 9:48, then stops. Cost: a retry you never see.
+
+## B. A Retry button
+
+- A notice says the download stopped.
+- **Retry** starts it again from 60%.
+- Cost: one more notice to answer.
+
+> The background never changes until the whole file is checked.
+
+Both keep the part already downloaded in `wallpapers/nord.jpg.part`, as the log shows:
+
+```
+09:41 download stopped at 60%
+09:42 retry 1 of 3: resumed at 60%
+```
+
+**Recommended:** A, because it needs nothing from you."""
+row=dict(state["rows"][0], id="long-card", kind="jarvis-ask", what=question, state="open", snoozedUntil=None, revision="1",
+    askedBy={"id":"overseer","name":"Shell overseer"}, link=None, threadRef="thread:long-card")
+row.pop("statusText", None)
+state["rows"].append(row); state["revision"]+=1
+staged=path.with_name(path.name+".next"); staged.write_text(json.dumps(state)); staged.replace(path)
+PYLONGASK
+  expect "the long ask is refreshed" ok jarvis_asks_refresh
+  expect_poll "the long ask reaches Needs you" open jarvis_asks_read row long-card
+  jarvis_asks_tab "Needs you" || fail "opening Needs you for the long ask failed"
+  # The question draws as Console.qml's AskText, a LinkText the probe's
+  # exact type names do not match, so each read names the DisplayedText
+  # query, which takes any LinkText whose text is TEXT (Probe.qml
+  # matchesType, reads). A scope cannot find the card: a LinkText draws its
+  # `plain`, which holds the More.. link after the first line.
+  [[ $(ipc smoke revealText window vgs.jarvis DisplayedText "$first") != absent ]] || fail "revealing the long ask failed"
+  # A Markdown text's spans hold their own line's top and height, which
+  # click_link's line pitch does not read.
+  smoke_poll_tries 100 1
+  for _ in $(seq 1 "$smoke_poll_n"); do
+    offset="$(ipc smoke itemValues window vgs.jarvis DisplayedText visible,text,links,underlined | py_reply '
+import json,sys
+item=next((i for i in json.load(sys.stdin) if i["visible"] and i["text"]==sys.argv[1]), None)
+index=None if item is None else next((n for n,l in enumerate(item["links"]) if l["words"]=="More.."), None)
+span=None if index is None else next((s for s in item["underlined"] if s["index"]==index), None)
+print("absent" if span is None else "%s %s" % ((span["left"]+span["right"])/2, span["top"]+span["height"]/2))' "$first")" || break
+    [[ $offset != absent ]] && break
+    sleep 0.1
+  done
+  [[ $offset != absent ]] || fail "the long ask draws no More.. link"
+  read -r dx dy <<<"$offset" || fail "reading the long ask's More.. link failed"
+  click_item window:Jarvis window vgs.jarvis DisplayedText "$first" "$dx" "$dy" || fail "opening the long ask failed"
+  # Open, the card's question draws the whole ask in place of its first
+  # line; every card holds a Show less, hidden while it is closed, so that
+  # link names no card.
+  jarvis_console_long_open() {
+    ipc smoke itemValues window vgs.jarvis DisplayedText visible,text | py_reply '
+import json,sys
+texts=[i.get("text") for i in json.load(sys.stdin) if i.get("visible")]
+print("open" if any(isinstance(t,str) and t.startswith(sys.argv[1]+"\n") for t in texts) else "closed")' "$first"
+  }
+  expect_poll "the long ask stands open" open jarvis_console_long_open
+  park_pointer
+  take_posed "jarvis-console-$1-needs-you-long"
+  jarvis_asks_control --verify long-card || fail "removing the long ask failed"
+  expect "the long ask's removal is refreshed" ok jarvis_asks_refresh
+  expect_poll "the long ask leaves Needs you" absent jarvis_asks_read row long-card
+  jarvis_asks_tab Chat || fail "returning to Chat after the long ask failed"
 }
