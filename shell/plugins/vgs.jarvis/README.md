@@ -17,7 +17,7 @@ Jarvis is a voice assistant for your desktop. Talk or type to the AI model you c
 - Work with windows, applications, files, clipboard, media and notifications.
 - Read your screen with private windows hidden, and run commands in a sandbox.
 - Use a private browser that asks before it submits.
-- Read conversations, coding tasks and refused actions in the Console.
+- Read conversations, coding tasks, refused actions and the questions you answered in the Console's History.
 - Share your instructions, skills and memory notes with every answering AI model.
 - Start or resume Jarvis, your long-running session, and hand it work that needs it. On a Jarvis satellite, forward that work to Jarvis main.
 - Keep provider keys in your desktop keyring.

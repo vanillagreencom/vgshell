@@ -13,22 +13,26 @@ import "AccountProviders.js" as Providers
 
 // Jarvis console: a keyboard-first chat window. It asks the service through
 // IPC, reads the service's bounded conversation status, and never owns the
-// daemon or a transcript store. Its header holds the title, one status
-// chip, New conversation, More and Settings on every tab; Chat holds the
-// conversation over one message box with the model and effort at its left
-// and Send, or Stop while Jarvis works, at its right.
+// daemon or a transcript store. Chat fills the window: the conversation
+// over one message box with the model and effort at its left and Send, or
+// Stop while Jarvis works, at its right. The header holds the title, one
+// status chip, History, Needs you with its count, New conversation, More
+// and Settings. History and Needs you each open as a SidePanel over Chat,
+// one at a time, since the panel's scrim covers the header.
 FocusScope {
     id: root
 
     property var shell: null
     property var payload: ({})
     property string problem: ""
-    property Item initialFocus: tab === 2 ? historyFocus : composerFocus
+    property Item initialFocus: readingHistory ? backToCurrent : composerFocus
     readonly property var screen: shell === null ? null : shell.screens.current
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var detail: values.detail === undefined ? null : values.detail
     readonly property var state: detail === null || detail.state === undefined ? null : detail.state
-    property int tab: 0
+    // The panel over Chat: "", "history" or "needs".
+    property string panel: ""
+    onPanelChanged: problem = ""
     readonly property var asksState: values.ownerAsks === undefined ? ({ kind: "reading" }) : values.ownerAsks === null
         ? ({ kind: "unavailable", cause: "The ask page is unavailable because the console is full. Refresh to read it again." }) : values.ownerAsks
     readonly property bool asksReady: asksState.kind === "ready"
@@ -80,48 +84,47 @@ FocusScope {
     }
     onUnreadLinesChanged: if (unreadLines.length === 0) closeUnreadDetails()
     property string historyQuery: ""
+    // The History filter's choice, an index of historyKinds.
     property int historyType: 0
+    readonly property var historyKinds: ["all", "conversation", "task", "problem", "answered"]
     property string selectedSession: ""
     property string forwardedAnswer: ""
     readonly property var allSessions: Conversation.sessions(conversation)
     readonly property var openedSession: allSessions.find(row => row.id === selectedSession) || null
+    // Chat shows an earlier conversation or a forwarded answer, read-only,
+    // in place of the live conversation and its message box.
     readonly property bool readingHistory: selectedSession !== "" || forwardedAnswer !== ""
-    readonly property Item historyFocus: readingHistory ? backToHistory : historySearch
-    readonly property var historyProblems: History.problems(auditRows, historyQuery)
-    readonly property bool showConversations: tab === 2 && !readingHistory && (historyType === 0 || historyType === 1)
-    readonly property bool showTasks: tab === 2 && !readingHistory && (historyType === 0 || historyType === 2)
-    readonly property bool showProblems: tab === 2 && !readingHistory && (historyType === 0 || historyType === 3)
-    readonly property Item sessionList: conversationsBlock.item === null ? null : conversationsBlock.item.list
     readonly property string currentHome: shell === null ? "" : shell.settings.home
-    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askPageProblem = ""; askLinkProblem = ""; repliedAsks = ({}); }
-    // The person's accepted replies this session, by ask id, until the ask
-    // leaves the list: the package's row does not carry them.
-    property var repliedAsks: ({})
+    onCurrentHomeChanged: { editingAsk = null; askProblem = ""; askPageProblem = ""; askLinkProblem = ""; }
+    // The service's record of the replies the package accepted (Service.qml
+    // recordOwnerAskReply), for this home alone, newest first.
+    readonly property var answeredRows: History.answered(values.ownerAsksAnswered, currentHome)
+    // History's one list, computed only while its panel shows, so a
+    // conversation's partials rebuild nothing behind Chat. The panel keeps
+    // drawing while it closes, and so keeps its rows.
+    readonly property var historyEntries: historyPanel.visible ? History.entries({ sessions: allSessions,
+        tasks: Array.isArray(values.taskList) ? values.taskList : [], problems: auditRows, answered: answeredRows },
+        historyQuery, historyKinds[historyType]) : []
+    readonly property var historyGroups: History.groups(historyEntries, Time.now.getTime())
+    readonly property var historyByKey: {
+        const byKey = {};
+        for (const entry of historyEntries) byKey[entry.key] = entry;
+        return byKey;
+    }
+    readonly property string historyEmpty: historyQuery.trim() !== "" ? "Nothing matches your search"
+        : ["Nothing in history yet", "No conversations yet", "No coding tasks", "No recent failures", "No answered questions yet"][historyType]
     // The active asks still on the person: the bar's count
     // (WidgetView.asksNeedingYou) less the loaded active rows the person
-    // replied to this session, which the snapshot does not mark.
+    // replied to, which the snapshot does not mark.
     readonly property int needsYouCount: Math.max(0, WidgetView.asksNeedingYou(asksState)
         - activeAsks.filter(row => row.state !== "checking" && repliedText(row) !== "").length)
     // Whether the operation's ask draws a card now; an action on an ask
     // off this page keeps its notice at the list's top.
     readonly property bool askOnPage: askOperation !== null
         && activeAsks.concat(snoozedExpanded ? snoozedAsks : []).some(row => row.id === askOperation.request.id)
-    // It reads asksState alone, for the same reason acceptedReply does: a
-    // sibling binding can lag the one whose change runs this.
-    function pruneReplies() {
-        if (asksState.kind !== "ready") return;
-        const ids = asksState.active.concat(asksState.snoozed).map(row => row.id);
-        const kept = {};
-        for (const id of Object.keys(repliedAsks)) if (ids.indexOf(id) !== -1) kept[id] = repliedAsks[id];
-        if (Object.keys(kept).length !== Object.keys(repliedAsks).length) repliedAsks = kept;
-    }
-    onActiveAsksChanged: pruneReplies()
-    onSnoozedAsksChanged: pruneReplies()
     onAskOperationKeyChanged: {
         askProblem = "";
         askPageProblem = "";
-        const reply = acceptedReply();
-        if (reply !== null) repliedAsks = Object.assign({}, repliedAsks, { [reply.id]: reply.text });
         if (askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
                 && editingAsk !== null && editingAsk.id === askOperation.request.id && editingAsk.revision === askOperation.request.expectedRevision
                 && editingAction === askOperation.request.action && (editingAction === "reply" ? replyField.text === askOperation.request.text
@@ -187,13 +190,14 @@ FocusScope {
         return askOperation !== null && askOperation.kind === "answered" && askOperation.result.kind === "accepted"
             && askOperation.request.action === "reply" ? askOperation.request : null;
     }
-    // The reply the person sent to ROW this session, or "": the accepted
-    // operation itself, which a recreated console still reads, or one kept
-    // since.
+    // The reply the person sent to ROW, or "": the accepted operation
+    // itself, which keeps the newest reply whole, or else the service's
+    // record of an earlier one, which keeps its first 500 characters.
     function repliedText(row) {
         const reply = acceptedReply();
         if (reply !== null && reply.id === row.id) return reply.text;
-        return repliedAsks[row.id] === undefined ? "" : repliedAsks[row.id];
+        const recorded = answeredRows.find(entry => entry.id === row.id);
+        return recorded === undefined ? "" : recorded.text;
     }
     // NAME as it reads inside a sentence: an overseer is a role and takes
     // "the", as in "the VGS overseer"; a name, such as Jarvis, reads alone.
@@ -234,7 +238,7 @@ FocusScope {
         unreadReturn = null;
         Qt.callLater(() => {
             if (back !== null && back.item.visible) back.item.forceActiveFocus(back.reason);
-            else if (root.tab === 1) asksBody.forceActiveFocus(Qt.OtherFocusReason);
+            else if (root.panel === "needs" && root.asksBody !== null) root.asksBody.forceActiveFocus(Qt.OtherFocusReason);
         });
     }
     function chooseAsk(action, row, source) {
@@ -259,7 +263,7 @@ FocusScope {
         editingAsk = null;
         Qt.callLater(() => {
             if (returnAskFocus !== null && returnAskFocus.visible) returnAskFocus.forceActiveFocus(Qt.OtherFocusReason);
-            else if (root.tab === 1) asksBody.forceActiveFocus(Qt.OtherFocusReason);
+            else if (root.panel === "needs" && root.asksBody !== null) root.asksBody.forceActiveFocus(Qt.OtherFocusReason);
         });
     }
     function laterInstant() {
@@ -307,9 +311,12 @@ FocusScope {
     // for an ask's own link, and LinkText's Markdown mode makes a link of
     // no other in a question.
     function openAskLink(url) {
-        if (shell === null) return;
-        const reply = shell.run.detached(DesktopLaunch.open(url));
-        askLinkProblem = reply === "ok" ? "" : "The link could not be opened.";
+        askLinkProblem = openWebLink(url) ? "" : "The link could not be opened.";
+    }
+    // Whether the browser took URL, an http or https address: LinkText's
+    // Markdown mode makes a link of no other.
+    function openWebLink(url) {
+        return shell !== null && shell.run.detached(DesktopLaunch.open(url)) === "ok";
     }
     // A time in the shell's one wording, against the shared minute clock,
     // so a recent one reads as its age. A snooze names its return in a
@@ -441,12 +448,17 @@ FocusScope {
     }
     // A card's badge names a state alone: waiting on its asker, or snoozed.
     function askState(row) { return askWaiting(row) ? "Waiting for " + askerInSentence(row.askedBy.name) : row.state === "snoozed" ? "Snoozed" : ""; }
+    // A problem's link: its Settings page, or Ask Jarvis again, which takes
+    // the person to the live conversation's message box before History
+    // closes, so the panel gives the focus to no one else.
     function problemAction(row) {
-        if (row.settings) root.shell.surfaces.openPage("vgs.jarvis", "Settings");
-        else { root.tab = 0; Qt.callLater(() => root.composerFocus.forceActiveFocus()); }
+        if (row.settings) { root.shell.surfaces.openPage("vgs.jarvis", "Settings"); return; }
+        selectedSession = "";
+        forwardedAnswer = "";
+        root.composerFocus.forceActiveFocus(Qt.TabFocusReason);
+        panel = "";
     }
 
-    readonly property var taskRows: History.tasks(Array.isArray(values.taskList) ? values.taskList : [], historyQuery)
     readonly property var auditRows: Array.isArray(values.auditFailures) ? values.auditFailures.slice().reverse() : []
     property bool composerRegistered: false
     onShellChanged: {
@@ -459,9 +471,11 @@ FocusScope {
     readonly property var memoryInbox: Array.isArray(values.memoryInbox) ? values.memoryInbox : []
     readonly property string livePartial: state !== null && state.turn.kind === "collecting" ? state.turn.partial : ""
     readonly property var transcriptRows: rows()
-    readonly property var historyRows: History.search(allSessions, historyQuery)
     readonly property var messageLimit: Gate.messageLimit(Session.TRANSCRIPT_CHARS)
-    readonly property string historyLimit: "The list keeps the newest 20 failures.\nSearch and the type filter use only these records."
+    readonly property string historyLimit: "History keeps the newest 20 failures and the last 20 questions you answered here.\n"
+        + "Answered questions clear when VGS restarts, Jarvis turns off or you change your Home folder.\n"
+        + "You answer most questions in Slack, so until the Jarvis package keeps answered questions, this list shows only a small part of them.\n"
+        + "Search and the filter use only these records."
     // A duplex voice takes no typed message (Session.sayRefusal): the
     // message box stays, locked, under one notice that says how to talk.
     readonly property bool speechOnly: state !== null && state.engine.kind === "duplex"
@@ -495,7 +509,7 @@ FocusScope {
     // transitions.
     function keepComposerFocus() {
         const focused = root.Window.activeFocusItem;
-        if (!root.activeFocus || root.tab !== 0 || focused === null || focused.visible) return;
+        if (!root.activeFocus || root.panel !== "" || focused === null || focused.visible) return;
         if (!KeyNavLogic.contains(composer, focused)) return;
         const swapped = focused === sendButton || focused === stopButton;
         (swapped && stopButton.visible ? stopButton : swapped && sendButton.visible ? sendButton : entryField).forceActiveFocus(focused.focusReason);
@@ -503,45 +517,45 @@ FocusScope {
     onWorkingChanged: Qt.callLater(keepComposerFocus)
     onSpeechOnlyChanged: Qt.callLater(keepComposerFocus)
 
-    // Tab and Backtab through the header and the message box in this
-    // order: the tabs, New conversation, More and Settings, then the tab's
-    // first control (tabStart); in the box the text, the model, the effort,
-    // then Send or Stop, and on to the tabs. Backtab from the text returns
-    // to New conversation (handleBacktab), and Backtab from the tabs goes to
-    // the content's last control, the one before tabWrap, which marks the
-    // content's end in Qt's item order for both directions. Each control
-    // hands its keys here first (traverseKey), since Qt moves the focus
-    // along the item order at the focused item when its key handlers leave
-    // Tab unaccepted, and the header stands before the tabs in that order.
-    // No KeyNavigation edge joins them: an edge to the text makes Qt set the
-    // text's own Tab edge back, which takes Ctrl+Tab, the tab switch, too
-    // (tst_jarvis_console).
-    // Tab or Backtab with Control held is that switch, which the root's
-    // handler takes.
+    // Tab and Backtab through the header and Chat in this order: History,
+    // Needs you, New conversation, More and Settings, then Chat's first
+    // control (tabStart); in the message box the text, the model, the
+    // effort, then Send or Stop, and on to History. While Chat reads an
+    // earlier conversation, its message box is hidden and Back to current
+    // conversation is Chat's last control. Backtab runs the chain in
+    // reverse: from History to Chat's last control, and from the text, or
+    // Back while reading, to Settings. Each control hands its keys here
+    // first (traverseKey), since Qt moves the focus along the item order at
+    // the focused item when its key handlers leave Tab unaccepted, and from
+    // Chat's last control that order runs on into the panels and dialogs
+    // declared after the console's Pane. No KeyNavigation edge joins them:
+    // an edge to the text makes Qt set the text's own Tab edge back
+    // (tst_jarvis_console). An open panel holds Tab inside itself
+    // (SidePanel).
     function traverse(event) {
         if (event.modifiers & Qt.ControlModifier) return false;
         const forward = event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier;
         const backward = event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab && event.modifiers === Qt.ShiftModifier;
         if (!forward && !backward) return false;
-        const header = [consoleTabs, newConversationButton, moreButton, settingsButton];
-        const box = [entryField, modelSelect, effortSelect, sendButton, stopButton].filter(control => control.visible);
-        const chain = tab === 0 ? header.concat(box) : header;
+        const header = [historyButton, needsButton, newConversationButton, moreButton, settingsButton];
+        const chat = readingHistory ? [backToCurrent]
+            : [entryField, modelSelect, effortSelect, sendButton, stopButton].filter(control => control.visible);
+        const chain = header.concat(chat);
         const at = chain.findIndex(control => control.activeFocus);
         if (at === -1) return false;
-        const next = backward ? (at === 0 ? tabWrap.nextItemInFocusChain(false) : chain[at - 1])
-            : at === header.length - 1 ? tabStart() : at + 1 < chain.length ? chain[at + 1] : consoleTabs;
-        if (next === null) return false;
+        const next = backward ? chain[(at + chain.length - 1) % chain.length]
+            : at === header.length - 1 ? tabStart() : chain[(at + 1) % chain.length];
         next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
         return true;
     }
     function traverseKey(event) { if (traverse(event)) event.accepted = true; }
-    // On Chat, start with the first visible notice link or the message box.
-    // Qt's item order walks on from the notices to the message box.
+    // Chat's first control: the first visible notice link, else Back to
+    // current conversation while reading, else the message box. Qt's item
+    // order walks on from a notice to Back or the message box.
     function tabStart() {
-        if (signInNotice.visible && signInNotice.firstStop !== null) return signInNotice.firstStop;
-        const notice = [reachNotice, speechNotice].find(item => item.visible && item.firstStop !== null);
-        return tab === 0 ? (notice === undefined ? root.composerFocus : notice.firstStop)
-            : tab === 1 ? asksBody : historyFocus;
+        const notice = [signInNotice, reachNotice].concat(readingHistory ? [] : [speechNotice])
+            .find(item => item.visible && item.firstStop !== null);
+        return notice !== undefined ? notice.firstStop : readingHistory ? backToCurrent : root.composerFocus;
     }
 
     // A change of model or effort ends the conversation, so the console asks
@@ -587,19 +601,22 @@ FocusScope {
         pendingChoice = null;
     }
 
-
-
-    // The History tab filtered to its Problems list, every record in it
-    // shown, its search field focused (focusTab).
+    // History on its Problems filter, every record in it shown, its search
+    // field focused (SidePanel initialFocus). A panel that was open closes
+    // first and gives the focus back to its opener, so the control holding
+    // the focus after that, never a hidden card, is the one History returns
+    // it to.
     function openProblems() {
         problem = "";
         closeDialogs();
         askProblem = "";
         askPageProblem = "";
-        historySearch.text = "";
-        historyType = 3;
-        if (tab === 2) Qt.callLater(focusTab);
-        else tab = 2;
+        panel = "";
+        Qt.callLater(() => {
+            historySearch.text = "";
+            historyType = historyKinds.indexOf("problem");
+            panel = "history";
+        });
     }
 
     function open(payloadJson) {
@@ -607,16 +624,17 @@ FocusScope {
         choicesShown(true);
         selectedSession = "";
         forwardedAnswer = "";
-        if (typeof payload.forwardedAnswer === "string" && payload.forwardedAnswer !== "") {
-            closeDialogs();
-            forwardedAnswer = payload.forwardedAnswer;
-            tab = 2;
-            Qt.callLater(focusTab);
-            return;
-        }
         // The restart notice's action opens the Problems list (Service.qml).
         if (payload.problems === true) {
             openProblems();
+            return;
+        }
+        // A summons puts the person back in Chat.
+        panel = "";
+        if (typeof payload.forwardedAnswer === "string" && payload.forwardedAnswer !== "") {
+            closeDialogs();
+            forwardedAnswer = payload.forwardedAnswer;
+            Qt.callLater(() => backToCurrent.forceActiveFocus(Qt.OtherFocusReason));
             return;
         }
         if (payload.text !== undefined) {
@@ -624,7 +642,6 @@ FocusScope {
             if (!result.ok) throw new Error("draft=refused");
         }
         problem = "";
-        tab = 0;
         closeDialogs();
         askProblem = "";
         askPageProblem = "";
@@ -653,11 +670,11 @@ FocusScope {
         const index = markedAnswer === null ? -1 : transcriptRows.findIndex(row => WidgetView.isAnswer(row, markedAnswer));
         return index < 0 ? null : transcriptList.itemAt(index);
     }
-    // TRIGGER is what moved: "open", "tab", "rows", "content" or "view".
-    // At the end, a content change follows only a view already at its end,
-    // and a view change moves nothing.
+    // TRIGGER is what moved: "open", "rows", "content" or "view". At the
+    // end, a content change follows only a view already at its end, and a
+    // view change moves nothing. A conversation being read holds the view.
     function keepPlace(trigger) {
-        if (tab !== 0) return;
+        if (readingHistory) return;
         if (placement === "end") {
             if (trigger === "view" || trigger === "content" && !atEnd) return;
             followEnd();
@@ -701,43 +718,32 @@ FocusScope {
         closeDialogs();
         entryField.text = text;
         entryField.cursorPosition = 0;
-        tab = 0;
+        selectedSession = "";
+        forwardedAnswer = "";
+        panel = "";
         problem = "";
         Qt.callLater(() => entryField.forceActiveFocus(Qt.OtherFocusReason));
         return result;
     }
 
-    function focusTab() {
-        layout.scrollArea.contentY = 0;
-        const control = tab === 0 ? composerFocus : tab === 1 ? asksBody : historyFocus;
-        control.forceActiveFocus(consoleTabs.activeFocus ? consoleTabs.focusReason : Qt.TabFocusReason);
-        Qt.callLater(() => root.keepPlace("tab"));
-    }
+    // History's Open: the conversation shows in Chat, read-only, and the
+    // focus moves to Back to current conversation before History closes,
+    // so the panel keeps it there.
     function openSession(id) {
         selectedSession = id;
         layout.scrollArea.contentY = 0;
-        backToHistory.forceActiveFocus(Qt.TabFocusReason);
+        backToCurrent.forceActiveFocus(Qt.TabFocusReason);
+        panel = "";
     }
+    // Back to the live conversation, its newest turn and its message box.
     function closeTranscript() {
         selectedSession = "";
         forwardedAnswer = "";
         Qt.callLater(() => {
-            if (tab !== 2 || readingHistory) return;
-            if (sessionList !== null && sessionList.visible && sessionList.rows.length > 0)
-                sessionList.focusCurrent(Qt.TabFocusReason);
-            else historySearch.forceActiveFocus(Qt.TabFocusReason);
+            if (panel !== "" || readingHistory) return;
+            root.keepPlace("open");
+            root.composerFocus.forceActiveFocus(Qt.TabFocusReason);
         });
-    }
-
-    // Handle Backtab and Tab with Shift before the control's native traversal.
-    // These controls have no Keys.forwardTo receivers:
-    // https://doc.qt.io/qt-6/qml-qtquick-keys.html#key-handling-priorities
-    function handleBacktab(event) {
-        const backward = event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier));
-        if (!backward || (event.modifiers & Qt.ControlModifier)) return false;
-        (tab === 0 ? newConversationButton : consoleTabs).forceActiveFocus(Qt.BacktabFocusReason);
-        event.accepted = true;
-        return true;
     }
 
     function taskState(row) {
@@ -779,18 +785,15 @@ FocusScope {
         // A stopped task's row drops its Open and Stop. Return to the list
         // before that republish removes the focused button, keeping the
         // keyboard or pointer focus reason.
-        if (reply === "ok" && action === "stop") tasksBody.forceActiveFocus(source === null ? Qt.OtherFocusReason : source.focusReason);
+        if (reply === "ok" && action === "stop") historyBody.forceActiveFocus(source === null ? Qt.OtherFocusReason : source.focusReason);
     }
 
-    Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape && tab === 2 && readingHistory) {
-            closeTranscript();
-            event.accepted = true;
-        } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && (event.modifiers & Qt.ControlModifier)) {
-            event.accepted = consoleTabs.nav.handle(event);
-        }
+    // Escape while reading returns to the live conversation; an open panel
+    // takes Escape first (SidePanel).
+    Keys.onEscapePressed: event => {
+        if (readingHistory) closeTranscript();
+        else event.accepted = false;
     }
-    onTabChanged: { problem = ""; Qt.callLater(focusTab); }
 
     // The notice over the locked message box under a voice that takes
     // speech only (ROUTE, the Voice provider reading), saying how to talk
@@ -905,7 +908,8 @@ FocusScope {
             // A new conversation is Chat's: it shows, and its message box
             // takes the keys by the way New conversation was pressed.
             const reason = newConversationButton.visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason;
-            tab = 0;
+            selectedSession = "";
+            forwardedAnswer = "";
             Qt.callLater(() => root.composerFocus.forceActiveFocus(reason));
         }
     }
@@ -925,7 +929,7 @@ FocusScope {
 
     function focusAfterMemory(index) {
         Qt.callLater(() => Qt.callLater(() => {
-            if (root.tab !== 0) return;
+            if (root.panel !== "") return;
             const item = memoryList.itemAt(index) || memoryList.itemAt(index - 1);
             if (item !== null && item.confirmButton !== undefined) item.confirmButton.forceActiveFocus();
             else root.composerFocus.forceActiveFocus();
@@ -950,7 +954,7 @@ FocusScope {
     }
 
     function followEnd() {
-        if (tab !== 0) return;
+        if (readingHistory) return;
         const view = layout.scrollArea;
         view.contentY = Math.max(0, view.contentHeight - view.height);
     }
@@ -983,11 +987,11 @@ FocusScope {
         readonly property color hintGround: color
     }
 
-    // The Needs you and History bodies, built once their tab shows or the
-    // steps behind Chat's first frame reach them (FirstView); null before.
+    // The Needs you and History bodies, built once their panel shows or
+    // the steps behind Chat's first frame reach them (FirstView); null
+    // before.
     readonly property Item asksBody: asksBlock.item
-    readonly property Item tasksBody: tasksBlock.item
-    readonly property Item auditBody: auditBlock.item
+    readonly property Item historyBody: historyBlock.item
 
     Pane {
         id: layout
@@ -996,19 +1000,16 @@ FocusScope {
         // Memory cards and a long transcript scroll inside the console, so
         // the window keeps its own height. The bubble places itself.
         maximumHeight: root.implicitHeight
-        // The tabs' track is the header's edge, as on the plugin settings
-        // pages, so only the divider over the composer marks the body
-        // scrolled.
-        dividerUnderHeader: false
         Component.onCompleted: scrollArea.keyboardScroll = true
 
         title: "Jarvis"
-        // The status chip and the header's three actions, on every tab. Tab
-        // reaches them after the tabs and before the tab's own first
-        // control (traverse); a window names no Settings page, so the
-        // console draws its own gear to the Jarvis page. The row stands at
-        // the title row's top: the slot's height is the row's own, so a
-        // place read from it would feed that height back.
+        // The status chip and the header's actions: History and Needs you,
+        // which open their panels, then New conversation, More and
+        // Settings. Tab reaches them before Chat's first control
+        // (traverse); a window names no Settings page, so the console draws
+        // its own gear to the Jarvis page. The row stands at the title
+        // row's top: the slot's height is the row's own, so a place read
+        // from it would feed that height back.
         titleContent: Row {
             id: headerActions
             objectName: "consoleHeader"
@@ -1018,6 +1019,34 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.statusLook.statusTitle ?? WidgetView.LOOKS[root.statusLook.state].title
                 tone: WidgetView.LOOKS[root.statusLook.state].chip
+            }
+            IconButton {
+                id: historyButton
+                Keys.onPressed: event => root.traverseKey(event)
+                objectName: "historyAction"
+                size: "sm"
+                iconName: "clock"
+                label: "History"
+                onClicked: root.panel = "history"
+            }
+            IconButton {
+                id: needsButton
+                Keys.onPressed: event => root.traverseKey(event)
+                objectName: "needsAction"
+                size: "sm"
+                iconName: "inbox"
+                label: "Needs you"
+                Accessible.name: root.needsYouCount > 0 ? "Needs you, " + root.needsYouCount + " waiting" : "Needs you"
+                onClicked: root.panel = "needs"
+            }
+            Badge {
+                objectName: "needsCount"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.needsYouCount > 0
+                variant: "unread"
+                text: String(root.needsYouCount)
+                // The icon's accessible name carries the count.
+                Accessible.ignored: true
             }
             IconButton {
                 id: newConversationButton
@@ -1065,15 +1094,6 @@ FocusScope {
         header: Column {
             width: layout.contentWidth
             spacing: Theme.stack.group
-            Tabs {
-                id: consoleTabs
-                Keys.onPressed: event => root.traverseKey(event)
-                width: parent.width
-                model: ["Chat", "Needs you", "History"]
-                unreadCounts: root.needsYouCount > 0 ? ({ "Needs you": root.needsYouCount }) : ({})
-                currentIndex: root.tab
-                onCurrentIndexChanged: root.tab = currentIndex
-            }
             Callout {
                 id: signInNotice
                 visible: text !== ""
@@ -1089,7 +1109,7 @@ FocusScope {
             // reading's page link (design-system.md).
             LinkText {
                 objectName: "mainReachLine"
-                visible: root.tab === 0 && text !== "" && !reachNotice.warns
+                visible: text !== "" && !reachNotice.warns
                 width: parent.width
                 role: "hint"
                 text: root.waitingForMain ? WidgetView.FORWARD_WAIT_TEXT : root.reachText(root.values.mainReach)
@@ -1102,60 +1122,31 @@ FocusScope {
                 readonly property var reach: root.values.mainReach
                 readonly property bool warns: reach !== undefined && reach !== null
                     && (reach.kind === "unavailable" || reach.kind === "satellite" && reach.cause !== "")
-                visible: root.tab === 0 && warns
+                visible: warns
                 tone: "warning"
                 text: !warns ? "" : root.waitingForMain ? root.waitingWarning(reach) : root.reachText(reach)
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
-            Row {
-                visible: root.tab === 2 && !root.readingHistory
-                width: parent.width
-                spacing: Theme.stack.group
-                Item {
-                    width: parent.width - historyFilter.width - parent.spacing
-                    height: historySearch.implicitHeight
-                    TextField {
-                        id: historySearch
-                        variant: "search"
-                        width: parent.width
-                        placeholderText: "Search conversations, tasks and problems"
-                        leadingIcon: "search"
-                        onTextChanged: root.historyQuery = text
-                        Keys.onPressed: event => root.handleBacktab(event)
-                    }
-                }
-                ResultsFilter {
-                    id: historyFilter
-                    accessibleLabel: "Filter history results"
-                    model: ["All types", "Conversations", "Tasks", "Problems"]
-                    // Reserve the longest label with the same TextMetrics
-                    // advance as Label's line breaker, including font changes.
-                    TextMetrics { id: filterMetrics; font: historyFilter.contentItem.font; text: historyFilter.model[1] }
-                    width: Math.max(minimumWidth, Math.ceil(filterMetrics.advanceWidth) + leftPadding + rightPadding + Theme.stack.inline)
-                    currentIndex: root.historyType
-                    KeyNavigation.tab: root.showConversations && root.historyRows.length && root.sessionList !== null ? root.sessionList
-                        : root.showTasks ? tasksBody : root.showProblems ? auditBody : layout.scrollArea.focusProxy
-                    onActivated: index => root.historyType = index
-                }
-            }
             RowAction {
-                id: backToHistory
-                visible: root.tab === 2 && root.readingHistory
-                text: "Back to history"
+                id: backToCurrent
+                Keys.onPressed: event => root.traverseKey(event)
+                visible: root.readingHistory
+                text: "Back to current conversation"
                 onClicked: root.closeTranscript()
             }
         }
 
         // Chat: the person's turns on their fill, Jarvis's across the view,
-        // and blank while no conversation has begun.
-        // Chat builds before the first frame; Needs you and History build
-        // behind it, or at once when their tab shows.
+        // and blank while no conversation has begun; or, while reading, the
+        // conversation History opened or Jarvis main's forwarded answer.
+        // The live conversation builds before the first frame, the reading
+        // view behind it or at once when it shows.
         FirstView {
             width: layout.contentWidth
             spacing: layout.bodySpacing
 
         Column {
-            visible: root.tab === 0
+            visible: !root.readingHistory
             width: layout.contentWidth
             spacing: Theme.stack.row
 
@@ -1246,206 +1237,8 @@ FocusScope {
             }
         }
 
-        // Needs you: the waiting count with Show snoozed and Refresh at its
-        // right, the notices an ask action leaves, then one list of cards,
-        // the active asks and, when shown, the snoozed ones after them.
         FirstView.Block {
-            id: asksBlock
-            visible: root.tab === 1
-        T.Control {
-            id: asksBody
-            width: layout.contentWidth
-            implicitHeight: asksColumn.implicitHeight
-            focusPolicy: Qt.StrongFocus
-            Keys.onPressed: event => {
-                if (root.handleBacktab(event)) return;
-                if (layout.scrollArea.handleScrollKey(event)) event.accepted = true;
-            }
-            FocusRing { target: asksBody; outside: true }
-            contentItem: Column {
-                id: asksColumn
-                width: asksBody.width
-                spacing: Theme.stack.group
-                Item {
-                    visible: root.asksState.kind !== "unsupported"
-                    width: parent.width
-                    height: Math.max(askCount.implicitHeight, askControls.height)
-                    Label {
-                        id: askCount
-                        visible: !unreadNotice.visible || root.needsYouCount > 0
-                        width: parent.width - askControls.width - Theme.stack.group
-                        anchors.verticalCenter: parent.verticalCenter
-                        role: "bodyStrong"
-                        wrapMode: Text.Wrap
-                        text: root.asksReady ? root.needsYouCount + " waiting for you" : root.asksState.kind === "reading" ? "Reading your asks…" : "Your asks are unavailable"
-                    }
-                    Row {
-                        id: askControls
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Theme.stack.inline
-                        Checkbox {
-                            objectName: "showSnoozed"
-                            visible: root.asksReady
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Show snoozed"
-                            checked: root.snoozedExpanded
-                            onToggled: root.snoozedExpanded = checked
-                        }
-                        // The unavailable notice holds the one Refresh then.
-                        IconButton {
-                            visible: root.asksState.kind !== "unavailable"
-                            anchors.verticalCenter: parent.verticalCenter
-                            size: "sm"
-                            iconName: "refresh-cw"
-                            label: "Refresh"
-                            disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."
-                            onClicked: root.refreshAsks()
-                        }
-                    }
-                }
-                Callout {
-                    visible: root.asksState.kind === "unsupported"
-                    plain: true
-                    text: "Read and answer your questions in your Jarvis Slack channel."
-                }
-                Callout {
-                    visible: root.asksState.kind === "unavailable"
-                    tone: "warning"
-                    iconName: "triangle-alert"
-                    plain: true
-                    text: visible ? root.asksState.cause : ""
-                    linkText: "Refresh"
-                    onActivated: root.refreshAsks()
-                }
-                // The sources themselves are another program's words, read
-                // in Details alone.
-                Callout {
-                    id: unreadNotice
-                    objectName: "askUnreadNotice"
-                    visible: root.asksReady && root.asksState.unread !== undefined
-                    tone: "warning"
-                    iconName: "triangle-alert"
-                    text: root.unreadText(root.unreadPlaces(visible ? root.asksState.unread : []))
-                    links: ["Retry", "Details"]
-                    onActionActivated: index => { if (index === 0) root.refreshAsks(); else root.openUnreadDetails(); }
-                }
-                Callout {
-                    visible: text !== ""
-                    tone: "danger"
-                    iconName: "circle-alert"
-                    plain: true
-                    text: [root.askProblem || (root.askOnPage ? "" : root.askOutcome), root.askPageProblem, root.askLinkProblem].filter(line => line !== "").join(" ")
-                }
-                // One notice for the ask action Jarvis has not confirmed, or
-                // is sending, with Send again while it waits for the person, when
-                // its ask has no card here to show it.
-                Callout {
-                    visible: root.editingAsk === null && root.askRecoveryText !== "" && !root.askOnPage
-                    tone: root.askUnconfirmed ? "warning" : "info"
-                    iconName: root.askUnconfirmed ? "triangle-alert" : "info"
-                    plain: true
-                    text: root.askRecoveryText
-                    linkText: root.askUnconfirmed ? "Send again" : ""
-                    onActivated: root.retryAsk()
-                }
-                Column {
-                    width: parent.width
-                    spacing: Theme.stack.group
-                    Repeater {
-                        id: activeAskRows
-                        // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical page (DeviceList.qml).
-                        model: ScriptModel { values: root.orderedActiveAsks.map(row => row.id) }
-                        Card {
-                            id: activeCard
-                            required property var modelData
-                            readonly property var ask: root.activeAsks.find(row => row.id === modelData)
-                            readonly property bool live: ask !== undefined
-                            property bool open: false
-                            visible: live
-                            width: asksColumn.width
-                            MessageRow {
-                                width: parent.width
-                                padded: false
-                                sender: activeCard.live ? activeCard.ask.askedBy.name : ""
-                                timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
-                                bodyComponent: activeBody
-                                stateText: activeCard.live ? root.askState(activeCard.ask) : ""
-                                stateTone: activeCard.live && root.askWaiting(activeCard.ask) ? "info" : "warning"
-                                actions: activeCard.live ? root.askActions(activeCard.ask) : []
-                                sourceLabel: activeCard.live ? root.askSource(activeCard.ask) : ""
-                                onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
-                                onSourceActivated: if (activeCard.live && activeCard.ask.link !== null) root.openAskLink(activeCard.ask.link.url)
-                            }
-                            Component {
-                                id: activeBody
-                                AskBody { card: activeCard }
-                            }
-                        }
-                    }
-                    Repeater {
-                        // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical page (DeviceList.qml).
-                        model: ScriptModel { values: root.snoozedExpanded && root.asksReady ? root.snoozedAsks.map(row => row.id) : [] }
-                        Card {
-                            id: snoozedCard
-                            required property var modelData
-                            readonly property var ask: root.snoozedAsks.find(row => row.id === modelData)
-                            readonly property bool live: ask !== undefined
-                            property bool open: false
-                            visible: live
-                            width: asksColumn.width
-                            MessageRow {
-                                width: parent.width
-                                padded: false
-                                // The row shows how long the ask has waited;
-                                // the return time stays in its description.
-                                Accessible.description: snoozedCard.live ? "Returns " + root.when(Date.parse(snoozedCard.ask.snoozedUntil)) : ""
-                                sender: snoozedCard.live ? snoozedCard.ask.askedBy.name : ""
-                                timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
-                                bodyComponent: snoozedBody
-                                stateText: "Snoozed"
-                                actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
-                                sourceLabel: snoozedCard.live ? root.askSource(snoozedCard.ask) : ""
-                                onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
-                                onSourceActivated: if (snoozedCard.live && snoozedCard.ask.link !== null) root.openAskLink(snoozedCard.ask.link.url)
-                            }
-                            Component {
-                                id: snoozedBody
-                                AskBody { card: snoozedCard }
-                            }
-                        }
-                    }
-                }
-                RowActions {
-                    visible: root.asksReady
-                    RowAction { text: "Next asks"; visible: root.asksReady && root.asksState.activeNextCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("active", false) }
-                    RowAction { text: "Back to first"; visible: root.asksReady && root.asksState.activeCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("active", true) }
-                    RowAction { text: "Next snoozed asks"; visible: root.snoozedExpanded && root.asksReady && root.asksState.snoozedNextCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("snoozed", false) }
-                    RowAction { text: "Back to first snoozed"; visible: root.snoozedExpanded && root.asksReady && root.asksState.snoozedCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("snoozed", true) }
-                }
-            }
-        }
-        }
-
-        FirstView.Block {
-            id: conversationsBlock
-            visible: root.showConversations
-            Section {
-                readonly property alias list: sessions
-                width: layout.contentWidth
-                title: "Conversations"
-                DeviceList {
-                    id: sessions
-                    width: parent.width
-                    rows: root.historyRows.map(row => ({ key: row.id, text: row.title || "Conversation", secondary: root.when(row.started), opens: true }))
-                    onActed: key => root.openSession(key)
-                }
-                EmptyState { visible: root.historyRows.length === 0; width: parent.width; placement: "top"; text: root.historyQuery === "" ? "No conversations yet" : "No matching conversations" }
-            }
-        }
-
-        FirstView.Block {
-            visible: root.tab === 2 && root.readingHistory
+            visible: root.readingHistory
             Column {
                 width: layout.contentWidth
                 spacing: Theme.stack.row
@@ -1476,98 +1269,12 @@ FocusScope {
                 }
             }
         }
-
-        FirstView.Block {
-            id: tasksBlock
-            visible: root.showTasks
-        T.Control {
-            id: tasksBody
-            width: layout.contentWidth
-            implicitHeight: taskColumn.implicitHeight
-            focusPolicy: Qt.StrongFocus
-            // The list scrolls by key as Needs you and Problems do; Tab
-            // walks each task row's own Open and Stop, which the scroll
-            // area reveals as they take focus.
-            Keys.onPressed: event => {
-                if (root.handleBacktab(event)) return;
-                if (layout.scrollArea.handleScrollKey(event)) event.accepted = true;
-            }
-            FocusRing { target: tasksBody; outside: true }
-            contentItem: Section {
-                id: taskColumn
-                title: "Coding tasks"
-                Callout { visible: root.problem !== ""; tone: "danger"; iconName: "circle-alert"; plain: true; text: root.problem }
-                GroupList {
-                    id: taskGroups
-                    width: parent.width
-                    Repeater {
-                        // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical list (DeviceList.qml).
-                        model: ScriptModel { values: root.taskRows.map(row => row.id) }
-                        MessageRow {
-                            required property var modelData
-                            readonly property var task: root.taskRows.find(row => row.id === modelData)
-                            readonly property bool live: task !== undefined
-                            visible: live
-                            width: taskGroups.width
-                            padded: false
-                            sender: live ? task.agent : ""
-                            title: live ? task.goal : ""
-                            bodyText: live ? root.taskFailure(task) : ""
-                            stateText: live ? root.taskState(task) : ""
-                            stateTone: live ? root.taskTone(task) : "neutral"
-                            actions: live ? root.taskActions(task) : []
-                            onActionTriggered: action => { if (live) root.taskAction(action, task, actionAt(actions.findIndex(item => item.id === action))); }
-                        }
-                    }
-                    EmptyState { width: parent.width; visible: root.taskRows.length === 0; placement: "top"; text: "No coding tasks" }
-                }
-            }
-        }
-        }
-
-        FirstView.Block {
-            id: auditBlock
-            visible: root.showProblems
-        T.Control {
-            id: auditBody
-            width: layout.contentWidth
-            implicitHeight: auditColumn.implicitHeight
-            focusPolicy: Qt.StrongFocus
-            Keys.onPressed: event => {
-                if (root.handleBacktab(event)) return;
-                if (layout.scrollArea.handleScrollKey(event)) event.accepted = true;
-            }
-            FocusRing { target: auditBody; outside: true }
-            contentItem: Section {
-                id: auditColumn
-                title: "Problems"
-                GroupList {
-                    id: auditList
-                    width: parent.width
-                    Repeater {
-                        model: root.historyProblems
-                        MessageRow {
-                            required property var modelData
-                            width: auditList.width
-                            padded: false
-                            sender: "Jarvis"
-                            title: modelData.title
-                            bodyText: modelData.body
-                            linkText: modelData.action
-                            onSourceActivated: root.problemAction(modelData)
-                        }
-                    }
-                    EmptyState { width: parent.width; visible: root.historyProblems.length === 0; placement: "top"; text: root.historyQuery === "" ? "No recent failures" : "No matching problems" }
-                }
-            }
-        }
-        }
         }
 
         footer: [
             Column {
                 id: composer
-                visible: root.tab === 0
+                visible: !root.readingHistory
                 width: layout.contentWidth
                 spacing: Theme.stack.group
 
@@ -1624,7 +1331,6 @@ FocusScope {
                                         Math.min(draftScroll.contentY, cursorRectangle.y))));
                             }
                             Keys.onPressed: event => {
-                                if (root.handleBacktab(event)) return;
                                 // Tab leaves the box for its own controls; a
                                 // message holds no tab character.
                                 if (root.traverse(event)) { event.accepted = true; return; }
@@ -1713,18 +1419,379 @@ FocusScope {
             }
         ]
     }
-    // The end of the console's content in Qt's item order, whose title row,
-    // New conversation, More and Settings, comes before the tabs. Forward,
-    // Qt wraps from the last control of Needs you or History to New
-    // conversation: this stop takes that wrap and hands it to the tabs,
-    // where the header order starts. Backward, traverse sends Backtab from
-    // the tabs to the item before this stop, the content's last control.
-    // focus-indicator: the tabs' ring, since this stop gives them its focus at once
-    Item {
-        id: tabWrap
-        objectName: "tabWrap"
-        activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus) consoleTabs.forceActiveFocus(Qt.TabFocusReason)
+    // History, over Chat: the search and its filter, then one list of
+    // every kind of entry, newest first in Today, This week and Earlier,
+    // each row led by its kind's mark. The panels come after the console's
+    // Pane, which they cover, and before the dialogs, which stand above
+    // them.
+    SidePanel {
+        id: historyPanel
+        objectName: "historyPanel"
+        open: root.panel === "history"
+        initialFocus: historySearch
+        Accessible.name: "History"
+        onDismissed: root.panel = ""
+        Pane {
+            id: historyPane
+            anchors.fill: parent
+            container: "window"
+            settingsGear: false
+            title: "History"
+            titleContent: Row {
+                anchors.right: parent.right
+                IconButton { size: "sm"; iconName: "x"; label: "Close"; onClicked: root.panel = "" }
+            }
+            header: Row {
+                width: historyPane.contentWidth
+                spacing: Theme.stack.group
+                Item {
+                    width: parent.width - historyFilter.width - parent.spacing
+                    height: historySearch.implicitHeight
+                    TextField {
+                        id: historySearch
+                        variant: "search"
+                        width: parent.width
+                        placeholderText: "Search history"
+                        leadingIcon: "search"
+                        onTextChanged: root.historyQuery = text
+                    }
+                }
+                ResultsFilter {
+                    id: historyFilter
+                    accessibleLabel: "Filter history"
+                    model: ["All", "Conversations", "Coding tasks", "Problems", "Answered"]
+                    // Reserve the widest label at the advance Label's line
+                    // breaker measures, which follows font changes
+                    // (https://doc.qt.io/qt-6/qml-qtquick-fontmetrics.html#advanceWidth-method).
+                    FontMetrics { id: filterMetrics; font: historyFilter.contentItem.font }
+                    width: Math.max(minimumWidth, Math.ceil(Math.max(...model.map(label => filterMetrics.advanceWidth(label))))
+                        + leftPadding + rightPadding + Theme.stack.inline)
+                    currentIndex: root.historyType
+                    onActivated: index => root.historyType = index
+                }
+            }
+            FirstView {
+                width: historyPane.contentWidth
+                cap: historyPane.height
+                FirstView.Block {
+                    id: historyBlock
+                    T.Control {
+                        id: historyBody
+                        width: historyPane.contentWidth
+                        implicitHeight: historyColumn.implicitHeight
+                        focusPolicy: Qt.StrongFocus
+                        // The list scrolls by key; Tab walks each row's own
+                        // links and actions, which the scroll area reveals
+                        // as they take the focus.
+                        Keys.onPressed: event => { if (historyPane.scrollArea.handleScrollKey(event)) event.accepted = true; }
+                        FocusRing { target: historyBody; outside: true }
+                        contentItem: Column {
+                            id: historyColumn
+                            width: historyBody.width
+                            Callout { visible: root.problem !== ""; width: parent.width; tone: "danger"; iconName: "circle-alert"; plain: true; text: root.problem }
+                            EmptyState { visible: root.historyGroups.length === 0; width: parent.width; placement: "top"; text: root.historyEmpty }
+                            Repeater {
+                                // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical list (DeviceList.qml).
+                                model: ScriptModel { values: root.historyGroups.map(group => group.name) }
+                                Column {
+                                    id: historyGroup
+                                    required property string modelData
+                                    readonly property var group: root.historyGroups.find(entry => entry.name === modelData)
+                                    visible: group !== undefined
+                                    width: historyColumn.width
+                                    SectionHeader { text: historyGroup.modelData }
+                                    GroupList {
+                                        id: groupRows
+                                        width: parent.width
+                                        Repeater {
+                                            // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical list (DeviceList.qml).
+                                            model: ScriptModel { values: historyGroup.group === undefined ? [] : historyGroup.group.rows.map(entry => entry.key) }
+                                            // One row per entry key, led by its kind's mark: a
+                                            // conversation's title and last turn with Open; a
+                                            // coding task's goal, formatted, with its state and
+                                            // its own Open and Stop; a problem's sentence and
+                                            // cause with its link; and a question answered here,
+                                            // its first line formatted, with the reply. ENTRY is
+                                            // undefined once its key leaves the list.
+                                            MessageRow {
+                                                id: historyRow
+                                                required property string modelData
+                                                readonly property var entry: root.historyByKey[modelData]
+                                                readonly property bool live: entry !== undefined
+                                                readonly property string kind: live ? entry.kind : ""
+                                                readonly property var row: live ? entry.row : null
+                                                visible: live
+                                                width: groupRows.width
+                                                padded: false
+                                                avatarIcon: ({ conversation: "message-square", task: "code", problem: "circle-alert", answered: "reply" })[kind] ?? ""
+                                                sender: kind === "task" ? row.agent : kind === "problem" ? "Jarvis" : kind === "answered" ? row.askedBy : ""
+                                                timeText: live ? root.when(entry.at) : ""
+                                                title: kind === "conversation" || kind === "problem" ? row.title : ""
+                                                bodyText: kind === "conversation" ? String(row.turns[row.turns.length - 1].text) : kind === "problem" ? row.body : ""
+                                                bodyLines: kind === "conversation" ? 1 : 0
+                                                bodyComponent: kind === "task" ? taskBody : kind === "answered" ? answeredBody : null
+                                                stateText: kind === "task" ? root.taskState(row) : ""
+                                                stateTone: kind === "task" ? root.taskTone(row) : "neutral"
+                                                actions: kind === "task" ? root.taskActions(row) : []
+                                                linkText: kind === "conversation" ? "Open" : kind === "problem" ? row.action : ""
+                                                onSourceActivated: {
+                                                    if (kind === "conversation") root.openSession(row.id);
+                                                    else if (kind === "problem") root.problemAction(row);
+                                                }
+                                                onActionTriggered: action => { if (kind === "task") root.taskAction(action, row, actionAt(actions.findIndex(item => item.id === action))); }
+                                                Component {
+                                                    id: taskBody
+                                                    Column {
+                                                        width: parent ? parent.width : 0
+                                                        spacing: Theme.row.lineGap
+                                                        LinkText {
+                                                            width: parent.width
+                                                            role: "body"
+                                                            markdown: true
+                                                            wrapMode: Text.Wrap
+                                                            text: historyRow.live ? historyRow.row.goal : ""
+                                                            onAddressActivated: url => { if (!root.openWebLink(url)) root.problem = "The link could not be opened."; }
+                                                        }
+                                                        Label {
+                                                            visible: text !== ""
+                                                            width: parent.width
+                                                            role: "body"
+                                                            textFormat: Text.PlainText
+                                                            wrapMode: Text.Wrap
+                                                            text: historyRow.live ? root.taskFailure(historyRow.row) : ""
+                                                        }
+                                                    }
+                                                }
+                                                Component {
+                                                    id: answeredBody
+                                                    Column {
+                                                        width: parent ? parent.width : 0
+                                                        spacing: Theme.row.lineGap
+                                                        AskText {
+                                                            width: parent.width
+                                                            role: "body"
+                                                            question: historyRow.live ? historyRow.row.what : ""
+                                                            summary: true
+                                                        }
+                                                        Label {
+                                                            width: parent.width
+                                                            role: "body"
+                                                            textFormat: Text.PlainText
+                                                            wrapMode: Text.Wrap
+                                                            text: historyRow.live ? "You replied: " + historyRow.row.text : ""
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Needs you, over Chat: the waiting count with Show snoozed and Refresh
+    // at its right, the notices an ask action leaves, then one list of
+    // cards, the active asks and, when shown, the snoozed ones after them.
+    SidePanel {
+        id: needsPanel
+        objectName: "needsPanel"
+        open: root.panel === "needs"
+        initialFocus: root.asksBody
+        Accessible.name: "Needs you"
+        onDismissed: root.panel = ""
+        Pane {
+            id: needsPane
+            anchors.fill: parent
+            container: "window"
+            settingsGear: false
+            title: "Needs you"
+            titleContent: Row {
+                anchors.right: parent.right
+                IconButton { size: "sm"; iconName: "x"; label: "Close"; onClicked: root.panel = "" }
+            }
+            FirstView {
+                width: needsPane.contentWidth
+                cap: needsPane.height
+                FirstView.Block {
+                    id: asksBlock
+                T.Control {
+                    id: asksBody
+                    width: needsPane.contentWidth
+                    implicitHeight: asksColumn.implicitHeight
+                    focusPolicy: Qt.StrongFocus
+                    Keys.onPressed: event => { if (needsPane.scrollArea.handleScrollKey(event)) event.accepted = true; }
+                    FocusRing { target: asksBody; outside: true }
+                    contentItem: Column {
+                        id: asksColumn
+                        width: asksBody.width
+                        spacing: Theme.stack.group
+                        Item {
+                            visible: root.asksState.kind !== "unsupported"
+                            width: parent.width
+                            height: Math.max(askCount.implicitHeight, askControls.height)
+                            Label {
+                                id: askCount
+                                visible: !unreadNotice.visible || root.needsYouCount > 0
+                                width: parent.width - askControls.width - Theme.stack.group
+                                anchors.verticalCenter: parent.verticalCenter
+                                role: "bodyStrong"
+                                wrapMode: Text.Wrap
+                                text: root.asksReady ? root.needsYouCount + " waiting for you" : root.asksState.kind === "reading" ? "Reading your asks…" : "Your asks are unavailable"
+                            }
+                            Row {
+                                id: askControls
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.stack.inline
+                                Checkbox {
+                                    objectName: "showSnoozed"
+                                    visible: root.asksReady
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Show snoozed"
+                                    checked: root.snoozedExpanded
+                                    onToggled: root.snoozedExpanded = checked
+                                }
+                                // The unavailable notice holds the one Refresh then.
+                                IconButton {
+                                    visible: root.asksState.kind !== "unavailable"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    size: "sm"
+                                    iconName: "refresh-cw"
+                                    label: "Refresh"
+                                    disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."
+                                    onClicked: root.refreshAsks()
+                                }
+                            }
+                        }
+                        Callout {
+                            visible: root.asksState.kind === "unsupported"
+                            plain: true
+                            text: "Read and answer your questions in your Jarvis Slack channel."
+                        }
+                        Callout {
+                            visible: root.asksState.kind === "unavailable"
+                            tone: "warning"
+                            iconName: "triangle-alert"
+                            plain: true
+                            text: visible ? root.asksState.cause : ""
+                            linkText: "Refresh"
+                            onActivated: root.refreshAsks()
+                        }
+                        // The sources themselves are another program's words, read
+                        // in Details alone.
+                        Callout {
+                            id: unreadNotice
+                            objectName: "askUnreadNotice"
+                            visible: root.asksReady && root.asksState.unread !== undefined
+                            tone: "warning"
+                            iconName: "triangle-alert"
+                            text: root.unreadText(root.unreadPlaces(visible ? root.asksState.unread : []))
+                            links: ["Retry", "Details"]
+                            onActionActivated: index => { if (index === 0) root.refreshAsks(); else root.openUnreadDetails(); }
+                        }
+                        Callout {
+                            visible: text !== ""
+                            tone: "danger"
+                            iconName: "circle-alert"
+                            plain: true
+                            text: [root.askProblem || (root.askOnPage ? "" : root.askOutcome), root.askPageProblem, root.askLinkProblem].filter(line => line !== "").join(" ")
+                        }
+                        // One notice for the ask action Jarvis has not confirmed, or
+                        // is sending, with Send again while it waits for the person, when
+                        // its ask has no card here to show it.
+                        Callout {
+                            visible: root.editingAsk === null && root.askRecoveryText !== "" && !root.askOnPage
+                            tone: root.askUnconfirmed ? "warning" : "info"
+                            iconName: root.askUnconfirmed ? "triangle-alert" : "info"
+                            plain: true
+                            text: root.askRecoveryText
+                            linkText: root.askUnconfirmed ? "Send again" : ""
+                            onActivated: root.retryAsk()
+                        }
+                        Column {
+                            width: parent.width
+                            spacing: Theme.stack.group
+                            Repeater {
+                                id: activeAskRows
+                                // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical page (DeviceList.qml).
+                                model: ScriptModel { values: root.orderedActiveAsks.map(row => row.id) }
+                                Card {
+                                    id: activeCard
+                                    required property var modelData
+                                    readonly property var ask: root.activeAsks.find(row => row.id === modelData)
+                                    readonly property bool live: ask !== undefined
+                                    property bool open: false
+                                    visible: live
+                                    width: asksColumn.width
+                                    MessageRow {
+                                        width: parent.width
+                                        padded: false
+                                        sender: activeCard.live ? activeCard.ask.askedBy.name : ""
+                                        timeText: activeCard.live ? root.waited(Date.parse(activeCard.ask.askedAt)) : ""
+                                        bodyComponent: activeBody
+                                        stateText: activeCard.live ? root.askState(activeCard.ask) : ""
+                                        stateTone: activeCard.live && root.askWaiting(activeCard.ask) ? "info" : "warning"
+                                        actions: activeCard.live ? root.askActions(activeCard.ask) : []
+                                        sourceLabel: activeCard.live ? root.askSource(activeCard.ask) : ""
+                                        onActionTriggered: action => { if (activeCard.live) root.chooseAsk(action, activeCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
+                                        onSourceActivated: if (activeCard.live && activeCard.ask.link !== null) root.openAskLink(activeCard.ask.link.url)
+                                    }
+                                    Component {
+                                        id: activeBody
+                                        AskBody { card: activeCard }
+                                    }
+                                }
+                            }
+                            Repeater {
+                                // ScriptModel string keys retain delegates on Quickshell0.3.1; current payloads stay in the canonical page (DeviceList.qml).
+                                model: ScriptModel { values: root.snoozedExpanded && root.asksReady ? root.snoozedAsks.map(row => row.id) : [] }
+                                Card {
+                                    id: snoozedCard
+                                    required property var modelData
+                                    readonly property var ask: root.snoozedAsks.find(row => row.id === modelData)
+                                    readonly property bool live: ask !== undefined
+                                    property bool open: false
+                                    visible: live
+                                    width: asksColumn.width
+                                    MessageRow {
+                                        width: parent.width
+                                        padded: false
+                                        // The row shows how long the ask has waited;
+                                        // the return time stays in its description.
+                                        Accessible.description: snoozedCard.live ? "Returns " + root.when(Date.parse(snoozedCard.ask.snoozedUntil)) : ""
+                                        sender: snoozedCard.live ? snoozedCard.ask.askedBy.name : ""
+                                        timeText: snoozedCard.live ? root.waited(Date.parse(snoozedCard.ask.askedAt)) : ""
+                                        bodyComponent: snoozedBody
+                                        stateText: "Snoozed"
+                                        actions: snoozedCard.live ? root.askActions(snoozedCard.ask) : []
+                                        sourceLabel: snoozedCard.live ? root.askSource(snoozedCard.ask) : ""
+                                        onActionTriggered: action => { if (snoozedCard.live) root.chooseAsk(action, snoozedCard.ask, actionAt(actions.findIndex(entry => entry.id === action))); }
+                                        onSourceActivated: if (snoozedCard.live && snoozedCard.ask.link !== null) root.openAskLink(snoozedCard.ask.link.url)
+                                    }
+                                    Component {
+                                        id: snoozedBody
+                                        AskBody { card: snoozedCard }
+                                    }
+                                }
+                            }
+                        }
+                        RowActions {
+                            visible: root.asksReady
+                            RowAction { text: "Next asks"; visible: root.asksReady && root.asksState.activeNextCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("active", false) }
+                            RowAction { text: "Back to first"; visible: root.asksReady && root.asksState.activeCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("active", true) }
+                            RowAction { text: "Next snoozed asks"; visible: root.snoozedExpanded && root.asksReady && root.asksState.snoozedNextCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("snoozed", false) }
+                            RowAction { text: "Back to first snoozed"; visible: root.snoozedExpanded && root.asksReady && root.asksState.snoozedCursor !== null; disabledReason: root.pendingAsk === "" ? "" : "Wait for the current ask action to finish."; onClicked: root.askPage("snoozed", true) }
+                        }
+                    }
+                }
+                }
+            }
+        }
     }
     Item {
         anchors.fill: parent

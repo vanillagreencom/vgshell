@@ -11,7 +11,15 @@ scene_jarvis-history() { # MODE
   cp -- "$home/.config/vgshell/shell.json" "$saved-config"
   jarvis_asks_fixture "$checkout"
   expect "the History capture selects its private package Home" ok ipc shell reloadConfig
-  jarvis_history_tabs() { ipc smoke itemValues window vgs.jarvis Tabs currentIndex | py_reply 'import json,sys; print(json.dumps([r.get("currentIndex") for r in json.load(sys.stdin)]))'; }
+  # `history` while History shows: its tab on a tabbed console, its
+  # panel otherwise.
+  jarvis_history_shown() {
+    if [[ $(jarvis_console_tabbed) == 1 ]]; then
+      ipc smoke itemValues window vgs.jarvis Tabs currentIndex | py_reply 'import json,sys; print("history" if [r.get("currentIndex") for r in json.load(sys.stdin)]==[2] else "other")'
+    else
+      ipc smoke readInstance window vgs.jarvis panel | py_reply 'import json,sys; print(json.load(sys.stdin) or "chat")'
+    fi
+  }
   jarvis_history_entries() {
     ipc smoke itemValues window vgs.jarvis Label text,visible | py_reply '
 import json,sys
@@ -22,7 +30,7 @@ print(json.dumps(sorted(problems)))
   }
   jarvis_history_check() {
     local before="$failures"
-    expect_poll "History is the current tab" '[2]' jarvis_history_tabs
+    expect_poll "History shows" history jarvis_history_shown
     expect_poll "History draws all three planted entries" '["Deleting a file was refused.", "Sending content was withheld.", "Voice stopped."]' jarvis_history_entries
     [[ $failures == "$before" ]]
   }
@@ -42,8 +50,8 @@ print(json.dumps(sorted(problems)))
       expect "the History console summons" ok ipc shell summon window vgs.jarvis '{}'
       expect_poll "the History console maps" 1 window_count Jarvis
       expect_poll "the History console composer has focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
-      type_keys -M ctrl -k Tab -k Tab -m ctrl || fail "selecting History failed"
-      expect_poll "History is the current tab" '[2]' jarvis_history_tabs
+      jarvis_console_view history || fail "selecting History failed"
+      expect_poll "History shows" history jarvis_history_shown
       jarvis_history_filter Problems || fail "selecting only History problems failed"
       if [[ $control == empty ]]; then
         rejected="$(

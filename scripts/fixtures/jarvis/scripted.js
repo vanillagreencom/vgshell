@@ -391,10 +391,14 @@ function heldApprovals(file) {
 // Console data travels through the daemon's existing protocol and service.
 // These process-free rows let keyboard checks record intents without opening
 // or stopping a real task. Stop changes the selected fixture's process state.
+// Their times count from the fixture's start, so History groups the two
+// running tasks under Today and the failed one, three days older, under This
+// week; the failures' fixed dates fall under Earlier.
+const consoleStart = Date.now(), consoleMinute = 60000, consoleDay = 24 * 60 * consoleMinute;
 let consoleRows = [
-    { id: "console-first", goal: "Add the search field", agent: "Claude Code", state: "working", failure: null, createdAt: 30, endedAt: null },
-    { id: "console-second", goal: "Check keyboard navigation", agent: "Codex", state: "working", failure: null, createdAt: 20, endedAt: null },
-    { id: "console-third", goal: "Build the settings page", agent: "Pi", state: "failed", failure: 2, createdAt: 10, endedAt: 15 }
+    { id: "console-first", goal: "Add the search field", agent: "Claude Code", state: "working", failure: null, createdAt: consoleStart - consoleMinute, endedAt: null },
+    { id: "console-second", goal: "Check keyboard navigation", agent: "Codex", state: "working", failure: null, createdAt: consoleStart - 2 * consoleMinute, endedAt: null },
+    { id: "console-third", goal: "Build the settings page", agent: "Pi", state: "failed", failure: 2, createdAt: consoleStart - 3 * consoleDay, endedAt: consoleStart - 3 * consoleDay + 5 * consoleMinute }
 ];
 const consoleFailures = [
     { time: "2026-10-11T09:30:00.000Z", tool: "files.delete", effect: "destructive", decision: "refuse", outcome: "cancelled", refusal: null, cause: null },
@@ -405,7 +409,7 @@ function consoleTasks() { return consoleRows; }
 function consoleAudit() { return consoleFailures; }
 function consoleIntent(message) {
     record("console-intent", { intent: message.intent, task: message.task });
-    if (message.intent === "task-stop") consoleRows = consoleRows.map(row => row.id === message.task ? { ...row, state: "stopped", endedAt: 40 } : row);
+    if (message.intent === "task-stop") consoleRows = consoleRows.map(row => row.id === message.task ? { ...row, state: "stopped", endedAt: Date.now() } : row);
     return consoleRows;
 }
 function consoleData(file) {

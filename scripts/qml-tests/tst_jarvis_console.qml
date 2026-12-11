@@ -7,11 +7,13 @@ import "../../shell/plugins/vgs.jarvis"
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // The message box keeps a visible keyboard target as typing turns off and
-// on, and leaves another tab or control's focus alone, and its locked
-// reason opens inside the box, off the notice above it. Each History task
-// row offers its own Open and Stop, with no selection. An ask card's
-// actions are icons that light for the pointer and the focus, unread
-// sources fold into one notice, and no divider runs under the tabs.
+// on, and leaves a panel's or another control's focus alone, and its
+// locked reason opens inside the box, off the notice above it. History and
+// Needs you open as panels over Chat from the header, hold the keys and
+// give them back. History is one list in time groups under five filters,
+// and each task row offers its own Open and Stop, with no selection. An
+// ask card's actions are icons that light for the pointer and the focus,
+// and unread sources fold into one notice.
 Item {
     id: root
     width: 760
@@ -63,7 +65,7 @@ Item {
             UnitTheme.reset();
             root.savedShortcutNames = ShortcutLabels.names;
             ShortcutLabels.names = Object.assign({}, ShortcutLabels.symbolNames, { "CODE:44": { keysym: "j", codepoint: 106 } });
-            jarvisConsole.tab = 0;
+            jarvisConsole.panel = "";
             jarvisConsole.historyType = 0;
             jarvisConsole.selectedSession = "";
             jarvisConsole.forwardedAnswer = "";
@@ -85,9 +87,28 @@ Item {
                 entry: all.find(n => n.placeholderText === "Message Jarvis"),
                 send: all.find(n => n.label === "Send message"),
                 stop: all.find(n => n.label === "Stop Jarvis"),
-                speechHint: displayedTextItems(jarvisConsole).find(n => n instanceof LinkText && n.text === jarvisConsole.speechOnlyText),
-                tabs: all.find(n => n.model !== undefined && Array.isArray(n.model) && n.model[0] === "Chat")
+                speechHint: displayedTextItems(jarvisConsole).find(n => n instanceof LinkText && n.text === jarvisConsole.speechOnlyText)
             };
+        }
+        // The console's header controls by their object names, and the
+        // History panel's controls.
+        function header(name) { return findChild(jarvisConsole, name); }
+        function historyControls(console) {
+            const all = collect(console, n => true, []);
+            return {
+                panel: all.find(n => n.objectName === "historyPanel"),
+                search: all.find(n => n.placeholderText === "Search history"),
+                filter: all.find(n => n.accessibleLabel === "Filter history")
+            };
+        }
+        // The History rows CONSOLE shows, in their order.
+        function historyRows(console) {
+            return collect(console, n => n instanceof MessageRow && n.kind !== undefined && n.live === true && n.visible, []);
+        }
+        // Whether the window's focus lies inside ITEM.
+        function focusWithin(item) {
+            for (let at = item.Window.activeFocusItem; at !== null; at = at.parent) if (at === item) return true;
+            return false;
         }
 
         // The card that draws the ask with ID in CONSOLE, and its row.
@@ -146,7 +167,7 @@ Item {
             shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
             if (adjust !== undefined) adjust(shell);
             console.shell = shell;
-            console.tab = 1;
+            console.panel = "needs";
             wait(0);
             return opened;
         }
@@ -158,7 +179,7 @@ Item {
             }
             jarvisConsole.closeAskEditor();
             jarvisConsole.closeUnreadDetails();
-            jarvisConsole.repliedAsks = ({});
+            jarvisConsole.panel = "";
             jarvisConsole.snoozedExpanded = false;
             jarvisConsole.visible = true;
             wait(0);
@@ -315,9 +336,9 @@ Item {
             compare(jarvisConsole.askActions(row).some(action => action.id === "done"), data.done);
         }
 
-        // The header and the Needs you tab count only the active asks still
-        // on the person: a checking row and a row he replied to wait on
-        // their askers.
+        // The header's count and the Needs you panel count only the active
+        // asks still on the person: a checking row and a row he replied to
+        // wait on their askers. The icon's name carries the count.
         function test_needs_you_counts_only_what_waits_on_the_person() {
             const request = { action: "reply", id: "replied", requestId: "counted", expectedRevision: "one", text: "Blue.", until: null };
             showAsks(jarvisConsole, [ask("open", "Choose the cover"), ask("replied", "Choose the title"),
@@ -330,7 +351,10 @@ Item {
             verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
             compare(jarvisConsole.needsYouCount, 3, "five active asks less the two loaded ones that wait");
             verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "3 waiting for you"));
-            compare(composerControls().tabs.unreadCounts["Needs you"], 3, "the tab counts the same asks");
+            const count = header("needsCount");
+            verify(count.visible);
+            compare([count.variant, count.text], ["unread", "3"], "the header counts the same asks");
+            compare(header("needsAction").Accessible.name, "Needs you, 3 waiting");
         }
 
         // An ask action's state shows on its own card, through a notice in
@@ -375,8 +399,10 @@ Item {
             }
         }
 
-        // An accepted reply shows on its card for the session, which waits
-        // for its asker as a checking row does, until the row leaves.
+        // An accepted reply shows on its card, which waits for its asker as a
+        // checking row does. With the operation gone and no record of the
+        // reply, as for a reply the service could not record, the card
+        // neither shows it nor waits.
         function test_an_accepted_reply_shows_on_its_card_and_waits() {
             const request = { action: "reply", id: "target", requestId: "replied", expectedRevision: "one", text: "Use the <b>blue</b> cover.", until: null };
             const target = ask("target", "Choose the cover");
@@ -450,28 +476,6 @@ Item {
             outside.forceActiveFocus();
         }
 
-        // The tabs' track is the header's edge while the body scrolls, as
-        // on the plugin settings pages; the divider over the composer stays.
-        function test_no_divider_runs_under_the_tabs_while_scrolled() {
-            const values = root.values({});
-            const session = values.detail.conversationId;
-            const long = Array(800).fill("word").join(" ");
-            values.conversation = [{ gen: 1, role: "user", text: "question", stage: "final", at: 10, session: session },
-                { gen: 1, role: "assistant", text: long, stage: "final", at: 20, session: session }];
-            jarvisConsole.shell = root.shellWith(values);
-            verify(renderedFrame(jarvisConsole));
-            const pane = collect(jarvisConsole, n => n instanceof Pane && n.container === "window", [])[0];
-            const view = pane.scrollArea;
-            tryVerify(() => view.contentHeight > view.height + 100, 1000, "the transcript overflows");
-            view.contentY = 50;
-            const middle = view.mapToItem(pane, 0, view.height / 2).y;
-            const rules = pane.children.filter(n => n.visible && n.color !== undefined && n.height === pane.dividerWidth
-                && Qt.colorEqual(n.color, pane.dividerColor) && n.width > pane.contentWidth);
-            compare(rules.filter(rule => rule.y < middle).length, 0, "no divider runs under the header");
-            compare(rules.filter(rule => rule.y > middle).length, 1, "the divider over the composer stays");
-            view.contentY = 0;
-        }
-
         // An open from Jarvis's reply card names its answer: the console
         // puts the answer's top under the top fade band and marks it, not
         // at the end, where a newest answer taller than the view ends.
@@ -541,7 +545,7 @@ Item {
             const shell = root.shellWith(values);
             shell.ipc.call = (name, arg) => { sent.push([name, arg]); return "ok"; };
             jarvisConsole.shell = shell;
-            jarvisConsole.tab = 1;
+            jarvisConsole.panel = "needs";
             wait(0);
             const row = askRow(jarvisConsole, ask.id);
             verify(row !== undefined);
@@ -569,7 +573,7 @@ Item {
             compare(jarvisConsole.editingHome, "home");
             compare(jarvisConsole.editingAction, data.action);
             compare([reply.text, date.displayText, time.currentIndex, jarvisConsole.laterInstant()], before);
-            compare(jarvisConsole.tab, 1);
+            compare(jarvisConsole.panel, "needs");
             verify(focused.activeFocus, "refusal leaves the active editor's focus alone");
             compare(entry.text, "");
             compare(sent.length, 0, "refusal sends neither a message nor an ask action");
@@ -632,38 +636,48 @@ Item {
             const all = '["fixture:4:6","fixture:4:4","fixture:3:2"]';
             jarvisConsole.shell = root.shellWith(values);
             compare(JSON.stringify(jarvisConsole.transcriptRows.map(row => row.text)), '["First open","Resumed answer"]');
-            compare(JSON.stringify(jarvisConsole.historyRows.map(row => row.id)), all, "History lists separate Talk sessions, newest first");
+            compare(JSON.stringify(jarvisConsole.allSessions.map(row => row.id)), all, "History lists separate Talk sessions, newest first");
             const reset = root.values({ history: { kind: "reset", epoch: 5, reason: "requested" } });
             reset.conversation = values.conversation;
             jarvisConsole.shell = root.shellWith(reset);
             compare(jarvisConsole.transcriptRows.length, 0, "fresh Chat contains none of the old model context");
-            compare(JSON.stringify(jarvisConsole.historyRows.map(row => row.id)), all, "reset erases no history rows");
+            compare(JSON.stringify(jarvisConsole.allSessions.map(row => row.id)), all, "reset erases no history rows");
         }
 
+        // A search keeps a conversation whose turn matches. Its Open shows
+        // the whole conversation in Chat, read-only, with History closed and
+        // the keys on Back to current conversation; Escape returns to the
+        // live conversation's message box, and the search stays.
         function test_search_opens_the_entire_read_only_conversation() {
             const values = root.values({});
             values.conversation = ["Question", "A unique answer", "Follow-up"].map((text, index) => ({
                 gen: 3, session: "fixture:1", started: 100, at: 100 + index, role: index === 1 ? "assistant" : "user", stage: "final", text
             }));
             jarvisConsole.shell = root.shellWith(values);
-            jarvisConsole.tab = 2;
-            jarvisConsole.historyQuery = "unique";
-            tryCompare(jarvisConsole.historyFocus, "activeFocus", true);
-            const list = collect(jarvisConsole, n => n instanceof DeviceList && n.visible, [])[0];
-            compare(list.rows.map(row => row.text), ["Question"]);
-            list.rowAt(0).forceActiveFocus(Qt.TabFocusReason);
+            jarvisConsole.panel = "history";
+            const history = historyControls(jarvisConsole);
+            tryCompare(history.search, "activeFocus", true);
+            history.search.text = "unique";
+            tryVerify(() => historyRows(jarvisConsole).length === 1, 1000, "the search keeps the matching conversation");
+            const row = historyRows(jarvisConsole)[0];
+            compare([row.kind, row.title, row.linkText], ["conversation", "Question", "Open"]);
+            row.linkControl.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            tryCompare(jarvisConsole, "selectedSession", "fixture:1:3");
-            tryCompare(jarvisConsole.historyFocus, "activeFocus", true);
-            verify(!list.visible, "the list gives way to the transcript");
-            compare(collect(jarvisConsole, n => n instanceof MessageRow && n.visible, []).map(row => row.bodyText),
+            compare(jarvisConsole.selectedSession, "fixture:1:3");
+            compare(jarvisConsole.panel, "", "Open closes History");
+            const back = collect(jarvisConsole, n => n instanceof RowAction && n.text === "Back to current conversation", [])[0];
+            tryCompare(back, "activeFocus", true, 1000, "the keys stay on Back as History closes");
+            verify(!composerControls().entry.visible, "the message box gives way to the conversation");
+            compare(collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.turn !== "", []).map(row => row.bodyText),
                 ["Question", "A unique answer", "Follow-up"]);
             keyClick(Qt.Key_Escape);
             compare(jarvisConsole.selectedSession, "");
             compare(jarvisConsole.historyQuery, "unique");
-            tryCompare(list.rowAt(0), "activeFocus", true);
+            tryCompare(composerControls().entry, "activeFocus", true, 1000, "Escape returns to the message box");
         }
 
+        // Jarvis main's answer shows in Chat as the reading view, titled
+        // for it, with no panel open; Back returns to the live conversation.
         function test_waiting_and_opening_the_forwarded_answer() {
             const values = root.values({ conversation: { kind: "active", purpose: "conversation" }, forwardWait: { kind: "waiting" } });
             const shell = root.shellWith(values), stops = [];
@@ -677,14 +691,17 @@ Item {
             stop.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(stops, [""]);
+            jarvisConsole.panel = "needs";
             const answer = "First line\nA <b>literal</b> answer";
             jarvisConsole.open(JSON.stringify({ forwardedAnswer: answer }));
-            compare(jarvisConsole.tab, 2);
-            tryCompare(jarvisConsole.historyFocus, "activeFocus", true);
+            compare(jarvisConsole.panel, "", "the answer opens no panel");
+            const back = collect(jarvisConsole, n => n instanceof RowAction && n.text === "Back to current conversation", [])[0];
+            tryCompare(back, "activeFocus", true);
+            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "Answer from Jarvis main"), "the answer's title shows");
             verify(collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.bodyText === answer, []).length === 1);
             keyClick(Qt.Key_Return);
             compare(jarvisConsole.forwardedAnswer, "");
-            tryCompare(jarvisConsole.historyFocus, "activeFocus", true);
+            tryCompare(composerControls().entry, "activeFocus", true, 1000, "Back returns to the message box");
         }
 
         function test_ask_recovery_survives_console_recreation_data() {
@@ -703,7 +720,7 @@ Item {
                 root.recoveryConsole = recoveryConsoleComponent.createObject(root, { shell: shell });
                 verify(root.recoveryConsole !== null);
                 root.recoveryConsole.open("{}");
-                root.recoveryConsole.tab = 1;
+                root.recoveryConsole.panel = "needs";
                 wait(0);
                 return root.recoveryConsole;
             }
@@ -754,7 +771,7 @@ Item {
                 return root.shellWith(values);
             }
             jarvisConsole.shell = publication([first, second]);
-            jarvisConsole.tab = 1;
+            jarvisConsole.panel = "needs";
             wait(0);
             const original = askRow(jarvisConsole, "first");
             const button = original.actionAt(0);
@@ -791,7 +808,7 @@ Item {
             shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
             jarvisConsole.shell = shell;
             jarvisConsole.snoozedExpanded = true;
-            jarvisConsole.tab = 1;
+            jarvisConsole.panel = "needs";
             wait(0);
             const card = what => askRow(jarvisConsole, what.slice("Choose ".length));
             const links = message => collect(message, n => n instanceof IconButton && n.visible && n.iconName === "external-link", []);
@@ -861,7 +878,7 @@ Item {
                 const shell = root.shellWith(values);
                 shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
                 jarvisConsole.shell = shell;
-                jarvisConsole.tab = 1;
+                jarvisConsole.panel = "needs";
                 wait(0);
                 if (resting) {
                     const toggle = findChild(jarvisConsole, "showSnoozed");
@@ -1227,7 +1244,7 @@ Item {
                 rows.push({ tag: "local-to-cloud-" + focus, from: typed, to: speech, focus: focus, expected: "entry" });
             for (const focus of ["entry", "speechHint"])
                 rows.push({ tag: "cloud-to-local-" + focus, from: speech, to: typed, focus: focus, expected: "entry" });
-            for (const focus of ["outside", "tabs", "asks", "history"])
+            for (const focus of ["outside", "header", "asks", "history"])
                 for (const fromSpeech of [false, true])
                     rows.push({ tag: "keep-" + focus + "-" + fromSpeech, from: fromSpeech ? speech : typed,
                         to: fromSpeech ? typed : speech, focus: focus, expected: focus });
@@ -1248,13 +1265,11 @@ Item {
             let controls = composerControls();
             let focused;
             if (data.focus === "outside") focused = outside;
+            else if (data.focus === "header") focused = header("historyAction");
             else if (data.focus === "asks" || data.focus === "history") {
-                jarvisConsole.tab = data.focus === "asks" ? 1 : 2;
-                jarvisConsole.focusTab();
-                wait(0);
-                focused = data.focus === "history"
-                    ? jarvisConsole.historyFocus
-                    : collect(jarvisConsole, n => n.activeFocus && n.focusPolicy === Qt.StrongFocus && n !== jarvisConsole, []).pop();
+                jarvisConsole.panel = data.focus === "asks" ? "needs" : "history";
+                tryVerify(() => data.focus === "history" || jarvisConsole.asksBody !== null, 1000, "Needs you builds its list");
+                focused = data.focus === "history" ? historyControls(jarvisConsole).search : jarvisConsole.asksBody;
             } else focused = controls[data.focus];
             verify(focused !== undefined, "find source " + data.focus);
             focused.forceActiveFocus(Qt.TabFocusReason);
@@ -1444,66 +1459,175 @@ Item {
             verify(jarvisConsole.talkLine.indexOf("Super+J") !== -1);
         }
 
-        // Tab walks the tabs, New conversation, More and Settings, then the
-        // tab's own controls: on Chat the speech-only notice's links while it
-        // shows (here Voice settings alone, since a bound Talk key links
-        // nothing in its sentence), then the message box, locked or not; on Needs you its list
-        // and Refresh, and on to the tabs, and Backtab from the tabs back to
-        // Refresh. Backtab from the box returns
-        // straight to New conversation, then the tabs, and Control+Shift+Tab
-        // from it switches to the previous tab.
-        function test_tabs_enter_visible_composer_data() {
-            return [{ tag: "typed", kind: "chained", tab: 0 }, { tag: "speech", kind: "duplex", tab: 0 },
-                { tag: "needs-you", kind: "chained", tab: 1 }];
+        // Tab walks History, Needs you, New conversation, More and Settings,
+        // then Chat: the speech-only notice's link while it shows, the
+        // message box, locked or not, then Send or Stop, and on to History;
+        // while Chat reads an earlier conversation, Back to current
+        // conversation alone. Backtab runs the same chain in reverse, from
+        // History to Chat's last control, and from the message box, or Back,
+        // to Settings.
+        function test_the_header_and_chat_tab_in_one_chain_data() {
+            return [
+                { tag: "typed", regions: {}, reading: false, last: "send" },
+                { tag: "speech", regions: { engine: { kind: "duplex" } }, reading: false, last: "" },
+                { tag: "working", regions: { conversation: { kind: "active", purpose: "conversation" }, turn: { kind: "thinking" } }, reading: false, last: "stop" },
+                { tag: "reading", regions: {}, reading: true, last: "" }
+            ];
         }
-
-        function test_tabs_enter_visible_composer(data) {
-            setRegions({ engine: { kind: data.kind } });
-            jarvisConsole.tab = data.tab;
+        function test_the_header_and_chat_tab_in_one_chain(data) {
+            const values = root.values(data.regions);
+            values.conversation = [{ gen: 1, role: "user", text: "An earlier question", stage: "final", at: 10, session: "fixture:earlier" }];
+            jarvisConsole.shell = root.shellWith(values);
+            if (data.reading) jarvisConsole.selectedSession = "fixture:earlier:1";
             wait(0);
             const controls = composerControls();
-            const shown = test => collect(jarvisConsole, n => n.visible && test(n), [])[0];
-            const named = name => shown(n => n.objectName === name);
-            const action = named("newConversationAction");
-            // Needs you's list is the control that holds its Refresh.
-            const refresh = shown(n => n.label === "Refresh");
-            let asks = refresh === undefined ? null : refresh.parent;
-            while (asks !== null && asks.focusPolicy !== Qt.StrongFocus) asks = asks.parent;
-            const body = data.tab === 1 ? [asks, refresh, controls.tabs]
-                : data.kind === "duplex" ? [shown(n => n.text === "Voice settings"), controls.entry] : [controls.entry];
-            controls.tabs.forceActiveFocus(Qt.TabFocusReason);
-            for (const next of [action, named("moreButton"), named("settingsButton")].concat(body)) {
-                verify(next !== undefined && next !== null, "find each stop");
+            const back = collect(jarvisConsole, n => n instanceof RowAction && n.visible && n.text === "Back to current conversation", [])[0];
+            const speech = collect(jarvisConsole, n => n instanceof Callout && n.visible && n.text === jarvisConsole.speechOnlyText, [])[0];
+            const heads = ["historyAction", "needsAction", "newConversationAction", "moreButton", "settingsButton"].map(header);
+            const box = [controls.entry].concat(data.last === "send" ? [controls.send] : data.last === "stop" ? [controls.stop] : []);
+            const chat = data.reading ? [back] : speech !== undefined ? [speech.firstStop].concat(box) : box;
+            verify(heads.concat(chat).every(item => item !== undefined && item !== null && item.visible), "every stop shows");
+            heads[0].forceActiveFocus(Qt.TabFocusReason);
+            for (const next of heads.slice(1).concat(chat, [heads[0]])) {
                 keyClick(Qt.Key_Tab);
                 tryCompare(next, "activeFocus", true);
             }
-            if (data.tab !== 0) {
+            // Backtab skips the speech-only notice: the message box goes
+            // straight back to Settings.
+            const reversed = (data.reading ? [back] : box).slice().reverse().concat(heads.slice().reverse());
+            for (const next of reversed) {
                 keyClick(Qt.Key_Backtab);
-                tryCompare(refresh, "activeFocus", true);
-                return;
+                tryCompare(next, "activeFocus", true);
             }
-            keyClick(Qt.Key_Backtab);
-            tryCompare(action, "activeFocus", true);
-            keyClick(Qt.Key_Backtab);
-            tryCompare(controls.tabs, "activeFocus", true);
-            controls.entry.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Backtab, Qt.ControlModifier | Qt.ShiftModifier);
-            compare(jarvisConsole.tab, 2, "Control+Shift+Tab from the message box selects the previous tab");
-            jarvisConsole.tab = 0;
-            compare(controls.tabs.currentIndex, 0, "a key step leaves the bar bound to the console's tab");
+            jarvisConsole.selectedSession = "";
+        }
+
+        // Each header icon opens its panel by the keys, which take the
+        // panel's initial control, the search field or the asks list.
+        // Escape, a click on the scrim and Close each give the keys back to
+        // the icon, with the way it was reached.
+        function test_a_panel_takes_the_keys_and_gives_them_back_data() {
+            const rows = [];
+            for (const panel of ["history", "needs"])
+                for (const way of ["escape", "scrim", "close"]) rows.push({ tag: panel + "-" + way, panel: panel, way: way });
+            return rows;
+        }
+        function test_a_panel_takes_the_keys_and_gives_them_back(data) {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
+            jarvisConsole.panel = "";
+            wait(0);
+            const icon = header(data.panel === "history" ? "historyAction" : "needsAction");
+            const panel = findChild(jarvisConsole, data.panel + "Panel");
+            icon.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(jarvisConsole.panel, data.panel);
+            tryCompare(panel, "progress", 1);
+            const initial = () => data.panel === "history" ? historyControls(jarvisConsole).search : jarvisConsole.asksBody;
+            tryVerify(() => initial() !== null && initial().activeFocus, 1000, "the panel's initial control takes the keys");
+            if (data.way === "escape") keyClick(Qt.Key_Escape);
+            else if (data.way === "scrim") mouseClick(jarvisConsole, jarvisConsole.width - 2, jarvisConsole.height / 2);
+            else mouseClick(collect(panel, n => n instanceof IconButton && n.visible && n.label === "Close", [])[0]);
+            compare(jarvisConsole.panel, "", data.way + " closes the panel");
+            tryCompare(icon, "activeFocus", true, 1000, "the keys return to the icon");
+            compare(icon.focusReason, Qt.TabFocusReason, "with the way it was reached");
+        }
+
+        // The restart notice's action, with Needs you open and a card's
+        // action focused, opens History on its Problems, the search cleared
+        // and focused (Service.summonProblems). Closing History leaves the
+        // keys on a shown control outside both panels, the Needs you icon
+        // Needs you gave them back to, never the hidden card. An ordinary
+        // open returns to Chat.
+        function test_a_problems_open_shows_the_problems_list() {
+            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
+            jarvisConsole.panel = "";
+            wait(0);
+            const needsIcon = header("needsAction");
+            needsIcon.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            tryVerify(() => askRow(jarvisConsole, "cover") !== undefined, 1000, "Needs you draws its card");
+            const reply = askAction(askRow(jarvisConsole, "cover"), "reply");
+            reply.forceActiveFocus(Qt.TabFocusReason);
+            const history = historyControls(jarvisConsole);
+            history.search.text = "missing";
+            jarvisConsole.historyType = 1;
+            jarvisConsole.open(JSON.stringify({ problems: true }));
+            tryCompare(jarvisConsole, "panel", "history");
+            compare([jarvisConsole.historyType, jarvisConsole.historyQuery, history.search.text], [3, "", ""]);
+            tryCompare(history.search, "activeFocus", true);
+            jarvisConsole.open(JSON.stringify({ problems: true }));
+            tryCompare(jarvisConsole, "panel", "history", 1000, "a second open keeps History");
+            compare(jarvisConsole.historyType, 3);
+            tryCompare(history.search, "activeFocus", true);
+            keyClick(Qt.Key_Escape);
+            compare(jarvisConsole.panel, "");
+            tryCompare(needsIcon, "activeFocus", true, 1000, "the keys rest on the Needs you icon");
+            verify(!focusWithin(history.panel) && !focusWithin(findChild(jarvisConsole, "needsPanel")), "no panel holds the keys");
+            jarvisConsole.panel = "needs";
+            jarvisConsole.open("{}");
+            compare(jarvisConsole.panel, "", "an ordinary open returns to Chat");
+        }
+
+        // History's sources, one entry of each kind, newest first: a
+        // conversation, a coding task, a refused action and a question
+        // answered here, each a minute older than the one before.
+        function historyWorld(values) {
+            const minute = 60000, now = Date.now();
+            values.conversation = [{ gen: 1, role: "user", text: "Plan the week", stage: "final", at: now - minute, started: now - minute, session: "fixture:week" }];
+            values.taskList = [Object.assign(task("build", "working", null), { createdAt: now - 2 * minute })];
+            values.auditFailures = [{ time: new Date(now - 3 * minute).toISOString(), tool: "files.delete", effect: "destructive",
+                decision: "refuse", outcome: "cancelled", refusal: null, cause: null }];
+            values.ownerAsksAnswered = { home: "", rows: [{ requestId: "answered", id: "cover", what: "Choose the **cover**", askedBy: "VGS overseer",
+                askedAt: new Date(now - 60 * minute).toISOString(), repliedAt: now - 4 * minute, text: "Use the blue cover." }] };
+            return values;
+        }
+
+        // Each filter shows its own kind alone, in Today, and with nothing
+        // to show, its own empty line; a search with no match says so.
+        function test_each_history_filter_shows_only_its_kind_data() {
+            return [
+                { tag: "all", index: 0, kinds: ["conversation", "task", "problem", "answered"], empty: "Nothing in history yet" },
+                { tag: "conversations", index: 1, kinds: ["conversation"], empty: "No conversations yet" },
+                { tag: "coding-tasks", index: 2, kinds: ["task"], empty: "No coding tasks" },
+                { tag: "problems", index: 3, kinds: ["problem"], empty: "No recent failures" },
+                { tag: "answered", index: 4, kinds: ["answered"], empty: "No answered questions yet" }
+            ];
+        }
+        function test_each_history_filter_shows_only_its_kind(data) {
+            const shown = () => displayedTextItems(findChild(jarvisConsole, "historyPanel")).map(displayedText);
+            jarvisConsole.shell = root.shellWith(historyWorld(root.values({})));
+            jarvisConsole.historyType = data.index;
+            jarvisConsole.panel = "history";
+            tryCompare(historyControls(jarvisConsole).filter, "currentText", ["All", "Conversations", "Coding tasks", "Problems", "Answered"][data.index]);
+            tryVerify(() => historyRows(jarvisConsole).length === data.kinds.length, 1000, "the filter's rows draw");
+            compare(historyRows(jarvisConsole).map(row => row.kind), data.kinds, "newest first, its kind alone");
+            compare(historyRows(jarvisConsole).map(row => row.avatarIcon), data.kinds.map(kind =>
+                ({ conversation: "message-square", task: "code", problem: "circle-alert", answered: "reply" })[kind]), "each row leads with its kind's mark");
+            verify(shown().includes("Today"), "the rows stand under Today");
+            verify(!shown().includes(data.empty), "no empty line beside rows");
+            historyControls(jarvisConsole).search.text = "no such words";
+            tryVerify(() => historyRows(jarvisConsole).length === 0);
+            verify(shown().includes("Nothing matches your search"));
+            historyControls(jarvisConsole).search.text = "";
+            jarvisConsole.shell = root.shellWith(root.values({}));
+            tryVerify(() => historyRows(jarvisConsole).length === 0);
+            verify(shown().includes(data.empty), "its own empty line shows: " + JSON.stringify(shown()));
         }
 
         // The History filter's entry click, as the console smoke takes it:
-        // a click on an entry of the open list shows only that type, and Tab
-        // from the filter reaches the shown body.
+        // a click on an entry of the open list shows only that kind, and Tab
+        // from the filter reaches the list.
         function test_a_clicked_history_filter_entry_shows_its_type_data() {
-            return [{ tag: "tasks", index: 2, entry: "Tasks", shown: [false, true, false], heading: "Coding tasks" },
-                { tag: "problems", index: 3, entry: "Problems", shown: [false, false, true], heading: "Problems" }];
+            return [{ tag: "coding-tasks", index: 2, entry: "Coding tasks", kind: "task" },
+                { tag: "answered", index: 4, entry: "Answered", kind: "answered" }];
         }
         function test_a_clicked_history_filter_entry_shows_its_type(data) {
-            jarvisConsole.tab = 2;
-            wait(0);
-            const filter = collect(jarvisConsole, n => n.accessibleLabel === "Filter history results", [])[0];
+            jarvisConsole.shell = root.shellWith(historyWorld(root.values({})));
+            jarvisConsole.panel = "history";
+            const history = historyControls(jarvisConsole);
+            tryCompare(history.panel, "progress", 1);
+            const filter = history.filter;
             verify(filter !== undefined && filter.visible);
             filter.openList();
             tryCompare(filter, "listOpen", true);
@@ -1515,7 +1639,8 @@ Item {
             mouseClick(entry);
             compare([filter.listOpen, filter.currentText, jarvisConsole.historyType], [false, data.entry, data.index]);
             compare(filter.contentItem.lineCount, 1, "the selected history filter fits on one line");
-            compare([jarvisConsole.showConversations, jarvisConsole.showTasks, jarvisConsole.showProblems], data.shown);
+            tryVerify(() => historyRows(jarvisConsole).length === 1);
+            compare(historyRows(jarvisConsole)[0].kind, data.kind);
             // The stand-in popup is a plain window, which keeps the keys
             // after it hides; Quickshell's grab returns them on close.
             root.Window.window.requestActivate();
@@ -1523,28 +1648,126 @@ Item {
             filter.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(filter, "activeFocus", true);
             keyClick(Qt.Key_Tab);
-            const focused = root.Window.window.activeFocusItem;
-            verify(semanticLabelItems(focused).filter(n => displayedText(n) === data.heading).length === 1,
-                "Tab from the filter reaches the shown list, not the scroll stop: " + focused);
+            tryCompare(jarvisConsole.historyBody, "activeFocus", true, 1000, "Tab from the filter reaches the list");
         }
 
-        // The restart notice's action opens the console on its History
-        // tab's Problems list, every record in it shown, with the search
-        // field focused (Service.summonProblems); an ordinary open returns
-        // to Chat.
-        function test_a_problems_open_shows_the_problems_list() {
-            const search = jarvisConsole.historyFocus;
-            search.text = "missing";
-            jarvisConsole.historyType = 1;
-            jarvisConsole.open(JSON.stringify({ problems: true }));
-            compare([jarvisConsole.tab, jarvisConsole.historyType, jarvisConsole.historyQuery], [2, 3, ""]);
-            compare([jarvisConsole.showConversations, jarvisConsole.showTasks, jarvisConsole.showProblems], [false, false, true]);
-            tryCompare(search, "activeFocus", true);
-            jarvisConsole.open(JSON.stringify({ problems: true }));
-            compare(jarvisConsole.tab, 2, "a second open keeps the list");
-            tryCompare(search, "activeFocus", true);
-            jarvisConsole.open("{}");
-            compare(jarvisConsole.tab, 0);
+        // A task's goal draws as formatted text, through LinkText's Markdown
+        // mode, with no mark of its own.
+        function test_a_task_goal_draws_formatted_without_its_marks() {
+            showTasks([Object.assign(task("bold", "working", null), { goal: "Fix the **bold** title" })], []);
+            const row = taskRow("bold");
+            verify(row !== undefined, "the task draws its row");
+            const goal = collect(row, n => n instanceof LinkText && n.visible && n.markdown === true, [])[0];
+            verify(goal !== undefined, "the goal draws through LinkText's Markdown mode");
+            tryCompare(goal, "plain", "Fix the bold title");
+            verify(!displayedTextItems(row).some(item => displayedText(item).includes("**")), "no mark shows");
+        }
+
+        // A reply the package accepted shows on its card and under Answered,
+        // in the same words, with the asker as the package names it and the
+        // question's first line formatted. A record of another home shows
+        // nothing.
+        function test_an_accepted_reply_shows_under_answered_and_on_its_card() {
+            const text = "Use the blue cover.";
+            const request = { action: "reply", id: "cover", requestId: "replied", expectedRevision: "one", text: text, until: null };
+            let shell;
+            showAsks(jarvisConsole, [Object.assign(ask("cover", "Choose the **cover**\n\nThe old one is worn."), { askedBy: { id: "overseer", name: "VGS overseer" } })], fixture => {
+                shell = fixture;
+                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
+                    result: { v: 1, requestId: "replied", kind: "accepted", state: "open", cause: "" } };
+                shell.status.values.ownerAsksAnswered = { home: "", rows: [{ requestId: "replied", id: "cover", what: "Choose the **cover**",
+                    askedBy: "VGS overseer", askedAt: new Date().toISOString(), repliedAt: Date.now(), text: text }] };
+            });
+            const words = "You replied: " + text;
+            tryVerify(() => askCard(jarvisConsole, "cover") !== undefined);
+            verify(displayedTextItems(askCard(jarvisConsole, "cover")).some(item => displayedText(item) === words), "the card shows the reply");
+            jarvisConsole.panel = "history";
+            jarvisConsole.historyType = 4;
+            tryVerify(() => historyRows(jarvisConsole).length === 1, 1000, "Answered lists the reply");
+            const row = historyRows(jarvisConsole)[0];
+            compare([row.kind, row.sender, row.avatarIcon], ["answered", "VGS overseer", "reply"]);
+            tryCompare(askText(row), "plain", "Choose the cover");
+            verify(displayedTextItems(row).some(item => displayedText(item) === words), "the row shows the same reply");
+            const elsewhere = Object.assign({}, shell.status.values, { ownerAsksAnswered: Object.assign({}, shell.status.values.ownerAsksAnswered, { home: "another-home" }) });
+            jarvisConsole.shell = Object.assign({}, shell, { status: { values: elsewhere } });
+            tryVerify(() => historyRows(jarvisConsole).length === 0, 1000, "another home's record shows nothing");
+        }
+
+        // At the largest text in a 600 pixel console, the search field and
+        // the filter stay inside the History panel's content edge, and the
+        // filter shows each of its labels whole.
+        function test_history_search_and_filter_fit_at_large_text() {
+            compare(UnitTheme.override({ font: { size: 20 }, motion: { scale: 0 } }), "ok");
+            root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: 600, height: 1015 });
+            const sized = root.recoveryConsole;
+            sized.shell = root.shellWith(root.values({}));
+            sized.panel = "history";
+            const history = historyControls(sized);
+            tryCompare(history.panel, "progress", 1);
+            verify(renderedFrame(sized), "the panel draws");
+            const pane = collect(history.panel, n => n instanceof Pane, [])[0];
+            const start = pane.contentInset, end = pane.contentInset + pane.contentWidth;
+            for (const item of [history.search, history.filter]) {
+                const left = item.mapToItem(pane, 0, 0).x;
+                verify(item.width > 0 && left >= start - 0.5 && left + item.width <= end + 0.5,
+                    "inside the content edge: " + JSON.stringify([left, item.width, start, end]));
+            }
+            for (let index = 0; index < history.filter.model.length; index++) {
+                sized.historyType = index;
+                tryCompare(history.filter, "currentText", history.filter.model[index]);
+                verify(!history.filter.contentItem.truncated, history.filter.model[index] + " shows whole");
+            }
+        }
+
+        // The Reply dialog opened from a card in Needs you holds the keys
+        // above the panel, and Escape there closes the dialog alone and
+        // gives the keys back to the card's Reply.
+        function test_the_reply_dialog_stands_above_needs_you() {
+            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
+            tryVerify(() => askRow(jarvisConsole, "cover") !== undefined, 1000, "Needs you draws its card");
+            const reply = askAction(askRow(jarvisConsole, "cover"), "reply");
+            reply.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            const dialog = shownDialog(jarvisConsole);
+            verify(dialog !== undefined, "Reply opens its dialog");
+            tryVerify(() => focusWithin(dialog), 1000, "the dialog takes the keys");
+            for (let step = 0; step < 4; step++) {
+                keyClick(Qt.Key_Tab);
+                verify(focusWithin(dialog), "Tab stays in the dialog");
+            }
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => shownDialog(jarvisConsole) === undefined, 1000, "Escape closes the dialog");
+            compare(jarvisConsole.panel, "needs", "Needs you stays open");
+            tryCompare(reply, "activeFocus", true, 1000, "the keys return to the card's Reply");
+        }
+
+        // A card whose question is longer than 16 KiB, once its reply is
+        // recorded and the reply's operation has moved on to another ask,
+        // waits for its asker through two refreshes: no Snooze, after the
+        // card still on the person, and out of the count.
+        function test_a_recorded_reply_keeps_a_long_card_waiting() {
+            const long = "Choose the layout. " + Array(17 * 1024).fill("x").join("");
+            const open = ask("open", "Choose the title");
+            let shell;
+            showAsks(jarvisConsole, [ask("long", long), open], fixture => {
+                shell = fixture;
+                shell.status.values.ownerAsksAnswered = { home: "", rows: [{ requestId: "replied", id: "long", what: "Choose the layout.",
+                    askedBy: "Jarvis", askedAt: new Date().toISOString(), repliedAt: Date.now(), text: "Keep the grid." }] };
+                shell.status.values.ownerAskAnswer = { kind: "answered", home: "",
+                    request: { action: "done", id: "open", requestId: "later", expectedRevision: "one", text: "", until: null },
+                    result: { v: 1, requestId: "later", kind: "accepted", state: "open", cause: "" } };
+            });
+            for (const revision of ["two", "three"]) {
+                const values = Object.assign({}, shell.status.values, { ownerAsks: Object.assign({}, shell.status.values.ownerAsks, { revision: revision }) });
+                jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
+                wait(0);
+                const row = askRow(jarvisConsole, "long");
+                verify(row !== undefined, "the long card draws");
+                compare(row.actions.map(action => action.id), ["reply"], "a waiting card offers no Snooze");
+                compare(row.stateText, "Waiting for Jarvis");
+                compare(jarvisConsole.orderedActiveAsks.map(item => item.id), ["open", "long"], "the waiting card sorts last");
+                compare(jarvisConsole.needsYouCount, 1, "the waiting card is not counted");
+            }
         }
 
         // History's coding tasks as Tasks.rows publishes them, the console
@@ -1559,16 +1782,17 @@ Item {
             const shell = root.shellWith(values);
             shell.ipc.call = (name, arg) => { calls.push([name, arg]); return "ok"; };
             jarvisConsole.shell = shell;
-            jarvisConsole.tab = 2;
             jarvisConsole.historyType = 2;
+            jarvisConsole.panel = "history";
+            tryVerify(() => jarvisConsole.historyBody !== null, 1000, "History builds its list");
             wait(0);
             return shell;
         }
         function taskRow(id) {
-            return collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.title === "Goal " + id, [])[0];
+            return collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.kind === "task" && n.row.id === id, [])[0];
         }
         function tasksList() {
-            return collect(jarvisConsole, n => n.focusPolicy === Qt.StrongFocus && n.visible && n.contentItem && n.contentItem.title === "Coding tasks", [])[0];
+            return jarvisConsole.historyBody;
         }
 
         // Each task row offers its own task's actions: Open while the
@@ -1684,7 +1908,7 @@ Item {
         }
 
         // The main Jarvis's reading, from the Jarvis package's own setting,
-        // draws on Chat alone: a muted line while
+        // draws in the console's header: a muted line while
         // it forwards or has not tried, and a warning notice in its place
         // while the route cannot forward or the main did not answer,
         // linking where an unavailable route is fixed and nowhere for a
@@ -1746,8 +1970,6 @@ Item {
             } else {
                 verify(!/\b\d{2}:\d{2}\b/.test(line().text), "a line without a check time shows no clock time");
             }
-            jarvisConsole.tab = 2;
-            compare(line().visible, false, "the line is Chat's alone");
         }
         function test_forward_wait_preserves_package_or_main_failure_data() {
             return [

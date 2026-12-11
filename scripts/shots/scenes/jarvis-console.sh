@@ -99,6 +99,7 @@ print("true" if any(row.get("activeFocus") is True for row in json.load(sys.stdi
   # the tour above leaves the scroll bar fading.
   take "jarvis-console-$1-muted"
   record_item "jarvis-console-$1-muted" "$(surface_box window:Jarvis)"
+  jarvis_console_answered_sheet "$1"
   expect "the Jarvis console hides after its images" ok ipc shell hide window vgs.jarvis
   expect "disabling vgs.jarvis after its console images is allowed" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "vgs.jarvis is gone after its console images" absent ipc smoke jarvisProcess
@@ -117,10 +118,10 @@ print("true" if any(row.get("activeFocus") is True for row in json.load(sys.stdi
 jarvis_console_approved_sheets() { # MODE
   jarvis_console_ask_kind() { ipc smoke readInstance window vgs.jarvis activeAsks | py_reply 'import json,sys; v=next(r for r in json.load(sys.stdin) if r["what"]==sys.argv[1]); print(v["kind"]+":"+v["state"])' "$1"; }
   jarvis_asks_ready
-  jarvis_asks_tab Chat || fail "opening Chat for its image failed"
+  jarvis_console_view chat || fail "opening Chat for its image failed"
   park_pointer
   take_posed "jarvis-console-$1-now"
-  jarvis_asks_tab "Needs you" || fail "opening Needs you for its image failed"
+  jarvis_console_view needs || fail "opening Needs you for its image failed"
   expect_poll "the primary Needs you image has three canonical asks" '[3, 0]' jarvis_asks_read counts
   expect_poll "the bar badge shows the same three asks" 3 jarvis_asks_badge
   park_pointer
@@ -137,18 +138,18 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "the tracker-item ask's Snooze says what it does" true jarvis_console_tip_open "Hide this question until a time you choose. Nothing is sent."
   take_posed "jarvis-console-$1-needs-you-tracker"
   park_pointer
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top failed"
+  jarvis_console_needs_top || fail "returning Needs you to its top failed"
   jarvis_console_unread_sheet "$1"
   jarvis_console_ask_dialog_sheets "$1"
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after dialog images failed"
+  jarvis_console_needs_top || fail "returning Needs you to its top after dialog images failed"
   jarvis_console_reply_sheets "$1"
   jarvis_console_refused_sheet "$1"
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the reply images failed"
+  jarvis_console_needs_top || fail "returning Needs you to its top after the reply images failed"
   jarvis_console_recovery_sheet "$1"
   jarvis_console_checking_sheet "$1"
   jarvis_asks_states
   expect_poll "the state image badge excludes its snoozed and checking asks" 1 jarvis_asks_badge
-  expect_poll "the state image tab counts no ask that waits on its asker" absent jarvis_asks_tab_badge
+  expect_poll "the state image counts no ask that waits on its asker" absent jarvis_asks_needs_count
   click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "opening the snoozed state for its image failed"
   expect_poll "the state image includes its snoozed asks" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
   park_pointer
@@ -157,12 +158,13 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "the scrolled snoozed image retains count one" 1 jarvis_asks_badge
   park_pointer
   take_posed "jarvis-console-$1-needs-you-states-bottom"
-  jarvis_asks_tab History || fail "opening History for its image failed"
+  jarvis_console_view history || fail "opening History for its image failed"
   park_pointer
   take_posed "jarvis-console-$1-history"
-  local history_y
-  history_y="$(ipc smoke sectionSpan window vgs.jarvis Problems | py_reply 'import json,sys; top,bottom,y,height=json.load(sys.stdin); print(round(max(0,top-height/2)))')" || fail "reading the History tasks/problem boundary failed"
-  ipc smoke scrollTo window vgs.jarvis "$history_y" >/dev/null || fail "revealing History tasks and the first problem failed"
+  # The oldest coding task, the failed one, a third of the way down the
+  # list, with the problems under it.
+  [[ $(ipc smoke revealText window vgs.jarvis DisplayedText "Build the settings page") != absent ]] \
+    || fail "revealing History's oldest task and the problems failed"
   park_pointer
   take_posed "jarvis-console-$1-history-bottom"
   ipc smoke revealScopedText window vgs.jarvis MessageRow "Check keyboard navigation" Button Stop >/dev/null || fail "revealing a History task row's actions failed"
@@ -171,22 +173,83 @@ jarvis_console_approved_sheets() { # MODE
   # The first problem row, whichever record is newest: its sentence, its
   # cause and the action its link takes.
   local problem_title="" problem_action=""
-  { IFS= read -r problem_title && IFS= read -r problem_action; } < <(ipc smoke readInstance window vgs.jarvis historyProblems | py_reply '
+  { IFS= read -r problem_title && IFS= read -r problem_action; } < <(ipc smoke itemValues window vgs.jarvis MessageRow visible,sender,title,bodyText,linkText | py_reply '
 import json,sys
-row=json.load(sys.stdin)[0]
-assert row["title"] and row["body"] and row["action"]
-print(row["title"]); print(row["action"])
+row=[r for r in json.load(sys.stdin) if r.get("visible") and r.get("sender")=="Jarvis" and r.get("title") and r.get("linkText")][0]
+assert row["bodyText"]
+print(row["title"]); print(row["linkText"])
 ') || fail "the first History problem holds no sentence, cause and action"
   ipc smoke revealScopedText window vgs.jarvis MessageRow "$problem_title" LinkText "$problem_action" >/dev/null || fail "revealing the first History problem failed"
   take "jarvis-console-$1-history-problems"
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning History to its search and grouping failed"
-  click_in window:Jarvis window vgs.jarvis ResultsFilter "All types" || fail "opening the result filter for its image failed"
+  jarvis_console_history_top || fail "returning History to its search and grouping failed"
+  local filter_text
+  filter_text="$(ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" \
+    || fail "reading the result filter's choice failed"
+  click_in window:Jarvis window vgs.jarvis ResultsFilter "$filter_text" || fail "opening the result filter for its image failed"
   expect_poll "History opens its result-type choices" true ipc smoke readShownDescendant window vgs.jarvis ResultsFilter listOpen
   park_pointer
   take_posed "jarvis-console-$1-history-filter-open"
   type_keys -k Escape || fail "closing the result filter after its image failed"
   expect_poll "History closes its result-type choices" false ipc smoke readShownDescendant window vgs.jarvis ResultsFilter listOpen
-  jarvis_asks_tab Chat || fail "returning to Chat after console images failed"
+  jarvis_console_conversation_sheet "$1"
+  jarvis_console_view chat || fail "returning to Chat after console images failed"
+}
+
+# Needs you at its top: the count line, which holds Show snoozed, a third
+# of the way down a view it cannot scroll past.
+jarvis_console_needs_top() {
+  [[ $(ipc smoke revealText window vgs.jarvis Checkbox "Show snoozed") != absent ]]
+}
+# History's list at its top: under the search on a tabbed console, the
+# History panel's first group, Today, otherwise.
+jarvis_console_history_top() {
+  local tabs
+  tabs="$(jarvis_console_tabbed)" || return 1
+  if [[ $tabs == 1 ]]; then
+    ipc smoke scrollTo window vgs.jarvis 0 >/dev/null
+  else
+    [[ $(ipc smoke revealText window vgs.jarvis DisplayedText Today) != absent ]]
+  fi
+}
+
+# The newest conversation opened from History, read-only: on a tabbed
+# console in History, otherwise in Chat. Escape returns from it.
+jarvis_console_conversation_sheet() { # MODE
+  local tabs
+  tabs="$(jarvis_console_tabbed)" || fail "reading whether the console has tabs failed"
+  if [[ $tabs == 1 ]]; then
+    click_item window:Jarvis window vgs.jarvis DeviceRow "typed from console" || fail "opening a conversation from History failed"
+  else
+    # The newest conversation's row is the first with Open: Chat's own turns
+    # under the panel draw the same words.
+    click_item window:Jarvis window vgs.jarvis LinkText Open || fail "opening a conversation from History failed"
+  fi
+  expect_poll "the conversation shows read-only" true ipc smoke readInstance window vgs.jarvis readingHistory
+  park_pointer
+  take_posed "jarvis-console-$1-history-conversation"
+  type_keys -k Escape || fail "leaving the opened conversation failed"
+  expect_poll "Escape leaves the opened conversation" false ipc smoke readInstance window vgs.jarvis readingHistory
+}
+
+# After every paired take, and only on a console whose History filter
+# lists Answered, which the base revision's has not: one Reply through the
+# package boundary, then History's Answered list.
+jarvis_console_answered_sheet() { # MODE
+  local answered
+  jarvis_console_view history || fail "opening History for the answered image failed"
+  answered="$(ipc smoke readShownDescendant window vgs.jarvis ResultsFilter model | py_reply 'import json,sys; print(str("Answered" in json.load(sys.stdin)).lower())')" \
+    || fail "reading the History filter's choices failed"
+  if [[ $answered != true ]]; then
+    jarvis_console_view chat || fail "returning to Chat without an answered image failed"
+    return 0
+  fi
+  expect "the answered image sends Reply through the package boundary" ok jarvis_asks_request reply jarvis-briefing "Keep the briefing at nine."
+  expect_poll "the package accepts the answered image's Reply" accepted jarvis_asks_answer
+  jarvis_history_filter Answered || fail "choosing Answered for its image failed"
+  expect_poll "Answered lists the reply" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Label "You replied: Keep the briefing at nine."
+  park_pointer
+  take_posed "jarvis-console-$1-history-answered"
+  jarvis_console_view chat || fail "returning to Chat after the answered image failed"
 }
 
 jarvis_console_ask_dialog_sheets() { # MODE
@@ -293,7 +356,7 @@ jarvis_console_checking_sheet() { # MODE
     || fail "revealing the checking card failed"
   park_pointer
   take_posed "jarvis-console-$1-needs-you-checking"
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the checking image failed"
+  jarvis_console_needs_top || fail "returning Needs you to its top after the checking image failed"
 }
 
 # A Done the package refuses: the task's card shows the package's cause,
@@ -308,7 +371,7 @@ jarvis_console_refused_sheet() { # MODE
   park_pointer
   take_posed "jarvis-console-$1-needs-you-refused"
   jarvis_asks_control --mode ready || fail "restoring the package answer after the refused image failed"
-  ipc smoke scrollTo window vgs.jarvis 0 >/dev/null || fail "returning Needs you to its top after the refused image failed"
+  jarvis_console_needs_top || fail "returning Needs you to its top after the refused image failed"
 }
 
 # A long Needs you ask, open, whose question is formatted text with each
@@ -357,7 +420,7 @@ staged=path.with_name(path.name+".next"); staged.write_text(json.dumps(state)); 
 PYLONGASK
   expect "the long ask is refreshed" ok jarvis_asks_refresh
   expect_poll "the long ask reaches Needs you" open jarvis_asks_read row long-card
-  jarvis_asks_tab "Needs you" || fail "opening Needs you for the long ask failed"
+  jarvis_console_view needs || fail "opening Needs you for the long ask failed"
   # The question draws as Console.qml's AskText, a LinkText the probe's
   # exact type names do not match, so each read names the DisplayedText
   # query, which takes any LinkText whose text is TEXT (Probe.qml
@@ -395,5 +458,5 @@ print("open" if any(isinstance(t,str) and t.startswith(sys.argv[1]+"\n") for t i
   jarvis_asks_control --verify long-card || fail "removing the long ask failed"
   expect "the long ask's removal is refreshed" ok jarvis_asks_refresh
   expect_poll "the long ask leaves Needs you" absent jarvis_asks_read row long-card
-  jarvis_asks_tab Chat || fail "returning to Chat after the long ask failed"
+  jarvis_console_view chat || fail "returning to Chat after the long ask failed"
 }
