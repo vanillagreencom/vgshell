@@ -400,9 +400,10 @@ Item {
         }
 
         // An accepted reply shows on its card, which waits for its asker as a
-        // checking row does. With the operation gone and no record of the
-        // reply, as for a reply the service could not record, the card
-        // neither shows it nor waits.
+        // checking row does, and once the operation moves on to another ask
+        // the service's record of the reply keeps it there. With the
+        // operation gone and no record of the reply, as for a reply the
+        // service could not record, the card neither shows it nor waits.
         function test_an_accepted_reply_shows_on_its_card_and_waits() {
             const request = { action: "reply", id: "target", requestId: "replied", expectedRevision: "one", text: "Use the <b>blue</b> cover.", until: null };
             const target = ask("target", "Choose the cover");
@@ -435,9 +436,14 @@ Item {
 
             const later = values => { jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } }); wait(0); };
             const base = shell.status.values;
-            later(Object.assign({}, base, { ownerAskAnswer: { kind: "answered", home: "", result: { v: 1, requestId: "done", kind: "accepted", state: "checking", cause: "" },
+            // The record Service.recordOwnerAskReply publishes for the accepted reply.
+            const recorded = { home: "", rows: [{ requestId: "replied", id: "target", what: target.what, askedBy: "Jarvis",
+                askedAt: target.askedAt, repliedAt: Date.now(), text: request.text }] };
+            later(Object.assign({}, base, { ownerAsksAnswered: recorded, ownerAskAnswer: { kind: "answered", home: "",
+                result: { v: 1, requestId: "done", kind: "accepted", state: "checking", cause: "" },
                 request: { action: "done", id: "checked", requestId: "done", expectedRevision: "one", text: "", until: null } } }));
             verify(replied() !== undefined, "the reply stays after the next action");
+            compare(askRow(jarvisConsole, "target").stateText, "Waiting for Jarvis", "and the card still waits");
             later(Object.assign({}, base, { ownerAskAnswer: null, ownerAsks: Object.assign({}, base.ownerAsks, { active: [checked], activeCount: 1 }) }));
             later(Object.assign({}, base, { ownerAskAnswer: null }));
             verify(askRow(jarvisConsole, "target") !== undefined);
@@ -1617,7 +1623,8 @@ Item {
 
         // The History filter's entry click, as the console smoke takes it:
         // a click on an entry of the open list shows only that kind, and Tab
-        // from the filter reaches the list.
+        // from the filter reaches the list. The filter then still shows the
+        // type the console sets after it, as the Problems open does.
         function test_a_clicked_history_filter_entry_shows_its_type_data() {
             return [{ tag: "coding-tasks", index: 2, entry: "Coding tasks", kind: "task" },
                 { tag: "answered", index: 4, entry: "Answered", kind: "answered" }];
@@ -1649,6 +1656,8 @@ Item {
             tryCompare(filter, "activeFocus", true);
             keyClick(Qt.Key_Tab);
             tryCompare(jarvisConsole.historyBody, "activeFocus", true, 1000, "Tab from the filter reaches the list");
+            jarvisConsole.historyType = 3;
+            compare(filter.currentText, "Problems", "the filter follows a type set after the click");
         }
 
         // A task's goal draws as formatted text, through LinkText's Markdown
@@ -1855,8 +1864,10 @@ Item {
             compare(JSON.stringify(calls), '[["stop-task","second"],["open-task","first"]]');
         }
 
-        // No task action acts out of sight: each one Tab reaches lies inside
-        // the console's scrolled view.
+        // No task action acts out of sight: each one Tab reaches, row by row
+        // in the order the list draws them, lies inside History's scrolled
+        // view. Tasks started at one time draw in the order of their keys,
+        // so "t10" stands before "t2" (History.entries).
         function test_every_task_action_tab_reaches_lies_in_view() {
             const rows = [];
             for (let i = 0; i < 12; i++) rows.push(task("t" + i, "working", null));
@@ -1865,28 +1876,33 @@ Item {
             list.forceActiveFocus(Qt.TabFocusReason);
             let view = null;
             for (let at = list.parent; at !== null && view === null; at = at.parent) if (at instanceof Flickable) view = at;
-            verify(view !== null, "find the console's scroll area");
-            for (let i = 0; i < rows.length; i++) {
-                const row = taskRow("t" + i);
+            verify(view !== null, "find History's scroll area");
+            const drawn = historyRows(jarvisConsole);
+            compare(drawn.length, rows.length, "every task draws its row");
+            for (const row of drawn) {
                 for (const index of [0, 1]) {
                     keyClick(Qt.Key_Tab);
                     const button = row.actionAt(index);
-                    tryCompare(button, "activeFocus", true);
+                    tryCompare(button, "activeFocus", true, 1000, "Tab reaches action " + index + " of " + row.row.id);
                     tryVerify(() => { const y = button.mapToItem(view, 0, 0).y; return y >= 0 && y + button.height <= view.height; },
-                        1000, "the focused action of " + row.title + " lies in view");
+                        1000, "the focused action of " + row.row.id + " lies in view");
                 }
             }
             verify(view.contentY > 0, "the tasks overflow the view, so the walk scrolled it");
         }
 
         // History holds no task selection: no row draws highlighted and no
-        // button outside a task's row acts on a task; the header's own
-        // actions act on no task.
+        // button in the panel outside a task's row acts on a task; the
+        // panel's title row holds only Close, which acts on no task. Chat
+        // under the panel keeps its own controls.
         function test_history_tasks_hold_no_selection_and_no_footer_action() {
             showTasks([task("first", "working", null), task("second", "working", null)], []);
+            const panel = findChild(jarvisConsole, "historyPanel");
+            const title = collect(panel, n => n instanceof Pane, [])[0].titleContent[0];
+            verify(title !== undefined && title !== null, "find the panel's title row");
             const within = (node, test) => { for (let at = node; at !== null; at = at.parent) if (test(at)) return true; return false; };
-            const loose = collect(jarvisConsole, n => n instanceof Button && n.visible, [])
-                .filter(n => !within(n, at => at instanceof MessageRow || at.objectName === "consoleHeader"));
+            const loose = collect(panel, n => n instanceof Button && n.visible, [])
+                .filter(n => !within(n, at => at instanceof MessageRow || at === title));
             compare(loose.length, 0, "every shown button belongs to a task row: " + loose.map(n => n.text));
             compare(collect(jarvisConsole, n => n.highlighted === true && n.visible, []).length, 0, "no row holds a selection");
         }

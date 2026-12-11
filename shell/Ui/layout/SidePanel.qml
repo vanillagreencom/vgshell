@@ -28,7 +28,8 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // nothing: a caller that moved the focus out first keeps it there. With
 // no such control left to take it, the focus leaves the panel for the
 // focus scope around it. From the moment it starts closing, its content
-// takes no focus and no press.
+// takes no focus, and it takes no press: a press during the close
+// motion reaches what it covered.
 //
 // It opens and closes with the bar flyouts' fade and short slide
 // (`motion.flyout`), at once at motion scale 0, and keeps drawing its
@@ -164,9 +165,14 @@ FocusScope {
         function onBacktabPressed(event) { root.wrap(event, -1); }
     }
 
+    // A fade leaves an item taking input, and a disabled item takes no
+    // press (Qt 6.12 Item.opacity and Item.enabled; qquickdeliveryagent.cpp,
+    // QQuickDeliveryAgentPrivate::eventTargetsAppend skips one), so the
+    // scrim takes presses only while the panel is open.
     Scrim {
         opacity: inner.progress
-        onClicked: if (root.open) root.dismissed()
+        enabled: root.open
+        onClicked: root.dismissed()
     }
 
     Item {
@@ -204,6 +210,10 @@ FocusScope {
         // keyboard-path: the panel takes no action; its content takes Tab, and Escape dismisses it
         MouseArea {
             anchors.fill: parent
+            // MouseArea's own `enabled`: a disabled one leaves a press to
+            // the items under it (Qt 6.12 qquickmousearea.cpp,
+            // QQuickMouseArea::mousePressEvent).
+            enabled: root.open
             acceptedButtons: Qt.AllButtons
             // A MouseArea passes hover, and a wheel no handler accepts, to
             // the items under it.

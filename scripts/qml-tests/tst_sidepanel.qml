@@ -12,13 +12,14 @@ import qs.Unit
 // LinkText as the last item keeps its arrows and Tab still wraps from it;
 // Escape and a press on the scrim beside the panel each emit `dismissed`
 // once, and a press on the panel's blank room emits nothing and reaches
-// nothing under it; closing gives the focus back to the opener with its
-// reason, unless the caller moved the focus out first, and with no opener
-// left to take it (destroyed or hidden while the panel was open, or none
-// focused when it opened) the focus still leaves the panel; a Dialog
-// declared after the panel takes and keeps the focus and its Escape leaves
-// the panel open; at motion scale 0 it opens and closes at once; and with
-// window glass on, its ground is solid, never drawn.
+// nothing under it; a press while it closes reaches what it covered, on
+// the scrim and on the panel's room; closing gives the focus back to the
+// opener with its reason, unless the caller moved the focus out first,
+// and with no opener left to take it (destroyed or hidden while the panel
+// was open, or none focused when it opened) the focus still leaves the
+// panel; a Dialog declared after the panel takes and keeps the focus and
+// its Escape leaves the panel open; at motion scale 0 it opens and closes
+// at once; and with window glass on, its ground is solid, never drawn.
 //
 // Without the panel's wrap, Qt's own Tab order leaves the panel's last
 // item for the window's first, `opener`, and Backtab leaves its first item
@@ -81,6 +82,7 @@ Item {
 
     SignalSpy { id: dismissals; target: panel; signalName: "dismissed" }
     SignalSpy { id: coveredClicks; target: covered; signalName: "clicked" }
+    SignalSpy { id: openerClicks; target: opener; signalName: "clicked" }
     SignalSpy { id: dialogRejects; target: dialog; signalName: "rejected" }
 
     TestCase {
@@ -97,7 +99,7 @@ Item {
             opener.visible = true;
             dialogHost.visible = false;
             coveredScroll.contentY = 0;
-            for (const spy of [dismissals, coveredClicks, dialogRejects]) spy.clear();
+            for (const spy of [dismissals, coveredClicks, openerClicks, dialogRejects]) spy.clear();
             opener.forceActiveFocus(Qt.TabFocusReason);
             mouseMove(root, root.width - 1, root.height - 1);
         }
@@ -186,12 +188,33 @@ Item {
             ];
         }
         function test_closing_gives_the_focus_back_with_its_reason(data) {
+            // init leaves the opener focused, and forcing the focus onto the
+            // item that holds it keeps its old reason (Qt 6.12
+            // qquickitem.cpp, QQuickItem::setFocus returns early), so the
+            // opener takes the focus afresh.
+            covered.forceActiveFocus(Qt.OtherFocusReason);
             opener.forceActiveFocus(data.reason);
+            compare(opener.focusReason, data.reason, "the opener holds the focus for this reason");
             panel.open = true;
             compare(focused(), first);
             panel.open = false;
             compare(focused(), opener);
             compare(opener.focusReason, data.reason);
+        }
+
+        // At the longest motion, a press on the scrim strip and one on the
+        // panel's room, each while the panel still draws its close, reach
+        // the button under them and dismiss nothing.
+        function test_a_press_while_it_closes_reaches_what_it_covered() {
+            compare(UnitTheme.override({ motion: { scale: 4 } }), "ok");
+            panel.open = true;
+            tryCompare(panel, "progress", 1, 4000);
+            panel.open = false;
+            mouseClick(opener);
+            mouseClick(covered);
+            verify(panel.visible && panel.progress > 0, "both presses landed during the close: " + panel.progress);
+            compare([openerClicks.count, coveredClicks.count, dismissals.count], [1, 1, 0]);
+            tryCompare(panel, "visible", false, 4000);
         }
 
         function test_a_caller_that_moved_the_focus_out_keeps_it() {

@@ -1466,8 +1466,14 @@ FocusScope {
                     FontMetrics { id: filterMetrics; font: historyFilter.contentItem.font }
                     width: Math.max(minimumWidth, Math.ceil(Math.max(...model.map(label => filterMetrics.advanceWidth(label))))
                         + leftPadding + rightPadding + Theme.stack.inline)
+                    // Choosing another entry assigns currentIndex
+                    // (Select.choose), which ends this binding, so the
+                    // filter binds again; openProblems sets the type too.
                     currentIndex: root.historyType
-                    onActivated: index => root.historyType = index
+                    onActivated: index => {
+                        root.historyType = index;
+                        currentIndex = Qt.binding(() => root.historyType);
+                    }
                 }
             }
             FirstView {
@@ -1512,28 +1518,37 @@ FocusScope {
                                             // its own Open and Stop; a problem's sentence and
                                             // cause with its link; and a question answered here,
                                             // its first line formatted, with the reply. ENTRY is
-                                            // undefined once its key leaves the list.
+                                            // null while its key is not in the list: the keyed
+                                            // model and historyByKey follow historyEntries one
+                                            // after the other, so a row can stand a moment
+                                            // before its entry comes or after it goes. KIND and
+                                            // ROW then change one after the other too, and a
+                                            // binding that read both could see a kind with no
+                                            // row, so each binding that reads a field of the
+                                            // row reads ENTRY alone.
                                             MessageRow {
                                                 id: historyRow
                                                 required property string modelData
-                                                readonly property var entry: root.historyByKey[modelData]
-                                                readonly property bool live: entry !== undefined
+                                                readonly property var entry: root.historyByKey[modelData] ?? null
+                                                readonly property bool live: entry !== null
                                                 readonly property string kind: live ? entry.kind : ""
                                                 readonly property var row: live ? entry.row : null
                                                 visible: live
                                                 width: groupRows.width
                                                 padded: false
                                                 avatarIcon: ({ conversation: "message-square", task: "code", problem: "circle-alert", answered: "reply" })[kind] ?? ""
-                                                sender: kind === "task" ? row.agent : kind === "problem" ? "Jarvis" : kind === "answered" ? row.askedBy : ""
-                                                timeText: live ? root.when(entry.at) : ""
-                                                title: kind === "conversation" || kind === "problem" ? row.title : ""
-                                                bodyText: kind === "conversation" ? String(row.turns[row.turns.length - 1].text) : kind === "problem" ? row.body : ""
+                                                sender: entry === null ? "" : entry.kind === "task" ? entry.row.agent : entry.kind === "problem" ? "Jarvis"
+                                                    : entry.kind === "answered" ? entry.row.askedBy : ""
+                                                timeText: entry === null ? "" : root.when(entry.at)
+                                                title: entry !== null && (entry.kind === "conversation" || entry.kind === "problem") ? entry.row.title : ""
+                                                bodyText: entry === null ? "" : entry.kind === "conversation" ? String(entry.row.turns[entry.row.turns.length - 1].text)
+                                                    : entry.kind === "problem" ? entry.row.body : ""
                                                 bodyLines: kind === "conversation" ? 1 : 0
                                                 bodyComponent: kind === "task" ? taskBody : kind === "answered" ? answeredBody : null
-                                                stateText: kind === "task" ? root.taskState(row) : ""
-                                                stateTone: kind === "task" ? root.taskTone(row) : "neutral"
-                                                actions: kind === "task" ? root.taskActions(row) : []
-                                                linkText: kind === "conversation" ? "Open" : kind === "problem" ? row.action : ""
+                                                stateText: entry !== null && entry.kind === "task" ? root.taskState(entry.row) : ""
+                                                stateTone: entry !== null && entry.kind === "task" ? root.taskTone(entry.row) : "neutral"
+                                                actions: entry !== null && entry.kind === "task" ? root.taskActions(entry.row) : []
+                                                linkText: entry === null ? "" : entry.kind === "conversation" ? "Open" : entry.kind === "problem" ? entry.row.action : ""
                                                 onSourceActivated: {
                                                     if (kind === "conversation") root.openSession(row.id);
                                                     else if (kind === "problem") root.problemAction(row);
@@ -1549,7 +1564,7 @@ FocusScope {
                                                             role: "body"
                                                             markdown: true
                                                             wrapMode: Text.Wrap
-                                                            text: historyRow.live ? historyRow.row.goal : ""
+                                                            text: historyRow.entry !== null ? historyRow.entry.row.goal : ""
                                                             onAddressActivated: url => { if (!root.openWebLink(url)) root.problem = "The link could not be opened."; }
                                                         }
                                                         Label {
@@ -1558,7 +1573,7 @@ FocusScope {
                                                             role: "body"
                                                             textFormat: Text.PlainText
                                                             wrapMode: Text.Wrap
-                                                            text: historyRow.live ? root.taskFailure(historyRow.row) : ""
+                                                            text: historyRow.entry !== null ? root.taskFailure(historyRow.entry.row) : ""
                                                         }
                                                     }
                                                 }
@@ -1570,7 +1585,7 @@ FocusScope {
                                                         AskText {
                                                             width: parent.width
                                                             role: "body"
-                                                            question: historyRow.live ? historyRow.row.what : ""
+                                                            question: historyRow.entry !== null ? historyRow.entry.row.what : ""
                                                             summary: true
                                                         }
                                                         Label {
@@ -1578,7 +1593,7 @@ FocusScope {
                                                             role: "body"
                                                             textFormat: Text.PlainText
                                                             wrapMode: Text.Wrap
-                                                            text: historyRow.live ? "You replied: " + historyRow.row.text : ""
+                                                            text: historyRow.entry !== null ? "You replied: " + historyRow.entry.row.text : ""
                                                         }
                                                     }
                                                 }
