@@ -313,6 +313,8 @@ Item {
 
     StatusLine { id: storedKey; x: 0; y: 1420; width: 400; label: "Acme"; tone: "success"; text: "Present"; access: "disconnect"; secretLabel: "Acme key" }
     StatusLine { id: absentKey; x: 0; y: 1480; width: 400; label: "Globex"; access: "connect"; secretLabel: "Acme key" }
+    // A saved key as the Settings page draws one: its state as plain text.
+    StatusLine { id: savedKey; x: 420; y: 1420; width: 400; label: "Initech"; text: "Saved"; access: "disconnect"; secretLabel: "Acme key" }
     StatusLine { id: linkedHint; x: 0; y: 1740; width: 400; label: "Keys"; hint: "Get a client ID and secret for each direction from Google Cloud credentials."; hintLink: "Google Cloud credentials" }
     SignalSpy { id: linkPresses; target: linkedHint; signalName: "hintLinkActivated" }
     // A page reference in a hint drawn as the value, and in one under a value.
@@ -715,21 +717,26 @@ Item {
             return out.sort((a, b) => box(a, line).x - box(b, line).x);
         }
 
-        // A stored secret's line: its chip, Replace and Remove on one
-        // centre, Replace right after the chip and Remove `rowAction.gap`
-        // after it in the danger tone, and no icon button. A secret nothing
-        // is stored for draws no chip, and Add key starts on the value
-        // column.
+        // A stored secret's line: its state, a chip or plain text, alone on
+        // the value line, and under it, from the value column, Replace and
+        // Remove `rowAction.gap` after it in the danger tone, on one centre,
+        // with no icon button. A secret nothing is stored for draws no
+        // state, and Add key alone starts on the value column.
         function test_a_secret_line_draws_its_steps() {
-            const chip = box(chipOf(storedKey), storedKey);
-            const actions = actionsOf(storedKey);
-            compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"], ["Remove", "danger"]]);
-            compare(findChild(storedKey, IconButton), null, "a stored secret's line draws no icon button");
-            const replaceBox = box(actions[0], storedKey), removeBox = box(actions[1], storedKey);
-            compare(replaceBox.x, chip.right + Theme.stack.inline, "Replace stands right after the chip");
-            compare(removeBox.x, replaceBox.right + Theme.rowAction.gap, "Remove stands right after Replace");
-            fuzzyCompare(replaceBox.y + (replaceBox.bottom - replaceBox.y) / 2, chip.y + (chip.bottom - chip.y) / 2, 1);
-            fuzzyCompare(removeBox.y + (removeBox.bottom - removeBox.y) / 2, chip.y + (chip.bottom - chip.y) / 2, 1);
+            const stateOf = line => line.tone !== "" ? chipOf(line) : displayedTextItems(line).find(item => displayedText(item) === line.text);
+            for (const line of [storedKey, savedKey]) {
+                const field = line.children.find(child => child.valueX !== undefined);
+                const state = box(stateOf(line), line);
+                const actions = actionsOf(line);
+                compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"], ["Remove", "danger"]], line.label + " offers Replace and Remove");
+                compare(findChild(line, IconButton), null, "a stored secret's line draws no icon button");
+                const replaceBox = box(actions[0], line), removeBox = box(actions[1], line);
+                compare(state.x, field.valueX, line.label + "'s state starts on the value column");
+                compare(replaceBox.x, field.valueX, "Replace starts on the value column under " + line.label + "'s state");
+                verify(replaceBox.y >= state.bottom, "Replace stands under " + line.label + "'s state, clear of it");
+                compare(removeBox.x, replaceBox.right + Theme.rowAction.gap, "Remove stands right after Replace");
+                fuzzyCompare(removeBox.y + (removeBox.bottom - removeBox.y) / 2, replaceBox.y + (replaceBox.bottom - replaceBox.y) / 2, 1);
+            }
             compare(chipOf(absentKey), null, "a secret nothing is stored for draws no chip");
             compare(actionsOf(absentKey).map(action => action.text), ["Add key"], "it draws Add key alone");
             const add = stepOf(absentKey);

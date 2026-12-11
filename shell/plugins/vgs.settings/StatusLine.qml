@@ -5,11 +5,11 @@ import "Steps.js" as Steps
 
 // One read-only line of a Status row: `label` beside its value, the line's
 // one-click setup step (D061) as a RowAction right after the value, or
-// under it where the two do not fit one line, and `hint` under them, the
-// words of it `hintLink` names drawn as a link that emits
-// `hintLinkActivated`, or a page reference in it (LinkText) as a link
-// that emits `hintPageActivated`; a page reference in the label's `info`
-// emits `infoPageActivated`. The value is a
+// under it where the two do not fit one line or the line holds a stored
+// key, and `hint` under them, the words of it `hintLink` names drawn as a
+// link that emits `hintLinkActivated`, or a page reference in it
+// (LinkText) as a link that emits `hintPageActivated`; a page reference in
+// the label's `info` emits `infoPageActivated`. The value is a
 // Badge reading `text` in `tone`, with one more Badge of that tone under it for each of `lines`,
 // each no wider than the value column, eliding a text too long for it; with
 // `tone` "", `text` as one line in the value role, the label's pair,
@@ -22,10 +22,12 @@ import "Steps.js" as Steps
 // `actionTone`, a danger one led by the mark `actionIcon` names or by the
 // trash mark, that emits `act`, with `asideLabel` while `asideOffered`
 // after it, in `asideTone` with `asideIcon`, which emits `aside`; or, for
-// a line that is the presence of a secret, by `access`: `connect`, an Add key action, and `disconnect`, a
-// Replace action before a Remove action in the danger tone that emits
-// `clearSecret`. Add key and Replace open a masked field in the value slot
-// whose Save, or Enter, emits `storeSecret` with what was typed and closes
+// a line that is the presence of a secret, by `access`: `connect`, an Add
+// key action beside the empty value, and `disconnect`, a Replace action
+// before a Remove action in the danger tone that emits `clearSecret`, both
+// on the line under the key's state, so the state reads alone and never
+// runs into the actions' words. Add key and Replace open a masked field
+// in the value slot whose Save, or Enter, emits `storeSecret` with what was typed and closes
 // it; while Replace's field is open, the hint says the stored key stays
 // until a replacement is saved. A line with no
 // value, such as a secret nothing is stored for, starts its step on the
@@ -183,9 +185,10 @@ Column {
         output: line.plainLines ? line.output : []
         // The step stands right after the value, centred on the value's
         // first line, its chip or its text, while the two fit the value
-        // column; past that, as for a long chip, the step goes under the
-        // value, `field.gap` below it, from the value column, so the two
-        // never overlap. The choice reads the value's natural width, the
+        // column; past that, as for a long chip, or while the line holds a
+        // stored key and draws its state, the step goes under the value,
+        // `field.gap` below it, from the value column, so the two never
+        // overlap. The choice reads the value's natural width, the
         // chips' bounded to the value column or the whole text's in its own
         // font, never the width the value is then given beside a step, so
         // it does not depend on its own outcome. A long chip or text elides
@@ -200,7 +203,7 @@ Column {
                 id: valueRow
                 visible: !line.entering
                 readonly property real naturalWidth: line.tone !== "" ? value.implicitWidth : line.text === "" && line.valued ? 0 : Math.ceil(valueText.advanceWidth)
-                readonly property bool stepBelow: step.visible && naturalWidth + Theme.stack.inline + step.implicitWidth > width
+                readonly property bool stepBelow: step.visible && (line.stored && naturalWidth > 0 || naturalWidth + Theme.stack.inline + step.implicitWidth > width)
                 // The height of the value's first line, a chip of the default
                 // size or the whole text, and the centre that line shares with
                 // a step beside it.
@@ -247,15 +250,22 @@ Column {
                     sourceComponent: line.tone !== "" ? badge : line.text !== "" ? plain : line.hint !== "" && !line.valued ? hintValue : nothing
                 }
                 // RowActions places only its visible actions, so a line draws
-                // the steps that apply to it alone.
-                Row {
+                // the steps that apply to it alone. The step takes the
+                // actions' size by binding, not through a Row: a Row sizes
+                // itself once per frame
+                // (https://doc.qt.io/qt-6/qml-qtquick-row.html#forceLayout-method),
+                // so after the step shows again as its field closes, its
+                // height reads 0 until the next frame, and the line places
+                // and measures the actions from that stale height.
+                Item {
                     id: step
                     x: valueRow.stepBelow ? 0 : value.width > 0 ? value.width + Theme.stack.inline : 0
                     y: valueRow.stepBelow ? value.height + Theme.field.gap : Math.round(valueRow.centre - height / 2)
-                    spacing: Theme.stack.inline
+                    implicitWidth: stepActions.implicitWidth
+                    implicitHeight: stepActions.implicitHeight
                     visible: line.stepShown && !line.entering
                     RowActions {
-                        anchors.verticalCenter: parent.verticalCenter
+                        id: stepActions
                         RowAction {
                             visible: line.actionLabel !== "" && line.actionOffered
                             enabled: !line.busy

@@ -3453,9 +3453,11 @@ token_row() { ipc smoke readInstance window vgs.settings plugins | py_reply 'imp
 # drawn_token_row: the texts the page draws, a key's hint followed by a
 # further sentence of the page's own, as a locked key's note, read as the
 # hint and `<note>`, so the row holds where the note stands and not its words.
+# Before a further sentence the page ends a hint that has no full stop with
+# one (Steps.hintOf), so the hint is followed by ". " or " ".
 drawn_token_row() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys
 hint = sys.argv[1]
-noted = lambda text: hint + " <note>" if text.startswith(hint + " ") and len(text) > len(hint) + 1 else text
+noted = lambda text: hint + " <note>" if any(text.startswith(hint + end) and len(text) > len(hint + end) for end in (". ", " ")) else text
 print(json.dumps([[noted(text) for text in row] for row in json.load(sys.stdin) if row]))' "$note_slack_token_hint"; }
 token_location() { ipc smoke settingKeyRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row["key"]=="slackTokens"]))'; }
 # want_rows rows|drawn|details ITEMS [ERRORED]: the manager row, the texts
@@ -3470,11 +3472,11 @@ import json, sys
 what, items, repo, errored, hint = sys.argv[1:]
 entry = json.load(open(repo + "/shell/plugins/vgs.notifications/manifest.json"))["status"]["slackTokens"]
 source = entry["sourceAction"]["label"]
-# A name equal to its domain, case folded, is drawn once.
-labels = {"slack:T0ACME": "Acme Corp (acme)", "slack:T0GLOBEX": "Globex"}
+# A workspace is drawn by its name alone, never with its domain.
+labels = {"slack:T0ACME": "Acme Corp", "slack:T0GLOBEX": "Globex"}
 tones = {"present": "success", "absent": "warning", "locked": "info"}
 # A line offers Add key in the value's place while its token is absent, and
-# Replace and Remove after the value while one is stored. On Settings the
+# Replace and Remove under the value while one is stored. On Settings the
 # value is plain text of what the keyring holds; Details draws the chip.
 steps = {
     "drawn": {"present": ["Saved", "Replace", "Remove"], "absent": ["Add key"], "locked": ["Keyring locked", "Replace", "Remove"]},
@@ -3502,7 +3504,7 @@ expect_poll "workspace keys are beside the Slack photos Settings field" '[{"key"
 first_items="slack:T0ACME,present;slack:T0GLOBEX,present"
 expect_poll "the page reads each workspace's token" "$(want_rows rows "$first_items")" token_row
 expect_poll "Settings draws a line per account with its action and no Show command" "$(want_rows drawn "$first_items")" drawn_token_row
-expect "a stored token's line draws Replace" true change_offered "Acme Corp (acme)"
+expect "a stored token's line draws Replace" true change_offered "Acme Corp"
 # Flips: label | the stub's states | the items the page reads.
 flips=(
   "locked|slack:T0ACME locked;slack:T0GLOBEX locked|slack:T0ACME,locked;slack:T0GLOBEX,locked"
@@ -3541,7 +3543,7 @@ calls_before="$(secret_calls)"
 # the host's keyring.
 expect "secret-tool resolves to the stand-in on the shell's PATH" "$shim/secret-tool" shell_resolves secret-tool
 expect "the absent Acme line takes no edit before Add key" '[[]]' row_inputs
-expect "an absent token's line draws no Replace" false change_offered "Acme Corp (acme)"
+expect "an absent token's line draws no Replace" false change_offered "Acme Corp"
 expect "the manager refuses a clear the absent line does not offer" "refused: secret=slack:T0ACME reason=not-offered" ipc smoke invokeInstance window vgs.settings clearSecret '{"id":"vgs.notifications","key":"slackTokens","account":"slack:T0ACME"}'
 # A status write anywhere hands the page new rows. The open field keeps its
 # line, what was typed into it and the keyboard through one from another
@@ -3552,7 +3554,7 @@ expect "enabling the status fixture beside the token rows is allowed" ok ipc she
 expect_poll "the status fixture is built beside the token rows" True record_exists acme.status
 row_fields() { ipc smoke statusRowFields window vgs.settings | py_reply 'import json,sys; print(json.dumps([f for r in json.load(sys.stdin) for f in r]))'; }
 fixture_note() { ipc smoke readInstance window vgs.settings plugins | py_reply 'import json,sys; r=[s for p in json.load(sys.stdin) if p["id"] == "acme.status" for s in p["status"] if s["key"] == "note"]; print(json.dumps(r[0]["value"] if r else None))'; }
-settings_press --type RowAction "Add key" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Add key failed"
+settings_press --type RowAction "Add key" StatusLine "Acme Corp" || fail "the click on Acme's Add key failed"
 expect_poll "Add key opens one masked field on the line" '[["TextField"]]' row_inputs
 masked() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys; print(json.dumps([t for r in json.load(sys.stdin) for t in r if t in ("Save", "Cancel")]))'; }
 expect_poll "the field's Save and Cancel are drawn" '["Save", "Cancel"]' masked
@@ -3565,7 +3567,7 @@ expect "the Settings window hides for the field's control" ok ipc shell hide win
 expect "the Settings window is summoned again on the notifications' page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
 expect_poll "control: a page built anew holds no field" '[]' row_fields
 expect "disabling the status fixture beside the token rows is allowed" ok ipc shell setPluginEnabled acme.status false
-settings_press --type RowAction "Add key" StatusLine "Acme Corp (acme)" || fail "the second click on Acme's Add key failed"
+settings_press --type RowAction "Add key" StatusLine "Acme Corp" || fail "the second click on Acme's Add key failed"
 expect_poll "Add key opens the masked field again" '[["TextField"]]' row_inputs
 type_keys "$typed_token" || fail "typing the token again failed"
 type_keys -k Return || fail "sending Enter to the field failed"
@@ -3580,7 +3582,7 @@ expect_poll "the write's end probes again: Acme reads Saved with Replace and Rem
 expect "the closed field leaves no input on the line" '[[]]' row_inputs
 expect "the manager refuses an account the plugin does not list" "refused: secret=slack:T0NOPE reason=unlisted" ipc smoke invokeInstance window vgs.settings storeSecret '{"id":"vgs.notifications","key":"slackTokens","account":"slack:T0NOPE","secret":"xoxp-smoke-refused"}'
 expect "of the steps so far only Add key reached secret-tool" "$((calls_before + 1))" secret_calls
-settings_press --type RowAction "Replace" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Replace failed"
+settings_press --type RowAction "Replace" StatusLine "Acme Corp" || fail "the click on Acme's Replace failed"
 expect_poll "Replace opens one masked field on the stored line" '[["TextField"]]' row_inputs
 expect_poll "the field of Replace opens empty and holds the keyboard" '[[0, true]]' row_fields
 type_keys "$changed_token" || fail "typing the second token failed"
@@ -3590,7 +3592,7 @@ expect "the second store names the same account" "store --label=VGS notification
 expect "the second token replaced the first on stdin, whole, with no newline" "b'$changed_token'" acme_stdin
 expect_poll "the changed token's line still reads Saved with Replace and Remove" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
 expect_poll "the closed field of Replace leaves no input on the line" '[[]]' row_inputs
-settings_press --type RowAction "Remove" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Remove failed"
+settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on Acme's Remove failed"
 expect_poll "Remove clears the account through secret-tool clear" "clear service vgs-notifications account slack:T0ACME" last_secret_call
 expect_poll "the write's end probes again: Acme reads Absent with Add key" "$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent")" drawn_token_row
 # Create Slack app, the list's source action: a press on Globex's line
@@ -3615,9 +3617,9 @@ settings_press --type RowAction "Cancel" StatusLine "Globex" || fail "the click 
 expect_poll "Cancel closes Globex's field" '[[]]' row_inputs
 expect_run_end "Globex's guide run ends" vgs.notifications/setup-slack
 forget_record
-settings_press --type RowAction "Create Slack app" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Create Slack app failed"
-expect_poll "Acme's press opens the guide with Acme's own account and label" "$(words vgs.notifications/setup-slack tui/setup-slack.sh slack:T0ACME "Acme Corp (acme)")" source_record
-settings_press --type RowAction "Cancel" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Cancel failed"
+settings_press --type RowAction "Create Slack app" StatusLine "Acme Corp" || fail "the click on Acme's Create Slack app failed"
+expect_poll "Acme's press opens the guide with Acme's own account and label" "$(words vgs.notifications/setup-slack tui/setup-slack.sh slack:T0ACME "Acme Corp")" source_record
+settings_press --type RowAction "Cancel" StatusLine "Acme Corp" || fail "the click on Acme's Cancel failed"
 expect_run_end "Acme's guide run ends" vgs.notifications/setup-slack
 hold_runs
 forget_record
@@ -3637,7 +3639,7 @@ expect_run_end "Globex's held guide run ends" vgs.notifications/setup-slack
 # it; Acme's own writes leave it.
 forget_record
 expect "Acme's source opens once Globex's guide has ended" ok ipc smoke invokeInstanceArgs window vgs.settings actSource '{"args":["vgs.notifications","slackTokens","slack:T0ACME"]}'
-expect_poll "the reopened guide is Acme's" "$(words vgs.notifications/setup-slack tui/setup-slack.sh slack:T0ACME "Acme Corp (acme)")" source_record
+expect_poll "the reopened guide is Acme's" "$(words vgs.notifications/setup-slack tui/setup-slack.sh slack:T0ACME "Acme Corp")" source_record
 expect_poll "the opened source clears Acme's refusal" "$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent")" drawn_token_row
 # Remove on a locked key store: `secret-tool clear` deletes unlocked items
 # only and still exits 0, so the core searches for the account again and
@@ -3655,13 +3657,13 @@ drawn_less_lock() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply
 slack_states "slack:T0ACME locked;slack:T0GLOBEX absent"
 restart_notes "locked before Remove"
 expect_poll "the locked Acme line draws Keyring locked with Replace and Remove" "$(want_rows drawn "$locked_items")" drawn_token_row
-settings_press --type RowAction "Remove" StatusLine "Acme Corp (acme)" || fail "the click on the locked Acme's Remove failed"
+settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on the locked Acme's Remove failed"
 expect_poll "Remove on the locked store runs secret-tool clear" "$((calls_before + 4))" secret_calls
 expect_log "the core ends the clear of a kept key as locked" 1 'secrets: clear=vgs\.notifications/slack:T0ACME failed locked'
 expect "the locked store keeps the key" locked acme_state
 expect_poll "the line names the lock and still reads Keyring locked with Replace and Remove" "[$(want_rows drawn "$locked_items" slack:T0ACME), 1]" drawn_less_lock
 slack_states "slack:T0ACME present;slack:T0GLOBEX absent"
-settings_press --type RowAction "Remove" StatusLine "Acme Corp (acme)" || fail "the click on Acme's Remove after the unlock failed"
+settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on Acme's Remove after the unlock failed"
 expect_poll "Remove on the unlocked store runs secret-tool clear again" "$((calls_before + 5))" secret_calls
 expect_poll "the unlocked Remove deletes the key and the lock line goes" "[$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent"), 0]" drawn_less_lock
 settings_details
@@ -3718,7 +3720,7 @@ token_placement_control() {
    echo "$failures")
 }
 expect "control: keys on Details fail their Settings field placement" 1 token_placement_control
-settings_press --type RowAction "Replace" StatusLine "Acme Corp (acme)" || fail "control: the click on the copy's Replace failed"
+settings_press --type RowAction "Replace" StatusLine "Acme Corp" || fail "control: the click on the copy's Replace failed"
 change_key_control() {
   (failures=0 behaviour_failures=0
    expect_poll "Replace opens one masked field on the stored line" '[["TextField"]]' row_inputs >"$sandbox/notifications-change-key-control.log"
@@ -3776,9 +3778,9 @@ expect "the notifications' Settings page opens with photos off" ok ipc shell sum
 settings_photo_setup() { ipc smoke readInstance window vgs.settings plugins | py_reply 'import json,sys; p=[p for p in json.load(sys.stdin) if p["id"] == "vgs.notifications"][0]; print("slackTokens" in [s["key"] for s in p["status"]] and {"curl", "secret-tool"}.issubset(r["name"] for r in p["requirements"]) and p["schema"].get("slackPhotos", {}).get("type") == "boolean")'; }
 expect_poll "photos off keeps Add key, its requirements and the switch in Settings" True settings_photo_setup
 expect_poll "photos off draws Add key for each workspace" "$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent")" drawn_token_row
-settings_press --type RowAction "Add key" StatusLine "Acme Corp (acme)" || fail "Add key with photos off failed"
+settings_press --type RowAction "Add key" StatusLine "Acme Corp" || fail "Add key with photos off failed"
 expect_poll "Add key with photos off opens the masked field" '[["TextField"]]' row_inputs
-settings_press --type RowAction "Cancel" StatusLine "Acme Corp (acme)" || fail "Cancel with photos off failed"
+settings_press --type RowAction "Cancel" StatusLine "Acme Corp" || fail "Cancel with photos off failed"
 expect_poll "Cancel with photos off closes the masked field" '[[]]' row_inputs
 expect "the unused Add key field reads no token and calls no Slack API" "" off_token_calls
 # The control: the same Settings readers with photos on again.

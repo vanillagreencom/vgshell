@@ -442,15 +442,16 @@ function slackTokenStates(text) {
 // judge counts them, in UTF-16 code units.
 var SLACK_LABEL_MAX = 60;
 
-// A workspace as the Settings page names it: its name, then its domain in
-// parentheses, one line, cut to SLACK_LABEL_MAX UTF-16 code units with an
-// ellipsis and never between the two halves of a surrogate pair; its team
-// id when neither is printable.
+// A workspace as the Settings page names it: its name, else its domain,
+// else its team id, as one line cut to SLACK_LABEL_MAX UTF-16 code units
+// with an ellipsis and never between the two halves of a surrogate pair.
+// The domain is never shown beside the name, where it mostly repeats it,
+// as in "Scribd, Inc. (scribd)".
 function slackWorkspaceLabel(workspace) {
     var clean = function (s) { return String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(); };
     var name = clean(workspace.name);
     var domain = clean(workspace.domain);
-    var label = name !== "" && domain !== "" && fold(name) !== fold(domain) ? name + " (" + domain + ")" : name !== "" ? name : domain !== "" ? domain : workspace.id;
+    var label = name !== "" ? name : domain !== "" ? domain : workspace.id;
     if (label.length <= SLACK_LABEL_MAX) return label;
     var cut = label.slice(0, SLACK_LABEL_MAX - 1);
     var last = cut.charCodeAt(cut.length - 1);
@@ -458,7 +459,7 @@ function slackWorkspaceLabel(workspace) {
     return cut + "\u2026";
 }
 
-var SLACK_TOKEN_HINT = "User OAuth Token for sender photos. VGS saves it in your keyring.";
+var SLACK_TOKEN_HINT = "User OAuth Token for sender photos, saved in your keyring";
 
 // The Settings page's Slack token rows, one per listed workspace.
 // A missing probe result refuses publication until the next probe.
