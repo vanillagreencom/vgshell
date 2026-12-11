@@ -33,6 +33,11 @@ import qs.Ui
 // which says how to bring the widget back, shows the shortcuts that keep
 // working, and says when hiding also turns the plugin off. Cancel holds the
 // focus, so Enter and Escape change nothing; a press outside closes it too.
+// A left press is a click while it stays on the widget and moves little:
+// it becomes a drag once the pointer leaves the widget's box, moves
+// across the bar more than twice the platform's start-drag distance, or
+// moves down or up the bar more than that distance, so a drag off the
+// bar starts before the pointer leaves it.
 // A drag shows one copy of the widget under the pointer, on the bar and
 // off it, while the widget's place in the bar is the preview gap. A drag
 // released far outside the bar puts the widget back where the drag found
@@ -138,11 +143,35 @@ Item {
     // so the button emits no click (QQuickPointerHandler::
     // approveGrabTransition; QQuickAbstractButton sets no keepMouseGrab,
     // qtdeclarative 6.11).
+    // Until the drag starts, each pointer event compares the motion since
+    // the press, in scene pixels on each axis, with the one dragThreshold
+    // (QQuickDragHandler::handlePointerEventImpl and
+    // QQuickPointerHandlerPrivate::dragOverThreshold(QVector2D), which reads
+    // no velocity, qtdeclarative v6.12.1). The handler moves the centroid to
+    // the event's point before that comparison
+    // (QQuickMultiPointHandler::handlePointerEventImpl), so this binding
+    // answers for the event being judged, and one value per event gives
+    // each axis its own distance:
+    // - off the widget's box, 0, so any motion is a drag;
+    // - down or up the bar, startDragDistance (QStyleHints, 10 by default):
+    //   Hyprland drops a press whose first motion leaves the bar before the
+    //   drag starts (Plugins.qml), and the bar's edge lies half its height
+    //   from a press on its middle, so this distance cannot grow;
+    // - across the bar, twice that, so a click whose pointer slips past it
+    //   still lands on its button, while a drag on a wide widget still
+    //   starts within a short reach.
     DragHandler {
         id: dragHandler
         target: null
         acceptedButtons: Qt.LeftButton
         enabled: root.frame !== null
+        dragThreshold: {
+            const point = centroid.scenePosition;
+            const at = root.mapFromItem(null, point.x, point.y);
+            if (at.x < 0 || at.y < 0 || at.x >= root.width || at.y >= root.height) return 0;
+            const distance = Application.styleHints.startDragDistance;
+            return Math.round(Math.abs(point.y - centroid.scenePressPosition.y)) > distance ? distance : 2 * distance;
+        }
         onActiveChanged: {
             if (active) {
                 const at = root.mapToItem(null, 0, 0);

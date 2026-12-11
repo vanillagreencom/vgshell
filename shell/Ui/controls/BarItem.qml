@@ -61,7 +61,9 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // `bar.active`, as the focused workspace; otherwise a press fills it with
 // `bar.item.pressed`, and hover draws no fill, so the bar stays still
 // under a passing pointer. The template owns the click, hover and focus,
-// and the ring shows for keyboard focus.
+// and the ring shows for keyboard focus. A press anywhere down the bar's
+// height over the item is its press, though it draws `bar.item.height`
+// tall (`hitBand`).
 T.AbstractButton {
     id: root
 
@@ -176,7 +178,26 @@ T.AbstractButton {
     spacing: Theme.bar.item.iconGap
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
-    PointerCursor {}
+    // The face is `bar.item.height` tall, centred in a widget `bar.height`
+    // tall, so `hitBand` is the band above and below it. The mask makes
+    // that band the button's own: the press, the move and the release each
+    // ask contains(), which reads it (QQuickItem::contains,
+    // QQuickAbstractButtonPrivate::handleMove and handleRelease). Delivery
+    // skips an item for a point outside its event-handling bounds before
+    // it asks contains(), and only a pointer handler's margin widens those
+    // bounds (QQuickDeliveryAgentPrivate::eventTargetsAppend,
+    // QQuickItemPrivate::eventHandlingBounds, qtdeclarative v6.12.1), so the
+    // hand takes the band as its margin. Qt keeps one margin for every
+    // side, so the hand also shows `hitBand` past the left and right edges,
+    // where the mask takes no press. The box, face, badges and focus ring
+    // keep their size.
+    readonly property real hitBand: Math.max(0, (Theme.bar.height - height) / 2)
+    containmentMask: QtObject {
+        function contains(point: point): bool {
+            return point.x >= 0 && point.x < root.width && point.y >= -root.hitBand && point.y < root.height + root.hitBand;
+        }
+    }
+    PointerCursor { margin: root.hitBand }
     opacity: enabled ? 1 : Theme.opacity.disabled
     Accessible.name: label
     // The tooltip takes a key first, so a key on its current link opens the
