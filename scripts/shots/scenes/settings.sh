@@ -232,7 +232,8 @@ else:
 }
 
 # The setup steps of D061 on the open Settings window: Globex's Add key with
-# its masked field typed into, the status fixture's Set up token and Install
+# its masked field typed into, then opened and cancelled by the pointer, the
+# status fixture's Set up token and Install
 # the tool, Automations' Enable while logged out, Agent Warden's Set up, and
 # Themes' Install browser theming once the chromium target ships. A tool a
 # plugin requires installs from Requirements, which setup-tab's and
@@ -286,6 +287,11 @@ scene_setup_steps() { # MODE
   park_pointer
   take_posed "setup-$1-slack-connect"
   type_keys -k Escape || fail "sending Escape to the masked field failed"
+  # Opened and cancelled by the pointer, the field hands the keyboard back
+  # to the action that opened it, which draws no focus ring (D154).
+  settings_press --type RowAction "$keys_action" StatusLine "Globex" || fail "the second click on Globex's $keys_action failed"
+  settings_press --type RowAction Cancel StatusLine "Globex" || fail "the click on the masked field's Cancel failed"
+  take "setup-$1-slack-cancel"
   expect "the status fixture publishes its token absent" ok ipc acme.status invoke set 'token="absent"'
   expect "the status fixture publishes a check that offers its install" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Tool missing","action":true}'
   expect "the window opens the status fixture's page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin acme.status

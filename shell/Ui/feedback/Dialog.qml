@@ -183,6 +183,9 @@ FocusScope {
     function focusCycleIndex(reach, at, step) {
         if (reach.length === 0) return;
         const next = at === -1 ? reach[step > 0 ? 0 : reach.length - 1] : reach[(at + step + reach.length) % reach.length];
+        // Only Tab and Backtab cycle, and the dialog itself, which can hold
+        // the focus, draws no ring to record them (FocusRing).
+        KeyNavLogic.noteNavigation();
         next.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
     }
 

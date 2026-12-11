@@ -193,6 +193,8 @@ Item {
             const control = data.control;
             const ring = ringOf(control);
             verify(ring !== null, "the control holds its ring");
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            KeyNavLogic.noteNavigation();
             control.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(ring, "visible", true);
             compare(drawnOpacity(ring), 1, "the ring draws at full strength");
@@ -211,12 +213,14 @@ Item {
         }
 
         // A step that unlocks at once, from the keyboard on the mark,
-        // leaves the focus on the toggle with the reason the mark held, so
-        // its ring shows and the next Tab goes on from it.
+        // leaves the focus on the toggle with keyboard focus, so its ring
+        // shows and the next Tab goes on from it.
         function test_an_unlock_leaves_the_focus_on_the_toggle() {
             const mark = markOf(unlocker);
             verify(mark !== null, "the toggle draws its mark");
-            mark.forceActiveFocus(Qt.TabFocusReason);
+            unlocker.forceActiveFocus(Qt.OtherFocusReason);
+            keyClick(Qt.Key_Tab);
+            compare(mark.activeFocus, true, "Tab reaches the mark");
             keyClick(Qt.Key_Return);
             compare(root.unlockerReason, "", "the step ran");
             compare(markOf(unlocker), null, "the mark is gone");

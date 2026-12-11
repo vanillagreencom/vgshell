@@ -1,12 +1,28 @@
 import QtQuick
 import qs.Commons
+import "KeyNavLogic.js" as KeyNavLogic
 
-// Qt Controls expose visualFocus; TextField and TextArea expose focusReason.
-// Qt 6.11 Item has neither (installed QtQuick/plugins.qmltypes), so plain
-// focusable content uses a QtQuick.Templates.Control for the same state.
-// https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#visualFocus-prop
-// Initial focus keeps its caret without a ring. Keyboard navigation gives
-// the target Tab, Backtab or Shortcut focus before its ring appears.
+// The ring shows focus a key moved, as a browser's :focus-visible does
+// (D154): focus with a Tab, Backtab or Shortcut reason while the last
+// input that moved the focus was a navigation key (KeyNavLogic.arrived).
+// Code that passes a key's reason after a click, as a host does when it
+// hands the focus back from a page or dialog the click opened, draws no
+// ring. Initial focus keeps its caret without a ring, and a window that
+// comes back gives Qt's ActiveWindowFocusReason, which draws none. Qt
+// Controls, TextField and TextArea expose focusReason; Qt 6.12 Item does
+// not (installed QtQuick/plugins.qmltypes), so plain focusable content
+// uses a QtQuick.Templates.Control.
+// https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#focusReason-prop
+// Qt sends every key press to the focused item as a ShortcutOverride
+// first, which climbs its parents while none accepts it and which Keys
+// emits as `shortcutOverride` (QWindowSystemInterface::handleShortcutEvent,
+// QQuickDeliveryAgentPrivate::deliverKeyEvent, Qt 6.12.1). Only after it
+// do the item's Keys handlers and Qt's own Tab move see the press
+// (QQuickItemPrivate::deliverKeyEvent). So the ring of the item that holds
+// the focus records a navigation key before the focus moves, and draws its
+// own ring for one that moves nothing. A ring whose target is not the
+// focus holder or one of its parents sees no key; KeyNav, Dialog and
+// TabPages record the keys they move the focus for themselves.
 //
 // It has two placements. A box control, whose shape holds its label or
 // content, such as a button, a field or a bar item, draws the ring on its
@@ -47,11 +63,51 @@ Rectangle {
     // on a square target.
     readonly property real ringRadius: targetRadius === 0 ? 0 : Math.max(0, targetRadius + extent)
 
-    readonly property bool keyboardFocus: target !== null && [Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason].indexOf(target.focusReason) !== -1
+    // Whether this ring draws its target's focus at all, such as only the
+    // selected tab of a tab strip that holds the focus.
+    property bool applies: true
+    // Whether the target holds focus a key moved. Set, not bound: the
+    // focus's arrival also records the input (KeyNavLogic.arrived).
+    property bool keyboardFocus: false
+
+    function judge() {
+        keyboardFocus = target !== null && target.activeFocus && KeyNavLogic.ringShown(target.focusReason);
+    }
+    function arrive() {
+        keyboardFocus = target !== null && target.activeFocus && KeyNavLogic.arrived(target.focusReason);
+    }
+    onTargetChanged: judge()
+    Component.onCompleted: judge()
+    Connections {
+        target: root.target
+        // A plain Item has no focusReason.
+        ignoreUnknownSignals: true
+        function onActiveFocusChanged() { root.arrive(); }
+        function onFocusReasonChanged() { root.arrive(); }
+    }
+    // A click on a control that already holds the focus changes no focus
+    // reason (QQuickItem::setFocus returns early), so the ring reads the
+    // press itself while it shows. A handler sees a press after the item
+    // over it accepts it (QQuickDeliveryAgentPrivate::
+    // deliverPressOrReleaseEvent, Qt 6.12.1), and PointHandler takes only a
+    // passive grab, which leaves the press to the control.
+    PointHandler {
+        enabled: root.keyboardFocus
+        onActiveChanged: if (active) {
+            KeyNavLogic.notePointer();
+            root.judge();
+        }
+    }
+    Connections {
+        target: root.target !== null && root.target.activeFocus ? root.target.Keys : null
+        function onShortcutOverride(event) {
+            if (KeyNavLogic.noteKey(event.key, event.modifiers, "cursorPosition" in root.target)) root.judge();
+        }
+    }
 
     anchors.fill: parent
     anchors.margins: -extent
-    visible: target !== null && (target.focusPreview === true || (("visualFocus" in target) ? target.visualFocus : target.activeFocus && keyboardFocus))
+    visible: target !== null && applies && (target.focusPreview === true || keyboardFocus)
     color: "transparent"
     border.color: drawnColor
     border.width: Theme.focusRing.width

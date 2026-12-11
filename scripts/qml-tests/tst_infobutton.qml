@@ -136,19 +136,26 @@ Item {
             mouseClick(bare);
             compare(bare.infoOpen, false);
         }
-        function test_close_restores_the_reason_on_an_already_focused_opener_data() {
+        // Closing help hands the focus back to an opener that holds it,
+        // with keyboard focus only after a key moved the focus last
+        // (KeyNavLogic.returnFocus): a navigation key, or a click.
+        function test_close_hands_an_already_focused_opener_the_last_input_data() {
             return [{ tag: "key", visual: true }, { tag: "pointer", visual: false }];
         }
-        function test_close_restores_the_reason_on_an_already_focused_opener(data) {
+        function test_close_hands_an_already_focused_opener_the_last_input(data) {
             const fixture = createTemporaryObject(returnFixture, root);
             verify(fixture !== null);
             const opener = fixture.opener;
-            const previous = data.visual ? Qt.MouseFocusReason : Qt.TabFocusReason;
-            opener.forceActiveFocus(previous);
-            opener.focusReason = previous;
+            tryVerify(() => opener.width > 0, 1000, "the opener is laid out");
+            if (data.visual) {
+                opener.forceActiveFocus(Qt.OtherFocusReason);
+                // A navigation key that moves nothing from a button.
+                keyClick(Qt.Key_Down);
+            } else {
+                mouseClick(opener);
+            }
             tryCompare(opener, "activeFocus", true);
-            compare(opener.visualFocus, !data.visual);
-            fixture.help.openInfo(data.visual);
+            fixture.help.openInfo();
             fixture.help.closeInfo();
             tryCompare(opener, "activeFocus", true);
             tryCompare(opener, "visualFocus", data.visual);

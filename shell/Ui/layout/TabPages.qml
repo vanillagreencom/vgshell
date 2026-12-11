@@ -64,6 +64,9 @@ FocusScope {
     Keys.onPressed: event => {
         const action = KeyNavLogic.intent(event.key, event.modifiers, "horizontal", false);
         if (action === "tabPrev" || action === "tabNext") {
+            // A page's control that holds the focus can draw no ring to
+            // record the key (FocusRing), and the step moves the focus.
+            KeyNavLogic.noteNavigation();
             event.accepted = strip.nav.handle(event);
             if (event.accepted && root.activeFocus) {
                 strip.forceActiveFocus(Qt.TabFocusReason);

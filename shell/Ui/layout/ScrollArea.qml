@@ -289,6 +289,6 @@ Flickable {
         target: keyboardFocus
         // The Flickable clips its children. Keep the ring inside that clip.
         anchors.margins: 0
-        visible: root.keyboardScroll && keyboardFocus.visualFocus
+        applies: root.keyboardScroll
     }
 }

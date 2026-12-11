@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import qs.Commons
 import qs.Ui
+import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
 Item {
     id: root
@@ -16,7 +17,6 @@ Item {
     readonly property var openerWindow: screenOwner === null ? null : screenOwner.Window.window
     property var offered: []
     property string refusal: ""
-    property bool keyboardOrigin: false
     property bool returning: false
 
     implicitWidth: mark.visible ? mark.implicitWidth : 0
@@ -35,10 +35,7 @@ Item {
         returning = false;
         const target = mark.visible && mark.enabled ? mark : editor;
         if (target === null || !target.visible || !target.enabled) return;
-        const reason = keyboardOrigin ? Qt.TabFocusReason : Qt.MouseFocusReason;
-        target.forceActiveFocus(reason);
-        // Qt can keep the prior reason when a Control is already active.
-        if (target.activeFocus && "focusReason" in target) target.focusReason = reason;
+        KeyNavLogic.returnFocus(target);
     }
 
     function follow(key, byKey) {
@@ -96,7 +93,6 @@ Item {
         onClicked: {
             if (root.setupBlock === null) return;
             root.returning = false;
-            root.keyboardOrigin = visualFocus;
             root.offered = root.setupBlock;
             root.refusal = "";
             modal.shown = true;

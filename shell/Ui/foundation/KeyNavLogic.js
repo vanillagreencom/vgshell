@@ -1,9 +1,12 @@
 .pragma library
 
-// Pure keyboard navigation rules for qs.Ui composites. `KeyNav.qml` and the
+// Keyboard navigation rules for qs.Ui composites. `KeyNav.qml` and the
 // node control test both use this file, so key intent, roving movement,
-// type-ahead, reveal math, activation, a click's opener and shortcut label spelling have one
-// implementation.
+// type-ahead, reveal math, activation, a click's opener, the input that
+// last moved the focus and shortcut label spelling have one
+// implementation. That input is this file's one piece of state: the
+// engine loads a library once for all the files that name it, so every
+// surface reads the same one.
 
 var KEY = {
     Tab: 0x01000001,
@@ -29,6 +32,16 @@ var MOD = {
     Control: 0x04000000,
     Alt: 0x08000000,
     Meta: 0x10000000
+};
+
+// Qt::FocusReason (qnamespace.h), so the input rules below run under node.
+var REASON = {
+    Mouse: 0,
+    Tab: 1,
+    Backtab: 2,
+    ActiveWindow: 3,
+    Shortcut: 5,
+    Other: 7
 };
 
 function has(modifiers, flag) {
@@ -229,8 +242,78 @@ function focusInitial(target, window) {
 // unchanged. Update Qt's own reason so its visualFocus shows navigation;
 // never take focus from another receiver or mark a programmatic move.
 function focusNavigation(target) {
+    noteNavigation();
     if (target !== null && target !== undefined && target.activeFocus && "focusReason" in target)
-        target.focusReason = Qt.ShortcutFocusReason;
+        target.focusReason = REASON.Shortcut;
+}
+
+// The input that last moved the keyboard focus, `key` or `pointer` (D154).
+// A focus reason cannot tell a Tab key from code that passes
+// Qt.TabFocusReason, as a host does when it hands the focus back after a
+// page or dialog closes. Before any input, focus keeps its reason's ring.
+// REVISIT(D154): read the input from Qt once it exposes what moved the focus.
+var input = { last: "key" };
+
+var NAVIGATION = ["prev", "next", "crossPrev", "crossNext", "first", "last", "pagePrev", "pageNext", "tabPrev", "tabNext"];
+
+// Whether a key press moves the keyboard focus: plain Tab or Backtab, which
+// Qt moves along its focus chain unless Control or Alt is held
+// (QQuickItemPrivate::deliverKeyEvent, Qt 6.12.1), or a composite's
+// movement key. In text entry the caret keeps Left, Right, Home and End.
+function navigationKey(key, modifiers, textEntry) {
+    if ((key === KEY.Tab || key === KEY.Backtab) && (modifiers & (MOD.Control | MOD.Alt)) === 0) return true;
+    return NAVIGATION.indexOf(intent(key, modifiers, "both", textEntry, { crossAxis: true })) !== -1;
+}
+
+// Record a key press that reached the focused item; true when it moves
+// the focus.
+function noteKey(key, modifiers, textEntry) {
+    if (!navigationKey(key, modifiers, textEntry)) return false;
+    noteNavigation();
+    return true;
+}
+
+// Record a focus move a key made that reached no item first.
+function noteNavigation() {
+    input.last = "key";
+}
+
+// Record a press on a control that already holds the focus: Qt gives no
+// focus reason for it (QQuickItem::setFocus returns early).
+function notePointer() {
+    input.last = "pointer";
+}
+
+// Record input that picked an entry and took no focus, such as a menu
+// entry, which is not a Tab stop.
+function notePick(byKey) {
+    if (byKey) noteNavigation();
+    else notePointer();
+}
+
+// Record focus that arrived for `reason` and return whether its ring
+// shows. A click on a control gives it the mouse reason.
+function arrived(reason) {
+    if (reason === REASON.Mouse) notePointer();
+    return ringShown(reason);
+}
+
+// Whether focus held for `reason` shows the ring: a reason a key gives,
+// while a key moved the focus last.
+function ringShown(reason) {
+    if (input.last === "pointer") return false;
+    if (input.last !== "key") throw new Error("KeyNavLogic: input=" + input.last);
+    return reason === REASON.Tab || reason === REASON.Backtab || reason === REASON.Shortcut;
+}
+
+// Hand the focus back to `target` after a page, dialog or popup closes.
+// The reason follows the last input, so Qt's visualFocus, which tooltips
+// and `opener` read, agrees with the ring. Re-focusing an already active
+// Qt Control can keep its previous reason, so set it there too.
+function returnFocus(target) {
+    const reason = input.last === "key" ? REASON.Tab : REASON.Other;
+    target.forceActiveFocus(reason);
+    if (target.activeFocus && "focusReason" in target) target.focusReason = reason;
 }
 
 // Activate a button-like object without click() or animateClick(), because
@@ -253,13 +336,13 @@ function activate(control) {
 }
 
 // The input that clicked `control`, as a Menu's `open` names it: `key`
-// while the control shows keyboard focus, which Space and `activate`
-// keep, else `pointer`. A press re-focuses a Qt Control that takes click
-// focus with the mouse focus reason, and visualFocus holds only for the
-// Tab, Backtab and Shortcut reasons
+// while the control shows keyboard focus a key moved, which Space and
+// `activate` keep, else `pointer`. A press re-focuses a Qt Control that
+// takes click focus with the mouse focus reason, and visualFocus holds only
+// for the Tab, Backtab and Shortcut reasons
 // (https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#visualFocus-prop).
 function opener(control) {
-    return control.visualFocus === true ? "key" : "pointer";
+    return control.visualFocus === true && input.last === "key" ? "key" : "pointer";
 }
 
 // A contextual explanation needs key data, not the key editor's guidance.

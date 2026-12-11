@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
 // The unlock mark of a locked toggle, internal to the module: a lock-open
 // IconButton `stack.inline` after the toggle's body, built only while the
@@ -14,16 +15,14 @@ import qs.Ui
 // the mark lies inside the toggle and a second tooltip would repeat it.
 // `room` is the width the toggle keeps after its body for the mark, 0
 // without it. When the lock clears with the keyboard on the mark, as a
-// step that unlocks at once does, the focus goes back to the toggle with
-// the reason the mark held, before the mark goes: Qt would otherwise move
+// step that unlocks at once does, the focus goes back to the toggle
+// (KeyNavLogic.returnFocus) before the mark goes: Qt would otherwise move
 // it to the enclosing focus scope (QQuickItem::setParentItem clears the
 // focus of an item it unparents). A step that opens another window leaves
 // the mark its scope's `focus` with no `activeFocus`: the toggle then takes
 // the mark's place in that scope and takes the keyboard from no one, so
-// the keyboard is on the toggle when the user comes back. Qt hands a
-// window that comes back the ActiveWindowFocusReason, so no control shows
-// a ring then until the next key moves the focus. The mark is a toggle's
-// own part, so an IconButton, which
+// the keyboard is on the toggle when the user comes back. The mark is a
+// toggle's own part, so an IconButton, which
 // extends Button, holds none: Button cannot contain its own kind.
 Loader {
     id: root
@@ -46,7 +45,7 @@ Loader {
     // Set here, never bound, so the focus moves before the mark goes.
     function follow() {
         if (!wanted && item !== null) {
-            if (item.activeFocus) control.forceActiveFocus(item.focusReason);
+            if (item.activeFocus) KeyNavLogic.returnFocus(control);
             else if (item.focus) control.focus = true;
         }
         active = wanted;

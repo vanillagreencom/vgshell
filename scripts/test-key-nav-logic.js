@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // KeyNav's pure decisions, shell/Ui/foundation/KeyNavLogic.js, under node:
 // keyboard intent, roving steps, type-ahead, reveal math, activation, a
-// click's opener and shortcut caps/text. The controls edit a temporary copy and require
-// this suite to fail on each copy.
+// click's opener, the input that last moved the focus and shortcut
+// caps/text. The controls edit a temporary copy and require this suite to
+// fail on each copy.
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -165,7 +166,78 @@ function verify(logic) {
     assert.equal(logic.activate({ enabled: true, lock: { locked: false }, clicked() {} }), true, "an unlocked control activates");
     assert.equal(logic.opener({ visualFocus: true }), "key", "a click on a control showing keyboard focus came from a key");
     assert.equal(logic.opener({ visualFocus: false }), "pointer", "a click on a control without keyboard focus came from the pointer");
+    verifyInput(logic);
+}
 
+// The input that last moved the focus (D154), from a fresh library: which
+// key presses move the focus, then one sequence of inputs and the ring each
+// leaves on focus of each reason.
+function verifyInput(logic) {
+    const K = logic.KEY;
+    const M = logic.MOD;
+    const R = logic.REASON;
+    const Escape = 0x01000000;
+    const keys = [
+        // key, modifiers, text entry, moves the focus
+        [K.Tab, 0, false, true],
+        [K.Tab, M.Shift, false, true],
+        [K.Backtab, M.Shift, false, true],
+        [K.Tab, 0, true, true],
+        [K.Tab, M.Control, false, true],
+        [K.Tab, M.Alt, false, false],
+        [K.Down, 0, false, true],
+        [K.Left, 0, false, true],
+        [K.Home, 0, false, true],
+        [K.PageDown, 0, false, true],
+        [K.Down, 0, true, true],
+        [K.Left, 0, true, false],
+        [K.Home, 0, true, false],
+        [K.Return, 0, false, false],
+        [K.Space, 0, false, false],
+        [K.Delete, 0, false, false],
+        [Escape, 0, false, false],
+        [0x41, 0, true, false]
+    ];
+    for (const [key, modifiers, textEntry, moves] of keys)
+        assert.equal(logic.navigationKey(key, modifiers, textEntry), moves, "navigation key " + [key, modifiers, textEntry].join(","));
+
+    const ring = () => [R.Tab, R.Backtab, R.Shortcut, R.Mouse, R.ActiveWindow, R.Other].map(reason => logic.ringShown(reason));
+    const keyRing = [true, true, true, false, false, false];
+    const noRing = [false, false, false, false, false, false];
+    assert.deepEqual(ring(), keyRing, "before any input, a key's reason draws the ring");
+    const steps = [
+        // input, its answer, the ring after it
+        ["a click", () => logic.arrived(R.Mouse), false, noRing],
+        ["focus handed back with Tab's reason", () => logic.arrived(R.Tab), false, noRing],
+        ["Escape", () => logic.noteKey(Escape, 0, false), false, noRing],
+        ["a caret key in text entry", () => logic.noteKey(K.Left, 0, true), false, noRing],
+        ["Tab", () => logic.noteKey(K.Tab, 0, false), true, keyRing],
+        ["the Tab's arrival", () => logic.arrived(R.Tab), true, keyRing],
+        ["a window that comes back", () => logic.arrived(R.ActiveWindow), false, keyRing],
+        ["a pointer pick in a menu", () => logic.notePick(false), undefined, noRing],
+        ["a key pick in a menu", () => logic.notePick(true), undefined, keyRing],
+        ["a press on the control that shows the ring", () => logic.notePointer(), undefined, noRing],
+        ["Backtab", () => logic.noteKey(K.Backtab, M.Shift, false), true, keyRing],
+        ["a click again", () => logic.arrived(R.Mouse), false, noRing],
+        ["a composite's arrow", () => logic.focusNavigation(null), undefined, keyRing]
+    ];
+    for (const [label, input, answer, after] of steps) {
+        assert.equal(input(), answer, label + " answers");
+        assert.deepEqual(ring(), after, "the ring after " + label);
+    }
+
+    const target = () => ({ activeFocus: false, focusReason: R.Other, forceActiveFocus(reason) { this.given = reason; } });
+    const returned = target();
+    logic.returnFocus(returned);
+    assert.equal(returned.given, R.Tab, "focus handed back after keys takes a key's reason");
+    logic.arrived(R.Mouse);
+    const clicked = target();
+    logic.returnFocus(clicked);
+    assert.equal(clicked.given, R.Other, "focus handed back after a click takes no key's reason");
+    const held = Object.assign(target(), { activeFocus: true, focusReason: R.Tab });
+    logic.returnFocus(held);
+    assert.equal(held.focusReason, R.Other, "an opener that still holds the focus takes the reason too");
+    assert.equal(logic.opener({ visualFocus: true }), "pointer", "a click after a click came from the pointer, whatever reason the control holds");
 }
 
 verify(load(file));
@@ -187,8 +259,8 @@ const CONTROLS = [
     ["type-ahead current prefix", "var found = findPrefix(wanted, labels, reachable, from, typed !== \"\");", "var found = findPrefix(wanted, labels, reachable, from, false);"],
     ["disabled activation", "if (control === null || control === undefined || control.enabled === false) return false;", "if (control === null || control === undefined) return false;"],
     ["locked activation", "if (control.lock !== undefined && control.lock !== null && control.lock.locked === true) return false;", ""],
-    ["key opener", "return control.visualFocus === true ? \"key\" : \"pointer\";", "return \"pointer\";"],
-    ["pointer opener", "return control.visualFocus === true ? \"key\" : \"pointer\";", "return \"key\";"],
+    ["key opener", "return control.visualFocus === true && input.last === \"key\" ? \"key\" : \"pointer\";", "return \"pointer\";"],
+    ["pointer opener", "return control.visualFocus === true && input.last === \"key\" ? \"key\" : \"pointer\";", "return \"key\";"],
     ["keycap modifier display", "\"SUPER\": \"Super\",", "\"SUPER\": \"SUPER\","],
     ["layout-label old raw code", 'var physical = /^CODE:[0-9]+$/.test(upper);', 'var physical = /^CODE:[0-9]+$/.test(upper); if (physical) return "Code:" + Number(upper.slice(5));'],
     ["layout-label fixed US map", 'var physical = /^CODE:[0-9]+$/.test(upper);', 'var physical = /^CODE:[0-9]+$/.test(upper); if (upper === "CODE:30") return "U";'],
