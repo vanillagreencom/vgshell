@@ -606,9 +606,9 @@ function client(extra = {}) {
         assert.equal(status.values.ownerAsks, null, "incoming pages also yield to retained conversation");
     }
     quotaContract(publication);
-    const quotaSource = fs.readFileSync(publicationFile, "utf8"), quotaNeedle = 'if (values.ownerAsks !== undefined && values.ownerAsks !== null)';
+    const quotaSource = fs.readFileSync(publicationFile, "utf8"), quotaNeedle = 'var OPTIONAL = ["ownerAsksAnswered", "ownerAsks"];';
     assert.equal(quotaSource.split(quotaNeedle).length, 2);
-    fs.writeFileSync(path.join(mutationRoot, "StatusPublication.js"), quotaSource.replace(quotaNeedle, "if (false)"));
+    fs.writeFileSync(path.join(mutationRoot, "StatusPublication.js"), quotaSource.replace(quotaNeedle, 'var OPTIONAL = ["ownerAsksAnswered"];'));
     assert.throws(() => quotaContract(load(path.join(mutationRoot, "StatusPublication.js"))), assert.AssertionError,
         "control: retaining asks over conversation growth must fail");
 
@@ -685,7 +685,7 @@ function client(extra = {}) {
     const receiptQuotaNeedle = "    return reply;\n}";
     assert.equal(quotaSource.split(receiptQuotaNeedle).length - 1, 1);
     fs.writeFileSync(path.join(mutationRoot, "StatusPublication.js"), quotaSource.replace(receiptQuotaNeedle,
-        '    if (key === "ownerAskAnswer" && reply === "refused: status=" + key + " reason=size") return set("ownerAsks", null);\n' + receiptQuotaNeedle));
+        '    if (key === "ownerAskAnswer" && reply === "refused: status=" + key + " reason=size") return status.set("ownerAsks", null);\n' + receiptQuotaNeedle));
     assert.throws(() => receiptQuotaContract(load(path.join(mutationRoot, "StatusPublication.js")), "accepted", "first-pending"), assert.AssertionError,
         "control: reporting an optional page clear as a retained receipt must fail");
 
@@ -760,6 +760,33 @@ function client(extra = {}) {
     assert.deepEqual(answeredRows(crowded), [priorRow], "a refused write keeps the previous list");
     assert.deepEqual(plain(crowded.status.values.ownerAsks), plain(askPage), "the record never releases the ask page");
     assert.deepEqual(answeredLogs(crowded), ["jarvis: owner-asks answered=refused"]);
+    // The record holds at most 8 KiB of the shared quota, counted in UTF-8
+    // as the core counts it, whatever the script: the oldest rows give way.
+    const recordBytes = h => Buffer.byteLength(JSON.stringify(h.status.values.ownerAsksAnswered));
+    const wideAsked = { ...asked, what: "語".repeat(250) };
+    const widePage = { ...askPage, active: [wideAsked] };
+    Protocol.ownerAsksSnapshot(widePage);
+    const heavy = service(serviceSource, { ownerAsks: widePage });
+    for (let index = 1; index <= 20; index++) sendReply(heavy, "heavy-" + index, "🦉".repeat(500));
+    const heavyRows = answeredRows(heavy);
+    assert.ok(heavyRows.length > 1 && heavyRows.length < 20, "the fixture reaches the byte bound before the row bound");
+    assert.deepEqual(heavyRows.map(row => row.requestId), Array.from({ length: heavyRows.length }, (_, index) => "heavy-" + (20 - index)),
+        "the newest rows stay");
+    assert.ok(recordBytes(heavy) <= 8192, "the record stays within 8 KiB");
+    assert.ok(8192 - recordBytes(heavy) <= Buffer.byteLength(JSON.stringify(heavyRows[0])), "only the rows past 8 KiB go");
+    // Near the quota, a full conversation or a full ask page takes the
+    // record's room: the record is released first, and both stay.
+    const heavyRecord = plain(heavy.status.values.ownerAsksAnswered);
+    for (const [key, grown, small] of [["conversation", fullConversation, Conversation.start()], ["ownerAsks", bulky, { kind: "reading" }]]) {
+        const status = statusWith({ ownerAsks: bulky, conversation: fullConversation, ownerAsksAnswered: null });
+        fillStatus(status, (held, name, value) => held.set(name, value));
+        assert.equal(status.set(key, small), "ok");
+        assert.equal(status.set("ownerAsksAnswered", heavyRecord), "ok");
+        assert.equal(core.statusWrite(manifest, status.values, key, grown).ok, false, key + " needs the record's room");
+        assert.equal(publication.write(status, key, grown), "ok", key);
+        assert.deepEqual([plain(status.values.conversation), plain(status.values.ownerAsks), status.values.ownerAsksAnswered],
+            [plain(fullConversation), plain(bulky), null], key + ": the record yields before the page");
+    }
 
     const identities = service(serviceSource, { ownerAskAnswer: operation("unknown") });
     for (const change of [

@@ -1293,9 +1293,12 @@ Item {
     // The console's answered questions (History.answered): each Reply the
     // package accepted, newest first, under the home it was sent from. The
     // package lists no answered view, so this shell-memory value is the only
-    // record. The bounds keep 20 rows of ASCII text near 15 KiB.
+    // record. Every plugin status key shares the core's one UTF-8 quota
+    // (PluginLogic.statusWrite), so RECORD_BYTES caps the record's share as
+    // that writer counts it: the oldest rows go first, and a row that alone
+    // passes it is not recorded.
     function recordOwnerAskReply(operation, result) {
-        const ROWS = 20, QUESTION_CHARS = 200, REPLY_CHARS = 500;
+        const ROWS = 20, QUESTION_CHARS = 200, REPLY_CHARS = 500, RECORD_BYTES = 8192;
         if (result.kind !== "accepted" || operation.request.action !== "reply") return;
         const held = shell.status.values.ownerAsksAnswered;
         const rows = held === undefined || held === null || held.home !== operation.home ? [] : held.rows;
@@ -1314,10 +1317,13 @@ Item {
         const cut = (text, chars) => Array.from(text).slice(0, chars).join("");
         const row = { requestId: result.requestId, id: ask.id, what: cut(ask.what.trim().split("\n")[0], QUESTION_CHARS),
             askedBy: ask.askedBy.name, askedAt: ask.askedAt, repliedAt: Date.now(), text: cut(operation.request.text, REPLY_CHARS) };
+        const record = { home: operation.home, rows: [row].concat(rows).slice(0, ROWS) };
+        while (record.rows.length > 0 && Protocol.bytes(JSON.stringify(record)) > RECORD_BYTES) record.rows.pop();
         // status.set, not StatusPublication.write: that writer releases the
         // ask page to make room, and this optional record must never take
         // the Needs you page's place.
-        const reply = shell.status.set("ownerAsksAnswered", { home: operation.home, rows: [row].concat(rows).slice(0, ROWS) });
+        const reply = record.rows.length === 0 ? "refused: status=ownerAsksAnswered reason=size"
+            : shell.status.set("ownerAsksAnswered", record);
         if (shell.status.isOk(reply)) return;
         if (reply === "refused: status=ownerAsksAnswered reason=size") console.warn("jarvis: owner-asks answered=refused");
         else throw new Error("jarvis: " + reply);

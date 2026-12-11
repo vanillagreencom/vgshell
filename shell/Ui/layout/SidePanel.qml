@@ -25,7 +25,10 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // last, so the keyboard never reaches the content under it; between them
 // Qt's own order runs. Closing, it gives the focus back to that control
 // with its reason, but only while the focus is inside the panel or on
-// nothing: a caller that moved the focus out first keeps it there.
+// nothing: a caller that moved the focus out first keeps it there. With
+// no such control left to take it, the focus leaves the panel for the
+// focus scope around it. From the moment it starts closing, its content
+// takes no focus and no press.
 //
 // It opens and closes with the bar flyouts' fade and short slide
 // (`motion.flyout`), at once at motion scale 0, and keeps drawing its
@@ -60,12 +63,14 @@ FocusScope {
     }
 
     function show() {
-        const focused = root.Window.activeFocusItem;
-        if (focused !== null && !KeyNavLogic.contains(root, focused)) {
+        const win = root.Window.window;
+        const focused = win === null ? null : win.activeFocusItem;
+        if (focused !== null && focused !== win.contentItem && !KeyNavLogic.contains(root, focused)) {
             inner.opener = focused;
             inner.openerReason = reasonOf(focused);
         }
         inner.showing = true;
+        body.enabled = true;
         setMotion(1);
         takeFocus();
     }
@@ -82,6 +87,14 @@ FocusScope {
         const opener = inner.opener;
         inner.opener = null;
         if (held && opener !== null && KeyNavLogic.shown(opener, null)) opener.forceActiveFocus(inner.openerReason);
+        // Disabling an item hands its active focus to its focus scope, here
+        // `root`, and a disabled item takes none (Qt 6.12 qquickitem.cpp,
+        // QQuickItemPrivate::setEffectiveEnableRecur; qquickdeliveryagent.cpp,
+        // setFocusInScope). Clearing a focus scope's own focus then passes
+        // the active focus to the scope around it (clearFocusInScope), so
+        // no key reaches the panel once it closes.
+        body.enabled = false;
+        if (root.focus) root.focus = false;
         setMotion(0);
     }
 
@@ -201,6 +214,7 @@ FocusScope {
         Item {
             id: body
             anchors.fill: parent
+            enabled: false
         }
     }
 }

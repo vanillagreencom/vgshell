@@ -13,9 +13,11 @@ import qs.Unit
 // Escape and a press on the scrim beside the panel each emit `dismissed`
 // once, and a press on the panel's blank room emits nothing and reaches
 // nothing under it; closing gives the focus back to the opener with its
-// reason, unless the caller moved the focus out first; a Dialog declared
-// after the panel takes and keeps the focus and its Escape leaves the
-// panel open; at motion scale 0 it opens and closes at once; and with
+// reason, unless the caller moved the focus out first, and with no opener
+// left to take it (destroyed or hidden while the panel was open, or none
+// focused when it opened) the focus still leaves the panel; a Dialog
+// declared after the panel takes and keeps the focus and its Escape leaves
+// the panel open; at motion scale 0 it opens and closes at once; and with
 // window glass on, its ground is solid, never drawn.
 //
 // Without the panel's wrap, Qt's own Tab order leaves the panel's last
@@ -26,7 +28,10 @@ Item {
     id: root
     width: 800
     height: 600
+    // An Item property reads null once its item is destroyed.
+    property Item doomedOpener: null
 
+    Component { id: openerButton; Button { text: "Short-lived opener" } }
     Button { id: opener; x: 650; y: 20; text: "Open panel" }
     Button { id: covered; x: 20; y: 300; text: "Covered" }
     ScrollArea {
@@ -89,6 +94,7 @@ Item {
             panel.open = false;
             panel.initialFocus = null;
             links.visible = false;
+            opener.visible = true;
             dialogHost.visible = false;
             coveredScroll.contentY = 0;
             for (const spy of [dismissals, coveredClicks, dialogRejects]) spy.clear();
@@ -194,6 +200,30 @@ Item {
             panel.open = false;
             compare(focused(), covered);
             verify(!opener.activeFocus);
+        }
+
+        function test_with_no_opener_left_the_focus_still_leaves_the_panel_data() {
+            return [{ tag: "opener destroyed" }, { tag: "opener hidden" }, { tag: "no focused item" }];
+        }
+        function test_with_no_opener_left_the_focus_still_leaves_the_panel(data) {
+            if (data.tag === "opener destroyed") {
+                root.doomedOpener = createTemporaryObject(openerButton, root, { x: 650, y: 80 });
+                root.doomedOpener.forceActiveFocus(Qt.TabFocusReason);
+            } else if (data.tag === "no focused item") {
+                opener.focus = false;
+                verify(focused() === null || focused() === root.Window.window.contentItem, "nothing holds the focus");
+            }
+            panel.open = true;
+            compare(focused(), first);
+            if (data.tag === "opener destroyed") {
+                root.doomedOpener.destroy();
+                tryCompare(root, "doomedOpener", null);
+            } else if (data.tag === "opener hidden") {
+                opener.visible = false;
+            }
+            panel.open = false;
+            verify(!panel.activeFocus, "the closed panel holds the focus: " + focused());
+            for (const item of [first, field, last]) verify(!item.activeFocus, item + " kept the focus");
         }
 
         function test_a_dialog_after_the_panel_keeps_the_focus_and_its_escape() {
