@@ -252,12 +252,14 @@ Item {
             if (data.pointer) mouseClick(label);
             else keyClick(Qt.Key_Enter);
             tryCompare(label, "infoOpen", true);
-            compare(label.returnWasVisual, !data.pointer, "help keeps the entry's activation origin");
             tryCompare(helpMenu, "opened", false);
             const modal = helpDialog(label);
             compare(modal.screenOwner, host);
             label.closeInfo();
             tryCompare(host, "activeFocus", true);
+            // The opener is a plain Item, which draws no ring itself: read
+            // the shared rule for the focus it was handed back (D154).
+            compare(KeyNavLogic.ringShown(Qt.TabFocusReason), !data.pointer, "the focus handed back shows the ring only after a key pick");
         }
 
         function test_menu_moves_and_triggers_by_key() {

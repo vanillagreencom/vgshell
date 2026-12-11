@@ -4775,6 +4775,8 @@ Scope {
                 target = root.descendants(owner).find(child => focusable(child));
             }
             if (target === undefined) return "no-focusable";
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            Ui.KeyNavLogic.noteNavigation();
             target.forceActiveFocus(Qt.TabFocusReason);
             return "focused";
         }

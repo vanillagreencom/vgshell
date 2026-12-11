@@ -118,7 +118,7 @@ Column {
 
     function restoreActionFocus() {
         if (visible && !busy && (access === "connect" || access === "disconnect"))
-            (access === "connect" ? addKey : replaceKey).forceActiveFocus(Qt.TabFocusReason);
+            KeyNavLogic.returnFocus(access === "connect" ? addKey : replaceKey);
     }
 
     function canSave(value) {
@@ -150,7 +150,7 @@ Column {
         // While the action is disabled, this row holds the save interaction's
         // focus. Moving to another control ends that ownership naturally;
         // completion restores an action only if the user stayed here.
-        forceActiveFocus(Qt.TabFocusReason);
+        KeyNavLogic.returnFocus(line);
         storeSecret(value);
         if (!busy && activeFocus) restoreActionFocus();
     }

@@ -84,6 +84,8 @@ Item {
         }
 
         function test_keyboard_activates_and_shows_the_ring() {
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            KeyNavLogic.noteNavigation();
             primary.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(primary, "visualFocus", true);
             const ring = primary.background.children[primary.background.children.length - 1];
@@ -122,6 +124,7 @@ Item {
                 compare(c.button.activeFocus, true);
                 compare(ring.visible, false, c.button.text + " with focus from a click");
                 c.button.focus = false;
+                KeyNavLogic.noteNavigation();
                 c.button.forceActiveFocus(Qt.TabFocusReason);
                 tryCompare(ring, "visible", true);
                 const i = c.inset;
@@ -320,6 +323,7 @@ Item {
             mouseRelease(lookButton, lookButton.width / 2, lookButton.height / 2);
             mouseMove(root, root.width - 1, root.height - 1);
             lookButton.focus = false;
+            KeyNavLogic.noteNavigation();
             lookButton.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(lookButton, "visualFocus", true);
             verify(ring.visible, "keyboard focus draws the ring");
@@ -459,6 +463,7 @@ Item {
             lookIcon.checked = true;
             glyph("#33cc66", "on");
             lookIcon.checked = false;
+            KeyNavLogic.noteNavigation();
             lookIcon.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(lookIcon, "visualFocus", true);
             glyph("#f4f5f8", "focus");

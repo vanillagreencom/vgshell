@@ -32,7 +32,7 @@ Item {
         const label = activeHelp;
         const opener = root.menuMode ? more : help;
         const common = { opened: root.opened, menuOpened: root.menuOpened, openerFocused: opener.activeFocus,
-            openerVisual: opener.visualFocus, activationVisual: label !== null && label.returnWasVisual,
+            openerVisual: opener.visualFocus,
             callerScreen: root.openingScreen };
         if (label === null) return Object.assign(common, { loaded: false });
         const card = reader.helpDialog(label);

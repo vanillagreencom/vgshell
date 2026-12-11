@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import qs.Commons
 import qs.Ui
+import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
 // Help belongs to the words it explains. LinkText owns their pointer,
 // keyboard target, focus ring and wrapped underlines. The ModalDialog
@@ -25,14 +26,15 @@ LinkText {
     underlineAtRest: true
     Accessible.name: info === "" ? text : label
 
-    property bool returnWasVisual: false
     property bool returningFocus: false
     readonly property var returnWindow: returnFocus === null ? null : returnFocus.Window.window
     onReturnWindowChanged: if (returningFocus) returnRequest.restart()
+    // `byKey` names the input of a caller that opened help from an entry
+    // that takes no focus, such as a menu entry.
     function openInfo(byKey) {
         if (info === "") return;
         returningFocus = false;
-        returnWasVisual = byKey === undefined ? visualFocus : byKey;
+        if (byKey !== undefined) KeyNavLogic.notePick(byKey);
         dialog.shown = true;
     }
     function finishReturnFocus() {
@@ -40,12 +42,7 @@ LinkText {
         if (dialog.shown || returnFocus === null) { returningFocus = false; return; }
         if (returnWindow === null || !returnWindow.active) return;
         returningFocus = false;
-        const target = returnFocus;
-        const reason = returnWasVisual ? Qt.TabFocusReason : Qt.MouseFocusReason;
-        target.forceActiveFocus(reason);
-        // Re-focusing an already active Control can retain its previous
-        // reason, as KeyNavLogic.focusNavigation also accounts for.
-        if (target.activeFocus && "focusReason" in target) target.focusReason = reason;
+        KeyNavLogic.returnFocus(returnFocus);
     }
     function requestReturnFocus() {
         if (!returningFocus) return;

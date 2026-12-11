@@ -102,6 +102,7 @@ Voice Plasma draws its disc and orb in one pass so the visualizer uses one graph
 ### Keyboard
 
 - Give every click a keyboard path and every focusable item a focus indicator. `scripts/check-keyboard.py` checks them. Use a keyboard-path or focus-indicator marker only for an existing mechanism; review holds the marker's truth.
+- Draw the focus ring only for focus a navigation key moved: Tab, Backtab, or an arrow, Home, End or Page key in a composite ([D154](../decisions/D154-focus-ring-follows-real-input.md)). A click, a page, dialog or popup a click opened and then closed, and a window that comes back draw no ring; the next navigation key draws it. `FocusRing` and `KeyNavLogic` own the rule, so a surface never picks a focus reason to show or hide the ring; one that hands focus back calls `KeyNavLogic.returnFocus`. `scripts/qml-tests/tst_focusring.qml` and `scripts/test-key-nav-logic.js` check it.
 - Make a composite one Tab stop and move within it through `KeyNav`. Arrows never run actions. Hosts own Escape and initial focus: primary input, else list, else body, never an installing, removing or system-changing action. Review holds these choices.
 - Keep the bar unfocused except the widget-drag grab and its remove question. Give widget actions global shortcuts or launcher paths. Passive layers take no keyboard; the inbox supplies a toast's keyboard path. `scripts/smoke/rows/layers.sh` checks passive hosting; review holds bar focus.
 
