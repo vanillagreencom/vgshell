@@ -1505,8 +1505,8 @@ print(int(p[0]),int(p[1]),str(v["highlighted"] is True).lower(),json.dumps(b))' 
 # key, matching Help.openMenu's boolean branch. Only the real MenuItem's
 # pointer or key activation opens help; this never calls openInfo.
 surf_help_menu_activate() {
-  local mode=$1 opener="" visual=false
-  [[ $mode != key ]] || { opener=key; visual=true; }
+  local mode=$1 opener=""
+  [[ $mode != key ]] || opener=key
   expect "$mode opens the real help menu" ok ipc smoke popupCallWith surface-help openMenu "$opener"
   expect_poll "$mode help menu is open before activation" true ipc smoke popupRead surface-help menuOpened
   expect_poll "$mode help menu draws its real entry" '"Surface help"' ipc smoke popupItemRead window acme.surfaces "" "" MenuItem "Surface help" text
@@ -1519,7 +1519,6 @@ surf_help_menu_activate() {
   fi
   expect_poll "$mode activation closes the real menu" false ipc smoke popupRead surface-help menuOpened
   expect_poll "$mode activation opens the entry's help" true ipc smoke popupRead surface-help opened
-  expect_poll "$mode help retains its activation origin" "$visual" surf_help_key activationVisual
 }
 for surf_help_case in flyout settings plugin; do
   case "$surf_help_case" in

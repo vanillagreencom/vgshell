@@ -296,6 +296,8 @@ Item {
             const tip = linkedItem.children.find(child => child.details !== undefined);
             const itemRing = linkedItem.background.children.find(child => child.target !== undefined && child.border !== undefined);
             verify(itemRing !== undefined, "the item owns its ring");
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            KeyNavLogic.noteNavigation();
             linkedItem.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(tip, "opened", true);
             const descendants = node => { let out = []; for (const child of node.children) out = out.concat([child], descendants(child)); return out; };

@@ -137,6 +137,8 @@ Item {
             compare(control.activeFocus, true);
             verify(!ring(0).visible && !ring(1).visible, "a click shows no ring");
             control.focus = false;
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            KeyNavLogic.noteNavigation();
             control.forceActiveFocus(Qt.TabFocusReason);
             verify(ring(1).visible, "Tab focus rings the chosen tile");
             verify(!ring(0).visible && !ring(3).visible, "other tiles draw no ring");

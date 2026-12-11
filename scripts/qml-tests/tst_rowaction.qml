@@ -168,6 +168,8 @@ Item {
             const restLine = inkRows(rest, space, baseline, below);
             window.requestActivate();
             tryCompare(window, "active", true);
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            KeyNavLogic.noteNavigation();
             item.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(ring(item), "visible", true);
             // The ring's bottom edge lies under the box.
@@ -280,6 +282,7 @@ Item {
             compare(action.activeFocus, true);
             compare(ring(action).visible, false, "focus from a click shows no ring");
             action.focus = false;
+            KeyNavLogic.noteNavigation();
             action.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(ring(action), "visible", true);
             const out = Theme.focusRing.offset + Theme.focusRing.width;
@@ -436,6 +439,7 @@ Item {
         // stands as far from the trash's ink on the right as on the left;
         // a ring on the square box stands further on the right.
         function test_the_mark_alone_rings_its_mark() {
+            KeyNavLogic.noteNavigation();
             alone.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(ring(alone), "visible", true);
             const out = Theme.focusRing.offset + Theme.focusRing.width;

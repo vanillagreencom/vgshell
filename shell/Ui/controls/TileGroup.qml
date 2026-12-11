@@ -145,7 +145,7 @@ T.Control {
                         target: root
                         targetRadius: Theme.tileGroup.radius
                         ringColor: Theme.tileGroup.focus
-                        visible: tile.current && (root.focusPreview || root.visualFocus)
+                        applies: tile.current
                     }
                 }
             }

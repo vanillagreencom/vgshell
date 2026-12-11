@@ -90,7 +90,6 @@ T.TabBar {
         T.TabButton {
             id: tab
             required property var modelData
-            readonly property bool selectedFocus: root.visualFocus && checked
             // The label and the hover mark read the row's values here,
             // never through `root`: they follow hover and the open tab,
             // which change while the row is destroyed, when `root` already
@@ -166,7 +165,8 @@ T.TabBar {
                     color: tab.indicatorColor
                     visible: tab.checked
                 }
-                FocusRing { target: tab; visible: tab.selectedFocus }
+                // The strip holds the focus; the open tab draws its ring.
+                FocusRing { target: root; applies: tab.checked }
                 Rectangle {
                     objectName: "hoverMark"
                     anchors.left: parent.left

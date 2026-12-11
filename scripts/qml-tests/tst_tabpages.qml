@@ -187,6 +187,8 @@ Item {
         }
 
         function test_a_page_that_hides_preserves_its_focus_reason(data) {
+            // As a Tab gives it: the ring shows focus a key moved (D154).
+            if (data.ring) KeyNavLogic.noteNavigation();
             save.forceActiveFocus(data.reason);
             save.focusReason = data.reason;
             compare(save.activeFocus, true);
