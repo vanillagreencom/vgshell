@@ -28,7 +28,16 @@ PopupWindow {
     signal built(var instance)
     signal dismissed()
 
+    // An anchor in a strip pinned to one horizontal output edge, as the bar
+    // is, opens the popup from the strip's edge rather than the item's, so
+    // no popup window covers any part of the strip: a press on the bar's
+    // bottom pixels reaches the bar and closes the popup in one click.
+    // Quickshell 0.3.1 PopupAnchor::updateAnchor maps the item's bounding
+    // rect less these margins into its window, so negative margins grow it
+    // to the strip's full height; the item keeps the horizontal placement.
     anchor.item: anchorItem
+    anchor.margins.top: -stripBand.top
+    anchor.margins.bottom: -stripBand.bottom
     anchor.edges: Edges.Bottom
     anchor.gravity: Edges.Bottom
     anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
@@ -177,21 +186,38 @@ PopupWindow {
         setMotion(1, false);
     }
 
-    // The height from the anchor's bottom edge to the output's bottom, less
-    // the gutter, for an anchor in a strip pinned to the output's top edge
-    // alone, as the bar is: that layer's top is its top margin (Quickshell's
-    // PanelWindow), and QsWindow.itemRect places the anchor in it. A popup
-    // that tall fits below the anchor, so the compositor neither flips nor
-    // slides it. 0 for any other anchor, whose position on the output a
-    // client cannot read: a toplevel's under Wayland, or a layer the
-    // compositor places below another's exclusive zone, as a summoned panel
-    // anchored to every edge sits under the bar. That popup's height
-    // grows with its content and never shrinks while it shows.
+    // The anchor's distance to its window's top and bottom edges when that
+    // window is a layer spanning the output's width and pinned to its top
+    // or bottom edge alone, as the bar is; 0 for any other anchor, which
+    // keeps the popup at the item's own edge. QsWindow.itemRect does not
+    // update reactively, so each anchor move the tracker follows reads it
+    // again (https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/).
+    property int anchorMoves: 0
+    readonly property var stripBand: {
+        const moves = anchorMoves;
+        const win = anchorItem === null ? null : anchorItem.QsWindow.window;
+        if (win === null || win.anchors === undefined || !win.anchors.left || !win.anchors.right || win.anchors.top === win.anchors.bottom)
+            return { top: 0, bottom: 0 };
+        const rect = win.itemRect(anchorItem);
+        return { top: Math.round(rect.y), bottom: Math.round(win.height - rect.y - rect.height) };
+    }
+
+    // The height from the popup's top, the strip's bottom edge or else the
+    // anchor's, to the output's bottom, less the gutter, for an anchor
+    // in a layer pinned to the output's top edge alone, as the bar is: that
+    // layer's top is its top margin (Quickshell's PanelWindow), and
+    // QsWindow.itemRect places the anchor in it. A popup that tall fits
+    // below its anchor, so the compositor neither flips nor slides it. 0 for
+    // any other anchor, whose position on the output a client cannot read:
+    // a toplevel's under Wayland, or a layer the compositor places below
+    // another's exclusive zone, as a summoned panel anchored to every edge
+    // sits under the bar. That popup's height grows with its content and
+    // never shrinks while it shows.
     function roomBelow() {
         const win = anchorItem === null ? null : anchorItem.QsWindow.window;
         if (win === null || output === null || win.anchors === undefined || !win.anchors.top || win.anchors.bottom) return 0;
         const rect = win.itemRect(anchorItem);
-        return Math.max(1, Math.floor(output.height - win.margins.top - rect.y - rect.height - Theme.size.window.gutter));
+        return Math.max(1, Math.floor(output.height - win.margins.top - rect.y - rect.height - stripBand.bottom - Theme.size.window.gutter));
     }
     Connections {
         target: sized
@@ -206,7 +232,10 @@ PopupWindow {
         popup: popup
         anchor: popup.anchorItem
         closeOnHide: false
-        onFollowed: console.info("summon popup: anchor updated for " + popup.pluginId)
+        onFollowed: {
+            popup.anchorMoves += 1;
+            console.info("summon popup: anchor updated for " + popup.pluginId);
+        }
         onAnchorHidden: popup.requestDismiss()
     }
 

@@ -1,7 +1,9 @@
 # Manage widgets removes the stock Clock and adds it at the clicked left
 # section. The remounted widget keeps its saved format and opens the
-# calendar. The three clock settings appear on Clock's page, and the Bar
-# page draws no Clock section. No latency budget: reads poll state.
+# calendar, which a click on the bar's bottom edge over it closes. The
+# three clock settings appear on Clock's page, and the Bar page draws no
+# Clock section. No latency budget: reads poll state.
+# loads: shell/Hosts/SummonPopup.qml -- a startup file the row observes
 set -euo pipefail
 
 clock_saved="$sandbox/clock-before-chooser.json"
@@ -41,8 +43,23 @@ expect "clicking the re-added Clock reaches it" ok bar_clock_click
 expect_poll "the re-added Clock opens the calendar on the current month" "$(calendar_want 0)" calendar_read
 expect_poll "the calendar presents a frame" drawn ipc smoke windowDrawn panel vgs.clock
 expect "the anchored calendar opens as a popup" 0 layer_count vgs:panel
-expect "the Clock calendar accepts hide" ok ipc shell hide panel vgs.clock
-expect_poll "the calendar closes" closed calendar_read
+# The calendar hangs from the bar's bottom edge, so no popup covers the
+# bar's last rows. The y comes from the bar's box, not the button's, so the
+# click stays on the bar whatever height the button's hit area takes.
+clock_bar_edge_click() {
+  local bar clock x y
+  bar="$(ipc smoke instanceGeometry "$(bar_key)" vgs.bar)" && [[ $bar == \[* ]] || return 1
+  clock="$(ipc smoke instanceGeometry "$(bar_key)" vgs.clock)" && [[ $clock == \[* ]] || return 1
+  read -r x y < <(python3 -c 'import json,sys; bx,by,bw,bh=json.loads(sys.argv[1]); cx,cy,cw,ch=json.loads(sys.argv[2]); print(int(cx + cw / 2), int(by + bh) - 2)' "$bar" "$clock") || return 1
+  click "$x" "$y"
+}
+if clock_bar_edge_click; then
+  ok "the click on the bar's bottom edge over the Clock is sent"
+else
+  fail "the click on the bar's bottom edge over the Clock was not sent"
+  expect "the Clock calendar accepts hide after the missed click" ok ipc shell hide panel vgs.clock
+fi
+expect_poll "the click on the bar's bottom edge closes the calendar" closed calendar_read
 
 clock_setting() {
   local reply
