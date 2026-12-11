@@ -4,6 +4,9 @@
 # Usage: scripts/validate [AREA] [--changed BASE | --full] [--list] [--skip-unprepared] [--keep-going]
 #        scripts/validate --prepare-catalog-inputs
 #        scripts/validate package|nix --input-hash
+#        scripts/validate --change-class BASE HEAD
+#   --change-class reads two immutable Git trees and prints visual-text or
+#   ordinary. The main batch uses it to label candidate landings.
 #   --input-hash prints the SHA256 of the area's declared repository inputs
 #   and this selector, including uncommitted files, without running checks.
 #   Nightly uses it to identify a passing container build. It reads no base.
@@ -22,16 +25,18 @@
 #   unit runs the QML unit tests, which need Qt and no Wayland session;
 #   package builds and installs the Arch recipes in a podman container; nix
 #   builds the flake in a container, which needs podman or docker and the
-#   network; offline excludes unit, package, nix, nested smoke and the
-#   explicitly network-enabled publication row.
+#   network; offline includes the QML unit suite and excludes other unit
+#   rows, package, nix, nested smoke and the network-enabled publication row.
 #   --changed BASE selects rows whose inputs changed against BASE, including
 #   staged, unstaged and untracked files. Renames include both paths. A
 #   wildcard input of a qml row or a nested smoke row matches a Markdown
 #   file under shell/ only when it ends in .md: index_add. Unknown
 #   inputs or an unreadable diff select the whole area. Repository checks
 #   always run, except a Markdown/text-only diff selects only text checks,
-#   including when the product displays that text. --list prints selected
-#   commands without executing them.
+#   including when the product displays that text. A visual-text diff
+#   selects reached offline checks and the QML unit suite. Explicit areas
+#   other than all or offline keep their ordinary input selection for
+#   source changes. --list prints selected commands without executing them.
 #   Without a scope flag, compare against this area's last pass in this
 #   worktree, the newest commit since the branch point that holds the tree
 #   the last passing run read, else the default branch's merge base.
@@ -196,6 +201,319 @@ shopt -s lastpipe
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
 cd -- "$repo"
+# The lane classifies its snapshotted tree with the same reader the batch
+# uses for a landing. REVISIT(D156) if a skipped nested group finds a fault.
+change_class() { # BASE HEAD [WORKTREE_PATHS]
+  python3 -I -B - "$@" <<'PY_CLASS'
+from pathlib import Path
+import importlib.util
+import io
+import posixpath
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+sys.path.insert(0, "scripts")
+from qml_source import Unreadable, blank_comments
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def comment_reading(text):
+    """D124 preserves directives, code bytes and inline JS line endings."""
+    spans = []
+    blank_comments(text, comments=spans)
+    kept, offset = [], 0
+    for a, b in spans:
+        comment = text[a:b]
+        if comment.startswith("/*") and not comment.endswith("*/"):
+            return text
+        if re.match(r"//[ \t]*(?:keyboard-path|pointer-cursor-exempt|focus-indicator|loads):", comment):
+            continue
+        start = text.rfind("\n", 0, a) + 1
+        end = text.find("\n", b)
+        end = len(text) if end < 0 else end
+        if not text[start:a].strip() and not text[b:end].strip():
+            a, b = start, min(end + 1, len(text))
+            replacement = ""
+        else:
+            # A block comment can separate tokens or supply an ASI newline.
+            replacement = "".join(re.findall(r"\r\n|[\n\r\u2028\u2029]", comment))
+            if not replacement and start < a and b < end and not (text[a - 1].isspace() or text[b].isspace()):
+                replacement = " "
+        kept.extend((text[offset:a], replacement))
+        offset = b
+    kept.append(text[offset:])
+    return "".join(kept)
+
+
+NAME = r"[A-Za-z_]\w*"
+QUALIFIED = rf"{NAME}(?:\.{NAME})*"
+IMPORT = re.compile(rf"import[ \t]+(?P<module>{QUALIFIED}|\"[^\n\"]*\")"
+                    rf"(?:[ \t]+\d+(?:\.\d+)?)?(?:[ \t]+as[ \t]+(?P<alias>{NAME}))?;?")
+OBJECT = re.compile(rf"(?:(?:delegate|background|contentItem|indicator)[ \t]*:[ \t]*)?({QUALIFIED})[ \t]*")
+MEMBER = re.compile(rf"\s*(?:(?:{QUALIFIED})[ \t]*:|(?:{QUALIFIED})[ \t]*\{{|\}}|(?:readonly[ \t]+)?property\b|function\b|signal\b)")
+BINDING = re.compile(rf"[ \t]*({QUALIFIED})[ \t]*:[ \t]*([^\n]+?)\s*")
+NUMBER = r"-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)"
+STRING = r'''"(?:[^"\\<>&\x00-\x1f]|\\["'\\nrt])*"|'(?:[^'\\<>&\x00-\x1f]|\\["'\\nrt])*' '''.rstrip()
+# A path that ends in one of these words is no whole operand: the next
+# line can supply its operand.
+OPERATOR_WORDS = {"await", "delete", "in", "instanceof", "new", "typeof", "void", "yield"}
+TOKEN = re.compile(rf"Theme\.({NAME})\.{NAME}")
+# The shell and the installer read no AGENTS.md; skill Markdown the
+# product reads lives elsewhere under shell/.
+DOC = re.compile(r"(?:(?:docs|changelog\.d)/.+\.(?:md|markdown|txt)|[^/]+\.(?:md|markdown)"
+                 r"|shell/plugins/[^/]+/README\.md|(?:shell|scripts)/(?:[^/]+/)?AGENTS\.md|LICENSE)")
+COMMONS = "shell/Commons"
+DISPLAY_TEXT = "shell/plugins/vgs.screensaver/logo.txt"
+GEOMETRY = set("x y width height implicitWidth implicitHeight opacity".split())
+GEOMETRY |= {f"anchors.{edge}" for edge in ("margins", "leftMargin", "rightMargin", "topMargin", "bottomMargin")}
+PADDING = set("padding leftPadding rightPadding topPadding bottomPadding".split())
+BY_TYPE = {
+    "Item": GEOMETRY,
+    "Rectangle": GEOMETRY | {"radius", "border.width", "color", "border.color"},
+    "Text": GEOMETRY | PADDING | {"text", "color", "font.pixelSize", "font.pointSize",
+                                 "font.letterSpacing", "font.wordSpacing", "lineHeight"},
+    "Row": GEOMETRY | PADDING | {"spacing"},
+    "Column": GEOMETRY | PADDING | {"spacing"},
+    "RowLayout": GEOMETRY | {"spacing"},
+    "ColumnLayout": GEOMETRY | {"spacing"},
+}
+
+
+def imported_visual_types(tree, path, code, shape):
+    """Resolve only known Qt types, and whether `Theme` is the token
+    singleton of qs.Commons. Ambiguous imports keep ordinary reach."""
+    aliases, modules = {}, set()
+    for line, masked in zip(code.split("\n"), shape.split("\n")):
+        if not re.match(r"^[ \t]*import\b", masked):
+            continue
+        match = IMPORT.fullmatch(line.strip())
+        if not match:
+            return {}, False
+        module, alias = match.groups()
+        if alias:
+            if alias in aliases:
+                return {}, False
+            aliases[alias] = module
+        else:
+            modules.add(module)
+    local = {posixpath.dirname(path)}
+    unqualified = True
+    for module in modules:
+        if module in {"QtQuick", "QtQuick.Layouts", "QtQuick.Window", "QtQuick.Effects",
+                      "QtQuick.Shapes", "Quickshell", "Quickshell.Io"}:
+            continue
+        if module in {"qs.Ui", "qs.Commons", "qs.Core"}:
+            local.add("shell/" + module[3:])
+        else:
+            unqualified = False
+    shadowed = set(re.findall(rf"\bcomponent\s+({NAME})\s*:", shape))
+    # QML requires an id or a property name to start in lower case, so only
+    # an import or a local type can give `Theme` another meaning.
+    theme = "qs.Commons" in modules and "Theme" not in aliases and "Theme" not in shadowed
+    if unqualified:
+        # Implicit directory imports and the project's qs imports can
+        # register local types by filename or another name in qmldir.
+        candidates = [f"{folder}/{entry}" for folder in sorted(local)
+                      for entry in ("qmldir", "Theme.qml", *(name + ".qml" for name in BY_TYPE))]
+        entries = git("--literal-pathspecs", "ls-tree", "-r", "-z", tree, "--", *candidates)
+        for entry in entries.decode().split("\0")[:-1]:
+            info, filename = entry.split("\t", 1)
+            mode, kind, blob = info.split()
+            name = posixpath.basename(filename)
+            home = posixpath.dirname(filename) == COMMONS
+            if name == "qmldir":
+                if mode not in ("100644", "100755") or kind != "blob":
+                    unqualified = False
+                    break
+                module_file = git("cat-file", "blob", blob).decode()
+                if re.search(r"(?m)^\s*(?:(?:optional|default)\s+)?(?:import|plugin|prefer)\b", module_file):
+                    unqualified = False
+                    break
+                words = re.findall(NAME, module_file)
+                shadowed.update(words)
+                theme = theme and (home or "Theme" not in words)
+            else:
+                shadowed.add(name[:-4])
+                theme = theme and (home or name != "Theme.qml")
+    types = {}
+    for name, properties in BY_TYPE.items():
+        module = "QtQuick.Layouts" if name.endswith("Layout") else "QtQuick"
+        if unqualified and module in modules and name not in shadowed:
+            types[name] = properties
+        for alias, imported in aliases.items():
+            if imported == module and alias not in shadowed:
+                types[f"{alias}.{name}"] = properties
+    return types, theme and unqualified
+
+
+def operand_kind(value, value_shape):
+    """The kind of a value that is one whole operand, or None."""
+    if value_shape == value and re.fullmatch(NUMBER, value):
+        return "number"
+    if re.fullmatch(STRING, value) and value_shape == value[:1] + " " * (len(value) - 2) + value[-1:]:
+        return "string"
+    if value_shape == value and re.fullmatch(QUALIFIED, value) and value.rsplit(".", 1)[-1] not in OPERATOR_WORDS:
+        return "path"
+    return None
+
+
+def visual_reading(tree, path, text):
+    """Replace whole operands of known visual member bindings: a literal,
+    or a two-part Theme path by its group. Returns the reading and the
+    replaced Theme paths in order, which the caller checks are tokens."""
+    if any(ch in text for ch in "\0\r\u2028\u2029"):
+        return text, []
+    code = blank_comments(text)
+    shape = blank_comments(text, literals=False)
+    types, theme = imported_visual_types(tree, path, code, shape)
+    # A local property (including an alias) could give a known name a
+    # different meaning. Reject that name even in a different object.
+    declared = set(re.findall(rf"\bproperty\s+[^:;{{}}]+?\s+({NAME})\s*(?=[:;\n])", shape))
+    lines = shape.split("\n")
+    next_member = [False] * len(lines)
+    following = ""
+    for i in reversed(range(len(lines))):
+        next_member[i] = bool(MEMBER.match(following))
+        if lines[i].strip():
+            following = lines[i]
+    stack, prior_member, offset, literals, tokens = [], False, 0, [], []
+    for i, (line, masked) in enumerate(zip(code.split("\n"), lines)):
+        properties = stack[-1][1] if stack else None
+        binding = BINDING.fullmatch(line)
+        complete = False
+        if properties is not None and prior_member and binding:
+            name, rhs = binding.groups()
+            value = rhs.removesuffix(";").rstrip(" \t")
+            # Both seams must establish a complete member. In particular,
+            # a newline does not end a JS operand or a ternary branch.
+            if rhs.endswith(";") or next_member[i]:
+                start = binding.start(2)
+                kind = operand_kind(value, masked[start:start + len(value)])
+                complete = line[:start] == masked[:start] and kind is not None
+                if complete and name in properties and name.split(".")[0] not in declared:
+                    # NUL never occurs in a text this reads, so a
+                    # replacement matches no source byte.
+                    replacement = None
+                    if kind == ("string" if name == "text" or name.endswith("color") else "number"):
+                        replacement = "\0"
+                    elif kind == "path" and theme and (token := TOKEN.fullmatch(value)):
+                        replacement = "\0Theme." + token[1]
+                        tokens.append(value[len("Theme."):])
+                    if replacement is not None:
+                        literals.append((offset + start, offset + start + len(value), replacement))
+        for match in re.finditer(r"[{}()\[\]]", masked):
+            at = match.start()
+            char = match.group()
+            if char in "{([":
+                opener = OBJECT.fullmatch(masked[:at].strip())
+                object_scope = char == "{" and opener and (not stack or stack[-1][1] is not None)
+                stack.append((char, types.get(opener[1], set()) if object_scope else None))
+                complete = bool(object_scope) and not masked[at + 1:].strip()
+            else:
+                if not stack or stack[-1][0] != dict(zip("})]", "{(["))[char]:
+                    return text
+                complete = stack.pop()[1] is not None and not masked[at + 1:].strip(" \t;")
+        if masked.strip():
+            prior_member = complete
+        offset += len(line) + 1
+    if stack or not literals:
+        return text, []
+    # Keep every other byte, including member order, imports and syntax.
+    result, offset = [], 0
+    for start, end, replacement in literals:
+        result.extend((text[offset:start], replacement))
+        offset = end
+    result.append(text[offset:])
+    return "".join(result), tokens
+
+
+TOKEN_TABLES = {}
+
+
+def token_leaves(tree):
+    """The token paths of TREE's table, as scripts/check-design-tokens.py,
+    their owner, lists them from the table's files in that tree."""
+    inputs = (COMMONS, "bin/lib/qml-library.js")
+    key = git("rev-parse", *(f"{tree}:{name}" for name in inputs))
+    if key not in TOKEN_TABLES:
+        spec = importlib.util.spec_from_file_location("check_design_tokens", "scripts/check-design-tokens.py")
+        judge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(judge)
+        with tempfile.TemporaryDirectory() as root:
+            archive = git("archive", "--format=tar", tree, "--", *inputs)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+                files.extractall(root, filter="data")
+            TOKEN_TABLES[key] = judge.Table(root).leaves
+    return TOKEN_TABLES[key]
+
+
+def classify(base, head, worktree_paths=None):
+    trees = [git("rev-parse", "--verify", "--end-of-options", rev + "^{tree}").decode().strip()
+             for rev in (base, head)]
+    raw = git("diff-tree", "-r", "--no-commit-id", "--no-renames", "--no-abbrev", "-z", *trees)
+    changes = raw.decode().split("\0")[:-1]
+    if not changes:
+        return "ordinary"
+    if worktree_paths and set(Path(worktree_paths).read_bytes().decode().split("\0")[:-1]) != set(changes[1::2]):
+        # The live diff and the recorded tree are separate Git reads.
+        return "ordinary"
+    result = "text"
+    for record, path in zip(changes[::2], changes[1::2], strict=True):
+        if DOC.fullmatch(path):
+            continue
+        old_mode, new_mode, old_id, new_id, status = record.removeprefix(":").split()
+        if status != "M" or old_mode != new_mode or old_mode not in ("100644", "100755"):
+            return "ordinary"
+        if path != DISPLAY_TEXT and not (path.startswith("shell/") and path.endswith((".qml", ".js"))):
+            return "ordinary"
+        previous, current = (git("cat-file", "blob", blob) for blob in (old_id, new_id))
+        if worktree_paths and (Path(path).is_symlink() or Path(path).read_bytes() != current):
+            return "ordinary"
+        old, new = previous.decode(), current.decode()
+        if path == DISPLAY_TEXT:
+            if "\0" in old or "\0" in new:
+                return "ordinary"
+        elif any(ch in old or ch in new for ch in "\0\r\u2028\u2029"):
+            return "ordinary"
+        elif comment_reading(old) != comment_reading(new):
+            if not path.startswith(("shell/Ui/", "shell/plugins/")) or not path.endswith(".qml"):
+                return "ordinary"
+            (old_reading, old_tokens), (new_reading, new_tokens) = (
+                visual_reading(tree, path, text) for tree, text in zip(trees, (old, new)))
+            if comment_reading(old_reading) != comment_reading(new_reading):
+                return "ordinary"
+            # Equal readings pair the replaced paths in order, each pair in
+            # one group. A changed pair must name a token on both sides.
+            for before, after in zip(old_tokens, new_tokens, strict=True):
+                if before != after and (before not in token_leaves(trees[0]) or after not in token_leaves(trees[1])):
+                    return "ordinary"
+        result = "visual-text"
+    return result
+
+
+try:
+    print(classify(*sys.argv[1:]))
+except (OSError, UnicodeError, ValueError, subprocess.CalledProcessError, RecursionError,
+        Unreadable, tarfile.TarError) as exc:
+    sys.exit(f"validate: change-class=unreadable error={type(exc).__name__}")
+PY_CLASS
+}
+if [[ ${1-} == --change-class ]]; then
+  if [[ $# -ne 3 ]]; then
+    echo 'validate: refused: change-class=requires-base-and-head' >&2; exit 2
+  fi
+  classification="$(change_class "$2" "$3")" || exit 1
+  [[ $classification != text ]] || classification=ordinary
+  printf '%s\n' "$classification"
+  exit 0
+fi
+
 # Every row runs under the test-run marker, so the theme judge refuses a
 # reload hook that could reach the host's live applications:
 # docs/architecture/validation.md.
@@ -2539,52 +2857,6 @@ path_reach() { # PATH
   path_hit[$path]="$hits"
 }
 
-# D124 requires the source to match after removing only ordinary comments.
-comment_only() { # BASE PATH
-  python3 -I -B - "$1" "$2" <<'PY_COMMENT'
-import pathlib, re, subprocess, sys
-sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
-from qml_source import blank_comments
-base, name = sys.argv[1:]
-def reading(text):
-    spans = []
-    blank_comments(text, comments=spans)
-    ordinary = []
-    for a, b in spans:
-        if not re.match(r"//[ \t]*(?:keyboard-path|pointer-cursor-exempt|focus-indicator|loads):", text[a:b]):
-            ordinary.append((a, b))
-    kept = []
-    offset = 0
-    for a, b in ordinary:
-        start = text.rfind("\n", 0, a) + 1
-        end = text.find("\n", b)
-        end = len(text) if end < 0 else end
-        if not text[start:a].strip() and not text[b:end].strip():
-            a, b = start, min(end + 1, len(text))
-            replacement = ""
-        else:
-            # Inline block-comment line terminators participate in JS ASI,
-            # including return/throw and postfix increment/decrement.
-            replacement = "".join(re.findall(r"\r\n|[\n\r\u2028\u2029]", text[a:b]))
-        kept.append(text[offset:a])
-        kept.append(replacement)
-        offset = b
-    kept.append(text[offset:])
-    return "".join(kept)
-
-try:
-    path = pathlib.Path(name)
-    raw = subprocess.check_output(["git", "diff", "--raw", "--no-renames", base, "--", name], text=True).split()
-    if not raw or raw[4] != "M" or raw[0][1:] != raw[1] or path.is_symlink():
-        sys.exit(1)
-    old = subprocess.check_output(["git", "show", f"{base}:{name}"]).decode("utf-8")
-    new = path.read_bytes().decode("utf-8")
-    sys.exit(0 if reading(old) == reading(new) else 1)
-except (OSError, UnicodeError, subprocess.CalledProcessError):
-    sys.exit(1)
-PY_COMMENT
-}
-
 # The tree a passing run records is read before the diff that selects its
 # rows, so an edit after that diff changes the end tree and records nothing.
 # The row records bind their inputs in it too, so --list reads it as well.
@@ -2592,9 +2864,8 @@ pass_tree="$(worktree_tree)"
 unset VGS_VALIDATE_CHANGED
 open_split_paths="" open_split_base=""
 text_only=false
-comment_text=false
-comment_affected=()
-comment_library_rows=""
+visual_text=false
+visual_class=false
 smoke_scoped=false
 affected=()
 for i in "${!rows[@]}"; do affected[i]=true; done
@@ -2610,23 +2881,15 @@ if [[ -n $change_base ]]; then
     if [[ $pass_tree != unreadable ]]; then open_split_paths="$paths_file"; fi
     full=false
     # Classify the complete diff before a restack can narrow its paths.
-    # D100 exempts documentation and displayed text from product checks.
     if [[ $pass_tree != unreadable && ${#changed_paths[@]} -gt 0 ]]; then
-      text_only=true
-      for path in "${changed_paths[@]}"; do
-        case "$path" in
-          *.md|*.markdown|*.txt|LICENSE) ;;
-          shell/*.qml|shell/*.js)
-            if [[ $area == qml ]] || ! comment_only "$change_base" "$path"; then
-              text_only=false; break
-            fi
-            comment_text=true
-            ;;
-          *) text_only=false; break ;;
+      if classification="$(change_class "$change_base" "$pass_tree" "$paths_file")"; then
+        case "$classification" in
+          text) text_only=true ;;
+          visual-text) [[ $area != all && $area != offline ]] || visual_class=true ;;
         esac
-      done
+      fi
     fi
-    if [[ $text_only == true && $comment_text != true ]]; then
+    if [[ $text_only == true ]]; then
       export VGS_VALIDATE_CHANGED="$paths_file"
     elif ! rebased_scope "$paths_file"; then
       echo 'validate: selection=full reason=diff-unreadable' >&2
@@ -2637,13 +2900,9 @@ if [[ -n $change_base ]]; then
     fi
     for i in "${!rows[@]}"; do affected[i]=false; done
     for path in "${changed_paths[@]}"; do
-      source_comment=false
-      if [[ $text_only == true && $comment_text == true && ( $path == shell/*.qml || $path == shell/*.js ) ]]; then
-        source_comment=true
-      fi
       path_reach "$path"
       if [[ ${path_hit[$path]} == full ]]; then
-        [[ $text_only != true || $source_comment == true ]] || continue
+        [[ $text_only != true ]] || continue
         if [[ $full != true ]]; then
           printf 'validate: selection=full unknown-input=%q\n' "$path" >&2; full=true
         fi
@@ -2651,7 +2910,6 @@ if [[ -n $change_base ]]; then
       fi
       for i in ${path_hit[$path]}; do
         affected[i]=true
-        if [[ $source_comment == true ]]; then comment_affected[i]=true; fi
       done
     done
     if [[ $full == true ]]; then
@@ -2660,13 +2918,15 @@ if [[ -n $change_base ]]; then
       done
     elif [[ $text_only != true ]]; then
       export VGS_VALIDATE_CHANGED="$paths_file"
-      smoke_scoped=true
-      smoke_table_reach
-    fi
-    if [[ $text_only == true && $comment_text == true ]]; then
-      export VGS_VALIDATE_CHANGED="$paths_file"
-      index_match row_index bin/lib/qml-library.js
-      comment_library_rows="$index_hits "
+      # D156 narrows only a selection whose reads all held: an unreadable
+      # restack reach, table reading or input keeps the full-area fallback.
+      if [[ $visual_class == true && -z $table_loads_fault ]]; then
+        visual_text=true
+        echo 'validate: selection=visual-text' >&2
+      else
+        smoke_scoped=true
+        smoke_table_reach
+      fi
     fi
   fi
 fi
@@ -2678,23 +2938,16 @@ if [[ $restack_scope == true ]]; then
       affected[i]="$restack_qml_reached"
     elif [[ -z ${restack_rows[$i]-} ]]; then
       affected[i]=false
-      comment_affected[i]=false
     fi
   done
 fi
 
-offline_row() { # AREA OWNER
-  case "$1" in qml|unit|nix|package) return 1 ;; esac
+offline_row() { # AREA OWNER COMMAND
+  case "$1" in
+    qml|nix|package) return 1 ;;
+    unit) [[ $3 == scripts/qml-unit.sh ]] || return 1 ;;
+  esac
   [[ $2 != network ]]
-}
-
-# The ordinary table reach also keeps offline readers that can observe
-# these bytes even when the source comment has no product behavior.
-comment_offline_reached() { # I AREA OWNER
-  local i="$1"
-  [[ $2 != repo ]] && offline_row "$2" "$3" || return 1
-  if [[ ${row_required[i]} == true || ( $full == true && ${row_harness[i]} != true ) ]]; then return 0; fi
-  [[ ${comment_affected[i]-} == true && ( $2 == cli || $2 == logic || $comment_library_rows == *" $i "* ) ]]
 }
 
 # The row records, which outlive the run that wrote them; what they let a
@@ -3106,7 +3359,7 @@ for i in "${!rows[@]}"; do
   IFS='|' read -r row_area label command inputs owner _ <<<"${rows[i]}"
   case "$area" in
     all) ;;
-    offline) offline_row "$row_area" "$owner" || continue ;;
+    offline) offline_row "$row_area" "$owner" "$command" || continue ;;
     *) [[ $area != "$row_area" ]] && continue ;;
   esac
   row_reached=true
@@ -3114,9 +3367,16 @@ for i in "${!rows[@]}"; do
     case "$command" in
       whitespace_check|md_refs_check|python3\ scripts/check-user-commands.py) ;;
       doc_limits_check) [[ ${affected[i]} == true ]] || row_reached=false ;;
-      python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py)
-        [[ $comment_text == true ]] || row_reached=false ;;
-      *) [[ $comment_text == true ]] && comment_offline_reached "$i" "$row_area" "$owner" || row_reached=false ;;
+      *) row_reached=false ;;
+    esac
+  elif [[ $visual_text == true ]]; then
+    case "$command" in
+      scripts/qml-unit.sh|python3\ scripts/check-user-commands.py|python3\ scripts/check-keyboard.py\ shell|python3\ scripts/check-pointer-cursor.py) ;;
+      *)
+        if ! offline_row "$row_area" "$owner" "$command" ||
+           [[ ${affected[i]} != true && ${row_required[i]} != true && $row_area != repo ]]; then
+          row_reached=false
+        fi ;;
     esac
   else
     [[ ${affected[i]} == true || ${row_required[i]} == true || $row_area == repo ]] || row_reached=false

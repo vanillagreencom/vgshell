@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Controls for scripts/main-run.sh, the runner of whole areas on main. It
 # starts no compositor and no shell: a scratch origin holds a stand-in
-# scripts/validate whose exit per area comes from a table this suite
-# writes, and a clone of it holds a copy of the runner, so the runner's
-# toplevel, worktree and record root all sit in this suite's scratch.
+# scripts/validate whose full-area exit comes from this suite's table and
+# whose change class comes from the real validator. A clone holds a copy
+# of the runner, keeping its toplevel, worktree and record root in scratch.
 # loads: scripts/nested-slot.sh -- the QML cancellation case copies the gate into scratch
 #
 # Cases: every area 0 is green and records last-green; one area 77 or 1 is
 # red, exits 1 and keeps last-green; a red run names exactly the landings
 # since the last green, one per issue identifier and one per commit with
-# none; a red run's summary, read from lines of the first batch's logs,
+# none; the red report marks the grouped landing with a styling commit
+# against its parent and includes the failed row; a red run's summary,
+# read from lines of the first batch's logs,
 # lists each row whose own verdict is not a pass, a failed row that
 # printed no FAIL line and an unmeasured smoke row with its status, and
 # no passing row whose control printed FAIL lines; the checkout's slot gate
@@ -37,9 +39,10 @@
 # substitution that must match once: a verdict that passes 77 turns the 77
 # case red, a verdict that ignores area exits turns the 1 case red, and a
 # landing reader that counts commits rather than identifiers turns the
-# naming case red, and a trigger that reads a run with no verdict turns the
-# unfinished case red, and a summary read from FAIL lines turns the
-# summary case red. A retention with no age cut, one that does not keep
+# naming case red, and an omitted landing class also turns that case red.
+# A trigger that reads a run with no verdict turns the unfinished case red,
+# and a summary read from FAIL lines turns the summary case red.
+# A retention with no age cut, one that does not keep
 # the last-green run or the newest run of an area set, one that judges a
 # symlink as a run, or one that does not read the ladder turns its
 # retention case red, and a root bound that accepts any root turns the
@@ -84,11 +87,18 @@ xenv=(env -i PATH="$PATH" HOME="$TMP_ROOT/home" LC_ALL=C
 g() { "${xenv[@]}" git "$@"; }
 mkdir -p "$TMP_ROOT/home"
 
-# The stand-in validate: `--full AREA`, exit from the table, one call line.
+# The fixture uses the real classifier. Full areas stay stand-ins so this
+# suite needs no Qt or graphics device.
 g init -q -b main "$TMP_ROOT/seed"
-mkdir -p "$TMP_ROOT/seed/scripts"
+mkdir -p "$TMP_ROOT/seed/scripts" "$TMP_ROOT/seed/bin/lib" "$TMP_ROOT/seed/shell/Ui"
+cp -- "$repo/scripts/validate" "$TMP_ROOT/seed/scripts/validate-classifier"
+cp -- "$repo/scripts/qml_source.py" "$TMP_ROOT/seed/scripts/"
+cp -- "$repo/bin/vgshell-scan" "$TMP_ROOT/seed/bin/"
+cp -- "$repo/bin/lib/dbus_wire.py" "$TMP_ROOT/seed/bin/lib/"
+printf 'import QtQuick as Quick\n\nQuick.Rectangle {\n    radius: 4\n}\n' >"$TMP_ROOT/seed/shell/Ui/TestCard.qml"
 cat >"$TMP_ROOT/seed/scripts/validate" <<'EOF'
 #!/usr/bin/env bash
+if [[ $1 == --change-class ]]; then exec scripts/validate-classifier "$@"; fi
 area="$2"
 rc="$(awk -v a="$area" '$1 == a { rc = $2 } END { print rc }' "$MAIN_RUN_TEST_TABLE")"
 printf 'area=%s args=%s slot=%s\n' "$area" "$*" "${MAIN_RUN_TEST_SLOT:-0}" >>"$MAIN_RUN_TEST_CALLS"
@@ -110,7 +120,7 @@ echo "validate: selected=1 area=$area secs=0"
 exit "${rc:-0}"
 EOF
 chmod +x "$TMP_ROOT/seed/scripts/validate"
-g -C "$TMP_ROOT/seed" add scripts/validate
+g -C "$TMP_ROOT/seed" add scripts bin shell
 g -C "$TMP_ROOT/seed" commit -q -m 'chore(VGS-0): seed'
 g clone -q --bare "$TMP_ROOT/seed" "$TMP_ROOT/origin.git"
 g clone -q "$TMP_ROOT/origin.git" "$clone"
@@ -217,24 +227,36 @@ case_red() {
   [[ ${#problems[@]} -eq 0 ]]
 }
 
-# The landings a red run names after a green: two commits of VGS-11 are one
-# landing, the commit with no identifier is its own.
+# case_naming NAME RADIUS: a styling commit followed by an ordinary commit
+# of the same issue still marks the grouped landing. Empty commits after
+# the styling edit distinguish parent comparisons from last-green ones.
 case_naming() {
   problems=()
-  local root="$records/r-naming" text want got
-  areas 'unit 0'
-  main --root "$root" unit
+  local root="$records/$1" text want got latest
+  areas 'unit 0' 'qml 0'
+  main --root "$root" unit qml
   [[ $status -eq 0 ]] || { problems+=("green-first exit=$status"); return 1; }
+  printf 'import QtQuick as Quick\n\nQuick.Rectangle {\n    radius: %s\n}\n' "$2" >"$TMP_ROOT/pusher/shell/Ui/TestCard.qml"
+  g -C "$TMP_ROOT/pusher" add shell/Ui/TestCard.qml
   land "feat(VGS-11): first" "fix(VGS-11): second" "docs: no identifier" "feat(VGS-12): third"
-  areas 'unit 1'
+  latest="$(g -C "$TMP_ROOT/pusher" rev-parse HEAD~2)" || { problems+=(commit=missing); return 1; }
+  areas 'unit 0' 'qml 1'
   sleep 1 # the run directory is named by the second it started
-  main --root "$root" unit
+  main --root "$root" unit qml
   [[ $status -eq 1 ]] || problems+=("exit=$status")
   text="$(result "$root")" || { problems+=(result=missing); return 1; }
+  [[ $(<"$calls") == $'area=unit args=--full unit slot=0\narea=qml args=--full qml slot=1' ]] || problems+=(full-areas=missing)
+  [[ $text == *$'\n  | validate: secs=0 exit=1 row=stand-in qml\n'* ]] || problems+=(failed-row=missing)
+  [[ $text == *$'\nresult=red' ]] || problems+=(result=not-red)
   got="$(grep '^landing=' <<<"$text" | cut -d' ' -f1 | tr '\n' ' ')" || true
   want='landing=VGS-12 landing=none landing=VGS-11 '
   [[ $got == "$want" ]] || problems+=("landings=[$got]")
   [[ $text == *$'\nlandings since the last green '* ]] || problems+=(heading=missing)
+  if ! got="$(grep '^landing=.* validation-class=' <<<"$text")"; then
+    problems+=(marker=missing)
+  elif [[ $got != "landing=VGS-11 commit=${latest:0:12} validation-class=visual-text fix(VGS-11): second" ]]; then
+    problems+=("markers=[$got]")
+  fi
   [[ ${#problems[@]} -eq 0 ]]
 }
 
@@ -321,7 +343,11 @@ case_concurrent_paths() {
 if case_concurrent_paths; then ok "distinct result roots with the same name have separate worktrees"; else fail "concurrent paths: ${problems[*]}"; fi
 if case_red "$records/r-77" qml 77; then ok "an area exiting 77 is red and keeps last-green"; else fail "77: ${problems[*]}"; fi
 if case_red "$records/r-1" unit 1; then ok "an area exiting 1 is red and keeps last-green"; else fail "1: ${problems[*]}"; fi
-if case_naming; then ok "a red run names one landing per identifier since the last green"; else fail "naming: ${problems[*]}"; fi
+if case_naming r-naming 8; then
+  ok "a full red batch reports its failed row and marks the grouped visual-text landing"
+else
+  fail "naming: ${problems[*]}"
+fi
 
 # Lines copied from the first batch, run 20261111T163144Z on 2091a4e90:
 # its unit.log and qml.log. Keys labels and bluetooth passed while their
@@ -873,7 +899,9 @@ control "77 counted as a pass" '[[ $rc -eq 0 ]] || verdict=red' '[[ $rc -eq 0 ||
   case_red "$records/c-77" qml 77
 control "a verdict that ignores area exits" '[[ $rc -eq 0 ]] || verdict=red' ': || verdict=red' \
   case_red "$records/c-1" unit 1
-control "commits counted as landings" '[[ -z ${seen[$id]-} ]] || continue' ':' case_naming
+control "commits counted as landings" '[[ -z ${seen[$key]-} ]] || continue' ':' case_naming c-naming 12
+control "a landing class omitted" '[[ -n $worktree && ${classes[$key]-} != visual-text ]]' 'false' \
+  --problem marker=missing case_naming c-class-report 16
 control "a worktree name copied from the record root" \
   'wt="$(mktemp -d "$wt_parent/mainrunXXXXXX")" || not_run worktree-failed' \
   'wt="$wt_parent/main-run-$(basename -- "$root")"' case_worktree_path

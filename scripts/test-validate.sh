@@ -265,9 +265,9 @@ row "product boot selects smoke without harness controls" "$d" 0 "" \
 
 "${base_env[@]}" git -C "$d" restore --worktree -- "$product_panel"
 plant "$d/$product_panel" '// An ordinary comment.' $'/* An ordinary comment\n       on two lines. */'
-row "unreached source comments select text, keyboard and pointer checks" "$d" 0 "" \
+row "unreached source comments select offline checks and QML units" "$d" 0 "" \
   whitespace_check md_refs_check 'python3 scripts/check-user-commands.py' \
-  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh' \
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh' \
   '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' '!node scripts/check-comment-library.js'
 test_area=qml
 row "explicit QML keeps ordinary source comment reach" "$d" 0 "" 'scripts/qml-smoke.sh'
@@ -279,9 +279,9 @@ row "raw CLI and logic readers keep ordinary source comment reach" "$d" 0 "" \
   'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
   '!node scripts/check-comment-unrelated.js' '!node scripts/check-comment-library.js' '!scripts/qml-smoke.sh' '!validate: load-unread'
 test_area=all
-row "raw comment readers do not select the nested or unit runners" "$d" 0 "" \
+row "raw comment readers select QML units without nested smoke" "$d" 0 "" \
   'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' \
-  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' '!scripts/qml-unit.sh'
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh'
 "${base_env[@]}" git -C "$d" restore --worktree -- "$raw_source"
 
 printf '\nInstructions only.\n' >>"$d/shell/plugins/vgs.ai-usage/README.md"
@@ -515,6 +515,113 @@ for i in "${!smoke_cases[@]}"; do
     fail "$name: exit=$status plan=$plan"; sed 's/^/        /' "$tmp/smoke-rows.err"
   fi
 done
+
+# A shared view can qualify on complete visual operands: literals, and a
+# token swapped for another of its group. A reached nested row, which
+# would check that view, remains in the main area's full plan. The token
+# table is the shipped one, read through its owner.
+d="$tmp/visual-text"; smoke_fixture "$d" table-owned
+panel=shell/plugins/acme.launcher/Panel.qml
+mkdir -p "$d/shell/Commons"
+cp -- "$repo/shell/Commons/Tokens.js" "$repo/shell/Commons/ThemeLogic.js" "$repo/shell/Commons/Glass.js" "$d/shell/Commons/"
+cp -- "$repo/bin/lib/qml-library.js" "$d/bin/lib/"
+cp -- "$repo/scripts/check-design-tokens.py" "$d/scripts/"
+printf 'module qs.Commons\nsingleton Theme 1.0 Theme.qml\n' >"$d/shell/Commons/qmldir"
+printf 'pragma Singleton\nimport Quickshell\n\nSingleton {\n    readonly property var radius: ({})\n}\n' >"$d/shell/Commons/Theme.qml"
+cat >"$d/$panel" <<'QML'
+import QtQuick
+import qs.Commons
+
+Rectangle {
+    id: card
+    border.color: Theme.color.border
+    radius: Theme.radius.sm
+    z: Theme.space.xs
+    width: 30
+        + card.border.width
+    implicitHeight: card.width + 12
+
+    Text {
+        text: "Before"
+    }
+
+    property string templateContents: `
+        radius: 40
+    `
+    onWidthChanged: {
+        text: "Handler";
+    }
+}
+QML
+commit "$d" view
+cp -a -- "$d" "$tmp/visual-restack"
+test_area=all test_args=(--changed HEAD --list)
+plant "$d/$panel" 'Theme.radius.sm' 'Theme.radius.md'
+plant "$d/$panel" 'text: "Before"' 'text: "After"'
+row "a token swap and displayed text select offline checks and QML units" "$d" 0 "" \
+  'validate: selection=visual-text' whitespace_check md_refs_check scripts/qml-unit.sh \
+  '!scripts/qml-smoke.sh' '!scripts/test-qml-unit.sh'
+test_area=offline
+row "the offline area includes QML units for a styling diff" "$d" 0 "" \
+  scripts/qml-unit.sh '!scripts/qml-smoke.sh' '!scripts/test-qml-unit.sh'
+test_args=(--full --list)
+row "the full offline area includes QML units" "$d" 0 "" scripts/qml-unit.sh '!scripts/qml-smoke.sh'
+test_area=qml
+row "the full batch area keeps the nested smoke runner" "$d" 0 "" scripts/qml-smoke.sh
+test_area=all test_args=(--changed HEAD --list)
+printf 'different test input\n' >"$d/scripts/fixtures/vpn/details.txt"
+row "a styling diff mixed with a text fixture retains ordinary input reach" "$d" 0 "" \
+  "scripts/qml-smoke.sh --rows $smoke_core,launcher,vpn,$smoke_tail" '!validate: selection=visual-text'
+"${base_env[@]}" git -C "$d" restore --worktree -- "$panel" scripts/fixtures/vpn/details.txt
+for spec in 'computed binding|card.width + 12|card.width + 16' \
+            'multiline binding operand|width: 30|width: 32' \
+            'multiline template contents|radius: 40|radius: 80' \
+            'JavaScript handler label|"Handler"|"New handler"' \
+            'token path the table lacks|Theme.radius.sm|Theme.radius.huge' \
+            'token from another group|Theme.radius.sm|Theme.space.sm' \
+            'token of a property outside the visual set|Theme.space.xs|Theme.space.sm'; do
+  IFS='|' read -r kind old new <<<"$spec"
+  plant "$d/$panel" "$old" "$new"
+  row "a changed $kind selects the nested readers" "$d" 0 "" \
+    "scripts/qml-smoke.sh --rows $smoke_core,launcher,$smoke_tail"
+  "${base_env[@]}" git -C "$d" restore --worktree -- "$panel"
+done
+
+# A qmldir can give a local type a standard visual name. Its value may
+# have arbitrary behavior even though the changed line looks like styling.
+printf 'Rectangle 1.0 Custom.qml\n' >"$d/${panel%/*}/qmldir"
+printf 'import QtQuick\nItem { property int radius: 0 }\n' >"$d/${panel%/*}/Custom.qml"
+commit "$d" shadow-type
+plant "$d/$panel" 'Theme.radius.sm' 'Theme.radius.md'
+row "a locally named visual type retains ordinary input reach" "$d" 0 "" \
+  "scripts/qml-smoke.sh --rows $smoke_core,launcher,$smoke_tail"
+
+# A restack whose reach cannot be read, here through an untraced smoke
+# row, keeps the full area even though the diff qualifies on its own.
+d="$tmp/visual-restack"
+printf '# loads: absent -- the row has no readable input set\n' >>"$d/scripts/smoke/rows/other.sh"
+commit "$d" untraced
+validated="$("${base_env[@]}" git -C "$d" rev-parse HEAD)"
+"${base_env[@]}" git -C "$d" checkout -q trunk
+printf '# Incoming\n' >"$d/docs/incoming.md"
+commit "$d" main
+"${base_env[@]}" git -C "$d" update-ref refs/remotes/origin/trunk HEAD
+"${base_env[@]}" git -C "$d" checkout -q feature
+"${base_env[@]}" git -C "$d" rebase -q trunk
+plant "$d/$panel" 'Theme.radius.sm' 'Theme.radius.md'
+test_args=(--changed "$validated" --list)
+row_re "a styling diff with an unreadable restack reach selects the full area" "$d" 0 "" \
+  'validate: selection=full reason=diff-unreadable' '%^scripts/qml-smoke[.]sh( --rows .*)?$' '!validate: selection=visual-text'
+test_args=(--changed HEAD --list)
+
+# Instruction Markdown under shell/ is no product input.
+d="$tmp/instructions"; fresh "$d"
+mkdir -p "$d/shell/Ui"
+printf '# Ui\n' >"$d/shell/Ui/AGENTS.md"
+commit "$d" instructions
+printf '\nA rule.\n' >>"$d/shell/Ui/AGENTS.md"
+row "instruction Markdown under shell selects text checks" "$d" 0 "" \
+  whitespace_check md_refs_check '!scripts/qml-unit.sh' '!scripts/qml-smoke.sh'
 
 # Probe-local edits reach the direct caller and its state producer, a
 # sourced shell helper, and a first-hop Python caller, but not the

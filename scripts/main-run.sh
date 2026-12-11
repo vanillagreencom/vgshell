@@ -33,7 +33,8 @@
 #        qml-smoke's `qml-smoke: row-result` lines whose status is not ok>
 #   finished=<UTC time>
 #   landings since the last green <sha>:    (red only)
-#   landing=<id> commit=<sha> <subject>     (one line each, newest first)
+#   landing=<id> commit=<sha> [validation-class=<class>] <subject>
+#       (one line each, newest first)
 #   last-green=none                         (red, no green run recorded)
 #   result=green|red
 # A run that could not start writes `result=not-run cause=fetch-failed` or
@@ -85,6 +86,9 @@
 # their subject's scope, `area(VGS-12): summary`, which every vgs commit
 # carries; a commit with none is a landing alone. A lane that lands one
 # issue in two pushes counts once, which can only delay a batch.
+# The red report asks the batch revision's scripts/validate to classify
+# each commit against its parent. A landing is marked visual-text when
+# any commit qualifies, or unavailable if a read failed and none qualify.
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -148,21 +152,43 @@ if [[ $due -eq 0 ]]; then
 fi
 mkdir -p -- "$root"
 
-# landings FROM TO: one line per landing in FROM..TO, newest first.
+# landings FROM TO [WORKTREE]: one line per landing, with classes for reports.
 landings() {
-  local log sha subject id
-  local -A seen=()
-  log="$(git -C "$checkout" log --no-merges --format='%H %s' "$1..$2")" || return 1
+  local worktree="${3-}" log sha parent subject id key class index
+  local -A seen=() classes=()
+  local -a keys=() commits=() subjects=()
+  log="$(git -C "$checkout" log --no-merges --format='%H%x1f%P%x1f%s' "$1..$2")" || return 1
   [[ -n $log ]] || return 0
-  while IFS=' ' read -r sha subject; do
-    id=none
+  # The non-whitespace separator keeps a root commit's parent field empty.
+  while IFS=$' \x1f' read -r sha parent subject; do
+    key="$sha"
     if [[ $subject =~ ^[a-z]+\(([A-Z]+-[0-9]+)\) ]]; then
-      id="${BASH_REMATCH[1]}"
-      [[ -z ${seen[$id]-} ]] || continue
-      seen[$id]=1
+      key="${BASH_REMATCH[1]}"
     fi
-    printf 'landing=%s commit=%s %s\n' "$id" "${sha:0:12}" "$subject"
+    if [[ -n $worktree && ${classes[$key]-} != visual-text ]]; then
+      class=unavailable
+      if [[ -n $parent ]]; then
+        class="$(cd -- "$worktree" && scripts/validate --change-class "$parent" "$sha")" || class=unavailable
+      fi
+      case "$class" in
+        visual-text) classes[$key]=visual-text ;;
+        ordinary) ;;
+        *) classes[$key]=unavailable ;;
+      esac
+    fi
+    [[ -z ${seen[$key]-} ]] || continue
+    seen[$key]=1
+    keys+=("$key")
+    commits+=("$sha")
+    subjects+=("$subject")
   done <<<"$log"
+  for index in "${!keys[@]}"; do
+    id="${keys[index]}"
+    sha="${commits[index]}"
+    class="${classes[$id]-}"
+    [[ $id != "$sha" ]] || id=none
+    printf 'landing=%s commit=%s%s %s\n' "$id" "${sha:0:12}" "${class:+ validation-class=$class}" "${subjects[index]}"
+  done
 }
 
 # The newest run directory that reached a verdict, or nothing. A result
@@ -465,7 +491,7 @@ verdict=green
   elif [[ -s $root/last-green ]]; then
     last="$(<"$root/last-green")"
     echo "landings since the last green $last:"
-    landings "$last" "$sha" || echo "landings=unreadable from=$last"
+    landings "$last" "$sha" "$wt" || echo "landings=unreadable from=$last"
   else
     echo 'last-green=none'
   fi
