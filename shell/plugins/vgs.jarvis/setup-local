@@ -9,7 +9,8 @@ run, in declaration order. The TUI calls `plan [TIER]` for its header line
 and question, `release VGSHELL` to have Jarvis close its local voice, then
 `install [TIER]`; with no tier it installs the pick. The service calls `status`,
 which emits one status value for localRuntime, and `update` after releasing
-the voice when that status reports changed package lists. `probe` runs only
+the voice when that status asks for one; an update stops at
+UPDATE_DEADLINE. `probe` runs only
 inside a network namespace. Exit 77 means
 unavailable, never ready; 69 is a refusal before anything ran, whose sentence
 names the step the user takes first. No audio device or host setting is
@@ -74,6 +75,15 @@ MEDIUM_THREADS = 32
 # requirement scan starts both; an install holds it for its whole download,
 # so a second install still ends busy. The bound is chosen, not measured.
 LOCK_WAIT = 30
+# How long an in-place update runs before it stops with cause timeout, in
+# seconds. It runs with no window the user can close, so a child that never
+# exits would hold local-setup.lock, which a setup window then finds busy,
+# and keep the Voice step saying the update runs, with no Set up local voice
+# offered. The update removed the ready marker before its first child, so
+# the voice stays off after a timeout until a setup or the update's one
+# more run. It syncs the changed packages, downloading what uv's cache
+# lacks, and probes the tier once. The bound is chosen, not measured.
+UPDATE_DEADLINE = 1800
 LOCKS = ("requirements-local.lock", "requirements-local-cpu.lock")
 # VGS-2884 changed both locks in bed9af95f. The combined v1/v2 identity
 # can authorize an update only if it matches one of the published pairs.
@@ -96,6 +106,18 @@ CLONE_PROVIDER = "cuda"
 REFERENCE = "voice-reference.wav"
 CLONE_MARKER = "clone-ready.json"
 CLONE_LOCK = "clone-setup.lock"
+# A version 1 clone marker bound the shipped requirements-local.lock and
+# requirements-clone.lock, so a change to either read as a damaged clone.
+# These are the SHA-256 pairs of those files ever shipped beside it
+# (451f93689 up to bed9af95f, and bed9af95f on); its migration accepts
+# only these.
+CLONE_V1_NAMES = ("requirements-local.lock", "requirements-clone.lock")
+CLONE_V1_LOCKS = (
+    ("8331d06c9e895b04aa4ddd0e80c78427bf2b889e334ff1e67bcb5569717ef6e5",
+     "a6afa6d2ad875f41284bf0d252f22368d0dfa57f775837f2dfc49da2a439a1f1"),
+    ("a70d9d488b692dfd44584538d11503e6089a21bc87e749cfaacea1846bf80e41",
+     "a6afa6d2ad875f41284bf0d252f22368d0dfa57f775837f2dfc49da2a439a1f1"),
+)
 # The reference: mono s16 at the speech encoder's 24000 Hz. VGS-1384's
 # reference was 8.54 s; the TUI records 10 s. Shorter than 5 s leaves the
 # encoder little of the voice, longer than 15 s is not what the TUI records.
@@ -148,16 +170,32 @@ class ChildFailed(SystemExit):
     """A child's nonzero exit, apart from a cancel's; the process exits with it."""
 
 
+class TimedOut(SystemExit):
+    """An update that ran past UPDATE_DEADLINE; the process exits 1 with it.
+    As a SystemExit, no handler of ordinary errors can take it."""
+
+
+def timed_out(*_):
+    raise TimedOut(1)
+
+
 def command(argv, data, offline=False, stderr=None, stdout=None, log=None):
     """Preserve every child failure, including unavailable evidence.
 
     With LOG, the child's stderr reaches the screen as it comes and each of
     its whole lines the log too, a progress meter's carriage-return redraws
     cut to the last, so the log the failure names holds the child's cause.
+    On either path an exception raised while the child runs, such as
+    UPDATE_DEADLINE's, kills the child before it propagates.
     """
     if log is None:
-        result = subprocess.run(argv, env=environment(data, offline), stderr=stderr, stdout=stdout, check=False)
-        returncode = result.returncode
+        with subprocess.Popen(argv, env=environment(data, offline), stderr=stderr, stdout=stdout) as child:
+            try:
+                child.wait()
+            except BaseException:
+                child.kill()
+                raise
+        returncode = child.returncode
     else:
         with log.open("ab") as copy, subprocess.Popen(argv, env=environment(data, offline), stderr=subprocess.PIPE,
                                                       stdout=stdout) as child:
@@ -418,9 +456,10 @@ def identity(judge, tier, data, locks=None, legacy=0):
     return dict(record, inputs=digests[locks], locks=list(locks))
 
 
-def installed(judge, inputs, hashed_files, runtime, lock_pairs=None):
+def installed(judge, inputs, hashed_files, runtime, lock_pairs=None, names=LOCKS):
     """The digest of INPUTS, each (name, path) of HASHED_FILES, every
-    installed file of the environment RUNTIME and its resolved interpreter."""
+    installed file of the environment RUNTIME and its resolved interpreter;
+    with LOCK_PAIRS, one digest for each pair of hashes of the files NAMES."""
     files = sorted(path for path in runtime.rglob("*")
                    if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc")
     if not files or not (runtime / "bin/python").is_file():
@@ -429,7 +468,7 @@ def installed(judge, inputs, hashed_files, runtime, lock_pairs=None):
     digests = {}
     for pair in ((),) if lock_pairs is None else lock_pairs:
         digest = hashlib.sha256(base)
-        for name, hashed in zip(LOCKS, pair):
+        for name, hashed in zip(names, pair):
             digest.update(name.encode() + b"\0" + hashed.encode() + b"\0")
         digests[pair] = digest
     for name, path in hashed_files + [
@@ -574,16 +613,19 @@ def room(data, need, advice):
 # links that log.
 FAILED = "local-setup-failed.json"
 # The record of the last in-place update of the ready tier that did not
-# finish, in the same shape. An update and a tier setup are separate
-# attempts, so neither replaces the other's record. It stands until an
-# update finishes or a setup replaces the installation it updated, and
-# while it stands no update starts.
+# finish, in the same shape with `retry`. An update and a tier setup are
+# separate attempts, so neither replaces the other's record. It stands
+# until an update finishes or a setup replaces the installation it
+# updated, and while it stands no update starts, except the one more run
+# `retry` allows: the package lists' key of an update that a logout, a
+# shell exit or UPDATE_DEADLINE stopped, and that was its first run for
+# that key; else null.
 UPDATE_FAILED = "local-update-failed.json"
 # The setup window's log: its keyed lines, the children's error lines and
 # the probe's engine output, the one log every failure names.
 LOG = "setup-local.log"
 BACK = "Close this window, then press Set up local voice on the Setup tab of the Jarvis page."
-FAILURE_CAUSES = ("busy", "download", "disk", "probe", "unavailable", "refused", "cancelled", "other")
+FAILURE_CAUSES = ("busy", "download", "disk", "probe", "unavailable", "refused", "cancelled", "timeout", "other")
 # curl's exit for a failed write of the received data.
 CURL_WRITE_ERROR = 23
 DISK_FULL = "Local voice setup did not finish: the disk is full. Free some space, then press Set up local voice again."
@@ -598,6 +640,8 @@ FAILURE_WORDS = {
 
 def failure_cause(error, stage):
     """The cause of ERROR, an install's, raised at STAGE, its last step."""
+    if isinstance(error, TimedOut):
+        return "timeout"
     if isinstance(error, SystemExit) and error.code in (129, 143):
         return "cancelled"
     if isinstance(error, OSError) and error.errno == errno.ENOSPC:
@@ -642,10 +686,10 @@ def install(judge, state, data, tier, reading, progress, update=False):
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with exclusive(state / "local-setup.lock"), update_failure(state, progress):
         if update:
-            tier = update_target(judge, state, data)
+            tier, retry = update_target(judge, state, data)
             if tier is None:
                 return
-            progress["update"] = tier
+            progress.update(update=tier, retry=retry)
         value = judge.manifest(HERE / "artifacts.json")
         if tier not in value["tiers"]:
             raise ValueError(f"tier=unknown tier={tier}\n"
@@ -686,7 +730,7 @@ def install(judge, state, data, tier, reading, progress, update=False):
         marker = state / "local-ready.json"
         if update:
             # A killed process cannot report its cause after changing files.
-            record_update_failure(state, tier, "cancelled")
+            record_update_failure(state, tier, "cancelled", retry)
             progress["changing"] = True
         else:
             # The installation the update record names goes now.
@@ -808,7 +852,7 @@ def checked_marker(judge, marker, data):
 
 def failed_record(judge, state, name=FAILED):
     """The record NAME, FAILED or UPDATE_FAILED, with `text` as the Voice
-    step reads it, or None for none."""
+    step reads it and an update's `retry`, or None for none."""
     try:
         value = json.loads((state / name).read_text())
     except (OSError, ValueError):
@@ -818,27 +862,41 @@ def failed_record(judge, state, name=FAILED):
         return None
     record = {"cause": value["cause"], "tier": value["tier"], "log": value["log"]}
     if name == UPDATE_FAILED:
-        return dict(record, text="Local voice update failed")
+        if "retry" not in value:
+            # D107: a record written before `retry` came from an update's
+            # first run, so a stopped one may run once more.
+            value["retry"] = " ".join(lock_hashes(judge)) if value["cause"] == "cancelled" else None
+            publish(state / name, dict(record, retry=value["retry"]))
+        if value["retry"] is not None and not isinstance(value["retry"], str):
+            return None
+        return dict(record, retry=value["retry"], text="Local voice update failed")
     tiers = judge.manifest(HERE / "artifacts.json")["tiers"]
     # A tier the manifest retired since is named as the user chose it.
     shown_name = tiers[value["tier"]]["name"] if value["tier"] in tiers else value["tier"]
     return dict(record, text=shown_name + " is not set up")
 
 
-def record_update_failure(state, tier, cause):
-    publish(state / UPDATE_FAILED, {"cause": cause, "tier": tier, "log": str(state / LOG)})
+def record_update_failure(state, tier, cause, retry=None):
+    publish(state / UPDATE_FAILED, {"cause": cause, "tier": tier, "log": str(state / LOG), "retry": retry})
 
 
 def update_target(judge, state, data):
-    """The ready tier whose package lists changed, unless an update of it
-    failed since its setup; else None."""
-    if failed_record(judge, state, UPDATE_FAILED) is not None:
-        return None
+    """The tier to update and the key a stop of this run allows one more
+    run for, None when this run is that one: the tier of a stopped update
+    whose record allows one more run, else the ready tier whose package
+    lists changed while no update record stands; else (None, None). The
+    probe and the verifier judge a stopped update's installation."""
+    record = failed_record(judge, state, UPDATE_FAILED)
+    key = " ".join(lock_hashes(judge))
+    if record is not None:
+        if record["retry"] is None:
+            return None, None
+        return record["tier"], None if record["retry"] == key else key
     try:
         saved, _, update = checked_marker(judge, state / "local-ready.json", data)
-        return saved["tier"] if update else None
+        return (saved["tier"], update) if update else (None, None)
     except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
-        return None
+        return None, None
 
 
 @contextmanager
@@ -851,8 +909,12 @@ def update_failure(state, progress):
         # A cancel before the first change leaves the installation as it
         # was, so the next status read asks for the update again.
         if "update" in progress and (cause != "cancelled" or "changing" in progress):
-            record_update_failure(state, progress["update"], cause)
+            record_update_failure(state, progress["update"], cause,
+                                  progress["retry"] if cause in ("cancelled", "timeout") else None)
         raise
+
+
+NEEDS_UPDATE = {"tone": "info", "text": "Needs an update", "action": False}
 
 
 def status(judge, state, data):
@@ -863,9 +925,11 @@ def status(judge, state, data):
     tier before it ready, and the Voice step judges which tier the user
     wants. The last update that did not finish rides as `updateFailure`
     beside any answer but a busy or ready one, and its words replace an
-    answer that asks for an update. `update`, the current package lists'
-    key, states that they changed since the ready tier was set up; the
-    service then runs `update`."""
+    answer that asks for an update. A record that allows one more run is
+    the exception: it answers Needs an update with no `updateFailure`.
+    `update`, the current package lists' key, states that they changed
+    since the ready tier was set up, or that a stopped update may run once
+    more; the service then runs `update`."""
     report = {"tone": "warning", "text": "Not set up", "action": True}
     marker = state / "local-ready.json"
     if not state.is_dir():
@@ -876,6 +940,8 @@ def status(judge, state, data):
         failure = failed_record(judge, state)
         update_failure = failed_record(judge, state, UPDATE_FAILED)
         beside = {} if failure is None else {"failure": failure}
+        if update_failure is not None and update_failure["retry"] is not None:
+            return dict(NEEDS_UPDATE, update=" ".join(lock_hashes(judge)), **beside)
         if failure is not None:
             report = {"tone": "warning", "text": failure["text"], "action": True, "failure": failure}
         if update_failure is not None:
@@ -887,7 +953,7 @@ def status(judge, state, data):
             if update is not None:
                 if update_failure is not None:
                     return report
-                return dict({"tone": "info", "text": "Needs an update", "action": False, "update": update}, **beside)
+                return dict(NEEDS_UPDATE, update=update, **beside)
             if converted:
                 publish(marker, ready_marker)
             return dict({"tone": "ok", "text": "Ready: " + ready_marker["tier"], "action": False}, **beside)
@@ -958,17 +1024,26 @@ def clone_requirements(root):
     return path
 
 
-def clone_identity(judge, value, data, recording):
-    """Bind the clone marker to the cloned voice's selected files, its two
-    locks, its installed environment and the RECORDING its probe spoke in."""
+def clone_identity(judge, value, data, recording, legacy=False):
+    """Bind the clone marker to the cloned voice's selected files, the
+    package list its environment was synced from, its installed environment
+    and the RECORDING its probe spoke in. The shipped package lists are not
+    bound: the clone keeps what its probe passed until its next setup, so a
+    change to them is no damage while the runtime versions the manifest
+    accepts hold. LEGACY asks for the version 1 records the
+    migration accepts."""
     row = clone_row(value)
     inputs = {key: row[key] for key in ("id", "baseUrl", "directory", "files")}
-    locks = [
-        ("requirements-local.lock", HERE / "requirements-local.lock"),
-        ("requirements-clone.lock", HERE / "requirements-clone.lock"),
-    ]
-    return {"schemaVersion": 1, "data": str(data.resolve()), "reference": judge.sha256(recording),
-            "inputs": installed(judge, inputs, locks, data / CLONE / "venv")}
+    record = {"data": str(data.resolve()), "reference": judge.sha256(recording)}
+    if legacy:
+        digests = installed(judge, inputs, [], data / CLONE / "venv", CLONE_V1_LOCKS, CLONE_V1_NAMES)
+        return [dict(record, schemaVersion=1, inputs=digest) for digest in digests.values()]
+    # The versions the artifact judge accepts: a change of them can make
+    # the installed clone one its next probe refuses, unlike a hash-only
+    # change of a list, so any change asks for setup again.
+    inputs["runtimes"] = {name: value["runtimes"][name]["versions"] for name in judge.runtimes(value, [row])}
+    synced = [(CLONE + "/requirements-clone.lock", data / CLONE / "requirements-clone.lock")]
+    return dict(record, schemaVersion=2, inputs=installed(judge, inputs, synced, data / CLONE / "venv"))
 
 
 def recorded(state):
@@ -1133,10 +1208,17 @@ def clone_status(judge, state, data, tier):
         try:
             saved = json.loads(marker.read_text())
             judge.validate_memory(saved["memory"], CLONE_PROVIDER)
-            if {key: item for key, item in saved.items() if key != "memory"} != clone_identity(
-                    judge, value, data, state / REFERENCE):
+            record = {key: item for key, item in saved.items() if key != "memory"}
+            current = clone_identity(judge, value, data, state / REFERENCE)
+            # D107: an intact version 1 marker becomes the current record.
+            converted = (record != current and type(record.get("schemaVersion")) is int
+                         and record["schemaVersion"] == 1
+                         and record in clone_identity(judge, value, data, state / REFERENCE, legacy=True))
+            if record != current and not converted:
                 raise ValueError("marker=stale")
             judge.verify(value, data / CLONE / "models", [clone_row(value)])
+            if converted:
+                publish(marker, dict(current, memory=saved["memory"]))
         except (ValueError, KeyError, TypeError, OSError, judge.Unavailable):
             return report("warning", "Setup needs verification")
         if not tier:
@@ -1182,9 +1264,14 @@ def main():
         return
     if args.verb == "update":
         progress = {"stage": "start"}
+        # A child that outlives the deadline is killed where it is waited
+        # for (command), and the record names the timeout.
+        signal.signal(signal.SIGALRM, timed_out)
+        signal.setitimer(signal.ITIMER_REAL, UPDATE_DEADLINE)
         try:
             install(judge, state, data, None, None, progress, update=True)
         except BaseException as error:
+            signal.setitimer(signal.ITIMER_REAL, 0)
             # The service reads this line for the update's cause, including
             # a failure the record could not hold: a busy lock, which ends
             # the run before its record, or a full disk, which refuses it.

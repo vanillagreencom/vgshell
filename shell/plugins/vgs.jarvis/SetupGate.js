@@ -518,6 +518,14 @@ var LOCAL_FAILURES = {
     cancelled: "The setup was cancelled: set it up again when you are ready",
     other: "The setup stopped before it finished: try again"
 };
+// The causes a failed in-place update words apart from a setup's
+// (setup-local local-update-failed.json): an update the user did not
+// start, which can also stop at its time limit.
+var UPDATE_FAILURES = {
+    cancelled: "The update was interrupted",
+    timeout: "The update took too long, so Jarvis stopped it",
+    other: "The update stopped before it finished"
+};
 var LOCAL_SETUP_INFO = "Setup downloads voice models that run on this computer, so your speech stays here.";
 var UPDATE_FAILED = "Local voice update failed";
 
@@ -551,7 +559,7 @@ function voiceStep(value, facts) {
     if (failed && (value.action === "setup" || value.tone === "ok" || facts.failure.update === true && value.tone === "info")) {
         if (facts.failure.update === true) {
             var cause = facts.failure.cause;
-            var detail = cause === "cancelled" ? "The update was interrupted" : cause === "other" ? "The update stopped before it finished"
+            var detail = Object.prototype.hasOwnProperty.call(UPDATE_FAILURES, cause) ? UPDATE_FAILURES[cause]
                 : Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, cause) ? LOCAL_FAILURES[cause] : LOCAL_FAILURES.other;
             var hint = facts.failure.log === undefined ? detail : detail + ". " + Commons.PageReference.fileReference("Open the setup log", facts.failure.log) + ".";
             return { tone: "warning", text: UPDATE_FAILED, action: "setup", info: LOCAL_SETUP_INFO, hint: hint };
@@ -608,7 +616,8 @@ function localUpdateAfterRead(state, reading, setup) {
 function localUpdateLine(line) {
     var match = /^jarvis-setup: update-failed=([a-z]+)(?: log=(.+))?$/.exec(line);
     if (match === null) return null;
-    var cause = Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, match[1]) ? match[1] : "other";
+    var cause = Object.prototype.hasOwnProperty.call(UPDATE_FAILURES, match[1])
+        || Object.prototype.hasOwnProperty.call(LOCAL_FAILURES, match[1]) ? match[1] : "other";
     return match[2] === undefined ? { cause: cause } : { cause: cause, log: match[2] };
 }
 

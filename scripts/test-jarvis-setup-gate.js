@@ -2540,6 +2540,7 @@ function verifyLocalUpdate(gate) {
     for (const [label, line, want] of [
         ["busy with its log", "jarvis-setup: update-failed=busy log=" + log, { cause: "busy", log }],
         ["disk with no log", "jarvis-setup: update-failed=disk", { cause: "disk" }],
+        ["a run past its time limit", "jarvis-setup: update-failed=timeout log=" + log, { cause: "timeout", log }],
         ["a cause the step does not word", "jarvis-setup: update-failed=planted log=" + log, { cause: "other", log }],
         ["the refusal line after it", "jarvis-setup: failed=setup=busy holder=1 program=jarvisd", null],
         ["an empty line", "", null]
@@ -2570,6 +2571,9 @@ function verifyLocalUpdate(gate) {
         assert.equal(judge.statusWrite(manifest, {}, "localRuntime", row).ok, true, label + ": the manifest judge accepts the row");
     }
     const failed = gate.voiceStep(value, facts(gate.localUpdateFailure(answer, { kind: "timed-out", key: "k1" }), false));
+    // An update stopped at its time limit says so, apart from a cause the step does not know.
+    const worded = cause => gate.voiceStep(value, facts(update(cause, { log }), false)).hint;
+    assert.notEqual(worded("timeout"), worded("planted"), "a timed-out update names its cause");
     assert.deepEqual([failed.tone, failed.action], ["warning", "setup"], "a failed update offers Set up local voice");
     const quiet = plain(gate.localVoiceStep(answer, "local", gate.voiceStep(value, facts(null, false))));
     assert.notEqual(quiet.text, gate.UPDATING_VOICE.text, "the Local voice row claims no update while none runs");

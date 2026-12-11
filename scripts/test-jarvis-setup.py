@@ -623,8 +623,8 @@ esac
         marker = (self.state / "local-ready.json").read_bytes()
         cases = (
             ("busy", ("LOCK_WAIT = 30\n", "LOCK_WAIT = 0.2\n"), True),
-            ("disk", ('def record_update_failure(state, tier, cause):\n',
-                      'def record_update_failure(state, tier, cause):\n'
+            ("disk", ('def record_update_failure(state, tier, cause, retry=None):\n',
+                      'def record_update_failure(state, tier, cause, retry=None):\n'
                       '    raise OSError(errno.ENOSPC, "planted")\n'), False),
         )
         for cause, (needle, replacement), hold in cases:
@@ -683,6 +683,114 @@ esac
         self.assertNotEqual(keys[0], keys[1])
         lock.write_bytes(original)
         self.ready()
+
+    def hung_update(self):
+        """Run an update whose package sync never exits. The stand-in holds
+        the update's output open, so the update returns only once the
+        stand-in has ended too."""
+        (self.commands / "uv").write_text("#!/bin/sh\nexec sleep 60\n")
+        try:
+            result = self.run_command("update")
+        finally:
+            shutil.copyfile(DOUBLE, self.commands / "uv")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        log = self.state / "setup-local.log"
+        self.assertIn(f"jarvis-setup: update-failed=timeout log={log}", result.stderr.splitlines())
+        return json.loads((self.state / "local-update-failed.json").read_text())
+
+    def test_hung_update_stops_at_its_deadline_and_runs_once_more(self):
+        self.install()
+        self.mutant("UPDATE_DEADLINE = 1800\n", "UPDATE_DEADLINE = 2\n")
+        log = str(self.state / "setup-local.log")
+        self.change_package_list()
+        key = self.report()["update"]
+        self.assertEqual(self.hung_update(), {"cause": "timeout", "tier": "small", "log": log, "retry": key})
+        self.assertEqual(self.report(), {"tone": "info", "text": "Needs an update", "action": False, "update": key})
+        self.assertEqual(self.run_command("update").returncode, 0)
+        self.ready()
+        # The one more run for the same package lists hangs too: it stays
+        # failed and offers Set up local voice.
+        self.change_package_list()
+        key = self.report()["update"]
+        self.assertEqual(self.hung_update()["retry"], key)
+        self.assertEqual(self.hung_update(), {"cause": "timeout", "tier": "small", "log": log, "retry": None})
+        report = self.report()
+        self.assertEqual([report["action"], report["updateFailure"]["cause"], "update" in report], [True, "timeout", False])
+
+    def test_hung_probe_is_killed_at_the_deadline(self):
+        # The update waits for its probe, so it returns within the
+        # harness's bound only once the stand-in probe has been killed.
+        self.install()
+        self.change_package_list()
+        self.mutant("UPDATE_DEADLINE = 1800\n", "UPDATE_DEADLINE = 2\n")
+        probe = self.root / "probe-standin.py"
+        probe.write_text("import time\ntime.sleep(60)\n")
+        self.config["entry_probe"] = str(probe)
+        self.write_config()
+        result = self.run_command("update")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(any(line.startswith("jarvis-setup: update-failed=timeout stage=probe ")
+                            for line in (self.state / "setup-local.log").read_text().splitlines()))
+
+    def stopped_update(self):
+        """Run an update and stop it mid-sync as a logout does; its exit code."""
+        started = self.root / "sync-started"
+        started.unlink(missing_ok=True)
+        (self.commands / "uv").write_text(f"#!/bin/sh\n: > {shlex.quote(str(started))}\nexec sleep 60\n")
+        child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "update"], env=self.env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 20
+            # The stand-in's own file says the sync has started.
+            while not started.exists():
+                self.assertIsNone(child.poll(), "the update ended before its sync")
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            child.send_signal(signal.SIGHUP)
+            child.communicate(timeout=20)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        shutil.copyfile(DOUBLE, self.commands / "uv")
+        return child.returncode
+
+    def test_update_stopped_after_a_change_runs_once_more(self):
+        self.install()
+        self.change_package_list()
+        key = self.report()["update"]
+        self.assertEqual(self.stopped_update(), 129)
+        # Each read asks for the update again and changes nothing.
+        record = (self.state / "local-update-failed.json").read_bytes()
+        for _ in range(2):
+            self.assertEqual(self.report(), {"tone": "info", "text": "Needs an update", "action": False, "update": key})
+            self.assertEqual((self.state / "local-update-failed.json").read_bytes(), record)
+        self.assertEqual(self.run_command("update").returncode, 0)
+        self.ready()
+        self.assertFalse((self.state / "local-update-failed.json").exists())
+        # The run once more for the same package lists, stopped too, stays
+        # failed and offers Set up local voice.
+        self.change_package_list()
+        key = self.report()["update"]
+        self.assertEqual(self.stopped_update(), 129)
+        self.assertEqual(self.report()["update"], key)
+        self.assertEqual(self.stopped_update(), 129)
+        report = self.report()
+        self.assertEqual([report["action"], report["updateFailure"]["cause"], "update" in report], [True, "cancelled", False])
+        self.reset_calls()
+        self.assertEqual(self.run_command("update").returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_update_record_without_retry_migrates(self):
+        self.install()
+        self.change_package_list()
+        key = self.report()["update"]
+        record, log = self.state / "local-update-failed.json", str(self.state / "setup-local.log")
+        for cause, retry in (("cancelled", key), ("download", None)):
+            with self.subTest(cause=cause):
+                record.write_text(json.dumps({"cause": cause, "tier": "small", "log": log}))
+                self.assertEqual(self.report().get("update"), retry)
+                self.assertEqual(json.loads(record.read_text()), {"cause": cause, "tier": "small", "log": log, "retry": retry})
 
     def test_install_reuses_verified_models_and_redownloads_only_corrupt_model(self):
         self.install()
@@ -2080,8 +2188,8 @@ else if (!["describe", "install"].includes(verb)) process.exitCode = 2;
         self.assertEqual(self.clone_status()["tone"], "ok")
         # Controls: each drops one rule; its defect then reads ready.
         for name, needle, replacement, plant, restore in [
-                ("row verifies", '            judge.verify(value, data / CLONE / "models", [clone_row(value)])\n        except',
-                 "        except", lambda: model.write_bytes(b"corrupt"), lambda: model.write_bytes(original)),
+                ("row verifies", '            judge.verify(value, data / CLONE / "models", [clone_row(value)])\n            if converted:',
+                 "            if converted:", lambda: model.write_bytes(b"corrupt"), lambda: model.write_bytes(original)),
                 ("recording mode", "stat.S_IMODE(info.st_mode) == 0o600 and ", "",
                  lambda: reference.chmod(0o644), lambda: reference.chmod(0o600))]:
             with self.subTest(control=name):
@@ -2116,6 +2224,71 @@ else if (!["describe", "install"].includes(verb)) process.exitCode = 2;
                 self.assertEqual(self.clone_status()["tierReady"], False)
         marker.unlink()
         self.assertEqual(self.clone_status()["tierReady"], False)
+
+    def test_package_list_change_leaves_the_cloned_voice_ready(self):
+        self.large()
+        self.assertEqual(self.clone_tui("clone-voice.sh", ["yes", "yes"]).returncode, 0)
+        marker = self.state / "clone-ready.json"
+        published = marker.read_bytes()
+        for name in ("requirements-local.lock", "requirements-clone.lock"):
+            lock = self.plugin / name
+            lock.write_bytes(lock.read_bytes() + b"\n# Updated packages\n")
+        self.assertEqual(self.clone_status()["tone"], "ok")
+        self.assertEqual(self.run_command("update").returncode, 0)
+        self.ready()
+        self.assertEqual(self.clone_status()["tone"], "ok")
+        self.assertEqual(marker.read_bytes(), published)
+        # A change of the runtime versions the manifest accepts can make the
+        # clone one its next probe refuses, so any change asks for setup again.
+        self.spec["runtimes"]["onnxruntime-gpu"]["versions"].append("1.31.0")
+        (self.plugin / "artifacts.json").write_text(json.dumps(self.spec))
+        self.assertEqual(self.clone_status(), {"tone": "warning", "text": "Setup needs verification", "action": "remove",
+                                               "recording": True, "tierReady": True})
+
+    def clone_v1_marker(self, memory, local_lock):
+        """The clone marker version 1 published, bound to requirements-local.lock's hash LOCAL_LOCK."""
+        row = next(a for a in self.spec["artifacts"] if a["id"] == "chatterbox")
+        inputs = {key: row[key] for key in ("id", "baseUrl", "directory", "files")}
+        venv = self.data / "clone/venv"
+        digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode() + b"\0")
+        shipped = hashlib.sha256((self.plugin / "requirements-clone.lock").read_bytes()).hexdigest()
+        entries = [("requirements-local.lock", local_lock), ("requirements-clone.lock", shipped)]
+        entries += [("venv/" + str(path.relative_to(venv)), hashlib.sha256(path.read_bytes()).hexdigest())
+                    for path in sorted(venv.rglob("*"))
+                    if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"]
+        for name, hashed in entries:
+            digest.update(name.encode() + b"\0" + hashed.encode() + b"\0")
+        digest.update(str((venv / "bin/python").resolve()).encode())
+        return {"schemaVersion": 1, "data": str(self.data.resolve()), "inputs": digest.hexdigest(), "memory": memory,
+                "reference": hashlib.sha256((self.state / "voice-reference.wav").read_bytes()).hexdigest()}
+
+    def test_version_1_clone_marker_migrates_in_place(self):
+        self.large()
+        self.assertEqual(self.clone_tui("clone-voice.sh", ["yes", "yes"]).returncode, 0)
+        marker = self.state / "clone-ready.json"
+        current = json.loads(marker.read_text())
+        # SHA-256 of requirements-local.lock before VGS-2884 (02adc4ab2).
+        old = self.clone_v1_marker(current["memory"], "8331d06c9e895b04aa4ddd0e80c78427bf2b889e334ff1e67bcb5569717ef6e5")
+        marker.write_text(json.dumps(old))
+        self.assertEqual(self.clone_status()["tone"], "ok")
+        self.assertEqual(json.loads(marker.read_text()), current)
+        # A second read publishes nothing: a publication replaces the file.
+        published = marker.stat().st_ino
+        self.assertEqual(self.clone_status()["tone"], "ok")
+        self.assertEqual(marker.stat().st_ino, published)
+        # Not ready, and left as planted: lists never shipped with version
+        # 1, and an environment changed since it was published.
+        installed = self.data / "clone/venv/installed"
+        for name, planted, changed in (("unshipped lists", self.clone_v1_marker(current["memory"], "0" * 64), False),
+                                       ("changed environment", old, True)):
+            with self.subTest(case=name):
+                marker.write_text(json.dumps(planted))
+                original = installed.read_bytes()
+                if changed:
+                    installed.write_bytes(original + b"changed")
+                self.assertEqual(self.clone_status()["tone"], "warning")
+                self.assertEqual(json.loads(marker.read_text()), planted)
+                installed.write_bytes(original)
 
     def test_clone_install_needs_large_tier_and_control(self):
         self.install()
