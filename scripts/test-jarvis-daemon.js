@@ -674,21 +674,24 @@ async function inside() {
     console.log("test-jarvis-daemon: control=home-rejudged-held killed reason=extra-status");
     // Homes offered to Settings are daemon state records, never files below
     // a Jarvis home: startup publishes the saved list, an accepted home joins
-    // homes.json and the homes message. A refused folder clears current
-    // without changing the remembered list.
+    // homes.json and the homes message, and a remembered folder that is
+    // gone leaves both. A refused folder clears current without changing
+    // the remembered list.
     async function homesRecord(file) {
         const base = fs.realpathSync(process.env.HOME);
         const prior = path.join(base, "homes/prior/Jarvis");
         const accepted = path.join(base, "homes/accepted/Jarvis");
         const refused = path.join(base, "homes/refused/Jarvis");
-        for (const folder of [prior, accepted, refused]) fs.rmSync(folder, { recursive: true, force: true });
+        const gone = path.join(base, "homes/gone/Jarvis");
+        for (const folder of [prior, accepted, refused, gone]) fs.rmSync(folder, { recursive: true, force: true });
+        fs.mkdirSync(prior, { recursive: true });
         jarvisHome(accepted, tree);
         jarvisHome(refused, tree);
         fs.rmSync(path.join(refused, "state"), { recursive: true });
         fs.symlinkSync(base, path.join(refused, "state"));
         fs.mkdirSync(hello.directories.state, { recursive: true });
         const record = path.join(hello.directories.state, "homes.json");
-        fs.writeFileSync(record, JSON.stringify({ homes: [prior] }) + "\n", { mode: 0o600 });
+        fs.writeFileSync(record, JSON.stringify({ homes: [prior, gone] }) + "\n", { mode: 0o600 });
         const child = cp.spawn("node", [file, "--tree", tree], { env: {
             PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
             XDG_DATA_HOME: process.env.XDG_DATA_HOME
@@ -789,6 +792,7 @@ async function inside() {
         fs.rmSync(path.join(base, "homes"), { recursive: true, force: true });
         fs.rmSync(path.dirname(outside), { recursive: true, force: true });
         jarvisHome(long, tree);
+        fs.mkdirSync(valid, { recursive: true });
         const named = (setting, state) => ({ ...hello, settings: { ...hello.settings, home: setting },
             directories: { ...hello.directories, state } });
         const start = state => {

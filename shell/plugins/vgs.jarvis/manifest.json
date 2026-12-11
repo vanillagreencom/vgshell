@@ -62,7 +62,7 @@
     ]
   },
   "menu": {
-    "homes": {"label": "Jarvis homes", "icon": "folder", "provider": "homeRows", "shortcut": "home"},
+    "homes": {"label": "Change Jarvis home", "icon": "folder", "provider": "homeRows", "shortcut": "home"},
     "console": {"label": "Jarvis console", "icon": "vgs-letter-j", "shortcut": "console", "description": "Type to Jarvis, see its coding tasks and what it refused"}
   },
   "requirements": [
@@ -135,7 +135,7 @@
     "microphones": {"type": "choices", "label": "Microphones"},
     "speakers": {"type": "choices", "label": "Speakers"},
     "homes": {"type": "choices", "label": "Home folders", "hidden": true},
-    "homeRows": {"type": "launcherRows", "label": "Jarvis homes"},
+    "homeRows": {"type": "launcherRows", "label": "Change Jarvis home"},
     "instructions": {"type": "state", "label": "Instructions", "setup": "optional", "action": {"label": "Edit", "tui": "edit-instructions"}, "info": "Every AI model that answers for Jarvis reads your instructions.\nSelect Edit to change the file in your Home folder."},
     "sessionStart": {"type": "state", "label": "Jarvis session", "actions": {"start": {"label": "Start", "tui": "start-session"}, "retry": {"label": "Retry", "tui": "start-session"}, "stop": {"label": "Stop", "tui": "stop-session"}, "repair": {"label": "Repair", "tui": "repair-home"}}, "info": "Without a saved conversation, Jarvis starts a new one. If Jarvis cannot open the saved conversation, a new session continues your saved work.\nIf another session uses the Jarvis terminal, close it or use its Home folder.\n[Start at sign-in](page:vgs.jarvis/Settings/startAtBoot) starts Jarvis automatically.", "setup": "optional"},
     "startsSession": {"type": "presence", "label": "Starts a Jarvis session", "hidden": true},

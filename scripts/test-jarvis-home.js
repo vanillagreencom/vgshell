@@ -14,6 +14,7 @@
 // Tools.js rule it asks, one rule at a time, and must turn a case red.
 "use strict";
 const cp = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { load } = require("../bin/lib/qml-library.js");
 const { MENU_ID_PATTERN } = load(require("node:path").join(__dirname, "../shell/Core/PluginLogic.js"));
 const { assert, fs, path, tree, world, seed, mutant } = require("./fixtures/jarvis/policy.js");
@@ -180,8 +181,15 @@ world(() => {
                 keyed(() => Home.resolve(setting, base), "path", "types");
             assert.deepEqual(Home.guard("/h/Jarvis"), { root: "/h/Jarvis", open: "state" });
         },
+        // The remembered homes offered to Settings and the launcher: only
+        // folders that are there, each once, at most ten, with ids by path.
         rememberOffers(Home) {
             const plainOffers = list => Home.offers(list, home).map(({ label, value }) => ({ label, value }));
+            const names = Array.from({ length: 12 }, (_, index) => path.join(home, "homes", "h" + index));
+            const longLabel = path.join(home, "homes", "l".repeat(53));
+            const tooLong = path.join(home, "x".repeat(199));
+            for (const folder of [home + "/One", home + "/Two", path.join(home, "Jarvis"), path.join(home, "work/One"), ...names, longLabel, tooLong])
+                fs.mkdirSync(folder, { recursive: true });
             const first = Home.offers([home + "/One", home + "/Two"], home);
             const reordered = Home.offers([home + "/Two", home + "/One"], home);
             for (const offer of first) {
@@ -190,12 +198,9 @@ world(() => {
                 assert.equal(reordered.find(row => row.value === offer.value).id, offer.id, "reordering keeps the id");
             }
             assert.notEqual(first[0].id, first[1].id, "different paths have different ids");
-            assert.equal(Home.offers(["/user/One"], "/user")[0].id, "hb60681ca7e5f", "SHA-256 of the absolute path");
+            assert.equal(first[0].id, "h" + createHash("sha256").update(home + "/One").digest("hex").slice(0, 12), "SHA-256 of the absolute path");
             assert.equal(Home.offers([home + "/One/"], home)[0].id, first[0].id, "normalizing a path keeps the id");
-            const names = Array.from({ length: 12 }, (_, index) => path.join(home, "homes", "h" + index));
-            const longLabel = path.join(home, "homes", "l".repeat(53));
             const longValue = "~/" + path.relative(home, longLabel).split(path.sep).join("/");
-            const tooLong = path.join(home, "x".repeat(199));
             assert.deepEqual(Home.remember([], names[0]), [names[0]], "a new absolute path is first");
             assert.deepEqual(Home.remember([names[0], names[1]], names[1]), [names[1], names[0]], "an existing path moves to the front once");
             assert.deepEqual(Home.remember(names.slice(0, 12), names[11]), [names[11]].concat(names.slice(0, 9)),
@@ -211,6 +216,26 @@ world(() => {
             assert.deepEqual(plainOffers([names[0], names[0]]),
                 [{ label: "~/homes/h0", value: "~/homes/h0" }], "an offer is listed once");
             assert.deepEqual(Home.offers([path.dirname(home)], home), [], "an offer must stay inside the user's home");
+            // A home whose folder is gone gets no offer, and remember writes
+            // the list back without it.
+            const kept = path.join(home, "kept/Jarvis");
+            const at = path.join(home, "gone");
+            fs.mkdirSync(kept, { recursive: true });
+            for (const [label, make, offered] of [
+                ["a folder", folder => fs.mkdirSync(folder, { recursive: true }), true],
+                ["nothing there", () => {}, false],
+                ["a file", folder => write(path.dirname(folder), path.basename(folder), "a file\n"), false],
+                ["a link to a folder", folder => { fs.mkdirSync(path.dirname(folder), { recursive: true }); fs.symlinkSync(kept, folder); }, false],
+                ["below a file", folder => write(path.dirname(path.dirname(folder)), path.basename(path.dirname(folder)), "a file\n"), false]
+            ]) {
+                fs.rmSync(at, { recursive: true, force: true });
+                const folder = path.join(at, "parent/Jarvis");
+                make(folder);
+                const want = offered ? [kept, folder] : [kept];
+                assert.deepEqual(Home.offers([kept, folder], home).map(offer => offer.value),
+                    want.map(item => Home.relativeHome(item, home)), label + ": offers");
+                assert.deepEqual(Home.remember([folder], kept), want, label + ": remembered");
+            }
         },
         // A file's text whole within its bound, or too-large; never a cut
         // text, a link's target or bytes that are no UTF-8.
@@ -633,7 +658,7 @@ world(() => {
             "label: value", "rememberOffers"],
         ["offer-id-path", '.update(path.resolve(folder))', '.update("same")', "rememberOffers"],
         ["offer-id-bound", '.slice(0, 12)', '.slice(0, 13)', "rememberOffers"],
-        ["remember-offer-duplicate", "if (choice === null || seen.has(choice.value)) continue;", "if (choice === null) continue;", "rememberOffers"],
+        ["remember-offer-duplicate", "if (choice === null || seen.has(choice.value) || gone(item)) continue;", "if (choice === null || gone(item)) continue;", "rememberOffers"],
         ["offers-relative", 'return "~/" + relative.split(path.sep).join("/");',
             'return file;', "rememberOffers"],
         ["read-bound", 'if (limit !== null && content.length > limit) return { kind: "too-large" };', "", "reads"],

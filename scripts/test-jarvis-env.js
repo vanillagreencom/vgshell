@@ -365,7 +365,8 @@ async function main() {
             assert.equal(fs.existsSync(allocated), false, "generated launcher removes its J09 world");
         }
         function checkSessionLease(command) {
-            const name = "GeneratedHome";
+            // Two seeded homes: a row can switch between ready homes.
+            const names = ["GeneratedHome", "GeneratedHomeTwo"];
             const commands = tree + ".commands";
             const seed = path.join(commands, ".jarvis-world-home");
             const standins = path.join(commands, ".jarvis-world-standins");
@@ -383,13 +384,13 @@ async function main() {
             fs.cpSync(path.join(scratch, "standins"), standins, { recursive: true });
             fs.writeFileSync(path.join(standins, "jarvis-generated-standin"), '#!/usr/bin/env sh\nprintf "private-standin\\n"\n',
                 { flag: "wx", mode: 0o700 });
-            fs.writeFileSync(seed, name + "\n", { flag: "wx", mode: 0o600 });
+            fs.writeFileSync(seed, names.map(name => name + "\n").join(""), { flag: "wx", mode: 0o600 });
             fs.writeFileSync(seededDaemon, `
 const fs = require("node:fs");
 const path = require("node:path");
-const folder = path.join(process.env.HOME, ${JSON.stringify(name)});
-const fixture = fs.readFileSync(path.join(folder, ".agents/skills/jarvis/fixture"), "utf8");
-const locked = fs.existsSync(path.join(folder, ".kendex-lock.json"));
+const folders = ${JSON.stringify(names)}.map(name => path.join(process.env.HOME, name));
+const fixture = folders.map(folder => fs.readFileSync(path.join(folder, ".agents/skills/jarvis/fixture"), "utf8"));
+const locked = folders.some(folder => fs.existsSync(path.join(folder, ".kendex-lock.json")));
 const standin = require("node:child_process").execFileSync("jarvis-generated-standin", [], { encoding: "utf8" });
 const input = fs.readFileSync(0, "utf8");
 console.log(JSON.stringify({ home: process.env.HOME, allocated: process.env.JARVIS_TEST_ROOT,
@@ -401,15 +402,16 @@ console.log(JSON.stringify({ home: process.env.HOME, allocated: process.env.JARV
             const reading = JSON.parse(result.stdout);
             assert.deepEqual(reading, {
                 home: path.join(reading.allocated, "home"), allocated: reading.allocated,
-                fixture: "seeded package\n", locked: false, standin: "private-standin\n", input,
+                fixture: ["seeded package\n", "seeded package\n"], locked: false, standin: "private-standin\n", input,
                 args: ["--tree", path.join(tree, "shell") + "/.."]
             });
             assert.equal(path.dirname(reading.allocated), fs.realpathSync(scratch));
             assert.equal(fs.existsSync(reading.allocated), false, "session lease removes its J09 world");
-            assert.equal(fs.existsSync(path.join(cleared.HOME, name)), false, "session seed stays out of the outer home");
+            for (const name of names)
+                assert.equal(fs.existsSync(path.join(cleared.HOME, name)), false, "session seed stays out of the outer home");
             cases++;
 
-            fs.writeFileSync(seed, "../" + name + "\n");
+            fs.writeFileSync(seed, names[0] + "\n../" + names[1] + "\n");
             const refused = run(launch[0], launch.slice(1), cleared);
             assert.equal(refused.status, 2);
             assert.equal(refused.stdout, "");

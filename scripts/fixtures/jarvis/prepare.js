@@ -333,7 +333,7 @@ commands="$tree.commands"
 seed="$commands/.jarvis-world-home"
 private_standins="$commands/.jarvis-world-standins"
 standins="$2"
-seed_name=""
+seed_names=""
 voices_preload="$(dirname -- "$0")/elevenlabs-preload.js"
 if [[ -e $voices_preload || -L $voices_preload ]]; then
     [[ -f $voices_preload && ! -L $voices_preload && -O $voices_preload ]] ||
@@ -346,10 +346,12 @@ if [[ -e $commands || -L $commands ]]; then
 fi
 if [[ -e $seed || -L $seed ]]; then
     [[ -f $seed && ! -L $seed && -O $seed ]] || { echo "jarvis-lease: home=unsafe" >&2; exit 2; }
-    mapfile -t homes <"$seed"
-    [[ -v 'homes[0]' && ! -v 'homes[1]' && $homes =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ||
-        { echo "jarvis-lease: home=invalid" >&2; exit 2; }
-    seed_name="$homes"
+    # One home name a line, each a plain name below the world's HOME.
+    while IFS= read -r name; do
+        [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo "jarvis-lease: home=invalid" >&2; exit 2; }
+        seed_names="$seed_names $name"
+    done <"$seed"
+    [[ -n $seed_names ]] || { echo "jarvis-lease: home=invalid" >&2; exit 2; }
 fi
 if [[ -e $private_standins || -L $private_standins ]]; then
     [[ -d $private_standins && ! -L $private_standins && -O $private_standins ]] ||
@@ -358,16 +360,16 @@ if [[ -e $private_standins || -L $private_standins ]]; then
 fi
 exec bash "$1" "$standins" -- bash -c '
     set -euo pipefail
-    if [[ -n $1 ]]; then
+    for name in $1; do
         node -e "require(process.argv[1]).jarvisHome(process.env.HOME + \"/\" + process.argv[3], process.argv[2], { lock: false })" \
-            "$2/scripts/fixtures/jarvis/home.js" "$2" "$1"
-    fi
+            "$2/scripts/fixtures/jarvis/home.js" "$2" "$name"
+    done
     shift 2
     voices_preload="$1"
     shift
     if [[ -n $voices_preload ]]; then set -- --require "$voices_preload" "$@"; fi
     exec node "$@" <&3 3<&-
-' jarvis-lease "$seed_name" "$tree" "$voices_preload" "$3" --tree "$4"
+' jarvis-lease "$seed_names" "$tree" "$voices_preload" "$3" --tree "$4"
 `, { mode: 0o700 });
     const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
     const mutator = path.join(sourceTree, "scripts/smoke/startup-controls.py");

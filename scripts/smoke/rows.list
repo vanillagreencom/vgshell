@@ -51,6 +51,9 @@ system-steps
 greeter
 jarvis
 jarvis-session
+# After jarvis-session, with the same fixture helpers: it seeds two
+# daemon homes and leaves the stock shell.
+jarvis-homes
 hyprland
 # With the rows that keep the first shell and the smoke set; it enables its
 # plugin itself and disables it again.

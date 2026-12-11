@@ -58,14 +58,16 @@ jarvis_fixture_resolves() {
 }
 # The daemon resolves `~` against its J09 world's HOME, a fresh one at each
 # start (scripts/lib/jarvis-env.sh), and writes nothing in a home (D126).
-# jarvis_world_home TREE NAME declares a ready ~/NAME for the lease to
-# seed inside each new world. The shell's own ~/NAME belongs to the row.
-jarvis_world_home() { # TREE NAME
+# jarvis_world_home TREE NAME... declares a ready ~/NAME for each NAME for
+# the lease to seed inside each new world. The shell's own ~/NAME belongs
+# to the row.
+jarvis_world_home() { # TREE NAME...
   local tree="$1"
   local commands="$1.commands" seed="$1.commands/.jarvis-world-home"
   [[ ${tree%/*} == "$sandbox" && ${tree##*/} == tree-* && -d $tree && ! -L $tree && -O $tree ]] || return 1
   [[ -d $commands && ! -L $commands && -O $commands && ! -e $seed && ! -L $seed ]] || return 1
-  (umask 077; set -o noclobber; printf '%s\n' "$2" >"$seed")
+  shift
+  (umask 077; set -o noclobber; printf '%s\n' "$@" >"$seed")
 }
 # Every row that starts the Jarvis fixtures declares this set, as the
 # real daemon's fixtures provoke it: jarvis_provoked_errors is the one place.

@@ -1573,9 +1573,12 @@ Item {
         return offers;
     }
 
+    // The launcher entry offers a change of home, so it lists the homes only
+    // while there are two to pick between; with no rows the launcher draws
+    // no entry (MenuModel.isVisible).
     function publishHomes(message) {
         homeMessage = message;
-        const rows = message.homes.map(choice => Object.assign({ id: choice.id, label: choice.label,
+        const rows = message.homes.length < 2 ? [] : message.homes.map(choice => Object.assign({ id: choice.id, label: choice.label,
             icon: choice.value === message.current ? "folder-check" : "folder" },
             choice.value === message.current ? { description: "Current" } : {}));
         for (const [key, value] of [["homes", homeOffers(message.homes.map(choice => ({ label: choice.label, value: choice.value })))], ["homeRows", rows]]) {

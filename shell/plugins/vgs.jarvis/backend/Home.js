@@ -137,7 +137,18 @@ function homeOffer(folder, userHome) {
         label: value.length <= OFFER_LABEL_MAX ? value : "…" + value.slice(1 - OFFER_LABEL_MAX), value };
 }
 
-/** Remembered homes that can cross the Settings choices wire. */
+// Whether a remembered home's folder is gone: nothing there, or an entry
+// that is no folder, which hold refuses as a home. A folder that cannot be
+// read is not known to be gone, and stays: remember writes the list back,
+// so dropping it would forget a home over a passing fault.
+function gone(folder) {
+    let stat;
+    try { stat = fs.lstatSync(path.resolve(folder)); }
+    catch (error) { return error.code === "ENOENT" || error.code === "ENOTDIR"; }
+    return !stat.isDirectory();
+}
+
+/** Remembered homes whose folders are there and that can cross the Settings choices wire. */
 function remembered(list, userHome) {
     if (!Array.isArray(list)) return [];
     const found = [];
@@ -145,7 +156,7 @@ function remembered(list, userHome) {
     for (const item of list) {
         if (typeof item !== "string" || !path.isAbsolute(item)) continue;
         const choice = homeOffer(item, userHome);
-        if (choice === null || seen.has(choice.value)) continue;
+        if (choice === null || seen.has(choice.value) || gone(item)) continue;
         found.push(item);
         seen.add(choice.value);
         if (found.length === HOMES) break;
