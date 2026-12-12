@@ -5,8 +5,9 @@ runs the scanner on the named base with the row's options, and asserts the
 JSON elements it prints (the dir, either a text entry or the start of the
 error, and the failing path where the row names one) plus the exit status.
 The revision rows then read the scanner twice over one tree and compare
-revisions, snapshots and pruning. The probe rows run the scanner with a PATH
-of one stub directory and read each plugin's `missing` list. The D-Bus rows
+revisions, snapshots and pruning. The read-count rows require one open per
+manifest and one listing per PATH directory shared by the core and plugins.
+The probe rows read each plugin's `missing` list with a stub PATH. The D-Bus rows
 run it against a private dbus-daemon and read owned, activatable and absent
 names; their controls answer every name present and ignore activatable names.
 The command probe control runs rows against a copy of the scanner that finds every command. The core
@@ -80,6 +81,9 @@ ROWS = [
      [("plugins/a", "error:cannot read source: ", "plugins/a/lib/Helper.qml")]),
     ("unreadable directory inside a plugin names the directory", {"plugins/a/manifest.json": MANIFEST, "plugins/a/lib/Helper.qml": ""}, {"plugins/a/lib": 0o000}, "plugins",
      [("plugins/a", "error:cannot read source: ", "plugins/a/lib")]),
+    ("a directory as manifest is a manifest read error", {"plugins/a/manifest.json/file": ""}, {}, "plugins",
+     [("plugins/a", "error:cannot read manifest: ", "plugins/a/manifest.json")]),
+    ("a dangling manifest symlink is skipped", {}, {}, "plugins", [], [], {"plugins/a/manifest.json": "absent"}),
     ("manifest that is not UTF-8 is an error", {"plugins/a/manifest.json": b"\xff{}"}, {}, "plugins", [("plugins/a", "error:manifest is not UTF-8: ", "plugins/a/manifest.json")]),
     ("symbolic link cycle inside a plugin is an error", {"plugins/a/manifest.json": MANIFEST}, {}, "plugins", [("plugins/a", "error:cannot read source: directory cycle", "plugins/a/loop")], [], {"plugins/a/loop": "."}),
     ("entry that is neither a file nor a directory is an error", {"plugins/a/manifest.json": MANIFEST}, {}, "plugins", [("plugins/a", "error:cannot read source: not a regular file", "plugins/a/null")], [], {"plugins/a/null": "/dev/null"}),
@@ -306,7 +310,7 @@ def probe_control():
     """The probe rows must fail on a copy of the scanner that answers every
     command present."""
     return mutant_control("the probe rows fail on a scanner that finds every command",
-                          "probed[name] = shutil.which(name) is not None", "probed[name] = True", probe_rows)
+                          "probed[name] = command_present(name, probed)", "probed[name] = True", probe_rows)
 
 
 def nm_vpn_rows(script=SCAN, quiet=False):
@@ -349,6 +353,64 @@ def scanner_module(script):
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def path_listing_rows(script=SCAN):
+    module = scanner_module(script)
+    with tempfile.TemporaryDirectory() as tmp:
+        core = [requirement(name) for name in ("present", "absent", "inert", "directory", "link", "searchable")]
+        plugin = [requirement(name) for name in ("absent", "local", "./local", "bin/inert", "later", "searchable")]
+        plant(tmp, {
+            "core.json": json.dumps(core),
+            "plugins/a/manifest.json": json.dumps({"requirements": plugin}),
+            "bin/present": "", "bin/inert": "", "bin/directory/file": "", "local": "", "more/later": "",
+            "search-only/searchable": "",
+        }, {"bin/link": "present"})
+        with contextlib.chdir(tmp):
+            for executable in ("bin/present", "local", "more/later", "search-only/searchable"):
+                os.chmod(executable, 0o755)
+            path = os.pathsep.join(("bin", "missing", "more", "search-only", "bin", "search-only", "", ""))
+            out = []
+            os.chmod("search-only", 0o111)
+            try:
+                with mock.patch.dict(os.environ, {"PATH": path}), \
+                        mock.patch.object(module.os, "listdir", wraps=os.listdir) as listed:
+                    probed, buses = {}, {}
+                    module.scan_core("core.json", out, probed, buses)
+                    module.scan_base("plugins", out, False, None, probed, buses)
+            finally:
+                os.chmod("search-only", 0o755)
+            expected_dirs = [".", "bin", "missing", "more", "search-only"]
+            directories = [call.args[0] for call in listed.call_args_list if call.args[0] in expected_dirs]
+            with mock.patch.dict(os.environ, {"PATH": ""}):
+                empty = module.missing_requirements(json.dumps([requirement("local"), requirement("./local")]), {}, {}, core=True)
+        missing = [entry.get("missing") for entry in out]
+        return [
+            report("PATH probes find commands in search-only directories and preserve exact missing names",
+                   missing == [["absent", "inert", "directory"], ["absent", "bin/inert"]], str(missing)),
+            report("an empty PATH does not search the current directory", empty == ["local"], str(empty)),
+            report("core and plugins share one listing attempt per PATH directory",
+                   sorted(directories) == expected_dirs, str(directories)),
+        ]
+
+
+def manifest_open_rows(script=SCAN):
+    module = scanner_module(script)
+    with tempfile.TemporaryDirectory() as tmp:
+        base = os.path.join(tmp, "plugins")
+        plant(tmp, {"plugins/a/manifest.json": MANIFEST, "shared": MANIFEST + "\r\n"},
+              {"plugins/b/manifest.json": "../../shared"})
+        out = []
+        with mock.patch.object(module, "open", wraps=open, create=True) as opened:
+            module.scan_base(base, out, False, None, {}, {})
+        paths = [os.path.relpath(call.args[0], base) for call in opened.call_args_list]
+        texts = [MANIFEST, MANIFEST + "\r\n"]
+        expected = [(text, module.source_revision([("manifest.json", False, text.encode("utf-8"))])) for text in texts]
+        got = [(entry.get("text"), entry.get("revision")) for entry in out]
+        return [
+            report("manifest text and revision describe the same bytes", got == expected, str(got)),
+            report("each plugin manifest is opened once per scan", paths == ["a/manifest.json", "b/manifest.json"], str(paths)),
+        ]
 
 
 def drm_driver_rows(script=SCAN, quiet=False):
@@ -1274,7 +1336,9 @@ def version_controls():
         mutant_control("the version rows fail on a scanner that reads a failed command", "if child.returncode != 0:", "if False:", version_rows),
         mutant_control("the version rows fail on a scanner that hands down its whole environment", "environment = {name: os.environ[name] for name in VERSION_ENVIRONMENT if name in os.environ}", "environment = dict(os.environ)", version_rows),
         mutant_control("the version rows fail on a scanner that reads from its own directory", 'cwd=os.environ.get("HOME") or "/"', "cwd=None", version_rows),
-        mutant_control("the version rows fail on a scanner that runs a path", "if os.sep in name:", "if False:", version_rows),
+        mutant_control("the version rows fail on a scanner that runs a path",
+                       'if os.sep in name:\n            unread(name, "name")',
+                       'if False:\n            unread(name, "name")', version_rows),
         mutant_control("the version rows fail on a scanner that leaves a stalled program running", "os.killpg(child.pid, signal.SIGKILL)", "pass", version_rows),
     ]
 
@@ -1387,9 +1451,11 @@ def main():
     results.append(mutant_control("listing lifetime rows reject the old cannot-stat error for a removed plugin",
                                   "        except FileNotFoundError:\n            # Plugin removal can finish after listdir returned its name.\n            continue\n", "", listing_lifetime_rows))
     results += revision_rows()
+    results += manifest_open_rows()
     results += migration_rows()
     results.append(mutant_control("migration entry discovery", 'entry["migrate"] = True', 'pass', migration_rows))
     results += probe_rows()
+    results += path_listing_rows()
     results.append(probe_control())
     results += drm_driver_rows()
     results.append(mutant_control("the DRM rows reject the original scan without driver facts",

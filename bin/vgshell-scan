@@ -20,13 +20,14 @@ and nothing else, gives a new revision. Symbolic links are followed; a directory
 that is neither a regular file nor a directory is an error.
 
 `missing` lists, in declaration order and each once, every requirement name
-the scan does not find: a `command` not on PATH, as shutil.which finds it,
+the scan does not find: a `command` not executable on PATH (or at its
+explicit path),
 or a `dbus` name that is not owned or activatable on its bus, or an `nmVpn`
 service no .name file declares under /usr/lib/NetworkManager/VPN or
 /etc/NetworkManager/VPN. An idle VPN plugin need not own its bus name. It is empty
 when the text is not a JSON object with a `requirements` list. The scan
-probes each command once and each bus once, however many plugins declare
-them, and judges nothing: PluginLogic.js decides whether an entry is well
+indexes PATH once and probes each command and bus once, however many plugins
+declare them, and judges nothing: PluginLogic.js decides whether an entry is well
 formed, and a refused manifest's list is never read (D035).
 
 An entry declaring `drmDriver: "nvidia"` also carries `drmDrivers`, with
@@ -165,10 +166,10 @@ def nm_vpn_services():
     return services
 
 
-def source_files(directory, relative="", ancestors=(), skip=()):
+def source_files(directory, relative="", ancestors=(), skip=(), manifest=None):
     """Yield (relative path, executable, bytes) in path order, without the
-    entries of DIRECTORY itself that SKIP names. Every OSError raised here
-    carries the failing path in `filename`."""
+    entries of DIRECTORY itself that SKIP names. Reuse the open root manifest's
+    mode and bytes if supplied. Every OSError carries the failing path."""
     here = os.stat(os.path.join(directory, relative))
     identity = (here.st_dev, here.st_ino)
     if identity in ancestors:
@@ -178,13 +179,19 @@ def source_files(directory, relative="", ancestors=(), skip=()):
             continue
         path = os.path.join(relative, name)
         full = os.path.join(directory, path)
-        mode = os.stat(full).st_mode
+        data = None
+        if name == "manifest.json" and manifest is not None:
+            mode, data = manifest
+        else:
+            mode = os.stat(full).st_mode
         if stat.S_ISDIR(mode):
-            # SKIP is not handed down: it names entries of DIRECTORY alone.
+            # SKIP and MANIFEST only apply to the root.
             yield from source_files(directory, path, ancestors + (identity,))
         elif stat.S_ISREG(mode):
-            with open(full, "rb") as source:
-                yield path, bool(mode & stat.S_IXUSR), source.read()
+            if data is None:
+                with open(full, "rb") as source:
+                    data = source.read()
+            yield path, bool(mode & stat.S_IXUSR), data
         else:
             raise OSError(0, "not a regular file or a directory", full)
 
@@ -281,11 +288,42 @@ def requirement_entries(text, core=False):
     return out
 
 
+def path_index():
+    path = os.environ.get("PATH", os.defpath)
+    if not path:
+        return {}
+    index = {}
+    for directory in dict.fromkeys(part or os.curdir for part in path.split(os.pathsep)):
+        try:
+            index[directory] = set(os.listdir(directory))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            # A search-only directory can resolve known names without allowing a listing.
+            index[directory] = None
+    return index
+
+
+def command_present(name, probed):
+    if os.sep in name:
+        import shutil
+
+        return shutil.which(name) is not None
+    if ("PATH",) not in probed:
+        probed[("PATH",)] = path_index()
+    # isfile follows symlinks, and access checks permission for the user
+    # running the scan, not just the mode bits.
+    for directory, names in probed[("PATH",)].items():
+        if names is None or name in names:
+            path = os.path.join(directory, name)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return True
+    return False
+
+
 def missing_requirements(text, probed, bus_cache, core=False):
-    """The declared requirement names not found, each once. `probed` caches
-    each command's answer and `bus_cache` caches each bus answer for the
-    whole scan."""
-    import shutil
+    """The declared requirement names not found, each once. Cache the PATH
+    index, each command's answer and each bus answer for the whole scan."""
 
     missing = []
     for entry in requirement_entries(text, core):
@@ -297,7 +335,7 @@ def missing_requirements(text, probed, bus_cache, core=False):
             present = name in probed[("nmVpn",)]
         elif bus is None:
             if name not in probed:
-                probed[name] = shutil.which(name) is not None
+                probed[name] = command_present(name, probed)
             present = probed[name]
         else:
             if bus not in bus_cache:
@@ -389,29 +427,26 @@ def scan_base(base, out, require_base, snapshot_dir, probed, bus_cache):
         if not stat.S_ISDIR(st.st_mode):
             continue
         manifest = os.path.join(plugin_dir, "manifest.json")
-        # Opened first on its own, so a plugin directory that cannot be
-        # searched or a manifest that cannot be opened is named as such.
+        # Open first to distinguish an absent manifest from a read error,
+        # then share those bytes between the text and the source revision.
         try:
             with open(manifest, "rb") as fh:
-                fh.read()
+                manifest_source = (os.fstat(fh.fileno()).st_mode, fh.read())
         except FileNotFoundError:
             continue
         except OSError as exc:
             out.append({"dir": plugin_dir, "path": manifest, "error": f"cannot read manifest: {exc.strerror}"})
             continue
         try:
-            files = list(source_files(plugin_dir))
+            files = list(source_files(plugin_dir, manifest=manifest_source))
         except OSError as exc:
             out.append({"dir": plugin_dir, "path": exc.filename, "error": f"cannot read source: {exc.strerror}"})
             continue
-        # The manifest text comes from the same read as the revision, so
-        # the two describe one state of the directory.
-        manifest_bytes = [data for path, _, data in files if path == "manifest.json"]
-        if len(manifest_bytes) != 1:
+        if not any(path == "manifest.json" for path, _, _ in files):
             out.append({"dir": plugin_dir, "path": manifest, "error": "cannot read manifest: changed during the scan"})
             continue
         try:
-            text = manifest_bytes[0].decode("utf-8")
+            text = manifest_source[1].decode("utf-8")
         except UnicodeDecodeError as exc:
             out.append({"dir": plugin_dir, "path": manifest, "error": f"manifest is not UTF-8: {exc.reason} at byte {exc.start}"})
             continue
