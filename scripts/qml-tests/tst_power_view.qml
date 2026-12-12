@@ -159,17 +159,38 @@ Item {
             const awake = descendants(view).find(item => item instanceof Power.StayAwake);
             const toggle = descendants(awake).find(item => item instanceof Switch);
             const label = displayedTextItems(awake).find(item => displayedText(item) === toggle.Accessible.name);
-            const hint = displayedTextItems(awake).find(item => item instanceof LinkText && item.role === "hint");
-            verify(label !== undefined && hint !== undefined);
-
-            const track = toggle.indicator;
+            verify(label !== undefined);
             const labelInk = displayedTextRenderer(label);
-            const hintInk = displayedTextRenderer(hint);
-            const left = track.mapToItem(view, 0, 0);
-            verify(labelInk.mapToItem(view, labelInk.leftPadding, 0).x < left.x, "the label starts before the switch track");
-            const hintStart = hintInk.mapToItem(view, 0, hintInk.capTop());
-            compare(hintStart.x, left.x, "the hint starts in the switch column");
-            verify(hintStart.y >= track.mapToItem(view, 0, track.height).y, "the hint is below the track");
+            verify(labelInk.mapToItem(view, labelInk.leftPadding, 0).x < toggle.indicator.mapToItem(view, 0, 0).x, "the label starts before the switch track");
+        }
+        // Stay awake carries no caption in any state; only a failed change shows a line.
+        function test_stay_awake_hint_data() {
+            const out = [];
+            for (const view of test_stay_awake_switch_data())
+                for (const state of [
+                    { name: "off", battery: "charging", active: false, reply: "ok", error: "" },
+                    { name: "on", battery: "charging", active: true, reply: "ok", error: "" },
+                    { name: "on battery", battery: "discharging", active: true, reply: "ok", error: "" },
+                    { name: "battery critically low", battery: "discharging", active: false, reply: "refused: stay-awake=battery-critical",
+                        error: "Stay awake does not turn on while the battery is critically low." }
+                ]) out.push(Object.assign({ tag: view.tag + " " + state.name, component: view.component }, state));
+            return out;
+        }
+        function test_stay_awake_hint(data) {
+            const value = shell(battery(data.battery));
+            value.status.values.power.stayAwake = { active: data.active };
+            value.ipc = { call: () => data.reply };
+            const view = createTemporaryObject(data.component, root, { shell: value });
+            verify(view !== null && renderedFrame(view));
+            const awake = descendants(view).find(item => item instanceof Power.StayAwake);
+            compare(awake.hint, "");
+            if (data.reply !== "ok") {
+                ignoreWarning("power: stay-awake " + data.reply);
+                mouseClick(descendants(awake).find(item => item instanceof Switch));
+            }
+            compare(awake.error, data.error);
+            const lines = displayedTextItems(awake).filter(item => item instanceof LinkText && item.role === "hint" && displayedText(item) !== "");
+            compare(lines.map(item => displayedText(item)), data.error === "" ? [] : [data.error]);
         }
         function test_battery_state_icon_data() {
             return [

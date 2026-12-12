@@ -8,7 +8,6 @@ Field {
     readonly property bool active: shell?.status.values.power?.stayAwake?.active === true
     label: "Stay awake"
     inline: true
-    hint: "Prevents idle sleep"
 
     Switch {
         objectName: "power-stay-awake"
