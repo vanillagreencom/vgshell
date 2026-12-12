@@ -72,6 +72,24 @@ Item {
             tryVerify(() => inputs.every(input => input.width === input.minimumWidth));
         }
 
+        // At font size 20 the label's line box is taller than
+        // `size.control.sm`. A checkbox built there in a narrow parent
+        // grows to hold the line and the box, and logs no binding loop,
+        // which would fail this file. At the default font it is
+        // `size.control.sm` tall again.
+        function test_checkbox_holds_a_line_taller_than_its_input_area() {
+            compare(UnitTheme.override({ font: { size: 20 } }), "ok");
+            const holder = createTemporaryQmlObject("import QtQuick; Item { width: 120; height: 100 }", parent);
+            const box = createTemporaryQmlObject("import QtQuick; import qs.Ui; Checkbox { text: 'Show snoozed' }", holder);
+            const label = box.contentItem;
+            verify(label.lineBox > Theme.size.control.sm, "the line box outgrows the input area: " + label.lineBox);
+            tryVerify(() => box.height >= label.lineBox, 1000, "the checkbox holds its line: " + box.height);
+            verify(label.lineTop >= 0 && label.lineTop + label.lineBox <= box.height, "the line inside the checkbox: " + JSON.stringify([label.lineTop, label.lineBox, box.height]));
+            verify(box.indicator.y >= 0 && box.indicator.y + box.indicator.height <= box.height, "the box inside the checkbox: " + JSON.stringify([box.indicator.y, box.indicator.height, box.height]));
+            UnitTheme.reset();
+            tryCompare(box, "height", Theme.size.control.sm);
+        }
+
         function test_composite_anchor_inputs_data() {
             return [{tag: "DateField", type: "DateField"}, {tag: "PathField", type: "PathField"}];
         }

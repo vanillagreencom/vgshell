@@ -200,11 +200,10 @@ Item {
             };
             else if (data.asks !== undefined) values.ownerAsks = data.asks;
             widget.shell = root.shellWith(values);
-            const tabs = find(jarvisConsole, n => n.unreadCounts !== undefined && n.model !== undefined);
-            verify(tabs !== null, "read the real Console tabs");
-            const consoleCount = tabs.unreadCounts["Needs you"];
+            const consoleCount = find(jarvisConsole, n => n.objectName === "needsCount");
+            verify(consoleCount !== null, "read the real Console's Needs you count");
             compare(button().count, data.count, data.tag);
-            compare(button().count, consoleCount === undefined ? "" : String(consoleCount), "same publication as Console");
+            compare(button().count, jarvisConsole.needsYouCount > 0 ? consoleCount.text : "", "same publication as Console");
             compare(button().implicitWidth, button().implicitHeight, "count takes no row width");
             compare(tooltip().text, "Jarvis: Listening");
             compare(tooltip().details.length, 0, "the count adds no tooltip line");
@@ -246,9 +245,8 @@ Item {
             compare(button().count, data.count);
             compare(button().label.indexOf("asks need you") !== -1, data.count !== "", "the tooltip names asks only while the badge shows");
             if (data.count !== "") verify(button().label.indexOf(data.count + " asks need you") !== -1, "the tooltip says the badge's number");
-            const tabs = find(jarvisConsole, n => n.unreadCounts !== undefined && n.model !== undefined);
-            const consoleCount = tabs.unreadCounts["Needs you"];
-            compare(button().count, consoleCount === undefined ? "" : String(consoleCount), "the console's Needs you says the same number");
+            const consoleCount = find(jarvisConsole, n => n.objectName === "needsCount");
+            compare(button().count, jarvisConsole.needsYouCount > 0 ? consoleCount.text : "", "the console's Needs you says the same number");
         }
 
         function test_a_click_calls_console_once() {

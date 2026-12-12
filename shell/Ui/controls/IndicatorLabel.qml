@@ -7,6 +7,12 @@ import qs.Ui
 // the control, after the indicator and the control's spacing.
 // `indicatorY(height)` is where an indicator that tall centres on the
 // label's capital centre on a whole pixel, or on the control without text.
+// The control sizes itself by `contentHeight`, never by `implicitHeight`:
+// the top padding follows the control's height, so a control sized by the
+// padded label loops wherever the line box is taller than
+// `size.control.sm`. A Text's implicit height is its `contentHeight` plus
+// its padding (Qt 6.11 qquicktext.cpp updateSize and contentHeight:
+// https://code.qt.io/cgit/qt/qtdeclarative.git/tree/src/quick/items/qquicktext.cpp?h=6.11).
 Label {
     id: label
 

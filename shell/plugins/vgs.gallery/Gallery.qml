@@ -1010,6 +1010,54 @@ Item {
                 }
 
                 }
+                // A window's content stands in as the framed area; the
+                // panel slides in over it and a dialog stands above both.
+                Section {
+                    title: "Side panel"
+                    description: "A view that slides in over a window's content, with a dialog above it"
+                Item {
+                    id: sidePanelFrame
+                    property bool confirming: false
+                    function closeConfirm() { confirming = false; sidePanelConfirm.forceActiveFocus(Qt.OtherFocusReason); }
+                    width: parent.width
+                    height: Theme.size.panel.md
+                    Surface { anchors.fill: parent; level: "sunken" }
+                    Button { id: sidePanelOpener; anchors.centerIn: parent; text: "Show side panel"; variant: "secondary"; onClicked: sidePanelSample.open = true }
+                    SidePanel {
+                        id: sidePanelSample
+                        Accessible.name: "Side panel"
+                        initialFocus: sidePanelSearch
+                        onDismissed: open = false
+                        Pane {
+                            id: sidePanelPane
+                            anchors.fill: parent
+                            title: "Side panel"
+                            settingsGear: false
+                            header: [ TextField { id: sidePanelSearch; variant: "search"; leadingIcon: "search"; placeholderText: "Search"; width: sidePanelPane.headerWidth } ]
+                            Repeater {
+                                model: [{ title: "Morning sync", detail: "Today" }, { title: "Theme update", detail: "This week" }, { title: "Backup check", detail: "Earlier" }]
+                                ContentRow { required property var modelData; width: sidePanelPane.contentWidth; text: modelData.title; secondary: modelData.detail }
+                            }
+                            Button { id: sidePanelConfirm; text: "Confirm…"; variant: "secondary"; onClicked: { sidePanelFrame.confirming = true; sidePanelDialog.takeFocus(); } }
+                        }
+                    }
+                    Item {
+                        anchors.fill: parent
+                        visible: sidePanelFrame.confirming
+                        Scrim { onClicked: sidePanelFrame.closeConfirm() }
+                        Dialog {
+                            id: sidePanelDialog
+                            anchors.centerIn: parent
+                            width: Math.min(implicitWidth, parent.width - 2 * Theme.dialog.margin)
+                            availableHeight: parent.height - 2 * Theme.dialog.margin
+                            title: "Remove these rows?"
+                            actions: [{ label: "Cancel", role: "cancel" }, { label: "Remove", role: "accept", variant: "danger" }]
+                            onAccepted: sidePanelFrame.closeConfirm()
+                            onRejected: sidePanelFrame.closeConfirm()
+                        }
+                    }
+                }
+                }
                 Section {
                     title: "Cards"
                     rowSpacing: Theme.stack.group

@@ -97,8 +97,39 @@ jarvis_asks_ready() {
   [[ -f $jarvis_asks_home/.owner-asks-fixture.json ]] || return 1
 }
 jarvis_asks_refresh() { ipc vgs.jarvis invoke owner-asks-refresh ''; }
-jarvis_asks_tab() { # Chat|Needs you|History
-  click_item window:Jarvis window vgs.jarvis QQuickTabButton "$1"
+# The console's Tabs, `1` on a console with tabs and `0` on one whose
+# History and Needs you open as panels from its header. A screenshot
+# baseline's before run drives the base revision's tabbed console with
+# this scene file.
+jarvis_console_tabbed() {
+  ipc smoke itemValues window vgs.jarvis Tabs unreadCounts | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'
+}
+# Show Chat, or open the Needs you or History panel from its header icon
+# and wait for it to come to rest; on a tabbed console, click the tab.
+jarvis_console_view() { # chat|needs|history
+  local tabs panel label
+  case $1 in
+    chat) label=Chat ;;
+    needs) label="Needs you" ;;
+    history) label=History ;;
+    *) echo "jarvis_console_view: view=$1 unknown" >&2; return 1 ;;
+  esac
+  tabs="$(jarvis_console_tabbed)" || return 1
+  if [[ $tabs == 1 ]]; then
+    click_item window:Jarvis window vgs.jarvis QQuickTabButton "$label"
+    return
+  fi
+  [[ $tabs == 0 ]] || { echo "jarvis_console_view: tabs=$tabs" >&2; return 1; }
+  panel="$(ipc smoke readInstance window vgs.jarvis panel | py_reply 'import json,sys; print(json.load(sys.stdin) or "chat")')" || return 1
+  [[ $panel != "$1" ]] || return 0
+  # The open panel's scrim covers the header, so it closes first.
+  if [[ $panel != chat ]]; then
+    click_item window:Jarvis window vgs.jarvis IconButton Close || return 1
+    expect_poll "the $panel panel closes" '""' ipc smoke readInstance window vgs.jarvis panel
+  fi
+  [[ $1 != chat ]] || return 0
+  click_item window:Jarvis window vgs.jarvis IconButton "$label" || return 1
+  expect_poll "the $label panel comes to rest" 1 ipc smoke readMatchingDescendant window vgs.jarvis SidePanel objectName "${1}Panel" progress
 }
 # An ask's actions are IconButtons the probe finds by their label.
 jarvis_asks_action() { # QUESTION ACTION
@@ -145,16 +176,33 @@ else:
     print(rows[0].get("item.text"))
 '
 }
-jarvis_asks_tab_badge() {
-  ipc smoke itemValues window vgs.jarvis Tabs unreadCounts | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows[0]["unreadCounts"].get("Needs you", "absent") if len(rows)==1 else "tabs="+str(len(rows)))'
+# The console's own count of the asks still on the person, as its header
+# badge draws it, or `absent` while it shows none; on a tabbed console, the
+# Needs you tab's count.
+jarvis_asks_needs_count() {
+  local tabs
+  tabs="$(jarvis_console_tabbed)" || return 1
+  if [[ $tabs == 1 ]]; then
+    ipc smoke itemValues window vgs.jarvis Tabs unreadCounts | py_reply 'import json,sys; print(json.load(sys.stdin)[0]["unreadCounts"].get("Needs you", "absent"))'
+    return
+  fi
+  ipc smoke itemValues window vgs.jarvis Badge objectName,visible,text | py_reply '
+import json,sys
+rows=[r for r in json.load(sys.stdin) if r.get("objectName")=="needsCount"]
+print("badges="+str(len(rows)) if len(rows)!=1 else rows[0]["text"] if rows[0].get("visible") else "absent")'
 }
-# The action ids the History task row titled GOAL offers, its own Open and
-# Stop, read from the row itself: no selection stands between them.
+# The action ids the shown History task row for GOAL offers, its own Open
+# and Stop, read from the row itself: no selection stands between them. A
+# History panel row holds its task as `row`; a tabbed console's row is
+# titled with the goal.
 jarvis_console_task_actions() { # GOAL
-  ipc smoke readMatchingDescendant window vgs.jarvis MessageRow title "$1" actions | py_reply 'import json,sys; print(json.dumps([a["id"] for a in json.load(sys.stdin)]))'
+  ipc smoke itemValues window vgs.jarvis MessageRow visible,title,row.goal,actions | py_reply '
+import json,sys
+rows=[r for r in json.load(sys.stdin) if r.get("visible") and sys.argv[1] in (r.get("title"), r.get("row.goal"))]
+print(json.dumps([a["id"] for a in rows[0]["actions"]]) if len(rows)==1 else "rows="+str(len(rows)))' "$1"
 }
 
-jarvis_history_filter() { # All types|Conversations|Tasks|Problems
+jarvis_history_filter() { # All|Conversations|Coding tasks|Problems|Answered
   local current
   current="$(ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1
   click_in window:Jarvis window vgs.jarvis ResultsFilter "$current" || return 1
@@ -203,9 +251,12 @@ jarvis_asks_button_reason() { # LABEL
 # The Later path chooses with the existing calendar and time controls; it
 # never types a command or requires the date library's storage format.
 jarvis_asks_ui_path() {
-  jarvis_asks_tab "Needs you" || fail "opening Needs you failed"
+  jarvis_console_view needs || fail "opening Needs you failed"
   expect_poll "Needs you shares the canonical bar count" 3 jarvis_asks_badge
-  expect_poll "Needs you shares the canonical tab count" 3 jarvis_asks_tab_badge
+  # The contract check's accepted Reply to the briefing ask stays in the
+  # service's answered record, which outlives a page and the console
+  # window, so the header leaves that ask out of the bar's count.
+  expect_poll "the header count leaves out the ask already replied to" 2 jarvis_asks_needs_count
   jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the original ask's Reply failed"
   expect_poll "Reply gives its editor keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
   expect "an empty reply explains why Send reply is unavailable" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
@@ -245,7 +296,7 @@ jarvis_asks_ui_path() {
   expect_poll "the bar badge excludes the snoozed and the checking asks" 1 jarvis_asks_badge
   # The replied ask and the checking task wait on their askers, so no
   # active ask is still on the person.
-  expect_poll "the tab badge counts no ask that waits on its asker" absent jarvis_asks_tab_badge
+  expect_poll "the header count counts no ask that waits on its asker" absent jarvis_asks_needs_count
   click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "showing the canonical snoozed asks failed"
   expect_poll "the snoozed asks show" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
   expect_poll "the visible snoozed row uses the canonical state" shown jarvis_asks_row_shows "Review the console design" Badge Snoozed
@@ -265,7 +316,7 @@ jarvis_asks_ui_path() {
   jarvis_asks_control --mode ready
   expect "the UI path clears its partial read" ok jarvis_asks_refresh
   expect_poll "a whole read drops the notice" false jarvis_asks_unread_notice
-  jarvis_asks_tab Chat || fail "returning to Chat after asks failed"
+  jarvis_console_view chat || fail "returning to Chat after asks failed"
 }
 jarvis_asks_unread_count() { jarvis_asks_read unread | py_reply 'import json,sys; v=json.load(sys.stdin); print(len(v) if isinstance(v,list) else "none")'; }
 jarvis_asks_calls() { # VERB FIELD

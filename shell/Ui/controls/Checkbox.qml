@@ -37,7 +37,7 @@ T.CheckBox {
     // the right padding holds the unlock mark.
     implicitWidth: (text !== "" ? implicitContentWidth : implicitIndicatorWidth) + rightPadding
     rightPadding: mark.room
-    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, implicitContentHeight)
+    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, label.contentHeight)
 
     readonly property real inkEnd: {
         return root.text === "" ? indicator.x + indicator.width + root.rightPadding : Math.min(root.width, root.implicitWidth);
@@ -73,7 +73,7 @@ T.CheckBox {
         FocusRing { target: root; outside: true }
     }
 
-    contentItem: IndicatorLabel { control: root; opacity: lockState.fade }
+    contentItem: IndicatorLabel { id: label; control: root; opacity: lockState.fade }
 
     DisabledReason { id: lockState; control: root }
     UnlockMark { id: mark; control: root; bodyEnd: root.inkEnd - mark.room; centreY: root.indicator.y + root.indicator.height / 2 }

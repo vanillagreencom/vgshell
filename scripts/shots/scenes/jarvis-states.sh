@@ -164,8 +164,8 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
   expect_poll "the three-ask publication is ready" '[3, 0]' jarvis_asks_read counts
   expect "the real console opens beside the count" ok ipc shell summon window vgs.jarvis '{}'
   expect_poll "the real console maps beside the count" 1 window_count Jarvis
-  jarvis_asks_tab "Needs you" || return 1
-  expect_poll "the console tab reads the same three asks" 3 jarvis_asks_tab_badge
+  jarvis_console_view needs || return 1
+  expect_poll "the console's Needs you reads the same three asks" 3 jarvis_asks_needs_count
   take "jarvis-states-$1-asks"
   expect "the count comparison console hides" ok ipc shell hide window vgs.jarvis
   expect_poll "the count comparison console is gone" 0 window_count Jarvis

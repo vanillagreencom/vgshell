@@ -2431,16 +2431,14 @@ JARVIS_ROW_CONTROLS = {
     "jarvis-console-duplex": Binding(JARVIS_CONSOLE, "FocusScope", "speechOnly", "false", "root"),
     "jarvis-console-no-summon": Initializer(JARVIS_SERVICE, "Item", "summonConsole", "reply", '"ok"'),
     "jarvis-console-no-send": CallStatement(JARVIS_SERVICE, "Item", "say", "send", object_id="root"),
-    "jarvis-console-focus": Binding(JARVIS_CONSOLE, "FocusScope", "composerFocus", "consoleTabs", "root"),
-    "jarvis-console-tabs": Binding(JARVIS_CONSOLE, "Tabs", "model", '["Chat", "Needs you"]', "consoleTabs"),
+    "jarvis-console-focus": Binding(JARVIS_CONSOLE, "FocusScope", "composerFocus", "historyButton", "root"),
+    "jarvis-console-history": Binding(JARVIS_CONSOLE, "SidePanel", "open", "false", "historyPanel"),
     "jarvis-console-stop": CallArgument(
-        JARVIS_CONSOLE, "FocusScope", "taskAction", "shell.ipc.call", "taskRows[0].id", "root",
+        JARVIS_CONSOLE, "FocusScope", "taskAction", "shell.ipc.call", "values.taskList[0].id", "root",
         in_function=True, argument_index=1,
     ),
-    "jarvis-console-audit": CallArgument(
-        JARVIS_CONSOLE, "FocusScope", "historyProblems", "History.problems", "[]", "root", argument_index=0,
-    ),
-    "jarvis-console-groups": ObjectType(JARVIS_CONSOLE, "GroupList", "Column", "auditList"),
+    "jarvis-console-audit": Binding(JARVIS_CONSOLE, "FocusScope", "auditRows", "[]", "root"),
+    "jarvis-console-groups": ObjectType(JARVIS_CONSOLE, "GroupList", "Column", "groupRows"),
     "jarvis-keys-no-home": CallStatement(
         JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", object_id="root",
         nested=True, in_binding=True, first_argument="home",
