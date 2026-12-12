@@ -113,7 +113,9 @@ refresh() {
 }
 
 query() {
-  local type=$1 text=$2 nth=1 matches status path mtime mime vanished=0 shown=0
+  local type=$1 text=$2 nth=1 match_fd fzf_pid status=0 eof=false path mtime mime vanished=0 shown=0
+  local batch=() present=() rows=() mimes=() stat_rows i mime_at file_fd file_pid
+  local -A mtimes=()
   [[ -n $text ]] || exit 0
   need fzf stat flock
   [[ $type == f ]] && need file
@@ -128,27 +130,65 @@ query() {
     exec 9>&-
   fi
   [[ $text == */* ]] && nth=2
-  status=0
-  matches=$(fzf --filter "$text" --exact --delimiter $'\t' --nth "$nth" --tiebreak=length,index <"$index") || status=$?
+  exec {match_fd}< <(exec fzf --filter "$text" --exact --delimiter $'\t' --nth "$nth" --tiebreak=length,index <"$index")
+  fzf_pid=$!
+  while [[ $eof == false ]] && ((shown < limit)); do
+    batch=()
+    for ((i = 0; i < limit; i++)); do
+      IFS=$'\t' read -ru "$match_fd" _ path || { eof=true; break; }
+      batch+=("$path")
+    done
+    ((${#batch[@]})) || break
+
+    # stat omits missing paths and can fail a batch that still has good rows.
+    # The index already excludes tabs and newlines from paths.
+    stat_rows=$(stat --printf='%Y\t%n\n' -- "${batch[@]}" 2>/dev/null) || :
+    mtimes=() present=()
+    while IFS=$'\t' read -r mtime path; do
+      [[ -n $path ]] || continue
+      mtimes[$path]=$mtime
+      present+=("$path")
+    done <<<"$stat_rows"
+
+    mimes=() mime_at=0
+    if [[ $type == f ]] && ((${#present[@]})); then
+      # Brief output with two -0 flags gives one NUL-terminated slot per
+      # path in argv order, even for an ERROR slot when file exits nonzero.
+      exec {file_fd}< <(exec file -b -0 -0 --mime-type -- "${present[@]}" 2>/dev/null)
+      file_pid=$!
+      while IFS= read -ru "$file_fd" -d '' mime; do mimes+=("$mime"); done
+      exec {file_fd}<&-
+      wait "$file_pid" || :
+    fi
+    # Look ahead by at most one batch, but count only misses before row 40.
+    for path in "${batch[@]}"; do
+      ((shown < limit)) || break
+      if [[ -n $path && ${mtimes[$path]+present} ]]; then
+        mime=inode/directory
+        if [[ $type == f ]]; then
+          mime=${mimes[mime_at]-ERROR: missing result}
+          mime_at=$((mime_at + 1))
+        fi
+        if [[ $mime != 'ERROR: '* ]]; then
+          rows+=("${mtimes[$path]}"$'\t'"$mime"$'\t'"$path")
+          shown=$((shown + 1))
+          continue
+        fi
+      fi
+      vanished=$((vanished + 1))
+    done
+  done
+  # Closing our reader can give fzf SIGPIPE. No other error is excused,
+  # and rows stay buffered until fzf's exit is known.
+  exec {match_fd}<&-
+  wait "$fzf_pid" || status=$?
   case $status in
     0) ;;
     1) exit 0 ;;
+    141) if [[ $eof == true ]] || ((shown < limit)); then index_error "$type" "fzf-status-$status"; fi ;;
     *) index_error "$type" "fzf-status-$status" ;;
   esac
-  while IFS=$'\t' read -r _ path; do
-    ((shown < limit)) || break
-    if ! mtime=$(stat -c %Y -- "$path" 2>/dev/null); then
-      vanished=$((vanished + 1))
-      continue
-    fi
-    mime=inode/directory
-    if [[ $type == f ]] && ! mime=$(file -b --mime-type -- "$path" 2>/dev/null); then
-      vanished=$((vanished + 1))
-      continue
-    fi
-    printf '%s\t%s\t%s\n' "$mtime" "$mime" "$path"
-    shown=$((shown + 1))
-  done <<<"$matches"
+  ((${#rows[@]})) && printf '%s\n' "${rows[@]}"
   ((vanished)) && printf 'file-search: vanished=%s\n' "$vanished" >&2
   exit 0
 }
