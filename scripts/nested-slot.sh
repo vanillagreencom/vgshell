@@ -56,7 +56,8 @@ dir=/home/method/dev/vgshell/tmp/nested-slots
 q="$dir/queue"
 durations="$dir/durations"
 mkdir -p "$q" "$durations" || exit 2
-# Four full runs and the place kept for a short one.
+# Four full runs and the place kept for a short one, which an owner-fault run
+# of any length may take.
 n=${NESTED_SLOTS:-5}
 if [[ ! $n =~ ^[1-9][0-9]{0,8}$ ]]; then
   printf 'nested-slot: invalid NESTED_SLOTS=%s\n' "$n" >&2
@@ -81,8 +82,9 @@ case $run_kind in
   capture) ticket_key=capture:$digest ;;
   validation) ticket_key=validation: ;;
   '')
-    # A single named row can try the reserve on its first run.
-    if [[ $tests =~ ^rows:[abcdefghijklmnopqrstuvwxyz0123456789-]+$ ]]; then
+    # A single named row or a trace of any row set can try the reserve on its
+    # first run. Without it a first trace waits hours for a full run's place.
+    if [[ $tests =~ ^(rows:[abcdefghijklmnopqrstuvwxyz0123456789-]+|trace:.+)$ ]]; then
       ticket_key=rows:$digest
     fi
     ;;
@@ -202,8 +204,9 @@ pressure_ready() {
 }
 
 # A key that names no tests can select every row, so its run can keep many
-# cores busy for hours. The desk in use has room for two of these. With it
-# locked, the free slots bound them.
+# cores busy for hours. The desk in use has room for two of these, an
+# owner-fault run included: a third is one more at the owner's desk. With it
+# locked the free slots bound them, and an owner-fault run may be a fifth.
 is_full_run() { [[ -z $1 || $1 == validation: ]]; } # KEY
 
 duration_for() {

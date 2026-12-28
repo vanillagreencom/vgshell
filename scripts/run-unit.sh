@@ -157,6 +157,7 @@ case $kind in
     runs=$1
     [[ $runs =~ ^[1-9]$ ]] || fail 'bad runs'
     cmd=("$wt/scripts/qml-smoke.sh" --first-bar-runs "$runs")
+    gate+=(--tests "firstbar:$runs")
     ;;
   shots)
     (( $# >= 2 )) || fail 'shots needs SCENE OUT_DIR'
@@ -259,6 +260,7 @@ case $kind in
       [[ -f $test_file ]] || fail "no test tst_$test_name.qml"
       cmd+=("$test_file")
     done
+    gate+=(--tests "qmlunit:$tests")
     ;;
   laneshots)
     (( $# >= 7 )) || fail 'laneshots needs SCRIPT SHA256 REV OUT_DIR LEDGER SIDE SCENE'
@@ -335,12 +337,14 @@ case $kind in
     [[ $out == *.json && ! -e $out ]] || fail 'bad out: expected a new .json file'
     [[ $runs =~ ^[1-9]$ ]] || fail 'bad runs'
     cmd=("$wt/scripts/measure-shader.sh" --shader "$shader" --calibrate "$out" --runs "$runs")
+    gate+=(--tests "calibrate:$shader:$runs")
     ;;
   measure)
     (( $# == 1 )) || fail 'measure needs SHADER'
     shader=$1
     [[ $shader =~ ^[a-z0-9-]+$ ]] || fail 'bad shader'
     cmd=("$wt/scripts/measure-shader.sh" --shader "$shader")
+    gate+=(--tests "measure:$shader")
     ;;
   trace)
     (( $# == 3 )) || fail 'trace needs SCRIPT SHA256 ROWS'

@@ -300,6 +300,9 @@ def full_run_cap():
         assert world.desk_calls() == 3, world.desk_calls()
         world.release("fourth")
         world.expect("fourth", "started")
+        world.start("fifth", "--owner-fault")
+        world.expect("fifth", "started")
+        world.finish("fifth")
 
         # Four finish after an unlock. The next starts when fewer than two run.
         world.pressure("0.00")
@@ -502,7 +505,7 @@ def short_run_reserve():
         world.expect("running", "started")
         world.start("long", "--tests", "long-selection")
         world.expect("long", "waiting")
-        world.start("unrecorded", "--tests", "trace:theme")
+        world.start("unrecorded", "--tests", "selftest:local")
         world.expect("unrecorded", "waiting")
         world.start("short", "--tests", "trace:settings")
         world.expect("short", "started")
@@ -556,6 +559,7 @@ def cold_rows_reserve(source=SOURCE):
     with fixture(source, width=2) as world:
         item = ("--item", "VGS-1")
         world.record_duration("rows:slow", 100, 701)
+        world.record_duration("trace:slow", 701, 1302)
         world.start("running", *item, "--run-kind", "validation")
         world.expect("running", "started")
         world.start("earlier-validation", "--run-kind", "validation")
@@ -563,21 +567,25 @@ def cold_rows_reserve(source=SOURCE):
         for name, options in (
             ("batch", ("--tests", "rows:settings,bar")),
             ("slow", ("--tests", "rows:slow")),
+            ("slow-trace", ("--tests", "trace:slow")),
             ("same-item", (*item, "--tests", "rows:other")),
         ):
             world.start(name, *options)
             world.expect(name, "waiting")
         world.start("first-row", "--tests", "rows:settings")
         world.expect("first-row", "started")
+        world.finish("first-row")
+        world.start("first-trace", "--tests", "trace:settings,bar")
+        world.expect("first-trace", "started")
 
         world.finish("running")
         world.release("batch")
         world.expect("batch", "waiting")
         world.release("earlier-validation")
         world.expect("earlier-validation", "started")
-        world.finish("first-row")
+        world.finish("first-trace")
         world.finish("earlier-validation")
-        for name in ("batch", "slow", "same-item"):
+        for name in ("batch", "slow", "slow-trace", "same-item"):
             world.release(name)
             world.expect(name, "started")
             world.finish(name)
@@ -985,6 +993,25 @@ def check_validate(world):
                          "--run-id", "fixture:1")
 
 
+def check_named_work(world):
+    """Work bounded by its arguments names itself, or the gate counts it as a full run."""
+    test = world.tree / "scripts/qml-tests/tst_example.qml"
+    test.parent.mkdir()
+    test.touch()
+    smoke, measure = (str(world.tree / "scripts" / name) for name in ("qml-smoke.sh", "measure-shader.sh"))
+    out = str(world.tmp / "calibration.json")
+    for kind, args, key, command in (
+        ("qmlunit", ("example",), "qmlunit:example", (str(world.tree / "scripts/qml-unit.sh"), str(test))),
+        ("firstbar", ("3",), "firstbar:3", (smoke, "--first-bar-runs", "3")),
+        ("measure", ("glass",), "measure:glass", (measure, "--shader", "glass")),
+        ("calibrate", ("glass", out, "2"), "calibrate:glass:2",
+         (measure, "--shader", "glass", "--calibrate", out, "--runs", "2")),
+    ):
+        result, events = world.run(kind, world.tree, *args)
+        assert events, result.stderr
+        world.assert_service(result, events[-1], "--tests", key, "--", *command)
+
+
 def check_shots(world):
     runner = str(world.tree / "scripts/sandbox-shots.sh")
     cases = (
@@ -1065,7 +1092,7 @@ def check_batch_refuses_wrapper(world):
 
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
-    for case in (check_rows, check_trace, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
+    for case in (check_rows, check_trace, check_tree_and_output, check_validate, check_named_work, check_shots, check_laneshots, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")
     check_batch_refuses_wrapper(world)
