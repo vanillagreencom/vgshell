@@ -438,46 +438,33 @@ Item {
     onPhaseChanged: {
         if (phase === "acting" || phase === "speaking" || phase === "confirming"
                 || phase === "listening" && lastPhase === "thinking") heardClosed = true;
-        // A spoken answer closes the task: no Done follows it.
-        if (phase === "speaking") doneTask = null;
+        // An answer the voice speaks closes the task: no Done follows it.
+        if (phase === "speaking" && !voiceMuted) doneTask = null;
         lastPhase = phase;
     }
-    // Jarvis's words of this conversation, shown or not: a new one after a
-    // task is its answer, so no Done follows it either.
-    readonly property string saidKey: state !== null && caption !== null && caption.role === "assistant" && caption.gen === state.gen
-        ? caption.gen + ":" + caption.text : ""
-    onSaidKeyChanged: if (saidKey !== "" && !acting) doneTask = null
 
-    // Done: a task that completed, then a turn that settled with no new
-    // Jarvis row. A Stop counts as no completion (Session's `stops`).
-    // `doneTask` is null, or the stops and the newest Jarvis row of the
-    // conversation when the task started, then `ended` once it completed.
-    readonly property var log: service === null ? [] : service.conversationLog
-    function newestAnswer() {
-        if (state === null || !Array.isArray(log)) return "";
-        for (let i = log.length - 1; i >= 0; i--)
-            if (log[i].role === "assistant" && log[i].gen === state.gen) return log[i].gen + ":" + log[i].at;
-        return "";
-    }
+    // Done: a task that completed, then a turn that settled with no answer
+    // spoken; a muted answer, whose words the card shows, still ends in
+    // Done. A Stop counts as no completion (Session's `stops`). `doneTask`
+    // is null, or the stops when the task started, then `ended` once it
+    // completed.
     property var doneTask: null
     property bool doneShown: false
     readonly property bool acting: state !== null && state.action.kind === "running"
     onActingChanged: {
         if (acting) {
-            doneTask = { stops: state.stops, answer: newestAnswer(), ended: false };
+            doneTask = { stops: state.stops, ended: false };
             doneShown = false;
             doneHold.stop();
         } else if (doneTask !== null) {
-            doneTask = state !== null && state.stops === doneTask.stops ? Object.assign({}, doneTask, { ended: true }) : null;
+            doneTask = state !== null && state.stops === doneTask.stops ? { stops: doneTask.stops, ended: true } : null;
         }
     }
     readonly property bool turnOver: state !== null && !acting && View.turnSettled(state) && phase !== "confirming"
     onTurnOverChanged: {
         if (!turnOver || doneTask === null || !doneTask.ended) return;
-        if (newestAnswer() === doneTask.answer) {
-            doneShown = true;
-            doneHold.restart();
-        }
+        doneShown = true;
+        doneHold.restart();
         doneTask = null;
     }
     Timer {
@@ -571,7 +558,7 @@ Item {
     // The open menu's entries, which scripts/smoke/rows/jarvis-bubble.sh
     // reads, [] while it is closed.
     readonly property var menuTexts: menuUi.item === null ? [] : menuUi.item.texts
-    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, sendFault, question, fullPath, payloadArea]
+    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, sendFault, question, questionMore, fullPath, payloadArea]
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
@@ -617,9 +604,12 @@ Item {
     // plates would jump between.
     readonly property rect plateBounds: {
         const boxes = [];
+        // The card's whole width, so its width's move at a change of state
+        // never resizes the window.
         if (cardShown) {
             const reach = Math.max(textCard.height, cardReach);
-            boxes.push(Qt.rect(textCard.x, atTop ? textCard.y : textCard.y + textCard.height - reach, textCard.width, reach));
+            const wide = overlay.promptWidth + 2 * overlay.card.paddingX;
+            boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), atTop ? textCard.y : textCard.y + textCard.height - reach, wide, reach));
         }
         if (pillShown || capsuleAllowed && cardShown)
             boxes.push(Qt.rect(iconPill.x, overlay.orbCentre - iconPill.fullHeight / 2, iconPill.width, iconPill.fullHeight));
@@ -740,7 +730,10 @@ Item {
         // The card's edge nearest the orb stands a gap past the normal
         // orb's drawn radius or half the capsule with both its buttons,
         // whichever is more, so More's hover never reaches the card.
-        readonly property real cardGap: Math.max(root.orbRadius, iconPill.fullHeight / 2) + root.look.plate.gap
+        // While Skydive works the orb stays small and shows no capsule, so
+        // its line stands a gap past the small orb, put for the whole task.
+        readonly property real cardGap: (root.skydiving ? root.drawnRadius(root.look.orb.smallSize)
+            : Math.max(root.orbRadius, iconPill.fullHeight / 2)) + root.look.plate.gap
         readonly property real cardEdge: root.atTop ? orbCentre + cardGap : orbCentre - cardGap
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.
@@ -923,7 +916,15 @@ Item {
                 visible: root.cardShown
                 x: Math.round(overlay.centre - width / 2)
                 y: root.atTop ? overlay.cardEdge : overlay.cardEdge - height
-                width: overlay.promptWidth + 2 * overlay.card.paddingX
+                // The full width while a body shows, else the status line's
+                // own; it moves only with the card's state, over the look's
+                // `lines.fade`, and never with a word.
+                width: (root.hold !== null || root.card.body.kind !== "none" ? overlay.promptWidth
+                    : Math.min(overlay.promptWidth, statusRow.implicitWidth)) + 2 * overlay.card.paddingX
+                Behavior on width {
+                    enabled: root.cardShown && root.hold === null
+                    NumberAnimation { duration: root.look.lines.fade }
+                }
                 height: 2 * padY + statusHeight + between + bodyHeight
                 surface: "jarvis"
                 paced: true
@@ -958,11 +959,12 @@ Item {
                 }
             }
 
-            // The status line, centred, in the card's one ink at the label's
-            // size. A shared screen's task holds two lines that never wrap:
-            // its name, cut short at the end where it is long, then the
-            // screen's receiver and the Stop key.
-            Column {
+            // The status line, centred, in the card's one ink at the value
+            // role's size, in sentence case: the label role draws capitals
+            // (Tokens.js TEXT.label). A shared screen's line never wraps: its
+            // task's name gives way, cut short at its end, before the
+            // screen's receiver and the Stop key that follow it.
+            Row {
                 id: statusRow
                 objectName: "statusRow"
                 readonly property bool screen: root.card.kind === "screen"
@@ -970,13 +972,13 @@ Item {
                 opacity: root.lineFade
                 x: Math.round(overlay.centre - width / 2)
                 y: textCard.statusTop
-                spacing: root.look.layout.gap
+                spacing: root.look.mark.lead
                 Label {
                     id: statusLine
                     objectName: "statusLine"
-                    x: (statusRow.width - width) / 2
-                    width: Math.min(implicitWidth, overlay.promptWidth)
-                    role: "label"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, overlay.promptWidth - (markRow.visible ? markRow.width + statusRow.spacing : 0))
+                    role: "value"
                     color: root.look.ink.state
                     text: root.card.status
                     textFormat: Text.PlainText
@@ -987,7 +989,7 @@ Item {
                 Row {
                     id: markRow
                     objectName: "markRow"
-                    x: (statusRow.width - width) / 2
+                    anchors.verticalCenter: parent.verticalCenter
                     visible: skydiveMark.visible || stopHint.visible
                     spacing: root.look.mark.lead
                     Row {
@@ -1006,7 +1008,7 @@ Item {
                         }
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
-                            role: "label"
+                            role: "value"
                             color: root.look.ink.state
                             text: root.card.mark
                             textFormat: Text.PlainText
@@ -1021,7 +1023,7 @@ Item {
                         objectName: "stopHint"
                         visible: statusRow.screen && root.spelledKeys.stop !== null
                         anchors.verticalCenter: parent.verticalCenter
-                        role: "label"
+                        role: "value"
                         color: root.look.ink.state
                         text: "Stop " + root.spelledKeys.stop
                         textFormat: Text.PlainText
@@ -1158,7 +1160,7 @@ Item {
                 readonly property string details: root.hold === null || typeof root.hold.details !== "string" ? "" : root.hold.details
                 property var detailsOpenFor: null
                 readonly property bool detailsOpen: details !== "" && root.hold !== null && detailsOpenFor === root.hold.id
-                readonly property var leading: [question, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null,
+                readonly property var leading: [question, questionMore.visible ? questionMore : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null,
                     pathShown ? fullPath : null]
                 readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, keysShown ? answerKeys : null,
                     noteShown ? unavailableLine : null]
@@ -1172,14 +1174,28 @@ Item {
                 readonly property var prompt: View.approvalPrompt(root.hold)
                 // Recombine the actual drawn labels for the existing frame
                 // identity check; a missing path or detail cannot acknowledge.
-                readonly property string text: height < measuredHeight ? "" : question.text + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
+                readonly property string text: height < measuredHeight ? "" : question.text
+                    + (questionMore.visible ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
                     + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
+                // The question's first line leads; its further lines, as a
+                // screen task's sentence, read one weight lighter.
                 Label {
                     id: question
                     width: parent.width
                     role: "bodyStrong"
                     color: root.look.ink.question
-                    text: approvalText.prompt === null ? "" : approvalText.prompt.question
+                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: questionMore
+                    width: parent.width
+                    visible: approvalText.prompt !== null && approvalText.prompt.question.indexOf("\n") !== -1
+                    role: "body"
+                    color: root.look.ink.question
+                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
