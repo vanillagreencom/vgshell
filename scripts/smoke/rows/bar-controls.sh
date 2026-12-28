@@ -1316,18 +1316,21 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "Escape closes the question" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
     bc_owner_free "after the drag"
   }
-  # The bars hold the grab for a held button's release. Another client's
-  # lock takes that release, so the grab must end without it.
+  # The grab waits for a held button's release before it ends. Another
+  # client's lock ends it first and takes that release, so the grab must not
+  # wait for it, nor a later panel's grab. The press holds Tailscale's own
+  # icon, which leaves the panel open until the lock.
   bc_owner_lock() {
     local x y presses pid input locker log="$sandbox/bar-owner-lock.log"
     build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
     bc_owner_rest && bc_owner_to vgs.tailscale "for the lock" || return 1
-    read_count presses "Clock presses before the lock" log_lines 'bar: press plugin=vgs\.clock$' || return 1
-    read -r x y < <(bc_owner_point vgs.clock) || return 1
+    read_count presses "Tailscale presses before the lock" log_lines 'bar: press plugin=vgs\.tailscale$' || return 1
+    read -r x y <<<"$pointer_at"
     coproc bc_held { pointer_dispatch "$x" "$y" drag "$x" "$y" hold; }
     pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
     [[ -n $pid && -n $input ]] || return 1
-    expect_poll "the held press reaches the bar" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the held press reaches the bar" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.tailscale$'
+    expect "Tailscale is open under the held press" open bc_state vgs.tailscale
     spawn_display "$log" "${shell_env[@]}" -- "$sandbox/lock-client" || return 1
     locker="$spawn_pid"
     expect_poll "another client locks the session" 1 log_lines '^locked$' "$log"
@@ -1337,8 +1340,11 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     kill -TERM "$locker" || return 1
     expect_poll "that client unlocks the session" 1 log_lines '^unlocked$' "$log"
     wait "$locker" || return 1
-    expect_poll "the held press closed Tailscale and opened nothing" none bc_others ""
-    bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock"
+    expect_poll "the lock closed Tailscale and nothing opened" none bc_others ""
+    bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock" || return 1
+    type_keys -k Escape || return 1
+    expect_poll "Escape closes the panel opened after the lock" closed bc_state vgs.clock
+    bc_owner_free "after the panel that followed the lock"
   }
   bc_owner_panels() {
     local status=0
