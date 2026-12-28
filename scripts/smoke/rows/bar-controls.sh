@@ -1331,17 +1331,34 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "Jarvis shows in the first bar" shown bc_shown vgs.jarvis "bar:$bc_first"
     bc_owner_to vgs.jarvis "from Tailscale to a window" "bar:$bc_first" window
   }
-  # A drag takes its own grab from the open panel's.
+  # A drag's own grab ends the one the bars share with an open panel, and
+  # under this layout's follow_mouse 2 Hyprland then releases the held
+  # button (v0.57.2 SeatManager.cpp setGrab, InputManager.cpp
+  # refocusLastWindow). So the first drag only closes the panel, and the
+  # next one drags (D159).
   bc_owner_drag() {
-    local x y key="bar:$bc_first"
+    local x y presses key="bar:$bc_first" start="$failures"
     bc_owner_rest && bc_owner_to vgs.tailscale "for a drag of Clock" && read -r x y < <(bc_owner_point vgs.clock) || return 1
+    offbar_saved="$sandbox/bar-owner-saved.json"
+    cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
+    read_count presses "Clock presses before the drags" log_lines 'bar: press plugin=vgs\.clock$' || return 1
     pointer_dispatch "$x" "$y" drag "$((x + 24))" "$y" "$x" 1500 || return 1
     pointer_at="$x 1500"
-    expect_poll "a drag off the bar asks to remove Clock" true ipc smoke readInstance "$key" vgs.clock frameDialogOpen
-    expect_poll "the drag closed Tailscale" closed bc_state vgs.tailscale
+    expect_poll "the drag over an open panel presses Clock" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the drag over an open panel closes Tailscale" closed bc_state vgs.tailscale
+    expect_poll "the drag over an open panel is over" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    expect "the drag over an open panel opens no surface" none bc_others ""
+    expect "the drag over an open panel asks nothing" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+    expect "the drag over an open panel leaves the bar's order" unchanged offbar_unchanged
+    bc_owner_free "after the drag over an open panel" || return 1
+    pointer_dispatch "$x" "$y" drag "$((x + 24))" "$y" "$x" 1500 || return 1
+    pointer_at="$x 1500"
+    expect_poll "the next drag presses Clock" "$((presses + 2))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the next drag off the bar asks to remove Clock" true ipc smoke readInstance "$key" vgs.clock frameDialogOpen
     type_keys -k Escape || return 1
     expect_poll "Escape closes the question" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
-    bc_owner_free "after the drag"
+    bc_owner_free "after the next drag" || return 1
+    [[ $start == "$failures" ]]
   }
   # The grab waits for a held button's release before it ends. Another
   # client's lock ends it first and takes that release, so the grab must not
