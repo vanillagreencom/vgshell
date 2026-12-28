@@ -21,9 +21,15 @@ one line and exiting 1 with `world=failed reason=<key>` on a D-Bus error:
                               A failed method setup removes the new device.
                               If removal fails, the error names the MAC and
                               path with reason=add-device-rollback-unproved.
-  discovery confirm|hold      StartDiscovery confirms Discovering at once,
-                              or records the call and confirms nothing
-                              until a row sets it. Prints the mode.
+  discovery confirm|hold|refuse
+                              Confirm StartDiscovery, hold its confirmation
+                              until confirm, or refuse SetDiscoveryFilter.
+  search                      Active senders' transports, or idle.
+  search-owner                The one active sender's bus name.
+  owner NAME                  Whether that name still owns a connection.
+  adapter remove|plant        Remove hci0 with its devices, or replant it.
+  jbl | jbl-clear             Plant the advertisements and arm the classic
+                              response to bredr, or remove all four.
   update PATH IFACE JSON      set the properties of JSON, an object of
                               booleans, strings and Class/Appearance integers, on PATH and emit their
                               change, as BlueZ does. Prints `updated`.
@@ -108,11 +114,59 @@ def wait_for(bus, names):
 
 # The methods the template gets wrong, as dbusmock code strings run with
 # `self` the object (mockobject.DBusMockObject.mock_method).
-START_DISCOVERY = (
-    'if not getattr(self, "vgs_hold", False):\n'
-    '    self.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(True)})'
-)
-STOP_DISCOVERY = 'self.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(False)})'
+# BlueZ 5.88 src/adapter.c associates filters and discovery with the unique
+# sender. Disconnect releases even a pending start. dbusmock AddMethod
+# builds a dbus-python method with **kwargs. Its lookup returns that method
+# for both implementations, so service.py _message_cb can pass the sender
+# through mock_method's **_ to the code string.
+WATCH_DISCOVERY = """
+for member in ("SetDiscoveryFilter", "StartDiscovery", "StopDiscovery"):
+    self.methods["org.bluez.Adapter1"][member][3]._dbus_sender_keyword = "sender"
+self.vgs_filters = {}
+self.vgs_active = set()
+self.vgs_mode = "confirm"
+self.vgs_jbl = False
+def departed(name, old, new, adapter=self):
+    if new or name not in adapter.vgs_filters:
+        return
+    del adapter.vgs_filters[name]
+    if name in adapter.vgs_active:
+        adapter.vgs_active.remove(name)
+        if not adapter.vgs_active:
+            adapter.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(False)})
+self.bus_name.get_bus().add_signal_receiver(departed, signal_name="NameOwnerChanged",
+    dbus_interface="org.freedesktop.DBus", bus_name="org.freedesktop.DBus")
+"""
+SET_FILTER = """
+if self.vgs_mode == "refuse":
+    raise dbus.exceptions.DBusException("Filter refused", name="org.bluez.Error.Failed")
+self.vgs_filters[_["sender"]] = args[0].get("Transport", "auto")
+"""
+START_DISCOVERY = """
+sender = _["sender"]
+transport = self.vgs_filters.setdefault(sender, "auto")
+self.vgs_active.add(sender)
+if self.vgs_jbl and transport == "bredr":
+    self.vgs_jbl = False
+    path = objects["/"].AddDevice("hci0", "C4:A9:B8:CB:8E:85", "JBL Vibe Beam 2")
+    device = objects[path]
+    device.AddProperty("org.bluez.Device1", "Connectable", dbus.Boolean(True))
+    device.UpdateProperties("org.bluez.Device1", {
+        "Class": dbus.UInt32(0x00240404), "Icon": dbus.String("audio-headset"),
+        "AdvertisingFlags": dbus.Array([], signature="y")})
+if self.vgs_mode == "confirm":
+    self.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(True)})
+"""
+STOP_DISCOVERY = """
+self.vgs_active.discard(_["sender"])
+if not self.vgs_active:
+    self.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(False)})
+"""
+DISCOVERY_MODE = """
+self.vgs_mode = str(args[0])
+if self.vgs_mode == "confirm":
+    self.UpdateProperties("org.bluez.Adapter1", {"Discovering": dbus.Boolean(bool(self.vgs_active))})
+"""
 CONNECT = (
     'if self.props["org.bluez.Device1"]["Connected"]:\n'
     '    raise dbus.exceptions.DBusException("Already Connected", name="org.bluez.Error.AlreadyConnected")\n'
@@ -131,6 +185,9 @@ HELD_PAIR = (
 
 def fill_device(bus, path, held):
     device = dbus.Interface(bus.get_object(BLUEZ, path), MOCK)
+    device.AddProperty(DEVICE, "Connectable", dbus.Boolean(True))
+    # The template's empty array has element signature ay instead of y.
+    device.UpdateProperties(DEVICE, {"AdvertisingFlags": dbus.Array([], signature="y")})
     device.AddMethod(DEVICE, "Connect", "", "", CONNECT)
     device.AddMethod(DEVICE, "Disconnect", "", "", DISCONNECT)
     if held:
@@ -160,9 +217,18 @@ def plant_bluez(bus):
     adapter_path = root.AddAdapter(ADAPTER_ID, ADAPTER_NAME)
     adapter = dbus.Interface(bus.get_object(BLUEZ, adapter_path), MOCK)
     adapter.AddProperty(ADAPTER, "PowerState", dbus.String("on"))
+    adapter.AddMethod(ADAPTER, "SetDiscoveryFilter", "a{sv}", "", SET_FILTER)
     adapter.AddMethod(ADAPTER, "StartDiscovery", "", "", START_DISCOVERY)
     adapter.AddMethod(ADAPTER, "StopDiscovery", "", "", STOP_DISCOVERY)
-    adapter.AddMethod(SMOKE, "HoldDiscovery", "b", "", "self.vgs_hold = bool(args[0])")
+    adapter.AddMethod(SMOKE, "WatchDiscovery", "", "", WATCH_DISCOVERY)
+    adapter.AddMethod(SMOKE, "DiscoveryMode", "s", "", DISCOVERY_MODE)
+    # mock_method executes with separate globals and locals. A generator
+    # expression would look up self in globals once a sender is active.
+    adapter.AddMethod(SMOKE, "Search", "", "s",
+                      'ret = ",".join(sorted(map(self.vgs_filters.__getitem__, self.vgs_active))) or "idle"')
+    adapter.AddMethod(SMOKE, "SearchOwner", "", "s", 'ret, = self.vgs_active')
+    adapter.AddMethod(SMOKE, "ArmJbl", "b", "", "self.vgs_jbl = bool(args[0])")
+    dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).WatchDiscovery()
     device_path = root.AddDevice(ADAPTER_ID, DEVICE_ADDRESS, DEVICE_NAME)
     root.PairDevice(ADAPTER_ID, DEVICE_ADDRESS)
     root.ConnectDevice(ADAPTER_ID, DEVICE_ADDRESS)
@@ -202,8 +268,55 @@ def wire(value, key):
     refuse("update-value type=" + type(value).__name__)
 
 
+# VGS-2938, Dec 28. The reading names one Harman service but does not
+# identify which LE address carries it. The assignment, random addresses,
+# flags and non-connectability are fixture assumptions.
+JBL_ADVERTISEMENTS = (
+    ("7F:5D:ED:D6:2C:A0", "GFP", "fe2c"),
+    ("C5:A9:B8:CB:8E:86", "LE", "fddf"),
+    ("5A:FA:4C:F6:61:5E", "LE", None),
+)
+
+
+def jbl(bus, adapter_path, plant):
+    adapter = bus.get_object(BLUEZ, adapter_path)
+    dbus.Interface(adapter, SMOKE).ArmJbl(plant)
+    if not plant:
+        objects = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+        for address in [row[0] for row in JBL_ADVERTISEMENTS] + ["C4:A9:B8:CB:8E:85"]:
+            path = adapter_path + "/dev_" + address.replace(":", "_")
+            if path in objects:
+                dbus.Interface(adapter, ADAPTER).RemoveDevice(dbus.ObjectPath(path))
+        return "cleared"
+    root = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock")
+    for address, suffix, service in JBL_ADVERTISEMENTS:
+        path = add_device(bus, root, adapter_path, address, "JBL Vibe Beam 2-" + suffix, True)
+        device = dbus.Interface(bus.get_object(BLUEZ, path), MOCK)
+        uuids = ["0000" + service + "-0000-1000-8000-00805f9b34fb"] if service else []
+        device.UpdateProperties(DEVICE, {
+            "AddressType": dbus.String("random"), "Class": dbus.UInt32(0),
+            "UUIDs": dbus.Array(uuids, signature="s"), "Connectable": dbus.Boolean(False),
+            "AdvertisingFlags": dbus.Array([2], signature="y"),
+        })
+    return "jbl"
+
+
 def drive(bus, verb, args):
     adapter_path = "/org/bluez/" + ADAPTER_ID
+    if verb in ("jbl", "jbl-clear") and not args:
+        return jbl(bus, adapter_path, verb == "jbl")
+    if verb == "search" and not args:
+        return dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).Search()
+    if verb == "search-owner" and not args:
+        return dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).SearchOwner()
+    if verb == "owner" and len(args) == 1:
+        return "present" if bus.name_has_owner(args[0]) else "gone"
+    if verb == "adapter" and args == ["remove"]:
+        dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock").RemoveAdapterWithDevices(ADAPTER_ID)
+        return "removed"
+    if verb == "adapter" and args == ["plant"]:
+        plant_bluez(bus)
+        return "planted"
     if verb in ("add-nearby", "remove-nearby", "churn-nearby"):
         count = int(args[0])
         root = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock")
@@ -251,9 +364,8 @@ def drive(bus, verb, args):
     if verb == "add-device" and len(args) in (2, 3) and args[2:] in ([], ["held"]):
         root = dbus.Interface(bus.get_object(BLUEZ, "/"), "org.bluez.Mock")
         return add_device(bus, root, adapter_path, args[0], args[1], args[2:] == ["held"])
-    if verb == "discovery" and args in (["confirm"], ["hold"]):
-        held = args[0] == "hold"
-        dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).HoldDiscovery(dbus.Boolean(held))
+    if verb == "discovery" and args in (["confirm"], ["hold"], ["refuse"]):
+        dbus.Interface(bus.get_object(BLUEZ, adapter_path), SMOKE).DiscoveryMode(args[0])
         return args[0]
     if verb == "update" and len(args) == 3:
         values = json.loads(args[2])

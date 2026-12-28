@@ -19,6 +19,8 @@
     "hideWhenOff": { "type": "boolean", "label": "Hide when off", "group": "Display" }
   },
   "requirements": [
+    { "command": "python3", "packages": {"pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3"}, "purpose": "Finds nearby Bluetooth devices" },
+    { "command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "purpose": "Reads what nearby Bluetooth devices can do" },
     { "command": "rfkill", "packages": { "pacman": "util-linux", "apt": "rfkill", "dnf": "util-linux", "nix": "util-linux" }, "purpose": "Turns Bluetooth on and off and keeps it so after a restart" },
     { "dbus": { "bus": "system", "name": "org.bluez", "label": "Bluetooth" }, "packages": { "pacman": "bluez", "apt": "bluez", "dnf": "bluez", "nix": "bluez" }, "install": "on-request", "purpose": "The Bluetooth service, which finds, pairs and connects your devices" }
   ],

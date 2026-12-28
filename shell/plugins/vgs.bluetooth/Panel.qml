@@ -46,7 +46,7 @@ Item {
 
     DiscoveryLease {
         shell: root.shell
-        active: power.powerOn
+        active: root.opened && power.powerOn
     }
 
     Power {
@@ -93,6 +93,7 @@ Item {
         }
 
         DeviceSections {
+            shell: root.shell
             width: layout.contentWidth
             opened: root.opened
             powerOn: power.powerOn

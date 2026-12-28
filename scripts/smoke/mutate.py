@@ -1045,7 +1045,7 @@ MUTATIONS = {
     "bt-pairing-lease": (
         ReturnStatement(
             "shell/plugins/vgs.bluetooth/BluetoothLogic.js", None, "discoveryTick",
-            '{ state: state, effects: [] }',
+            '{ state: state, effects: wanted ? effects : [] }',
         ),
         SwitchCaseStatement(
             "shell/plugins/vgs.bluetooth/Pairing.qml", "Item", "run", "effect", "pair",

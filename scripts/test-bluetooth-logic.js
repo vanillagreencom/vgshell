@@ -2,13 +2,11 @@
 // Table-driven checks for vgs.bluetooth's pure decisions
 // (shell/plugins/vgs.bluetooth/BluetoothLogic.js): the rfkill reading, the
 // power view and its lines, the power operation's state machine, the
-// discovery debt, the pairing steps, the pairing dialog's prompts, the
+// discovery leases, the pairing steps, the pairing dialog's prompts, the
 // device rows, their connect-attempt feedback and the bar icon. A rename's
 // byte count is qs.Commons' SettingValues.utf8Bytes, loaded beside it as
 // the shell does. Each control edits a copy of the library and requires
-// this suite to fail with the assertion its rule names; the discovery
-// controls include a plain lease counter, which leaks a start BlueZ
-// confirms after the last lease ended.
+// this suite to fail with the assertion its rule names.
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -274,134 +272,30 @@ function verifyPower(logic) {
     assert.throws(() => logic.powerEvent(IDLE, { type: "nap" }, UP), /power event/, "an unknown event is refused");
 }
 
-// Run a discovery scenario: each step is [verb, arg, powered, confirmed];
-// answers the final state, each step's effects and the lease ids.
-function discoveryTrail(logic, label, steps) {
-    let state = logic.discoveryIdle();
-    const effects = [];
-    const ids = [];
-    for (const [verb, arg, powered, confirmed] of steps) {
-        const ctx = { powered, confirmed };
-        let result;
-        switch (verb) {
-        case "begin": result = logic.discoveryBegin(state, ctx); ids.push(result.id); break;
-        case "end": result = logic.discoveryEnd(state, arg, ctx); break;
-        case "tick":
-            assert.equal(logic.discoveryTickWanted(state, ctx), arg, label + ": the tick runs as wanted before step " + effects.length);
-            result = logic.discoveryTick(state, ctx);
-            break;
-        case "confirmed": result = logic.discoveryConfirmed(state, ctx); break;
-        case "replaced": result = logic.discoveryReplaced(state); break;
-        case "teardown": result = logic.discoveryTeardown(state, ctx); break;
-        default: throw new Error("discovery verb " + verb);
-        }
-        state = result.state;
-        effects.push(result.effects);
-    }
-    return { state, effects, ids };
-}
-
 function verifyDiscovery(logic) {
-    assert.equal(logic.DISCOVERY_TICK_MS, 1000, "a 1 s stop interval");
-    assert.equal(logic.DISCOVERY_STOP_ATTEMPTS, 3, "three stops");
-
-    let run = discoveryTrail(logic, "a start confirmed after the last release is still stopped", [
-        ["begin", null, true, false],
-        ["end", 1, true, false],
-        ["tick", false, true, false],
-        ["confirmed", null, true, true],
-        ["tick", true, true, true],
-    ]);
-    same(run.effects, [["start"], [], [], [], ["stop"]], "a start confirmed after the last release is still stopped");
-
-    run = discoveryTrail(logic, "the stop is written at the end, then retried three times", [
-        ["begin", null, true, true],
-        ["end", 1, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-        ["tick", false, true, true],
-    ]);
-    same(run.effects, [[], ["stop"], ["stop"], ["stop"], ["stop"], [], []], "the stop is written at the end, then retried three times");
-    same(run.state, { leases: [], next: 2, owes: false, attempts: 0 }, "past the attempts the debt is dropped");
-
-    // A new lease after a partial retry resets the attempts, so the next
-    // last release gets its full three stops; so does a later last end.
-    run = discoveryTrail(logic, "a new lease resets the attempts", [
-        ["begin", null, true, true],
-        ["end", 1, true, true],
-        ["tick", true, true, true],
-        ["begin", null, true, true],
-        ["end", 2, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-        ["tick", true, true, true],
-    ]);
-    same(run.effects, [[], ["stop"], ["stop"], [], ["stop"], ["stop"], ["stop"], ["stop"], []], "a new lease resets the attempts");
-    let state = logic.discoveryBegin(logic.discoveryIdle(), { powered: true, confirmed: true }).state;
-    state = logic.discoveryEnd(state, 1, { powered: true, confirmed: true }).state;
-    state = logic.discoveryTick(state, { powered: true, confirmed: true }).state;
-    state = logic.discoveryBegin(state, { powered: true, confirmed: true }).state;
-    state = Object.assign({}, state, { attempts: 2 });
-    same(logic.discoveryEnd(state, 2, { powered: true, confirmed: true }).state.attempts, 0, "the last end resets the attempts");
-
-    run = discoveryTrail(logic, "a confirmed stop settles the debt", [
-        ["begin", null, true, false],
-        ["confirmed", null, true, true],
-        ["end", 1, true, true],
-        ["confirmed", null, true, false],
-        ["confirmed", null, true, true],
-        ["tick", false, true, true],
-    ]);
-    same(run.effects, [["start"], [], ["stop"], [], [], []], "a confirmed stop settles the debt");
-
-    // A session another client starts while a lease waits on an unpowered
-    // adapter is adopted when BlueZ confirms it, so the last end stops it.
-    run = discoveryTrail(logic, "a session confirmed while a lease is open is adopted", [
-        ["begin", null, false, false],
-        ["confirmed", null, false, true],
-        ["end", 1, false, true],
-    ]);
-    same(run.effects, [[], [], ["stop"]], "a session confirmed while a lease is open is adopted");
-
-    run = discoveryTrail(logic, "each lease takes its own id", [
-        ["begin", null, true, false],
-        ["confirmed", null, true, true],
-        ["begin", null, true, true],
-        ["end", 1, true, true],
-        ["end", 2, true, true],
-    ]);
-    same(run.ids, [1, 2], "each lease takes its own id");
-    same(run.effects, [["start"], [], [], [], ["stop"]], "the last lease's end stops");
-
-    state = logic.discoveryBegin(logic.discoveryIdle(), { powered: true, confirmed: false }).state;
-    const unknown = logic.discoveryEnd(state, 7, { powered: true, confirmed: false });
-    same([unknown.known, unknown.effects, unknown.state], [false, [], state], "an unknown lease is refused");
-    state = logic.discoveryEnd(state, 1, { powered: true, confirmed: false }).state;
-    same(logic.discoveryEnd(state, 1, { powered: true, confirmed: false }).known, false, "a lease ends once");
-
-    run = discoveryTrail(logic, "a session running at the first lease is adopted", [["begin", null, true, true], ["end", 1, true, true]]);
-    same(run.effects, [[], ["stop"]], "a session running at the first lease is adopted");
-
-    run = discoveryTrail(logic, "the tick starts discovery for an open lease", [
-        ["begin", null, false, false],
-        ["tick", false, false, false],
-        ["tick", true, true, false],
-        ["confirmed", null, true, true],
-        ["tick", false, true, true],
-        ["confirmed", null, true, false],
-        ["tick", true, true, false],
-    ]);
-    same(run.effects, [[], [], ["start"], [], [], [], ["start"]], "the tick starts discovery for an open lease");
-
-    run = discoveryTrail(logic, "a replaced adapter's session is not stopped on the new one", [["begin", null, true, false], ["replaced", null, true, false], ["end", 1, true, true], ["tick", false, true, true]]);
-    same(run.effects, [["start"], [], [], []], "a replaced adapter's session is not stopped on the new one");
-    run = discoveryTrail(logic, "teardown stops a session it owes and leaves nothing", [["begin", null, true, false], ["confirmed", null, true, true], ["teardown", null, true, true]]);
-    same([run.effects[2], run.state], [["stop"], logic.discoveryIdle()], "teardown stops a session it owes and leaves nothing");
-    run = discoveryTrail(logic, "teardown stops nothing it does not owe", [["begin", null, true, true], ["end", 1, true, true], ["confirmed", null, true, false], ["teardown", null, true, true]]);
-    same(run.effects[3], [], "teardown stops nothing it does not owe");
+    const ready = { powered: true, running: false };
+    const running = { powered: true, running: true };
+    const off = { powered: false, running: false };
+    const first = logic.discoveryBegin(logic.discoveryIdle(), ready);
+    same(first.effects, ["start"], "the first powered lease starts the search");
+    const second = logic.discoveryBegin(first.state, running);
+    same([first.id, second.id, second.effects], [1, 2, []], "leases share one search");
+    const released = logic.discoveryEnd(second.state, first.id, running);
+    same(released.effects, [], "the first release keeps the search");
+    const duplicate = logic.discoveryEnd(released.state, first.id, running);
+    same([duplicate.known, duplicate.effects, duplicate.state], [false, [], released.state], "an unknown lease is refused");
+    const last = logic.discoveryEnd(released.state, second.id, running);
+    same(last.effects, ["stop"], "the last release stops even an unconfirmed start");
+    same(logic.discoveryTick(last.state, ready).effects, [], "no search with the page closed");
+    const waiting = logic.discoveryBegin(last.state, off);
+    same(waiting.effects, [], "no search while off");
+    same(logic.discoveryTick(waiting.state, ready).effects, ["start"], "power starts a waiting lease");
+    same(logic.discoveryTick(waiting.state, { ...off, running: true }).effects, ["stop"], "power loss stops the search");
+    const replacement = logic.discoveryReplaced(waiting.state);
+    same([replacement.effects, replacement.state], [["stop"], waiting.state], "replacement stops the old search and keeps the lease");
+    same(logic.discoveryTick(replacement.state, ready).effects, ["start"], "the replacement starts a fresh search");
+    const teardown = logic.discoveryTeardown(waiting.state);
+    same([teardown.effects, teardown.state], [["stop"], logic.discoveryIdle()], "teardown stops the search and drops all leases");
 }
 
 function verifyPairing(logic) {
@@ -512,18 +406,17 @@ function verifyDeviceIdentity(logic) {
         ["two known devices", {}, {}, [], [[payload], []]],
         ["two nearby devices", nearby, nearby, [], [[], [[address, "First", "Connected", 0.25, true, false]]]],
         ["known before nearby", {}, nearby, [], [[payload], []]],
-        ["nearby before known", nearby, {}, [], [[], [[address, "First", "Connected", 0.25, true, false]]]],
-        ["nameless before known", { ...nearby, name: address, deviceName: address }, {}, [], [[], []]],
-        ["LE twin before known", { ...nearby, name: "LE_Speaker", deviceName: "LE_Speaker" }, {}, [companion("Speaker")],
-            [[], [["02:00:00:00:00:02", "Speaker", "Disconnected", null, false, false]]]],
+        ["nearby before known", nearby, {}, [], [[[address, "Later", "Disconnected", 0.75, false, false]], []], 1],
+        ["nameless before known", { ...nearby, name: address, deviceName: address }, {}, [], [[[address, "Later", "Disconnected", 0.75, false, false]], []], 1],
+        ["nearby before trusted", nearby, { paired: false, trusted: true }, [], [[[address, "Later", "Disconnected", 0.75, false, true]], []], 1],
         ["a discarded duplicate's name hides no LE device", {}, {}, [companion("LE_Later")],
             [[payload], [["02:00:00:00:00:02", "LE_Later", "Disconnected", null, false, false]]]],
     ];
-    for (const [label, firstChanges, laterChanges, companions, want] of cases) {
+    for (const [label, firstChanges, laterChanges, companions, want, index = 0] of cases) {
         const devices = [{ ...first, ...firstChanges }, { ...later, ...laterChanges }, ...companions];
         const selected = logic.deviceAt(devices, address);
-        assert.strictEqual(selected, devices[0], "first address action identity: " + label);
-        const rows = logic.deviceRows(devices, d => d.state, {}, { mine: [], nearby: [] }, 0, false);
+        assert.strictEqual(selected, devices[index], "first address action identity: " + label);
+        const rows = logic.deviceRows(devices, d => d.state, {}, { mine: [], nearby: [] }, 0, false, {});
         const fields = row => [row.key, row.text, row.state, row.battery, row.connected, row.trusted];
         same([rows.mine.map(fields), rows.nearby.map(fields)], want, "first address payload: " + label);
         for (const row of [...rows.mine, ...rows.nearby].filter(row => row.key === address)) {
@@ -533,6 +426,57 @@ function verifyDeviceIdentity(logic) {
             assert.equal(logic.pressAction(row.state), logic.pressAction(selected.state), "first address press agrees: " + label);
         }
     }
+}
+
+function verifyOffers(logic) {
+    const uuid = id => "0000" + id + "-0000-1000-8000-00805f9b34fb";
+    // VGS-2938, Dec 28. The LE address types, flags, connectability and
+    // which LE address carried FDDF are assumptions. The reading gives
+    // the three names, addresses, two services and the classic Class.
+    const classic = "C4:A9:B8:CB:8E:85";
+    const fast = "7F:5D:ED:D6:2C:A0";
+    const le = "C5:A9:B8:CB:8E:86";
+    const other = "5A:FA:4C:F6:61:5E";
+    const name = "JBL Vibe Beam 2";
+    const advert = { AddressType: "random", AdvertisingFlags: [2], Connectable: false };
+    const facts = {
+        [classic]: { AddressType: "public", Class: 0x00240404 },
+        [fast]: { AddressType: "random", UUIDs: [uuid("fe2c")], Connectable: true },
+        [le]: { ...advert, UUIDs: [uuid("fddf")] },
+        [other]: advert,
+    };
+    const adapter = {};
+    const device = (address, label) => ({ address, name: label, state: "Disconnected", adapter });
+    const ads = [device(fast, name + "-GFP"), device(le, name + "-LE"), device(other, name + "-LE")];
+    const rows = (devices, reading, previous = { mine: [], nearby: [] }) =>
+        logic.deviceRows(devices, d => d.state, {}, previous, 0, false, reading, adapter);
+    const offers = list => list.nearby.map(row => [row.key, logic.clickAction(row, false),
+        logic.drawnAction(row, false)?.text, logic.deviceMenu(row, false).map(entry => entry.key)]);
+    const pair = key => [key, "pair", "Pair", ["pair"]];
+    const unavailable = key => [key, null, null, []];
+    same(offers(rows([ads[1]], facts)), [], "dual mode advertisement");
+    same(offers(rows([ads[0]], facts)), [], "Fast Pair advertisement without flags");
+    same(offers(rows(ads, facts)), [], "only advertisements while searching");
+    same(offers(rows(ads.concat(device(classic, name)), facts)), [pair(classic)], "one classic entry for the earbuds");
+    same(offers(rows([ads[1]], { [le]: { ...facts[le], AdvertisingFlags: [6], Connectable: true } })),
+        [pair(le)], "a vendor service alone does not suppress an LE-only offer");
+    const unknown = rows(ads, {});
+    same(offers(unknown), [unavailable(other), unavailable(fast), unavailable(le)], "unread device offers no Pair");
+    same(offers(rows([{ ...ads[0], adapter: {} }], facts)), [unavailable(fast)], "another adapter cannot supply facts");
+    same(offers(rows(ads, facts, unknown)), [], "a classified advertisement leaves without grace");
+    same(offers(rows(ads, { ...facts, [other]: { AddressType: "random" } })), [unavailable(other)], "missing flags keep the ambiguous entry");
+    same(offers(rows([ads[2]], { [other]: { ...advert, AdvertisingFlags: [0] } })),
+        [unavailable(other)], "zero flags keep the ambiguous entry");
+    const known = rows([{ ...ads[0], paired: true }, { ...ads[1], trusted: true }, { ...ads[2], bonded: true }], facts);
+    same(known.mine.map(row => row.key).sort(), [other, fast, le], "known advertisement stays in My Devices");
+    const hid = { ...advert, UUIDs: [uuid("1812")], Connectable: true };
+    const devices = [device("A", "Mouse"), device("B", "Keyboard"), device("C", "LE_Keyboard"), device("D", "Keyboard")];
+    const reading = { A: hid, B: hid, C: { ...advert, AdvertisingFlags: [6], Connectable: true }, D: { Connectable: true } };
+    const nearby = rows(devices, reading);
+    same(offers(nearby), ["A", "B", "C", "D"].map(pair), "random HID, LE-only device and ambiguous names");
+    same(offers(rows([], {}, nearby)), ["A", "B", "C", "D"].map(unavailable), "vanished devices lose Pair during grace");
+    same(offers(rows(devices, { ...reading, A: { ...hid, Connectable: false }, C: { Connectable: false } }, nearby)),
+        [unavailable("A"), pair("B"), unavailable("C"), pair("D")], "a nonconnectable device keeps its row and loses Pair");
 }
 
 function verifyDevices(logic) {
@@ -548,7 +492,7 @@ function verifyDevices(logic) {
         device("00:00:00:00:00:07", "1b2c3d4e-0000-1000-8000-00805f9b34fb", {}),
         device("00:00:00:00:00:08", "Watch", { bonded: true }),
         device("00:00:00:00:00:09", "Pen", { pairing: true }),
-    ], stateOf, {}, { mine: [], nearby: [] }, 0, false);
+    ], stateOf, {}, { mine: [], nearby: [] }, 0, false, {});
     same(lists.mine.map(r => [r.key, r.text, r.iconName, r.iconState, r.stateText]), [
         ["00:00:00:00:00:06", "00:00:00:00:00:06", "bluetooth", "off", "Not paired"],
         ["00:00:00:00:00:01", "Headphones", "headphones", "on", "Connected"],
@@ -560,22 +504,6 @@ function verifyDevices(logic) {
         ["00:00:00:00:00:02", "Keyboard", "keyboard", "off", "Not paired", false],
         ["00:00:00:00:00:09", "Pen", "bluetooth", "off", "Pairing…", true],
     ], "nearby: only devices that name themselves, neither an address nor a UUID");
-    const htAx7 = extra => device("00:00:00:00:00:A1", "HT-AX7", extra);
-    const twin = extra => device("00:00:00:00:00:A2", "LE_HT-AX7", extra);
-    const twinRows = [
-        ["le twin: an unknown twin beside its device is hidden", [htAx7({}), twin({})],
-            [], [["HT-AX7", "Not paired"]]],
-        ["le twin: an unknown twin beside its pairing device is hidden", [htAx7({ pairing: true }), twin({})],
-            [], [["HT-AX7", "Pairing…"]]],
-        ["le twin: a known twin stays in your devices", [htAx7({}), twin({ paired: true })],
-            [["LE_HT-AX7", "Not connected"]], [["HT-AX7", "Not paired"]]],
-        ["le twin: a lone LE_ device stays nearby", [device("00:00:00:00:00:A3", "LE_Thing", {})],
-            [], [["LE_Thing", "Not paired"]]],
-    ];
-    for (const [label, devices, mine, nearby] of twinRows) {
-        const rows = logic.deviceRows(devices, stateOf, {}, { mine: [], nearby: [] }, 0, false);
-        same([rows.mine.map(r => [r.text, r.stateText]), rows.nearby.map(r => [r.text, r.stateText])], [mine, nearby], label);
-    }
     same(lists.mine[1].battery, 0.5, "a battery level is carried");
     assert.ok(Number.isNaN(lists.mine[3].battery), "no battery reads as none");
     same(logic.deviceAt([device("A", "x"), device("B", "y")], "B").name, "y", "deviceAt finds by address");
@@ -596,13 +524,14 @@ function verifyDevices(logic) {
         ["a disconnecting device", { paired: true, connected: true, state: "Disconnecting" }, false, null, null, []],
     ];
     for (const [label, extra, pairing, click, drawn, menu] of actions) {
-        const built = logic.deviceRows([device("00:00:00:00:00:B1", "Subject", extra)], stateOf, {}, { mine: [], nearby: [] }, 0, false);
+        const built = logic.deviceRows([device("00:00:00:00:00:B1", "Subject", extra)], stateOf, {}, { mine: [], nearby: [] }, 0, false,
+            { "00:00:00:00:00:B1": { Connectable: true } });
         const subject = built.mine.concat(built.nearby)[0];
         const word = logic.drawnAction(subject, pairing);
         same([logic.clickAction(subject, pairing), word === null ? null : word.text, logic.deviceMenu(subject, pairing).map(e => e.key + (e.repeats ? "*" : ""))],
             [click, drawn, menu], "actions: " + label);
     }
-    const managed = trusted => logic.manageMenu(logic.deviceRows([device("00:00:00:00:00:B2", "Subject", { paired: true, trusted })], stateOf, {}, { mine: [], nearby: [] }, 0, false).mine[0], false).map(e => e.key);
+    const managed = trusted => logic.manageMenu(logic.deviceRows([device("00:00:00:00:00:B2", "Subject", { paired: true, trusted })], stateOf, {}, { mine: [], nearby: [] }, 0, false, {}).mine[0], false).map(e => e.key);
     same(managed(true), ["connect", "rename", "untrust", "forget"], "a trusted device's menu");
     same(managed(false), ["connect", "rename", "trust", "forget"], "an untrusted device's menu");
 
@@ -615,12 +544,12 @@ function verifyDevices(logic) {
     assert.equal(action, "connect", "a press on Disconnected starts a connect");
     attempts = logic.attemptPressed(attempts, address, action);
     d.state = "Connecting";
-    let row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
+    let row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false, {}).mine[0];
     same([row.stateText, row.busy, logic.clickAction(row, false)], ["Connecting…", true, null], "Connect shows the working state at once");
 
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
-    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
+    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false, {}).mine[0];
     same([row.stateText, row.busy, row.failed, logic.clickAction(row, false), logic.failureText(row.text)],
         ["Did not connect", false, true, "connect", name + " did not answer. Check that it is on, nearby and not connected to another device."],
         "a failed connect shows one failure sentence and connects again on a click");
@@ -642,13 +571,13 @@ function verifyDevices(logic) {
     d.connected = true;
     d.state = "Connected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
-    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
+    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false, {}).mine[0];
     same([attempts, row.stateText, row.busy, logic.clickAction(row, false), row.failed],
         [{}, "Connected", false, "disconnect", false], "a successful connect clears the attempt");
     d.connected = false;
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
-    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
+    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false, {}).mine[0];
     same([attempts, row.stateText, row.busy, row.failed, logic.clickAction(row, false)],
         [{}, "Not connected", false, false, "connect"], "a later drop by itself is not a failed connect");
 
@@ -661,7 +590,7 @@ function verifyDevices(logic) {
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
-    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
+    row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false, {}).mine[0];
     same([row.stateText, row.failed, logic.clickAction(row, false), logic.failureText(row.text)],
         ["Did not connect", true, "connect", name + " did not answer. Check that it is on, nearby and not connected to another device."],
         "a page pairing's connect that fails shows the row's failure sentence");
@@ -690,13 +619,13 @@ function verifyBar(logic) {
 
 function verifyNearby(logic) {
     const make = (key, name) => ({ address: key, name, deviceName: name, state: "Disconnected" });
-    const rows = (devices, previous, now) => logic.deviceRows(devices, d => d.state, {}, previous, now, false);
+    const rows = (devices, previous, now) => logic.deviceRows(devices, d => d.state, {}, previous, now, false, {});
     const devices = Array.from({ length: 32 }, (_, i) => make("radio-" + i, "Device " + i));
     let state = rows(devices, { mine: [], nearby: [] }, 0);
     const keys = state.nearby.map(r => r.key);
     const labels = state.nearby.map(r => [r.text, r.iconName]);
     for (const connection of ["Connected", "Disconnecting", "Disconnected", "Connecting"]) {
-        const mineUpdate = logic.deviceRows(devices.concat([{ ...make("paired", "Speaker"), paired: true, state: connection }]), d => d.state, {}, state, 1, true);
+        const mineUpdate = logic.deviceRows(devices.concat([{ ...make("paired", "Speaker"), paired: true, state: connection }]), d => d.state, {}, state, 1, true, {});
         assert.equal(mineUpdate.mine[0].state, connection, "My Devices updates immediately before the Nearby interval");
         assert.strictEqual(mineUpdate.nearby, state.nearby, "My Devices publication retains the same Nearby rows");
     }
@@ -734,7 +663,7 @@ function verifyNearbyNames(logic) {
     const address = "02:56:00:00:00:0C";
     const initial = "Nearby Radio 12";
     const device = name => ({ address, name, deviceName: name, state: "Disconnected" });
-    const update = (name, state, now) => logic.deviceRows(name === null ? [] : [device(name)], d => d.state, {}, state, now, false);
+    const update = (name, state, now) => logic.deviceRows(name === null ? [] : [device(name)], d => d.state, {}, state, now, false, {});
     const cases = [
         ["continuous rename", [
             [500, "Settled Nearby Radio 12", initial, "before"],
@@ -796,6 +725,7 @@ function verify(logic) {
     verifyDevices(logic);
     verifyNearby(logic);
     verifyNearbyNames(logic);
+    verifyOffers(logic);
     verifyBar(logic);
     verifyPlacement(logic, manifestFile);
     verifyDeviceIdentity(logic);
@@ -836,20 +766,13 @@ verify(load(file));
 // Each control: its rule, the text it edits, the edit, and the message of
 // the assertion that must fail on the copy.
 const controls = [
-    ["duplicate addresses keep the first payload", "if (own(addresses, key)) continue;", "if (false && own(addresses, key)) continue;", "first address payload", verifyDeviceIdentity],
-    ["actions keep the first adapter's device", "for (var i = 0; i < devices.length; i++)\n        if (devices[i] !== null", "for (var i = devices.length - 1; i >= 0; i--)\n        if (devices[i] !== null", "first address action identity", verifyDeviceIdentity],
-    ["a plain lease counter leaks a late-confirmed start", 'return { state: withState(state, { attempts: state.attempts + 1 }), effects: ["stop"] };', "return { state: state, effects: [] };", "a start confirmed after the last release is still stopped"],
-    ["the stop retries are bounded", "if (state.attempts >= DISCOVERY_STOP_ATTEMPTS)", "if (false)", "the stop is written at the end, then retried three times"],
-    ["the last end resets the attempts", "    next.attempts = 0;\n", "", "a new lease resets the attempts"],
-    ["a start incurs the debt", 'effects.push("start");\n        next.owes = true;', 'effects.push("start");', "a start confirmed after the last release is still stopped"],
-    ["a running session is adopted", "    if (ctx.confirmed) next.owes = true;\n", "", "the stop is written at the end, then retried three times"],
-    ["a session confirmed while a lease is open is adopted", "if (state.leases.length > 0 && ctx.confirmed) return { state: withState(state, { owes: true }), effects: [] };", "", "a session confirmed while a lease is open is adopted"],
-    ["the last end stops a confirmed session at once", 'effects: next.owes && ctx.confirmed ? ["stop"] : [], known: true', "effects: [], known: true", "the stop is written at the end, then retried three times"],
-    ["only the last end stops", "    if (leases.length > 0) return { state: next, effects: [], known: true };\n", "", "the last lease's end stops"],
-    ["a confirmed stop settles the debt", "if (state.leases.length === 0 && !ctx.confirmed) return", "if (false) return", "a confirmed stop settles the debt"],
-    ["a lease restarts discovery on a tick", 'return { state: withState(state, { owes: true }), effects: ["start"] };', "return { state: state, effects: [] };", "the tick starts discovery for an open lease"],
-    ["replacement clears the debt", "function discoveryReplaced(state) {\n    return { state: withState(state, { owes: false, attempts: 0 }), effects: [] };", "function discoveryReplaced(state) {\n    return { state: state, effects: [] };", "a replaced adapter's session is not stopped on the new one"],
-    ["teardown stops what it owes", 'return { state: discoveryIdle(), effects: state.owes && ctx.confirmed ? ["stop"] : [] };', "return { state: discoveryIdle(), effects: [] };", "teardown stops a session it owes"],
+    ["duplicate addresses keep the first payload", "if (!own(addresses, key) || (!knownDevice(addresses[key]) && knownDevice(device)))", "if (true)", "first address payload", verifyDeviceIdentity],
+    ["actions prefer a known device", "if (knownDevice(device)) return device;", "if (false) return device;", "first address action identity", verifyDeviceIdentity],
+    ["last release stops the helper", 'effects.push(wanted ? "start" : "stop")', 'effects.push("start")', "the last release stops even an unconfirmed start"],
+    ["only the last release stops", "state.leases.length > 0", "state.leases.length > 1", "the first powered lease starts the search"],
+    ["power loss stops the search", "ctx.powered && state.leases.length > 0", "state.leases.length > 0", "no search while off"],
+    ["replacement stops the old search", 'return { state: state, effects: ["stop"] };', 'return { state: state, effects: [] };', "replacement stops the old search"],
+    ["teardown stops the search", 'return { state: discoveryIdle(), effects: ["stop"] };', 'return { state: discoveryIdle(), effects: [] };', "teardown stops the search"],
     ["on waits for confirmed power", 'return { op: opOf("waiting", "on", false, ""), effects: [{ type: "read" }, { type: "arm", ms: POWER_WAIT_MS }] };', "return { op: powerIdle(), effects: [{ type: \"read\" }] };", "on unblocks and waits for confirmed power"],
     ["on falls back to Powered", 'if (!op.fallback) return { op: opOf("waiting", "on", true, ""), effects: [{ type: "enable" }, { type: "arm", ms: POWER_WAIT_MS }] };', 'if (!op.fallback) return failed("on", "no-power");', "on falls back to setting Powered"],
     ["the fallback's wait can fail", 'return failed("on", "no-power");', "return { op: powerIdle(), effects: [] };", "on fails after the fallback's wait"],
@@ -892,7 +815,7 @@ const controls = [
     ["an accept that needs the field is disabled while it is blank", "enabled: !(action.needsField === true && blank)", "enabled: true", "a blank PIN disables Pair"],
     ["an empty name is refused as empty", 'if (value === "") return { refused: "empty" };', "", "an empty name is refused as empty"],
     ["a rename is held to BlueZ's length", 'if (utf8Bytes(value) > ALIAS_MAX_BYTES) return { refused: "too-long" };', "", "a long name is refused as too long"],
-    ["a nameless nearby device is hidden", "if (!known && !namesItself(d) && !own(oldByKey, String(d.address))) continue;", "", "nearby: only devices that name themselves"],
+    ["a nameless nearby device is hidden", "if (!known && !namesItself(d) && !own(oldByKey, address)) continue;", "", "nearby: only devices that name themselves"],
     ["Nearby holds its order", "    return { mine: mine, nearby: held };", "    if (oldRows.length > 0) held.reverse();\n    return { mine: mine, nearby: held };", "nearby keeps device order under alias and RSSI churn"],
     ["Nearby holds its presentation", "                    fresh.text = old.text;", "", "nearby keeps its presented name and icon"],
     ["Nearby does not adopt a candidate at once", "if (now - pending.since < NEARBY_NAME_HOLD_MS)", "if (false)", "nearby keeps its presented name and icon"],
@@ -903,16 +826,20 @@ const controls = [
     ["Nearby expires a vanished row", "if (now - missingSince < NEARBY_GRACE_MS)", "if (true)", "vanished Nearby row leaves at grace expiry"],
     ["Nearby bounds its presentation", "held.length < NEARBY_LIMIT", "true", "retained Nearby presentation has a ceiling"],
     ["a UUID is no name", "return !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(label);", "return true;", "nearby: only devices that name themselves"],
-    ["today's deviceRows lists an LE twin", "        if (!known && leTwin(d, names)) continue;\n", "", "le twin: an unknown twin beside its device is hidden"],
-    ["a known LE twin stays yours", "if (!known && leTwin(d, names))", "if (leTwin(d, names))", "le twin: a known twin stays in your devices"],
-    ["an LE_ name needs its twin", "own(names, name.slice(3))", "true", "le twin: a lone LE_ device stays nearby"],
-    ["a bonded device is yours", "var known = d.paired || d.bonded || d.trusted;", "var known = d.paired || d.trusted;", "your devices: paired, bonded or trusted"],
+    ["Fast Pair stays out", 'if (services.indexOf("0000fe2c" + suffix) !== -1) return "hide";', '', "Fast Pair advertisement without flags"],
+    ["dual mode advertisements stay out", 'if (flags && !(flags & 4)) return "hide";', '', "dual mode advertisement"],
+    ["zero flags give no evidence", 'if (flags && !(flags & 4)) return "hide";', 'if (flags !== undefined && !(flags & 4)) return "hide";', "zero flags keep the ambiguous entry"],
+    ["classic evidence wins", 'if (facts.AddressType === "public" && facts.Class !== undefined) return "pair";', '', "classic entry"],
+    ["HID evidence wins", 'if (services.indexOf("00001812" + suffix) !== -1) return facts.Connectable === false ? "show" : "pair";', '', "random HID"],
+    ["known devices stay visible", 'var offer = known ? "pair" : nearbyOffer(d.adapter === adapter ? facts[address] : undefined);', 'var offer = nearbyOffer(d.adapter === adapter ? facts[address] : undefined);', "known advertisement"],
+    ["missing evidence blocks Pair", 'if (!facts) return "show";', 'if (!facts) return "pair";', "unread device"],
+    ["a bonded device is yours", "return d.paired || d.bonded || d.trusted;", "return d.paired || d.trusted;", "your devices: paired, bonded or trusted"],
     ["a pairing device reads Pairing", 'if (pairing) return "Pairing…";', "", "nearby: only devices that name themselves"],
     ["today's toggle with no state read", 'case "Connecting":\n    case "Disconnecting": return null;', 'case "Connecting": return "connect";\n    case "Disconnecting": return null;', "a press while Connecting changes nothing"],
     ["the working state", 'if (state === "Connecting") return "Connecting…";', 'if (false) return "Connecting…";', "Connect shows the working state at once"],
     ["the failure from a timed-out connect", 'if (keep && old === "pending" && state === "Disconnected") next = "failed";', 'if (false) next = "failed";', "a failed connect shows one failure sentence and connects again on a click"],
     ["today's pairing records no connect", 'function pairFollowUp(state) { return pressAction(state) === "connect" ? "connect" : null; }', "function pairFollowUp(state) { return null; }", "a page pairing's connect that fails shows the row's failure sentence"],
-    ["Pair hides while another device pairs", 'return pairing ? null : "pair";', 'return "pair";', "actions: a trusted device that never paired, while another pairs"],
+    ["Pair hides while another device pairs", 'return pairing || !row.pairable ? null : "pair";', 'return "pair";', "actions: a trusted device that never paired, while another pairs"],
     ["a connected device disconnects, paired or not", 'if (row.state === "Connected") return "disconnect";', 'if (row.state === "Connected" && row.paired) return "disconnect";', "actions: a connected device that never paired"],
     ["a trusted device keeps Connect in its menu", "else if (row.paired || row.trusted) entries.push", "else if (row.paired) entries.push", "actions: a trusted device that never paired"],
     ["the bar hides with Hide when off while off", "!(hideWhenOff && !power.on)", "true", "bar: off with Hide when off"],

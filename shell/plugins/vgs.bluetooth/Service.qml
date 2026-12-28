@@ -5,7 +5,7 @@ import Quickshell.Io
 import "BluetoothLogic.js" as Logic
 
 // The Bluetooth service: the one owner of the power operation, the rfkill
-// reads and writes, and the discovery debt (BluetoothLogic.js decides; this
+// reads and writes, and the discovery leases (BluetoothLogic.js decides; this
 // runs the effects). Every other instance asks it through the plugin's own
 // IPC, which `vgshell ipc call vgs.bluetooth invoke <name> <arg>` reaches too:
 //   power on|off      turn Bluetooth on or off; answers `ok` or a refusal
@@ -17,8 +17,7 @@ import "BluetoothLogic.js" as Logic
 //
 // It publishes the status `power`, the line the Settings page draws, the
 // status `service`, the setup row for service-bluetooth, and `bluetooth`,
-// `{ power }`, powerView's answer, which the widget, the flyout and the
-// pane draw.
+// the power view and the search's device facts and failure state.
 //
 // rfkill is read when the service starts, after each of its own block and
 // unblock runs, after each requirement scan and whenever an adapter's
@@ -27,17 +26,13 @@ import "BluetoothLogic.js" as Logic
 Item {
     id: root
 
-    // The core assigns the plugin's scoped shell object after creation.
     property var shell: null
-    // Whether the IPC handlers are registered, so a settings change that
-    // hands over a new object registers nothing twice.
     property bool registered: false
 
     readonly property var adapters: Bluetooth.adapters.values
     readonly property var adapter: Bluetooth.defaultAdapter
     readonly property bool powered: adapters.some(a => a.enabled)
     readonly property bool adapterPowered: adapter !== null && adapter.enabled
-    readonly property bool confirmed: adapter !== null && adapter.discovering
     // Every adapter's Powered and PowerState, so a change re-reads rfkill.
     readonly property string adapterStates: adapters.map(a => a.adapterId + "=" + a.enabled + "/" + a.state).join(",")
     readonly property bool rfkillMissing: shell !== null && shell.requirements.missing.indexOf("rfkill") !== -1
@@ -51,12 +46,11 @@ Item {
     }
     readonly property string step: stepEntry === null ? "" : stepEntry.state
 
-    // rfkill's last reading: { state: "unread" }, or rfkillReading's answer.
     property var rfkill: ({ state: "unread" })
     property var op: Logic.powerIdle()
     property var discovery: Logic.discoveryIdle()
-    // The adapter the discovery debt belongs to.
-    property var discoveryAdapter: null
+    property var facts: ({})
+    property bool searchFailed: false
 
     readonly property var view: Logic.powerView({
         rfkillMissing: rfkillMissing,
@@ -86,13 +80,12 @@ Item {
     onScansChanged: readRfkill()
     onPoweredChanged: runPower(Logic.powerEvent(op, { type: "observed" }, seen()))
     onRfkillChanged: runPower(Logic.powerEvent(op, { type: "observed" }, seen()))
-    onConfirmedChanged: applyDiscovery(Logic.discoveryConfirmed(discovery, discoveryContext()))
+    onAdapterPoweredChanged: applyDiscovery(Logic.discoveryTick(discovery, discoveryContext()))
     onAdapterChanged: {
-        if (discoveryAdapter !== null && adapter !== discoveryAdapter) applyDiscovery(Logic.discoveryReplaced(discovery));
-        discoveryAdapter = adapter;
+        applyDiscovery(Logic.discoveryReplaced(discovery));
+        applyDiscovery(Logic.discoveryTick(discovery, discoveryContext()));
     }
-    Component.onCompleted: discoveryAdapter = adapter
-    Component.onDestruction: applyDiscovery(Logic.discoveryTeardown(discovery, discoveryContext()))
+    Component.onDestruction: applyDiscovery(Logic.discoveryTeardown(discovery))
 
     function publish() {
         if (shell === null) return;
@@ -103,7 +96,12 @@ Item {
         // step's report does.
         const service = shell.status.set("service", Logic.serviceRow(stepEntry, adapters.length));
         if (!shell.status.isOk(service)) console.error("bluetooth: status service " + service);
-        const data = shell.status.set("bluetooth", { power: view });
+        publishBluetooth();
+    }
+
+    function publishBluetooth() {
+        if (shell === null) return;
+        const data = shell.status.set("bluetooth", { power: view, facts: facts, searchFailed: searchFailed });
         if (!shell.status.isOk(data)) console.error("bluetooth: status bluetooth " + data);
     }
 
@@ -170,16 +168,20 @@ Item {
         reader.running = true;
     }
 
-    function discoveryContext() { return { powered: adapterPowered, confirmed: confirmed }; }
+    function discoveryContext() { return { powered: adapter !== null && adapter.enabled, running: search.wanted }; }
 
     function applyDiscovery(result) {
         discovery = result.state;
-        for (const effect of result.effects) {
-            if (adapter === null) return;
-            if (effect === "start") adapter.discovering = true;
-            else if (effect === "stop") adapter.discovering = false;
-            else throw new Error("bluetooth: discovery effect " + JSON.stringify(effect) + " is not one of start, stop");
-        }
+        if (result.effects[0] === "start") return search.launch();
+        if (result.effects[0] !== "stop") return;
+        search.wanted = false;
+        search.stopping = search.running;
+        search.running = false;
+        facts = {};
+        searchFailed = false;
+        // Power.power can release the last lease while reading this status.
+        // Clear the published facts after that binding finishes.
+        Qt.callLater(root.publishBluetooth);
     }
 
     // `begin`, or `end <id>`.
@@ -203,11 +205,39 @@ Item {
         onTriggered: root.runPower(Logic.powerEvent(root.op, { type: "deadline" }, root.seen()))
     }
 
-    Timer {
-        interval: Logic.DISCOVERY_TICK_MS
-        repeat: true
-        running: Logic.discoveryTickWanted(root.discovery, root.discoveryContext())
-        onTriggered: root.applyDiscovery(Logic.discoveryTick(root.discovery, root.discoveryContext()))
+    // Quickshell 0.3.1 src/io/process.cpp drains the parser before
+    // runningChanged. Wait for that signal before replacing the sender.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+    Process {
+        id: search
+        property bool wanted: false
+        property bool stopping: false
+        stdinEnabled: true
+        function launch() {
+            wanted = true;
+            if (running) return;
+            const helper = decodeURIComponent(String(Qt.resolvedUrl("search.py")).replace(/^file:\/\//, ""));
+            command = ["python3", "-I", "-B", helper, Quickshell.shellDir + "/../bin/lib", root.adapter.adapterId];
+            running = true;
+        }
+        stdout: SplitParser {
+            onRead: line => {
+                // streamEnded can deliver a partial final line.
+                if (!search.running || !search.wanted || search.stopping) return;
+                root.facts = JSON.parse(line);
+                root.publishBluetooth();
+            }
+        }
+        onRunningChanged: {
+            if (running) return;
+            const restart = stopping && wanted;
+            stopping = false;
+            if (restart) return launch();
+            if (!wanted) return;
+            root.facts = {};
+            root.searchFailed = true;
+            root.publishBluetooth();
+        }
     }
 
     // A command that fails to start emits only runningChanged, so each end

@@ -18,8 +18,11 @@
 # auto power-on the service sets Powered itself after its wait, which the
 # mock's own log and its unmoved PowerState show; a hard block shows the
 # hardware-switch state, offers no switch, refuses On and runs no rfkill
-# write; the flyout's discovery lease starts discovery, and a start BlueZ
-# confirms only after the flyout closed is still stopped; three pairings
+# write; a flyout starts a classic search, then LE, retaining the classic
+# earbuds and excluding their advertisements. Closing the last lease
+# releases the sender even before confirmation. Power loss, adapter
+# replacement and shell exit also end the search. A pidfd holds the
+# helper's identity across the last flyout close and shell exit. Three pairings
 # through the System window's Bluetooth section each call Device1.Pair once
 # with the agent's lease taken and released: a confirm prompt answered yes
 # from the keyboard, a code to type dismissed once paired, and a PIN typed
@@ -37,10 +40,9 @@
 # closes.
 #
 # The controls: one copy of the plugin whose discovery tick writes no stop,
-# a plain lease counter, whose pairing never calls Pair, and whose pairing
-# line gives back its room when it clears. The counter
-# leaves the late-confirmed start running for 5 s, past the 1 s tick's
-# three attempts and as long as a positive poll waits; the copy's pairing
+# whose pairing never calls Pair, and whose pairing line gives back its
+# room when it clears. The same last-release check rejects the surviving
+# sender. The copy's pairing
 # reaches done with the mock's Pair count at 0, and its line's clear moves
 # the first row of My Devices. A second copy, whose
 # service lists no adapter, is the fixture of the stopped service: with the
@@ -53,7 +55,7 @@
 # published service value follows the reason alone; a third copy without
 # that republish keeps the old value. The stand-in terminal runs no
 # system step. The shell's log over the row holds no unexpected error. Every poll is
-# expect_poll's: 25 reads 0.2 s apart. The row leaves vgs.bluetooth and
+# expect_poll's. The row leaves vgs.bluetooth and
 # vgs.system enabled or disabled as it found them, discovery confirming,
 # the follow off and no planted systemctl answer, whichever step it
 # returns from.
@@ -69,6 +71,7 @@
 # loads: bin/vgshell-system bin/vgshell-tui -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/SummonPopup.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
 # loads: scripts/smoke/fixtures/devices/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/fixtures/child-lifetime.py -- a load past a process the row runs, or a copy
 # loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/Compositor.qml -- loads past the mutation process the row runs
 set -euo pipefail
 
@@ -226,6 +229,109 @@ bt_mine() { bt_lists window vgs.bluetooth; }
 bt_nearby_count() {
   ipc smoke readDescendant "$1" "$2" DeviceSections lists | py_reply 'import json,sys; print(len(json.load(sys.stdin)["nearby"]))'
 }
+bt_pairable_count() { # HOST ID
+  ipc smoke readDescendant "$1" "$2" DeviceSections lists | py_reply 'import json,sys
+print(sum(row["pairable"] for row in json.load(sys.stdin)["nearby"]))'
+}
+bt_nearby_actions() {
+  ipc smoke readDescendant panel vgs.bluetooth DeviceSections lists | py_reply 'import json,sys
+print(json.dumps([[row["key"], row["pairable"]] for row in json.load(sys.stdin)["nearby"]]))'
+}
+bt_jbl_facts() {
+  # The same guarded system bus as updates.sh. Read the actual typed
+  # ObjectManager reply, including both LE addresses with the same alias.
+  "${shell_env[@]}" busctl --system --json=short call org.bluez / org.freedesktop.DBus.ObjectManager GetManagedObjects |
+    py_reply 'import json,sys
+objects=json.load(sys.stdin)["data"][0]
+rows=[]
+for interfaces in objects.values():
+    device=interfaces.get("org.bluez.Device1")
+    if device and device["Name"]["data"].startswith("JBL Vibe Beam 2"):
+        rows.append([device[key]["data"] for key in ("Address","AddressType","Class","UUIDs","AdvertisingFlags","Connectable")])
+print(json.dumps(sorted(rows)))'
+}
+bt_search_ended() {
+  local active
+  active="$(bluez search)" || return
+  [[ $active == idle ]] && echo ended || echo active
+}
+bt_stop_with_search() { # shell|flyout
+  local sender observer status=0 ready="$sandbox/bt-search-held-$1"
+  sender="$(bluez search-owner)" || return 1
+  # Hold the private bus sender's process, checked against the shell's
+  # own child. A pidfd stays with this process even if its PID is reused.
+  "${shell_env[@]}" python3 -I -B - "$repo/scripts/smoke/fixtures/child-lifetime.py" \
+    "$rt_dir/system-bus" "$sender" "$shell_qs_pid" "$ready" <<'PY' &
+import pathlib, runpy, select, sys
+import dbus
+
+fixture, socket, sender, parent, ready = sys.argv[1:]
+hold = runpy.run_path(fixture)["hold"]
+bus = dbus.bus.BusConnection("unix:path=" + socket)
+daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+pid = int(daemon.GetConnectionUnixProcessID(sender, timeout=5))
+held = hold(pid, int(parent))
+if held is None or not bus.name_has_owner(sender):
+    raise SystemExit("search sender is not a live shell child")
+fd, record = held
+if not any(arg.endswith("/search.py") for arg in record["argv"]):
+    raise SystemExit("sender is not the Bluetooth search helper")
+poll = select.poll()
+poll.register(fd, select.POLLIN)
+pathlib.Path(ready).touch()
+if not poll.poll(15000):
+    raise SystemExit("the search helper survived teardown")
+PY
+  observer=$!
+  expect_poll "the private bus sender is the shell's search child" held bt_search_held "$ready"
+  if [[ $1 == shell ]]; then
+    stop_shell || status=$?
+  else
+    expect "the flyout closes" ok ipc shell hide panel vgs.bluetooth || status=$?
+  fi
+  wait "$observer" || { fail "the search helper did not end with the $1"; return 1; }
+  [[ $status == 0 ]] || return 1
+  ok "the held search helper exited with the $1"
+}
+bt_search_held() { [[ -f $1 ]] && echo held || echo waiting; }
+bt_search_lifetime() {
+  local sender
+  expect "the flyout opens for the lifetime checks" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "the flyout starts the search" bredr bluez search
+  expect "the adapter loses power" updated bluez update "$bluez_adapter_path" org.bluez.Adapter1 '{"Powered": false}'
+  expect_poll "power loss releases the sender" ended bt_search_ended
+  expect "the adapter regains power" updated bluez update "$bluez_adapter_path" org.bluez.Adapter1 '{"Powered": true}'
+  expect_poll "the powered flyout searches again" bredr bluez search
+  sender="$(bluez search-owner)" || return 1
+  expect "the adapter goes away" removed bluez adapter remove
+  expect_poll "the removed adapter loses its sender" gone bluez owner "$sender"
+  expect "the replacement takes the same path" planted bluez adapter plant
+  expect_poll "the replacement receives its own search" bredr bluez search
+}
+bt_search_case() {
+  local classic='[["C4:A9:B8:CB:8E:85", true]]'
+  expect "no search runs before the flyout opens" idle bluez search
+  expect "the three advertisements arrive" jbl bluez jbl
+  expect "the classic device is absent before inquiry" gone bt_device_gone C4:A9:B8:CB:8E:85
+  expect "the mock refuses filters" refuse bluez discovery refuse
+  expect "the flyout opens over a refusal" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "the page reports the failed search" true ipc smoke readDescendant panel vgs.bluetooth DeviceSections searchFailed
+  expect "the refusal starts no unfiltered search" idle bluez search
+  expect "the failed search closes" ok ipc shell hide panel vgs.bluetooth
+  expect_poll "the failed search released its lease" '[]' bt_leases
+  expect "the mock accepts filters again" confirm bluez discovery confirm
+  expect "the flyout opens for inquiry" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "one client asks for classic first" bredr bluez search
+  expect_poll "the mock answers the classic inquiry" present bt_device_gone C4:A9:B8:CB:8E:85
+  expect "the bus supplies all four advertised identities" \
+    '[["5A:FA:4C:F6:61:5E", "random", 0, [], [2], false], ["7F:5D:ED:D6:2C:A0", "random", 0, ["0000fe2c-0000-1000-8000-00805f9b34fb"], [2], false], ["C4:A9:B8:CB:8E:85", "public", 2360324, [], [], true], ["C5:A9:B8:CB:8E:86", "random", 0, ["0000fddf-0000-1000-8000-00805f9b34fb"], [2], false]]' bt_jbl_facts
+  expect_poll "only the classic earbuds offer Pair" "$classic" bt_nearby_actions
+  expect_poll "the same search turns to Low Energy" le bluez search
+  expect "the classic row survives the change of transport" "$classic" bt_nearby_actions
+  bt_stop_with_search flyout || return 1
+  expect_poll "the last release ends the search" ended bt_search_ended
+  expect "the earbuds leave the mock" cleared bluez jbl-clear
+}
 bt_observation_rule() {
   ipc smoke bluetoothObservation | py_reply 'import json,sys
 d=json.load(sys.stdin); samples=d["samples"]; times=d["publications"]; rule=sys.argv[1]
@@ -238,6 +344,12 @@ elif rule == "cadence":
     good=all(b-a >= 500 for a,b in zip(times,times[1:]))
 elif rule == "scroll":
     good=base["contentY"] > 0 and samples[-1]["at"]-base["at"] >= 10000 and all(s["contentY"]==base["contentY"] for s in samples)
+    if not good:
+        print("bluetooth-scroll",json.dumps([
+            {"elapsedMs":s["at"]-base["at"],"contentY":s["contentY"],
+             "focusedKey":s["focusedKey"],"focusedRowKey":s["focusedRowKey"],"rows":len(s["keys"])}
+            for s in samples
+        ]),file=sys.stderr)
 else:
     print("unknown-rule"); raise SystemExit
 print("kept" if good else "rejected")
@@ -257,19 +369,45 @@ if not samples or target not in samples[0]["keys"]:
 base=samples[0]; names=dict(zip(base["keys"],base["names"])); final=dict(zip(samples[-1]["keys"],samples[-1]["names"]))
 good=names[target]!=settled and final.get(target)==settled and base["focusedKey"]==target and base["focusedRowKey"]==target and base["contentY"]>0
 good=good and all(s["keys"]==base["keys"] and s["focusedKey"]==target and s["focusedRowKey"]==target and s["contentY"]==base["contentY"] and all(k==target or names[k]==n for k,n in zip(s["keys"],s["names"])) for s in samples)
+if not good:
+    for s in samples:
+        shown=dict(zip(s["keys"],s["names"]))
+        print("bluetooth-settled-name",json.dumps({
+            "elapsedMs":s["at"]-base["at"],"name":shown.get(target),
+            "focusedKey":s["focusedKey"],"focusedRowKey":s["focusedRowKey"],
+            "contentY":s["contentY"],"orderChanged":s["keys"]!=base["keys"],
+            "changedPeers":[k for k in shown if k!=target and shown[k]!=names.get(k)]
+        }),file=sys.stderr)
 print("kept" if good else "rejected")
 '
+}
+bt_focus_ready() { # ADDRESS
+  local middle
+  middle="$(ipc smoke bluetoothMiddle)" || return
+  ipc smoke bluetoothObservation | py_reply 'import json,sys
+y,total,height=json.loads(sys.argv[1])
+state=json.load(sys.stdin)["current"]
+target=sys.argv[2]
+print("ready" if total>height and abs(y-(total-height)/2)<0.5 and state["contentY"]==y
+      and state["focusedKey"]==target and state["focusedRowKey"]==target else "waiting")' "$middle" "$1"
 }
 bt_trace_ready() {
   ipc smoke bluetoothObservation | py_reply 'import json,sys; d=json.load(sys.stdin); print("ready" if len(d["publications"])>=3 else "waiting")'
 }
 bt_churn_run() { # HOST ID MODE DURATION
-  local host="$1" id="$2" mode="$3" duration="$4" pid
+  local host="$1" id="$2" mode="$3" duration="$4" pid target="" index
   expect "the Nearby observer attaches to $id" observing ipc smoke bluetoothObserve "$host" "$id"
   if [[ $mode == remove-tail ]]; then
-    expect "the last Nearby row receives keyboard focus" 02:56:00:00:00:1F ipc smoke bluetoothFocus 31
-    expect "the expanded Bluetooth body rests at its midpoint" middle bt_middle
-    expect "the scroll observer starts after focus and scrolling" observing ipc smoke bluetoothObserve "$host" "$id"
+    target=02:56:00:00:00:1F
+    index=31
+  elif [[ $mode == settled-name ]]; then
+    target=02:56:00:00:00:0C
+    index=12
+  fi
+  if [[ -n $target ]]; then
+    expect "radio $index receives keyboard focus" "$target" ipc smoke bluetoothFocus "$index"
+    expect_poll "radio $index holds focus at the settled midpoint" ready bt_focus_ready "$target"
+    expect "the $mode observer starts after focus and scrolling" observing ipc smoke bluetoothObserve "$host" "$id"
   fi
   spawn "$sandbox/bt-churn-$id-$mode.log" "${shell_env[@]}" python3 "$devices_fixtures/world.py" "unix:path=$rt_dir/system-bus" churn-nearby 32 "$duration" "$mode"
   pid="$spawn_pid"
@@ -284,7 +422,6 @@ bt_churn_run() { # HOST ID MODE DURATION
 bt_trace_after() {
   ipc smoke bluetoothObservation | py_reply 'import json,sys; d=json.load(sys.stdin); s=d["samples"]; print("ready" if len(s)>1 and s[-1]["at"]-s[0]["at"] >= float(sys.argv[1])*1000 else "waiting")' "$1"
 }
-bt_middle() { ipc smoke bluetoothMiddle | py_reply 'import json,sys; y,total,height=json.load(sys.stdin); print("middle" if total>height and abs(y-(total-height)/2)<0.5 else "not-middle")'; }
 bt_opening_rule() { # ID
   ipc smoke bluetoothOpeningHeight "$1" | py_reply 'import json,sys
 d=json.load(sys.stdin)
@@ -302,11 +439,11 @@ bt_stability() {
   expect "the Bluetooth expanded section opens for churn" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
   expect_poll "the expanded section lists 32 radios" 32 bt_nearby_count window vgs.bluetooth
   expect "the production pane publishes Nearby during open" 32 ipc smoke bluetoothOpeningPublication
+  # Opening can publish rows before the first Device1 snapshot. Start
+  # the observer only after the whole list has its pairing facts.
+  expect_poll "all 32 radios have pairing facts before checking the settled height" 32 bt_pairable_count window vgs.bluetooth
   expect_poll "the expanded window fits its settled Nearby height request" fits bt_opening_rule vgs.bluetooth
   ipc smoke bluetoothOpeningHeight vgs.bluetooth
-  expect "the settled-name observer attaches" observing ipc smoke bluetoothObserve window vgs.bluetooth
-  expect "radio 12 receives focus before its rename" 02:56:00:00:00:0C ipc smoke bluetoothFocus 12
-  expect "the settled-name view rests at its midpoint" middle bt_middle
   bt_churn_run window vgs.bluetooth settled-name 8
   expect "a continuously present radio adopts its settled name without moving order, focus or scroll" kept bt_settled_name_rule
   expect "the settled-name observer ends" ended ipc smoke bluetoothObserveEnd
@@ -328,6 +465,7 @@ bt_stability() {
   expect "32 radios join for the flyout" nearby=32 bluez add-nearby 32
   expect "the flyout opens for churn" ok ipc shell summon panel vgs.bluetooth '{}'
   expect_poll "the flyout lists 32 radios" 32 bt_nearby_count panel vgs.bluetooth
+  expect_poll "the flyout has pairing facts for all 32 radios" 32 bt_pairable_count panel vgs.bluetooth
   bt_churn_run panel vgs.bluetooth steady 2
   expect "the flyout Nearby order and names stay stable" kept bt_observation_rule order
   expect "the flyout publication stays within its cadence" kept bt_observation_rule cadence
@@ -370,6 +508,7 @@ bt_stability() {
     if [[ $rule == opening ]]; then
       expect "control: Nearby fills later but was empty during open" 0 ipc smoke bluetoothOpeningPublication
     else
+      expect_poll "the $rule control has pairing facts for all 32 radios" 32 bt_pairable_count "$host" "$id"
       if [[ $rule == scroll ]]; then bt_churn_run "$host" "$id" remove-tail 10; else bt_churn_run "$host" "$id" steady 2; fi
       if [[ $rule == closed ]]; then
         expect "the timer control close hook runs" closed ipc smoke bluetoothViewOpened "$host" "$id" false
@@ -418,17 +557,6 @@ bt_waited() { device_calls bluetoothctl | py_reply 'import json,sys; print(any(i
 bt_agent_holders() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["holders"].get("bluetoothAgent")))'; }
 # Whether the count CMD prints has risen above BEFORE.
 bt_rose() { local before="$1" now; shift; now="$("$@")" || return; [[ $now -gt $before ]] && echo rose || echo "still $now"; }
-# `leaked` when hci0 reads discovering for 25 reads 0.2 s apart, as long
-# as a positive poll waits, else `stopped`.
-bt_stays_discovering() {
-  local now
-  for _ in $(seq 1 25); do
-    now="$(bt_adapter Discovering)" || return
-    [[ $now == True ]] || { echo stopped; return 0; }
-    sleep 0.2
-  done
-  echo leaked
-}
 # `kept` when the pairing dialog's field reads TEXT for 5 reads 0.2 s
 # apart, else the first other reading.
 bt_field_kept() {
@@ -724,9 +852,13 @@ bt_popup_native() {
   cp -a -- "$shim/hyprctl" "$bt_popup_keep/hyprctl" || return
   smoke_row_abandon=(bt_popup_restore)
   bt_popup_active=true
+  # Stop this shell with its flyout still open. stop_shell checks the
+  # runner's owned descendants, and the bus checks the discovery sender.
+  bt_search_lifetime || return
   # Slow only the normal flyout animation so IPC can acknowledge a pending
   # target before release. This is not a sleep or a copied activation model.
-  stop_shell || return
+  bt_stop_with_search shell || return
+  expect_poll "shell exit releases the search" ended bt_search_ended
   : >"$sandbox/bt-popup-dispatch.jsonl" || return
   python3 - "$bt_popup_keep/trace" "$shim/hyprctl.real" "$sandbox/bt-popup-dispatch.jsonl" <<'PY' || return
 import pathlib, sys
@@ -892,12 +1024,12 @@ bt_main() {
   rfkill_hard bluetooth unblocked
   expect_poll "lifting the hardware switch reads on" on bt_view
 
-  # Discovery: the flyout's lease starts it; BlueZ confirms only after the
-  # flyout closed, and the debt still stops it.
-  local starts_before stops_before
+  bt_search_case
+
+  # The sender leaves before BlueZ confirms the pending start.
+  local starts_before
   bluez discovery hold >/dev/null
   starts_before="$(bt_calls StartDiscovery)"
-  stops_before="$(bt_calls StopDiscovery)"
   expect "the flyout opens" ok ipc shell summon panel vgs.bluetooth '{}'
   expect_poll "the flyout's lease starts discovery" rose bt_rose "$starts_before" bt_calls StartDiscovery
   expect_poll "the shared Bluetooth header switch reads on and sits beside the gear" '{"checked": true, "enabled": true, "placed": true}' bt_panel_header
@@ -906,10 +1038,9 @@ bt_main() {
   expect "BlueZ has not confirmed the start" False bt_adapter Discovering
   expect "the flyout closes" ok ipc shell hide panel vgs.bluetooth
   expect_poll "the flyout's teardown ended its lease" '[]' bt_leases
-  expect "BlueZ confirms the start after the last release" updated bluez update "$bluez_adapter_path" org.bluez.Adapter1 '{"Discovering": true}'
-  expect_poll "a start confirmed after the last release is still stopped" False bt_adapter Discovering
-  expect "the service wrote the stop" rose bt_rose "$stops_before" bt_calls StopDiscovery
-  bluez discovery confirm >/dev/null
+  expect_poll "the pending sender leaves on last release" ended bt_search_ended
+  expect "BlueZ completes the pending inquiry" confirm bluez discovery confirm
+  expect "the closed flyout has no search to confirm" False bt_adapter Discovering
 
   # Pairing through the System window's section. Each device is held: its
   # Pair answers at once and pairs nothing, and the transcript pairs it
@@ -926,6 +1057,7 @@ bt_main() {
   rest_pointer || fail "moving the pointer off the System window failed"
   expect "a deep link pairs the keyboard in the Bluetooth section" ok ipc shell summon window vgs.system "{\"pane\":\"vgs.bluetooth\",\"pair\":\"$bt_keyboard\"}"
   expect_poll "the section mounts" '["vgs.bluetooth"]' window_panes
+  expect_poll "discovery stays active during pairing" True bt_adapter Discovering
   expect_poll "the agent's confirm prompt shows in the Dialog" '"confirm"' bt_prompt kind
   expect "the prompt names the device it pairs" '"Smoke Keyboard"' bt_prompt deviceName
   expect_poll "the section called Pair on the keyboard once" 1 bt_calls Pair "$(bt_path "$bt_keyboard")"
@@ -1001,8 +1133,8 @@ bt_main() {
   expect "hiding the System window after pairing is allowed" ok ipc shell hide window vgs.system
   expect_poll "the System window is closed after pairing" closed bt_window_closed
 
-  # Controls: one copy whose discovery tick writes no stop, a plain lease
-  # counter, and whose pairing never calls Pair.
+  # Controls: one copy whose discovery tick writes no stop and whose
+  # pairing never calls Pair.
   local mutant_dir="$home/.config/vgshell/plugins/acme.bluetooth-mutant"
   rm -rf -- "${mutant_dir:?}"
   if ! bt_stage_control bt-pairing-lease ||
@@ -1015,16 +1147,11 @@ bt_main() {
   expect_poll "the mutant copy lands enabled, as a new bar widget does" True plugin_enabled acme.bluetooth-mutant
   bt_id=acme.bluetooth-mutant
   expect_poll "the mutant copy's service reads on" on bt_view
-  bluez discovery hold >/dev/null
-  starts_before="$(bt_calls StartDiscovery)"
   expect "the mutant copy's flyout opens" ok ipc shell summon panel acme.bluetooth-mutant '{}'
-  expect_poll "control: the counter's lease starts discovery" rose bt_rose "$starts_before" bt_calls StartDiscovery
+  expect_poll "control: the copy starts discovery" bredr bluez search
   expect "the mutant copy's flyout closes" ok ipc shell hide panel acme.bluetooth-mutant
-  expect_poll "control: the counter's lease ended" '[]' bt_leases
-  expect "control: BlueZ confirms the start after the last release" updated bluez update "$bluez_adapter_path" org.bluez.Adapter1 '{"Discovering": true}'
-  expect "control: a plain lease counter leaks the late start" leaked bt_stays_discovering
-  bluez update "$bluez_adapter_path" org.bluez.Adapter1 '{"Discovering": false}' >/dev/null
-  bluez discovery confirm >/dev/null
+  expect_poll "control: the copy's lease ended" '[]' bt_leases
+  expect "control: the last-release check rejects a live sender" active bt_search_ended
   bt_transcript "$bt_confirm_prompt" "{\"in\": \"yes\"}, {\"pair\": \"$bt_pad\"}, {\"out\": \"yes\\n\"}"
   expect "the mutant copy's section pairs the pad" ok ipc shell summon window vgs.system "{\"pane\":\"acme.bluetooth-mutant\",\"pair\":\"$bt_pad\"}"
   expect_poll "control: the copy's confirm prompt shows" '"confirm"' bt_prompt kind acme.bluetooth-mutant
@@ -1041,6 +1168,7 @@ bt_main() {
   expect_poll "the System window is closed after the controls" closed bt_window_closed
   unset bt_id
   expect "disabling the mutant copy is allowed" ok ipc shell setPluginEnabled acme.bluetooth-mutant false
+  expect_poll "destroying the copy releases its sender" ended bt_search_ended
   rm -rf -- "${mutant_dir:?}"
   rescan "rescan after removing the mutant copy answers ok"
   expect_poll "the mutant copy is gone" absent plugin_enabled acme.bluetooth-mutant

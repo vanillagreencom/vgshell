@@ -9,7 +9,7 @@ import "BluetoothLogic.js" as Logic
 // DeviceList over BluetoothLogic.deviceRows. A row's icon stands on a bright
 // ground while its device is connected and on a grey one otherwise, and a
 // click connects or disconnects it (BluetoothLogic.clickAction), so the row
-// draws no word for either. A device that is not paired draws Pair, which
+// draws no word for either. A device that can pair draws Pair, which
 // asks the owner through `pairRequested`, hidden while `pairBusy` holds.
 // The words Connecting…, Disconnecting… and Pairing… show while they last,
 // and a failed connect shows one sentence under My Devices. The row's menu
@@ -20,6 +20,7 @@ import "BluetoothLogic.js" as Logic
 Column {
     id: root
 
+    property var shell: null
     property bool powerOn: false
     property bool opened: false
     onPowerOnChanged: root.refreshLifecycle()
@@ -38,8 +39,9 @@ Column {
     property var lists: ({ mine: [], nearby: [] })
     property real lastPublication: 0
     readonly property var failures: root.lists.mine.filter(r => r.failed).map(r => Logic.failureText(r.text))
-    readonly property var adapter: Bluetooth.defaultAdapter
-    readonly property bool searching: adapter !== null && adapter.discovering
+    readonly property var search: shell === null ? null : shell.status.values.bluetooth
+    readonly property bool searchFailed: !!search && search.searchFailed === true
+    readonly property bool searching: !searchFailed && root.opened && root.powerOn
     readonly property alias mine: mineList
 
     signal pairRequested(string address)
@@ -75,7 +77,8 @@ Column {
         while (pane !== null && !(pane instanceof Ui.Pane)) pane = pane.parent;
         const view = pane === null ? null : pane.scrollArea;
         const offset = view === null ? 0 : view.contentY;
-        const next = Logic.deviceRows(Bluetooth.devices.values, root.stateOf, root.attempts, root.lists, now, mineOnly);
+        const next = Logic.deviceRows(Bluetooth.devices.values, root.stateOf, root.attempts, root.lists, now,
+            mineOnly, root.search && root.search.facts || {}, Bluetooth.defaultAdapter);
         root.lists = next;
         function restore(list, key, index) {
             const at = list.rows.findIndex(row => row.key === key);
@@ -206,17 +209,24 @@ Column {
             onChose: (key, entry) => root.choose(key, entry)
         }
         Row {
-            visible: root.lists.nearby.length === 0
+            id: searchLine
+            width: parent.width
+            // Keep Nearby's scroll extent when Pair first becomes available.
+            height: Math.max(spinner.implicitHeight, hint.implicitHeight)
             spacing: Theme.control.gap
             Spinner {
+                id: spinner
                 anchors.verticalCenter: parent.verticalCenter
-                running: root.searching
-                visible: root.searching
+                visible: root.searching && hint.visible
             }
             Label {
+                id: hint
+                visible: root.searchFailed || !root.lists.nearby.some(row => row.pairable)
                 anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - (root.searching ? searchLine.spacing + spinner.width : 0)
+                wrapMode: Text.Wrap
                 role: "hint"
-                text: root.searching ? "Looking for devices" : "No devices nearby"
+                text: root.searchFailed ? "VGS could not search for nearby devices." : "Still looking for devices you can pair."
             }
         }
     }

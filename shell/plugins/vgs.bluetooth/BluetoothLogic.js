@@ -1,7 +1,7 @@
 .pragma library
 
 // Pure decisions for vgs.bluetooth: what rfkill reports, what the power
-// switch and the bar icon show, the power operation, the discovery debt,
+// switch and the bar icon show, the power operation, the discovery leases,
 // the pairing steps, the pairing dialog's prompts and the device rows. QML
 // owns the processes, the timers and the Quickshell Bluetooth objects, and
 // runs each effect these return.
@@ -14,18 +14,7 @@
 // blocks every Bluetooth radio at once. A failure lasts until what was
 // asked for is observed, or until the next press.
 //
-// Discovery keeps what the plugin wants apart from what BlueZ confirms.
-// Quickshell 0.3.1 forwards a `discovering` write only when it differs from
-// the state BlueZ last reported (BluetoothAdapter::startDiscovery and
-// stopDiscovery, src/bluetooth/adapter.cpp), so a stop written while a
-// start is unconfirmed is dropped. The debt (`owes`) records that this
-// plugin started or adopted a session; after the last lease ends, a stop is
-// written each DISCOVERY_TICK_MS while BlueZ still confirms discovering, at
-// most DISCOVERY_STOP_ATTEMPTS times.
-
 var POWER_WAIT_MS = 2000;
-var DISCOVERY_TICK_MS = 1000;
-var DISCOVERY_STOP_ATTEMPTS = 3;
 // How long a Pair call that ended without the device reading paired, and
 // with no agent prompt open, waits for the Paired change before it counts
 // as failed. BlueZ answers Pair and emits the Paired change separately
@@ -304,88 +293,38 @@ function failed(want, reason) {
 
 // --- discovery ------------------------------------------------------------
 
-// The discovery state: { leases, next, owes, attempts }. `leases` are the
-// open lease ids, `next` the id the next lease takes, `owes` whether this
-// plugin started or adopted the session BlueZ may still run, and
-// `attempts` the stops written since the last lease ended. CTX is
-// { powered, confirmed }: the default adapter reports Powered, and BlueZ
-// confirms Discovering. Every step answers { state, effects }, effects
-// each "start" or "stop": write `discovering` true or false.
-function discoveryIdle() { return { leases: [], next: 1, owes: false, attempts: 0 }; }
+// The helper owns one BlueZ connection. Closing it releases a pending or
+// active start (BlueZ 5.88 src/adapter.c discovery_disconnect). CTX.running
+// is this plugin's intent, independent of other clients' Discovering.
+function discoveryIdle() { return { leases: [], next: 1 }; }
 
-function withState(state, changes) {
-    var out = { leases: state.leases.slice(), next: state.next, owes: state.owes, attempts: state.attempts };
-    for (var key in changes) out[key] = changes[key];
-    return out;
-}
-
-// A new lease; also answers its `id`. A session BlueZ already runs is
-// adopted, so the stop after the last lease settles it either way.
-function discoveryBegin(state, ctx) {
-    var next = withState(state, { leases: state.leases.concat([state.next]), next: state.next + 1 });
-    if (ctx.confirmed) next.owes = true;
+function discoveryTick(state, ctx) {
+    var wanted = ctx.powered && state.leases.length > 0;
     var effects = [];
-    if (ctx.powered && !ctx.confirmed) {
-        effects.push("start");
-        next.owes = true;
-    }
-    return { state: next, effects: effects, id: state.next };
+    if (wanted !== ctx.running) effects.push(wanted ? "start" : "stop");
+    return { state: state, effects: effects };
 }
 
-// The end of lease ID; `known` is false for an id no lease holds. The last
-// lease's end writes a stop at once when BlueZ confirms discovering; a start
-// still unconfirmed is stopped by discoveryTick once it is confirmed.
+function discoveryBegin(state, ctx) {
+    var next = { leases: state.leases.concat([state.next]), next: state.next + 1 };
+    return Object.assign(discoveryTick(next, ctx), { id: state.next });
+}
+
 function discoveryEnd(state, id, ctx) {
     var at = state.leases.indexOf(id);
     if (at === -1) return { state: state, effects: [], known: false };
     var leases = state.leases.slice();
     leases.splice(at, 1);
-    var next = withState(state, { leases: leases });
-    if (leases.length > 0) return { state: next, effects: [], known: true };
-    next.attempts = 0;
-    return { state: next, effects: next.owes && ctx.confirmed ? ["stop"] : [], known: true };
+    return Object.assign(discoveryTick({ leases: leases, next: state.next }, ctx), { known: true });
 }
 
-// Whether the one DISCOVERY_TICK_MS timer runs: while a lease waits for a
-// powered adapter's start, or while a debt waits on a confirmed session.
-function discoveryTickWanted(state, ctx) {
-    if (state.leases.length > 0) return ctx.powered && !ctx.confirmed;
-    return state.owes && ctx.confirmed;
-}
-
-// One tick. With a lease: BlueZ refuses a start while an adapter powers up,
-// and ends discovery on its own timeout, so a start is written again. With
-// none: a stop, until DISCOVERY_STOP_ATTEMPTS were written; past that the
-// session is another client's and the debt is dropped.
-function discoveryTick(state, ctx) {
-    if (state.leases.length > 0) {
-        if (!ctx.powered || ctx.confirmed) return { state: state, effects: [] };
-        return { state: withState(state, { owes: true }), effects: ["start"] };
-    }
-    if (!state.owes || !ctx.confirmed) return { state: state, effects: [] };
-    if (state.attempts >= DISCOVERY_STOP_ATTEMPTS) return { state: withState(state, { owes: false, attempts: 0 }), effects: [] };
-    return { state: withState(state, { attempts: state.attempts + 1 }), effects: ["stop"] };
-}
-
-// BlueZ's confirmed state changed. A session that ended with no lease open
-// settles the debt; one confirmed while a lease is open is adopted.
-function discoveryConfirmed(state, ctx) {
-    if (state.leases.length === 0 && !ctx.confirmed) return { state: withState(state, { owes: false, attempts: 0 }), effects: [] };
-    if (state.leases.length > 0 && ctx.confirmed) return { state: withState(state, { owes: true }), effects: [] };
-    return { state: state, effects: [] };
-}
-
-// The default adapter was replaced: the old adapter's session is not this
-// adapter's, so the debt goes; the leases stay, and the tick starts the new
-// adapter's session.
+// Release the old sender before a replacement starts with the same leases.
 function discoveryReplaced(state) {
-    return { state: withState(state, { owes: false, attempts: 0 }), effects: [] };
+    return { state: state, effects: ["stop"] };
 }
 
-// The service's teardown: a stop for a session it owes and BlueZ confirms,
-// then nothing is left.
-function discoveryTeardown(state, ctx) {
-    return { state: discoveryIdle(), effects: state.owes && ctx.confirmed ? ["stop"] : [] };
+function discoveryTeardown() {
+    return { state: discoveryIdle(), effects: ["stop"] };
 }
 
 // --- pairing --------------------------------------------------------------
@@ -632,21 +571,34 @@ function namesItself(device) {
     return !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(label);
 }
 
-// Whether D is the Low Energy side of a device in NAMES, the display names
-// of the listed devices: BlueZ reports it as its own device named "LE_"
-// and that device's name. The name is the only reading, since Quickshell
-// 0.3.1's BluetoothDevice publishes no transport
-// (https://quickshell.org/docs/v0.3.1/types/Quickshell.Bluetooth/BluetoothDevice/).
-function leTwin(d, names) {
-    var name = deviceName(d);
-    return name.indexOf("LE_") === 0 && own(names, name.slice(3));
+// Device1 (BlueZ 5.88 doc/org.bluez.Device.rst). Missing evidence keeps
+// a row without Pair. HID over GATT takes priority over the LE flags.
+// Flags bit 2: BR/EDR Not Supported. Zero can mean absent (src/adapter.c:7773).
+function nearbyOffer(facts) {
+    if (!facts) return "show";
+    if (facts.AddressType === "public" && facts.Class !== undefined) return "pair";
+    var services = facts.UUIDs || [];
+    var suffix = "-0000-1000-8000-00805f9b34fb";
+    if (services.indexOf("00001812" + suffix) !== -1) return facts.Connectable === false ? "show" : "pair";
+    if (services.indexOf("0000fe2c" + suffix) !== -1) return "hide";
+    var flags = facts.AdvertisingFlags && facts.AdvertisingFlags[0];
+    if (flags && !(flags & 4)) return "hide";
+    return facts.Connectable === true ? "pair" : "show";
 }
 
-// The device of DEVICES whose address is ADDRESS, or null.
+function knownDevice(d) { return d.paired || d.bonded || d.trusted; }
+
+// Two adapters can report one address. Prefer a known device, keeping
+// the first among equals for both the row and its actions.
 function deviceAt(devices, address) {
-    for (var i = 0; i < devices.length; i++)
-        if (devices[i] !== null && devices[i] !== undefined && devices[i].address === address) return devices[i];
-    return null;
+    var first = null;
+    for (var i = 0; i < devices.length; i++) {
+        var device = devices[i];
+        if (!device || device.address !== address) continue;
+        if (knownDevice(device)) return device;
+        if (first === null) first = device;
+    }
+    return first;
 }
 
 // Plain rows of DEVICES, Quickshell BluetoothDevice objects, for the lists:
@@ -656,9 +608,8 @@ function deviceAt(devices, address) {
 // values, including a pending name and its start time, so no delegate
 // keeps a device object BlueZ may remove
 // while it is built; actions find the device by address, the key. `mine`
-// is every paired, bonded or trusted device; `nearby` every other device
-// that names itself and is not the LE twin of a listed device, so one
-// device shows one row.
+// is every paired, bonded or trusted device; `nearby` every other named
+// device nearbyOffer admits. Facts belong only to the searching adapter.
 // A vanished Nearby row stays for 3 s. Retained presentation holds at most
 // 256 rows; discovery beyond that joins after a row leaves. These are view
 // policy, tested with injected time in scripts/test-bluetooth-logic.js.
@@ -670,28 +621,24 @@ var DEVICE_REFRESH_MS = 500;
 // scripts/test-bluetooth-logic.js exercises the boundary with injected time.
 var NEARBY_NAME_HOLD_MS = 3000;
 
-function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
+function deviceRows(devices, stateOf, attempts, previous, now, mineOnly, facts, adapter) {
     var oldRows = previous.nearby;
     var oldByKey = {};
     for (var p = 0; p < oldRows.length; p++) oldByKey[oldRows[p].key] = oldRows[p];
-    var mine = [], nearby = [], names = {}, addresses = {}, firstDevices = [];
-    // Two adapters can report one address. Display the first device, as
-    // deviceAt does for actions, before applying any visibility policy.
+    var mine = [], nearby = [], addresses = {};
     for (var n = 0; n < devices.length; n++) {
         var device = devices[n];
-        if (device === null || device === undefined) continue;
+        if (!device) continue;
         var key = String(device.address);
-        if (own(addresses, key)) continue;
-        addresses[key] = true;
-        firstDevices.push(device);
-        names[deviceName(device)] = true;
+        if (!own(addresses, key) || (!knownDevice(addresses[key]) && knownDevice(device)))
+            addresses[key] = device;
     }
-    for (var i = 0; i < firstDevices.length; i++) {
-        var d = firstDevices[i];
-        var known = d.paired || d.bonded || d.trusted;
-        if (!known && !namesItself(d) && !own(oldByKey, String(d.address))) continue;
-        if (!known && leTwin(d, names)) continue;
-        var address = String(d.address);
+    for (var address in addresses) {
+        var d = addresses[address];
+        var known = knownDevice(d);
+        if (!known && !namesItself(d) && !own(oldByKey, address)) continue;
+        var offer = known ? "pair" : nearbyOffer(d.adapter === adapter ? facts[address] : undefined);
+        if (offer === "hide") continue;
         var state = String(stateOf(d));
         var paired = d.paired === true || d.bonded === true;
         var failed = attempts !== null && attempts !== undefined && attempts[address] === "failed";
@@ -704,6 +651,7 @@ function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
             battery: d.batteryAvailable ? d.battery : NaN,
             connected: d.connected === true,
             paired: paired,
+            pairable: offer === "pair",
             trusted: d.trusted === true,
             state: state,
             failed: failed,
@@ -717,12 +665,11 @@ function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
     // A batch of new devices has a fixed address order; existing rows
     // retain their slots when this batch joins below them.
     nearby.sort(function (a, b) { return a.key.localeCompare(b.key); });
-    var current = {}, yours = {}, held = [];
+    var current = {}, held = [];
     for (var c = 0; c < nearby.length; c++) current[nearby[c].key] = nearby[c];
-    for (var m = 0; m < mine.length; m++) yours[mine[m].key] = true;
     for (var o = 0; o < oldRows.length; o++) {
         var old = oldRows[o], fresh = current[old.key];
-        if (own(yours, old.key)) continue;
+        if (fresh === undefined && own(addresses, old.key)) continue;
         if (fresh !== undefined) {
             if (fresh.text !== old.text) {
                 var pending = old.pendingName !== undefined && old.pendingName.text === fresh.text
@@ -739,7 +686,7 @@ function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
         } else {
             var missingSince = old.missingSince === undefined ? now : old.missingSince;
             if (now - missingSince < NEARBY_GRACE_MS) {
-                var missing = Object.assign({}, old, { missingSince: missingSince });
+                var missing = Object.assign({}, old, { missingSince: missingSince, pairable: false });
                 // Absence gives no evidence that a candidate stayed unchanged.
                 delete missing.pendingName;
                 held.push(missing);
@@ -769,7 +716,7 @@ function stateText(state, pairing, paired, failed) {
 function clickAction(row, pairing) {
     if (row.busy) return null;
     if (row.state === "Connected") return "disconnect";
-    if (!row.paired) return pairing ? null : "pair";
+    if (!row.paired) return pairing || !row.pairable ? null : "pair";
     return "connect";
 }
 
@@ -867,7 +814,7 @@ function deviceMenu(row, pairing) {
     var entries = [];
     if (row.state === "Connected") entries.push({ key: "disconnect", text: "Disconnect", iconName: "unplug" });
     else if (row.paired || row.trusted) entries.push({ key: "connect", text: "Connect", iconName: "plug" });
-    if (!row.paired && !pairing) entries.push({ key: "pair", text: "Pair", iconName: "link" });
+    if (!row.paired && row.pairable && !pairing) entries.push({ key: "pair", text: "Pair", iconName: "link" });
     entries.forEach(function (entry) { entry.repeats = entry.key === click; });
     return entries.sort(function (a, b) { return Number(b.repeats) - Number(a.repeats); });
 }

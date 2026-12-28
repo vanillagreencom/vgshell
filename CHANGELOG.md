@@ -4,6 +4,8 @@
 
 - Printers does everything in VGS and no longer opens a separate Print Settings program. An empty list reads "No printers added" with Add printer, where it used to show an error, and Printers shows Setup needed only when printing is not installed or is off. Each printer shows whether it is ready, printing, paused, stopped or offline, and has a page with its waiting jobs, Cancel job, Paper size, Two-sided, Color and Quality. Add printer searches your network with no password and lists a printer that needs its maker's driver as one VGS cannot add. Remove asks first, and a change asks for your password once.
 
+- Bluetooth searches for classic and Low Energy devices in turn while Nearby is open. Earbuds that advertise a separate Fast Pair entry can now show one row with Pair on the classic device.
+
 - A Bluetooth device's icon shows its state: bright on a round ground while the device is connected, and grey otherwise. Its battery level stands at the right of its row, and the lines Connected, Not connected and Not paired are gone; pointing at a device shows its state in words. A click on a device still connects or disconnects it, and its row draws no word for that. A trusted device that never paired offers Pair. Connecting… and Disconnecting… show beside the device while they last. A right click opens a device's menu, there and in the other device lists, such as Wi-Fi networks, printers and Tailscale devices.
 
 - A finger tap now works on bar icons, icon buttons and other controls that show a tooltip. Before, the tooltip took the tap and the control did nothing.

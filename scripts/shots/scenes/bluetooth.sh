@@ -74,6 +74,7 @@ scene_bluetooth() { # MODE
   park_pointer
   expect "the Bluetooth dropdown hides" ok ipc shell hide panel vgs.bluetooth
   expect_poll "the Bluetooth dropdown is gone" hidden bluetooth_shot_panel
+  bluetooth_shot_earbuds "$1"
   # The widget's menu, opened by the pointer, the pointer on its Readme
   # entry.
   widget_right_click vgs.bluetooth || fail "opening the Bluetooth widget menu failed"
@@ -88,6 +89,57 @@ scene_bluetooth() { # MODE
   expect_poll "the Bluetooth widget menu is closed" false ipc smoke readInstance "$(bar_key)" vgs.bluetooth frameMenuOpen
   park_pointer
   expect "disabling vgs.bluetooth after its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth false
+}
+
+# VGS-2938: both trees use the caller's mock. Open a fresh section so the
+# first search sees the three advertisements and only bredr reveals the
+# classic device. Check the drawn names before taking the picture.
+bluetooth_shot_earbuds() { # MODE
+  local names="JBL Vibe Beam 2-GFP|JBL Vibe Beam 2-LE|JBL Vibe Beam 2-LE" scroll
+  if tree_has shell/plugins/vgs.bluetooth/Service.qml "search.py"; then
+    names="JBL Vibe Beam 2"
+  fi
+  expect "the earbuds advertise in the mock" jbl bluez jbl
+  expect "the Bluetooth section opens for the earbuds" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
+  expect_poll "Nearby draws the earbuds" "$names" bluetooth_shot_earbud_names
+  # Clamp to the end of the view holding the last name. Both LE rows
+  # share that name, so revealing its first match can clip the second.
+  scroll="$(ipc smoke setViewY window vgs.system "${names##*|}" 10000)" || return 1
+  if [[ ! $scroll =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    fail "Nearby could not be revealed: $scroll"
+    return 1
+  fi
+  expect_poll "the whole of each earbud row fits in the viewport" "$names" bluetooth_shot_visible_earbuds
+  take "bluetooth-$1-earbuds"
+  expect "the Bluetooth section closes after the earbuds shot" ok ipc shell hide window vgs.system
+  expect_poll "the System window is gone after the earbuds shot" hidden system_shown
+  expect "the earbuds leave the mock" cleared bluez jbl-clear
+}
+
+bluetooth_shot_visible_earbuds() {
+  ipc smoke descendantGeometry window vgs.system | py_reply 'import json,sys
+items = json.load(sys.stdin)
+names = []
+for row in items:
+    if row["type"] != "DeviceRow" or not row["visible"] or not row["text"].startswith("JBL Vibe Beam 2"):
+        continue
+    parent = row["parent"]
+    while parent >= 0 and items[parent]["type"] != "ScrollArea":
+        parent = items[parent]["parent"]
+    if parent < 0:
+        continue
+    x,y,w,h = row["box"]
+    left,top,width,height = items[parent]["box"]
+    if w > 0 and h > 0 and left <= x and x+w <= left+width and top <= y and y+h <= top+height:
+        names.append(row["text"])
+print("|".join(sorted(names)))'
+}
+
+bluetooth_shot_earbud_names() {
+  ipc smoke itemTexts window vgs.bluetooth Section | py_reply 'import json,sys
+names = [text for section in json.load(sys.stdin) if section[:1] == ["Nearby"]
+         for text in section if text.startswith("JBL Vibe Beam 2")]
+print("|".join(sorted(names)))'
 }
 
 # bluetooth_shot_battery PATH PERCENT: the mock's device at PATH takes the

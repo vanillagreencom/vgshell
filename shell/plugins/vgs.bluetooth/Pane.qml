@@ -117,7 +117,7 @@ FocusScope {
 
     DiscoveryLease {
         shell: root.shell
-        active: root.powerOn
+        active: root.opened && root.powerOn
     }
 
     Pairing {
@@ -197,6 +197,7 @@ FocusScope {
 
         DeviceSections {
             id: sections
+            shell: root.shell
             width: parent.width
             opened: root.opened
             powerOn: root.powerOn
