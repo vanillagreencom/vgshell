@@ -8,7 +8,7 @@ import Quickshell.Hyprland
 // addOrStartGrab), and a bar is a layer surface, so under that grab a press
 // on the bar closes the popup and reaches no icon. This grab lists the open
 // chain and every bar on every output: a press on a bar is delivered, and a
-// press anywhere else ends the grab, which closes the chain.
+// press anywhere else ends the grab, which closes the chain (D159).
 //
 // A popup shares it when its anchor lies in a bar or in a popup that shares
 // it; any other popup keeps the xdg_popup grab. A sharing PopupWindow sets
