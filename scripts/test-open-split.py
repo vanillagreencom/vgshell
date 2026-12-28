@@ -231,6 +231,45 @@ class Instrument(unittest.TestCase):
                        "openSplitBegin = begin;"):
             self.assertEqual(view.count(marked), 1, marked)
 
+    def test_swap_after_slot_teardown_keeps_the_frame_stamp(self):
+        # PluginSlot.unload drops the instance while a shared window can still
+        # deliver its swap. A destroyed wrapper can lose its Window attachment.
+        run = subprocess.run(["node", "-"], input="""
+const assert = require("node:assert/strict");
+const stamps = [];
+const console = {info: line => stamps.push(JSON.parse(line.split("open-split: ")[1]))};
+const openSplitKind = () => true;
+const openSplitMark = e => stamps.push({e});
+function openSplitContent(instance) {
+""" + split.CONTENT + """
+}
+function openSplitFrame(id, kind, slot) {
+""" + split.FRAME + """
+}
+function signal() {
+    const listeners = new Set();
+    return {
+        connect: fn => listeners.add(fn),
+        disconnect: fn => listeners.delete(fn),
+        fire: () => listeners.forEach(fn => fn())
+    };
+}
+const win = {afterAnimating: signal(), frameSwapped: signal()};
+const instance = {Window: {window: win}};
+const slot = {inputWindow: win, inputWindowChanged: signal(), instance};
+openSplitFrame("fixture", "pane", slot);
+win.afterAnimating.fire();
+slot.instance = null;
+delete instance.Window;
+win.frameSwapped.fire();
+win.frameSwapped.fire();
+assert.deepEqual(stamps.map(s => s.e), ["start", "frame", "content"]);
+assert.equal(stamps[2].target, null);
+for (const gone of [null, undefined, {Window: null}, {Window: {window: null}}])
+    assert.deepEqual(openSplitContent(gone), openSplitContent(instance));
+""", text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_a_missing_attachment_refuses(self):
         tree = self.copy()
         self.edit_attachment(tree, None)

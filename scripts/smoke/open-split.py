@@ -153,7 +153,8 @@ def plugins_mark(event):
 # The shown text meeting the window and every clipping ancestor, whatever
 # its opacity. Keep the first-frame and settled read on this same function.
 CONTENT = dedent(r"""
-        const win = instance === null ? null : instance.Window.window;
+        // A queued swap can outlive the slot's instance and its Window attachment.
+        const win = instance?.Window?.window;
         if (win === null || win === undefined) return { target: null, focus: false, active: false, views: 0, items: [] };
         const meets = item => {
             const at = item.mapToItem(null, 0, 0);
@@ -261,7 +262,7 @@ FRAME = dedent("""
                 openSplitMark("frame", id, kind);
                 const content = paired ? synchronized : openSplitContent(instance);
                 console.info("open-split: " + JSON.stringify(Object.assign({ e: "content", id: id, kind: kind, t: Date.now() }, content)));
-                if (paired && instance.openSplitSpinnerReady === false)
+                if (paired && instance?.openSplitSpinnerReady === false)
                     instance.openSplitSpinnerReady = true;
             };
             win.afterAnimating.connect(onStart);

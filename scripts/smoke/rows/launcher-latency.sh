@@ -49,6 +49,7 @@ launcher_latency_measure() {
   expect "latency summons launcher" ok ipc shell summon overlay vgs.launcher '{}'
   expect_poll "latency holds keyboard focus" true ipc smoke activeFocusIn overlay vgs.launcher
   expect_poll "latency reads its menu" true ipc smoke readInstance overlay vgs.launcher menusReady
+  expect_poll "latency card has finished opening" true ipc smoke readInstance overlay vgs.launcher latencyOpeningFinished
   expect_poll "latency window has queued its initial frame" drawn ipc smoke windowDrawn overlay vgs.launcher
   nested_input_check "$sandbox/keyboard" || return 1
   socket="$(shot_socket "$rt_dir" "$nested_socket")" || return 1

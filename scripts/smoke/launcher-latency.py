@@ -76,7 +76,8 @@ OBSERVERS = (
             firstGlyphAdvance: filterText.length === 0 ? null :
                 field.positionToRectangle(1).x - field.positionToRectangle(0).x,
             caretBox: [caretBox.x, caretBox.y, caretBox.width, caretBox.height],
-            menusReady: menusReady, theme: Theme.name, themeState: Theme.fileState,
+            menusReady: menusReady, openingFinished: latencyOpeningFinished,
+            theme: Theme.name, themeState: Theme.fileState,
             look: {palette: look.palette, card: look.card, highlight: look.highlight},
             hintGround: hintBackgroundContext});
     """).strip()),
@@ -89,6 +90,11 @@ def prepare(tree):
 
     edits = (
         AddBinding(LAUNCHER, "Item", "latencyEvents", "[]", "id", "root", declaration="property var"),
+        # card.settled enables height animation on the next turn. Only the
+        # entrance animation and its endpoints tell us the field is in place.
+        AddBinding(LAUNCHER, "Item", "latencyOpeningFinished",
+                   "opened && card.entered && !cardEntrance.running && card.opacity === 1 && card.scale === 1 && card.lift === 0",
+                   "latencyEvents", "root", declaration="readonly property bool"),
         *(AddMethod(LAUNCHER, "Item", name, body, "latencyEvents", "root", parameters)
           for name, parameters, body in reversed(OBSERVERS)),
         PrependStatement(LAUNCHER, "Item", "setFilter",
@@ -266,6 +272,8 @@ def measure(args):
     try:
         wait_key("ready")
         initial = read()
+        if initial["openingFinished"] is not True:
+            raise ValueError("capture: launcher-opening-incomplete")
         if (initial["text"] != "" or initial["rows"] != 0 or not initial["menusReady"]
                 or initial["fixtureApps"] != 60 or initial["appProviderWarm"]):
             raise ValueError(f"workload: not-bare-launcher facts={initial}")

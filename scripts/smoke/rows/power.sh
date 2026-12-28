@@ -1075,6 +1075,18 @@ power_sleep_after_idle() {
   expect_poll "the sleep checks restore Power disabled" False plugin_enabled vgs.power
 }
 
+# The plugins row installs the fixture. A standalone Power run has no
+# fixture to disable, but a listed fixture must still release the lock.
+power_release_probe() {
+  local enabled
+  enabled="$(plugin_enabled acme.probe)" || enabled=unreadable
+  case "$enabled" in
+    True|False) expect "$1" ok ipc shell setPluginEnabled acme.probe false ;;
+    absent) ok "the capability fixture is absent" ;;
+    *) fail "the capability fixture's enabled state is unreadable: $enabled" ;;
+  esac
+}
+
 power_display_off() {
   local config="$home/.config/vgshell/shell.json" before count
   cp -- "$config" "$sandbox/power-idle-config.json"
@@ -1126,7 +1138,7 @@ EOF_IDLE
   expect "the display-off cover fixture enables" ok ipc shell setPluginEnabled acme.cover true
   expect "the cover starts at the lock's two-second timeout" ok power_idle_set acme.cover seconds 2
   expect "the ordinary display-off deadline is beyond the short locked delay" ok power_idle_set vgs.power displayOffSeconds 18
-  expect "the capability fixture releases its exclusive lock for Cover" ok ipc shell setPluginEnabled acme.probe false
+  power_release_probe "the capability fixture releases its exclusive lock for Cover"
   expect "the lock enables for the equal-time Cover checks" ok ipc shell setPluginEnabled vgs.lock true
   type_keys -k Shift_L || fail "the equal-time cover's nested input failed"
   expect_poll "equal lock and screensaver times hold Cover inside the lock" secure power_cover_placement
@@ -1155,7 +1167,7 @@ EOF_IDLE
   rescan "rescan after removing the display-off cover fixture answers ok"
   expect "the probe releases the lock after the Cover checks" ok ipc smoke sessionUnlock
   type_keys -k Shift_L || fail "the non-Cover lock's nested wake failed"
-  expect "the capability fixture releases any exclusive lock" ok ipc shell setPluginEnabled acme.probe false
+  power_release_probe "the capability fixture releases any exclusive lock"
   expect "the idle lock enables without its sleep helper" ok ipc shell setPluginEnabled vgs.lock true
   type_keys -k Shift_L || fail "the idle lock's nested input failed"
   expect_poll "the idle lock locks the nested session" true power_idle_locked
