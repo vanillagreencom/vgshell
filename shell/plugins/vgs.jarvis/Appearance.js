@@ -300,8 +300,6 @@ var TOKENS = {
     // tint. The look hands a Label its colour alone, in both modes.
     ink: {
         state: color("#f4f5f8"),
-        // The name sits over the orb and reads on solid glass.
-        name: color("#f4f5f8"),
         title: color("#f4f5f8"),
         action: color("#f4f5f8"),
         link: color("#c4dcff"),
@@ -341,9 +339,10 @@ var TOKENS = {
             ink: color("#ffffff")
         }
     },
-    // The held request's Always allow box over its answers: small, muted
-    // and centred. Its text is the path's hint ink; checked, the box takes
-    // the theme's accent with the ink that reads on it.
+    // The held request's Always allow box over its answers: small and
+    // centred. Its label is the card's one ink at the hint size (ink.path);
+    // checked, the box takes the theme's accent with the ink that reads on
+    // it.
     always: {
         box: length(14),
         check: length(12),
@@ -352,8 +351,7 @@ var TOKENS = {
         gap: length(6),
         border: color("alpha(#ffffff, 0.55)"),
         fill: color("{palette.accent}"),
-        mark: color("contrast({palette.accent})"),
-        ink: color("alpha(#f4f5f8, 0.72)")
+        mark: color("contrast({palette.accent})")
     },
     // What the shared glass hands the look (ThemeLogic.GLASS_INPUTS): the
     // plate over its worst backdrop, which every ink here is judged on,
@@ -416,7 +414,6 @@ var LIGHT = {
     },
     ink: {
         state: "#141518",
-        name: "#141518",
         title: "#141518",
         action: "#141518",
         link: "#1d4f9e",
@@ -434,8 +431,7 @@ var LIGHT = {
         }
     },
     always: {
-        border: "alpha(#141518, 0.55)",
-        ink: "alpha({ink.path}, 0.72)"
+        border: "alpha(#141518, 0.55)"
     },
     plate: {
         card: {
@@ -459,7 +455,6 @@ var CLEAR = {
     },
     ink: {
         state: "#ffffff",
-        name: "#ffffff",
         title: "#ffffff",
         action: "#ffffff",
         link: "#ffffff",
@@ -476,8 +471,7 @@ var CLEAR = {
         }
     },
     always: {
-        border: "{ink.path}",
-        ink: "{ink.path}"
+        border: "{ink.path}"
     },
     words: {
         middle: 1,

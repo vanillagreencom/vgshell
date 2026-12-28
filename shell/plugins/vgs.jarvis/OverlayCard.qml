@@ -550,7 +550,7 @@ Item {
                     id: alwaysLabel
                     width: Math.min(implicitWidth, alwaysRow.width - box.look.always.box - alwaysContent.spacing)
                     role: "hint"
-                    color: box.look.always.ink
+                    color: box.look.ink.path
                     text: "Always allow"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
