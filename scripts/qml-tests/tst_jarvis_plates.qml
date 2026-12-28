@@ -403,11 +403,13 @@ Item {
             }
         }
 
-        function test_a_muted_cards_window_hugs_its_paint_data() {
+        // The status card's window holds what the card paints and keeps the
+        // hidden capsule's place, so a hover moves neither.
+        function test_a_muted_cards_window_holds_its_place_data() {
             return [{ tag: "dark", light: false }, { tag: "light", light: true }];
         }
 
-        function test_a_muted_cards_window_hugs_its_paint(data) {
+        function test_a_muted_cards_window_holds_its_place(data) {
             service.microphoneMute = { kind: "ready", muted: true };
             try {
                 put({ light: data.light, state: root.session(open) });
@@ -417,9 +419,20 @@ Item {
                 const pass = passOf(card);
                 verify(pass !== null && pass.visible);
                 const paint = pass.mapToItem(root, 0, 0, pass.width, pass.height);
-                const bounds = bubble.plateBounds;
-                compare(bounds, paint, "the status window contains the shader's full paint bounds");
+                const asked = bubble.plateBounds;
+                const bounds = Qt.rect(asked.x, asked.y, asked.width, asked.height);
+                verify(paint.x >= bounds.x && paint.y >= bounds.y && paint.x + paint.width <= bounds.x + bounds.width
+                    && paint.y + paint.height <= bounds.y + bounds.height, "the status window contains the shader's full paint bounds");
                 verify(bounds.width < bubble.width && bounds.height < bubble.height);
+                const centre = orb().mapToItem(root, orb().width / 2, orb().height / 2);
+                for (const onOrb of [true, false]) {
+                    mouseMove(root, onOrb ? centre.x : 1, onOrb ? centre.y : 1);
+                    tryCompare(bubble, "iconOpacity", onOrb ? 1 : 0, root.look.icon.hold + 500);
+                    verify(renderedFrame(root));
+                    const step = onOrb ? "the pointer onto the orb" : "the pointer off the orb";
+                    compare(bubble.plateBounds, bounds, step + " leaves the status window in place");
+                    compare(pass.mapToItem(root, 0, 0, pass.width, pass.height), paint, step + " leaves the card in place");
+                }
                 const crop = createTemporaryQmlObject("import QtQuick; Item { clip: true }", root);
                 crop.x = bounds.x;
                 crop.y = bounds.y;

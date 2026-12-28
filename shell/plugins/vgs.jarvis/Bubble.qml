@@ -32,7 +32,8 @@ import "AccountProviders.js" as Providers
 // shows. The icon row shows only while the pointer rests there, fading
 // over the look's `icon.fade`; the bridge, one rectangle from inside the
 // hit square to the capsule's far edge, and the look's `icon.hold` keep it
-// shown on the way to an icon. A right click on any of them opens the
+// shown on the way to an icon, and a menu opened while it shows keeps it
+// until the menu closes. A right click on any of them opens the
 // size and visibility menu at the click. A conversation at rest keeps its icon row
 // reachable. An unavailable service takes no pointer.
 Item {
@@ -376,7 +377,11 @@ Item {
     readonly property bool pointerOver: plateHover.hovered || orbHover.hovered || bridgeHover.hovered || pillHover.hovered
         || mic.hovered || voice.hovered || stop.hovered || closeButton.hovered || more.hovered
     onPointerOverChanged: if (pointerOver) iconHold.stop(); else iconHold.restart()
-    readonly property bool iconsWanted: !hidden && active && (pointerOver || iconHold.running)
+    // Whether the icon row stood when the menu opened. The menu's own window
+    // takes the pointer from all of them, so the open menu keeps the row it
+    // opened beside; one opened on a card alone brings no row.
+    property bool menuHoldsIcons: false
+    readonly property bool iconsWanted: !hidden && active && (pointerOver || iconHold.running || menuOpened && menuHoldsIcons)
     property real iconOpacity: iconsWanted ? 1 : 0
     Behavior on iconOpacity { NumberAnimation { duration: root.look.icon.fade; easing.type: root.look.icon.easing } }
     readonly property bool iconsShown: !hidden && iconOpacity > 0
@@ -424,9 +429,19 @@ Item {
     property point plateMenuPoint: Qt.point(0, 0)
     readonly property rect plateBounds: {
         const cards = [];
+        const cardShown = hold !== null || stateShown;
         if (words.count > 0) cards.push(wordsCard);
-        if (iconsShown) cards.push(iconPill);
-        if (hold !== null || stateShown) cards.push(textCard);
+        // While a card stands under an orb the pointer can use, the window
+        // keeps the hidden capsule's place. The capsule stands higher than the
+        // card, so adding it on a hover would move the window's origin: the
+        // host shifts the plates inside the window at once, but the window
+        // takes its new size only on the compositor's later configure
+        // (Quickshell 0.3.1 wlr_layershell/surface.cpp, LayerSurface::commit
+        // and zwlr_layer_surface_v1_configure), and the card jumps between.
+        // A hidden orb or a closed conversation shows no capsule on a hover,
+        // so there the window holds the card alone.
+        if (iconsShown || active && !hidden && cardShown) cards.push(iconPill);
+        if (cardShown) cards.push(textCard);
         let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
         for (const card of cards) {
             x = Math.min(x, card.x - card.paintOutset);
@@ -471,6 +486,7 @@ Item {
     function openMenu(item, point) {
         if (menuOpened) return;
         if (item === plateBox) plateMenuPoint = point;
+        menuHoldsIcons = iconsWanted;
         menuUi.parent = item;
         menuUi.active = true;
         menuUi.item.openAt(point.x, point.y);

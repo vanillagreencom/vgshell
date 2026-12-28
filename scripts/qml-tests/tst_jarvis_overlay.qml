@@ -285,6 +285,76 @@ Item {
             compare(root.intents, [data.intent]);
         }
 
+        // The held request's card and the fault's; tst_jarvis_plates.qml
+        // holds the status line's.
+        function cards() {
+            return [
+                { tag: "a permission question", over: { approval: { kind: "held", id: "fixture", gen: 1, digest: "fixture",
+                    purpose: "action", tool: "fixture", text: "Allow fixture?", physical: true, verb: "Allow", destructive: false } } },
+                { tag: "a fault card", over: { fault: { kind: "error", reason: "brain=stream-error", category: "other" } } }
+            ];
+        }
+        function putCard(data) {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            put(root.session(Object.assign({ conversation: { kind: "active", purpose: "conversation" } }, data.over)));
+            verify(named("textCard").visible, "the card stands under the orb");
+            compare(bubble.iconsShown, false);
+        }
+
+        // The host maps the plates in a window at `plateBounds` and shifts
+        // them inside it by the same origin (LayerHost.qml), so a card holds
+        // its place on the screen only while both its own place and those
+        // bounds hold. The bounds keep room for the capsule the hover shows.
+        function test_a_hover_leaves_the_card_in_place_data() { return cards(); }
+        function test_a_hover_leaves_the_card_in_place(data) {
+            putCard(data);
+            const boxOf = item => item.mapToItem(bubble, 0, 0, item.width, item.height);
+            const place = () => {
+                const box = boxOf(named("textCard"));
+                const window = bubble.plateBounds;
+                return JSON.stringify({ card: [box.x, box.y, box.width, box.height], window: [window.x, window.y, window.width, window.height] });
+            };
+            const resting = place();
+            const centre = orbCentre();
+            mouseMove(root, centre.x, centre.y);
+            tryCompare(bubble, "iconOpacity", 1, 100);
+            verify(renderedFrame(root));
+            compare(place(), resting, "the pointer onto the orb moves neither the card nor its window");
+            const capsule = boxOf(named("iconPill"));
+            const bounds = bubble.plateBounds;
+            verify(capsule.x >= bounds.x && capsule.y >= bounds.y && capsule.x + capsule.width <= bounds.x + bounds.width
+                && capsule.y + capsule.height <= bounds.y + bounds.height, "the window holds the whole capsule");
+            away();
+            tryCompare(bubble, "iconsShown", false, root.look.icon.hold + 200);
+            verify(renderedFrame(root));
+            compare(place(), resting, "the pointer off the orb moves neither the card nor its window");
+        }
+
+        // The three-dot menu keeps the controls it opened from, over either
+        // card, until it closes. The pointer leaves the orb before the menu
+        // opens, inside the look's hold: Qt sends a move over this window to
+        // the open popup first (6.12.1 qguiapplication.cpp
+        // processMouseEvent), so a later move need not reach the overlay. The
+        // overlay then reads no pointer, as while it is inside the menu.
+        function test_the_open_menu_keeps_the_controls_data() { return cards(); }
+        function test_the_open_menu_keeps_the_controls(data) {
+            putCard(data);
+            const centre = orbCentre();
+            mouseMove(root, centre.x, centre.y);
+            tryCompare(bubble, "iconOpacity", 1, 100);
+            away();
+            verify(!bubble.pointerOver, "the pointer is off the orb and its controls");
+            icon("more").clicked();
+            compare(bubble.menuOpened, true);
+            wait(root.look.icon.hold + 100);
+            compare(bubble.menuOpened, true, "the menu is still open past the hold");
+            compare(bubble.pointerOver, false);
+            compare(bubble.iconOpacity, 1, "the open menu keeps the controls");
+            compare(iconRow().visible, true);
+            menu().close();
+            tryCompare(bubble, "iconsShown", false, root.look.icon.hold + 200, "the controls go once the menu closes");
+        }
+
         function test_microphone_unavailable_disables_its_icon() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             put(root.listening);
@@ -384,6 +454,16 @@ Item {
                 return;
             }
             verify(bubble.inputItems.length > 0, "required content remains actionable");
+            // With the orb hidden no hover shows the capsule, so the card's
+            // window keeps no place for it: each edge is the card's painted
+            // edge, rounded out to a whole pixel, 0.01 being the sums' own error.
+            const card = named("textCard");
+            const box = card.mapToItem(bubble, 0, 0, card.width, card.height);
+            const out = card.paintOutset;
+            const bounds = bubble.plateBounds;
+            for (const gap of [box.x - out - bounds.x, box.y - out - bounds.y,
+                    bounds.x + bounds.width - box.x - box.width - out, bounds.y + bounds.height - box.y - box.height - out])
+                verify(gap > -0.01 && gap < 1.01, "the card's window stands " + gap + " past its paint");
             if (data.tag === "held") {
                 verify(bubble.approvalWhole, "the held question still draws whole");
                 compare(named("overlay").height > 0, true);
