@@ -497,8 +497,11 @@ Item {
             || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
         // A screen task's whole text, which More opens under the
         // question; the question alone is the consent text, so the
-        // details neither count toward nor gate the acknowledgement.
-        readonly property string details: box.hold === null || typeof box.hold.details !== "string" ? "" : box.hold.details
+        // details neither count toward nor gate the acknowledgement. A
+        // tainted turn's question already holds them (ToolRouter.js), so
+        // there More has nothing more to open.
+        readonly property string details: box.hold === null || typeof box.hold.details !== "string"
+            || prompt === null || prompt.question.indexOf(box.hold.details) !== -1 ? "" : box.hold.details
         property var detailsOpenFor: null
         readonly property bool detailsOpen: details !== "" && box.hold !== null && detailsOpenFor === box.hold.id
         readonly property var leading: [question, approvalText.hasMore ? questionMore : null, pathShown ? fullPath : null,

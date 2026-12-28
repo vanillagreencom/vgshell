@@ -224,6 +224,17 @@ Item {
             verify(note.mapToItem(bubble, 0, note.height).y <= answer("Cancel").mapToItem(bubble, 0, 0).y, "the line stands above the answers");
         }
 
+        // A tainted turn's screen task holds its details in its question,
+        // so the card shows them once and offers no More.
+        function test_a_tainted_screen_task_shows_its_details_once() {
+            const details = "Skydive clicks and types until it is done or you stop it.\nFill in the expense form from the receipts folder.";
+            const text = "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\n" + details;
+            put(root.session({ approval: { kind: "held", id: "t", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
+                physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details, text: text } }));
+            compare(findChild(bubble, "requestMore").visible, false, "no More opens the same words again");
+            verify(bubble.approvalWhole, "the question draws whole");
+        }
+
         // An error card holds its step alone: no second route, and its link
         // stands a plain space from the words before it.
         function test_an_error_card_holds_its_step_alone() {
