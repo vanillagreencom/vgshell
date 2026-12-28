@@ -41,7 +41,10 @@ Singleton {
     // InputManager.cpp refocusLastWindow, releaseAllMouseButtons), and it
     // sends that release with no pointer frame, so the click waits for the
     // next motion. A chain that closes during the hold therefore leaves the
-    // bars alone in the grab until the release, or for as long as the timer below runs.
+    // bars alone in the grab. With no panel left, the grab ends at the
+    // release, or after Qt's press-and-hold interval (the timer below) when
+    // no release comes by then. A button held longer than that can be
+    // released early, as above.
     property var pressedBar: null
     // The chain whose own icon that press is on, null for none.
     property var pressedRoot: null
