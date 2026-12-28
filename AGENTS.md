@@ -15,7 +15,7 @@ A Hyprland desktop shell built on Quickshell 0.3.1. A small fixed core starts th
 - Follow the VGS risk-based review and screenshot policy in the orch package's project instructions. The lane's done line names which applied and why.
 - Request no bot review. Keep `REVIEW_GATE_MODE` in `kendex.settings.toml` at `off`.
 - For validate-once, fix-round selection, result reuse and independent landings, follow [validation.md § Selection](docs/architecture/validation.md#selection) and [D100](docs/decisions/D100-validation-selects-by-inputs.md). Shared workflow gate requirements do not apply here.
-- Kill only a PID you started or whose `/proc` cwd is in your worktree. Follow [runtime.md § Process](docs/architecture/runtime.md#process) for live-session safety.
+- Signal only a PID you started or whose `/proc` cwd is in your worktree. Never signal a PID found by name or command-line search, or any agent session, including your own. Follow [runtime.md § Process](docs/architecture/runtime.md#process) for live-session safety.
 - Before writing or changing code, load the code-quality skill. Before writing a plugin, load the vgs-plugin skill and follow its [validation-row requirements](.agents/skills/vgs-plugin/workflows/new-plugin.md).
 - Before writing or changing Markdown or documentation HTML, load the docs-writing skill.
 - Report package or workflow failures through `kendex report`. Use temporary consumer-side workarounds without editing Kendex-owned files.

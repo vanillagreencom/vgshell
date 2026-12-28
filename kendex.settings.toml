@@ -9,12 +9,9 @@ DECISIONS_BASE_REF = "origin/main"
 # Issue branches use the vgs Linear identifier: vgs-<n>-<slug>.
 GH_ISSUE_PATTERN = "vgs-[0-9]+"
 
-# Extra test-path globs branch-size-check adds to its built-in test rule, which
-# names none of them. The controls `scripts/validate` runs are validation code;
-# counting their added lines as production growth spends a branch's stated
-# allowance on its tests. Every control is a `scripts/test-*` file in one of
-# three languages; the checks and runners beside them stay production.
-ORCH_SIZE_TEST_PATHS = "scripts/test-*.js scripts/test-*.py scripts/test-*.sh"
+# Count validation controls and QML unit tests as tests. Smoke rows, scenes,
+# checks and runners count as production.
+ORCH_SIZE_TEST_PATHS = "scripts/test-*.js scripts/test-*.py scripts/test-*.sh scripts/qml-tests/tst_*.qml"
 
 # File-size thresholds come from the shipped path classes. No DOC_LIMITS_*
 # key here: a repeated default goes stale when the class changes.
@@ -64,9 +61,8 @@ ORCH_USER_MODE = "ceo"
 ORCH_DELIVERY = "push-base"
 ORCH_MAIN_WORKFLOWS = "vanillagreencom/vgshell:nightly.yml"
 
-# Controller succession order at medium effort. Codex names its exact model,
-# since its class runs the harness default.
-AGENT_RUNTIME_CONTROLLER_PREFERENCE = "claude:standard:medium,copilot:claude-opus-5.5:medium,codex:gpt-6.2-sol:medium"
+# Controller succession order at medium effort.
+AGENT_RUNTIME_CONTROLLER_PREFERENCE = "claude:standard:medium,copilot:opus:medium,codex:standard:medium"
 
 # The accounts the judge picks among on this machine, as folders under HOME.
 # With none named, every account pick refuses.

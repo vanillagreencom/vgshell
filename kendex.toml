@@ -649,7 +649,7 @@ Kendex workflow policy VGS keeps (KEN-3470):
 - Before selecting work or setting the lane target, follow the project-management package's work priority.
 - Use the configured owner communication routes. Send a decision request or critical notice to Slack and chat. Keep a voice reply on its call. Send progress reports to open text media, not the phone. Reply in the owner message thread. Route questions from an unattended lane through lane-mail. (ORCH-D22)
 - Owner reports link each item to its live tracker issue URL, taken from the tracker response for the VGS workspace. Do not build a URL from another workspace or show an unlinked issue identifier. (ORCH-D25)
-- Claude capacity entries measured on this fleet: fable and opus names, claude-sonnet-5 and claude-sonnet-5-5 use 1000000; claude-haiku-4-5 and claude-haiku-4-5-20251001 use 200000. A different provider or model needs its own declared or measured capacity. (ORCH-M07)
+- Keep exact Claude model names where the fleet measures capacity by release. On this fleet, fable and opus names, claude-sonnet-5 and claude-sonnet-5-5 use 1000000 tokens. claude-haiku-4-5 and claude-haiku-4-5-20251001 use 200000 tokens. A different provider or model needs its own declared or measured capacity. (ORCH-M07)
 - If no overseer mailbox is registered, use the organization owner-note fallback to reach the owner or master. Keep the work held until that route returns the required answer. A missing mailbox is never approval. (ORCH-M08)
 - Organization cycle targets in seconds: render=300, trivial=300, micro=1200, small=1800, standard=5400. Review-round targets: micro=1, small=1, standard=2, with 600 seconds per round. A micro task aims for about eight minutes in its lane and three in the overseer. Report measured time against these targets, and request a process issue on the third qualifying miss of the same cycle phase, with the miss evidence and the phase. (ORCH-M12, ORCH-M13)
 - For the organization review-cap experiment, compare escape counts with the week beginning 2026-09-28. Count an escape only from recorded regression provenance. (ORCH-M14)
@@ -663,10 +663,10 @@ Kendex workflow policy VGS keeps (KEN-3470):
 At the lane launch **Choose** step, confirm the overseer is on `home` and the ordinary VGS worker will run on that same machine. For that local launch, judge scodex before the ordinary account choice.
 
 ```bash
-.agents/skills/orch/scripts/orch-runtime lane pick --fleet --harness codex --native-model gpt-6.2-sol --lane "$HOME/.scodex" --projected
+.agents/skills/orch/scripts/orch-runtime lane pick --fleet --harness codex --native-model "$(kendex tier-model codex --model standard --selector-hint)" --lane "$HOME/.scodex" --projected
 ```
 
-If the command succeeds with `.result.exit` equal to `0` and `.result.record.config_dir` matches the named directory, launch the worker with that account and Codex `gpt-6.2-sol`, carrying the selected effort. On any other reading, including a held account or unread capacity, continue with the ordinary walk or pick. Use the ordinary routes directly for controller, succession and off-host launches.
+If the command succeeds with `.result.exit` equal to `0` and `.result.record.config_dir` matches the named directory, launch the worker with that account and the standard Codex model, carrying the selected effort. On any other reading, including a held account or unread capacity, continue with the ordinary walk or pick. Use the ordinary routes directly for controller, succession and off-host launches.
 
 ## VGS dependency pin check
 
@@ -1106,4 +1106,4 @@ pane = true
 all = "Problems with a kendex-owned skill go through `kendex report`; check ownership in the file first."
 
 [model-bindings.copilot]
-standard = "gpt-6.2-sol"
+standard = "copilot:standard"
