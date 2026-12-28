@@ -53,12 +53,11 @@ Item {
     component Answer: Button {
         required property var look
         property bool quiet: false
-        // The answer's key and any note, on hover and keyboard focus: the
+        // The answer's key, on hover and keyboard focus: the
         // shared button draws no key inside it. A locked answer shows its
         // reason instead (Button's disabledReason).
         property string shortcut: ""
-        property string note: ""
-        readonly property string hint: [note, shortcut === "" ? "" : "Shortcut: " + shortcut].filter(part => part !== "").join(" ")
+        readonly property string hint: shortcut === "" ? "" : "Shortcut: " + shortcut
         Tooltip { text: parent.disabledReason === "" ? parent.hint : "" }
         readonly property var form: quiet ? look.answer.quiet : variant === "danger" ? look.answer.danger : look.answer.tinted
         size: "sm"
@@ -158,7 +157,7 @@ Item {
     readonly property string consentText: approvalText.text
     readonly property Item approvalColumn: approvalText
     readonly property real paintOutset: plate.paintOutset
-    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, question, questionMore, fullPath, scopeLine, payloadArea]
+    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, question, questionMore, fullPath, scopeLine, noteLine, payloadArea]
     readonly property var answerItems: approvalText.visible ? [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : [],
         detailsToggle.visible ? [detailsToggle] : []) : []
     readonly property bool wordsSettled: words.settled
@@ -458,6 +457,13 @@ Item {
         narrow: approvalText.width
     }
     Fit {
+        id: noteFit
+        text: noteLine.text
+        font: noteLine.font
+        wide: box.maxWidth
+        narrow: approvalText.width
+    }
+    Fit {
         id: detailsFit
         text: approvalText.detailsOpen ? detailsText.text : ""
         font: detailsText.font
@@ -479,6 +485,11 @@ Item {
         // command in a folder, any text written to a file or a release's
         // recipients: the key's line (D139). A delete's and a move's line
         // repeat their title and path line (Policy.js `standing`).
+        // Why Confirm takes no answer now, which the user must see without
+        // a pointer on it: a refused spoken Yes on a physical request, or
+        // the reason Confirm is locked.
+        readonly property string note: box.hold === null ? "" : box.hold.pressNeeded === true ? "Use the button or shortcut to approve."
+            : box.unavailableReason
         readonly property bool pathSays: prompt !== null && prompt.filePrompt && box.hold !== null
             && (box.hold.tool === "files.delete" || box.hold.tool === "files.move")
         readonly property string scope: box.hold === null || prompt === null || pathSays
@@ -491,7 +502,7 @@ Item {
         property var detailsOpenFor: null
         readonly property bool detailsOpen: details !== "" && box.hold !== null && detailsOpenFor === box.hold.id
         readonly property var leading: [question, approvalText.hasMore ? questionMore : null, pathShown ? fullPath : null,
-            scope !== "" ? scopeLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
+            scope !== "" ? scopeLine : null, note !== "" ? noteLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
         readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
         // The column's own width: its widest line, at least both
         // answers side by side, at most the look's prompt width.
@@ -499,6 +510,7 @@ Item {
             2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
             Math.min(question.implicitWidth, questionFit.atWide), approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
             pathShown ? fullPath.implicitWidth : 0, scope !== "" ? Math.min(scopeLine.implicitWidth, scopeFit.atWide) : 0,
+            note !== "" ? Math.min(noteLine.implicitWidth, noteFit.atWide) : 0,
             payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
             detailsOpen ? Math.min(detailsText.implicitWidth, detailsFit.atWide) : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
         readonly property real measuredHeight: Math.max(0, box.columnExtent(leading.concat(
@@ -592,6 +604,19 @@ Item {
             role: "hint"
             color: box.look.ink.path
             text: approvalText.scope
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+        }
+        Label {
+            id: noteLine
+            objectName: "requestNote"
+            x: (parent.width - width) / 2
+            width: Math.min(parent.width, noteFit.atNarrow)
+            visible: approvalText.note !== ""
+            role: "hint"
+            color: box.look.ink.path
+            text: approvalText.note
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -706,7 +731,6 @@ Item {
                 id: confirm
                 look: box.look
                 shortcut: box.confirmKey
-                note: box.hold !== null && box.hold.pressNeeded === true ? "Use the button or shortcut to approve." : ""
                 variant: box.hold !== null && box.hold.destructive ? "danger" : "secondary"
                 iconName: variant === "danger" ? "circle-alert" : ""
                 width: (answerButtons.width - answerButtons.spacing) / 2

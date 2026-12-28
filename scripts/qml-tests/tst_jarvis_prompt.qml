@@ -215,6 +215,15 @@ Item {
             compare(labelOf(label).text, label, "the key's line draws on the card");
         }
 
+        // A refused spoken Yes on a physical request says so on the card,
+        // where a user who answered by voice sees it: its one muted line.
+        function test_a_refused_spoken_yes_shows_on_the_card() {
+            const state = root.session({ approval: Object.assign({}, root.held.approval, { pressNeeded: true }) });
+            put(state);
+            const note = labelOf("Use the button or shortcut to approve.");
+            verify(note.mapToItem(bubble, 0, note.height).y <= answer("Cancel").mapToItem(bubble, 0, 0).y, "the line stands above the answers");
+        }
+
         // An error card holds its step alone: no second route, and its link
         // stands a plain space from the words before it.
         function test_an_error_card_holds_its_step_alone() {
@@ -316,16 +325,18 @@ Item {
         }
 
         // On a layer whose compositor cannot report presentation, no frame
-        // can show the request: Delete takes no click and gives the reason
-        // on hover and focus, nothing stands under the answers, Cancel still
-        // answers, and the request is never acknowledged.
+        // can show the request: Delete takes no click, the reason stands as
+        // the card's muted line above the answers, nothing stands under
+        // them, Cancel still answers, and the request is never acknowledged.
         function test_a_request_without_presentation_cannot_be_confirmed() {
             presentedHost.presentationAvailable = false;
             put(root.held);
             const confirm = answer("Delete");
             const cancel = answer("Cancel");
-            compare(displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item)).length, 0,
-                "no line stands under the answers");
+            const reason = displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item));
+            compare(reason.length, 1, "the reason shows once");
+            verify(reason[0].mapToItem(bubble, 0, reason[0].height).y <= cancel.mapToItem(bubble, 0, 0).y,
+                "the reason stands above the answers, nothing under them");
             compare(confirm.disabledReason, bubble.unavailableReason);
             compare(confirm.lock.locked, true, "Delete is unavailable");
             compare(cancel.lock.locked, false, "Cancel stays available");
