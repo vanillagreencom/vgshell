@@ -184,12 +184,47 @@ const listCalls = folder => fs.readFileSync(path.join(folder, ".owner-asks-fixtu
     // The wire: each message from its one endpoint, its shape exact.
     const reply = { action: "reply", id: "one", requestId: "request-reply", expectedRevision: "r1", text: "One reply.", until: null };
     const readyRead = { kind: "ready", at: given.at, asked: false, revision: "r1", snoozedCount: 0, views: ["active"], older: false };
+    // kendex#8353: both boundaries must keep a named partial reading whole.
+    const unreadPlaces = ["the control computer", "the build computer"];
+    const namedPage = { ...partialPage, unreadPlaces };
+    const namedRead = { ...readyRead, unread: partialPage.unread, unreadPlaces };
+    const checkPlaces = judge => assert.deepEqual(plain(judge.ownerAsksPage(namedPage, "active", null).unreadPlaces), unreadPlaces);
+    checkPlaces(Protocol);
+    for (const [read, value] of [
+        [page => Protocol.ownerAsksPage(page, "active", null), partialPage],
+        [snapshot => Protocol.ownerAsksSnapshot(snapshot), { ...readyRead, unread: partialPage.unread }]
+    ]) {
+        const { unread, ...whole } = value;
+        assert.throws(() => read({ ...whole, unreadPlaces }), /protocol=shape-owner-asks-/);
+        for (const places of [null, [], [null], [""], ["a", "a"], ["a\n"], ["a\u0085"], ["a\u2028"], ["🦉".repeat(65)], Array.from({ length: 10 }, (_, i) => String(i))])
+            assert.throws(() => read({ ...value, unreadPlaces: places }), /protocol=owner-asks-unread$/);
+        const names = ["🦉".repeat(64), "b", "c", "d", "e", "f", "g", "h", "i"];
+        assert.deepEqual(plain(read({ ...value, unreadPlaces: names }).unreadPlaces), names);
+    }
+    for (const waitsOn of [null, "", "both", false]) {
+        assert.throws(() => readRow({ ...packageRow, waitsOn }), /protocol=owner-ask-row$/);
+        assert.throws(() => wired({ type: "owner-asks-page", view: "active", first: true, rows: [{ ...heldRow, waitsOn }] }), /protocol=owner-ask-row$/);
+    }
+    // Both tasks have an answer in Slack. The package alone says who acts
+    // next, even when an older reader would put both in Open.
+    const slackRows = ["asker", "owner"].map(waitsOn => ({ ...packageRow, id: waitsOn, waitsOn, answer: { ...given, channel: "slack" } }));
+    const slackPage = { ...pageOf(packageRow), rows: slackRows, activeCount: 2 };
+    function checkSlack(judge) {
+        const h = service();
+        const rows = judge.ownerAsksPage(slackPage, "active", null).rows;
+        h.page({ view: "active", first: true, rows });
+        h.hear(readyRead);
+        const { open, answered } = h.status.values.ownerAsks.sections;
+        assert.deepEqual(plain([open.rows.map(row => row.id), answered.rows.map(row => row.id)]), [["owner"], ["asker"]]);
+    }
+    checkSlack(Protocol);
     for (const [direction, frame] of [
         ["shell", { type: "intent", intent: "owner-asks-refresh" }],
         ["shell", { type: "intent", intent: "owner-asks-section", section: "answered" }],
         ["shell", { type: "intent", intent: "owner-ask-action", request: reply }],
         ["daemon", { type: "owner-asks-page", view: "active", first: true, rows: [heldRow] }],
         ["daemon", { type: "owner-asks", snapshot: readyRead }],
+        ["daemon", { type: "owner-asks", snapshot: namedRead }],
         ["daemon", { type: "owner-asks", snapshot: { kind: "kept", at: given.at, asked: false, views: ["active", "snoozed"] } }],
         ["daemon", { type: "owner-asks", snapshot: { kind: "unavailable", reason: "failed", at: given.at, asked: true } }],
         ["daemon", { type: "owner-ask-answer", result: { v: 1, requestId: "one", kind: "unknown", state: null, cause: "The action was not confirmed." } }],
@@ -214,6 +249,8 @@ const listCalls = folder => fs.readFileSync(path.join(folder, ".owner-asks-fixtu
     assert.deepEqual(j.c.pages.map(page => [page.view, page.first, page.rows.length]), [["active", true, 3], ["active", false, 3], ["active", false, 1]]);
     assert.deepEqual(j.ids("open"), ["jarvis-briefing", "tracker-design", "fleet-update", "ask-3", "ask-4", "ask-5", "ask-6"], "one list, in the package's order");
     assert.deepEqual(j.counts(), { open: 7, snoozed: 0 });
+    // The console's sender line takes the package name verbatim (owner_asks.py asker).
+    assert.deepEqual(j.list().sections.open.rows.slice(0, 3).map(row => row.asker), ["Jarvis", "kendex overseer", "vgs overseer"]);
     assert.equal(j.list().sections.answered.read, false, "Open reads no other section");
     assert.deepEqual(plain(j.row("open", "tracker-design").places), ["slack", "linear"]);
     assert.equal(j.row("open", "tracker-design").status, "Reply in the Slack thread with one of the offered options.");
@@ -556,6 +593,30 @@ for revision in ("older", "now"):
         await partial.c.owner.close();
     }
 
+    // kendex#8353 names can differ across pages. Preserve their first appearance
+    // through the last view, even when the first page only has diagnostics.
+    {
+        const target = home("named-places", 7);
+        control("--mode", target, "partial");
+        const named = joined(async (file, argv, options) => {
+            const result = await Child.run(file, argv, options);
+            const page = JSON.parse(result.stdout);
+            const view = argv[argv.indexOf("--view") + 1];
+            if (view === "active" && argv.includes("--cursor"))
+                page.unreadPlaces = page.complete ? ["the control computer", "the build computer"] : ["the control computer"];
+            if (view === "snoozed") page.unreadPlaces = ["the build computer", "the office"];
+            if (view === "answered") page.unreadPlaces = ["a", "b", "c", "d", "e", "f", "g"];
+            return { ...result, stdout: JSON.stringify(page) };
+        });
+        await named.c.owner.setHome(target);
+        assert.deepEqual(named.list().trouble.places, unreadPlaces);
+        named.c.owner.setSection("answered");
+        await named.c.time.scheduled();
+        assert.deepEqual(named.list().trouble.places, [...unreadPlaces, "the office", "a", "b", "c", "d", "e", "f"]);
+        assert.deepEqual(named.c.logs, ["jarvis: owner-asks=list unread=" + JSON.stringify(named.c.current().unread)]);
+        await named.c.owner.close();
+    }
+
     // A package older than the answered view still lists its open tasks.
     {
         const target = home("older", 3), older = joined();
@@ -570,7 +631,8 @@ for revision in ("older", "now"):
     // The pure list judge: the sections, one line per task and the room.
     const task = change => ({ ...plain(heldRow), ...change });
     const heldTasks = (views, change = {}) => ({ ...publication.tasksEmpty(), views: { active: [], snoozed: null, answered: null, ...views }, ...change });
-    const sectionsOf = held => Object.fromEntries(Object.entries(publication.taskSections(held)).map(([name, rows]) => [name, rows.map(row => row.id)]));
+    // An empty section can come from the QML library's VM rather than the fixture.
+    const sectionsOf = held => Object.fromEntries(Object.entries(publication.taskSections(held)).map(([name, rows]) => [name, Array.from(rows, row => row.id)]));
     const checking = change => task({ state: "checking", answer: { ...given, channel: "" }, ...change });
     const closed = change => task({ state: "answered", actions: null, answer: { ...given, channel: "slack" }, ...change });
     assert.deepEqual(sectionsOf(heldTasks({
@@ -579,6 +641,9 @@ for revision in ("older", "now"):
         snoozed: [task({ id: "later", state: "snoozed", until: given.at })],
         answered: [closed({ id: "slack" }), closed({ id: "waits" }), closed({ id: "later" }), closed({ id: "gone" })]
     })), { open: ["open", "asks", "slack"], answered: ["newer", "waits", "gone"], snoozed: ["later"] }, "each id once, by the first rule that holds");
+    assert.deepEqual(sectionsOf(heldTasks({
+        active: [checking({ id: "owner", waitsOn: "owner" }), checking({ id: "asker", waitsOn: "asker", statusText: "Please wait." })]
+    })), { open: ["owner"], answered: ["asker"], snoozed: [] }, "waitsOn takes precedence over checking and instructions");
     const lost = publication.taskSections(heldTasks({ active: [checking({ id: "older", answer: { ...given, channel: "" } }), checking({ id: "lost", answer: null })],
         answered: [closed({ id: "lost", answer: { ...given, at: "2026-12-07T11:00:00Z", channel: "slack" } })] })).answered;
     assert.deepEqual(plain(lost.map(row => [row.id, row.answer.at])), [["lost", "2026-12-07T11:00:00Z"], ["older", given.at]], "a waiting task keeps the answer its own row left out");
@@ -622,6 +687,17 @@ for revision in ("older", "now"):
     fs.writeFileSync(path.join(mutationRoot, "JarvisProtocol.js"), source.replace(needle, 'false && ' + needle));
     assert.throws(() => doneChecks(load(path.join(mutationRoot, "JarvisProtocol.js"))), assert.AssertionError,
         "control: dropping the Done/checking invariant must fail this assertion");
+    // Isolate each old reading in the disposable judge: the new row field
+    // went unread and the new page field failed the exact keys check.
+    const priorReader = line => {
+        assert.equal(source.split(line).length, 2);
+        fs.writeFileSync(path.join(mutationRoot, "JarvisProtocol.js"), source.replace(line, ""));
+        return load(path.join(mutationRoot, "JarvisProtocol.js"));
+    };
+    const oldRows = priorReader('if (row.waitsOn !== undefined) task.waitsOn = row.waitsOn;');
+    assert.throws(() => checkSlack(oldRows), assert.AssertionError);
+    const oldPages = priorReader('if (value.unreadPlaces !== undefined) fields.push("unreadPlaces");');
+    assert.throws(() => checkPlaces(oldPages), /protocol=shape-owner-asks-page$/);
     await j.c.owner.close();
     assert.equal(j.c.time.timers.size, 0);
 

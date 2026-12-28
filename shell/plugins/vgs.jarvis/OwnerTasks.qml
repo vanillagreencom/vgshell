@@ -288,8 +288,7 @@ Column {
         return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
     }
     // The one line for TROUBLE: what is missing, that a read the owner asked
-    // for runs, or that it failed again and when the next one comes. The
-    // package names a computer by its address alone, so the line does too.
+    // for runs, or that it failed again and when the next one comes.
     function troubleText(trouble, reading) {
         const names = together(trouble.places);
         if (reading) return "Reading " + (names === "" ? "your tasks" : names) + " again…";
@@ -379,6 +378,7 @@ Column {
             objectName: "taskTrouble"
             readonly property bool retries: root.trouble === null || !root.list.reading && ["home", "stopped"].indexOf(root.trouble.kind) === -1
             tone: "warning"
+            plain: root.trouble === null || root.trouble.kind !== "home"
             text: root.trouble === null ? "Your tasks cannot be shown at the moment." : root.troubleText(root.trouble, root.list.reading)
             linkText: retries ? "Retry" : ""
             onActivated: root.refresh()
@@ -493,7 +493,7 @@ Column {
                             width: parent.width
                             role: "hint"
                             color: Theme.color.textMuted
-                            text: taskRow.live && root.section === "answered" && taskRow.task.state === "checking" ? "Waiting for " + root.askerInSentence(taskRow.task.asker) : ""
+                            text: taskRow.live && root.section === "answered" && taskRow.task.actions !== null ? "Waiting for " + root.askerInSentence(taskRow.task.asker) : ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                         }

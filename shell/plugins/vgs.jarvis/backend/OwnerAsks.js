@@ -112,8 +112,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
         note(token, diagnostic === null ? cause : cause + " " + diagnostic.key,
             "cause=" + cause + (diagnostic === null ? "" : " stderr=" + diagnostic.line));
     }
-    // UNREAD, the sources a finished read could not reach, stays in the log:
-    // the console names their computers alone.
+    // Keep the package's diagnostic summaries in the log.
     function reportRead(token, unread) {
         const words = unread === undefined ? null : "unread=" + JSON.stringify(unread);
         note(token, words, words ?? "recovered");
@@ -188,7 +187,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
 
     // Every page of VIEW at one revision, each handed on as it comes. A
     // REVISION that is not null is the one the read's earlier views had.
-    async function walk(token, view, revision) {
+    async function walk(token, view, revision, places) {
         const ids = new Set();
         let cursor = null, unread;
         for (;;) {
@@ -211,6 +210,10 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
             revision = page.revision;
             // A page full of rows can leave its unread sources out.
             unread = unread ?? page.unread;
+            for (const place of page.unreadPlaces ?? []) {
+                if (places.size === Protocol.OWNER_ASK_PLACES) break;
+                places.add(place);
+            }
             publishPage({ view, first: cursor === null, rows: page.rows });
             if (page.complete) return { kind: "walked", revision, unread, snoozedCount: page.snoozedCount };
             cursor = page.nextCursor;
@@ -219,8 +222,9 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
 
     async function walkAll(token, views) {
         let revision = null, unread, snoozedCount = 0, older = false;
+        const places = new Set();
         for (const view of views) {
-            const result = await walk(token, view, revision);
+            const result = await walk(token, view, revision, places);
             if (result.kind === "walked") {
                 revision = result.revision;
                 unread = unread ?? result.unread;
@@ -230,7 +234,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
                 publishPage({ view, first: true, rows: [] });
             } else return result;
         }
-        return { kind: "walked", revision, unread, snoozedCount, older };
+        return { kind: "walked", revision, unread, snoozedCount, older, places };
     }
 
     // ASKED is a read the owner asked for, which the console shows running.
@@ -245,6 +249,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
                 firstReadRetries = 0;
                 reportRead(token, result.unread);
                 show({ kind: "ready", at: now(), asked, revision: result.revision, snoozedCount: result.snoozedCount, views, older: result.older,
+                    ...(result.places.size === 0 ? {} : { unreadPlaces: Array.from(result.places) }),
                     ...(result.unread === undefined ? {} : { unread: result.unread }) });
                 return;
             }

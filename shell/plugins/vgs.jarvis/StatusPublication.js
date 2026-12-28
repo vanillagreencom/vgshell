@@ -80,7 +80,7 @@ function tasksHeard(held, snapshot) {
             : held.revision === snapshot.revision ? held.views[name] : null;
         return { views: views, revision: snapshot.revision, pages: {}, snoozed: snapshot.snoozedCount,
             older: snapshot.views.indexOf("answered") === -1 ? held.older : snapshot.older, unsupported: false, reading: false, settling: false,
-            trouble: snapshot.unread === undefined ? null : trouble("unread", unreadPlaces(snapshot.unread)) };
+            trouble: snapshot.unread === undefined ? null : trouble("unread", snapshot.unreadPlaces ?? unreadPlaces(snapshot.unread)) };
     }
     throw new Error("jarvis tasks: snapshot=" + JSON.stringify(snapshot.kind) + " unexpected");
 }
@@ -99,17 +99,13 @@ function tasksActed(held, request, at) {
     var next = Object.assign({}, views);
     next[from] = next[from].filter(function (row) { return row.id !== request.id; });
     if (next[to] !== null) next[to] = next[to].concat([Object.assign({}, row, to === "snoozed" ? { state: "snoozed", until: request.until }
-        : { state: "checking", until: null, answer: { text: request.text, at: at, channel: "console" } })]);
+        : { state: "checking", waitsOn: row.waitsOn === undefined ? undefined : "asker", until: null, answer: { text: request.text, at: at, channel: "console" } })]);
     return Object.assign({}, held, { views: next, snoozed: held.snoozed + (to === "snoozed" ? 1 : 0) - (from === "snoozed" ? 1 : 0) });
 }
 
 // Each task once, by the first of these that holds: a snoozed one is
-// Snoozed; one the package marks as answered waits for its asker, first in
-// Answered, unless its instruction line still asks something of the owner;
-// any other active one is Open, under the answer the owner gave in
-// another app; and a task only the answered view holds is Answered. The
-// package has no field that says who acts next, so a task stays in Open
-// where that is not known.
+// Snoozed; one waiting for its asker goes first in Answered; other active
+// tasks stay Open; a task only the answered view holds is Answered.
 function taskSections(held) {
     var snoozed = held.views.snoozed || [], answered = held.views.answered || [];
     var given = Object.create(null), listed = Object.create(null);
@@ -119,7 +115,11 @@ function taskSections(held) {
         return row.answer === null && given[row.id] !== undefined ? Object.assign({}, row, { answer: given[row.id] }) : row;
     });
     active.concat(snoozed).forEach(function (row) { listed[row.id] = true; });
-    var waits = function (row) { return row.state === "checking" && row.statusText === ""; };
+    // Without waitsOn, only a checking row with no instruction waits on
+    // the asker (owner-asks.md, Reply and Done).
+    var waits = function (row) {
+        return row.waitsOn === undefined ? row.state === "checking" && row.statusText === "" : row.waitsOn === "asker";
+    };
     var answeredAt = function (row) { return row.answer === null ? 0 : Date.parse(row.answer.at); };
     return {
         open: active.filter(function (row) { return !waits(row); }),

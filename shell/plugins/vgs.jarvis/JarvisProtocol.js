@@ -84,6 +84,7 @@ var ENTRIES_BYTES = 192 * 1024;
 // references/owner-asks.md). The daemon walks every page of a view.
 var OWNER_ASK_ROWS = 32;
 var OWNER_ASK_BYTES = 16 * 1024;
+var OWNER_ASK_PLACES = 9;
 var OWNER_ASK_VIEWS = ["active", "snoozed", "answered"];
 // The console's sections of Owner Tasks.
 var OWNER_TASK_SECTIONS = ["open", "answered", "snoozed"];
@@ -121,13 +122,15 @@ function ownerTask(row, view) {
         // return in it is text, never a reason to refuse the list.
         answer = { text: row.answer.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, " "), at: row.answer.at, channel: row.answer.channel === undefined ? "" : row.answer.channel };
     }
-    return {
+    var task = {
         id: row.id, revision: row.revision, kind: row.kind, askType: row.askType === undefined ? "decision" : row.askType,
         title: row.title === undefined ? "" : row.title, what: row.what, summary: row.summary === undefined ? "" : row.summary,
         asker: row.askedBy.name, askedAt: row.askedAt, state: row.state,
         until: view === "answered" ? null : row.snoozedUntil, statusText: row.statusText === undefined ? "" : row.statusText,
         links: links, answer: answer, actions: view === "answered" ? null : row.actions
     };
+    if (row.waitsOn !== undefined) task.waitsOn = row.waitsOn;
+    return task;
 }
 
 // The rows of one page of VIEW, as ownerTask writes them. The daemon judges
@@ -136,9 +139,12 @@ function ownerTasks(rows, view) {
     if (!Array.isArray(rows) || rows.length > OWNER_ASK_ROWS) fail("owner-ask-rows");
     var ids = Object.create(null);
     for (var row of rows) {
-        keys(row, ["id", "revision", "kind", "askType", "title", "what", "summary", "asker", "askedAt", "state", "until",
-            "statusText", "links", "answer", "actions"], "owner-ask-row");
+        var fields = ["id", "revision", "kind", "askType", "title", "what", "summary", "asker", "askedAt", "state", "until",
+            "statusText", "links", "answer", "actions"];
+        if (row.waitsOn !== undefined) fields.push("waitsOn");
+        keys(row, fields, "owner-ask-row");
         if (!printable(row.id, 1, 128) || ids[row.id] === true || !printable(row.revision, 1, 128)
+                || row.waitsOn !== undefined && row.waitsOn !== "owner" && row.waitsOn !== "asker"
                 || ["jarvis-ask", "tracker-item", "fleet-approval"].indexOf(row.kind) === -1
                 || ["task", "decision"].indexOf(row.askType) === -1
                 || !printable(row.title, 0, 300) || !lines(row.what) || row.what === "" || !lines(row.summary)
@@ -172,11 +178,23 @@ function ownerTasks(rows, view) {
 }
 
 // KEN-6325 sends up to eight source summaries and one overflow summary.
-function ownerAsksUnread(unread) {
-    if (!Array.isArray(unread) || unread.length === 0 || unread.length > 9) fail("owner-asks-unread");
-    for (var source of unread) {
-        if (typeof source !== "string" || source.length === 0 || Array.from(source).length > 160
-                || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(source)) fail("owner-asks-unread");
+// kendex#8353 names places only alongside those summaries, on a page and
+// on the finished read that carries them to the service.
+function ownerAsksUnread(value, fields, name) {
+    if (object(value) && value.unread !== undefined) {
+        fields.push("unread");
+        if (value.unreadPlaces !== undefined) fields.push("unreadPlaces");
+    }
+    keys(value, fields, name);
+    if (value.unread === undefined) return;
+    var places = value.unreadPlaces;
+    for (var list of places === undefined ? [value.unread] : [value.unread, places]) {
+        if (!Array.isArray(list) || list.length === 0 || list.length > OWNER_ASK_PLACES) fail("owner-asks-unread");
+        if (list === places && new Set(list).size !== list.length) fail("owner-asks-unread");
+        for (var source of list) {
+            if (typeof source !== "string" || source.length === 0 || Array.from(source).length > (list === places ? 64 : 160)
+                    || STATUS_UNPRINTABLE.test(source)) fail("owner-asks-unread");
+        }
     }
 }
 
@@ -184,9 +202,7 @@ function ownerAsksUnread(unread) {
 // writes them.
 function ownerAsksPage(page, view, cursor) {
     var fields = ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"];
-    var partial = object(page) && page.unread !== undefined;
-    keys(page, partial ? fields.concat(["unread"]) : fields, "owner-asks-page");
-    if (partial) ownerAsksUnread(page.unread);
+    ownerAsksUnread(page, fields, "owner-asks-page");
     if (page.v !== 1 || !printable(page.homeId, 1, 128) || !printable(page.revision, 1, 128)
             || !instant(page.observedAt) || !Number.isSafeInteger(page.activeCount) || page.activeCount < 0
             || !Number.isSafeInteger(page.snoozedCount) || page.snoozedCount < 0
@@ -242,8 +258,7 @@ function ownerAsksSnapshot(value) {
         if (!instant(value.at) || typeof value.asked !== "boolean" || !walked(value.views)) fail("owner-asks-kept");
     } else if (value.kind === "ready") {
         var fields = ["kind", "at", "asked", "revision", "snoozedCount", "views", "older"];
-        keys(value, value.unread === undefined ? fields : fields.concat(["unread"]), "owner-asks-ready");
-        if (value.unread !== undefined) ownerAsksUnread(value.unread);
+        ownerAsksUnread(value, fields, "owner-asks-ready");
         if (!instant(value.at) || typeof value.asked !== "boolean" || typeof value.older !== "boolean"
                 || !printable(value.revision, 1, 128)
                 || !Number.isSafeInteger(value.snoozedCount) || value.snoozedCount < 0 || !walked(value.views))
