@@ -320,7 +320,7 @@ PYPLACE
   jarvis_capture_restart() {
     expect "Jarvis stops before the next place" ok ipc shell setPluginEnabled vgs.jarvis false
     expect_poll "the last place's daemon is gone" absent ipc smoke jarvisProcess
-    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer}
+    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer,screen-task}
     expect "Jarvis starts for the next place" ok ipc shell setPluginEnabled vgs.jarvis true
     expect_poll "the next place's daemon answers" ready jarvis_started
     close_notices
@@ -467,21 +467,32 @@ PYPLACE
     # not a replacement orb, beside the branch's persistent idle orb.
     expect_poll "the conversation reaches idle" idle jarvis_capture_state phase
     jarvis_capture_take idle
-    # A task whose turn ends with nothing to say; Done stands for 3 s.
-    jarvis_capture_say "$question"
-    : >"$gates/hold-tool"
-    jarvis_capture_hold
-    jarvis_capture_confirm
-    jarvis_capture_release
-    : >"$gates/no-answer"
-    : >"$gates/brain"
-    expect_poll "the task's turn ends with no answer" idle jarvis_capture_state phase
-    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property string statusKey"; then
-      expect_poll "the card's status line reads Done" Done jarvis_capture_status
-    else
-      jarvis_capture_settle
+    # A task whose turn ends with nothing to say; Done stands for 3 s. A
+    # tree where the orb alone shows the state draws no Done.
+    if tree_has shell/plugins/vgs.jarvis/WidgetView.js '"Done"'; then
+      jarvis_capture_say "$question"
+      : >"$gates/hold-tool"
+      jarvis_capture_hold
+      jarvis_capture_confirm
+      jarvis_capture_release
+      : >"$gates/no-answer"
+      : >"$gates/brain"
+      expect_poll "the task's turn ends with no answer" idle jarvis_capture_state phase
+      if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property string statusKey"; then
+        expect_poll "the card's status line reads Done" Done jarvis_capture_status
+      else
+        jarvis_capture_settle
+      fi
+      jarvis_capture_take "done"
     fi
-    jarvis_capture_take "done"
+    # Skydive's own question, on a tree whose tools hold the screen task.
+    if tree_has shell/plugins/vgs.jarvis/backend/Tools.js '"screen.task"'; then
+      jarvis_capture_say "$question"
+      : >"$gates/screen-task"
+      jarvis_capture_hold
+      jarvis_capture_take skydive-permission
+      jarvis_capture_stop
+    fi
     jarvis_capture_listen
     expect "the real console opens while Jarvis listens" ok ipc shell summon window vgs.jarvis '{}'
     expect_poll "the real console maps over the orb's place" 1 window_count Jarvis

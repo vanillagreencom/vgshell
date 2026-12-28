@@ -12,6 +12,9 @@
 // A no-answer file, 2026-12-28, ends the basic brain's next reply at the
 // brain gate with brain-done alone, no words and no play, as a turn that
 // finishes a task with nothing to say does; the reply consumes the file.
+// A screen-task file, 2026-12-28, makes the next held action request a
+// screen task (Tools.js screen.task) with the card's text, Start and the
+// task's words as ToolRouter.sentence gives them; the request consumes it.
 // loads: scripts/smoke/mutate.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the fixture editors run the shared source reader
 "use strict";
 const fs = require("node:fs");
@@ -129,12 +132,18 @@ function ports(root, engine, state, input = () => {}) {
                     const id = crypto.randomUUID();
                     const idOfTool = scenario.approval === "approval-kind" ? "files.read" : "files.delete";
                     const fileOfTool = scenario.approval === "approval-path" ? "/home/fixture/other.txt" : "/home/fixture/draft.txt";
-                    const call = purpose === "action" ? require("./Tools.js").refine({ id: idOfTool, args: { path: fileOfTool } }).call : null;
+                    const screenTask = path.join(root, "screen-task");
+                    const asksScreen = purpose === "action" && fs.existsSync(screenTask);
+                    if (asksScreen) fs.unlinkSync(screenTask);
+                    const asked = asksScreen
+                        ? { id: "screen.task", args: { task: "Fill in this week's expense form in the open browser tab with the taxi receipt from Monday.", name: "Filling the expense form" } }
+                        : { id: idOfTool, args: { path: fileOfTool } };
+                    const call = purpose === "action" ? require("./Tools.js").refine(asked).call : null;
                     // Execute the existing summary and canonical owners in this private fixture.
                     const file = path.join(__dirname, "ToolRouter.js");
                     const owner = require("node:vm").runInNewContext(fs.readFileSync(file, "utf8") + "\n({sentence, canonical})",
                         { require: require("node:module").createRequire(file), module: { exports: {} }, Buffer });
-                    const { text, verb } = call === null ? { text: "Send file text to Claude Code?", verb: "Yes" }
+                    const { text, verb, details } = call === null ? { text: "Send file text to Claude Code?", verb: "Yes", details: "" }
                         : owner.sentence(call, undefined);
                     const destructive = call !== null && require("./Tools.js").TABLE[call.id].effect === "destructive";
                     const digest = call === null ? "a".repeat(64) : crypto.createHash("sha256").update(call.id + "\n" + owner.canonical(call.args)).digest("hex");
@@ -143,9 +152,9 @@ function ports(root, engine, state, input = () => {}) {
                     done("transcript", { role: "assistant", text: text.replaceAll("\n", " "), stage: "final", rev: 1 });
                     // The router offers Always allow on a keyed confirm with Policy's
                     // card line; the delete's line names its path.
-                    const grant = call === null ? {} : { grantable: true, label: "Delete " + call.args.path };
+                    const grant = call === null || asksScreen ? {} : { grantable: true, label: "Delete " + call.args.path };
                     done("approval", { purpose, id, digest, physical: purpose === "action",
-                        text, verb, destructive, tool: call === null ? "fixture" : call.id, timeoutMs: 30000, cancellable: false, ...grant });
+                        text, verb, details, destructive, tool: call === null ? "fixture" : call.id, timeoutMs: 30000, cancellable: false, ...grant });
                 });
                 if (chained) { engine.brain.send(e, done); return; }
                 // A reply-text file names the reply's words, a fail-brain
