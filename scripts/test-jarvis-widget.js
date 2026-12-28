@@ -313,6 +313,7 @@ function verifyOverlayCard(view) {
         ["a fault with a step", OPEN, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
         ["a fault with a step and the orb hidden", { ...OPEN, ...hidden }, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
         ["a fault a retry repairs: the orb alone", OPEN, { fault: retried }, NONE],
+        ["a fault whose step is asking again: the orb alone", OPEN, { fault: { title: "The AI model did not answer", action: view.faultText({ kind: "error", reason: "brain=stream-error", category: "other" }, "chained", null).action } }, NONE],
         ["the console shows a fault", OPEN, { fault: stepped, consoleOpen: true }, NONE],
         ["the console shows the conversation", OPEN, { consoleOpen: true, heard: "hello" }, NONE],
         ["a hidden orb shows no words", { ...OPEN, ...hidden }, { heard: "hello" }, NONE],

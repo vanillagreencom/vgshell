@@ -570,10 +570,12 @@ function orbName(state, fault, micMuted) {
 }
 
 // A fault's step for the user: its action where it names a page to act
-// on, else "", since a fault a retry or a restart repairs is the orb's red
-// look alone, its words in the orb's name and in the console.
+// on, else "", since a fault a retry or a restart repairs (ASK_AGAIN, a
+// restart's line) is the orb's red look alone, its words in the orb's name
+// and in the console.
 function faultStep(fault) {
-    return fault !== null && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
+    return fault !== null && fault.action !== ASK_AGAIN
+        && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
 }
 
 // The orb's card (Bubble.qml): one tagged value, the card's whole choice

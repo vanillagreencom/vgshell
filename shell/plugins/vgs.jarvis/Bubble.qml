@@ -607,9 +607,9 @@ Item {
         service.intent(entry.intent);
     }
 
-    // A link on the card: Sound opens in System Settings, which owns the
-    // device controls; openPage opens plugin settings.
-    function openPage(page, tab) {
+    // The microphone line's link: Sound opens in System Settings, which
+    // owns the device controls; openPage opens plugin settings.
+    function openInputPage(page, tab) {
         if (service === null || service.shell === null) return;
         const shell = service.shell;
         if (page !== "vgs.sound") {
@@ -894,7 +894,8 @@ Item {
                 onCancelled: if (root.service !== null) root.service.cancelApproval(root.displayedHold)
                 onConfirmed: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
                 onAlwaysToggled: checked => { if (root.service !== null) root.service.alwaysApproval(root.displayedHold, checked); }
-                onPageActivated: (page, tab) => root.openPage(page, tab)
+                onPageActivated: (page, tab) => { if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab); }
+                onInputPageActivated: (page, tab) => root.openInputPage(page, tab)
             }
 
             // The capsule beside the orb on its right, at the orb's middle

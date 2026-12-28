@@ -51,6 +51,8 @@ Item {
     signal confirmed()
     signal alwaysToggled(bool checked)
     signal pageActivated(string page, string tab)
+    // The microphone line's link, which may name the Sound page.
+    signal inputPageActivated(string page, string tab)
 
     readonly property real padding: look.plate.card.paddingY
     readonly property real statusHeight: statusRow.visible ? statusRow.height : 0
@@ -298,7 +300,7 @@ Item {
         text: box.content.body.kind === "input" ? box.content.body.text : ""
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        onPageActivated: (page, tab) => box.pageActivated(page, tab)
+        onPageActivated: (page, tab) => box.inputPageActivated(page, tab)
     }
 
     // A fault's step, its page reference drawn as a link that opens
