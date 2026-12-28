@@ -22,8 +22,8 @@ FocusScope {
     required property var popup
     required property Item anchor
 
-    readonly property bool inGrab: popup.sharesGrab === true && popup.visible && popup.backingWindowVisible
-    onInGrabChanged: if (inGrab) PopupGrab.join(popup); else PopupGrab.leave(popup)
+    readonly property bool shares: popup.sharesGrab === true
+    onSharesChanged: if (shares) PopupGrab.enroll(popup)
 
     // The content of the window the anchor draws in while the popup is
     // open, unless that is a bar, and the catcher over it.
@@ -47,7 +47,7 @@ FocusScope {
     }
     Component.onDestruction: {
         drop();
-        PopupGrab.leave(popup);
+        PopupGrab.forget(popup);
     }
 
     Component {

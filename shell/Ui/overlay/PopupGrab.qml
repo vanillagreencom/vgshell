@@ -12,11 +12,22 @@ import Quickshell.Hyprland
 //
 // A popup shares it when its anchor lies in a bar or in a popup that shares
 // it; any other popup keeps the xdg_popup grab. A sharing PopupWindow sets
-// `sharesGrab` true and `grabFocus` false, calls join() once its backing
-// window shows and leave() as its `visible` falls, which Qt tells before it
-// unmaps the popup (qtbase v6.12.1 QWindowPrivate::setVisible). DismissScope
-// does both for the popups it is the root of. A member whose close moves has
-// requestDismiss(); any other closes by its `visible`.
+// `sharesGrab` true and `grabFocus` false and enrolls before it first shows;
+// DismissScope enrolls the popups it is the root of. The joining and leaving
+// are then this file's. A member whose close moves has requestDismiss(); any
+// other closes by its `visible`.
+//
+// The grab lists no popup before its surface exists, and no bar before a
+// popup: with the bars alone in it, a bar gets the keyboard. Only the
+// signal of `backingWindowVisible` says that the surface exists. The
+// property itself reads QWindow::isVisible, which is true from
+// visibleChanged on, before Qt makes the platform window (Quickshell 0.3.1
+// proxywindow.hpp backingWindowVisible, proxywindow.cpp setVisibleDirect;
+// qtbase v6.12.1 QWindowPrivate::setVisible). A popup leaves as its
+// `visible` falls, which Qt tells before it unmaps the popup: Hyprland
+// returns the keyboard to the window below only from a popup it still maps
+// (v0.57.2 SeatManager.cpp setGrab finds the popup's layer through its
+// view).
 //
 // An xdg_popup grab still ends this one when its popup is destroyed after
 // this grab began (XDGShell.cpp onPopupDestroy): the chain then closes, as
@@ -32,6 +43,8 @@ Singleton {
     property var bars: []
     // A bar joins the grab, and stays in it, only while its surface is up.
     readonly property var shownBars: bars.filter(bar => bar.backingWindowVisible)
+    // One record per enrolled popup: its `target`, and whether it is `up`.
+    property var enrolled: []
     // The open chain, its root first.
     property var members: []
     property HyprlandFocusGrab grab: null
@@ -82,11 +95,45 @@ Singleton {
         return window !== null && (bars.indexOf(window) !== -1 || window.sharesGrab === true);
     }
 
+    // Quickshell shows a new popup on a later turn than its completion
+    // (0.3.1 core/reload.cpp componentComplete), so Component.onCompleted is
+    // early enough.
+    function enroll(popup) {
+        if (!enrolled.some(record => record.target === popup))
+            enrolled = enrolled.concat([recordComponent.createObject(root, { target: popup })]);
+    }
+    // For the popup's destruction.
+    function forget(popup) {
+        leave(popup);
+        const gone = enrolled.filter(record => record.target === popup);
+        enrolled = enrolled.filter(record => record.target !== popup);
+        for (const record of gone) record.destroy();
+    }
+
+    Component {
+        id: recordComponent
+        Connections {
+            property bool up: false
+            function onBackingWindowVisibleChanged() {
+                up = target.backingWindowVisible;
+                if (up) root.join(target);
+            }
+            function onVisibleChanged() {
+                if (target.visible) return;
+                up = false;
+                root.leave(target);
+            }
+        }
+    }
+
     // `popup` goes on top of the popup its anchor lies in, or starts a new
     // chain. What it replaces has left the grab before it starts to close,
-    // so its late unmap changes nothing here.
+    // so its late unmap changes nothing here. A popup that is not up yet
+    // joins from its record. Only one that another chain replaced and that
+    // opens again before it unmapped asks here itself.
     function join(popup) {
-        if (members.indexOf(popup) !== -1) return;
+        if (popup.sharesGrab !== true || members.indexOf(popup) !== -1) return;
+        if (!enrolled.some(record => record.target === popup && record.up)) return;
         const kept = members.indexOf(popup.anchor.item.QsWindow.window) + 1;
         const replaced = members.slice(kept).reverse();
         members = members.slice(0, kept).concat([popup]);
