@@ -729,7 +729,8 @@ Item {
         // The orb's input square while the overlay is active: the look's hit
         // square, never wider than the orb's drawn disc, so a small orb over
         // the console takes only its own square. A press on it opens More's
-        // menu at the press, the way touch and a pen reach it.
+        // menu at the press, the way touch and a pen reach it, or on a fault
+        // the console's Problems list.
         Item {
             id: orbHit
             objectName: "orbHit"
@@ -745,10 +746,16 @@ Item {
             Accessible.role: Accessible.Button
             Accessible.name: root.orbName
             Tooltip { text: root.orbName }
-            // keyboard-path: More's menu holds the bar menu's entries, which the bar widget's menu and the Jarvis shortcuts reach
+            // keyboard-path: More's menu holds the bar menu's entries, which the bar widget's menu and the Jarvis shortcuts reach; the Console key opens History's Problems filter
             TapHandler {
                 acceptedButtons: Qt.LeftButton
-                onTapped: eventPoint => root.openMenu(overlay, orbHit.mapToItem(overlay, eventPoint.position))
+                // On a fault the press opens the console's Problems list,
+                // where the fault's words and its causes stand; More and a
+                // right click still give the menu.
+                onTapped: eventPoint => {
+                    if (root.phase === "error" && root.service !== null) root.service.summonProblems();
+                    else root.openMenu(overlay, orbHit.mapToItem(overlay, eventPoint.position));
+                }
             }
         }
 
