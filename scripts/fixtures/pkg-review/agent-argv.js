@@ -4,10 +4,10 @@
 // beside its start folder, and its one rule names that review's verdict in
 // the absolute //path form; Codex runs without its screen in this review's
 // evidence folder, its shell read-only, no escalation approved, the
-// account's allow rules, hooks, plugins and notifier off, its verdict its
-// final message, which the prompt's end asks for, and its events typed, and
-// no -C/--cd moves its root and no --add-dir adds a writable one. ARGS end
-// with the prompt, which names the review directory.
+// account's allow rules, hooks, plugins, connected apps and notifier off,
+// its verdict its final message, which the prompt's end asks for, and its
+// events typed, and no -C/--cd moves its root and no --add-dir adds a
+// writable one. ARGS end with the prompt, which names the review directory.
 // Returns null when the launch carries the limit, else the refusal line.
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
@@ -24,7 +24,7 @@ function agentArgvRefusal(name, args, cwd) {
     }
     const roots = words.filter(arg => /^(-C|--cd|--add-dir)/.test(arg));
     const limits = words[0] === "exec"
-        && [["--sandbox", "read-only"], ["-c", "approval_policy=never"], ["-c", "notify=[]"], ["--disable", "hooks"], ["--disable", "plugins"]]
+        && [["--sandbox", "read-only"], ["-c", "approval_policy=never"], ["-c", "notify=[]"], ["--disable", "hooks"], ["--disable", "plugins"], ["--disable", "apps"]]
             .every(([flag, value]) => words.some((word, at) => word === flag && words[at + 1] === value))
         && ["--ignore-rules", "--skip-git-repo-check", "--output-last-message=verdict", "--json"].every(word => words.includes(word));
     const asked = (args.at(-1) || "").endsWith(VERDICT_REPLY_PROMPT);

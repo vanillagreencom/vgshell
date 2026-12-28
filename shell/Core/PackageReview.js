@@ -71,10 +71,13 @@ var REVIEW_AGENTS = [
     // sandbox. An MCP server its config.toml names still starts there: only
     // --ignore-user-config stops it, and that drops a custom model provider
     // too. Each seen on codex-cli 0.180.0 over a stand-in model server.
+    // The apps word keeps a ChatGPT account's connected apps, on by default,
+    // out of the review
+    // (https://learn.chatgpt.com/docs/config-file/config-reference).
     // --json, which a saved command does not gain, types each event, so
     // agentMessages tells Codex's own errors from the recipe text it reads.
     { id: "codex", label: "Codex", command: ["codex", "exec", "-m", "gpt-6.1-sol", "--effort", "medium", "-c", "approval_policy=never", "--sandbox", "read-only",
-        "--ignore-rules", "--disable", "hooks", "--disable", "plugins", "-c", "notify=[]", "--skip-git-repo-check", "--ephemeral", VERDICT_REPLY], access: ["--json"], signIn: ["codex", "login"] }
+        "--ignore-rules", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-c", "notify=[]", "--skip-git-repo-check", "--ephemeral", VERDICT_REPLY], access: ["--json"], signIn: ["codex", "login"] }
 ];
 
 // The `key = value` lines of a .SRCINFO, each { key, value } in file order;
