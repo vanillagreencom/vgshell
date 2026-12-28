@@ -6,10 +6,9 @@
 // key editor offers beside its provider. A key row's models, where it has them,
 // are the models its account runs, as the Jarvis page offers them.
 //
-// A key row's probe.model is the model the conversation engine runs for that
-// key; "" is no AI model. The key's Check never reads it: it asks the newest
-// member of probe.family the provider lists at probe.list, so retiring one
-// model fails no working key. A family is the provider's small text model with
+// A key's Check asks for the newest member of probe.family the provider lists
+// at probe.list. A row with catalog uses that list for conversation too.
+// A family is the provider's small text model with
 // no version named, its one group the part that orders its members: a version,
 // or for gpt-oss a size. OpenAI's nano line ends in its Luna line. Each list
 // is {data: [{id}]}, whole in one reply: OpenAI gives 10,000 models and
@@ -37,10 +36,10 @@ var PROVIDERS = [
     // list proves a setup.
     { id: "pi", label: "Pi", kind: "cli", signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",
         "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-tools", "--no-mcp"] },
-    { id: "openai", label: "OpenAI", kind: "key", variable: "OPENAI_API_KEY", origin: "https://api.openai.com", keyPage: "https://platform.openai.com/api-keys",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "gpt-4.1-nano", list: "/v1/models", family: /^gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
+    { id: "openai", label: "OpenAI", kind: "key", variable: "OPENAI_API_KEY", origin: "https://api.openai.com", keyPage: "https://platform.openai.com/api-keys", catalog: true,
+        probe: { driver: "chat", path: "/v1/chat/completions", list: "/v1/models", family: /^gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "anthropic", label: "Anthropic", kind: "key", variable: "ANTHROPIC_API_KEY", origin: "https://api.anthropic.com", keyPage: "https://console.anthropic.com/settings/keys",
-        probe: { driver: "messages", path: "/v1/messages", model: "claude-haiku-4-5", list: "/v1/models?limit=1000", family: /^claude-haiku-([0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?$/, header: "x-api-key", prefix: "" },
+        probe: { driver: "messages", path: "/v1/messages", list: "/v1/models?limit=1000", family: /^claude-haiku-([0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?$/, header: "x-api-key", prefix: "" },
         // A fixed list (2026-10-10): the models backend/AnthropicMessages.js
         // runs, each with the effort levels the Messages API takes for it
         // and the API's own default. The page reads no Models API for it:
@@ -49,25 +48,25 @@ var PROVIDERS = [
             { value: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "medium", own: false },
             { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "high", own: false },
             { value: "claude-haiku-4-5", label: "Claude Haiku 4.5", efforts: [], effort: "", own: false }] },
-    { id: "openrouter", label: "OpenRouter", kind: "key", variable: "OPENROUTER_API_KEY", origin: "https://openrouter.ai", keyPage: "https://openrouter.ai/keys",
-        probe: { driver: "chat", path: "/api/v1/chat/completions", model: "openai/gpt-4.1-nano", list: "/api/v1/models", family: /^openai\/gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
-    { id: "groq", label: "Groq", kind: "key", variable: "GROQ_API_KEY", origin: "https://api.groq.com", keyPage: "https://console.groq.com/keys",
-        probe: { driver: "chat", path: "/openai/v1/chat/completions", model: "llama-3.1-8b-instant", list: "/openai/v1/models", family: /^openai\/gpt-oss-([0-9]+)b$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+    { id: "openrouter", label: "OpenRouter", kind: "key", variable: "OPENROUTER_API_KEY", origin: "https://openrouter.ai", keyPage: "https://openrouter.ai/keys", catalog: true,
+        probe: { driver: "chat", path: "/api/v1/chat/completions", list: "/api/v1/models", family: /^openai\/gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+    { id: "groq", label: "Groq", kind: "key", variable: "GROQ_API_KEY", origin: "https://api.groq.com", keyPage: "https://console.groq.com/keys", catalog: true,
+        probe: { driver: "chat", path: "/openai/v1/chat/completions", list: "/openai/v1/models", family: /^openai\/gpt-oss-([0-9]+)b$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "cerebras", label: "Cerebras", kind: "key", variable: "CEREBRAS_API_KEY", origin: "https://api.cerebras.ai",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "", list: "/v1/models", family: /^gpt-oss-([0-9]+)b$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
-    { id: "mistral", label: "Mistral", kind: "key", variable: "MISTRAL_API_KEY", origin: "https://api.mistral.ai", keyPage: "https://console.mistral.ai/api-keys",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "mistral-small-latest", list: "/v1/models", family: /^mistral-small-([0-9]{4}|latest)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
-    { id: "gemini", label: "Gemini", kind: "key", variable: "GEMINI_API_KEY", origin: "https://generativelanguage.googleapis.com", keyPage: "https://aistudio.google.com/apikey",
-        probe: { driver: "chat", path: "/v1beta/openai/chat/completions", model: "gemini-2.5-flash-lite", list: "/v1beta/openai/models", family: /^gemini-([0-9.]+)-flash-lite$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/v1/chat/completions", list: "/v1/models", family: /^gpt-oss-([0-9]+)b$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
+    { id: "mistral", label: "Mistral", kind: "key", variable: "MISTRAL_API_KEY", origin: "https://api.mistral.ai", keyPage: "https://console.mistral.ai/api-keys", catalog: true,
+        probe: { driver: "chat", path: "/v1/chat/completions", list: "/v1/models", family: /^mistral-small-([0-9]{4}|latest)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+    { id: "gemini", label: "Gemini", kind: "key", variable: "GEMINI_API_KEY", origin: "https://generativelanguage.googleapis.com", keyPage: "https://aistudio.google.com/apikey", catalog: true,
+        probe: { driver: "chat", path: "/v1beta/openai/chat/completions", list: "/v1beta/openai/models", family: /^gemini-([0-9.]+)-flash-lite$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     // A speech key: it serves the ElevenLabs voice, never an AI model.
     { id: "elevenlabs", label: "ElevenLabs", kind: "speech-key", variable: "ELEVENLABS_API_KEY", origin: "https://api.elevenlabs.io",
         keyPage: "https://elevenlabs.io/app/settings/api-keys" },
     { id: "ollama", label: "Ollama", kind: "local", port: 11434, origin: "http://127.0.0.1:11434",
-        probe: { driver: "ollama", path: "/api/generate", model: "" } },
+        probe: { driver: "ollama", path: "/api/generate" } },
     { id: "llama-server", label: "llama-server", kind: "local", port: 8080, origin: "http://127.0.0.1:8080",
-        probe: { driver: "llama", path: "/completion", model: "" } },
+        probe: { driver: "llama", path: "/completion" } },
     { id: "lm-studio", label: "LM Studio", kind: "local", port: 1234, origin: "http://127.0.0.1:1234",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "", limit: "max_tokens" } }
+        probe: { driver: "chat", path: "/v1/chat/completions", limit: "max_tokens" } }
 ];
 
 // The cloud voices, by the Voice provider setting's value: the PROVIDERS
@@ -111,11 +110,10 @@ function keyPresence(read) {
 }
 
 // The one rule for a row whose account the conversation engine can run as
-// its AI model: a sign-in program, whose model modelChoice picks, or a row
-// whose probe names the model the account judge hands the engine, or a
-// local server whose offered model Accounts.accepted judges.
+// its AI model: a sign-in program, a local server, or a key for which
+// Accounts can choose a model from a live catalog or a Settings list.
 function modelProvider(row) {
-    return row.kind === "cli" || row.kind === "local" || (row.probe !== undefined && row.probe.model !== "");
+    return row.kind === "cli" || row.kind === "local" || (row.catalog === true || row.models !== undefined);
 }
 
 // An API-key row the engine can use as its AI model; a speech-only key is

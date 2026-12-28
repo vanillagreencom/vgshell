@@ -9,8 +9,7 @@ const privateKey = "fixture-secret-private";
 const chat = { choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "length" }],
     usage: { prompt_tokens: 12, completion_tokens: 1, total_tokens: 13 } };
 // Each key row's model list, in the ids its provider documents, and the member
-// its Check asks: none holds the row's fixed engine model, and each holds a
-// variant or an older member the Check must pass over.
+// its Check asks. Each holds a variant or an older member the Check passes over.
 const LISTS = {
     openai: [["gpt-realtime-2.1-mini", "gpt-5.4-nano-2026-03-17", "gpt-5.4-nano", "gpt-6-luna", "gpt-6-luna-pro", "gpt-5.6-luna"], "gpt-6-luna"],
     anthropic: [["claude-opus-5-6", "claude-haiku-4-5-20251001", "claude-haiku-5-5"], "claude-haiku-5-5"],
@@ -94,8 +93,6 @@ world(async () => {
             ["cerebras", "/v1/chat/completions", "fixture-model", "max_completion_tokens", {}]
         ];
         assert.deepEqual(Object.keys(LISTS).sort(), PROVIDERS.filter(row => row.kind === "key").map(row => row.id).sort(), "every key row has a list here");
-        for (const row of PROVIDERS.filter(item => item.kind === "key"))
-            assert.equal(LISTS[row.id][0].some(id => id.replace("models/", "") === row.probe.model), false, row.id + " lists no fixed model");
         const chatBodies = async (folder, rows) => {
             for (const [provider, route, model, limit, noStore, listRoute] of rows) {
                 payload = chat;
@@ -119,7 +116,7 @@ world(async () => {
         await chatBodies(plugin, chatRows);
         await mutant("backend/Accounts.js", "verify-no-store", "Object.assign(body, Providers.select(row.id).noStore);",
             "void Providers;", folder => chatBodies(folder, chatRows.slice(0, 2)));
-        await mutant("backend/Accounts.js", "verify-fixed-model", "await this.testModel(account, row, signal)", "row.probe.model",
+        await mutant("backend/Accounts.js", "verify-fixed-model", "await this.listedModel(account, row, signal)", '"gpt-4.1-nano"',
             folder => chatBodies(folder, chatRows.slice(0, 1)));
         controls += 2;
         payload = messages;

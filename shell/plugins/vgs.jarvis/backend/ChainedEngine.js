@@ -133,10 +133,13 @@ const ACCOUNT = cause("account", "account", true);
 // A generic 429 can limit a model rather than the whole account.
 const ACCOUNT_WIDE = cause("account", "account", true, { accountWide: true });
 const USAGE_LIMIT = Object.freeze({ ...ACCOUNT_WIDE, notice: "has reached its usage limit" });
+const ACCOUNT_REFUSED = Object.freeze({ ...ACCOUNT_WIDE, refused: true });
 const SERVICE = cause("transient", "service", true);
 const WIRE_CAUSES = new Map([
     ["unauthorized 401", ACCOUNT_WIDE], ["billing 402", ACCOUNT], ["forbidden 403", ACCOUNT], ["rate-limited 429", ACCOUNT],
     ["provider-error 500", SERVICE], ["unavailable 503", SERVICE], ["timeout 504", SERVICE], ["overloaded 529", SERVICE],
+    // A missing or inaccessible model can return not_found_error.
+    // https://platform.claude.com/docs/en/api/errors
     ["not-found 404", cause("refused-model", "model", false)]
 ]);
 // A program that ended: its start's own failure, setpriv finding no program
@@ -176,6 +179,7 @@ const CAUSES = Object.freeze([
     [/^net=request$/, () => cause("transient", "connection", true, { needs: "remote" })],
     [/^brain=(?:harness-api-error|codex-turn-failed|http) status=([0-9]+)$/, ([, status]) => Number(status) === 408 || Number(status) >= 500 ? SERVICE
         : status === "401" ? ACCOUNT_WIDE : [402, 403, 429].includes(Number(status)) ? ACCOUNT : UNKNOWN],
+    [/^brain=harness-account-refused(?: provider=[a-z-]+ position=\d+)?$/, () => ACCOUNT_REFUSED],
     // CodexErrorInfo's plain codes (CodexAppServer ERROR_CODES): a limit
     // or refusal of the account, a service fault, a model the account lacks.
     [/^brain=codex-turn-failed code=usageLimitExceeded$/, () => USAGE_LIMIT],
@@ -422,13 +426,15 @@ function selectHearing(settings, accounts, directories) {
     return speech;
 }
 
-function selectedBrain(settings, accounts, id, model, primary, models, modelLists) {
+function selectedBrain(settings, accounts, id, model, position, models, modelLists) {
+    const primary = position === 0;
     if (id === "") return primary ? unconfigured("brain=unselected") : null;
     let judge, choice;
     try {
         judge = accounts();
-        choice = judge.choose(id, model ?? settings.model ?? "", models(id));
-        if (choice.list !== undefined) modelLists.push({ judge, id: choice.list });
+        const requested = model ?? settings.model ?? "";
+        choice = judge.choose(id, requested, models(judge, id));
+        if (choice.list !== undefined) modelLists.push({ judge, id: choice.list, catalog: choice.catalog });
     } catch (error) {
         // Only the account and key readers' keyed failures are a cause here.
         if (!/^jarvis-(?:accounts|keys): /.test(error?.message ?? "")) throw error;
@@ -440,7 +446,7 @@ function selectedBrain(settings, accounts, id, model, primary, models, modelList
     const provider = Providers.select(account.provider);
     if (!Object.hasOwn(DRIVERS, provider.driver)) fail("driver");
     const target = Net.endpoint(provider.base);
-    // A key without a model list and a local server name their own model.
+    // A key or local server with a live catalog names its resolved model.
     // An Anthropic key and every sign-in program run the saved model and
     // effort, each "" for a program's own, and with no model saved the
     // choice unlistedChoice makes for the provider of the account resolved
@@ -449,7 +455,7 @@ function selectedBrain(settings, accounts, id, model, primary, models, modelList
     const chosen = account.model !== "" ? { model: account.model, effort: "" }
         : model !== undefined ? unlistedChoice({ ...settings, model, effort: "" }, account.provider)
         : unlistedChoice(settings, account.provider);
-    return { provider, model: chosen.model, effort: chosen.effort, id,
+    return { provider, model: chosen.model, effort: chosen.effort, id, position,
         label: providerLabel(account.provider),
         account: account.source,
         key: account.source.kind === "keyring" ? { secrets: judge.secrets, reference: account.source.reference } : null,
@@ -459,15 +465,16 @@ function selectedBrain(settings, accounts, id, model, primary, models, modelList
 
 function selectBrain(settings, accounts, models) {
     const modelLists = [];
-    const first = selectedBrain(settings, accounts, settings.brain, undefined, true, models, modelLists);
+    const first = selectedBrain(settings, accounts, settings.brain, undefined, 0, models, modelLists);
     const entries = first.kind === "unconfigured" ? [] : [first];
     if (Array.isArray(settings.fallbacks)) {
-        for (const fallback of settings.fallbacks) {
+        for (const [index, fallback] of settings.fallbacks.entries()) {
             if (fallback === null || typeof fallback !== "object") continue;
-            const entry = selectedBrain(settings, accounts, fallback.brain, fallback.model, false, models, modelLists);
+            const entry = selectedBrain(settings, accounts, fallback.brain, fallback.model, index + 1, models, modelLists);
             if (entry !== null) entries.push(entry);
         }
     }
+    // Each conversation freezes the entries ready when it opens.
     if (entries.length === 0) return { ...first, modelLists };
     return { kind: "ready", brain: entries[0], entries, modelLists };
 }
@@ -574,17 +581,30 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // flight's owner, or null.
     let voiceList = { identity: null, voices: null, known: null, net: null };
     let listReads = 0;
-    // Only the local accounts this selection names. Ordinary hellos keep
-    // admitted answers and reads in flight; a new account/model selection,
-    // a retry of a refused catalog or close invalidates the operation.
-    let modelReads = new Map();
+    // Ordinary hellos keep the selected catalog answers and reads in flight.
+    const modelReads = new Map();
     let modelsFor = null;
-    const modelOffers = id => modelReads.get(id)?.answer ?? { kind: "none" };
-    function cancelModels() {
-        for (const read of modelReads.values()) read.stop.abort();
-        modelReads = new Map();
+    function modelOffers(judge, id) {
+        const read = modelReads.get(id);
+        if (read === undefined) return { kind: "none" };
+        // Key-list edits are rare. The existing revision detects replacement
+        // under the same reference without maintaining a second revision per key.
+        if (read.revision === undefined || read.revision === judge.secrets.revision()) return read.answer;
+        read.stop.abort();
+        modelReads.delete(id);
+        return { kind: "none" };
+    }
+    function cancelModels(keep = null) {
+        for (const [id, read] of modelReads) {
+            if (read.revision !== undefined && keep?.has(id) && read.answer.kind !== "failed") continue;
+            read.stop.abort();
+            modelReads.delete(id);
+        }
     }
     function modelsHeld() {
+        for (const read of modelReads.values()) {
+            if (read.revision !== undefined && read.answer.kind === "failed") return true;
+        }
         return plan.kind === "unconfigured" && plan.causes.some(cause => cause === "brain=models-unavailable" || cause === "brain=model-unavailable");
     }
     const listed = reference => voiceList.identity === JSON.stringify(reference)
@@ -724,23 +744,33 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         return result.value;
     }
 
+    function eligibleEntry(failedAccounts) {
+        return plan.entries.findIndex(item => !failedAccounts.has(item.recipient.account));
+    }
+
     function open(gen) {
         if (closed) fail("closed");
         if (plan.kind !== "ready") fail("unconfigured");
         const selection = historySelection();
         if (savedBrain !== null && savedBrain.selection !== selection) forgetBrain();
         const facts = policy();
-        const activePlan = { ...plan, brain: savedBrain?.entry ?? plan.entries[0] };
+        // Session keeps its spent restarts for this user conversation, even
+        // when the fault closed the brain and discarded its history.
+        const previous = state().failures?.length > 0 ? retired?.context : null;
+        const failedAccounts = savedBrain?.failedAccounts ?? previous?.failedAccounts ?? new Set();
+        const entry = eligibleEntry(failedAccounts);
+        if (entry === -1) fail("no-account");
+        const activePlan = { ...plan, brain: savedBrain?.entry ?? plan.entries[entry] };
         const recipients = Policy.recipients({ conversation: "jarvis-" + gen, profile: facts.profile,
             cloudVision: facts.cloudVision, brain: activePlan.brain.recipient, speech: activePlan.speech.recipients });
         const net = Net.create(recipients);
         // late holds at most one call: the router runs one action at a time.
         // relay is the held prompt the user's next words answer, or null;
         // retried is that prompt once it was asked again after unjudged words.
-        const c = { gen, plan: activePlan, entry: 0, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
+        const c = { gen, plan: activePlan, entry, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
-            turns: 0, historyLabels: new Set(), failedAccounts: new Set(), resume: null, selection, prior: null, closingPlayback: null };
+            turns: 0, historyLabels: new Set(), failedAccounts, resume: null, selection, prior: null, closingPlayback: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
             savedBrain = null;
@@ -842,7 +872,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (keepHistory && ownedBrain !== null) {
             forgetBrain();
             savedBrain = { brain: ownedBrain, quiet, owner: c.brainOwner, entry: c.plan.brain, index: c.entry, guidance: c.guidance, fleet: c.fleet,
-                context: c.prior ?? c, results: c.results, turns: c.turns, labels: c.historyLabels, selection: c.selection };
+                context: c.prior ?? c, results: c.results, turns: c.turns, labels: c.historyLabels, selection: c.selection, failedAccounts: c.failedAccounts };
         } else {
             c.brainOwner.value = null;
             ownedBrain?.close();
@@ -1400,7 +1430,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     }
     // A failed turn ends its conversation in Session. Its brain closes here,
     // before Session's end reaches observe, so the end retains no faulted
-    // brain and the next conversation starts fresh at the plan's first entry
+    // brain and the next conversation starts fresh at the first eligible entry
     // (D121).
     function faulted(c, done, reason, restart) {
         freshBrain(c);
@@ -1616,7 +1646,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const reason = keyed(error);
             if (turn.stopped) return;
             const cause = causeOf(reason);
-            if (cause.accountWide) c.failedAccounts.add(c.plan.brain.recipient.account);
+            const ended = c.plan.brain;
+            if (cause.accountWide) c.failedAccounts.add(ended.recipient.account);
+            const terminal = cause.refused
+                ? new Error("jarvis: " + reason + " provider=" + ended.provider.id + " position=" + ended.position) : error;
             let backup = nextBrain(c);
             if (cause.failover && !(cause.ended && turn.replyStarted) && backup !== -1) {
                 const resend = !turn.routed && !turn.speaking && typeof turn.resendText === "string";
@@ -1627,7 +1660,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     } catch (openError) {
                         backup = nextBrain(c);
                         if (backup === -1) {
-                            failed(c, turn, openError);
+                            failed(c, turn, cause.refused ? terminal : openError);
                             return;
                         }
                         switched = await switchBrain(c, turn, backup);
@@ -1636,7 +1669,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     // The backup did not receive the failed brain's history.
                     turn.labels.clear();
                     turn.labels.add("desktop");
-                    say(c, turn, failoverLine(switched.from, switched.to, resend, cause.notice), ["desktop"]);
+                    const refusal = cause.refused ? session.accountRefusal(ended.label, ended.position, "AI model") : null;
+                    const notice = refusal !== null
+                        ? refusal.title + ". I am continuing with " + c.plan.brain.label + " backup " + c.plan.brain.position + ". " + refusal.action
+                            + " It has not heard what we said before." + (resend ? "" : " Please say your request again.")
+                        : failoverLine(switched.from, switched.to, resend, cause.notice);
+                    say(c, turn, notice, ["desktop"]);
                     if (resend) {
                         turn.phase = "streaming";
                         // The new brain's history holds the resent turn.
@@ -1655,7 +1693,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 }
                 return;
             }
-            failed(c, turn, error);
+            failed(c, turn, terminal);
         }
     }
 
@@ -2160,11 +2198,21 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function judge(settings) {
         hearsHere = !Object.hasOwn(DUPLEX, settings.voiceProvider);
         plan = select(settings, accounts, directories, listed, modelOffers, refusedKey);
+        // Session applies a settings change after this judgement, clearing
+        // its restart allowance. A catalog refresh alone keeps the refusals.
+        const current = state?.();
+        if (plan.kind === "ready" && current?.failures?.length && retired !== null
+                && !session.changedSettings(current.settings, settings) && eligibleEntry(retired.context.failedAccounts) < 0) {
+            const cause = plan.modelLists.some(list => list.catalog) ? "brain=key-models-reading"
+                : modelsHeld() ? "brain=key-models-unavailable" : "brain=account-unavailable";
+            plan = { ...plan, ...unconfigured(cause), causes: [cause] };
+        }
         // Another key, or none, ends the hold: the next key gets its own try.
         if (plan.speech?.cause !== "speech=live-key-refused") refusedKey = null;
         const held = heldByHome(plan, home());
         homeHeld = held.plan !== plan;
         plan = held.plan;
+        readModels(plan.modelLists);
         cautions = held.cautions;
         if (plan.speech?.kind === "ready" && plan.speech.lifetime === "daemon") {
             // A completed setup publication can repair an initial
@@ -2220,13 +2268,16 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     }
 
     function readModels(lists) {
-        for (const { judge: account, id } of lists) {
+        for (const { judge: account, id, catalog } of lists) {
             if (modelReads.has(id)) continue;
             const read = { stop: new AbortController(), answer: { kind: "none" } };
+            if (catalog) read.revision = account.secrets.revision();
             modelReads.set(id, read);
-            account.readOffers(id, read.stop.signal, audit).then(answer => {
+            const promise = catalog ? account.readKeyModel(id, read.stop.signal, audit) : account.readOffers(id, read.stop.signal, audit);
+            promise.then(answer => {
                 if (closed || modelReads.get(id) !== read) return;
                 read.answer = answer;
+                if (catalog && answer.kind === "failed") log("jarvis: engine=key-models-unavailable cause=" + answer.cause);
                 try { configured(judge(lastSettings)); } catch (error) { fatal(error); }
             }).catch(error => {
                 if (closed || modelReads.get(id) !== read) return;
@@ -2245,13 +2296,14 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         },
         /** Select setup admission; healthy loading can accept bounded capture. */
         configure(settings) {
-            const identity = JSON.stringify([[settings.brain, settings.model ?? ""],
-                ...(Array.isArray(settings.fallbacks) ? settings.fallbacks : []).map(row => [row?.brain, row?.model ?? ""])]);
-            if (identity !== modelsFor || modelsHeld()) cancelModels();
+            const choices = [[settings.brain, settings.model ?? ""],
+                ...(Array.isArray(settings.fallbacks) ? settings.fallbacks : []).map(row => [row?.brain, row?.model ?? ""])];
+            const identity = JSON.stringify(choices);
+            if (identity !== modelsFor || modelsHeld())
+                cancelModels(new Set(choices.filter(([, model]) => model === "").map(([id]) => id)));
             modelsFor = identity;
             lastSettings = settings;
             const answer = judge(settings);
-            readModels(plan.modelLists);
             if (plan.list !== null && plan.list !== undefined) readVoices(plan.list);
             return answer;
         },
@@ -2268,7 +2320,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
          * reads the list again.
          */
         voicesHeld: () => plan.speech?.kind === "unconfigured" && plan.speech.cause === "speech=elevenlabs-voice",
-        // A failed local catalog or a model no longer offered is read again
+        // A failed catalog or a model no longer offered is read again
         // by the daemon's existing Talk judgement, after the server recovers.
         modelsHeld,
         checkReady: () => plan.speech?.check === true && daemonSpeech?.status().kind === "ready",

@@ -244,6 +244,8 @@ async function run(prompt) {
             }
             event({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } });
             event({ type: "message_stop" });
+        } else if (step.assistantError !== undefined) {
+            write("Assistant", { ...message([]), error: step.assistantError });
         } else if (step.text !== undefined || step.echo) {
             const value = step.echo ? "heard: " + prompt : step.text;
             text += value;

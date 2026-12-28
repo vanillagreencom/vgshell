@@ -95,16 +95,21 @@ function messageOf(line) {
             fail("harness-init");
         return { kind: "init", tools: value.tools, servers: value.mcp_servers };
     case "assistant": {
-        const message = value.message;
-        if (!plain(message) || message.role !== "assistant" || !Array.isArray(message.content))
-            fail("harness-assistant");
         // No Agent tool exists, so no subagent can speak in this stream.
         if (value.parent_tool_use_id !== null) fail("harness-subagent");
+        // SDKAssistantMessageError.account_on_hold rejects the account
+        // itself. A result status of 403 alone says nothing about scope.
+        // https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage
+        if (value.error === "account_on_hold") return { kind: "account-refused" };
         // SDKAssistantMessageError (claude-agent-sdk 0.3.287 sdk.d.ts). Claude
         // Code 2.1.289 answered a model its account does not have with this
         // error on a message of its own words, then a result with
         // api_error_status 404, and ran no other model (a run on 2026-10-10).
         if (value.error === "model_not_found") return { kind: "model-refused" };
+        if (value.error !== undefined) return { kind: "other" }; // Error text stays unread.
+        const message = value.message;
+        if (!plain(message) || message.role !== "assistant" || !Array.isArray(message.content))
+            fail("harness-assistant");
         const blocks = message.content.map(block => {
             if (!plain(block) || typeof block.type !== "string") fail("harness-block");
             switch (block.type) {
@@ -493,6 +498,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                     if (state.kind === "streaming") record.child.stdin.write(request.line + "\n");
                     return;
                 case "control-request": return fail("harness-control-request");
+                case "account-refused": return fail("harness-account-refused");
                 case "model-refused":
                     // Claude's model_not_found rejects inference before it acts.
                     // Let a later configured brain take over before retrying here.

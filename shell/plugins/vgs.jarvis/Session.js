@@ -36,6 +36,14 @@ var EVENTS = [
     "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait"
 ];
 
+// The engine speaks this notice and the widget links its setting. Only a
+// provider label and the configured position identify the account.
+function accountRefusal(label, position, setting) {
+    var role = position === 0 ? "primary " + label + " account" : label + " backup " + position;
+    return { title: "The " + role + " is no longer available",
+        action: "You can change accounts under " + setting + " in Jarvis settings." };
+}
+
 function initial() {
     return {
         gen: 0, nextOp: 1, stale: 0, settings: {}, stops: 0,

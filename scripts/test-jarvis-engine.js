@@ -74,7 +74,7 @@ function rig(kit, server, options = {}) {
         at += ms;
         for (const [key, timer] of [...timers]) if (timer.at <= at) { timers.delete(key); timer.fn(); }
     };
-    const state = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "state-"));
+    const state = options.state ?? fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "state-"));
     const workspace = options.actionApproval ? fs.mkdtempSync(path.join(process.env.HOME, "workspace-")) : null;
     const audit = Audit.create({ state, now: () => Date.UTC(2026, 9, 1) });
     const faults = [], executions = [], held = [], partials = [], captions = [];
@@ -196,6 +196,8 @@ function rig(kit, server, options = {}) {
         policy: () => ({ profile: "standard", cloudVision: "ask" }), fault: reason => faults.push(reason),
         captionLimit: options.captionLimit ?? Protocol.TRANSCRIPT_CHARS, dispatch: e => runner.dispatch(e), clock: runnerClock,
         directories: options.directories, configured, tasks: tasks?.port ?? null, request: dictation.send, allow,
+        ...(options.harnessEnv === undefined ? {} : { harness: { bridge: daemon.bridge, gate: daemon.gate,
+            env: options.harnessEnv, runtime: () => daemon.context.directories.runtime } }),
         ...(options.home === undefined ? {} : { home: options.home }),
         ...(options.replies === undefined ? {} : { replies: options.replies }),
         ...(options.log === undefined ? {} : { log: options.log }),
@@ -4021,6 +4023,164 @@ async function runGroupWithServer(name, run) {
     } finally { await server.close(); }
 }
 
+// Each provider's unversioned choice must reach chat, using the same key
+// catalog on subsequent turns and hellos. Fetch is the external stand-in.
+async function keyCatalogs(kit, root, server) {
+    const { Accounts, provider: providerOf } = require(path.join(kit.folder, "backend/Accounts.js"));
+    const { ownReference } = require(path.join(kit.folder, "backend/Secrets.js"));
+    const { environment, standins } = require("./fixtures/jarvis/accounts-world.js");
+    const bin = fs.mkdtempSync(path.join(root, "key-catalog-"));
+    standins(bin);
+    const env = environment();
+    env.PATH = bin + ":" + env.PATH;
+    const originalFetch = global.fetch;
+    for (const [provider, id, expected, saved = "", status = 200, ready] of [
+        ["openai", "gpt-6-luna", "gpt-6-luna"],
+        ["openrouter", "openai/gpt-6-luna", "openai/gpt-6-luna"],
+        ["groq", "openai/gpt-oss-20b", "openai/gpt-oss-20b"],
+        ["mistral", "mistral-small-2603", "mistral-small-2603"],
+        ["gemini", "models/gemini-3.5-flash-lite", "gemini-3.5-flash-lite"],
+        ["openrouter", "openai/gpt-6-luna", "openai/gpt-6-luna:nitro", "openai/gpt-6-luna:nitro"],
+        ["openai", "gpt-6-luna", "gpt-unavailable-fixture", "gpt-unavailable-fixture", 404],
+        ["openai", "gpt-6-luna", null, "", 503],
+        ["openai", "gpt-6-luna", null, "", 503, "primary"],
+        ["openai", "gpt-6-luna", null, "", 503, "backup"]
+    ]) {
+        Fixture.reset();
+        const directory = fs.mkdtempSync(path.join(root, "key-catalog-"));
+        const accounts = new Accounts(directory, env);
+        const row = providerOf(provider);
+        accounts.secrets.remember(ownReference(provider, "fixture", row.origin));
+        const { label, source } = accounts.keyringRows().find(entry => entry.row.id === provider);
+        const brain = accounts.account(row, label, { kind: "found" }, source).id;
+        const posts = [], logs = [], held = gate();
+        let listed = id;
+        let reads = 0;
+        global.fetch = async (url, request) => {
+            if (url === row.origin + row.probe.list) {
+                reads++;
+                assert.equal(request.method, "GET");
+                const pending = JSON.parse(fs.readFileSync(path.join(directory, "audit/2026-10-01.jsonl"), "utf8").trim().split("\n").at(-1));
+                assert.deepEqual([pending.kind, pending.confirmed, pending.outcome], ["release", "none", "pending"]);
+                await held.wait;
+                return new Response(JSON.stringify({ data: [{ id: "models/gpt-99-nano" }, { id: listed }] }), { status: reads === 1 ? status : 200 });
+            }
+            assert.equal(url, row.origin + row.probe.path);
+            posts.push(JSON.parse(request.body).model);
+            return status === 404 ? new Response(null, { status }) : new Response(
+                text("Fixture answer.").map(frame => Frames.encode(frame, provider)).join(""),
+                { headers: { "content-type": "text/event-stream" } });
+        };
+        const settings = { brain, model: ready === "primary" ? "explicit" : saved };
+        const fallbacks = ready ? [{ brain, model: ready === "backup" ? "explicit" : "" }] : [];
+        const w = rig(kit, server, { accounts, settings, fallbacks, state: directory, log: line => logs.push(line), later: true });
+        try {
+            assert.equal(w.s().gate.kind, ready || saved ? "up" : "down");
+            assert.equal(w.engine.modelsHeld(), false);
+            w.configure(w.s().settings);
+            if (ready) {
+                w.runner.dispatch({ type: "say", text: "While waiting." });
+                await until(() => w.s().turn.kind === "none", "ready model answers before the list");
+                await playOut(w);
+                assert.deepEqual(posts, ["explicit"]);
+                posts.length = 0;
+            }
+            held.open();
+            if (status === 503) await until(() => w.engine.modelsHeld(), "failed catalog permits retry");
+            await until(() => w.engine.plan().cause !== "brain=key-models-reading", provider + " model selection finishes");
+            w.runner.dispatch({ type: "say", text: "First request." });
+            if (expected === null) {
+                assert.ok(logs.includes("jarvis: engine=key-models-unavailable cause=http-503"));
+                assert.equal(w.engine.plan().cause, ready ? undefined : "brain=key-models-unavailable");
+                await until(() => w.s().turn.kind === "none", "ready model finishes");
+                assert.deepEqual(posts, ready ? ["explicit"] : []);
+                w.configure(w.s().settings);
+                await until(() => w.engine.plan().entries?.length === (ready ? 2 : 1), "recovered catalog");
+                assert.equal(w.engine.modelsHeld(), false);
+            } else {
+                await until(() => w.s().turn.kind === "none", provider + " finishes the request");
+                assert.deepEqual(posts, [expected]);
+                if (status === 404) assert.deepEqual([w.s().fault.reason, w.s().fault.category], ["brain=not-found status=404", "model"]);
+                else if (saved === "") {
+                    await playOut(w);
+                    w.configure(w.s().settings);
+                    w.runner.dispatch({ type: "say", text: "Second request." });
+                    await until(() => w.s().turn.kind === "none", provider + " finishes a second request");
+                    assert.deepEqual(posts, [expected, expected]);
+                    assert.equal(reads, 1);
+                    if (provider === "openai") {
+                        await playOut(w);
+                        listed = "gpt-7-nano";
+                        accounts.secrets.remember(ownReference(provider, "other", row.origin));
+                        w.configure(w.s().settings);
+                        await until(() => w.s().gate.kind === "up", "new key revision");
+                        w.runner.dispatch({ type: "say", text: "After key edit." });
+                        await until(() => w.s().turn.kind === "none", "new model answers");
+                        assert.equal(posts.at(-1), listed);
+                    }
+                }
+            }
+            assert.equal(reads, saved ? 0 : provider === "openai" ? 2 : 1);
+        } finally { await w.close(); global.fetch = originalFetch; }
+    }
+}
+
+async function accountRefusal(kit, root, server) {
+    const directory = fs.mkdtempSync(path.join(root, "claude-refused-"));
+    const bin = fs.mkdtempSync(path.join(root, "claude-bin-"));
+    // loads: scripts/fixtures/jarvis-claude/* -- the copied Claude stand-in reads its schema
+    fs.copyFileSync(path.join(tree, "scripts/fixtures/jarvis-claude/claude"), path.join(bin, "claude"));
+    const env = { ...require("./fixtures/jarvis/accounts-world.js").environment(), PATH: bin + ":" + process.env.PATH };
+    const originalFetch = global.fetch;
+    const accounts = { secrets: null, choose: (id, model) => ({ kind: "accepted", account: id === "claude"
+        ? { id, provider: "claude", source: { kind: "cli", directory }, model }
+        : { id, provider: "ollama", source: { kind: "local", origin: "http://127.0.0.1:" + PORT }, model } }) };
+    const alternate = { brain: "claude", model: "alternate" };
+    for (const [backup, held] of [[true, true], [false, true], [true, false]]) {
+        fs.writeFileSync(path.join(directory, "script.json"), JSON.stringify({ tree,
+            turns: [[...(held ? [{ assistantError: "account_on_hold" }] : []), { result: "api-error", status: 403 }]],
+            modelTurns: { alternate: [[{ text: "Alternate answer." }, { result: "success" }]] } }));
+        Fixture.reset();
+        const before = server.requests.length;
+        const calls = path.join(directory, "calls.jsonl");
+        fs.writeFileSync(calls, "");
+        const w = rig(kit, server, { accounts, bridge: true, harnessEnv: env, settings: { brain: "claude", model: "primary" },
+            fallbacks: backup ? [alternate, { brain: "backup", model: "fixture-model" }] : [alternate] });
+        try {
+            if (backup) server.replies.push(text("Backup answer."));
+            w.runner.dispatch({ type: "say", text: "Fixture request." });
+            await until(() => w.s().turn.kind === "none", "the account refusal is handled");
+            const models = () => fs.readFileSync(calls, "utf8").trim().split("\n").map(line => {
+                const { args } = JSON.parse(line);
+                return args[args.indexOf("--model") + 1];
+            });
+            assert.deepEqual(models(), held ? ["primary"] : ["primary", "alternate"]);
+            if (!held) {
+                assert.equal(server.requests.length, before);
+                assert.equal(w.s().fault.kind, "none");
+                continue;
+            }
+            if (!backup) assert.deepEqual({ ...w.s().fault }, { kind: "error", category: "account",
+                reason: "brain=harness-account-refused provider=claude position=0" });
+            else {
+                assert.deepEqual(user(server.requests[before].body), ["Fixture request."]);
+                await playOut(w);
+                for (const name of ["primary Claude Code account is no longer available", "continuing with Ollama backup 2", "change accounts under AI model"])
+                    assert.ok(control.spoken[0].includes(name) && w.captions.some(row => row[4].includes(name)), name);
+                global.fetch = async () => new Response(null, { status: 503 });
+                w.runner.dispatch({ type: "say", text: "Follow up." });
+                await until(() => w.s().restart.kind === "restarted", "backup service fault restarts the conversation");
+                global.fetch = originalFetch;
+                server.replies.push(text("Backup again."));
+                w.runner.dispatch({ type: "say", text: "Continue." });
+                await until(() => w.s().turn.kind === "none", "restarted conversation answers");
+                assert.deepEqual(models(), ["primary"]);
+                assert.equal(server.requests.length, before + 2);
+            }
+        } finally { global.fetch = originalFetch; await w.close(); server.closeAll(); server.replies.length = 0; }
+    }
+}
+
 // The real Accounts judge and local server catalog during engine configure.
 // The LM Studio port is free beside this suite's Ollama inference fixture.
 async function localCatalog(kit, root, only) {
@@ -4157,16 +4317,17 @@ async function groupSelection(root, server) {
     await assert.rejects(wait(() => false, "unobserved", 20), { operator: "until" });
     await assert.rejects(settled(() => false, () => true, "settled elsewhere"), error => error.operator === "==");
     selection(Fixture.copy(root).Engine);
+    await keyCatalogs(Fixture.copy(root, [PLAN]), root, server);
+    await accountRefusal(Fixture.copy(root), root, server);
     await localCatalog(Fixture.copy(root, [PLAN]), root);
     for (const [name, needle, replacement, scenario] of [
-        ["local-model-configured", 'judge.choose(id, model ?? settings.model ?? "", models(id))', 'judge.choose(id, "", models(id))', "chosen"],
-        ["local-catalog-read", "            readModels(plan.modelLists);", "", "chosen"],
+        ["local-model-configured", 'const requested = model ?? settings.model ?? "";', 'const requested = "";', "chosen"],
+        ["local-catalog-read", "        readModels(plan.modelLists);", "", "chosen"],
         ["local-catalog-audit", "account.readOffers(id, read.stop.signal, audit)", "account.readOffers(id, read.stop.signal)", "chosen"],
-        ["local-catalog-cancel", "        for (const read of modelReads.values()) read.stop.abort();", "", "reconfigure"],
-        ["local-catalog-stale", "                if (closed || modelReads.get(id) !== read) return;\n                read.answer = answer;", "                read.answer = answer;", "reconfigure"],
+        ["local-catalog-cancel", "            read.stop.abort();\n            modelReads.delete(id);", "            modelReads.delete(id);", "reconfigure"],
         ["local-catalog-held", 'return plan.kind === "unconfigured" && plan.causes.some(cause => cause === "brain=models-unavailable" || cause === "brain=model-unavailable");',
             'return false;', "recovered"],
-        ["local-catalog-unchanged", "if (identity !== modelsFor || modelsHeld()) cancelModels();", "cancelModels();", "chosen"],
+        ["local-catalog-unchanged", "if (identity !== modelsFor || modelsHeld())\n                cancelModels", "if (true)\n                cancelModels", "chosen"],
         ["local-catalog-close", "            cancelModels();\n            voiceList.net?.close();", "            voiceList.net?.close();", "close"]
     ]) {
         await assert.rejects(() => localCatalog(Fixture.copy(root, [PLAN, [needle, replacement]]), root, scenario),

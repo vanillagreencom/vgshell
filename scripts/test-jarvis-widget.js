@@ -217,6 +217,9 @@ function verify(view) {
         ["thinking-timeout", "slow"], ["device-lost target=fixture", "device"],
         ["brain=stream-error", "brain"], ["net=timeout", "brain"],
         ["brain=unauthorized status=401", "account", "account"], ["brain=http status=429", "account", "account"],
+        ["brain=harness-account-refused provider=claude position=0", "account", "account", "brain", /primary Claude Code account is no longer available/],
+        ["brain=harness-account-refused provider=claude position=3", "account", "account", "brain", /Claude Code backup 3 is no longer available/],
+        ["brain=not-found status=404", "brain", "model", "model", /model is unavailable for this request/],
         ["brain=no-key", "setup", "setup"], ["net=key-origin", "setup", "setup"], ["jarvis-keys: secret-tool=locked", "setup", "setup"],
         ["speech=local-ready-timeout", "localVoice"], ["speech=dictation-busy", "dictationBusy"],
         // Each dictation fault names its own cause: a recording that ended
@@ -229,7 +232,7 @@ function verify(view) {
         ["brain=harness-model-refused model=fixture-model", "model"], ["live=key-refused", "keyRefused"],
         ["engine=unexpected", "other"]
     ];
-    for (const [reason, kind, category = "other"] of faultKinds) {
+    for (const [reason, kind, category = "other", field, title] of faultKinds) {
         const fault = { kind: "error", reason, category };
         assert.equal(view.faultKind(fault), kind, reason + ": the current producer's category");
         const out = view.view(up({ fault }), null);
@@ -237,6 +240,10 @@ function verify(view) {
         assert.equal(out.tooltip, "Jarvis: Problem", "the state title exposes no model, voice or provider detail");
         assert.equal(out.tooltipDetails.length, 1, reason + ": exactly one action line");
         assert.equal(links(out.tooltipDetails).length, 1, reason + ": exactly one recovery link");
+        if (field) {
+            assert.equal(links(out.tooltipDetails)[0].tab, "Settings/" + field);
+            assert.match(view.faultText(fault, "chained", null).title, title);
+        }
         assert.equal(/(?:jarvis: )?[a-z-]+=[a-z0-9-]/.test(out.tooltip + " " + out.tooltipDetails.join(" ")), false);
     }
     const bent = (change) => { const values = up(); change(values.detail); return values; };

@@ -583,7 +583,7 @@ Item {
         height: bottomTitle.implicitHeight
             + (stateBox.silenceShown ? root.look.layout.gap + bottomSilence.implicitHeight : 0)
             + (stateBox.actionShown ? root.look.layout.gap + bottomAction.implicitHeight : 0)
-            + (stateBox.linksShown ? root.look.layout.gap + faultLinks.height : 0)
+            + (stateBox.linksShown ? root.look.layout.gap + faultLinks.heightAt(width) : 0)
         Label {
             id: bottomTitle
             width: parent.width
@@ -1102,13 +1102,24 @@ Item {
                 // An error's View log and Send to agent, the actions Local Sync
                 // gives a failed job: the log's Jarvis lines, and the error as
                 // a draft Agent Debug's chosen agent diagnoses.
-                Row {
+                // Grid centres each link in its column when the side needs
+                // two rows. https://doc.qt.io/qt-6/qml-qtquick-grid.html
+                Grid {
                     id: faultLinks
+                    readonly property real rowWidth: viewLog.implicitWidth + spacing + sendFault.implicitWidth
+                    function heightAt(available) {
+                        return rowWidth <= available ? viewLog.lineBox : viewLog.lineBox + spacing + sendFault.lineBox;
+                    }
+                    columns: rowWidth <= parent.width ? 2 : 1
+                    horizontalItemAlignment: Grid.AlignHCenter
                     x: (parent.width - width) / 2
                     visible: stateBox.linksShown
                     spacing: root.look.layout.actions
                     LinkText {
                         id: viewLog
+                        width: Math.min(implicitWidth, stateBox.width)
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
                         role: "body"
                         color: root.look.ink.action
                         linkColor: root.look.ink.link
@@ -1118,6 +1129,9 @@ Item {
                     }
                     LinkText {
                         id: sendFault
+                        width: Math.min(implicitWidth, stateBox.width)
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
                         role: "body"
                         color: root.look.ink.action
                         linkColor: root.look.ink.link

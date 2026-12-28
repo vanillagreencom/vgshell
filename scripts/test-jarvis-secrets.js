@@ -246,7 +246,7 @@ function inside() {
         const ids = keyProviderChoices().map(choice => choice.value);
         for (const id of ids) {
             const row = PROVIDERS.find(item => item.id === id);
-            assert.ok(row && (row.kind === "speech-key" || row.kind === "key" && row.probe.model !== ""), "offered [" + id + "]");
+            assert.ok(row?.keyPage && ["key", "speech-key"].includes(row.kind), "offered [" + id + "]");
         }
         for (const id of ["openai", "elevenlabs"]) assert.ok(ids.includes(id), "offered [" + id + "]");
         assert.equal(ids.includes("cerebras"), false, "offered [cerebras]");

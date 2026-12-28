@@ -224,7 +224,7 @@ world(async () => {
         assert.equal(ids.includes("cerebras"), false, "offered [cerebras]");
         for (const id of ids) {
             const row = PROVIDERS.find(item => item.id === id);
-            assert.ok(row && (row.kind === "speech-key" || row.kind === "key" && row.probe.model !== ""), "offered [" + id + "]");
+            assert.ok(row?.keyPage && ["key", "speech-key"].includes(row.kind), "offered [" + id + "]");
         }
     };
     keyProviders(plugin);

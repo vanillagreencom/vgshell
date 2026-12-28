@@ -459,6 +459,9 @@ Item {
                     clear: { output: "SMOKE-1", x: 300, y: 0, width: 600, height: 160 } },
                 { tag: "orb-fits-a-narrow-side", width: 600, height: 600, output: "SMOKE-1", side: "left", wraps: true, icons: true,
                     box: { x: 120, y: 0, width: 450, height: 600 }, clear: null },
+                { tag: "stopped-account-fits-a-narrow-side", width: 600, height: 600, output: "SMOKE-1", side: "left", wraps: true,
+                    fault: { kind: "error", reason: "brain=harness-account-refused provider=claude position=0", category: "account" },
+                    box: { x: 120, y: 0, width: 450, height: 600 }, clear: null },
                 { tag: "orb-and-capsule-fit-a-narrow-right-side", width: 600, height: 600, output: "SMOKE-1", side: "right", wraps: true, icons: true,
                     box: { x: 30, y: 0, width: 450, height: 600 }, clear: null },
                 // Service.readConsoleBox can report these resized mapped
@@ -480,8 +483,9 @@ Item {
             service.focusedOutput = data.output;
             bubble.screen = { name: data.output };
             service.sessionState = Object.assign(JSON.parse(JSON.stringify(Session.initial())),
-                { gate: { kind: "up" }, conversation: { kind: "active", purpose: "conversation" },
-                    restart: data.tight ? { kind: "none" } : { kind: "restarted",
+                { gate: { kind: "up" }, fault: data.fault || { kind: "none" },
+                    conversation: data.fault ? { kind: "ended" } : { kind: "active", purpose: "conversation" },
+                    restart: data.fault || data.tight ? { kind: "none" } : { kind: "restarted",
                         category: data.restartCategory !== undefined ? data.restartCategory : "reply-cut" } });
             compare(bubble.hold, null);
             verify(bubble.shown, "the active conversation keeps the orb shown without a held request");
@@ -616,6 +620,10 @@ Item {
             if (data.wraps) {
                 const title = bubble.textItems.find(item => item.text === bubble.stateText);
                 verify(title !== undefined && title.lineCount > 1, "the narrow side wraps the actual fault title");
+            }
+            if (data.fault) {
+                const action = links().find(item => item.linked && item.reference.tab === "Settings/brain");
+                verify(action !== undefined && bubble.drawn(action) && action.height >= action.implicitHeight);
             }
 
             service.consoleBox = data.clear;

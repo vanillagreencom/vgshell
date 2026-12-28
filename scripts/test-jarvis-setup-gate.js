@@ -954,6 +954,8 @@ function verifyHomeSwitch(serviceSource) {
 // for none. An app is an account row of the helper's status: signIn is
 // whether Sign in serves its signed-out account.
 const MODEL = [
+    { name: "unread catalog", keys: [{ value: "present" }], apps: [], want: ["warning", undefined],
+        answer: { kind: "answered", causes: ["brain=key-models-unavailable"] } },
     { name: "key only before model discovery", keys: [{ value: "present" }], apps: [], answer: UNSELECTED, want: ["warning", undefined] },
     { name: "signed-in app before model discovery", keys: [], apps: [{ source: "cli", state: "signed-in" }], answer: UNSELECTED, want: ["warning", undefined] },
     { name: "verified app", keys: [], apps: [{ source: "cli", state: "verified" }], answer: UNSELECTED, want: ["warning", undefined] },
@@ -1004,6 +1006,11 @@ function verifyModelConsumers(gate, serviceSource, accountsSource) {
             const setupRow = settingsRows(settings.setupSections([{ name: "add-key" }, { name: "sign-in" }], judge.statusRows(manifest, values)))
                 .find(item => item.entry.key === "setupModel");
             assert.equal(setupRow.button === null ? undefined : setupRow.button.name, MODEL_TUI[row.want[1]], row.name + ": Settings link");
+            if (row.answer.causes?.includes("brain=key-models-unavailable")) {
+                const hint = settings.statusView(setupRow.entry, String).hint;
+                assert.match(hint, /could not choose a model/);
+                assert.deepEqual(settingLinks(hint), ["brain"]);
+            }
             // A signed-out app replaces the cause's hint with its own.
             if (row.answer === UNSELECTED) {
                 const unselected = readiness(gate, UNSELECTED).setupModel.hint;
@@ -3167,7 +3174,7 @@ const CONTROLS = [
     ["check failure hidden", 'if (check.kind === "failed") return', 'if (false) return'],
     ["microphone check hides a setup cause", "if (value.tone !== \"ok\" || check === null", "if (check === null", "voice setup cause survives microphone check"],
     ["silent check is ready", 'if (check.result === "silent") return { tone: "warning"', 'if (check.result === "silent") return { tone: "ok"'],
-    ["the AI model hint links the Settings field", "](page:vgs.jarvis/Settings/brain)", "]", "Setup AI model hint"],
+    ["the AI model hint links the Settings field", "[Provider and key](page:vgs.jarvis/Settings/brain)", "Provider and key", "Setup AI model hint"],
     ["present keys still offer Add key", 'var absent = keys !== undefined && keys.every(function (key) { return key.value === "absent"; });', 'var absent = keys !== undefined;'],
     ["a signed-in app still offers Add key", 'access.kind === "absent"', 'access.kind !== "checking"'],
     ["a signed-out cause offers Add key", 'cause === "brain=signed-out" ? "signIn" : ', "", "a signed-out AI model: setupModel"],

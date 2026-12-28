@@ -425,14 +425,13 @@ world(async () => {
         const judge = new Judge(directory, env);
         const found = store.discover();
         const before = [calls("cli-calls").length, calls("port-calls").length, calls("secret-calls").length];
-        // An Anthropic key runs the model of the settings; another key its
-        // row's own.
+        // Account resolution leaves the model for selection to decide.
         const keyring = found.find(item => item.source.reference?.account === "chosen label");
         assert.deepEqual(judge.resolve(keyring.id), { id: keyring.id, provider: "anthropic", label: "chosen label",
             source: keyring.source, model: "" });
         const other = found.find(item => item.source.reference?.account === "other");
         assert.deepEqual(judge.resolve(other.id), { id: other.id, provider: "openai", label: other.label,
-            source: other.source, model: "gpt-4.1-nano" });
+            source: other.source, model: "" });
         const local = store.account(PROVIDERS.find(row => row.id === "ollama"), "local", { kind: "found" },
             { kind: "local", origin: "http://127.0.0.1:11434" });
         assert.deepEqual(judge.resolve(local.id), { id: local.id, provider: "ollama", label: "local",
@@ -456,13 +455,9 @@ world(async () => {
             "resolution runs no vendor command, port read or key lookup");
     };
     resolution(Accounts);
-    for (const [name, needle, replacement] of [
-        ["resolve-unsupported", 'if (source.kind === "keyring" && !keyProvider(row)) return null;', ""],
-        ["resolve-key-list", ' || (source.kind === "keyring" && row.models !== undefined)', ""]]) {
-        await mutant("backend/Accounts.js", name, needle, replacement,
-            folder => resolution(require(path.join(folder, "backend/Accounts.js")).Accounts));
-        controls++;
-    }
+    await mutant("backend/Accounts.js", "resolve-unsupported", 'if (source.kind === "keyring" && !keyProvider(row)) return null;', "",
+        folder => resolution(require(path.join(folder, "backend/Accounts.js")).Accounts));
+    controls++;
     cases++;
     // An Anthropic key offers its row's own list, read with no command,
     // port or key lookup. Another key and a speech-only
@@ -754,10 +749,10 @@ world(async () => {
     };
     modelList(Accounts);
     for (const [file, name, needle, replacement] of [
-        ["backend/Accounts.js", "model-rule", 'if (!modelProvider(provider(resolved.provider))) return', "if (false) return"],
+        ["backend/Accounts.js", "model-rule", 'if (!modelProvider(row)) return', "if (false) return"],
         ["AccountProviders.js", "subscription-model", 'row.kind === "cli" || ', ""],
         ["AccountProviders.js", "local-model", 'row.kind === "local" || ', ""],
-        ["AccountProviders.js", "probe-model", '(row.probe !== undefined && row.probe.model !== "")', "row.probe !== undefined"],
+        ["AccountProviders.js", "probe-model", '(row.catalog === true || row.models !== undefined)', "row.probe !== undefined"],
         ["backend/Accounts.js", "list-accepted", 'usable.filter(item => accepted(resolve(item.id), item.state.kind).kind === "accepted");', "usable;"]]) {
         await mutant(file, name, needle, replacement, folder => modelList(judgeIn(folder)));
         controls++;

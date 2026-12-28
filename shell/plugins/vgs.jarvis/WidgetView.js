@@ -254,6 +254,12 @@ function faultKind(fault) {
 // the company of a refused key.
 function faultText(fault, engine, voice) {
     var kind = faultKind(fault);
+    var held = /^brain=harness-account-refused provider=claude position=(\d+)$/.exec(fault.reason);
+    if (kind === "account" && held !== null)
+        return Session.accountRefusal("Claude Code", Number(held[1]), "[AI model](page:vgs.jarvis/Settings/brain)");
+    if (kind === "brain" && fault.category === "model" && fault.reason === "brain=not-found status=404")
+        return { title: "The model is unavailable for this request",
+            action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings." };
     if (kind === "keyRefused") return keyRefusedText(voice);
     if (kind === "elevenlabs" && fault.category === "account") return { title: FAULT_TEXT.elevenlabs.title,
         action: "Check your key and credits under [API key](page:vgs.jarvis/Settings/voiceAccount)." };

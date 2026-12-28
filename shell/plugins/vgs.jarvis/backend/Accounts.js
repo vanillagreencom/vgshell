@@ -86,13 +86,22 @@ function signedOut(source, state) {
  * { kind: "refused", cause }.
  * A signed-out CLI account is refused signed-out; its provider row must be
  * one AccountProviders.modelProvider takes. An omitted MODEL offers a local
- * account in Settings. Selection supplies MODEL and readOffers' LISTED reply,
- * so only an explicitly chosen model the server offers can run.
+ * account in Settings. Selection supplies MODEL and LISTED, the answer of a
+ * local server's readOffers or a stored key's readKeyModel.
  */
 function accepted(resolved, state, model, listed = { kind: "none" }) {
     if (resolved === null) return { kind: "refused", cause: "account-unavailable" };
     if (signedOut(resolved.source, state)) return { kind: "refused", cause: "signed-out" };
-    if (!modelProvider(provider(resolved.provider))) return { kind: "refused", cause: "model-required" };
+    const row = provider(resolved.provider);
+    if (!modelProvider(row)) return { kind: "refused", cause: "model-required" };
+    if (row.catalog && model !== undefined) {
+        // OpenRouter accepts routing suffixes that its catalog never lists.
+        // https://openrouter.ai/docs/guides/routing/model-variants/overview
+        if (model !== "") return { kind: "accepted", account: { ...resolved, model } };
+        if (listed.kind === "none") return { kind: "refused", cause: "key-models-reading", list: resolved.id, catalog: true };
+        if (listed.kind === "chosen") return { kind: "accepted", account: { ...resolved, model: listed.model } };
+        return { kind: "refused", cause: "key-models-unavailable" };
+    }
     if (resolved.source.kind === "local" && model !== undefined) {
         if (model === "") return { kind: "refused", cause: "model-required" };
         if (listed.kind === "none") return { kind: "refused", cause: "models-reading", list: resolved.id };
@@ -674,10 +683,8 @@ class Accounts {
 
     /**
      * The saved Brain account id's account among keyring references, local
-     * servers and subscription directories, with the model it names: its
-     * row's probe.model, "" for a row without one. A key whose row
-     * lists its models and a subscription name none, "": the engine runs
-     * the model and effort of the settings, "" for a program's own default.
+     * servers and subscription directories. The model starts unset;
+     * accepted() supplies it when this account needs a catalog.
      * Whether the engine runs it is accepted()'s. It runs no vendor command
      * and reads no port, so it proves neither login nor a listening server;
      * choose() runs a subscription's status command. A reference to an
@@ -696,8 +703,7 @@ class Accounts {
             for (const { row, label, source } of rows) {
                 if (this.account(row, label, { kind: "found" }, source).id !== id) continue;
                 if (source.kind === "keyring" && !keyProvider(row)) return null;
-                return { id, provider: row.id, label, source,
-                    model: row.probe === undefined || (source.kind === "keyring" && row.models !== undefined) ? "" : row.probe.model };
+                return { id, provider: row.id, label, source, model: "" };
             }
             for (const candidate of candidates) {
                 if (identity("cli", [candidate.provider, candidate.directory]) !== id) continue;
@@ -717,9 +723,8 @@ class Accounts {
      * bound, and refused pi-update below the Pi brain's floor; a version it
      * cannot read leaves the turn to report its own failure, as a status
      * command's timeout does. No other account runs a command or reads a
-     * port here. A local account needs the selected model and readOffers'
-     * answer. Without that answer it asks the engine to read this account's
-     * list; only a model the answer names is accepted.
+     * port here. A local account or an unset key model asks the engine
+     * for its model list answer before it can run.
      */
     choose(id, model = "", listed = { kind: "none" }) {
         const resolved = this.resolve(id);
@@ -784,10 +789,10 @@ class Accounts {
      * One minimal inference request, after the user's explicit Verify. An API
      * or local route sends one non-streaming HTTP request through the outbound
      * door, a stored key with no REQUESTEDMODEL after reading its test model
-     * from the provider's list (testModel), both under one deadline. A
+     * from the provider's list (listedModel), both under one deadline. A
      * subscription never takes that route: its vendor program owns the
      * login, so the mediated harness handoff runs it, and Claude Code and Codex each have
-     * one. Every route passes the same pass the same release and pre-transfer audit record.
+     * one. Every route passes the same release and pre-transfer audit record.
      */
     async inference(account, requestedModel = "") {
         const row = provider(account.provider);
@@ -825,7 +830,7 @@ class Accounts {
         if (!row.probe) fail("verify=speech-inference-unavailable");
         const ref = account.source.kind === "keyring" ? account.source.reference : null;
         const signal = AbortSignal.timeout(PROBE_MS);
-        const model = modelOf(requestedModel) || (ref === null ? "" : await this.testModel(account, row, signal));
+        const model = modelOf(requestedModel) || (ref === null ? "" : await this.listedModel(account, row, signal));
         const limit = ref === null ? 1 : PROBE_TOKENS;
         if (row.probe.driver !== "llama" && !model) fail("verify=model-required");
         let body;
@@ -890,11 +895,10 @@ class Accounts {
     }
 
     /**
-     * The model a stored key's Check asks: the newest member of its row's
-     * test family among the models the provider lists for the key. The id
-     * alone orders them, since Cerebras documents created as 0.
+     * The newest member of a stored key's model family. The id orders the
+     * family since Cerebras documents created as 0.
      */
-    async testModel(account, row, signal) {
+    async listedModel(account, row, signal, release) {
         let models;
         await this.exchange(account, row, row.probe.list, { method: "GET", signal }, "", async response => {
             // A 404 here says nothing of the test model, and a 403 nothing of
@@ -902,23 +906,43 @@ class Accounts {
             if (!response.ok) fail("verify=" + ([403, 404].includes(response.status) ? "list-http-" : "http-") + response.status);
             const value = await this.reply(response, "verify", MAX_LIST_BYTES);
             if (!Array.isArray(value?.data) || value.data.some(model => typeof model?.id !== "string")) fail("verify=list-shape");
-            // Gemini lists models/ID and documents ID for a request.
-            models = value.data.map(model => row.probe.family.exec(model.id.replace(/^models\//, ""))).filter(match => match !== null);
+            // Gemini lists models/ID and documents ID for a chat request.
+            models = value.data.map(model => row.probe.family.exec(row.id === "gemini" ? model.id.replace(/^models\//, "") : model.id))
+                .filter(match => match !== null && Harness.isModel(match[0]));
             return true;
-        });
+        }, release);
         // Numeric collation puts 5.10 above 5.4, and latest above a number.
         models.sort((left, right) => right[1].localeCompare(left[1], "en", { numeric: true }) || (left[0] < right[0] ? -1 : 1));
         if (models.length === 0) fail("verify=model-unavailable");
         return models[0][0];
     }
 
+    async readKeyModel(id, stop, writer) {
+        try {
+            const resolved = this.resolve(id);
+            if (resolved === null) return { kind: "failed", cause: "account-unavailable" };
+            const account = { ...resolved, state: { operation: ++this.operation } };
+            const signal = AbortSignal.any([stop, AbortSignal.timeout(PROBE_MS)]);
+            const model = await this.listedModel(account, provider(resolved.provider), signal, { confirmed: "none", writer });
+            return { kind: "chosen", model };
+        } catch (error) {
+            // Only fixed causes and the numeric status may reach the daemon log.
+            const message = error.message;
+            if (/^jarvis-keys: /.test(message)) return { kind: "failed", cause: "key-unavailable" };
+            if (/^jarvis: net=/.test(message)) return { kind: "failed", cause: "network" };
+            if (!/^jarvis-accounts: /.test(message)) throw error;
+            const cause = /^jarvis-accounts: verify=(audit-unavailable|release-refused|model-unavailable|(?:list-)?http-\d{3})$/.exec(message);
+            return { kind: "failed", cause: cause?.[1] ?? "list-unreadable" };
+        }
+    }
+
     /**
-     * One audited request of ACCOUNT's Verify to PATH at its own origin, a
+     * One audited request to PATH at ACCOUNT's own origin, a
      * stored key attached to its stored origin alone. read(response, usage)
      * judges the answer while the door is open; the door closes and the key
      * bytes are cleared however it ends.
      */
-    async exchange(account, row, path, { method, signal }, content, read) {
+    async exchange(account, row, path, { method, signal }, content, read, { confirmed, writer } = {}) {
         const ref = account.source.kind === "keyring" ? account.source.reference : null;
         const target = Net.endpoint((ref === null ? account.source.origin : ref.origin) + path);
         return this.released(account, row.id, target.origin, content, async ({ selected, item, grants, start, usage }) => {
@@ -942,11 +966,11 @@ class Accounts {
                 door.close();
                 keyBytes?.fill(0);
             }
-        });
+        }, confirmed, writer);
     }
 
     /**
-     * The one release and audit owner of a Verify probe or local catalog.
+     * The one release and audit owner of a Verify probe or model catalog.
      * A catalog sends no content and needs no explicit transfer grant. The fixed
      * command-labelled content passes Policy.release for the account's
      * recipient set under the user's Verify grant. transfer({selected, item,
@@ -959,8 +983,8 @@ class Accounts {
             profile: "standard", cloudVision: "never",
             brain: { kind: "network", provider: providerId, account: account.id, origin },
             speech: [{ kind: "local", provider: "verification-result", account: account.id }] });
-        const item = Policy.item(content, ["command"]);
-        // Verify has the user's explicit consent. A local catalog has none.
+        const item = Policy.item(content, [content === "" ? "desktop" : "command"]);
+        // Verify has the user's explicit consent. A catalog sends no content.
         const grants = [{ recipients: selected, labels: ["command"] }];
         if (confirmed !== "physical") grants.length = 0;
         const decision = Policy.release(item, selected, grants);
@@ -1052,7 +1076,7 @@ class Accounts {
             const check = checks.kind !== "read" ? { kind: "unreadable" }
                 : checks.checks.get(this.secrets.identity(reference)) || { kind: "none" };
             return { id: item.id, label: labels.get(item), name: item.label, provider: item.provider, providerLabel: row.label, own: this.secrets.isOwn(reference),
-                presence, checkable: row.probe !== undefined && row.probe.model !== "", check };
+                presence, checkable: row.kind === "key" && modelProvider(row), check };
         });
         const apps = this.accounts.map((item, index) => item.source.kind === "keyring" ? null : { ...accounts[index], id: item.id })
             .filter(item => item !== null);
