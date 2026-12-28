@@ -2009,7 +2009,7 @@ NETWORK_CONTROLS = {
     "wired": (
         CallArgument("Widget.qml", "BarWidget", "toggle", "shell.surfaces.toggle", None, "root",
                      in_function=True, argument_index=2, first_argument="panel"),
-        Binding("NetworkBody.qml", "Label", "visible", 'parent.detailState !== "ready"', parent_binding="detailState"),
+        Binding("NetworkBody.qml", "Callout", "visible", 'parent.detailState !== "ready"', parent_binding="detailState"),
     ),
     "details": (
         AddBinding("NetworkBody.qml", "Column", "spacing", "60", "width", "wifiEntry"),

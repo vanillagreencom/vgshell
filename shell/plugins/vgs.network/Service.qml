@@ -122,6 +122,14 @@ Item {
     readonly property int leaseCount: Object.keys(leases).length
     readonly property bool portalAvailable: portalConnectionKey !== "" && (state === "portal" || (state === "limited" && portalRemembered))
     readonly property bool nmcliPresent: shell !== null && shell.requirements.missing.indexOf("nmcli") === -1
+    readonly property string routerLink: leaseCount > 0 && nmcliPresent && access === "allowed" && Logic.writable(state)
+        && wifiDevice?.nmManaged && !hotspotRadioHeld && hotspotPending === "" && operation === null
+        && wifiRows.filter(row => row.connected).length === 1 ? portalConnectionKey : ""
+    property int routerGeneration: 0
+    property var routerOffer: null
+    property var routerRequest: null
+    property string routerReadProblem: ""
+    readonly property bool routerBusy: routerRequest !== null && !["discover", "profile"].includes(routerRequest.phase)
     readonly property var dnsSteps: shell === null ? ({}) : shell.system.state
     readonly property var dns: dnsReading()
 
@@ -160,8 +168,9 @@ Item {
         wifi: wifiRows, ethernet: wiredRows, wifiEnabled: Networking.wifiEnabled,
         wifiHardwareEnabled: Networking.wifiHardwareEnabled, hasWifi: wifiDevice !== null,
         wifiAutoconnect: wifiDevice ? wifiDevice.autoconnect : false, wifiInterface: wifiDevice ? wifiDevice.name : "",
-        writable: Logic.writable(state), portalAvailable: portalAvailable,
-        action: action, prompt: prompt, problem: problem || connectivityProblem, details: detailBook.readings, dns: dns,
+        writable: Logic.writable(state) && !routerBusy, portalAvailable: portalAvailable,
+        routerAvailable: routerOffer !== null, routerReady: routerRequest === null,
+        action: action, prompt: prompt, problem: problem || routerReadProblem || connectivityProblem, details: detailBook.readings, dns: dns,
         hotspot: hotspot, hotspotOwnsRadio: hotspotRadioHeld })
 
     // nmcli waits for a fresh result; only its current link may publish.
@@ -280,7 +289,71 @@ Item {
             || root.connectivityProblem !== "" || ["portal", "limited"].includes(root.state) || root.leaseCount > 0)
             && Networking.canCheckConnectivity && Networking.connectivityCheckEnabled
             && root.access !== "denied" && root.nmcliPresent
-        onTriggered: root.checkConnectivity()
+        onTriggered: {
+            root.checkConnectivity();
+            root.checkRouter();
+        }
+    }
+
+    // A link that ends and returns can have the same name. Invalidate by
+    // generation, including on the last close, even with checks disabled.
+    onRouterLinkChanged: {
+        routerGeneration++;
+        routerOffer = null;
+        routerReadProblem = "";
+        Qt.callLater(root.checkRouter);
+    }
+    function checkRouter() {
+        if (routerLink === "" || routerRequest !== null) return;
+        routerRequest = Logic.routerRequest(wifiDevice.name, routerGeneration, null);
+        runRouter();
+    }
+    function useRouter() {
+        if (routerRequest !== null) return "busy";
+        if (routerLink === "" || routerOffer === null) return "refused: router=unavailable";
+        problem = "";
+        routerRequest = Logic.routerRequest(wifiDevice.name, routerGeneration, routerOffer);
+        routerOffer = null;
+        runRouter();
+        return "ok";
+    }
+    function runRouter() {
+        routerProcess.command = routerRequest.argv;
+        routerProcess.exitCode = -1;
+        routerProcess.running = true;
+    }
+    function finishRouter(code, text) {
+        const request = routerRequest;
+        const next = Logic.routerStep(request, code, text, routerGeneration);
+        if (next.argv) {
+            routerRequest = next;
+            runRouter();
+            return;
+        }
+        routerOffer = next.phase === "offer" ? next.lease : null;
+        routerRequest = null;
+        routerReadProblem = next.phase === "read-failed" ? "The network routes could not be read." : "";
+        if (next.phase === "applied") {
+            // A probe from before the route cannot answer for the new path.
+            connectivityGeneration++;
+            checkConnectivity();
+        } else if (next.phase === "failed" || next.phase === "restore-failed") {
+            problem = next.phase === "failed" ? "The router could not be used." :
+                "The router change failed. Reconnect to restore your network settings.";
+        }
+        if (request.generation !== routerGeneration) Qt.callLater(root.checkRouter);
+    }
+    Process {
+        id: routerProcess
+        property int exitCode: -1
+        environment: ({ LC_ALL: "C" })
+        stdout: StdioCollector { id: routerText; waitForEnd: true }
+        stderr: StdioCollector { waitForEnd: true }
+        // A failed start has no exited signal. Advance only once the process
+        // is idle, even when the view closed during a write.
+        // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process
+        onExited: (code, status) => exitCode = status === 0 ? code : -1
+        onRunningChanged: if (!running && root.routerRequest !== null) root.finishRouter(exitCode, routerText.text)
     }
 
     function publish() {
@@ -421,7 +494,7 @@ Item {
 
     function startJoin(request, feed, done) {
         if (!Logic.writable(state)) return "refused: network=" + state;
-        if (operation !== null || joinHelper.running || hotspotPending !== "" || hotspotRadioHeld) return "busy";
+        if (operation !== null || joinHelper.running || hotspotPending !== "" || hotspotRadioHeld || routerBusy) return "busy";
         if (!nmcliPresent || wifiDevice === null || request.interface !== wifiDevice.name || !Networking.wifiEnabled) return "refused: device=unavailable";
         prompt = null;
         problem = "";
@@ -490,7 +563,7 @@ Item {
 
     function startHotspot(kind, owner, feed) {
         if (shell === null || !["configure", "start", "stop"].includes(kind)) return "unavailable";
-        if (hotspot.pending !== "" || operation !== null) return "busy";
+        if (hotspot.pending !== "" || operation !== null || routerBusy) return "busy";
         if (kind === "stop") {
             if (hotspot.state !== "active" && hotspot.state !== "connecting") return "unavailable";
         } else if (hotspot.state !== "inactive" || hotspot.disabledReason !== "" || hotspotDevice === null ||
@@ -737,10 +810,11 @@ Item {
     function act(arg) {
         const request = JSON.parse(arg);
         if (request.kind === "sign-in") return openPortal();
-        if (request.kind === "check-connectivity") { checkConnectivity(); return "ok"; }
+        if (request.kind === "check-connectivity") { checkConnectivity(); checkRouter(); return "ok"; }
+        if (request.kind === "use-router") return useRouter();
         if (request.kind === "cancel") { prompt = null; problem = ""; return "ok"; }
         if (!Logic.writable(state)) return "refused: network=" + state;
-        if ((operation !== null && operation.kind === "join") || hotspotPending !== "") return "busy";
+        if ((operation !== null && operation.kind === "join") || hotspotPending !== "" || routerBusy) return "busy";
         if (request.kind === "radio") {
             if (Networking.wifiEnabled) {
                 prompt = null;
@@ -802,6 +876,7 @@ Item {
         shell.system.refresh();
         refreshHotspot();
         checkConnectivity();
+        checkRouter();
         if (!serviceProbe.running && shell.requirements.missing.indexOf("systemctl") === -1) serviceProbe.running = true;
         if (!nmcliPresent) access = "unavailable";
         else if (!permissions.running) permissions.running = true;

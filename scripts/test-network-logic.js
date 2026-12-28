@@ -391,6 +391,111 @@ const adapterGuard = "joinTarget !== undefined && joinInterface !== network.wifi
 assert.equal(body.split(adapterGuard).length - 1, 1);
 assert.throws(() => joinAdapterSuite(body.replace(adapterGuard, "joinLoader.item !== null && joinLoader.item.interfaceName !== network.wifiInterface")));
 console.log("network-logic: control=adapter binding delivered before close red");
+function initialFocusSuite(source) {
+    const binding = source.match(/readonly property Item initialFocus: ([^]*?)\n    readonly property string promptName:/);
+    assert.ok(binding);
+    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotName", "radio", "list", "root",
+        "return " + binding[1]);
+    const password = {}, hotspotName = { visible: true, enabled: true }, radio = { visible: true, enabled: true };
+    const list = { visible: true, enabled: true }, root = {};
+    for (const [name, expanded, prompting, showHotspot, wifi, networks, expected] of [
+        ["Settings starts on Wi-Fi", true, false, false, radio, list, radio],
+        ["the flyout starts on its list", false, false, false, radio, list, list],
+        ["hidden Wi-Fi switch", true, false, false, { visible: false, enabled: true }, list, list],
+        ["disabled Wi-Fi switch", true, false, false, { visible: true, enabled: false }, list, list],
+        ["no switch or list", true, false, false, { visible: false, enabled: false }, { visible: false, enabled: true }, root],
+        ["hotspot setup", true, false, true, radio, list, hotspotName],
+        ["the password prompt takes priority", true, true, true, radio, list, password]
+    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotName, wifi, networks, root), expected, name);
+}
+initialFocusSuite(body);
+assert.throws(() => initialFocusSuite(body.replace("expanded && radio.visible && radio.enabled", "false")));
+function routerSuite(logic) {
+    const uuid = "f335780d-aa58-419e-89ac-2ec0bc473ed9";
+    const devices = ["nmcli", "-t", "-f",
+        "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-PATH,GENERAL.CON-UUID,IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,DHCP4.OPTION",
+        "device", "show"];
+    const profile = ["nmcli", "-t", "-f", "ipv4.never-default,ipv4.ignore-auto-routes", "connection", "show", "uuid", uuid];
+    const allowed = "ipv4.never-default:no\nipv4.ignore-auto-routes:no\n";
+    const modify = ["nmcli", "device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"];
+    const restore = ["nmcli", "device", "reapply", "wlan0"];
+    // The internal DHCP client prints option 121 as pairs, with option 3
+    // still in the lease. The next hop need not be the advertised router.
+    const hotel = [
+        "GENERAL.DEVICE:wlan0", "GENERAL.TYPE:wifi", "GENERAL.STATE:100 (connected)",
+        "GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/17", "GENERAL.CON-UUID:" + uuid,
+        "IP4.ADDRESS[1]:10.110.0.73/24", "IP4.GATEWAY:",
+        "IP4.ROUTE[1]:dst = 10.110.0.0/24, nh = 0.0.0.0, mt = 600",
+        "IP4.ROUTE[2]:dst = 192.0.2.0/24, nh = 10.110.0.2, mt = 600",
+        "DHCP4.OPTION[1]:expiry = 1798000000", "DHCP4.OPTION[2]:ip_address = 10.110.0.73",
+        "DHCP4.OPTION[3]:rfc3442_classless_static_routes = 192.0.2.0/24 10.110.0.2 198.51.100.0/24 10.110.0.2",
+        "DHCP4.OPTION[4]:routers = 10.110.0.1", "DHCP4.OPTION[5]:vendor_encapsulated_options = 01\\:02",
+        "GENERAL.DEVICE:tun0", "GENERAL.TYPE:tun", "GENERAL.STATE:100 (connected)",
+        "GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/18", "GENERAL.CON-UUID:72238f35-f325-4209-9620-8044f4085423",
+        "IP4.ADDRESS[1]:192.0.2.3/32", "IP4.GATEWAY:", ""
+    ].join("\n");
+    const installed = hotel.replace("IP4.GATEWAY:", "IP4.GATEWAY:10.110.0.1")
+        .replace("DHCP4.OPTION[1]:", "IP4.ROUTE[3]:dst = 0.0.0.0/0, nh = 10.110.0.1, mt = 600\nDHCP4.OPTION[1]:");
+    const step = (request, text, code = 0, generation = 1) => logic.routerStep(request, code, text, generation);
+    const argv = request => Array.from(request.argv);
+    const discover = logic.routerRequest("wlan0", 1, null);
+    assert.deepEqual(argv(discover), devices);
+    for (const [name, reply] of [
+        ["no router", hotel.replace("routers = 10.110.0.1", "requested_routers = 1")],
+        ["no classless routes", hotel.replace("rfc3442_classless_static_routes", "requested_rfc3442_classless_static_routes")],
+        ["already used", installed],
+        ["default in the second pair", hotel.replace("198.51.100.0/24", "0.0.0.0/0")],
+        ["incomplete pair", hotel.replace("198.51.100.0/24 10.110.0.2", "198.51.100.0/24")],
+        ["invalid prefix", hotel.replace("198.51.100.0/24", "198.51.100.0/33")],
+        ["no address", hotel.replace("IP4.ADDRESS[1]:10.110.0.73/24", "")],
+        ["multiple addresses", hotel.replace("IP4.GATEWAY:", "IP4.ADDRESS[2]:10.110.0.74/24\nIP4.GATEWAY:")],
+        ["unconnected", hotel.replace("100 (connected)", "30 (disconnected)")],
+        ["absent activation", hotel.replace("ActiveConnection/17", "")],
+        ["missing profile", hotel.replace(uuid, "")],
+        ["incomplete device", hotel.replace("IP4.GATEWAY:", "")],
+        ["duplicate option", hotel.replace("vendor_encapsulated_options = 01\\:02", "routers = 10.110.0.1")],
+        ["other gateway", hotel + "IP4.GATEWAY:192.0.2.4\n"],
+        ["tunnel default without gateway", hotel + "IP4.ROUTE[1]:dst = 0.0.0.0/0, nh = 0.0.0.0, mt = 50\n"],
+        ["unknown route", hotel + "IP4.ROUTE[1]:unknown\n"],
+        ["missing route", hotel.replace("IP4.ROUTE[2]", "IP4.ROUTE[3]")],
+        ...["10.110.0.1 10.110.0.2", "10.110.0.0", "10.110.0.73", "10.110.0.255", "10.111.0.1", "10.110.0.01",
+            "10.110.0.256", "10.110.0.1;other", "10.110.0.1/24"].map(value => [value, hotel.replace("routers = 10.110.0.1", "routers = " + value)])
+    ]) assert.equal(step(discover, reply).phase, "none", name);
+    const inspect = step(discover, hotel);
+    assert.deepEqual(argv(inspect), profile);
+    for (const reply of ["", allowed.replace("never-default:no", "never-default:yes"), allowed.replace("auto-routes:no", "auto-routes:yes")])
+        assert.equal(step(inspect, reply).phase, "none");
+    assert.equal(step(discover, hotel, 1).phase, "read-failed");
+    assert.equal(step(inspect, allowed, 1).phase, "read-failed");
+    assert.equal(step(discover, hotel, 0, 2).phase, "none");
+    assert.equal(step(inspect, allowed, 0, 2).phase, "none");
+    const offered = step(inspect, allowed);
+    assert.equal(offered.phase, "offer");
+    const confirm = logic.routerRequest("wlan0", 1, offered.lease);
+    assert.deepEqual(argv(confirm), profile);
+    assert.equal(step(confirm, allowed, 1).phase, "failed");
+    const recheck = step(confirm, allowed);
+    assert.deepEqual(argv(recheck), devices);
+    const switched = hotel.replace("ActiveConnection/17", "ActiveConnection/19");
+    const renewed = hotel.replace("1798000000", "1798003600");
+    for (const reply of [switched, renewed, hotel.replaceAll("10.110.0.73", "10.110.0.74"), hotel.replace("routers = 10.110.0.1", "routers = 10.110.0.2"), installed])
+        assert.equal(step(recheck, reply).phase, "failed");
+    assert.equal(step(recheck, hotel, 0, 2).phase, "failed");
+    const writing = step(recheck, hotel);
+    assert.deepEqual(argv(writing), modify);
+    const verify = step(writing, "");
+    assert.deepEqual(argv(verify), devices);
+    assert.equal(step(verify, installed).phase, "applied");
+    for (const change of [
+        step(writing, "", 1), step(writing, "", 0, 2), step(verify, installed, 1), step(verify, installed, 0, 2), step(verify, hotel),
+        step(verify, installed.replace("ActiveConnection/17", "ActiveConnection/19")),
+        step(verify, installed.replace("1798000000", "1798003600")), step(verify, installed.replace("nh = 10.110.0.1", "nh = 10.110.0.2"))
+    ]) {
+        assert.deepEqual(argv(change), restore);
+        assert.equal(step(change, "", 0, 2).phase, "failed");
+        assert.equal(step(change, "", 1).phase, "restore-failed");
+    }
+}
 function detailsSuite(logic) {
     const plain = value => JSON.parse(JSON.stringify(value));
     // Every field `nmcli -t device show` prints for a joined Wi-Fi device,
@@ -621,6 +726,7 @@ function suite(logic) {
     assert.equal(logic.summary({ state: "offline", wifi: [], ethernet: [{ name: "enp11s0", state: "no-cable" }] }), logic.stateText("offline"));
     assert.equal(logic.summary({ state: "limited", wifi, ethernet }), logic.stateText("limited"));
     detailsSuite(logic);
+    routerSuite(logic);
 }
 suite(load(file, commons));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "network-logic-"));
@@ -645,6 +751,7 @@ try {
         ["operation recovery", 'return "terminal";', 'return "pending";'],
         ["share requires a saved profile", '!!row.known && (supportsPsk', 'true && (supportsPsk'],
         ["details fields under their own labels", 'entry.field.test(columns[0])', 'true'],
+        ["a changed Wi-Fi activation is taken back", 'after && after.identity === lease.identity', 'after'],
         ["a request during another read waits", 'book.queue.concat([name])', 'book.running === null ? book.queue.concat([name]) : book.queue'],
         ["an earlier connection's answer is dropped", '{ name: run.name, link: "" } : run', 'run : run'],
         ["a changed link drops its addresses", '.filter(name => book.readings[name].link === linkOf(links, name))', ''],

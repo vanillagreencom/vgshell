@@ -105,7 +105,12 @@ FocusScope {
     // binding has followed `prompting`.
     readonly property string shownPrompt: prompting ? promptKey : ""
     onShownPromptChanged: if (shownPrompt !== "") Qt.callLater(() => { if (root.prompting) prompt.takeFocus(); })
-    readonly property Item initialFocus: prompting ? password : showHotspot && hotspotName.visible && hotspotName.enabled ? hotspotName : list
+    // ScrollArea.revealFocus brings the initial control into view. In
+    // Settings the Wi-Fi switch sits just below the connection notice.
+    readonly property Item initialFocus: prompting ? password
+        : showHotspot && hotspotName.visible && hotspotName.enabled ? hotspotName
+        : expanded && radio.visible && radio.enabled ? radio
+        : list.visible && list.enabled ? list : root
     readonly property string promptName: network.prompt === null || !network.prompt ? "" : network.prompt.name
     property Pane promptPane: null
     readonly property Item promptHost: promptPane === null ? root : promptPane
@@ -378,13 +383,12 @@ FocusScope {
                 }
             }
         }
-        Label {
+        Callout {
+            objectName: "network-addresses-failed"
             width: parent.width
             visible: parent.detailState === "failed"
-            role: "hint"
-            color: Theme.color.danger
+            tone: "danger"
             text: "The network addresses could not be read."
-            wrapMode: Text.Wrap
         }
     }
 
@@ -574,6 +578,16 @@ FocusScope {
             }
         }
         Callout {
+            objectName: "network-router"
+            width: parent.width
+            visible: !!root.network.routerAvailable
+            tone: "warning"
+            text: visible ? "You can’t get online because this network’s router was ignored." : ""
+            linkText: visible ? "Use router" : ""
+            enabled: !!root.network.routerReady
+            onActivated: root.action("use-router", null)
+        }
+        Callout {
             objectName: "network-problem"
             width: parent.width
             visible: text !== "" && !root.prompting
@@ -596,6 +610,7 @@ FocusScope {
             inline: true
             hint: root.network.wifiHardwareEnabled === false ? "The hardware switch blocks Wi-Fi." : ""
             control: Switch {
+                id: radio
                 objectName: "network-radio"
                 size: "sm"
                 checked: !!root.network.wifiEnabled

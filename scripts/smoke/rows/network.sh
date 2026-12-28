@@ -226,6 +226,7 @@ net_hotspot_restore() {
 
 net_release_inputs() {
   local status=0 name remaining=()
+  touch "$devices_dir/network-route-release" || status=1
   rm -f -- "$net_hold" "$net_connectivity_dir/active" "$net_connectivity_dir/hold" || status=1
   net_hotspot_restore || status=1
   if [[ $net_portal_reply_active == true ]]; then
@@ -568,6 +569,32 @@ net_tab_to_body() {
   done
   return 1
 }
+# The enabled hotspot controls between Wi-Fi and the list vary with setup.
+net_list_stop() {
+  local at
+  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
+  if [[ $at == '["TextField",'* ]]; then
+    net_hotspot_view window TextField name activeFocus
+  else
+    printf '%s\n' "$at"
+  fi
+}
+net_tab_to_list() {
+  local at before stop poll
+  at="$(net_list_stop)" || return 1
+  for ((stop = 0; stop < 8; stop++)); do
+    [[ $at == '["QQuickFocusScope",'* ]] && return 0
+    before="$at"
+    type_keys -k Tab || return 1
+    for ((poll = 0; poll < 10; poll++)); do
+      at="$(net_list_stop)" || return 1
+      [[ $at != "$before" ]] && break
+      sleep 0.1
+    done
+    [[ $at != "$before" ]] || return 1
+  done
+  [[ $at == '["QQuickFocusScope",'* ]]
+}
 # A short nested System window gives the prompt a page that really scrolls,
 # even when hiding the list's reason line lets the normal window fit it.
 net_follow_size() { window_of 'System Settings' size | py_reply 'import json,sys; s=sys.stdin.read().strip(); r=json.loads(s) if s.startswith("[") else []; print(json.dumps(r[0]) if r else "unreadable")'; }
@@ -601,6 +628,9 @@ net_dialog_follows() {
 net_replies_active=true
 net_unit $'LoadState=loaded\nActiveState=active'
 net_permission yes
+net_route_argv=(-t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-PATH,GENERAL.CON-UUID,IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,DHCP4.OPTION device show)
+net_route_reply() { device_reply nmcli 0 "$1" "${net_route_argv[@]}"; }
+net_route_reply ""
 source "$repo/scripts/smoke/network-dns.sh"
 net_dns_fixture_active=true
 network_dns_setup
@@ -1347,6 +1377,8 @@ type_keys Network
 expect_poll "the keyboard search names Network" '"Network"' ipc smoke readDescendant window vgs.system Sidebar query
 type_keys -k Return
 expect_poll "Enter focuses Network in System" true ipc smoke activeFocusWithin window vgs.network NetworkBody
+expect_poll "Settings starts on the Wi-Fi switch" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio activeFocus
+net_tab_to_list || { fail "Tab did not reach the Wi-Fi list"; return 1; }
 type_keys -k Return
 expect_poll "Enter starts the saved profile" connect net_action
 expect "an unrelated network failure is ignored" ok ipc smoke networkBackgroundFailure true
@@ -1727,6 +1759,19 @@ expect_poll "the flyout motion returns after the close-frame check" 100 ipc smok
 device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nIP4.ADDRESS[1]:192.0.2.10/24' -t device show enp10s0
 net_details_layout "Details"
 expect "Details expands with a stable layout" steady printf '%s\n' "$net_layout"
+device_reply nmcli 1 "" -t device show enp10s0
+expect "System opens the failed address read" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+expect_poll "the pane is mounted for the failed read" shown net_shown window
+expect "the device scrolls into view for the failed read" scrolled net_reveal
+click_in "window:System Settings" window vgs.network NavigationRow enp10s0 || fail "the failed read's device did not open"
+expect_poll "the Ethernet address read failed" failed net_detail_state enp10s0
+net_failed_addresses() {
+  ipc smoke itemValues window vgs.network Callout objectName,visible | py_reply 'import json,sys; print(any(r["visible"] and r["objectName"] == "network-addresses-failed" for r in json.load(sys.stdin)))'
+}
+expect_poll "the failed read draws a notice" True net_failed_addresses
+expect "System closes the failed read" ok ipc shell hide window vgs.system
+expect_poll "the failed read's pane is gone" hidden net_shown window
+device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nIP4.ADDRESS[1]:192.0.2.10/24' -t device show enp10s0
 # net_activate: the mock activates the saved profile at once, with the
 # activation drop-active ends; its ActivateConnection holds a profile with
 # no password in Connecting.
@@ -1756,6 +1801,122 @@ expect_poll "the dropdown's card lands on the tall details" false ipc smoke read
 expect "the whole row of the chosen network stands in the dropdown's view" whole net_row_shown panel 'VGS Smoke Wi-Fi'
 expect "the tall details' dropdown closes" ok ipc shell hide panel vgs.network
 expect_poll "the tall details' dropdown is gone" hidden net_shown panel
+
+# The nmcli stand-in holds the write after recording its argv. The row
+# changes the reply to the subsequent device read before releasing it.
+net_route_uuid=f335780d-aa58-419e-89ac-2ec0bc473ed9
+net_route_lease="GENERAL.DEVICE:wlan0
+GENERAL.TYPE:wifi
+GENERAL.STATE:100 (connected)
+GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/17
+GENERAL.CON-UUID:$net_route_uuid
+IP4.ADDRESS[1]:10.110.0.73/24
+IP4.GATEWAY:
+IP4.ROUTE[1]:dst = 10.110.0.0/24, nh = 0.0.0.0, mt = 600
+IP4.ROUTE[2]:dst = 192.0.2.0/24, nh = 10.110.0.2, mt = 600
+DHCP4.OPTION[1]:expiry = 1798000000
+DHCP4.OPTION[2]:ip_address = 10.110.0.73
+DHCP4.OPTION[3]:rfc3442_classless_static_routes = 192.0.2.0/24 10.110.0.2
+DHCP4.OPTION[4]:routers = 10.110.0.1
+GENERAL.DEVICE:enp10s0
+GENERAL.TYPE:ethernet
+GENERAL.STATE:100 (connected)
+GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/18
+GENERAL.CON-UUID:72238f35-f325-4209-9620-8044f4085423
+IP4.ADDRESS[1]:192.0.2.10/24
+IP4.GATEWAY:
+GENERAL.DEVICE:enp11s0
+GENERAL.TYPE:ethernet
+GENERAL.STATE:20 (unavailable)
+GENERAL.CON-PATH:
+GENERAL.CON-UUID:"
+net_route_after="${net_route_lease/IP4.GATEWAY:/IP4.GATEWAY:10.110.0.1}"
+net_route_after="${net_route_after%%DHCP4.*}IP4.ROUTE[3]:dst = 0.0.0.0/0, nh = 10.110.0.1, mt = 600
+DHCP4.${net_route_after#*DHCP4.}"
+net_route_modify=(device modify wlan0 +ipv4.routes '0.0.0.0/0 10.110.0.1')
+device_reply nmcli 0 $'ipv4.never-default:no\nipv4.ignore-auto-routes:no' -t -f ipv4.never-default,ipv4.ignore-auto-routes connection show uuid "$net_route_uuid"
+net_route_offer() { ipc smoke readMatchingDescendant panel vgs.network Callout objectName network-router "$1"; }
+net_route_ready() { net_snapshot | py_reply 'import json,sys; print(json.load(sys.stdin)["network"]["routerReady"])'; }
+net_route_calls() {
+  device_calls nmcli | py_reply 'import json,sys
+calls = json.load(sys.stdin)[int(sys.argv[1]):]
+print(json.dumps([c for c in calls if c[:2] in (["device","modify"],["device","reapply"],["connection","modify"])]))' "$net_route_start"
+}
+net_route_waiting() { [[ -e $devices_dir/network-route-release.waiting ]] && echo held || echo waiting; }
+net_route_press() {
+  rm -f -- "$devices_dir/network-route-release" "$devices_dir/network-route-release.waiting"
+  device_reply nmcli 0 "" "${net_route_modify[@]}"
+  python3 - "$devices_dir/replies/nmcli.json" "${net_route_modify[@]}" <<'PYROUTE'
+import json, os, sys
+path, argv = sys.argv[1], sys.argv[2:]
+rows = json.load(open(path))
+next(row for row in rows if row["argv"] == argv)["wait"] = "network-route-release"
+json.dump(rows, open(path + ".next", "w"))
+os.replace(path + ".next", path)
+PYROUTE
+  net_route_start="$(device_calls nmcli | py_reply 'import json,sys; print(len(json.load(sys.stdin)))')" || return 1
+  expect_poll "$1: the router is offered" true net_route_offer visible
+  expect_poll "$1: the action is ready" true net_route_offer enabled
+  click_in vgs:panel panel vgs.network RowAction 'Use router' || { fail "$1: the router action could not be pressed"; return 1; }
+  expect_poll "$1: the write reaches the barrier" held net_route_waiting || return 1
+  expect "$1: only the active route is added" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"]]' net_route_calls
+}
+net_route_open() {
+  expect "$1: the panel opens" ok ipc shell summon panel vgs.network '{}' || return 1
+  expect_poll "$1: the panel is mounted" shown net_shown panel || return 1
+  expect_poll "$1: the centred layer is ready for the click" 1 layer_count vgs:panel || return 1
+  summon_drawn panel vgs.network || { fail "$1: the panel never drew a frame"; return 1; }
+  expect_poll "$1: the lease is read" true net_route_offer visible
+}
+net_route_close() {
+  expect "$1: the panel closes" ok ipc shell hide panel vgs.network
+  expect_poll "$1: the last scan lease ends" 0 net_leases
+}
+net_route_reply "$net_route_lease"
+net_route_open "Disabled connectivity checks" || return 1
+expect "the notice explains why the user can’t get online" '"You can’t get online because this network’s router was ignored."' net_route_offer text
+expect "the notice offers one action" '"Use router"' net_route_offer linkText
+net_expect_fixture "the router action can check connectivity" full || return 1
+expect_poll "the earlier connectivity check ends" false net_probe_running
+net_route_press "Use router" || return 1
+net_checks_before="$(net_native_checks)"
+net_route_reply "$net_route_after"
+touch "$devices_dir/network-route-release"
+expect_poll "the route readback completes" True net_route_ready
+expect "the restored route clears the notice" false net_route_offer visible
+expect "a working router shows no diagnosis" '""' net_route_offer text
+expect "a working router offers no action" '""' net_route_offer linkText
+expect_poll "the route triggers a fresh connectivity check" yes net_check_progress
+expect "a working router leaves the connection online" '"connected"' net_state
+expect "the saved profile and other routes stay untouched" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"]]' net_route_calls
+net_expect_fixture "the router cases restore disabled checks" checks-off || return 1
+net_route_reply "${net_route_lease/routers = 10.110.0.1/requested_routers = 1}"
+expect "the user requests a new reading without a router" ok ipc vgs.network invoke action '{"kind":"check-connectivity"}'
+expect_poll "the missing router read completes" True net_route_ready
+expect "no router offers no action" '""' net_route_offer linkText
+expect "no router shows no diagnosis" '""' net_route_offer text
+expect "the action refuses a supplied router" 'refused: router=unavailable' ipc vgs.network invoke action '{"kind":"use-router","router":"10.110.0.1"}'
+net_expect_fixture "the Wi-Fi disconnects" drop-active || return 1
+expect_poll "the Wi-Fi is disconnected" False net_joined
+net_route_reply "${net_route_lease/ActiveConnection\/17/ActiveConnection\/19}"
+expect "the same Wi-Fi reconnects" ok net_activate
+expect_poll "the new visit offers the router again" true net_route_offer visible
+device_reply nmcli 0 "" device reapply wlan0
+net_route_press "Switch during the write" || return 1
+net_route_reply "${net_route_after/ActiveConnection\/17/ActiveConnection\/20}"
+touch "$devices_dir/network-route-release"
+expect_poll "the changed activation restores its saved settings" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"], ["device", "reapply", "wlan0"]]' net_route_calls
+expect_poll "the switch still reports the failed change" true ipc smoke readMatchingDescendant panel vgs.network Callout objectName network-problem visible
+net_route_reply "$net_route_lease"
+expect "the next visit reads the ignored router" ok ipc vgs.network invoke action '{"kind":"check-connectivity"}'
+device_reply nmcli 1 "" device reapply wlan0
+net_route_press "Failed restoration" || return 1
+net_route_close "Failed restoration"
+touch "$devices_dir/network-route-release"
+expect_poll "the closed view still restores the device" '[["device", "modify", "wlan0", "+ipv4.routes", "0.0.0.0/0 10.110.0.1"], ["device", "reapply", "wlan0"]]' net_route_calls
+expect_poll "the failed restoration is reported" '"The router change failed. Reconnect to restore your network settings."' net_problem
+net_route_reply ""
+expect "the router cases clear their notice" ok ipc vgs.network invoke action '{"kind":"cancel"}'
 # Controls: a widget that toggles without its anchor opens the centred
 # layer, and a body that draws a line while loading moves the row under it.
 # The same copy holds the details controls, read after these.
@@ -1807,6 +1968,7 @@ expect "the reveal control's flyout closes" ok ipc shell hide panel vgs.network
 expect_poll "the reveal control's flyout is gone" hidden net_shown panel
 expect "System opens the details controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
 expect_poll "the details controls list the joined network" '[["VGS Smoke Wi-Fi", 82, true, true]]' net_rows window
+net_tab_to_list || { fail "Tab did not reach the details controls' Wi-Fi list"; return 1; }
 net_pick_details "Details controls" window 'Share QR code' "$net_joined_facts" away
 # The body records whether its window lacked the keyboard as Back took the
 # focus, and the control's copy never clears that record.

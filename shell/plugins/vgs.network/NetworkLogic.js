@@ -229,6 +229,168 @@ function checkedConnectivity(text, code) {
     return Object.prototype.hasOwnProperty.call(values, value) ? values[value] : "Unknown";
 }
 
+// NetworkManager 1.58.0, src/nmcli/devices.c:241-246,1833-1848 and
+// common.c:58-65,113-138,331. One device show covers the other interfaces
+// too. The default field set omits DHCP4. A gateway alone misses routes
+// with no next hop, such as a tunnel's default.
+var ROUTER_READ = ["nmcli", "-t", "-f",
+    "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-PATH,GENERAL.CON-UUID,IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,DHCP4.OPTION",
+    "device", "show"];
+
+function ipv4Number(text) {
+    const parts = text.split(".");
+    if (parts.length !== 4 || parts.some(part => !/^(0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255)) return null;
+    return parts.reduce((number, part) => number * 256 + Number(part), 0);
+}
+
+function ipv4Prefix(text) {
+    const match = /^([0-9.]+)\/(0|[1-9][0-9]?)$/.exec(text);
+    if (!match || Number(match[2]) > 32) return null;
+    const address = ipv4Number(match[1]);
+    return address === null ? null : { address: address, prefix: Number(match[2]) };
+}
+
+// Both endpoints must be unicast hosts on this subnet. A /31 has two
+// hosts and no broadcast address (RFC 3021).
+function onLink(address, router) {
+    const local = ipv4Prefix(address);
+    const next = ipv4Number(router);
+    if (local === null || next === null || local.prefix === 0 || local.prefix === 32 || local.address === next) return false;
+    const size = Math.pow(2, 32 - local.prefix);
+    return Math.floor(local.address / size) === Math.floor(next / size) &&
+        [local.address, next].every(host => host >= 0x01000000 && host < 0xe0000000 &&
+            (host >>> 24) !== 127 && (local.prefix === 31 || (host % size !== 0 && host % size !== size - 1)));
+}
+
+// The internal DHCP client exports both options even when it ignores
+// option 3. Option 121 is a sequence of prefix and next-hop pairs.
+// NetworkManager 1.58.0, src/core/dhcp/nm-dhcp-nettools.c:439-565.
+function missingDefault(routes) {
+    const words = routes.split(" ");
+    if (words.length % 2 !== 0) return false;
+    for (let i = 0; i < words.length; i += 2) {
+        const destination = ipv4Prefix(words[i]);
+        if (destination === null || destination.prefix === 0 || ipv4Number(words[i + 1]) === null) return false;
+    }
+    return true;
+}
+
+// Reject duplicate or missing numbered fields. A truncated device or a
+// malformed route cannot establish the absence of another default.
+function routeDevices(text) {
+    const devices = [];
+    let device = null;
+    for (const line of text.split(/\r?\n/)) {
+        if (line === "") continue;
+        const columns = Commons.Nmcli.fields(line);
+        if (columns === null || columns.length !== 2) return null;
+        const [field, value] = columns;
+        if (field === "GENERAL.DEVICE") {
+            if (!value || devices.some(row => row.name === value)) return null;
+            device = { name: value, fields: {}, addresses: [], routes: [], options: [] };
+            devices.push(device);
+        } else if (device === null) return null;
+        else if (/^(GENERAL\.(TYPE|STATE|CON-PATH|CON-UUID)|IP4\.GATEWAY)$/.test(field)) {
+            if (device.fields[field] !== undefined) return null;
+            device.fields[field] = value;
+        } else {
+            const match = /^(IP4\.ADDRESS|IP4\.ROUTE|DHCP4\.OPTION)\[([1-9][0-9]*)\]$/.exec(field);
+            if (!match) return null;
+            const list = match[1] === "IP4.ADDRESS" ? device.addresses : match[1] === "IP4.ROUTE" ? device.routes : device.options;
+            if (Number(match[2]) !== list.length + 1) return null;
+            list.push(value);
+        }
+    }
+    return devices;
+}
+
+// Match the whole lease privately, including expiry and server identity.
+// Readback requires the one new default on the same activation and lease.
+function routerLease(text, iface, installed) {
+    const devices = routeDevices(text);
+    const wifi = devices?.find(row => row.name === iface);
+    if (!wifi || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/.test(iface)) return null;
+    const path = wifi.fields["GENERAL.CON-PATH"];
+    const uuid = wifi.fields["GENERAL.CON-UUID"];
+    if (wifi.fields["GENERAL.TYPE"] !== "wifi" || wifi.fields["GENERAL.STATE"] !== "100 (connected)" ||
+        !/^\/org\/freedesktop\/NetworkManager\/ActiveConnection\/[1-9][0-9]*$/.test(path) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) return null;
+    const options = {};
+    for (const option of wifi.options) {
+        const match = /^([a-z0-9_]+) = (.*)$/.exec(option);
+        if (!match || options[match[1]] !== undefined) return null;
+        options[match[1]] = match[2];
+    }
+    const router = options.routers;
+    const address = wifi.addresses[0];
+    if (wifi.addresses.length !== 1 || !router || !onLink(address, router) ||
+        !missingDefault(options.rfc3442_classless_static_routes || "") ||
+        (options.ip_address !== undefined && options.ip_address !== address.split("/")[0])) return null;
+    let defaults = 0;
+    for (const device of devices) {
+        const fields = device.fields;
+        const gateway = fields["IP4.GATEWAY"];
+        if (!fields["GENERAL.TYPE"] || !fields["GENERAL.STATE"] || fields["GENERAL.CON-PATH"] === undefined ||
+            fields["GENERAL.CON-UUID"] === undefined || (device.addresses.length && gateway === undefined)) return null;
+        if (gateway && (!installed || device !== wifi || gateway !== router)) return null;
+        for (const line of device.routes) {
+            const match = /^dst = ([0-9.]+\/[0-9]+), nh = ([0-9.]+)(?:, .+)?$/.exec(line);
+            const destination = match && ipv4Prefix(match[1]);
+            if (!destination || ipv4Number(match[2]) === null) return null;
+            if (destination.prefix === 0) {
+                if (!installed || device !== wifi || destination.address !== 0 || match[2] !== router) return null;
+                defaults++;
+            }
+        }
+    }
+    if (defaults !== (installed ? 1 : 0)) return null;
+    return { uuid: uuid, router: router, identity: JSON.stringify([iface, path, uuid, address, wifi.options]) };
+}
+
+// Recheck the profile on press, then take the last device snapshot before
+// writing. The request carries only the service's own offer. A link change
+// invalidates reads but never cancels a write's verification or restoration.
+function routerRequest(iface, generation, offer) {
+    return { phase: offer ? "confirm" : "discover", iface: iface, generation: generation, lease: offer,
+        argv: offer ? routerProfile(offer.uuid) : ROUTER_READ };
+}
+
+function routerProfile(uuid) {
+    return ["nmcli", "-t", "-f", "ipv4.never-default,ipv4.ignore-auto-routes", "connection", "show", "uuid", uuid];
+}
+
+function routerStep(request, code, text, generation) {
+    const { phase, iface, lease } = request;
+    const current = request.generation === generation;
+    const next = (phase, argv) => Object.assign({}, request, { phase: phase, argv: argv });
+    // NM 1.58.0 man/nmcli.xml:1502-1532 and src/core/devices/nm-device.c:14791-14793.
+    // Modify is temporary. Reapply takes the saved connection, which also
+    // resets other temporary edits. A failed write may already have landed.
+    if (phase === "restore") return { phase: code === 0 ? "failed" : "restore-failed" };
+    if (phase === "modify" && code === 0 && current) return next("verify", ROUTER_READ);
+    if (phase === "modify" || phase === "verify") {
+        const after = phase === "verify" && code === 0 && current ? routerLease(text, iface, true) : null;
+        if (after && after.identity === lease.identity) return { phase: "applied" };
+        return next("restore", ["nmcli", "device", "reapply", iface]);
+    }
+    const discovery = phase === "discover" || phase === "profile";
+    if (!current) return { phase: discovery ? "none" : "failed" };
+    if (code !== 0) return { phase: discovery ? "read-failed" : "failed" };
+    if (phase === "profile" || phase === "confirm") {
+        const settings = text.trim().split(/\r?\n/);
+        if (settings.length !== 2 || !settings.includes("ipv4.never-default:no") ||
+            !settings.includes("ipv4.ignore-auto-routes:no")) return { phase: discovery ? "none" : "failed" };
+        return discovery ? { phase: "offer", lease: lease } : next("recheck", ROUTER_READ);
+    }
+    const reading = routerLease(text, iface, false);
+    if (phase === "discover") {
+        if (!reading) return { phase: "none" };
+        return Object.assign(next("profile", routerProfile(reading.uuid)), { lease: reading });
+    }
+    if (phase !== "recheck" || !reading || reading.identity !== lease.identity) return { phase: "failed" };
+    return next("modify", ["nmcli", "device", "modify", iface, "+ipv4.routes", "0.0.0.0/0 " + reading.router]);
+}
+
 // Quickshell publishes devices and active Wi-Fi rows separately at startup.
 // https://github.com/quickshell-mirror/quickshell/tree/2b4501a282689792b62e94f3fb30d8f512324fe6/src/network/nm
 function portalObservation(devices) {

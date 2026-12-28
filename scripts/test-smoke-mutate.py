@@ -180,10 +180,10 @@ class Mutation(unittest.TestCase):
             (detail, """Item {
     Column {
         property string detailState: "loading"
-        Label { visible: parent.detailState === "failed" }
+        Callout { visible: parent.detailState === "failed" }
     }
     Column {
-        Label { visible: parent.detailState === "failed" }
+        Callout { visible: parent.detailState === "failed" }
     }
 }
 """, 'visible: parent.detailState === "failed"', 'visible: parent.detailState !== "ready"'),

@@ -80,10 +80,10 @@ scene_network() { # MODE
   device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
   expect "the network shot has a saved fake profile" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" prepare
   expect "the network shot has two wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" wired
-  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:VGS Smoke Wi-Fi\nIP4.ADDRESS[1]:192.0.2.2/24\nIP4.GATEWAY:192.0.2.1\nIP4.DNS[1]:192.0.2.1\nIP4.DNS[2]:192.0.2.53\nIP6.ADDRESS[1]:fe80\\:\\:738c\\:84bc\\:7730\\:97e1/64' -t device show wlan0
   device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nIP4.ADDRESS[1]:192.0.2.10/24\nIP4.GATEWAY:192.0.2.1' -t device show enp10s0
   expect "Network enables for its shot" ok ipc shell setPluginEnabled vgs.network true
   expect "System enables for the network shot" ok ipc shell setPluginEnabled vgs.system true
+  expect_poll "the station and Wi-Fi switch are ready before entry" True network_shot_wifi_ready
   expect "Network's pane summons" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
   expect_poll "Network's pane is mounted" shown network_shot_shown
   expect_poll "Network's pane reads the saved mock" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
@@ -271,13 +271,70 @@ network_shot_cancel_reveal() { ipc smoke revealText window vgs.system Button Can
 # picked from its menu by keyboard, as the view shows it with no scrolling.
 # An older tree opens them in the Wi-Fi options section, wherever that lies.
 network_shot_network_details() {
+  local uuid=f335780d-aa58-419e-89ac-2ec0bc473ed9
+  local fields=GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-PATH,GENERAL.CON-UUID,IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,DHCP4.OPTION
+  local lease="GENERAL.DEVICE:wlan0
+GENERAL.TYPE:wifi
+GENERAL.STATE:100 (connected)
+GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/17
+GENERAL.CON-UUID:$uuid
+IP4.ADDRESS[1]:192.0.2.2/24
+IP4.GATEWAY:
+IP4.ROUTE[1]:dst = 192.0.2.0/24, nh = 0.0.0.0, mt = 600
+IP4.ROUTE[2]:dst = 198.51.100.0/24, nh = 192.0.2.3, mt = 600
+DHCP4.OPTION[1]:expiry = 1798000000
+DHCP4.OPTION[2]:ip_address = 192.0.2.2
+DHCP4.OPTION[3]:rfc3442_classless_static_routes = 198.51.100.0/24 192.0.2.3
+DHCP4.OPTION[4]:routers = 192.0.2.1
+GENERAL.DEVICE:enp10s0
+GENERAL.TYPE:ethernet
+GENERAL.STATE:100 (connected)
+GENERAL.CON-PATH:/org/freedesktop/NetworkManager/ActiveConnection/18
+GENERAL.CON-UUID:72238f35-f325-4209-9620-8044f4085423
+IP4.ADDRESS[1]:192.0.2.10/24
+IP4.GATEWAY:
+GENERAL.DEVICE:enp11s0
+GENERAL.TYPE:ethernet
+GENERAL.STATE:20 (unavailable)
+GENERAL.CON-PATH:
+GENERAL.CON-UUID:"
+  device_reply nmcli 0 "$lease" -t -f "$fields" device show
+  device_reply nmcli 0 $'ipv4.never-default:no\nipv4.ignore-auto-routes:no' -t -f ipv4.never-default,ipv4.ignore-auto-routes connection show uuid "$uuid"
+  device_reply nmcli 1 "" -t device show wlan0
   expect "the network shot joins its saved network" ok network_shot_connect
   expect_poll "the $2's network is joined" True network_shot_joined
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-router"'; then
+    expect_poll "the $2 offers the ignored router" true ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router visible
+    expect "the $2 offers the router action" '"Use router"' ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router linkText
+  fi
+  park_pointer
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-router"'; then
+    expect_poll "the $2 shows the whole router notice" whole network_shot_router_view "$3" || return 1
+  fi
+  take "network-$1-$2-ignored-router"
+  device_reply nmcli 0 "" -t -f "$fields" device show
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-router"'; then
+    expect "the $2 reads the next lease" ok ipc vgs.network invoke action '{"kind":"check-connectivity"}'
+    expect_poll "the $2 clears its router offer" false ipc smoke readMatchingDescendant "$3" vgs.network Callout objectName network-router visible
+  fi
+  if [[ $3 == window ]] && tree_has shell/plugins/vgs.network/NetworkBody.qml 'expanded && radio.visible && radio.enabled'; then
+    expect_poll "the pane starts on the Wi-Fi switch" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio activeFocus
+    network_shot_tab_to_list || { fail "Tab did not reach the Wi-Fi list"; return 1; }
+  fi
   type_keys -k Menu
   expect_poll "the $2's Wi-Fi menu reaches its end" '["Share QR code"]' network_shot_menu_end "$3"
   type_keys -k Up
   expect_poll "the $2's Wi-Fi menu selects Details" '["Details"]' network_shot_menu "$3"
   type_keys -k Return
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-addresses-failed"'; then
+    expect_poll "the $2 shows the failed address notice" True network_shot_failed_addresses "$3" Callout objectName network-addresses-failed
+  else
+    expect_poll "the $2 shows the failed address label" True network_shot_failed_addresses "$3" Label text 'The network addresses could not be read.'
+  fi
+  park_pointer
+  take "network-$1-$2-addresses-failed"
+  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:VGS Smoke Wi-Fi\nIP4.ADDRESS[1]:192.0.2.2/24\nIP4.GATEWAY:192.0.2.1\nIP4.DNS[1]:192.0.2.1\nIP4.DNS[2]:192.0.2.53\nIP6.ADDRESS[1]:fe80\\:\\:738c\\:84bc\\:7730\\:97e1/64' -t device show wlan0
+  expect "the $2 retries the address read" ok ipc vgs.network invoke details wlan0
   expect_poll "the $2's network details show their fake address" True network_shot_address "$3"
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'text: "Back to networks"'; then
     expect_poll "the $2's Back holds the keyboard in view" '["Button","Back to networks",true,true,true]' ipc smoke focused "$3" vgs.network
@@ -320,10 +377,64 @@ PYCONNECT
 
 network_shot_joined() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(any(r["connected"] for r in json.load(sys.stdin)["network"]["wifi"]))'; }
 
+network_shot_wifi_ready() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; n=json.load(sys.stdin).get("network",{}); print(bool(n.get("hasWifi") and n.get("writable")))'; }
+
 network_shot_menu() { ipc smoke menus "$1" vgs.network | py_reply 'import json,sys; print(json.dumps([m["current"] for m in json.load(sys.stdin) if m["opened"]]))'; }
 
 # Menu.opened can precede its native keyboard focus; End is idempotent.
 network_shot_menu_end() { type_keys -k End; network_shot_menu "$1"; }
+
+# The hotspot fields and action can be disabled. Wait for each Tab to
+# move the keyboard before sending another, stopping on the list scope.
+network_shot_list_stop() {
+  local at
+  at="$(ipc smoke activeFocusItem window vgs.network)" || return 1
+  if [[ $at == '["TextField",'* ]]; then
+    ipc smoke readMatchingDescendant window vgs.network TextField objectName network-hotspot-name activeFocus
+  else
+    printf '%s\n' "$at"
+  fi
+}
+network_shot_tab_to_list() {
+  local at before stop poll
+  at="$(network_shot_list_stop)" || return 1
+  for ((stop = 0; stop < 8; stop++)); do
+    [[ $at == '["QQuickFocusScope",'* ]] && return 0
+    before="$at"
+    type_keys -k Tab || return 1
+    for ((poll = 0; poll < 10; poll++)); do
+      at="$(network_shot_list_stop)" || return 1
+      [[ $at != "$before" ]] && break
+      sleep 0.1
+    done
+    [[ $at != "$before" ]] || return 1
+  done
+  [[ $at == '["QQuickFocusScope",'* ]]
+}
+
+network_shot_router_view() {
+  local notice box view fade owner=vgs.network
+  notice="$(ipc smoke readMatchingDescendant "$1" vgs.network Callout objectName network-router text | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1
+  [[ -n $notice ]] || return 1
+  box="$(ipc smoke shownWindowGeometry "$1" vgs.network Callout "$notice")" || return 1
+  # The pane's scroll area belongs to System, outside the Network instance.
+  if [[ $1 == window ]]; then owner=vgs.system; fi
+  view="$(ipc smoke viewHolding "$1" "$owner" "$notice")" || return 1
+  fade="$(ipc smoke themeValue scrollArea.fadeHeight)" || return 1
+  [[ $box == \[* && $view == \{* ]] || return 1
+  python3 -c 'import json,sys
+box, view, fade = map(json.loads, sys.argv[1:])
+x, y, w, h = box
+vx, vy, vw, vh = view["box"]
+top = vy + (fade if view["contentY"] > 0 else 0)
+bottom = vy + vh - (fade if view["contentY"] + vh < view["contentHeight"] else 0)
+whole = w > 0 and h > 0 and vx <= x and x+w <= vx+vw and top <= y and y+h <= bottom
+print("whole" if whole else "cut notice=%s view=%s" % (box, view))' "$box" "$view" "$fade"
+}
+
+network_shot_failed_addresses() {
+  ipc smoke itemValues "$1" vgs.network "$2" "$3,visible" | py_reply 'import json,sys; print(any(r["visible"] and r[sys.argv[1]] == sys.argv[2] for r in json.load(sys.stdin)))' "$3" "$4"
+}
 
 network_shot_address() { ipc smoke networkDetails "$1" | py_reply 'import json,sys; s=sys.stdin.read(); d=json.loads(s) if s.startswith("{") else None; print(bool(d) and d["visible"] and any(value == "192.0.2.2/24" for label, value in d["rows"]))'; }
 
