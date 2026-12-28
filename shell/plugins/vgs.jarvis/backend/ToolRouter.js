@@ -29,7 +29,8 @@ function sameRoute(a, b) {
         && a.home === b.home && a.main === b.main && a.mode === b.mode;
 }
 
-// grant is the live-session binding a session grant request names.
+// grant is the live-session binding a session grant request names. details
+// is what the card leaves for its More: a screen task's whole words.
 function sentence(call, scope, grant) {
     const template = Tools.TABLE[call.id].sentence;
     let verb = template.split(" ", 1)[0];
@@ -43,6 +44,7 @@ function sentence(call, scope, grant) {
         return typeof value === "string" ? value : canonical(value);
     });
     const args = call.args;
+    let details = "";
     const name = file => path.basename(file) || file;
     switch (call.id) {
     case "apps.open": text = "Open " + name(args.path) + "?\n" + args.path; break;
@@ -65,6 +67,7 @@ function sentence(call, scope, grant) {
         text = "Let the brain's program " + (actions || "change files") + "?\n" + targets + "\nChanges:\n" + args.diff;
         break;
     }
+    case "screen.task": verb = "Start"; details = args.task; break;
     case "fleet.forward":
         // A session grant names both ends and what it leaves to main (D134).
         if (grant !== undefined) text = "Forward requests from Jarvis Voice session " + grant.id + " to " + grant.main
@@ -73,7 +76,7 @@ function sentence(call, scope, grant) {
             + "\nFirst request:\n" + args.text;
         break;
     }
-    return { verb: verb[0].toUpperCase() + verb.slice(1), text: scope === undefined ? text
+    return { verb: verb[0].toUpperCase() + verb.slice(1), details, text: scope === undefined ? text
         : text + "\nAllow input in " + scope + " for this conversation. Jarvis can act as you there." };
 }
 
@@ -405,11 +408,14 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             const digest = crypto.createHash("sha256").update(value.call.id + "\n" + canonical(value.call.args)
                 + (decision.inputTarget === undefined ? "" : "\n" + decision.inputTarget)
                 + (value.binding === undefined ? "" : "\n" + canonical(value.binding))).digest("hex");
-            const { text, verb } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
+            const { text: summary, verb, details } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
+            // Outside content could have written the short text of a tainted
+            // turn's request, so there the card shows all of it.
+            const text = details && taint.kind === "tainted" ? summary + "\n" + details : summary;
             if (Buffer.byteLength(text) > RESULT_BYTES) { pending = null; return refuse(value, { reason: "approval-size" }); }
             const written = record(value, "confirm", "pending");
             if (written.kind === "refuse") { pending = null; return refuse(value, written); }
-            dispatch({ type: "approval", ...proposal, digest, text, verb, destructive: decision.effect === "destructive", physical: decision.physical,
+            dispatch({ type: "approval", ...proposal, digest, text, verb, details, destructive: decision.effect === "destructive", physical: decision.physical,
                 grantable: decision.grant !== undefined, label: decision.grant === undefined ? "" : decision.line });
             return { kind: "held", id, digest };
         }

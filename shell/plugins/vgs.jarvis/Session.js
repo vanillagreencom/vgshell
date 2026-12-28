@@ -1089,7 +1089,7 @@ function reduce(state, e, restartFor) {
             deadline: e.at + APPROVAL_TIMEOUT_MS, shownAt: null, physical: e.physical,
             text: e.text, tool: e.tool, timeoutMs: e.timeoutMs, cancellable: e.cancellable,
             brain: e.op, grantable: grantable, always: false, pressNeeded: false, label: grantable ? e.label : "",
-            verb: purpose === "action" ? e.verb ?? "Confirm" : "Confirm", destructive: purpose === "action" && e.destructive === true };
+            verb: purpose === "action" ? e.verb ?? "Confirm" : "Confirm", details: e.details ?? "", destructive: purpose === "action" && e.destructive === true };
         // The held request has its own full interval. The scheduler selects
         // that interval, then thinking gets a fresh interval after a decision.
         s.turn.deadline = s.approval.deadline + RESPONSE_TIMEOUT_MS;
@@ -1276,7 +1276,7 @@ var REGIONS = {
     playback: { idle: "", playing: "gen op source interruptible admission deadline",
         feedback: "gen op source cue admission deadline reply", flushing: "gen op reply" },
     action: { none: "", running: "gen op tool brain limit cancellation" }, cue: { none: "", pending: "cue" },
-    approval: { none: "", held: "purpose gen op id digest deadline shownAt physical text tool timeoutMs cancellable brain grantable always label verb destructive pressNeeded" },
+    approval: { none: "", held: "purpose gen op id digest deadline shownAt physical text tool timeoutMs cancellable brain grantable always label verb details destructive pressNeeded" },
     fault: { none: "", error: "reason category", "voice-connection": "reason category" }, conversation: { ended: "", active: "purpose", interrupted: "purpose" },
     history: { current: "epoch", reset: "epoch reason" }, forwardWait: { none: "", waiting: "" },
     input: { released: "", held: "since heard", conversation: "heard", check: "", "finishing-input": "source" },

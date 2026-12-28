@@ -137,6 +137,7 @@ world(() => {
         ["screen.task", { task: "x".repeat(301), name: "Answer mail" }],
         ...["\n", "\r", "\t", "\u0085", "\u2028"].map(mark => ["screen.task", { task: "Open the mail." + mark + "Answer it.", name: "Answer mail" }]),
         ["screen.task", { task: "Answer it.\n", name: "Answer mail" }],
+        ["screen.task", { task: "Answer it.", name: "Answer" }],
         ["screen.task", { task: "Answer it.", name: "one two three four five six seven" }],
         ["screen.task", { task: "Answer it.", name: "Answer\nmail" }], ["screen.task", { task: "Answer it.", name: "x".repeat(61) }],
         ["files.read", { path: target, effect: "read" }],
