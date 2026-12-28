@@ -317,7 +317,9 @@ T.AbstractButton {
     Tooltip {
         id: tip
         barTitle: true
-        text: root.tooltip !== "" ? root.tooltip
+        // The bar keeps the hover while a panel is open (PopupGrab), and a
+        // tooltip here would lie over that panel.
+        text: PopupGrab.members.length > 0 ? "" : root.tooltip !== "" ? root.tooltip
             : root.iconOnly || root.tooltipDetails.length > 0 || (root.label !== root.text && root.label !== root.detail) ? root.label : ""
         details: root.tooltipDetails
         pageLinks: true
