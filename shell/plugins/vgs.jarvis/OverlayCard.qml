@@ -96,7 +96,11 @@ Item {
         }
     }
     readonly property real between: statusHeight > 0 && bodyHeight > 0 ? look.layout.gap : 0
-    readonly property real statusTop: atTop ? padding : height - padding - statusHeight
+    // A line alone stands with its capitals on the box's middle, so the air
+    // above and below its drawn letters is even; with a body it keeps the
+    // padding from the edge nearest the orb.
+    readonly property real statusTop: bodyHeight === 0 ? Math.round(height / 2 - statusLine.y - statusLine.capCentre)
+        : atTop ? padding : height - padding - statusHeight
     readonly property real bodyTop: atTop ? padding + statusHeight + between : padding
     // The text's width: its widest line, a streaming answer's as its words
     // come, at most `maxWidth`, held while the box shows.
@@ -426,9 +430,10 @@ Item {
             x: (parent.width - width) / 2
             width: Math.min(implicitWidth, parent.width)
             visible: approvalText.details !== ""
-            role: "body"
-            color: box.look.ink.action
-            linkColor: box.look.ink.link
+            // A quiet link, at the muted line's size and ink.
+            role: "hint"
+            color: box.look.ink.path
+            linkColor: box.look.ink.path
             text: approvalText.detailsOpen ? "Less" : "More"
             link: text
             onActivated: approvalText.detailsOpenFor = approvalText.detailsOpen || box.hold === null ? null : box.hold.id
@@ -523,8 +528,10 @@ Item {
                 id: alwaysContent
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: box.look.always.gap
+                // The box stands on the label's capital centre, where the eye
+                // reads the line's middle, not on its taller line box.
                 Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
+                    y: Math.round(alwaysLabel.capCentre - height / 2)
                     width: box.look.always.box
                     height: width
                     radius: box.look.always.radius
@@ -540,7 +547,7 @@ Item {
                     }
                 }
                 Label {
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: alwaysLabel
                     width: Math.min(implicitWidth, alwaysRow.width - box.look.always.box - alwaysContent.spacing)
                     role: "hint"
                     color: box.look.always.ink
