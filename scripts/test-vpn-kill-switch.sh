@@ -13,6 +13,8 @@
 # read-only view, reason=limited-view, once every other check has passed.
 # A host missing tools from the suite's list gets one such line naming every
 # one of them, in list order: reason=missing-<tool>[,<tool>...].
+# Without the /dev/net/tun character device the suite exits 77 with
+# reason=missing-tun.
 #
 # `unshare --user --map-root-user --net --mount` makes the laptop. tmpfs
 # mounts there give it its own /run, /var/lib and /usr/local, so the
@@ -89,6 +91,8 @@ not_measured() { printf '%s: status=not-measured reason=%s\n' "$suite" "$1"; exi
 
 if [[ ${1-} != --laptop ]]; then
   (($# == 0)) || exit 2
+  # The relay needs a tun device to send the packet the egress check judges.
+  [[ -c /dev/net/tun ]] || not_measured missing-tun
   missing=()
   for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || missing+=("$tool")

@@ -27,7 +27,7 @@ Exit 77 means a check could not run and is not a pass. The [nested sandbox](docs
 
 [`scripts/validate`](scripts/validate) owns check selection and result reuse.
 
-Before each request for a nested run on Home, including a fix round, pass `scripts/validate offline --changed <base>` in your worktree. Use the `main` commit under your branch as `<base>`. See [validation.md § Selection](docs/architecture/validation.md#selection).
+For fix rounds and the offline run before asking Home, follow [validation.md § Selection](docs/architecture/validation.md#selection).
 
 For detached validation outside an agent harness, keep HUP, INT and QUIT at their defaults so the signal tests receive them:
 
