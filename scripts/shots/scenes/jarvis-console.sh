@@ -363,11 +363,17 @@ jarvis_console_many_sheets() { # MODE
 
 # The pages at the owner's console size.
 jarvis_console_sized_sheets() { # MODE
-  local address page
+  local address page width=600 height=1015 top=46
+  if (( mon_w < width || mon_h < top + height )); then
+    printf 'sandbox-shots: scene=jarvis-console mode=%s owner-size=skipped screen=%sx%s box=%sx%s top=%s does not fit\n' \
+      "$1" "$mon_w" "$mon_h" "$width" "$height" "$top"
+    return 0
+  fi
+  local left=$(((mon_w - width) / 2))
   address="$(window_address Jarvis)" || return 1
-  expect "the console takes the owner's size" ok hypr dispatch "hl.dsp.window.resize({ x = 600, y = 1015, relative = false, window = \"address:$address\" })"
-  expect "and stands clear of the bar" ok hypr dispatch "hl.dsp.window.move({ x = $(((mon_w - 600) / 2)), y = 46, relative = false, window = \"address:$address\" })"
-  expect_poll "the console has the owner's size" "[$(((mon_w - 600) / 2)), 46, 600, 1015]" surface_box window:Jarvis
+  expect "the console takes the owner's size" ok hypr dispatch "hl.dsp.window.resize({ x = $width, y = $height, relative = false, window = \"address:$address\" })"
+  expect "and stands clear of the bar" ok hypr dispatch "hl.dsp.window.move({ x = $left, y = $top, relative = false, window = \"address:$address\" })"
+  expect_poll "the console has the owner's size" "[$left, $top, $width, $height]" surface_box window:Jarvis
   for page in chat tasks history; do
     jarvis_console_view "$page" || fail "opening $page at the owner's size failed"
     park_pointer
