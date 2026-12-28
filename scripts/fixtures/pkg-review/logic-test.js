@@ -112,7 +112,7 @@ function verify(logic) {
   // Claude runs in print mode, -p, which asks no workspace trust question.
   const claudeWords=["claude","-p","--model","opus","--effort","medium","--tools","Read,Glob,Grep,Write","--strict-mcp-config","--permission-mode","dontAsk","--no-chrome"];
   same(logic.reviewPlan({agent:"claude"},["claude"]).command,claudeWords,"claude command line");
-  const codexWords=["codex","-m","gpt-6.1-sol","-c","model_reasoning_effort=medium","-c","default_permissions=:workspace","--ask-for-approval","never"];
+  const codexWords=["codex","exec","-m","gpt-6.1-sol","--effort","medium","-c","approval_policy=never","--sandbox","read-only","--skip-git-repo-check","--ephemeral","--output-last-message=verdict"];
   same(logic.reviewPlan({agent:"codex"},["codex"]).command,codexWords);
   // [settings, found, the launch of the review whose evidence folder is
   // /run/work/review-a/evidence beside the agent home /run/work/agent]:
@@ -120,14 +120,20 @@ function verify(logic) {
   // absolute //path form, and starts in the home; Codex starts in that
   // evidence folder. A saved command runs as written, in the home when its
   // first word is claude and in the evidence folder for any other agent.
+  // The prompt asks for the verdict as the final message exactly where the
+  // command makes that message the verdict file.
   const review={home:"/run/work/agent",evidence:"/run/work/review-a/evidence"};
   for(const [settings,found,want] of [
     [{agent:"claude"},["claude"],{argv:claudeWords.concat(["--add-dir=/run/work/review-a/evidence","--allowedTools=Edit(//run/work/review-a/evidence/verdict)"]),cwd:"/run/work/agent"}],
-    [{agent:"codex"},["codex"],{argv:codexWords,cwd:"/run/work/review-a/evidence"}],
+    [{agent:"codex"},["codex"],{argv:codexWords.concat("--json"),cwd:"/run/work/review-a/evidence",reply:true}],
+    [{command:codexWords.join(" ")},["codex"],{argv:codexWords,cwd:"/run/work/review-a/evidence",reply:true}],
     [{command:"codex --sandbox workspace-write"},["codex"],{argv:["codex","--sandbox","workspace-write"],cwd:"/run/work/review-a/evidence"}],
     [{command:"claude --model opus"},["claude"],{argv:["claude","--model","opus"],cwd:"/run/work/agent"}],
     [{command:"opencode run"},["opencode"],{argv:["opencode","run"],cwd:"/run/work/review-a/evidence"}]
-  ])same(logic.reviewCommand(logic.reviewPlan(settings,found),review),want);
+  ]){
+    const {promptEnd,...launch}=logic.reviewCommand(logic.reviewPlan(settings,found),review),{reply=false,...wanted}=want;
+    same(launch,wanted);assert.equal(promptEnd!=="",reply,"verdict as the final message: "+launch.argv.join(" "));
+  }
   // [name, agent, saved account, account folders as bin/lib/account-folders.js
   // lists them, the account the review runs on]. Automatic takes the folder
   // the harness's variable names, else its default, never a sibling, and

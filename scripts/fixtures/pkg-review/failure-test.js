@@ -205,6 +205,22 @@ for (const [label, text, want] of [
     if (lines.length > 0) assert.deepEqual(plain(review.packageOutcome(outcome("package-failed", { helper: null, status: 1, lines }), "r1", 1)).ok, true, label + ": the judge keeps the tail");
 }
 
+// What a review program's own block shows. A failed run keeps its last
+// distinct lines; one that gave a verdict, its warnings and errors alone.
+// Codex's events carry its own errors apart from the text its commands print.
+const events = (...rows) => rows.map(row => JSON.stringify(row)).join("\n") + "\nnot an event\n";
+const recipe = { type: "item.completed", item: { type: "command_execution", aggregated_output: "error: recipe text" } };
+const long = "Warning: " + "x".repeat(200);
+for (const [label, agent, stdout, stderr, failed, want] of [
+    ["a warning beside a verdict", "claude", "The review is done.\n", long + "\n", false, [long]],
+    ["a refusal after its warning", "claude", "Your plan has ended.\n", long + "\n", true, [long, "Your plan has ended."]],
+    ["no message", "claude", "The review is done.\n", "", false, []],
+    ["a terminal escape and a token", "claude", "", "\u001b[31mError: \u009b2Jghp_" + "a".repeat(30) + "\u001b[0m\n", false, ["Error: " + ELLIPSIS]],
+    ["Codex's own warning", "codex", events(recipe, { type: "item.completed", item: { type: "error", message: "old setting", severity: "warning" } }), "", false, ["Warning: old setting"]],
+    ["Codex's failed turn, said twice", "codex", events(recipe, { type: "error", message: "limit reached" }, { type: "turn.failed", error: { message: "limit reached" } }), "", true, ["Error: limit reached"]],
+    ["Codex's repeated log line", "codex", "", "2026-12-28T01:07:42.026269Z ERROR codex_login::auth::manager: Sign in again.\n2026-12-28T01:07:43.1Z ERROR codex_login::auth::manager: Sign in again.\n", true, ["Error: Sign in again."]]
+]) assert.deepEqual(plain(review.agentMessages(agent, stdout, stderr, failed)), want, "messages: " + label);
+
 // Controls: a copy of shell/Core with one rule removed fails this file.
 if (at < 0) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "package-failure-control-"));
