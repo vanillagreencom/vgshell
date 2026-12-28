@@ -364,7 +364,9 @@ Item {
         // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
         maximumLineCount: box.look.words.lines
         elide: Text.ElideRight
-        visible: box.open && opacity > 0 && text !== ""
+        // A held request takes the body at once: no fading word stands
+        // over a frame that may acknowledge it.
+        visible: box.open && box.hold === null && opacity > 0 && text !== ""
         opacity: box.content.body.kind === "heard" ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
     }
