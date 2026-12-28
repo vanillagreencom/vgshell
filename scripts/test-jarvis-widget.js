@@ -301,7 +301,7 @@ function verifyOverlayCard(view) {
         ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
         ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
         ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
-        ["a request while Skydive works keeps the mark", OPEN, { screenTask: skydive, held: true }, ["hold", "Permission needed", "OpenAI", "question", ""]],
+        ["a request while Skydive works says its task and receiver in its own text", OPEN, { screenTask: skydive, held: true }, ["hold", "Permission needed", "", "question", ""]],
         ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Filling the expense form", "", "none", ""]],
         ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Filling the expense form", "", "none", ""]],
         ["the answer spoken", { ...OPEN, ...speaking }, {}, ["state", "Speaking", "", "none", ""]],

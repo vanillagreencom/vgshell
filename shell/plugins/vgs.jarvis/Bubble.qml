@@ -78,8 +78,10 @@ Item {
         && consoleBox.x < width / 2 + orbRadius && consoleBox.x + consoleBox.width > width / 2 - orbRadius
         && consoleBox.y < restCentre + orbRadius && consoleBox.y + consoleBox.height > restCentre - orbRadius
     // Skydive works the screen under the overlay (Service.screenTask): the
-    // overlay draws the small orb, its task's line and Stop, and takes no
-    // pointer but Stop's, so Skydive's clicks reach the page beneath.
+    // overlay draws the small orb and its task's line with the Stop key, and
+    // takes no pointer, so no click meant for the page lands on Jarvis; a
+    // held request's card alone takes it then. Stop is the key, the bar's J
+    // and the voice.
     readonly property var screenTask: service === null ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
     // The orb's diameter: Minimize's, the console covering its place, or
@@ -516,7 +518,7 @@ Item {
     // console, whose own Stop serves there.
     readonly property bool capsuleAllowed: active && !hidden && !covered
     // Stop shows while work can be stopped, and while Skydive works.
-    readonly property bool stopShown: capsuleAllowed && (Session.canStop(state) || screenTask !== null)
+    readonly property bool stopShown: capsuleAllowed && !skydiving && Session.canStop(state)
     // The pointer rests on the orb, the bridge, the icon capsule or an icon;
     // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the
@@ -545,14 +547,14 @@ Item {
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
-    // While Skydive works, Stop alone takes the pointer.
     readonly property var inputItems: (!wanted || !visible || skydiving ? [] : (active && !hidden ? [orbHit] : [])
         .concat(active && iconsShown ? [bridge] : []))
         .concat(plateRoot.parent === root ? plateInputItems : [])
-    readonly property var plateInputItems: !wanted || !visible ? [] : skydiving && hold === null ? (stopShown ? [stop] : [])
+    readonly property var plateInputItems: !wanted || !visible || skydiving && hold === null ? []
         : (active && pillShown ? [iconPill] : [])
-        .concat(active ? textItems.filter(item => root.drawn(item)) : [])
-        .concat(hold === null || !approvalText.visible ? [] : [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : []))
+        .concat(active && !skydiving ? textItems.filter(item => root.drawn(item)) : [])
+        .concat(hold === null || !approvalText.visible ? [] : [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : [],
+            detailsToggle.visible ? [detailsToggle] : []))
         // A fault behind the muted microphone's look keeps its link.
         .concat(!active && faultAction.visible && faultAction.linked ? [faultAction] : [])
     // The host uses these bounds to map the plates in their own layer.
@@ -899,7 +901,7 @@ Item {
                 paced: true
                 standard: ({ background: overlay.card.base, border: overlay.card.border, radius: overlay.card.radius })
                 Accessible.role: Accessible.StaticText
-                Accessible.name: [root.card.status, root.card.mark === "" ? "" : skydiveMark.Accessible.name,
+                Accessible.name: [root.card.status, root.card.mark === "" ? "" : skydiveMark.Accessible.name, stopHint.visible ? stopHint.text : "",
                     root.card.body.kind === "question" ? approvalText.text : root.card.body.text].filter(part => part !== "").join(". ")
             }
 
@@ -942,7 +944,8 @@ Item {
                     id: statusLine
                     objectName: "statusLine"
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, overlay.promptWidth - (skydiveMark.visible ? skydiveMark.width + statusRow.spacing : 0))
+                    width: Math.min(implicitWidth, overlay.promptWidth - (skydiveMark.visible ? skydiveMark.width + statusRow.spacing : 0)
+                        - (stopHint.visible ? stopHint.implicitWidth + statusRow.spacing : 0))
                     role: "label"
                     color: root.look.ink.state
                     text: root.card.status
@@ -973,6 +976,18 @@ Item {
                     }
                     HoverHandler {}
                     Tooltip { text: skydiveMark.Accessible.name }
+                }
+                // Skydive's Stop: the Stop key, since the overlay takes no
+                // pointer while Skydive works.
+                Label {
+                    id: stopHint
+                    objectName: "stopHint"
+                    visible: root.card.kind === "screen" && root.spelledKeys.stop !== null
+                    anchors.verticalCenter: parent.verticalCenter
+                    role: "label"
+                    color: root.look.ink.state
+                    text: "Stop " + root.spelledKeys.stop
+                    textFormat: Text.PlainText
                 }
             }
 
@@ -1099,7 +1114,14 @@ Item {
                 readonly property bool alwaysShown: root.hold !== null && root.hold.grantable === true
                 readonly property bool noteShown: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
                 readonly property bool keysShown: answerKeys.cancelKey !== "" || answerKeys.confirmKey !== ""
-                readonly property var leading: [question, pathShown ? fullPath : null]
+                // A screen task's whole text, which More opens under the
+                // question; the question alone is the consent text, so the
+                // details neither count toward nor gate the acknowledgement.
+                readonly property string details: root.hold === null || typeof root.hold.details !== "string" ? "" : root.hold.details
+                property var detailsOpenFor: null
+                readonly property bool detailsOpen: details !== "" && root.hold !== null && detailsOpenFor === root.hold.id
+                readonly property var leading: [question, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null,
+                    pathShown ? fullPath : null]
                 readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, keysShown ? answerKeys : null,
                     noteShown ? unavailableLine : null]
                 readonly property real measuredHeight: Math.max(0, root.columnExtent(leading.concat(
@@ -1120,6 +1142,33 @@ Item {
                     role: "bodyStrong"
                     color: root.look.ink.question
                     text: approvalText.prompt === null ? "" : approvalText.prompt.question
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                // More opens the screen task's whole text in the card, which
+                // grows away from the orb; Less folds it again.
+                LinkText {
+                    id: detailsToggle
+                    objectName: "requestMore"
+                    x: (parent.width - width) / 2
+                    width: Math.min(implicitWidth, parent.width)
+                    visible: approvalText.details !== ""
+                    role: "body"
+                    color: root.look.ink.action
+                    linkColor: root.look.ink.link
+                    text: approvalText.detailsOpen ? "Less" : "More"
+                    link: text
+                    onActivated: approvalText.detailsOpenFor = approvalText.detailsOpen || root.hold === null ? null : root.hold.id
+                }
+                Label {
+                    id: detailsText
+                    objectName: "requestDetails"
+                    width: parent.width
+                    visible: approvalText.detailsOpen
+                    role: "body"
+                    color: root.look.ink.payload
+                    text: approvalText.details
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
