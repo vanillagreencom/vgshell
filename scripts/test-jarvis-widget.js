@@ -496,7 +496,9 @@ function verifyVoiceFaults(logic, view) {
             const bar = view.view(up(settled), voice);
             assert.deepEqual(copy(bar.tooltipDetails), [expected.action], "the state-only bar keeps the same fault recovery");
             const card = view.replyCard([], { ...settled, visibility: { kind: "hidden" } }, "fixture", null, voice);
-            assert.deepEqual(copy(card.fault), expected, "the widget reply card shares the bubble's title and action");
+            assert.deepEqual(copy(card.fault), { title: expected.title, action: expected.action }, "the widget reply card shares the bubble's title and action");
+            const orbStep = view.faultStep(expected);
+            assert.ok(links([orbStep]).length <= 1, origin + " " + reason + ": the orb's step line holds one link at most");
             if (speech) {
                 const late = step(settled, { ...event, at: 32 });
                 assert.deepEqual(late.state.fault, settled.fault, "retired speech cannot replace the fault");

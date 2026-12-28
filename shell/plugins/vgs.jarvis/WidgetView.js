@@ -47,11 +47,12 @@ var SETUP_TEXT = [
 // one it has (SetupGate.voiceStep), and what the bar says then.
 var VOICE_KEY_TEXT = { title: "Jarvis needs a voice key", action: "Add one in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
 var KEY_REFUSED_ACTION = "Add a new key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
+var KEY_REFUSED_STEP = "Add a new voice key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
 // What the bar says of a refused key, naming the company of VOICE, the
 // chosen cloud voice (AccountProviders.cloudVoice); null once the user has
 // left the cloud voice whose refusal still stands.
 function keyRefusedText(voice) {
-    return { title: (voice === null ? "The voice service" : voice.company) + " refused your key", action: KEY_REFUSED_ACTION };
+    return { title: (voice === null ? "The voice service" : voice.company) + " refused your key", action: KEY_REFUSED_ACTION, step: KEY_REFUSED_STEP };
 }
 // A Session fault's kind of failure, by its origin and keyed reason: the first
 // pattern that matches wins. Examples are the producers' own reasons:
@@ -97,30 +98,30 @@ var FAULT_KINDS = [
 var ASK_AGAIN = "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).";
 var FAULT_TEXT = {
     "slow": { title: "The AI model took too long to answer", action: ASK_AGAIN },
-    "device": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another under [Audio in Settings > Jarvis](page:vgs.jarvis/Settings)." },
+    "device": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another under [Audio in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Reconnect your microphone or speaker in [Settings](page:vgs.jarvis/Settings)." },
     // The local voice hears the system default microphone, as dictation does.
-    "defaultDevice": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another default microphone in [System > Sound](page:vgs.sound)." },
-    "home": { title: "Jarvis cannot use the home folder", action: "See what to change in [Setup > Home folder](page:vgs.jarvis/Setup/setupHome)." },
+    "defaultDevice": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another default microphone in [System > Sound](page:vgs.sound).", step: "Reconnect your microphone or choose one in [Sound](page:vgs.sound)." },
+    "home": { title: "Jarvis cannot use the home folder", action: "See what to change in [Setup > Home folder](page:vgs.jarvis/Setup/setupHome).", step: "Fix the home folder in [Setup](page:vgs.jarvis/Setup/setupHome)." },
     "brain": { title: "The AI model did not answer", action: ASK_AGAIN },
-    "account": { title: "The AI account refused the request", action: "Check your [AI model account](page:vgs.jarvis/Settings/brain)." },
-    "setup": { title: "The AI model is not set up correctly", action: "Check [AI model settings](page:vgs.jarvis/Settings/brain)." },
-    "voiceConnection": { title: "The voice service could not finish the request", action: "Talk to Jarvis again, or check [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceAccount": { title: "The voice account refused the request", action: "Check your key under [API key](page:vgs.jarvis/Settings/voiceAccount)." },
-    "voiceSetup": { title: "The voice service is not set up correctly", action: "Check [Voice settings](page:vgs.jarvis/Settings/voice)." },
-    "voiceNetwork": { title: "Jarvis Voice lost its connection", action: "Check your network, then talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceInput": { title: "Jarvis Voice could not send your speech", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceReply": { title: "The voice reply stopped too early", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "model": { title: "The AI app cannot use the model", action: "Choose another model under [AI model in Settings > Jarvis](page:vgs.jarvis/Settings)." },
-    "localVoice": { title: "Local voice did not get ready in time", action: "See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." },
+    "account": { title: "The AI account refused the request", action: "Check your [AI model account](page:vgs.jarvis/Settings/brain).", step: "Check your AI account in [AI model](page:vgs.jarvis/Settings/brain)." },
+    "setup": { title: "The AI model is not set up correctly", action: "Check [AI model settings](page:vgs.jarvis/Settings/brain).", step: "Set up the AI model in [AI model](page:vgs.jarvis/Settings/brain)." },
+    "voiceConnection": { title: "The voice service could not finish the request", action: "Talk to Jarvis again, or check [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "voiceAccount": { title: "The voice account refused the request", action: "Check your key under [API key](page:vgs.jarvis/Settings/voiceAccount).", step: "Check your voice key in [API key](page:vgs.jarvis/Settings/voiceAccount)." },
+    "voiceSetup": { title: "The voice service is not set up correctly", action: "Check [Voice settings](page:vgs.jarvis/Settings/voice).", step: "Set up the voice in [Voice](page:vgs.jarvis/Settings/voice)." },
+    "voiceNetwork": { title: "Jarvis Voice lost its connection", action: "Check your network, then talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "Check your network, then talk to Jarvis again." },
+    "voiceInput": { title: "Jarvis Voice could not send your speech", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "voiceReply": { title: "The voice reply stopped too early", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "model": { title: "The AI app cannot use the model", action: "Choose another model under [AI model in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." },
+    "localVoice": { title: "Local voice did not get ready in time", action: "See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice).", step: "Finish local voice in [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." },
     "voice": { title: "Local voice stopped working", action: ASK_AGAIN },
     "elevenlabs": { title: "ElevenLabs did not speak the reply", action: ASK_AGAIN },
     "dictationBusy": { title: "Voice is recording", action: "Talk to Jarvis again when Voice stops recording." },
-    "dictation": { title: "Dictation is not running", action: "See what to fix in [Setup in Settings > Voice](page:vgs.voice/Setup), then talk again." },
+    "dictation": { title: "Dictation is not running", action: "See what to fix in [Setup in Settings > Voice](page:vgs.voice/Setup), then talk again.", step: "Start dictation in [Setup > Voice](page:vgs.voice/Setup)." },
     "dictationEnded": { title: "Jarvis did not hear your words", action: "The recording reached its length limit first. Talk to Jarvis again." },
     "dictationFailed": { title: "Dictation did not return your words", action: "Talk to Jarvis again." },
     "audio": { title: "The microphone or speaker stopped working", action: ASK_AGAIN },
     // A cloud voice refused the key at its handshake; the next key clears it.
-    "keyRefused": { title: "The voice service refused your key", action: KEY_REFUSED_ACTION },
+    "keyRefused": { title: "The voice service refused your key", action: KEY_REFUSED_ACTION, step: KEY_REFUSED_STEP },
     "other": { title: "Jarvis stopped after a problem", action: ASK_AGAIN }
 };
 // What went wrong, in plain words, for each cause category the engine
@@ -259,14 +260,18 @@ function faultText(fault, engine, voice) {
         return Session.accountRefusal("Claude Code", Number(held[1]), "[AI model](page:vgs.jarvis/Settings/brain)");
     if (kind === "brain" && fault.category === "model" && fault.reason === "brain=not-found status=404")
         return { title: "The model is unavailable for this request",
-            action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings." };
+            action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings.",
+            step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." };
     if (kind === "keyRefused") return keyRefusedText(voice);
     if (kind === "elevenlabs" && fault.category === "account") return { title: FAULT_TEXT.elevenlabs.title,
-        action: "Check your key and credits under [API key](page:vgs.jarvis/Settings/voiceAccount)." };
+        action: "Check your key and credits under [API key](page:vgs.jarvis/Settings/voiceAccount).",
+        step: "Check your ElevenLabs key and credits in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
     if (kind === "elevenlabs" && fault.category === "setup") return { title: FAULT_TEXT.elevenlabs.title,
-        action: "Check the voice and key in [Voice settings](page:vgs.jarvis/Settings/voice)." };
+        action: "Check the voice and key in [Voice settings](page:vgs.jarvis/Settings/voice).",
+        step: "Check the ElevenLabs voice in [Voice](page:vgs.jarvis/Settings/voice)." };
     if (kind === "device" && engine === "dictation") kind = "defaultDevice";
-    if (kind === "model") return { title: FAULT_TEXT.model.title + " " + MODEL_REFUSED.exec(fault.reason)[1], action: FAULT_TEXT.model.action };
+    if (kind === "model") return { title: FAULT_TEXT.model.title + " " + MODEL_REFUSED.exec(fault.reason)[1], action: FAULT_TEXT.model.action,
+        step: FAULT_TEXT.model.step };
     return FAULT_TEXT[kind];
 }
 
@@ -569,13 +574,16 @@ function orbName(state, fault, micMuted) {
     return hasOwn(STATE_NAMES, phase) ? STATE_NAMES[phase] : "";
 }
 
-// A fault's step for the user: its action where it names a page to act
-// on, else "", since a fault a retry or a restart repairs (ASK_AGAIN, a
-// restart's line) is the orb's red look alone, its words in the orb's name
-// and in the console.
+// A fault's step for the user, one line that names the thing and what to
+// do, with its one link: a fault's own `step`, "" where a retry repairs
+// it. A fault a retry or a restart repairs (ASK_AGAIN, a restart's line)
+// is the orb's red look alone, its words in the orb's name and in the
+// console. A fault with no `step`, as Session's account refusal, gives its
+// action where that names a page to act on.
 function faultStep(fault) {
-    return fault !== null && fault.action !== ASK_AGAIN
-        && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
+    if (fault === null) return "";
+    if (typeof fault.step === "string") return fault.step;
+    return fault.action !== ASK_AGAIN && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
 }
 
 // The orb's card (Bubble.qml): one tagged value, the card's whole choice
