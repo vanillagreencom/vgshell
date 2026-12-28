@@ -16,6 +16,7 @@ Item {
     component Bar: QtObject {
         property string name
         property bool backingWindowVisible: true
+        property var screen: ({ width: 800, height: 600 })
     }
     Bar { id: first; name: "first" }
     Bar { id: second; name: "second" }
@@ -55,12 +56,22 @@ Item {
     }
     Popup { id: list; name: "list" }
 
+    // The shipped popups a bar opens. Each is one more anchor in the bar.
+    Item {
+        id: shipped
+        width: 40
+        height: 20
+        Menu { id: barMenu; MenuItem { text: "Open" } }
+        Popover { id: barPopover; width: 80; Item { width: 60; height: 20 } }
+    }
+    Select { id: barSelect; width: 60; model: ["One", "Two"] }
+
     TestCase {
         name: "PopupGrab"
         when: windowShown
 
         property var commits: []
-        function names() { return PopupGrab.grab.commits.slice(commits.length).map(windows => windows.map(window => window.name).join(",")); }
+        function names() { return PopupGrab.grab.commits.slice(commits.length).map(windows => windows.map(window => window.name || "popup").join(",")); }
         // The commits since the last call.
         function taken() {
             const out = names();
@@ -131,6 +142,71 @@ Item {
             made.show();
             commits = [];
             compare(taken(), ["list", "list,first,second"], "a second show");
+        }
+
+        // SummonPopup as shipped, but for the plugin slot, which needs the
+        // shell's registry, the input mask, whose stand-in takes no box,
+        // and the visibility its creation binds: the stand-in window would
+        // show before the popup completes, and Quickshell's shows on a later
+        // turn.
+        function summonPopup() {
+            const request = new XMLHttpRequest();
+            const url = Qt.resolvedUrl("../../shell/Hosts/SummonPopup.qml");
+            request.open("GET", url, false);
+            request.send();
+            let source = request.responseText;
+            const swap = (from, to) => {
+                compare(source.split(from).length, 2, from);
+                source = source.replace(from, to);
+            };
+            swap("required property string pluginId", "property string pluginId: \"\"");
+            swap("required property string kind", "property string kind: \"panel\"");
+            swap("required property var request", "property var request: ({ anchor: null })");
+            swap("visible: anchorItem !== null", "visible: false");
+            swap("settingsPage: Registry.settingsPageOf(popup.kind, popup.pluginId)", "settingsPage: \"\"");
+            swap("mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }", "");
+            swap("            PluginSlot {", `            component Slot: FocusScope {
+                property bool listed; property string kind; property string pluginId; property string hostKey
+                property string settingsPage; property var screen; property bool closeOnUnload
+                property bool closeCalled; property var instance: null
+                signal built(var instance); signal buildFailed(string key)
+                function focusInitial() {}
+                function closeInstance() {}
+                function resetCloseState() {}
+            }
+            Slot {`);
+            const made = Qt.createQmlObject(source, root, url);
+            made.request = { anchor: shipped };
+            return made;
+        }
+
+        function test_every_shipped_popup_of_a_bar_is_first_committed_alone_data() {
+            return [{ tag: "a summoned panel" }, { tag: "a menu" }, { tag: "a popover" }, { tag: "a select's list" }];
+        }
+        function test_every_shipped_popup_of_a_bar_is_first_committed_alone(data) {
+            QsWindow.window = first;
+            const panel = data.tag === "a summoned panel" ? summonPopup() : null;
+            const open = () => {
+                if (panel !== null) panel.visible = true;
+                else if (data.tag === "a menu") barMenu.open("pointer");
+                else if (data.tag === "a popover") barPopover.open();
+                else barSelect.clicked();
+            };
+            const close = () => {
+                if (panel !== null) panel.visible = false;
+                else if (data.tag === "a menu") barMenu.close();
+                else if (data.tag === "a popover") barPopover.close();
+                else barSelect.clicked();
+            };
+            for (const time of ["first", "second"]) {
+                commits = [];
+                open();
+                verify(PopupGrab.grab !== null, time + " open");
+                compare(taken(), ["popup", "popup,first,second"], time + " open");
+                close();
+                compare(PopupGrab.grab, null, time + " close");
+            }
+            if (panel !== null) panel.destroy();
         }
 
         function test_a_join_asked_too_early_waits_for_the_surface() {
