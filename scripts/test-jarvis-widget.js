@@ -285,7 +285,7 @@ function verifyOverlayCard(view) {
     const hidden = { visibility: { kind: "hidden" } };
     const fault = { title: "The AI model did not answer", action: "Talk to Jarvis again." };
     const skydive = { name: "Filling the expense form", phase: "working", sharedWith: "OpenAI" };
-    const base = { held: false, fault: null, micMuted: false, inputLine: "", screenTask: null, heard: "", answer: "", done: false, consoleOpen: false };
+    const base = { held: false, fault: null, micMuted: false, inputLine: "", screenTask: null, taskName: "", heard: "", answer: "", done: false, consoleOpen: false };
     const run = (regions, input = {}) => {
         const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
         return [card.kind, card.status, card.mark, card.body.kind, card.body.text];
@@ -296,6 +296,7 @@ function verifyOverlayCard(view) {
         ["his words while listening", OPEN, { heard: "what is on today" }, ["state", "Listening", "", "heard", "what is on today"]],
         ["his words while thinking", { ...OPEN, ...THINKING }, { heard: "what is on today" }, ["state", "Thinking", "", "heard", "what is on today"]],
         ["a task", { ...OPEN, ...tool }, {}, ["state", "Running a task", "", "none", ""]],
+        ["a task its request named", { ...OPEN, ...tool }, { taskName: "Filling the expense form" }, ["state", "Filling the expense form", "", "none", ""]],
         ["the permission question", OPEN, { held: true }, ["hold", "", "", "question", ""]],
         ["the permission question over the console", OPEN, { held: true, consoleOpen: true }, ["hold", "", "", "question", ""]],
         ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],

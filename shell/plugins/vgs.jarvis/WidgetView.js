@@ -568,6 +568,7 @@ function replyCard(log, state, session, caption, voice) {
 //   micMuted    whether the system microphone is muted
 //   inputLine   inputLine()'s words, "" for none
 //   screenTask  Service.screenTask: null or { name, phase, sharedWith }
+//   taskName    the running task's name where a request named it, else ""
 //   heard       the user's words of this turn, until the answer starts
 //   answer      Jarvis's muted words while they show
 //   done        whether Done stands after a task with no answer
@@ -603,7 +604,7 @@ function overlayCard(input) {
     if (hidden || input.consoleOpen) return none;
     var status = state.forwardWait.kind === "waiting" ? FORWARD_WAIT_TEXT
         : input.micMuted ? "Microphone muted"
-        : phase === "acting" ? WORK_TEXT.acting
+        : phase === "acting" ? (input.taskName || WORK_TEXT.acting)
         : phase === "thinking" ? "Thinking"
         : phase === "speaking" ? "Speaking"
         : input.done && (phase === "listening" || phase === "idle") ? "Done"

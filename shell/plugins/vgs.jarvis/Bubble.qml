@@ -82,7 +82,7 @@ Item {
     // takes no pointer, so no click meant for the page lands on Jarvis; a
     // held request's card alone takes it then. Stop is the key, the bar's J
     // and the voice.
-    readonly property var screenTask: service === null ? null : service.screenTask
+    readonly property var screenTask: service === null || !service.screenTask ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
     // How far the small orb over the console, with the plates' gap, reaches
     // into the console's box from the edge it covers, or the held request's
@@ -258,7 +258,16 @@ Item {
         if (hold === null || displayedHold === null || hold.id !== displayedHold.id
                 || hold.gen !== displayedHold.gen || hold.op !== displayedHold.op || hold.digest !== displayedHold.digest) displayedHold = null;
         timeHold();
+        // A screen task's request names the task on its first line
+        // (VGS-2948): the action its Yes starts keeps that name, so no
+        // generic line shows before Skydive publishes its own.
+        if (hold !== null) heldTask = typeof hold.details === "string" && hold.details !== ""
+            ? { tool: hold.tool, name: hold.text.split("\n")[0] } : null;
     }
+    // { tool, name } of the last screen task's request, or null; it names
+    // the action of that tool its Yes starts.
+    property var heldTask: null
+    readonly property string heldTaskName: heldTask !== null && acting && state.action.tool === heldTask.tool ? heldTask.name : ""
     // A request is shown only when the compositor presents a frame that
     // drew it. Qt's frameSwapped means only that a frame was queued for
     // presenting (https://doc.qt.io/qt-6/qquickwindow.html#frameSwapped),
@@ -429,8 +438,15 @@ Item {
     onPhaseChanged: {
         if (phase === "acting" || phase === "speaking" || phase === "confirming"
                 || phase === "listening" && lastPhase === "thinking") heardClosed = true;
+        // A spoken answer closes the task: no Done follows it.
+        if (phase === "speaking") doneTask = null;
         lastPhase = phase;
     }
+    // Jarvis's words of this conversation, shown or not: a new one after a
+    // task is its answer, so no Done follows it either.
+    readonly property string saidKey: state !== null && caption !== null && caption.role === "assistant" && caption.gen === state.gen
+        ? caption.gen + ":" + caption.text : ""
+    onSaidKeyChanged: if (saidKey !== "" && !acting) doneTask = null
 
     // Done: a task that completed, then a turn that settled with no new
     // Jarvis row. A Stop counts as no completion (Session's `stops`).
@@ -472,7 +488,8 @@ Item {
 
     // The card's content now, WidgetView's one tagged choice.
     readonly property var cardLive: View.overlayCard({ state: state, held: hold !== null, fault: fault, micMuted: micMuted,
-        inputLine: inputText, screenTask: screenTask, heard: heardText, answer: answerShown, done: doneShown, consoleOpen: consoleOpen })
+        inputLine: inputText, screenTask: screenTask, taskName: heldTaskName, heard: heardText, answer: answerShown, done: doneShown,
+        consoleOpen: consoleOpen })
     // A card's shape: what it is, its status, its mark and its body's kind.
     // The body's words follow at once within one shape.
     function shapeOf(card) { return [card.kind, card.status, card.mark, card.body.kind].join("\n"); }
@@ -941,64 +958,74 @@ Item {
                 }
             }
 
-            // The status line, centred, and Skydive's mark after its name, in
-            // the card's one ink at the label's size.
-            Row {
+            // The status line, centred, in the card's one ink at the label's
+            // size. A shared screen's task holds two lines that never wrap:
+            // its name, cut short at the end where it is long, then the
+            // screen's receiver and the Stop key.
+            Column {
                 id: statusRow
                 objectName: "statusRow"
+                readonly property bool screen: root.card.kind === "screen"
                 visible: root.cardShown && root.card.status !== ""
                 opacity: root.lineFade
                 x: Math.round(overlay.centre - width / 2)
                 y: textCard.statusTop
-                spacing: root.look.mark.lead
+                spacing: root.look.layout.gap
                 Label {
                     id: statusLine
                     objectName: "statusLine"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, overlay.promptWidth - (skydiveMark.visible ? skydiveMark.width + statusRow.spacing : 0)
-                        - (stopHint.visible ? stopHint.implicitWidth + statusRow.spacing : 0))
+                    x: (statusRow.width - width) / 2
+                    width: Math.min(implicitWidth, overlay.promptWidth)
                     role: "label"
                     color: root.look.ink.state
                     text: root.card.status
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
+                    wrapMode: statusRow.screen ? Text.NoWrap : Text.Wrap
+                    elide: statusRow.screen ? Text.ElideRight : Text.ElideNone
                 }
                 Row {
-                    id: skydiveMark
-                    objectName: "skydiveMark"
-                    visible: root.card.mark !== ""
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: root.look.mark.gap
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: "Your screen is shared with " + root.card.mark
-                    Icon {
+                    id: markRow
+                    objectName: "markRow"
+                    x: (statusRow.width - width) / 2
+                    visible: skydiveMark.visible || stopHint.visible
+                    spacing: root.look.mark.lead
+                    Row {
+                        id: skydiveMark
+                        objectName: "skydiveMark"
+                        visible: root.card.mark !== ""
                         anchors.verticalCenter: parent.verticalCenter
-                        name: "screen-share"
-                        size: root.look.mark.icon
-                        color: root.look.ink.state
+                        spacing: root.look.mark.gap
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: "Your screen is shared with " + root.card.mark
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "screen-share"
+                            size: root.look.mark.icon
+                            color: root.look.ink.state
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            role: "label"
+                            color: root.look.ink.state
+                            text: root.card.mark
+                            textFormat: Text.PlainText
+                        }
+                        HoverHandler {}
+                        Tooltip { text: skydiveMark.Accessible.name }
                     }
+                    // Skydive's Stop: the Stop key, since the overlay takes no
+                    // pointer while Skydive works.
                     Label {
+                        id: stopHint
+                        objectName: "stopHint"
+                        visible: statusRow.screen && root.spelledKeys.stop !== null
                         anchors.verticalCenter: parent.verticalCenter
                         role: "label"
                         color: root.look.ink.state
-                        text: root.card.mark
+                        text: "Stop " + root.spelledKeys.stop
                         textFormat: Text.PlainText
                     }
-                    HoverHandler {}
-                    Tooltip { text: skydiveMark.Accessible.name }
-                }
-                // Skydive's Stop: the Stop key, since the overlay takes no
-                // pointer while Skydive works.
-                Label {
-                    id: stopHint
-                    objectName: "stopHint"
-                    visible: root.card.kind === "screen" && root.spelledKeys.stop !== null
-                    anchors.verticalCenter: parent.verticalCenter
-                    role: "label"
-                    color: root.look.ink.state
-                    text: "Stop " + root.spelledKeys.stop
-                    textFormat: Text.PlainText
                 }
             }
 
