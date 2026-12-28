@@ -13,7 +13,11 @@ scene_agent-debug_prelaunch() {
 # Details tab watching and stopped, with the Crash watch info; a crash
 # toast at rest and on hover, a failed setup task's toast above it at rest
 # and with the pointer on it, and the Inbox with both; and its crash
-# Diagnose, task Diagnose and Unmute terminals in kitty.
+# Diagnose, task Diagnose and Unmute terminals in kitty. Then the Diagnose
+# dialog of a Jarvis error with no agent set, its Agent list open, the same
+# dialog with Claude Code chosen, and the dialog with no agent installed.
+# A tree whose dialog has no Agent field gives the first alone: it draws the
+# same dialog with no agent installed, which `shot` refuses as stale.
 # A stand-in journalctl in the shell's own PATH directory follows an empty
 # journal the scene writes one crash line to, which the service tells
 # through the sandbox's notification server. The failed task is a copy of
@@ -32,20 +36,44 @@ agent_debug_muted_count() { agent_debug_status muted | py_reply 'import json,sys
 
 agent_debug_select_open() { ipc smoke itemValues "$settings_kind" vgs.settings Select listOpen | py_reply 'import json,sys; print(any(v.get("listOpen") is True for v in json.load(sys.stdin)))'; }
 
-agent_debug_dialog() { ipc smoke popupItemGeometry window vgs.settings Dialog "$1" Button Close | py_reply 'import sys; print("shown" if sys.stdin.read().strip().startswith("[") else "absent")'; }
+agent_debug_dialog() { ipc smoke popupItemGeometry window vgs.settings Dialog "$1" Button Close | py_reply 'import sys; text=sys.stdin.read().strip(); print("shown" if text.startswith("[") else text)'; }
 
 # The ended record of acme.needs' failed install, as the core lends it, or
 # `absent`.
 agent_debug_record() { ipc shell lent | py_reply 'import json,sys; f=json.load(sys.stdin)["notices"]["failures"].get("acme.needs"); print(f["path"] if f and f["path"] else "absent")'; }
 
-# agent_debug_dialog_close TITLE: a click on the info dialog's Close
-# button, the dialog's own control (InfoButton's Dialog).
-agent_debug_dialog_close() {
-  local rect x y
-  rect="$(ipc smoke popupItemGeometry window vgs.settings Dialog "$1" Button Close)" && [[ $rect == \[* ]] || return 1
-  read -r x y < <(at_centre "$settings_surface" "$rect") || return 1
-  hover "$((x + 1))" "$y" || return 1
-  click "$x" "$y"
+# The waiting draft's agent, "" for none, or `none` with no draft.
+agent_debug_draft_agent() { ipc vgs.agent-debug invoke draft "" | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d["agent"]) if d["facts"] else "none")'; }
+
+agent_debug_draft_list_open() { ipc smoke itemValues window vgs.agent-debug Select listOpen | py_reply 'import json,sys; print(any(v["listOpen"] for v in json.load(sys.stdin)))'; }
+
+# agent_debug_draft_choose TEXT: a click on the open Agent list's entry TEXT.
+# control_box answers a window's popup in that window's frame, where
+# click_item wants the screen's, so the offset it takes from the entry's
+# corner carries the window's position too.
+agent_debug_draft_choose() { # TEXT
+  local entry=(popup:window vgs.agent-debug "" "" MenuItem "$1") rect x y dx dy
+  rect="$(control_box "${entry[@]}")" && [[ $rect == \[* ]] || { echo "agent_debug_draft_choose: no entry $1: ${rect:-unread}" >&2; return 1; }
+  read -r x y < <(at_centre "window:Agent Debug" "$rect") || return 1
+  read -r dx dy < <(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(int(sys.argv[2]) - r[0], int(sys.argv[3]) - r[1])' "$rect" "$x" "$y") || return 1
+  click_item "${entry[@]}" "$dx" "$dy"
+}
+
+# Whether the draft's Run takes a press.
+agent_debug_draft_run() { ipc smoke itemValues window vgs.agent-debug Button text,disabledReason | py_reply 'import json,sys; print([v["disabledReason"] == "" for v in json.load(sys.stdin) if v["text"] == "Run"])'; }
+
+# agent_debug_draft_open WHEN: the dialog on the Jarvis error of the owner's
+# report, handed to the service as its Diagnose receiver gets it.
+agent_debug_draft_open() { # WHEN
+  ipc smoke invokeInstance service vgs.agent-debug handed '{"kind":"jarvis","cause":"brain=harness-line-limit","title":"The AI model did not answer","at":1793742000123}' >/dev/null \
+    || fail "the Jarvis error could not be handed over $1"
+  expect_poll "the Diagnose dialog opens $1" 1 window_count "Agent Debug"
+  expect_poll "the Diagnose dialog has no agent $1" '""' agent_debug_draft_agent
+}
+
+agent_debug_draft_close() { # WHEN
+  expect "the Diagnose dialog closes $1" ok ipc shell hide window vgs.agent-debug
+  expect_poll "the Diagnose dialog is gone $1" 0 window_count "Agent Debug"
 }
 
 # agent_debug_unset_agent: the `agent` setting taken out of the plugin's
@@ -82,7 +110,7 @@ agent_debug_toast_shots() { # NAME TITLE
 }
 
 scene_agent-debug() { # MODE
-  local mode="$1" world="$sandbox/agent-debug-$1" follower field x y needs="$home/.config/vgshell/plugins/acme.needs" pkg_real record
+  local mode="$1" world="$sandbox/agent-debug-$1" follower field x y needs="$home/.config/vgshell/plugins/acme.needs" pkg_real record chooses=false
   terminal_world_style "$world" || { fail "the Agent Debug terminal colours could not be rendered"; return; }
   : >"$world/journal.jsonl"
   : >"$world/journalctl.calls"
@@ -183,14 +211,13 @@ ADNEEDS
     fail "the follower's tail is unreadable: ${follower:-none}"
   fi
   plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-details-stopped" details
-  if settings_press --type InfoButton "About Crash watch" Field "Crash watch"; then
+  if settings_press --type SemanticLabel "Crash watch" Field "Crash watch"; then
     expect_poll "the Crash watch info opens" shown agent_debug_dialog "Crash watch"
-    park_pointer
-    take_posed "agent-debug-$mode-details-stopped-info"
-    agent_debug_dialog_close "Crash watch" || fail "the click on the Crash watch info's Close failed"
+    take "agent-debug-$mode-details-stopped-info"
+    info_close_click "Crash watch" || fail "the click on the Crash watch info's Close failed"
     expect_poll "the Crash watch info closes" absent agent_debug_dialog "Crash watch"
   else
-    fail "the Crash watch info button could not be pressed"
+    fail "the Crash watch label could not be pressed"
   fi
   # The page of a plugin that is off, as the core draws it.
   expect "Agent Debug turns off for its off page" ok ipc shell setPluginEnabled vgs.agent-debug false
@@ -235,6 +262,27 @@ ADNEEDS
   expect "Web Content is unmuted" ok ipc vgs.agent-debug invoke unmute "Web Content"
   agent_debug_unset_agent
   expect_poll "Crash watch reads Off again" Off agent_debug_watch
+  agent_debug_draft_open "with no agent set"
+  take "agent-debug-$mode-jarvis-draft-unset"
+  if tree_has shell/plugins/vgs.agent-debug/DiagnoseDraft.qml "Select {"; then chooses=true; fi
+  if "$chooses"; then
+    click_item "window:Agent Debug" window vgs.agent-debug Select "" || fail "the click on the dialog's Agent list failed"
+    expect_poll "the dialog's Agent list opens" True agent_debug_draft_list_open
+    take_posed "agent-debug-$mode-jarvis-draft-select-open"
+    agent_debug_draft_choose "Claude Code" || fail "the click on Claude Code failed"
+    expect_poll "the dialog's Agent list closes" False agent_debug_draft_list_open
+    expect_poll "the waiting draft has Claude Code" '"Claude Code"' agent_debug_draft_agent
+    expect_poll "Run takes a press" "[True]" agent_debug_draft_run
+    take "agent-debug-$mode-jarvis-draft-chosen"
+  fi
+  agent_debug_draft_close "after the choice"
+  agent_debug_unset_agent
+  expect_poll "Crash watch reads Off after the dialog" Off agent_debug_watch
   rm -f -- "${shim:?}/journalctl" "${shim:?}/claude" "${shim:?}/codex"
   tree_rescan "the Agent Debug stand-ins leave the scan"
+  if "$chooses"; then
+    agent_debug_draft_open "with no agent installed"
+    take "agent-debug-$mode-jarvis-draft-none"
+    agent_debug_draft_close "with no agent installed"
+  fi
 }

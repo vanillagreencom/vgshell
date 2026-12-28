@@ -16,7 +16,13 @@ import "Diagnose.js" as Diagnose
 //     `ok` or the keyed refusal; the vgs-diagnose skill and tui/unmute.sh
 //     call them on the user's yes
 //   vgshell ipc call vgs.agent-debug invoke draft ""
-//     the waiting Diagnose draft, JSON { facts, agent }, facts null for none
+//     the waiting Diagnose draft, JSON { facts, agent, choices, usable }:
+//     facts null for none, agent the set agent's name or "", choices the
+//     Agent setting's own ({ label, value }), usable whether one of them
+//     can open now
+//   vgshell ipc call vgs.agent-debug invoke draft-agent AGENT
+//     the window's Agent choice, saved as the Agent setting: `ok`,
+//     `refused: agent=not-offered`, or the write's refusal
 //   vgshell ipc call vgs.agent-debug invoke draft-run ""
 //     the window's Run: `ok` once the agent opened; `recovery` when the
 //     saved message target refused and the window now offers the one-off
@@ -88,7 +94,8 @@ Item {
             // Another plugin's failure reaches Diagnose as text through the
             // core's handoff, never a named call: Local Sync's Send to agent.
             shell.handoff.offer("diagnose", text => root.handed(text), "");
-            shell.ipc.handle("draft", () => JSON.stringify({ facts: root.draft, agent: root.agent === "" ? "" : Debug.label(root.agent, root.targets) }));
+            shell.ipc.handle("draft", () => JSON.stringify({ facts: root.draft, agent: root.agent === "" ? "" : Debug.label(root.agent, root.targets), choices: root.choices(), usable: root.usable() }));
+            shell.ipc.handle("draft-agent", name => root.chooseAgent(name));
             shell.ipc.handle("draft-run", () => root.runDraft());
             shell.ipc.handle("draft-cancel", () => {
                 if (root.draft === null) return "refused: draft=none";
@@ -224,6 +231,25 @@ Item {
         return reply;
     }
 
+    // The agents the Agent setting offers now, none before the first scan.
+    function choices() {
+        return missing === null ? [] : Debug.choices(missing, targets, shell.settings.agent);
+    }
+
+    // Whether one of the choices can open now: an installed agent, or a
+    // message target that is available. An unavailable target stays listed.
+    function usable() {
+        return choices().some(row => !Debug.isHandoff(row.value) || targets.some(target => target.key === row.value && target.available));
+    }
+
+    // NAME written to the Agent setting. An agent removed since the window
+    // read the choices is refused, so the setting never names it.
+    function chooseAgent(name) {
+        const reply = choices().some(row => row.value === name) ? shell.configure.set("agent", name) : "refused: agent=not-offered";
+        if (reply !== "ok") console.warn("agent-debug: agent " + reply);
+        return reply;
+    }
+
     // Choose at the press, never when the notification was built. Terminal
     // arguments and the text prompt share the same admitted scalar facts.
     // Answers `ok` when the agent opened, `recovery` when the saved message
@@ -308,7 +334,7 @@ Item {
     function publish() {
         if (shell === null || missing === null) return;
         const values = {
-            agents: Debug.choices(missing, targets, shell.settings.agent),
+            agents: choices(),
             muted: Debug.mutedRows(Debug.mutedList(shell.settings.muted)),
             watch: Debug.WATCH[watchState()]
         };

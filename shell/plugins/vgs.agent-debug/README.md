@@ -17,7 +17,7 @@ Agent Debug tells you when a program crashes or a VGS setup task fails, and offe
 
 ## How it works
 
-Agent Debug notifies you only after you choose an agent on its Settings tab. It checks your programs' crash records and failed VGS tool installs and updates.
+Agent Debug notifies you only after you set an agent. It checks your programs' crash records and failed VGS tool installs and updates.
 
 Diagnose gives the agent the facts of the failure and asks it to read the records on this computer. It asks for an explanation without changes, with proved facts kept apart from possible causes.
 

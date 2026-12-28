@@ -20,7 +20,7 @@ Item {
             service.recoveryArgs = null;
             service.draft = null;
             service.shell = {
-                manifest: { id: "acme.debug" },
+                manifest: { id: "acme.debug", schema: { agent: { label: "Agent", placeholder: "No agent", description: "A hint", info: "Help" } } },
                 settings: { agent: "handoff:acme.receiver/compose", muted: [] },
                 requirements: { missing: ["journalctl"] },
                 handoff: { offer: (name, accept, reason) => { root.offered[name] = accept; return () => {}; }, targets: [{ key: "handoff:acme.receiver/compose", label: "Fixture receiver", available: true, reason: "",
@@ -66,7 +66,9 @@ Item {
             let window = null;
             const windowShell = {
                 ipc: { call: (name, arg) => String(root.handlers[name](arg)) },
-                requirements: { missing: [] },
+                manifest: original.manifest,
+                settings: original.settings,
+                requirements: original.requirements,
                 surfaces: null
             };
             service.shell = Object.assign({}, original, {
@@ -116,6 +118,108 @@ Item {
             compare(root.offered.diagnose(syncFacts()).ok, true, "a later failure is taken");
             compare(window().mode, "draft");
             verify(!JSON.parse(root.handlers.recovery("")).waiting, "the choice the window left goes");
+        }
+        // VALUES as the core delivers a changed setting or tool scan: a new
+        // shell for each live instance, the window's before the service's.
+        function deliver(window, values) {
+            window.shell = Object.assign({}, window.shell, values);
+            service.shell = Object.assign({}, service.shell, values);
+        }
+        function find(item, wanted) {
+            if (wanted(item)) return item;
+            for (const child of item.children) {
+                const found = find(child, wanted);
+                if (found !== null) return found;
+            }
+            return null;
+        }
+        // The draft of a Jarvis error with no agent set and MISSING not
+        // found, whose settings writes answer WRITE. `written` holds each.
+        // A message target is always offered, as VGS ships Jarvis, and can
+        // be used only while AVAILABLE holds.
+        function unset(missing, write, available) {
+            const written = [];
+            let window = null;
+            service.shell = Object.assign({}, service.shell, {
+                settings: { agent: "", muted: [] },
+                requirements: { missing: missing },
+                configure: { set: (key, value) => {
+                    written.push([key, value]);
+                    if (write === "ok") deliver(window(), { settings: { agent: value, muted: [] } });
+                    return write;
+                } }
+            });
+            window = wired(true);
+            service.shell = Object.assign({}, service.shell, { handoff: { offer: () => {}, targets: [
+                { key: "handoff:acme.receiver/compose", label: "Fixture receiver", available: available === true, reason: "" }
+            ] } });
+            compare(root.offered.diagnose(JSON.stringify({ kind: "jarvis", cause: "brain=harness-line-limit", title: "The AI model did not answer", at: 1793742000123 })).ok, true);
+            return {
+                window: window,
+                written: written,
+                draft: find(window(), item => item.choosing !== undefined),
+                select: find(window(), item => item.placeholderText === "No agent"),
+                field: find(window(), item => item.label === "Agent" && item.error !== undefined),
+                run: find(window(), item => item.text === "Run" && item.disabledReason !== undefined)
+            };
+        }
+        // With no agent set the draft saves the choice as the setting, and
+        // Run opens that agent on the same draft.
+        function test_the_draft_sets_the_agent_and_runs() {
+            const at = unset(["claude", "copilot", "pi", "opencode"], "ok");
+            compare([at.field.visible, at.select.currentIndex, at.window().initialFocus === at.select], [true, -1, true]);
+            verify(at.run.disabledReason !== "", "Run waits for an agent");
+            at.select.choose(0);
+            compare(JSON.stringify(at.written), JSON.stringify([["agent", "codex"]]));
+            compare([at.run.disabledReason, at.select.currentText, at.field.visible, at.field.error], ["", "Codex", true, ""]);
+            compare(root.shown.length, 1, "the choice opens no other window");
+            at.run.clicked();
+            compare(JSON.stringify(root.sent[0].args.slice(0, 4)), JSON.stringify(["codex", "jarvis", "brain=harness-line-limit", "The AI model did not answer"]));
+            compare(at.window(), null);
+        }
+        // expected-log: agent-debug: agent refused: user-config=unwritable -- the write is refused
+        function test_a_refused_agent_write_shows_in_the_draft() {
+            const at = unset([], "refused: user-config=unwritable");
+            at.select.choose(1);
+            compare(at.written.length, 1);
+            verify(at.field.error !== "", "the field says so");
+            compare(at.select.currentIndex, -1, "the select shows the saved setting again");
+            verify(at.run.disabledReason !== "", "Run still waits for an agent");
+        }
+        // The field's link to a settings page, null for none.
+        function pageLink(at) {
+            return find(at.field, item => item.reference !== undefined && item.reference.page !== "");
+        }
+        // With no agent found and a message target that cannot be used, the
+        // field leads to Setup; an agent installed while the draft waits is
+        // offered, and one removed again is not saved.
+        // expected-log: agent-debug: agent refused: agent=not-offered -- the chosen agent was removed
+        function test_the_draft_follows_the_installed_agents() {
+            const all = ["claude", "codex", "copilot", "pi", "opencode"];
+            const at = unset(all, "ok");
+            const opened = [];
+            at.window().shell = Object.assign({}, at.window().shell, { surfaces: { openPage: (page, tab) => { opened.push([page, tab]); } } });
+            compare(at.select.count, 1);
+            const link = pageLink(at);
+            verify(link !== null, "the hint names a page");
+            link.pageActivated(link.reference.page, link.reference.tab);
+            compare(JSON.stringify(opened), JSON.stringify([["vgs.agent-debug", "Setup"]]));
+            deliver(at.window(), { requirements: { missing: all.slice(1) } });
+            tryCompare(at.select, "count", 2);
+            compare(at.select.textAt(0), "Claude Code");
+            compare([at.field.hint, pageLink(at)], ["A hint", null], "an agent to choose brings the setting's own description");
+            service.shell = Object.assign({}, service.shell, { requirements: { missing: all } });
+            at.select.choose(0);
+            compare(at.written.length, 0, "an agent that is gone is not saved");
+            verify(at.field.error !== "");
+        }
+        // A message target that can be used needs no agent installed.
+        function test_an_available_target_keeps_the_settings_description() {
+            const at = unset(["claude", "codex", "copilot", "pi", "opencode"], "ok", true);
+            compare([at.field.hint, pageLink(at)], ["A hint", null]);
+            at.select.choose(0);
+            compare(JSON.stringify(at.written), JSON.stringify([["agent", "handoff:acme.receiver/compose"]]));
+            compare(at.run.disabledReason, "");
         }
         function test_ready_route_hands_only_unsent_text() {
             service.diagnose(facts());
