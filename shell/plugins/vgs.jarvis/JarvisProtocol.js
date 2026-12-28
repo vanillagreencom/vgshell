@@ -11,6 +11,14 @@ var TASK_TERMINALS = ["auto", "tmux", "floating"];
 // The manifest's cloudVision options; Policy.recipients judges the same set.
 var CLOUD_VISION = ["ask", "allow", "never"];
 var MEMORY_NOTES = ["ask", "save"];
+// Why a screen reading failed, as backend/Audit.js publishes it: a fixed
+// word, or a program and how it ended, never text the program wrote.
+// scripts/test-jarvis-history.js holds each word Audit records to these.
+var VISION_REASONS = ["outside-turn", "ocr-unavailable", "screenshot-limit", "hyprland-read", "monitor-shape", "monitor-absent",
+    "window-absent", "window-shape", "window-hidden", "private-window", "window-off-screen", "region-off-screen", "image-empty",
+    "image-size", "mask-failed", "image-bytes", "area-cancelled", "area-shape", "screen-changed", "cancelled", "cleanup",
+    "executor-failed", "session-locked", "policy-profile", "turn-taint", "policy-changed", "stale-turn"];
+var VISION_ENDS = /^(?:grim|magick|slurp|tesseract)-(?:exit|signal|cancelled|timeout|output-limit|spawn|input)$/;
 var TRANSCRIPT_CHARS = Session.TRANSCRIPT_CHARS;
 var FORWARD_CHARS = 32768;
 // The Voice setting's offers, and the lines of the home's instructions as a
@@ -924,7 +932,9 @@ function accept(line, direction) {
                         && ["expired", "no-hold", "identity", "source", "early", "voice-physical", "voice-timing"].includes(row.refusal)
                         || row.tool !== "release" && row.decision === "refuse" && typeof row.refusal === "string"
                             && /^[a-z][a-z0-9-]{0,59}$/.test(row.refusal))
-                    || !(row.cause === null || ["key-refused", "voice-stopped"].indexOf(row.cause) !== -1)) fail("audit-row");
+                    || !(row.cause === null || ["key-refused", "voice-stopped"].indexOf(row.cause) !== -1
+                        || row.tool.indexOf("vision.") === 0 && row.outcome === "failed"
+                            && (VISION_REASONS.indexOf(row.cause) !== -1 || VISION_ENDS.test(row.cause)))) fail("audit-row");
         }
         break;
     case "input-ready":

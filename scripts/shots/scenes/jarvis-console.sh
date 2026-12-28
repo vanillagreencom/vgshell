@@ -152,15 +152,15 @@ jarvis_console_approved_sheets() { # MODE
   expect_poll "a running task's row shows its own Open and Stop" '["open", "stop"]' jarvis_console_task_actions "Check keyboard navigation"
   take "jarvis-console-$1-history-tasks"
   # The first problem row, whichever record is newest: its sentence, its
-  # cause and the action its link takes.
+  # cause and its action.
   local problem_title="" problem_action=""
-  { IFS= read -r problem_title && IFS= read -r problem_action; } < <(ipc smoke itemValues window vgs.jarvis MessageRow visible,sender,title,bodyText,linkText | py_reply '
+  { IFS= read -r problem_title && IFS= read -r problem_action; } < <(ipc smoke itemValues window vgs.jarvis MessageRow visible,sender,title,bodyText,actions | py_reply '
 import json,sys
-row=[r for r in json.load(sys.stdin) if r.get("visible") and r.get("sender")=="Jarvis" and r.get("title") and r.get("linkText")][0]
+row=[r for r in json.load(sys.stdin) if r.get("visible") and r.get("sender")=="Jarvis" and r.get("title") and r.get("actions")][0]
 assert row["bodyText"]
-print(row["title"]); print(row["linkText"])
+print(row["title"]); print(row["actions"][0]["label"])
 ') || fail "the first History problem holds no sentence, cause and action"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "$problem_title" LinkText "$problem_action" >/dev/null || fail "revealing the first History problem failed"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "$problem_title" Button "$problem_action" >/dev/null || fail "revealing the first History problem failed"
   take "jarvis-console-$1-history-problems"
   jarvis_console_history_top || fail "returning History to its search and grouping failed"
   local filter_text

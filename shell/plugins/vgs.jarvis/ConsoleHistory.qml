@@ -43,6 +43,15 @@ Column {
     readonly property string emptyText: query.trim() !== "" ? "Nothing matches your search"
         : ({ all: "Nothing in history yet", conversation: "No conversations yet", task: "No coding tasks", problem: "No recent failures" })[kind]
 
+    // Qt reads the locale's time format from LC_TIME; "ap" in it is am or pm
+    // (https://doc.qt.io/qt-6/qml-qtqml-locale.html#timeFormat-method).
+    readonly property bool twelveHour: /ap/i.test(Qt.locale().timeFormat(Locale.ShortFormat))
+    // Timestamp's words for AT, its clock on 12 hours where the locale's is.
+    function when(at) {
+        const words = Timestamp.text(at, Time.now.getTime());
+        return twelveHour ? words.replace(/\d\d:\d\d$/, Qt.formatTime(new Date(at), "h:mm AP")) : words;
+    }
+
     function taskState(row) {
         const words = { starting: "Starting", working: "Working", waiting: "Waiting for you",
             "reported-ok": "Done as reported", failed: "Failed", "reported-failed": "Failed",
@@ -89,77 +98,108 @@ Column {
         Column {
             id: historyGroup
             required property string modelData
+            required property int index
             readonly property var group: root.groups.find(entry => entry.name === modelData)
             visible: group !== undefined
             width: root.width
-            SectionHeader { text: historyGroup.modelData }
+            topPadding: index > 0 || root.problem !== "" ? Theme.stack.section : 0
+            spacing: Theme.stack.group
+            // The group's name on a filled strip, as in the Herdr app's
+            // list, its capitals centred in it. The rows stand on the
+            // name's own edge.
+            Rectangle {
+                width: parent.width
+                height: groupName.implicitHeight + 2 * Theme.listItem.paddingY
+                radius: Theme.card.radius
+                color: Theme.color.surfaceRaised
+                Label {
+                    id: groupName
+                    x: Theme.listItem.paddingX
+                    y: topForCapCenter(parent.height)
+                    role: "bodyStrong"
+                    text: historyGroup.modelData
+                }
+            }
             GroupList {
                 id: groupRows
-                width: parent.width
+                x: Theme.listItem.paddingX
+                width: parent.width - 2 * x
+                // The space a row above another adds under its drawn ink, so
+                // each side of the hairline between them is `card.padding`,
+                // as in Owner Tasks, with the list's own gap part of it.
+                readonly property real rowSpace: 2 * Theme.card.padding + Theme.divider.thickness - Theme.groupList.gap
                 Repeater {
+                    id: groupEntries
                     // ScriptModel string keys retain delegates on Quickshell 0.3.1; current payloads stay in the canonical list (DeviceList.qml).
                     model: ScriptModel { values: historyGroup.group === undefined ? [] : historyGroup.group.rows.map(entry => entry.key) }
                     // One row per entry key, led by its kind's mark: a
                     // conversation's title and last turn with Open; a
                     // coding task's goal, formatted, with its state and
                     // its own Open and Stop; and a problem's sentence and
-                    // cause with its link. ENTRY is null while its key is
-                    // not in the list: the keyed model and byKey follow
-                    // entries one after the other, so a row can stand a
-                    // moment before its entry comes or after it goes. KIND
+                    // cause with its action, where one can help. ENTRY is
+                    // null while its key is not in the list: the keyed
+                    // model and byKey follow entries one after the other,
+                    // so a row can stand a moment before its entry comes or
+                    // after it goes. KIND
                     // and ROW then change one after the other too, and a
                     // binding that read both could see a kind with no row,
                     // so each binding that reads a field of the row reads
                     // ENTRY alone.
-                    MessageRow {
-                        id: historyRow
+                    Item {
+                        id: entryRow
                         required property string modelData
-                        readonly property var entry: root.byKey[modelData] ?? null
-                        readonly property bool live: entry !== null
-                        readonly property string kind: live ? entry.kind : ""
-                        readonly property var row: live ? entry.row : null
-                        visible: live
+                        required property int index
+                        visible: historyRow.live
                         width: groupRows.width
-                        padded: false
-                        avatarIcon: ({ conversation: "message-square", task: "code", problem: "circle-alert" })[kind] ?? ""
-                        sender: entry === null ? "" : entry.kind === "task" ? entry.row.agent : entry.kind === "problem" ? "Jarvis" : ""
-                        timeText: entry === null ? "" : Timestamp.text(entry.at, Time.now.getTime())
-                        title: entry !== null && (entry.kind === "conversation" || entry.kind === "problem") ? entry.row.title : ""
-                        bodyText: entry === null ? "" : entry.kind === "conversation" ? String(entry.row.turns[entry.row.turns.length - 1].text)
-                            : entry.kind === "problem" ? entry.row.body : ""
-                        bodyLines: kind === "conversation" ? 1 : 0
-                        bodyComponent: kind === "task" ? taskBody : null
-                        stateText: entry !== null && entry.kind === "task" ? root.taskState(entry.row) : ""
-                        stateTone: entry !== null && entry.kind === "task" ? root.taskTone(entry.row) : "neutral"
-                        actions: entry !== null && entry.kind === "task" ? root.taskActions(entry.row)
-                            : entry !== null && entry.kind === "conversation" ? [{ id: "open", label: "Open" }] : []
-                        linkText: entry !== null && entry.kind === "problem" ? entry.row.action : ""
-                        onSourceActivated: { if (kind === "problem") root.problemAsked(row); }
-                        onActionTriggered: action => {
-                            const source = actionAt(actions.findIndex(item => item.id === action));
-                            if (kind === "task") root.taskAction(action, row, source);
-                            else if (kind === "conversation") root.conversationAsked(row.id, source);
-                        }
-                        Component {
-                            id: taskBody
-                            Column {
-                                width: parent ? parent.width : 0
-                                spacing: Theme.row.lineGap
-                                LinkText {
-                                    width: parent.width
-                                    role: "body"
-                                    markdown: true
-                                    wrapMode: Text.Wrap
-                                    text: historyRow.entry !== null ? historyRow.entry.row.goal : ""
-                                    onAddressActivated: url => { if (root.shell === null || root.shell.run.detached(DesktopLaunch.open(url)) !== "ok") root.problemSaid("The link could not be opened."); }
-                                }
-                                Label {
-                                    visible: text !== ""
-                                    width: parent.width
-                                    role: "body"
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    text: historyRow.entry !== null ? root.taskFailure(historyRow.entry.row) : ""
+                        height: historyRow.height + (index === groupEntries.count - 1 ? 0 : groupRows.rowSpace - Math.floor(Theme.inkBelow(historyRow)))
+                        MessageRow {
+                            id: historyRow
+                            readonly property var entry: root.byKey[entryRow.modelData] ?? null
+                            readonly property bool live: entry !== null
+                            readonly property string kind: live ? entry.kind : ""
+                            readonly property var row: live ? entry.row : null
+                            width: parent.width
+                            padded: false
+                            avatarIcon: ({ conversation: "message-square", task: "code", problem: "circle-alert" })[kind] ?? ""
+                            sender: entry === null ? "" : entry.kind === "task" ? entry.row.agent : entry.kind === "problem" ? "Jarvis" : ""
+                            timeText: entry === null ? "" : entry.kind === "problem" ? History.problemTime(entry.row, root.when) : root.when(entry.at)
+                            title: entry !== null && (entry.kind === "conversation" || entry.kind === "problem") ? entry.row.title : ""
+                            bodyText: entry === null ? "" : entry.kind === "conversation" ? String(entry.row.turns[entry.row.turns.length - 1].text)
+                                : entry.kind === "problem" ? entry.row.body : ""
+                            bodyLines: kind === "conversation" ? 1 : 0
+                            bodyComponent: kind === "task" ? taskBody : null
+                            stateText: entry !== null && entry.kind === "task" ? root.taskState(entry.row) : ""
+                            stateTone: entry !== null && entry.kind === "task" ? root.taskTone(entry.row) : "neutral"
+                            actions: entry !== null && entry.kind === "task" ? root.taskActions(entry.row)
+                                : entry !== null && entry.kind === "conversation" ? [{ id: "open", label: "Open" }]
+                                : entry !== null && entry.row.action !== "" ? [{ id: "resolve", label: entry.row.action }] : []
+                            onActionTriggered: action => {
+                                const source = actionAt(actions.findIndex(item => item.id === action));
+                                if (kind === "task") root.taskAction(action, row, source);
+                                else if (kind === "conversation") root.conversationAsked(row.id, source);
+                                else if (kind === "problem") root.problemAsked(row);
+                            }
+                            Component {
+                                id: taskBody
+                                Column {
+                                    width: parent ? parent.width : 0
+                                    spacing: Theme.row.lineGap
+                                    LinkText {
+                                        width: parent.width
+                                        role: "body"
+                                        markdown: true
+                                        wrapMode: Text.Wrap
+                                        text: historyRow.entry !== null ? historyRow.entry.row.goal : ""
+                                        onAddressActivated: url => { if (root.shell === null || root.shell.run.detached(DesktopLaunch.open(url)) !== "ok") root.problemSaid("The link could not be opened."); }
+                                    }
+                                    Label {
+                                        visible: text !== ""
+                                        width: parent.width
+                                        role: "body"
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: historyRow.entry !== null ? root.taskFailure(historyRow.entry.row) : ""
+                                    }
                                 }
                             }
                         }

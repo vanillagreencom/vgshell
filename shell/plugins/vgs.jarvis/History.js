@@ -75,11 +75,23 @@ function faultProblem(row) {
         action: settings ? "Jarvis settings" : "Ask Jarvis again", settings: settings };
 }
 
+// Causes with nothing for the owner to do: he chose them himself, a newer
+// request took their place, or the same request is refused every time.
+var SETTLED = ["cancel", "stop", "replaced", "privilege-elevation", "protected-path", "outside-home", "own-shortcut",
+    "jarvis-chord", "protected-target", "password-target", "terminal-input", "area-cancelled"];
+// Causes that Jarvis's Settings page can lift.
+var SETTINGS_CAUSES = ["terminal-text", "unconfined-command", "allowed-grants", "policy-profile", "executor-unavailable",
+    "ocr-unavailable", "private-window"];
+// A program of a screen reading and how it ended (JarvisProtocol
+// VISION_ENDS). A stop is the request's own; any other end is the program's.
+var VISION_END = /^(grim|magick|slurp|tesseract)-(.+)$/;
+
 // A problem carries its audit record's time, which History groups and
-// sorts it by (entries).
+// sorts it by (entries), as a fold of one (problems).
 function problem(row) {
     var shown = explain(row);
-    shown.at = Date.parse(row.time);
+    shown.at = shown.since = Date.parse(row.time);
+    shown.count = 1;
     return shown;
 }
 
@@ -89,14 +101,14 @@ function explain(row) {
         "key-refused": "The voice service refused the saved key.",
         "voice-stopped": "The voice service stopped before finishing."
     };
-    if (row.cause !== null) return { title: "Voice stopped.", body: voice[row.cause], action: "Voice settings", settings: true };
+    if (row.cause !== null && row.tool === "release") return { title: "Voice stopped.", body: voice[row.cause], action: "Voice settings", settings: true };
     var outcome = row.decision === "refuse" ? " was refused." : row.decision === "withhold" ? " was withheld."
         : row.outcome === "failed" ? " failed." : " has an unknown result.";
     var causes = {
         expired: "The approval expired before the action ran.",
         "no-hold": "There was no request waiting for approval.",
         identity: "The request changed before approval.",
-        source: "This source could not authorize the action.",
+        source: "The answer came from a place that cannot approve this action.",
         early: "The request was answered before it was shown.",
         "input-request-busy": "The desktop had too many requests to check where the input would go.",
         "input-request-refused": "The desktop refused the request to check where the input would go.",
@@ -105,9 +117,9 @@ function explain(row) {
         "input-desktop-timeout": "The desktop took too long to check where the input would go.",
         "input-observation": "Jarvis could not check where the input would go.",
         "input-point": "Jarvis did not have a valid point on the screen.",
-        "input-layers": "Jarvis could not check which desktop surfaces were visible.",
+        "input-layers": "Jarvis could not check which windows and panels were visible.",
         "input-layer-output": "Jarvis could not identify the screen that would receive the input.",
-        "input-layer-shape": "Jarvis could not check where a desktop surface was on the screen.",
+        "input-layer-shape": "Jarvis could not check where a panel was on the screen.",
         "input-window-shape": "Jarvis could not check where a window was on the screen.",
         "input-overlap": "Windows overlap at that point. Jarvis could not tell which would receive the input.",
         "input-target": "Jarvis could not find a target for the input.",
@@ -136,28 +148,122 @@ function explain(row) {
         "terminal-text": "Typing into a terminal needs the Trusted safety level in Jarvis settings.",
         "unconfined-command": "Running this command needs the Trusted safety level in Jarvis settings.",
         "voice-physical": "This approval needs your keyboard or pointer.",
-        "voice-timing": "The spoken answer arrived outside the approval time."
+        "voice-timing": "The spoken answer arrived outside the approval time.",
+        cancel: "You said no to this request.",
+        stop: "You stopped Jarvis before you answered this request.",
+        replaced: "A newer request took this one's place.",
+        close: "The conversation closed before you answered this request.",
+        gate: "The desktop locked, or Jarvis was not set up, before you answered this request.",
+        interrupt: "Jarvis was interrupted before you answered this request.",
+        lease: "Jarvis stopped before you answered this request.",
+        "new-conversation": "A new conversation started before you answered this request.",
+        settings: "Your Jarvis settings or audio devices changed before you answered this request.",
+        timeout: "You did not answer this request in time.",
+        busy: "Jarvis was busy with another action.",
+        "stale-turn": "Your request ended before this action could start.",
+        "stale-action": "The request ended while this action was getting ready.",
+        "router-closed": "Jarvis was stopping when this request came.",
+        "audit-write": "Jarvis could not write its record of actions, so it did not act.",
+        "allowed-grants": "Jarvis could not read the actions you always allow.",
+        "policy-profile": "Jarvis could not read your Safety level.",
+        "policy-changed": "The permission for this action changed before it started.",
+        "input-grants": "Jarvis could not read the apps and sites you allow input in.",
+        "grant-limit": "This conversation reached its limit of apps and sites you allow input in. Start a new conversation first.",
+        "executor-unavailable": "A program or connection this action needs was not ready. Setup in Jarvis settings shows what is missing.",
+        "unknown-tool": "Jarvis tried an action that does not exist.",
+        "call-shape": "Jarvis did not say clearly which action it wanted.",
+        "argument-shape": "Jarvis left out details of this action or gave wrong ones.",
+        "browser-command": "Jarvis tried a browser action that does not exist.",
+        "browser-arguments": "Jarvis left out details of this browser action or gave wrong ones.",
+        "approval-size": "The request was too long to show you for approval.",
+        "privilege-elevation": "Jarvis cannot run commands as an administrator.",
+        "protected-path": "Jarvis cannot use this protected file or folder.",
+        "outside-home": "Jarvis cannot use files outside your home folder.",
+        "path-context": "Jarvis could not check which files are protected.",
+        "path-resolution": "Jarvis could not find or check the file or folder.",
+        "path-role": "Jarvis could not tell how this action would use the file.",
+        "release-withheld": "The content was not approved for sending.",
+        "release-failed": "Jarvis could not check whether it may send the content.",
+        "turn-limit": "Jarvis can do this only once for each request.",
+        "turn-taint": "The request used content from a file, the screen, a web page or a coding agent. Start a new conversation and ask in your own words.",
+        "forward-session-unavailable": "Permission for a whole conversation needs an open Jarvis Voice conversation.",
+        "forward-session-changed": "The conversation you gave permission for ended before the request was sent.",
+        "outside-turn": "Your request ended before Jarvis read the screen.",
+        "ocr-unavailable": "The program that reads text in a picture is not installed. Setup in Jarvis settings shows what is missing.",
+        "screenshot-limit": "Jarvis took as many pictures of the screen as it can for one request.",
+        "hyprland-read": "Jarvis could not check which windows were open.",
+        "monitor-shape": "Jarvis could not check the size of a monitor.",
+        "monitor-absent": "Jarvis could not find that monitor.",
+        "window-absent": "The window was not open.",
+        "window-shape": "Jarvis could not check where a window was.",
+        "window-hidden": "The window was not showing on a monitor.",
+        "private-window": "This window is on your list of private windows.",
+        "window-off-screen": "The window was outside the screen.",
+        "region-off-screen": "Part of the area was outside the screen.",
+        "image-empty": "The area was too small to read.",
+        "image-size": "The picture of the screen had the wrong size.",
+        "image-bytes": "The picture of the screen was too large to send.",
+        "mask-failed": "Jarvis could not cover your private windows in the picture.",
+        "area-cancelled": "You cancelled the area selection.",
+        "area-shape": "Jarvis could not use the area you selected.",
+        "screen-changed": "The windows moved while Jarvis read the screen.",
+        cancelled: "The request stopped before Jarvis finished.",
+        cleanup: "Jarvis could not delete its picture of the screen.",
+        "executor-failed": "Something went wrong in Jarvis while it read the screen.",
+        grim: "The program that takes a picture of the screen did not finish.",
+        magick: "The program that covers your private windows in the picture did not finish.",
+        slurp: "The program that selects an area of the screen did not finish.",
+        tesseract: "The program that reads text in a picture did not finish.",
+        "action-refused": "Jarvis refused this action and recorded no exact reason."
     };
-    // Audit stores fixed cause codes. Unmapped codes still get safe display text.
-    var body = row.refusal !== null ? (causes[row.refusal] ?? "Jarvis refused this action.")
+    // Audit records action-refused for a cause outside its fixed codes; a
+    // code this table does not hold reads the same. scripts/test-jarvis-history.js
+    // reads Audit's codes, so a new one without a sentence fails there.
+    var ended = VISION_END.exec(row.cause);
+    var code = row.refusal ?? (ended === null ? row.cause : ended[2] === "cancelled" ? "cancelled" : ended[1]);
+    var body = code !== null ? (causes[code] ?? causes["action-refused"])
         : row.decision === "refuse" ? "Jarvis did not run this action and recorded no reason."
         : row.decision === "withhold" ? "Jarvis did not send the content and recorded no reason."
-        : row.outcome === "failed" ? "The action started but did not finish. Jarvis recorded no cause."
+        : row.outcome === "failed" ? "The action started but did not finish. History has no more details."
         : "Jarvis lost the result, so the action may have run. Check the result before you ask again.";
-    return { title: operation(row) + outcome, body: body, action: "Ask Jarvis again", settings: false };
+    var settings = SETTINGS_CAUSES.indexOf(code) !== -1;
+    return { title: operation(row) + outcome, body: body, settings: settings,
+        action: settings ? "Jarvis settings" : SETTLED.indexOf(code) !== -1 ? "" : "Ask Jarvis again" };
 }
 
+// What a problem says: what was asked, the cause and the action.
+function said(shown) { return [shown.title, shown.body, shown.action].join("\n"); }
+
+// The problems QUERY matches. Those that say the same are one entry, with
+// their `count`, `at` the newest one's time and `since` the oldest's.
 function problems(rows, query) {
-    return rows.map(function (row) {
+    var folds = new Map();
+    for (var row of rows) {
         var shown = problem(row);
-        return { title: shown.title, body: shown.body, action: shown.action, settings: shown.settings, at: shown.at };
-    }).filter(function (row) { return matches(query, [row.title, row.body]); });
+        if (!matches(query, [shown.title, shown.body])) continue;
+        var held = folds.get(said(shown));
+        if (held === undefined) { folds.set(said(shown), shown); continue; }
+        held.count++;
+        held.at = Math.max(held.at, shown.at);
+        held.since = Math.min(held.since, shown.since);
+    }
+    return Array.from(folds.values());
+}
+
+// A problem's time, or its count and time range, each time worded by WORDED.
+// A range inside one day names the day once.
+function problemTime(row, worded) {
+    var to = worded(row.at), from = worded(row.since);
+    if (row.count === 1) return to;
+    var day = from.lastIndexOf(", ") === -1 ? "" : from.slice(0, from.lastIndexOf(", ") + 2);
+    return row.count + " times, " + (from === to ? to : from + " to " + (day !== "" && to.indexOf(day) === 0 ? to.slice(day.length) : to));
 }
 
 var KINDS = ["all", "conversation", "task", "problem"];
 
 // One History list, newest first. Each entry's key stays the same across
-// republishes of its source, so a keyed model keeps the row's delegate; the
+// republishes of its source, so a keyed model keeps the row's delegate: a
+// problem's is what it says, which another repeat leaves as it is. The
 // kind prefix keeps an id of one kind from matching another's. Equal times
 // order by key, so the order never depends on the engine's sort.
 function entries(sources, query, kind) {
@@ -169,7 +275,7 @@ function entries(sources, query, kind) {
     };
     add("conversation", search(sources.sessions, query), function (row) { return row.id; }, function (row) { return row.started; });
     add("task", tasks(sources.tasks, query), function (row) { return row.id; }, function (row) { return row.createdAt; });
-    add("problem", problems(sources.problems, query), function (row) { return row.at + ":" + row.title; }, function (row) { return row.at; });
+    add("problem", problems(sources.problems, query), said, function (row) { return row.at; });
     return rows.sort(function (a, b) { return b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0); });
 }
 

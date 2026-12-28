@@ -429,8 +429,12 @@ function create({ state, auditDays = 30, now = Date.now, changed = () => {} }) {
         } finally { fs.closeSync(fd); }
     }
 
+    // A failed screen reading's row carries its reason as its cause, one of
+    // JarvisProtocol's VISION_REASONS and VISION_ENDS: a program's exit
+    // code stays in the store.
     function retain(record) {
         if (!problem(record)) return false;
+        if (record.reason !== undefined) record = { ...record, cause: record.reason.replace(/=\d+$/, "") };
         recent = recent.concat([record.kind === "fault"
             ? { time: record.time, kind: "fault", cause: record.cause, status: record.status ?? null, category: record.category, action: record.action }
             : { time: record.time, tool: record.tool, effect: record.effect,
