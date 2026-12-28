@@ -6,7 +6,6 @@
 # The row prints them with the world and host CPU pressure and load, and
 # judges none of them: it judges that each press inserts one character
 # and reads one press and one release. All raw samples stay retained.
-# The presses take harness.sh's quiet-host hold, smoke_hold.
 # The plain TextInput's box starts at the query, after the separate
 # SearchGlyph. Character rectangles bound the discriminator to the first
 # character's columns, excluding the adjacent caret.
@@ -56,7 +55,7 @@ launcher_latency_measure() {
   rect="$(ipc smoke windowGeometry overlay vgs.launcher QQuickTextInput "")" || return 1
   surface="$(surface_box vgs:overlay)" || return 1
   output="$smoke_log_dir/launcher-latency"
-  smoke_hold launcher-latency short_press_normal "${shell_env[@]}" python3 "$repo/scripts/smoke/launcher-latency.py" measure \
+  "${shell_env[@]}" python3 "$repo/scripts/smoke/launcher-latency.py" measure \
     "$sandbox/keyboard" "$shell_qs_pid" "$socket" "$rect" "$surface" "$world_pressure_file" "$output" || return 1
   cp -- "$instance_log" "$output/shell.log" || return 1
   cp -- "$sandbox/tree-launcher-latency/shell/plugins/vgs.launcher/Launcher.qml" "$output/Launcher.qml" || return 1

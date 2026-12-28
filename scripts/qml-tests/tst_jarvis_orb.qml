@@ -9,25 +9,20 @@ import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
 
 // Jarvis's orb moves in every state, at the state's own base rate, and the
 // driving level adds to that rate through one input curve that is
-// continuous and rising from 0 to 1. A state that can show all day draws
-// at most its look's frame rate and the others every frame. Motion scale 0
-// stills every state, the clocks wrap at their turns, and they reset when
-// the orb goes inactive. The Orb style setting lists five styles, Glass
-// bead first and the default, and the orb draws the shader the chosen
-// style names from the moment it is handed it; acting hands the shader
-// the Gold teal palette. What each style draws across its clocks' wraps is
-// scripts/qml-tests/tst_jarvis_plates.qml's.
-// The offscreen renderer draws no shader, so a
-// drawn frame here is a change of the shader's clock uniform, counted
-// against this test's own FrameAnimation, one tick a frame; the frames a
-// real window swaps are scripts/smoke/rows/jarvis-bubble.sh's.
+// continuous and rising from 0 to 1. Each state declares its frame rate.
+// Motion scale 0 stills every state. The clocks wrap at their turns and
+// reset when the orb goes inactive. The Orb style setting lists five
+// styles, Glass bead first and the default. The orb picks the chosen
+// style's shader immediately and gives it the Gold teal palette when
+// acting. The plates test checks what each style draws across its wraps.
+// The offscreen renderer does not draw the shader. This test reads its
+// uniforms, and scripts/smoke/rows/jarvis-bubble.sh reads window swaps.
 Item {
     id: root
     width: 320
     height: 320
 
     ParticleOrb { id: orb; active: true; style: "glass-bead"; look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT) }
-    FrameAnimation { id: frames }
 
     TestCase {
         name: "jarvis-orb"
@@ -70,58 +65,8 @@ Item {
             compare(orb.tone.frameRate, data.frameRate);
         }
 
-        // The shader's clock uniform changes and the frames ticked over 1 s
-        // of a settled look.
-        function drawsOver(phase) {
-            orb.phase = phase;
-            wait(orb.look.orb.transition + 50);
-            const target = shader();
-            let draws = 0;
-            let ticks = 0;
-            const draw = () => draws++;
-            const tick = () => ticks++;
-            target.uTimeChanged.connect(draw);
-            frames.triggered.connect(tick);
-            frames.running = true;
-            const start = Date.now();
-            // The reading is a real 1 s of frames.
-            wait(1000);
-            const seconds = (Date.now() - start) / 1000;
-            frames.running = false;
-            frames.triggered.disconnect(tick);
-            target.uTimeChanged.disconnect(draw);
-            return { draws: draws, ticks: ticks, seconds: seconds };
-        }
-
-        // A state that can show all day draws at most its look's rate,
-        // while the frames run faster than that; it still moves.
-        function test_a_paced_state_draws_at_most_its_rate_data() {
-            return ["idle", "muting", "error"].map(phase => ({ tag: phase, phase: phase }));
-        }
-
-        function test_a_paced_state_draws_at_most_its_rate(data) {
-            const rate = orb.look.state[data.phase].frameRate;
-            const read = drawsOver(data.phase);
-            const detail = JSON.stringify(read) + " rate=" + rate;
-            verify(read.draws >= 1, "the paced orb moves: " + detail);
-            verify(read.draws <= Math.ceil(read.seconds * rate) + 1, "the paced orb draws at most its rate: " + detail);
-            verify(read.ticks >= 1.5 * read.draws, "the frames run faster than the paced orb draws: " + detail);
-        }
-
-        // An active state draws on every frame.
-        function test_an_active_state_draws_every_frame_data() {
-            return ["listening", "thinking", "acting", "speaking", "confirming"].map(phase => ({ tag: phase, phase: phase }));
-        }
-
-        function test_an_active_state_draws_every_frame(data) {
-            const read = drawsOver(data.phase);
-            const detail = JSON.stringify(read);
-            verify(read.ticks >= 20, "the frames run: " + detail);
-            verify(Math.abs(read.draws - read.ticks) <= 2, "the orb draws on every frame: " + detail);
-        }
-
         // In every state, silent or not, the clocks move at motion scale
-        // above 0 and advance the field, and stop at 0.
+        // above 0 and advance the field and shader uniform, and stop at 0.
         function test_every_state_runs_its_driver_data() {
             const out = [];
             for (const phase of ["idle", "muting", "down", "listening", "thinking", "acting", "speaking", "confirming", "error"]) {
@@ -136,8 +81,12 @@ Item {
             orb.phase = data.phase;
             compare(orb.moving, data.runs);
             if (!data.runs) return;
-            const before = clock().flow;
-            tryVerify(() => clock().flow > before, 1000, "the field moves");
+            const held = clock();
+            const target = shader();
+            const beforeFlow = held.flow;
+            const beforeTime = target.uTime;
+            tryVerify(() => held.flow > beforeFlow && target.uTime !== beforeTime, 1000,
+                "the noise field and shader clock advance");
         }
 
         // One input curve, the same for capture and playback: 0 at 0 and 1

@@ -1593,18 +1593,19 @@ else
   fail "heavy rows on 8 cores: exit=$status peak=$peak, or a row heavier than the cores never started"; printf '%s\n' "$out" | sed 's/^/        /'
 fi
 
-# A TERM to validate ends every running row's processes and removes the
-# run's scratch root within the 10 s a unit's stop gives between its TERM
-# and its KILL (TimeoutStopSec=10), though the rows ignore TERM and hold
-# the stop's wait to its deadline KILL. Each row holds a lock with a sleep
-# that outlives the stop, so a free lock proves the row's processes ended.
-# validate runs in a session and process group of its own; setsid execs it
-# in place, since the job that runs it leads no group, so the job's pid is
-# validate's. secs runs from the TERM to validate's end, cleared is the
-# milliseconds from the TERM until the run's TMPDIR holds no validate root,
-# read every 0.1 s until validate ends, and freed counts the locks free
-# within 1 s of that end. Scratch removal follows the group TERM. A timed
-# exclusive take must still be blocked then and must succeed after shutdown.
+# A TERM to validate ends every running row's processes, though the rows
+# ignore TERM and hold the stop's wait to its deadline KILL, and removes the
+# run's scratch root before that KILL. A unit's stop KILLs validate 10 s
+# after its TERM (TimeoutStopSec=10), so a root that waited for the rows
+# would outlive the stop. Each row holds a lock with a sleep that outlives
+# the stop, so a free lock proves the row's processes ended. validate runs
+# in a session and process group of its own; setsid execs it in place, since
+# the job that runs it leads no group, so the job's pid is validate's. secs
+# runs from the TERM to validate's end, cleared says the run's TMPDIR holds
+# no validate root, read every 0.1 s until validate ends, and freed counts
+# the locks free within 1 s of that end. The rows keep the shared hold until
+# the KILL, so an exclusive take still blocked once the root is gone proves
+# the root went first. The take must succeed after shutdown.
 d="$tmp/jobs-deadline"
 jobs_fixture "$d" test-hold.sh '"tools|hold a|scripts/test-hold.sh a|"' '"tools|hold b|scripts/test-hold.sh b|"' <<'SH'
 #!/bin/sh
@@ -1622,14 +1623,12 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 started=$SECONDS
-signalled=${EPOCHREALTIME/./}
 kill -s TERM "$pid"
-# The elapsed-time bound the stop of a unit sets is the claim, so this
-# reads the clock; validate's end as a zombie (proc(5) state Z) ends it.
-cleared=""
-while [[ -z $cleared ]]; do
+# validate's end as a zombie (proc(5) state Z) ends the read.
+cleared=false
+while [[ $cleared == false ]]; do
   if ! compgen -G "$d/tmp/validate-*" >/dev/null; then
-    cleared=$(((${EPOCHREALTIME/./} - signalled) / 1000))
+    cleared=true
   else
     read -r line 2>/dev/null <"/proc/$pid/stat" || break
     line="${line##*) }"
@@ -1638,7 +1637,7 @@ while [[ -z $cleared ]]; do
   fi
 done
 hold_during=not-run
-if [[ -n $cleared ]]; then
+if [[ $cleared == true ]]; then
   hold_during=0
   flock -x -E 75 -w 1 "$d/.git/vgs-smoke-hold" true || hold_during=$?
 fi
@@ -1651,11 +1650,11 @@ for lock in "$d/.git/lock-a" "$d/.git/lock-b"; do
 done
 hold_after=0
 flock -x -E 75 -w 1 "$d/.git/vgs-smoke-hold" true || hold_after=$?
-if [[ $status == 143 && $freed == 2 && $secs -ge 8 && -n $cleared && $cleared -le 10000 &&
+if [[ $status == 143 && $freed == 2 && $secs -ge 8 && $cleared == true &&
       -e $d/.git/ready-a && -e $d/.git/ready-b && $hold_during == 75 && $hold_after == 0 ]]; then
-  ok "rows keep the shared hold through TERM until deadline KILL, and scratch goes within 10 s of TERM"
+  ok "rows keep the shared hold through TERM until deadline KILL, and scratch goes before that KILL"
 else
-  fail "rows that ignore TERM: exit=$status freed=$freed secs=$secs cleared-ms=[$cleared] hold-during=$hold_during hold-after=$hold_after"
+  fail "rows that ignore TERM: exit=$status freed=$freed secs=$secs cleared=$cleared hold-during=$hold_during hold-after=$hold_after"
   sed 's/^/        /' "$d.out"
 fi
 

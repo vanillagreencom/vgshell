@@ -5,8 +5,7 @@
 # acme.locker, a service. The compiled QML cache is cleared first, so the
 # start compiles as the first start of the run did. It reads:
 # - the first bar, printed as latency_first_bar_ms with
-#   first_bar_plugin_set=default, a reading that judges nothing; the start
-#   runs under harness.sh's quiet-host hold, smoke_hold;
+#   first_bar_plugin_set=default, a reading that judges nothing;
 # - ServiceGate's release, reason first-frame, and in the probe's start
 #   order every bar window's first frame before the first service the core
 #   built;
@@ -175,7 +174,7 @@ elif after["successfulLoads"] <= before["successfulLoads"]: print("no-load")
 else: print("settled")' "$1"
 }
 
-if smoke_hold start-order first_bar restart_over "$repo" "$sandbox/start-order-qs.log"; then
+if restart_over "$repo" "$sandbox/start-order-qs.log"; then
   expect "default-set Jarvis starts without spending recovery allowance" ready jarvis_wait_ready
   printf '  latency_first_bar_ms=%s cpu_some_pct=%s %s first_bar_plugin_set=default\n' "${first_bar_ms:-unmeasured}" "$first_bar_cpu_some_pct" "${first_bar_notes:-host_cpu_some_pct=unmeasured}"
   expect_poll "the gate released the services on the first bar frame" first-frame release_reason

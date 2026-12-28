@@ -457,16 +457,18 @@ const CASES = {
     "a timeout ends the command's whole process group"(engine) {
         const w = world();
         const pidFile = path.join(w.root, "grandchild.pid");
-        // The background child holds the output pipe, so a run whose timeout
-        // misses it cannot end before its sleep does. A sleep as long as the
-        // bound keeps that run past the bound whatever the host's load; the
-        // bound leaves a run that ends at its 1 s timeout room to finish on
-        // a loaded host.
-        const bound = 15;
-        const id = add(w, engine, { command: "sh -c 'sleep " + bound + " & echo $! > " + pidFile + "; wait'", timeoutSeconds: 1 });
-        const started = Date.now();
+        const termed = path.join(w.root, "termed");
+        const outlived = path.join(w.root, "outlived");
+        // The command, which exec makes the run's direct child, records its
+        // SIGTERM and ends. Its background child holds the output pipe until
+        // the command has gone, then records that it outlived it, so a
+        // signal that misses the child leaves that record. 600 polls, at
+        // least 30 s, end a child whose command nothing stops.
+        const id = add(w, engine, { command: "exec sh -c 'trap \": >" + termed + "; exit\" TERM; (n=0; while kill -0 $$ && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done; : >"
+            + outlived + ") 2>/dev/null & echo $! >" + pidFile + "; wait'", timeoutSeconds: 1 });
         assert.equal(manual(w, engine, id).status, 1);
-        assert.ok(Date.now() - started < bound * 1000, "the timeout ended the run");
+        assert.equal(fs.existsSync(termed), true, "the timeout sent the command SIGTERM");
+        assert.equal(fs.existsSync(outlived), false, "the command's background child did not outlive it");
         const rec = ended(w, id);
         same([rec.outcome, rec.reason], ["timeout", "timeout=1s"]);
         const pid = Number(fs.readFileSync(pidFile, "utf8"));
@@ -478,7 +480,7 @@ const CASES = {
         }
         if (alive) process.kill(pid, "SIGKILL");
         assert.equal(alive, false, "the command's background child was ended too");
-        assert.match(calls(w, "notify-send")[0].slice(-1)[0], /^Timed out after 1s/);
+        assert.match(calls(w, "notify-send")[0].slice(-1)[0], /^Timed out after \d+s/);
     },
 
     "a missing working directory is a failed start"(engine) {

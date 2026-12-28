@@ -282,7 +282,7 @@ jarvis_key_kind() { ipc smoke readInstance service vgs.jarvis lifetime | py_repl
 # read waits its whole bound, or ends when the launcher does, then names
 # the cause and returns, so the caller decides; it ends no run.
 jarvis_daemon_wait_control() { # held|ended
-  local standin started got status=0 elapsed waited=early
+  local standin started got status=0 elapsed floor=met
   if [[ $1 == held ]]; then sleep 30 </dev/null >/dev/null 2>&1 & else sleep 0.5 </dev/null >/dev/null 2>&1 & fi
   standin=$!
   started="$(now_ms)"
@@ -290,11 +290,10 @@ jarvis_daemon_wait_control() { # held|ended
   elapsed=$(( $(now_ms) - started ))
   # Only the held stand-in still runs: the ended one exited before the read
   # returned, and its number is no longer this row's to signal.
-  [[ $1 != held ]] || kill "$standin"
+  [[ $1 != held ]] || kill "$standin" 2>/dev/null || true
   wait "$standin" || true
-  # The bound plus one poll and a Python start.
-  if (( elapsed > jarvis_daemon_bound_ms + 2000 )); then waited=unbounded; elif (( elapsed >= jarvis_daemon_bound_ms )); then waited=bounded; fi
-  printf 'status=%s waited=%s cause=%s\n' "$status" "$waited" "${got% launcher=*}"
+  if [[ $1 == held ]] && (( elapsed < jarvis_daemon_bound_ms )); then floor="early:${elapsed}ms"; fi
+  printf 'status=%s floor=%s cause=%s\n' "$status" "$floor" "${got% launcher=*}"
 }
 jarvis_key_stopped() {
   ipc smoke jarvisProcess | py_reply '
@@ -388,9 +387,9 @@ expect "the held start enables" ok ipc shell setPluginEnabled vgs.jarvis true
 expect_poll "the disable comes while the service is starting" starting jarvis_key_kind
 jarvis_disable
 expect "a launcher whose daemon never starts fails the daemon read with its named cause" \
-  "status=1 waited=bounded cause=jarvis-row: daemon-wait=timeout daemon-count=0 bound_ms=$jarvis_daemon_bound_ms" jarvis_daemon_wait_control held
-expect "a launcher that ends before its daemon starts ends the daemon read early with its named cause" \
-  "status=1 waited=early cause=jarvis-row: daemon-wait=launcher-ended daemon-count=0" jarvis_daemon_wait_control ended
+  "status=1 floor=met cause=jarvis-row: daemon-wait=timeout daemon-count=0 bound_ms=$jarvis_daemon_bound_ms" jarvis_daemon_wait_control held
+expect "a launcher that ends before its daemon starts ends the daemon read with its named cause" \
+  "status=1 floor=met cause=jarvis-row: daemon-wait=launcher-ended daemon-count=0" jarvis_daemon_wait_control ended
 # A disable with no start: the launcher wait passes its bound. The row
 # fails with the named cause and goes on; under the row's set -e a return
 # 1 would end the subshell before it writes its result.

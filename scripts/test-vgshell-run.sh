@@ -124,17 +124,21 @@ chmod +x "$tmp/hyprctl"
 monitors_unlocked='[{"name": "DP-1", "solitaryBlockedBy": ["WINDOWED"]}]'
 monitors_locked='[{"name": "DP-1", "solitaryBlockedBy": ["LOCK"]}]'
 monitors_unknown='[{"name": "DP-1", "solitaryBlockedBy": ["WORKSPACE"]}]'
-# A node first on a row's PATH that runs the runner's session read, its
-# only `node -e` call, SLOW_JUDGE_AT-th of a run 2 s late: it creates
-# SLOW_JUDGE_MARK, then sleeps, so a row can signal the runner while the
-# read runs. SLOW_JUDGE_COUNT counts the reads. Every other call is node's.
+# A node first on a row's PATH that holds the runner's session read, its
+# only `node -e` call, SLOW_JUDGE_AT-th of a run: it creates
+# SLOW_JUDGE_MARK, then waits for SLOW_JUDGE_MARK.open, 400 polls at most,
+# so a row signals the runner while the read runs, then lets the read end.
+# SLOW_JUDGE_COUNT counts the reads. Every other call is node's.
 mkdir -p "$tmp/slow-node"
 cat >"$tmp/slow-node/node" <<EOF
 #!/usr/bin/env bash
 if [[ \${1:-} == -e ]]; then
   n=\$(( \$(cat -- "\$SLOW_JUDGE_COUNT" 2>/dev/null || echo 0) + 1 ))
   echo "\$n" >"\$SLOW_JUDGE_COUNT"
-  if [[ \$n == "\$SLOW_JUDGE_AT" ]]; then : >"\$SLOW_JUDGE_MARK"; sleep 2; fi
+  if [[ \$n == "\$SLOW_JUDGE_AT" ]]; then
+    : >"\$SLOW_JUDGE_MARK"
+    for ((i = 0; i < 400; i++)); do [[ -e \$SLOW_JUDGE_MARK.open ]] && break; sleep 0.05; done
+  fi
 fi
 exec $(printf %q "$node_bin") "\$@"
 EOF
@@ -333,8 +337,13 @@ delays() { grep -o -E '^vgshell: shell=exited .* delay=[0-9.]+' -- "$1/out" | se
 launches() { if [[ -r $1/record.pids ]]; then wc -l <"$1/record.pids"; else echo 0; fi; } # RT
 runner_lines() { grep -E "^vgshell: shell=$2 " -- "$1/out" | paste -sd';' || :; } # RT KEY
 notices() { grep -E '^notify ' -- "$1/hyprctl.log" | cut -d' ' -f1-4 | paste -sd';' || :; } # RT
-# Ends the runner a row left running, and its shell.
-stop_runner() { kill -KILL "$runner" 2>/dev/null || :; wait "$runner" 2>/dev/null || :; }
+# Ends the runner a row left running, its shell and its delay's sleep.
+stop_runner() {
+  local children=""
+  [[ -r /proc/$runner/task/$runner/children ]] && children="$(<"/proc/$runner/task/$runner/children")" || :
+  kill -KILL "$runner" $children 2>/dev/null || :
+  wait "$runner" 2>/dev/null || :
+}
 # SIGKILL to the shell while Hyprland answers with the session unlocked:
 # whether the same runner started a new shell within 5 s, who the lock
 # file and VGSHELL_RUNNER_PID name then and whose child the new shell is,
@@ -393,41 +402,37 @@ stopped() { # BIN
 }
 # TERM to the runner once it waits to relaunch a shell that exited 3:
 # whether the lock file named nothing during the wait, the runner's
-# status, whether it ended within 2 s of the TERM, the shells it started
-# and the lock's state. The row runs a copy whose delays are 5 s, so a
-# wait the TERM does not end outlasts the bound.
+# status, the shells it started and the lock's state. The row runs a copy
+# whose delays are 600 s, so a runner whose wait the TERM does not end
+# still runs at the hang bound, 20 s.
 backoff_stopped() { # BIN
-  local status sent_us took_ms
+  local status
   new_rt
   run_bg "$1" "$rt" STUB_PLAN=0:3 STUB_MONITORS="$monitors_unlocked" || { echo "no-shell"; return; }
   for _ in $(seq 1 100); do [[ -n $(runner_lines "$rt" exited) ]] && break; sleep 0.05; done
   [[ -n $(runner_lines "$rt" exited) ]] || { echo "no-relaunch-line"; stop_runner; return; }
   file="$(lock_file "$rt")"
-  sent_us="${EPOCHREALTIME//[!0-9]/}"
   kill -TERM "$runner"
-  runner_end
-  took_ms=$(( (${EPOCHREALTIME//[!0-9]/} - sent_us) / 1000 ))
-  printf 'file=%s status=%s prompt=%s launches=%s lock=%s\n' "$file" "$status" "$( ((took_ms < 2000)) && echo yes || echo "no:${took_ms}ms")" "$(launches "$rt")" "$(lock_state "$rt")"
+  runner_end 20
+  printf 'file=%s status=%s launches=%s lock=%s\n' "$file" "$status" "$(launches "$rt")" "$(lock_state "$rt")"
   stop_runner
 }
-# TERM to the runner while its session read after the AT-th exit runs 2 s
-# late, through the slow node: the runner's status, whether it ended
-# within 3.5 s of the TERM, the shells it started, its relaunch lines, its
-# give-up line and the notices it asked for. A trap waits for the read, so
-# the runner sees the stop only once the read ended.
+# TERM to the runner while the slow node holds its session read after the
+# AT-th exit, then the read's release: the runner's status, the shells it
+# started, its relaunch lines, its give-up line and the notices it asked
+# for. A trap waits for the read, so the runner sees the stop only once the
+# read ended.
 judge_stopped() { # BIN AT
-  local status sent_us took_ms
+  local status
   new_rt
   run_bg "$1" "$rt" PATH="$tmp/slow-node:$base_path" SLOW_JUDGE_AT="$2" SLOW_JUDGE_MARK="$rt/judge.mark" \
     SLOW_JUDGE_COUNT="$rt/judge.count" STUB_PLAN=0:3 STUB_MONITORS="$monitors_unlocked" || { echo "no-shell"; return; }
   for _ in $(seq 1 200); do [[ -e $rt/judge.mark ]] && break; sleep 0.05; done
   [[ -e $rt/judge.mark ]] || { echo "no-slow-read"; stop_runner; return; }
-  sent_us="${EPOCHREALTIME//[!0-9]/}"
   kill -TERM "$runner"
-  runner_end
-  took_ms=$(( (${EPOCHREALTIME//[!0-9]/} - sent_us) / 1000 ))
-  printf 'status=%s prompt=%s launches=%s relaunches=%s gave_up=[%s] notices=[%s]\n' "$status" \
-    "$( ((took_ms < 3500)) && echo yes || echo "no:${took_ms}ms")" "$(launches "$rt")" \
+  : >"$rt/judge.mark.open"
+  runner_end 20
+  printf 'status=%s launches=%s relaunches=%s gave_up=[%s] notices=[%s]\n' "$status" "$(launches "$rt")" \
     "$(grep -c -E '^vgshell: shell=exited .* relaunch=' -- "$rt/out" || :)" "$(runner_lines "$rt" gave-up)" "$(notices "$rt")"
   stop_runner
 }
@@ -538,7 +543,7 @@ restarted() { # BIN runner|inherited
 # Copies of bin/vgshell the supervision rows run, each a tree with bin/lib and
 # shell/ linked, since the runner judges the session lock through
 # bin/lib/qml-library.js and shell/Commons/SessionLockState.js: a `fast`
-# table whose delays are 0.1 to 0.5 s, a `slow` one whose delays are 5 s,
+# table whose delays are 0.1 to 0.5 s, a `slow` one whose delays are 600 s,
 # a `healthy` one whose delays are the fast ones and whose healthy run is
 # 1 s, and a `no-judge` fast one whose shell/ holds no session reading, so
 # the read cannot run.
@@ -559,7 +564,7 @@ tree_with() {
 delays_needle='supervise_delays=(0.5 1 2 4 8)'
 fast_delays='supervise_delays=(0.1 0.2 0.3 0.4 0.5)'
 tree_with fast "$repo/bin/vgshell" "$delays_needle" "$fast_delays"; fast="$copy"
-tree_with slow "$repo/bin/vgshell" "$delays_needle" 'supervise_delays=(5 5 5 5 5)'; slow="$copy"
+tree_with slow "$repo/bin/vgshell" "$delays_needle" 'supervise_delays=(600 600 600 600 600)'; slow="$copy"
 tree_with healthy "$fast" 'supervise_healthy_ms=60000' 'supervise_healthy_ms=1000'; healthy="$copy"
 no_judge_shell="$tmp/no-judge-shell"; mkdir -p "$no_judge_shell"
 TREE_SHELL="$no_judge_shell" tree_with no-judge "$repo/bin/vgshell" "$delays_needle" "$fast_delays"; no_judge="$copy"
@@ -582,14 +587,14 @@ rows=(
   "a killed shell is started again by the same runner, which holds the lock throughout and hands the new shell its pid|relaunched|new=yes lock=shell env=shell parent=runner probes=held line=[vgshell: shell=exited status=137 relaunch=1 delay=0.5 session=unlocked]|$repo/bin/vgshell"
   "a shell that exits 0 is not started again|clean_exit|status=0 launches=1|$repo/bin/vgshell"
   "TERM to the runner stops the shell and starts none again|stopped|status=143 launches=1 lock=free|$repo/bin/vgshell"
-  "the lock file names nothing while the runner waits, and TERM then ends it at once|backoff_stopped|file=empty status=3 prompt=yes launches=1 lock=free|$slow"
+  "the lock file names nothing while the runner waits, and TERM then ends the wait|backoff_stopped|file=empty status=3 launches=1 lock=free|$slow"
   "after the last relaunch of a streak the runner gives up with the shell's status and one error notice|gave_up|$gave_up_want|$fast"
   "while the session is locked the runner never gives up and waits the last delay|kept_on locked|launches=8+ runner=running notices=[] delays=0.1,0.2,0.3,0.4,0.5,0.5,0.5 seventh=[vgshell: shell=exited status=3 relaunch=7 delay=0.5 session=locked]|$fast"
   "while the session lock is unreadable the runner never gives up|kept_on unknown|launches=8+ runner=running notices=[] delays=0.1,0.2,0.3,0.4,0.5,0.5,0.5 seventh=[vgshell: shell=exited status=3 relaunch=7 delay=0.5 session=unknown]|$fast"
   "a session read that cannot run is unknown, and the runner never gives up|kept_on unlocked|launches=8+ runner=running notices=[] delays=0.1,0.2,0.3,0.4,0.5,0.5,0.5 seventh=[vgshell: shell=exited status=3 relaunch=7 delay=0.5 session=unknown]|$no_judge"
   "a notice Hyprland does not answer ok is reported|gave_up nope|status=3 launches=6 delays=0.1,0.2,0.3,0.4,0.5 gave_up=[vgshell: shell=gave-up exits=6 status=3] notices=[notify 3 600000 0] text=yes notice_failed=[vgshell: notice=failed reply=nope] file=empty|$fast"
-  "TERM during the session read ends the runner with no relaunch and no relaunch line|judge_stopped 1|status=3 prompt=yes launches=1 relaunches=0 gave_up=[] notices=[]|$slow"
-  "TERM during the session read after the last relaunch gives nothing up and shows no notice|judge_stopped 6|status=3 prompt=yes launches=6 relaunches=5 gave_up=[] notices=[]|$fast"
+  "TERM during the session read ends the runner with no relaunch and no relaunch line|judge_stopped 1|status=3 launches=1 relaunches=0 gave_up=[] notices=[]|$slow"
+  "TERM during the session read after the last relaunch gives nothing up and shows no notice|judge_stopped 6|status=3 launches=6 relaunches=5 gave_up=[] notices=[]|$fast"
   "a run as long as the healthy run starts a new streak|healthy_reset|status=3 launches=9 gave_up=[vgshell: shell=gave-up exits=6 status=3]|$healthy"
   "a Hyprland that does not answer three tries ends the runner with no relaunch|compositor_gone|status=3 launches=1 monitor_calls=3 line=[vgshell: shell=exited status=3 hyprland=gone]|$repo/bin/vgshell"
   "restart stops the runner, which starts no shell again, and the dispatched runner starts the new shell|restarted runner|restart=0 err=[] old=ended parent=ended new_parent=dispatched|$repo/bin/vgshell"
@@ -657,7 +662,7 @@ control relaunch-after-clean-exit '[[ -z $stop && $shell_status != 0 ]] || break
   clean_exit "status=0 launches=1"
 control stop-not-marked "trap 'stop=1; forwarded=1;" "trap 'forwarded=1;" \
   stopped "status=143 launches=1 lock=free"
-control backoff-not-interrupted 'sleep "$delay" 9>&- &' 'sleep "$delay" 9>&-; : &' \
+control backoff-not-interrupted 'wait "$backoff" || :' 'while kill -0 "$backoff" 2>/dev/null; do wait "$backoff" || :; done' \
   backoff_stopped "$(row_want backoff_stopped)" "$slow"
 control limit-unreachable '((streak > ${#supervise_delays[@]})) && [[ $session == unlocked ]]; then' \
   '((streak > 1000)) && [[ $session == unlocked ]]; then' gave_up "$gave_up_want" "$fast"

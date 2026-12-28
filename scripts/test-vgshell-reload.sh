@@ -8,14 +8,15 @@ set -euo pipefail
 
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/vgshell-rows.sh"
 theme_tree foot
-readlink_bin="$(command -v readlink)"; sleep_bin="$(command -v sleep)"
+readlink_bin="$(command -v readlink)"
 pending="$state/reload-pending.json"; runs="$tmp/hook-runs"
+mkfifo -- "$tmp/hook-release"
 
 # The hook appends one line per run to $runs: its first argument, what its
 # descriptor 9 names, its XDG_RUNTIME_DIR and the pending file's line while
 # it runs. It writes to stdout and stderr, then exits with the status
-# $tmp/hook-exit-<arg> holds (0 when absent), sleeps well past any timeout
-# here for `sleep`, or kills itself with SIGTERM for `signal`.
+# $tmp/hook-exit-<arg> holds (0 when absent), waits for the test to open the
+# FIFO for `hold`, or kills itself with SIGTERM for `signal`.
 cat >"$stubs/vgs-hook" <<EOF
 #!/bin/sh
 p=none
@@ -25,7 +26,11 @@ echo "hook noise"; echo "hook noise" >&2
 st=0
 [ -f "$tmp/hook-exit-\$1" ] && read -r st <"$tmp/hook-exit-\$1"
 case "\$st" in
-  sleep) exec $sleep_bin 5 ;;
+  hold)
+    printf '%s\n' "\$\$" >"$tmp/hook.pid"
+    IFS= read -r answer <"$tmp/hook-release" && [ "\$answer" = release ] || exit 1
+    : >"$tmp/hook-released"
+    exit 0 ;;
   signal) kill -TERM \$\$ ;;
 esac
 exit "\$st"
@@ -78,16 +83,15 @@ tinst "a pending reload runs on unchanged bytes" "$cfg" "$rt_empty" 0 "ok theme=
 check "the pending hook ran once" ran "$(run_line "$alpha_due")"
 check "a pending reload that succeeds is cleared" no_pending
 
-# A hook past its timeout is killed, failed and pending, well before it
-# would have exited.
-alpha_hook vgs-hook 200; hook sleep; fresh
-started="$(date +%s%N)"
+# A hook waiting for the test is killed and remains pending.
+alpha_hook vgs-hook 200; hook hold; fresh
 tinst "a hook past its timeout is reload-pending" "$cfg" "$rt_empty" 3 "$any_out" "vgshell: refused: target=alpha reason=reload-timeout command=vgs-hook timeout-ms=200" theme apply --json dusk
-elapsed_ms=$(( ($(date +%s%N) - started) / 1000000 ))
 tail -n 1 "$tmp/out" >"$tmp/apply.json"
 check "the timed-out target is reload-pending with reload-timeout" json_is "$tmp/apply.json" 'd["state"] == "partial" and [t for t in d["targets"] if t["name"] == "alpha"] == [{"name": "alpha", "state": "reload-pending", "reason": "reload-timeout", "dropped": []}]'
 check "the timed-out hook is pending" pending_is '["alpha"]'
-check "the timeout ends the apply before the hook's own 5 s ($elapsed_ms ms)" test "$elapsed_ms" -lt 3000
+# A loaded host can reach the timeout before the hook wrote its pid.
+held_hook_ended() { [[ ! -e $tmp/hook-released ]] && { [[ ! -s $tmp/hook.pid ]] || ! proc_live "$(<"$tmp/hook.pid")"; }; }
+check "the apply timed out and reaped the hook with the gate still closed" held_hook_ended
 
 # vgshell theme reload runs every pending hook again and nothing else.
 fresh
@@ -249,15 +253,16 @@ tinst "the late-pending mutant applies changed bytes" "$cfg" "$rt_empty" 0 "$any
 check "the late-pending mutant's hook runs with nothing pending" ran "$(run_line none)"
 reset_alpha "timeout-kind control"
 judge_control timeout-kind 'if (run.error !== undefined && run.error.code === "ETIMEDOUT") {' 'if (false) {'
-alpha_hook vgs-hook 200; hook sleep
+alpha_hook vgs-hook 200; hook hold
 tinst "the timeout-kind mutant reports a timed-out hook" "$cfg" "$rt_empty" 3 "$any_out" "vgshell: refused: target=alpha reason=reload-failed command=vgs-hook error=ETIMEDOUT" theme apply nord
 reset_alpha "unbounded control"
 judge_control unbounded 'timeout: reload.timeoutMs, ' ''
-alpha_hook vgs-hook 200; hook sleep
-started="$(date +%s%N)"
-tinst "the unbounded mutant waits for the hook" "$cfg" "$rt_empty" 0 "$any_out" "" theme apply nord
-elapsed_ms=$(( ($(date +%s%N) - started) / 1000000 ))
-check "the unbounded mutant outlives the timeout ($elapsed_ms ms)" test "$elapsed_ms" -ge 3000
+alpha_hook vgs-hook 200; hook hold
+timeout -k 2 10 bash -c 'echo release >"$1"' _ "$tmp/hook-release" &
+hook_writer=$!
+tinst "the unbounded mutant applies once the gate lets its hook finish" "$cfg" "$rt_empty" 0 "$any_out" "" theme apply nord
+check "the unbounded mutant's hook took the release" wait "$hook_writer"
+check "the unbounded mutant's hook ran after the gate opened" test -e "$tmp/hook-released"
 reset_alpha "lock-descriptor control"
 judge_control lock-descriptor 'stdio[LOCK_FD] = nul;' 'stdio[LOCK_FD] = LOCK_FD;'
 tinst "the lock-descriptor mutant applies changed bytes" "$cfg" "$rt_empty" 0 "$any_out" "" theme apply nord

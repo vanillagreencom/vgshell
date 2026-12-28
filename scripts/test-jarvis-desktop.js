@@ -25,15 +25,38 @@ world(async () => {
     const clock = { now: () => performance.now(), set: (fn, ms) => setTimeout(fn, ms), clear: timer => clearTimeout(timer) };
     // Small real bounds keep the suite short; production's are in DesktopSession.js.
     const bounds = { hyprctlMs: 3000, hyprctlBytes: 1024 * 1024, requestMs: 250, settleMs: 300, launchMs: 400, pollMs: 20, slackMs: 1000 };
-    // The longest paths, near their bounds: each stand-in read sleeps 1 s
-    // under a 1.3 s hyprctl bound, and each reply waits 1.05 s under a 1.2 s
-    // request bound. A settle bound shorter than one read takes one read.
-    // The margins leave room for a loaded host's process start and timers.
+    // The longest paths, on the path clock: each reply comes 1 ms inside its
+    // bound, and a settle or launch bound 1 ms past one read takes a second.
     const slow = d => {
-        d.delay(1.0);
-        d.replyMs = 1050;
-        return { ...bounds, hyprctlMs: 1300, requestMs: 1200, settleMs: 100, launchMs: 100, slackMs: 50 };
+        d.replyMs = 1199;
+        return { ...bounds, requestMs: 1200, settleMs: bounds.hyprctlMs + 1, launchMs: bounds.hyprctlMs + 1, slackMs: 50 };
     };
+    // The time an executor's path takes at its worst: each finished
+    // hyprctl read counts as its whole bound, and each wait as its length,
+    // taken in due order with no real wait. The host's load changes neither.
+    // A wait the executor takes outside its clock is not counted.
+    function pathClock(hyprctlMs) {
+        let waited = 0;
+        const timers = new Set();
+        const now = () => waited + desk.hyprctlCalls().length * hyprctlMs;
+        const fire = () => {
+            const [next] = [...timers].sort((a, b) => a.time - b.time);
+            if (next === undefined) return;
+            timers.delete(next);
+            waited += Math.max(0, next.time - now());
+            next.fn();
+        };
+        return {
+            now,
+            set(fn, ms) {
+                const timer = { fn, time: now() + ms };
+                timers.add(timer);
+                setImmediate(fire);
+                return timer;
+            },
+            clear: timer => timers.delete(timer)
+        };
+    }
     const environment = { PATH: process.env.PATH, XDG_RUNTIME_DIR: runtime, LANG: "C.UTF-8" };
     // The monitors and workspaces of px13 on Hyprland 0.57.0 (recorded) and in the
     // shape 0.56.2 writes: scripts/fixtures/capture/hyprland-workspaces.json (VGS-2110).
@@ -49,15 +72,15 @@ world(async () => {
     const numbered = n => "workspace id=" + n + " name=\"" + n + "\" monitor=eDP-1 windows=" + (n === 4 ? 2 : 1) + (n === 3 ? " shown focused" : "");
     const special = (name, ref, shown = "") => "workspace " + ref + " name=\"special:" + name + "\" monitor=eDP-1 windows=1" + shown;
 
-    function make(Desktop = require(file), commands = ["gio"], timing = bounds) {
-        const requests = ShellRequests.create({ Protocol, clock, write: fields => {
+    function make(Desktop = require(file), commands = ["gio"], timing = bounds, time = clock) {
+        const requests = ShellRequests.create({ Protocol, clock: time, write: fields => {
             const message = Protocol.accept(JSON.stringify({ v: 1, type: "request", gen: 0, revision: "a".repeat(64), ...fields }), "daemon");
-            setTimeout(() => {
+            time.set(() => {
                 const reply = desk.serve(Protocol, message);
                 if (reply !== null) requests.reply(Protocol.accept(JSON.stringify(reply), "shell"));
             }, desk.replyMs);
         } });
-        const desktop = Desktop.create({ Dispatch, Launch, request: requests.send, clock, bounds: timing, commands, environment });
+        const desktop = Desktop.create({ Dispatch, Launch, request: requests.send, clock: time, bounds: timing, commands, environment });
         // The router hands an executor Tools' frozen snapshot, never the model's object.
         const run = (id, args = {}) => new Promise(resolve => {
             const refined = Tools.refine({ id, args });
@@ -240,9 +263,9 @@ world(async () => {
     async function check(Desktop, row) {
         const [name, tool, args, setup, outcome, content, after] = row;
         desk.reset();
-        const timing = setup === null ? undefined : setup(desk);
-        const { desktop, run } = make(Desktop, ["gio"], timing || bounds);
-        const started = performance.now();
+        const timing = (setup === null ? undefined : setup(desk)) || bounds;
+        const time = pathClock(timing.hyprctlMs);
+        const { desktop, run } = make(Desktop, ["gio"], timing, time);
         try {
             const answer = await run(tool, args);
             assert.equal(answer.outcome, outcome, name + ": " + answer.content);
@@ -250,9 +273,8 @@ world(async () => {
             if (after !== undefined) after(desk);
             // Session's limit must outlast the executor's own bounds; the
             // slowest rows run each executor's longest path near them.
-            const elapsed = performance.now() - started;
             const limit = desktop.records[Tools.TABLE[tool].executor].timeoutMs;
-            assert.ok(elapsed < limit, name + " took " + Math.round(elapsed) + " ms, timeoutMs " + limit);
+            assert.ok(time.now() < limit, name + " runs through " + time.now() + " ms of bounds, timeoutMs " + limit);
         } finally { desktop.close(); }
         for (const call of desk.hyprctlCalls()) {
             assert.ok(["j/clients;j/activewindow;j/monitors", "j/workspaces;j/monitors"].includes(call.argv[1]), name + " reads only");

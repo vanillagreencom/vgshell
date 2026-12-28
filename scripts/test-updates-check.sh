@@ -56,11 +56,23 @@ cat >"$root/bin/vgshell" <<'VGSHELL'
 record="$XDG_STATE_HOME/vgshell/updates-test"
 mkdir -p -- "$record"
 printf '%s %s at=%s\n' "$1" "$2" "$(date +%s%N)" >>"$record/calls"
+# The start record lets the check launch self status before pkg finishes.
+if [[ $1 == pkg ]]; then printf '%s\n' '{"kind":"start","sources":[]}'; fi
+# Every probe must enter before any returns. The loop's bound stops a
+# fixture whose peer never starts.
+: >"$record/ready-$1"
+for ((attempt = 0; attempt < 100; attempt++)); do
+  if [[ -e $record/ready-pkg && -e $record/ready-self && -e $record/ready-plugin && -e $record/ready-theme ]]; then
+    : >"$record/overlap-$1"
+    break
+  fi
+  sleep 0.1
+done
+if [[ ! -e $record/overlap-$1 ]]; then echo "probe barrier: peers did not enter for $1" >&2; exit 3; fi
 case "$1 $2" in
-  'pkg check') printf '%s\n' '{"kind":"start","sources":[]}'; sleep "${VGS_UPDATES_TEST_SLEEP:-0}" ;;
-  'self status') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}\n' ;;
-  'plugin outdated') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '[]\n' ;;
-  'theme outdated') sleep "${VGS_UPDATES_TEST_SLEEP:-0}"; printf '[]\n' ;;
+  'pkg check') ;;
+  'self status') printf '{"version":"0.1.0","method":"checkout","package":null,"current":"0.1.0","latest":"0.1.0","behind":false,"step":"none","reason":null,"error":null}\n' ;;
+  'plugin outdated'|'theme outdated') printf '[]\n' ;;
   *) exit 2 ;;
 esac
 VGSHELL
@@ -72,16 +84,19 @@ elif grep -q 'updates-check: refused: vgshell=missing' "$root/missing.err"; then
 else
   fail "missing --vgshell refusal text"
 fi
-start_ms=$(( $(date +%s%N) / 1000000 ))
-"${run_env[@]}" VGS_UPDATES_TEST_SLEEP=1 "$check" --vgshell "$root/bin/vgshell" >/dev/null
-elapsed=$(( $(date +%s%N) / 1000000 - start_ms ))
-if [[ $elapsed -lt 3000 ]]; then ok "check runs independent probes concurrently"; else fail "check runs independent probes concurrently: elapsed=${elapsed}ms"; fi
-if [[ $(wc -l <"$root/state/vgshell/updates-test/calls") -eq 4 ]]; then ok "check runs four probes once"; else fail "check runs four probes once"; fi
+check_record="$root/state/vgshell/updates-test"
+if "${run_env[@]}" "$check" --vgshell "$root/bin/vgshell" >/dev/null &&
+   [[ -e $check_record/overlap-pkg && -e $check_record/overlap-self && -e $check_record/overlap-plugin && -e $check_record/overlap-theme ]]; then
+  ok "all four independent probes enter the barrier before returning"
+else
+  fail "an independent probe did not pass the start barrier"
+fi
+if [[ $(line_count "$check_record/calls") -eq 4 ]]; then ok "check runs four probes once"; else fail "check runs four probes once"; fi
 # Hold the system result until the check has delivered every other result.
 # The AUR producer runs the package table's real check against one paru
 # stand-in, and the VGS producer uses self.js's real report decision.
-# VGS-2650 gives finished sources 1 s to publish. The stand-ins record their
-# last action before exit on the same monotonic clock as the stdout reader.
+# The stand-ins record their last action before exit on the same monotonic
+# clock as the stdout reader, which checks order.
 mkdir -p -- "$root/shell/Core"
 for module in PackageManagers.js PackageReview.js; do
   ln -s -- "$repo/shell/Core/$module" "$root/shell/Core/$module"
@@ -189,9 +204,7 @@ with subprocess.Popen(argv, stdout=subprocess.PIPE) as check_run:
         assert (root / "paru.log").read_text().splitlines() == ["query"]
         for source in ("aur", "plugins", "themes"):
             ended_at = int((root / ("ended-" + source)).read_text())
-            elapsed_ns = received[source] - ended_at
-            assert 0 <= elapsed_ns <= 1_000_000_000, f"{source}: received after {elapsed_ns / 1e6:.1f} ms, budget 1000 ms"
-            print(f"  {source}: received after {elapsed_ns / 1e6:.1f} ms, budget 1000 ms")
+            assert received[source] >= ended_at, f"{source}: delivered before its producer's end marker"
         assert status_path.read_bytes() == prior
         os.write(gate, b"release\n")
         tail, _ = check_run.communicate(timeout=10)

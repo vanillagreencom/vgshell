@@ -407,13 +407,31 @@ set_empty() { local out; out="$(nft list set inet vgshell_kill_switch "$1")" && 
 # The setpriv calls since the log was last emptied, the random part of a
 # temporary name read as T.
 setpriv_calls() { sed -E 's/\.state\.[A-Za-z0-9]{10}/.state.T/g' "$tmp/setpriv.log" 2>/dev/null || true; }
-# Whether a TCP connect to ADDRESS port PORT fails within 0.3 s: a reset ends
-# it at once, where the ICMP refusal took about 1 s.
-tcp_refused_at_once() { # ADDRESS PORT
-  local start=${EPOCHREALTIME/./} status=0
-  timeout 2 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null || status=$?
-  ((status != 0 && ${EPOCHREALTIME/./} - start < 300000))
+inet_drops() { local out; out="$(nft list counter inet vgshell_kill_switch blocked)" && [[ $out =~ packets\ ([0123456789]+) ]] && echo "${BASH_REMATCH[1]}"; }
+tcp_connect='import errno, socket, sys
+code = socket.socket().connect_ex((sys.argv[1], int(sys.argv[2])))
+print(errno.errorcode[code] if code else "none")'
+# Whether a TCP connect to ADDRESS port PORT ends as WANT, a pattern for
+# `error=<errno name> packets=<packets the inet table refused>`. A reset
+# ends a blocking connect on its first packet with ECONNREFUSED. After an
+# ICMP refusal the connect sends its packet again about 1 s later and fails
+# on that one, with EHOSTUNREACH for admin-prohibited and ECONNREFUSED for
+# port-unreachable, so the count tells the last form from a reset (each
+# measured under `unshare -rn`, Linux 7.3.6, 2026-12-27). A connect nothing
+# answers reads error=hang at 20 s.
+tcp_refusal() { # WANT ADDRESS PORT
+  local before after error status=0 got
+  before="$(inet_drops)" || return 1
+  error="$(timeout 20 python3 -I -c "$tcp_connect" "$2" "$3")" || status=$?
+  if ((status == 124)); then error=hang; elif ((status != 0)); then error="probe-exit-$status"; fi
+  after="$(inet_drops)" || return 1
+  got="error=$error packets=$((after - before))"
+  # shellcheck disable=SC2053 # WANT is a pattern, by design
+  [[ $got == $1 ]] && return
+  printf '        connect to %s port %s: %s want=[%s]\n' "$2" "$3" "$got" "$1"
+  return 1
 }
+tcp_reset() { tcp_refusal "error=ECONNREFUSED packets=1" "$@"; } # ADDRESS PORT
 # Sets mutant to a copy of the script with NEEDLE, which must occur once,
 # replaced by REPLACEMENT: a must-fail control.
 mutant() { # NAME NEEDLE REPLACEMENT
@@ -587,8 +605,13 @@ check "the status still reads holding after the probes" status_is "state=holding
 check "the unprivileged reader cannot list the rule itself" fails unprivileged nft list ruleset
 check "the same listing with CAP_NET_ADMIN succeeds" succeeds nft list ruleset
 check "block refuses the laptop's own traffic to its container bridge" fails ping -n -c1 -W1 10.88.0.2
-check "a refused TCP connect fails at once" tcp_refused_at_once 203.0.113.10 80
-check "a refused DNS-over-TCP connect fails at once" tcp_refused_at_once 192.168.50.1 53
+check "a reset ends a refused TCP connect on its first packet" tcp_reset 203.0.113.10 80
+check "a reset ends a refused DNS-over-TCP connect on its first packet" tcp_reset 192.168.50.1 53
+mutant icmp-refusal 'meta l4proto tcp counter name blocked reject with tcp reset' 'meta l4proto tcp counter name blocked reject with icmpx admin-prohibited'
+"$mutant" sync >/dev/null 2>&1 || true
+check "the icmp-refusal control refuses a TCP connect with no reset" tcp_refusal "error=EHOSTUNREACH packets=*" 203.0.113.10 80
+run_sync
+check "arm again after the icmp-refusal control" synced armed
 
 # A container routed through the laptop: what it sends out the Wi-Fi is
 # refused, and what it reaches through a tunnel answers.
@@ -766,7 +789,6 @@ tun_frames() { # HOST PORT KIND
   sed -n "s/^$3=//p" <<<"$counts"
 }
 check "a tun device's packet relayed to a WireGuard peer leaves" test "$(tun_frames 203.0.113.51 51820 peer4)" -gt 0
-inet_drops() { local out; out="$(nft list counter inet vgshell_kill_switch blocked)" && [[ $out =~ packets\ ([0123456789]+) ]] && echo "${BASH_REMATCH[1]}"; }
 # Whether the relay's datagram to a host no pass names met the inet
 # table's refusal and left nothing on the uplink.
 tun_refused() {
@@ -1139,7 +1161,7 @@ check "with the egress check refused sync arms" synced armed
 check "with the egress check refused the inet table is armed" table_listed inet
 check "with the egress check refused no egress table is armed" fails table_listed netdev
 check "with the egress check refused the status reads device-uncovered" status_is "state=unavailable reason=device-uncovered" "tunnel=wgnord" "profile=$uuid"
-check "with the egress check refused the laptop's own traffic is still refused" tcp_refused_at_once 203.0.113.10 80
+check "with the egress check refused the laptop's own traffic is still refused" tcp_reset 203.0.113.10 80
 mutant check-ignored 'if nft_check "table netdev $table {}' 'if true || nft_check "table netdev $table {}'
 delete_tables
 "$mutant" sync >/dev/null 2>&1 || true

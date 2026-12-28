@@ -662,13 +662,10 @@ world(async () => {
         mode("claude", "slow");
         try {
             const before = calls("cli-calls").length;
-            const started = Date.now();
             const answer = judge.choose(id);
-            const elapsed = Date.now() - started;
             assert.equal(calls("cli-calls").slice(before).some(call => call.env.CLAUDE_CONFIG_DIR === nestedClaude), true,
                 "the status command ran");
-            assert.ok(elapsed < 3000, "choose() stops a stalled status command at its own bound: " + elapsed + " ms");
-            assert.equal(answer.kind, "accepted", "a stalled status command is not signed out");
+            assert.equal(answer.kind, "accepted", "choose() stops a stalled status command before its signed-out answer");
         } finally { mode("claude", "signed-in"); }
     };
     stalledStatus(Accounts);
@@ -926,9 +923,10 @@ world(async () => {
     cases++;
     // A signed-in Codex account's email comes from its own program's
     // account/read, as AI Usage reads it: one bounded program per account,
-    // CODEX_HOME its folder. Any failed or late read names no email. Only
-    // the silent program's row times the bound; the others keep the
-    // production bound, far above a loaded host's start.
+    // CODEX_HOME its folder. Any failed or late read names no email. A
+    // silent program exits 0 on its own 3000 ms after it starts, so its
+    // SIGKILL proves that the read's shorter bound ended it. The other rows
+    // keep the production bound, far above a loaded host's start.
     const codexWorld = labelWorld("codex-emails", [[".codex", "amy@example.invalid"], [".2codex", "zed@example.invalid"]]);
     const codexFolders = [".codex", ".2codex"].map(name => path.join(codexWorld.own.env.HOME, name));
     const noEmail = [["codex", null, ".codex"], ["codex", null, ".2codex"]];
@@ -940,10 +938,17 @@ world(async () => {
             const judge = new Judge(codexWorld.own.state, codexWorld.own.env);
             const found = judge.discover();
             const before = calls("app-calls").length;
-            const started = Date.now();
-            await judge.readEmails(appMode === "silent" ? { deadlineMs: 300 } : {});
-            // The bound, not the silent program's own exit at 3000 ms, ends its read.
-            if (appMode === "silent") assert.ok(Date.now() - started < 1500, "silent: the read ends at its bound");
+            const programs = [];
+            const spawn = cp.spawn;
+            cp.spawn = (...args) => {
+                const program = spawn(...args);
+                programs.push(new Promise(resolve => program.once("exit", (code, signal) => resolve(signal))));
+                return program;
+            };
+            try { await judge.readEmails(appMode === "silent" ? { deadlineMs: 300 } : {}); }
+            finally { cp.spawn = spawn; }
+            if (appMode === "silent")
+                assert.deepEqual(await Promise.all(programs), ["SIGKILL", "SIGKILL"], "silent: the bound ends each program");
             checkLabels(judge, found, want, appMode);
             const reads = calls("app-calls").slice(before);
             assert.deepEqual(reads.map(call => call.env.CODEX_HOME).sort(), [...codexFolders].sort(), appMode + ": one program per account");

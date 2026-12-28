@@ -428,13 +428,15 @@ function inside() {
     }
     // The stall bound, on a copy whose bound is short: a command that
     // waits on a child holding its output open ends as a failure at the
-    // bound, not when that child lets go. Real time, for the timer's wiring.
+    // bound, not when that child lets go. The child holds it for an hour, so
+    // a run that waits for it ends at the helper call's own hang bound; the
+    // namespace's end stops the child. A control holds it for less, since
+    // its run ends only then.
     const quick = planted("quick-bound", "backend/session-control.js", "const COMMAND_MS = 60000;", "const COMMAND_MS = 400;");
-    function stalled(directory) {
-        answers(folder, { stop: { ...said("stopping", "stop-requested"), hold: 5 } });
-        const from = Date.now();
-        assert.deepEqual(helper(directory, ["stop", "~/Jarvis"]), { kind: "failed" });
-        assert.ok(Date.now() - from < 3000, "the bound ends the run while a child holds the output: ms=" + (Date.now() - from));
+    function stalled(directory, hold = 3600) {
+        answers(folder, { stop: { ...said("stopping", "stop-requested"), hold } });
+        assert.deepEqual([helper(directory, ["stop", "~/Jarvis"]), errors.split("\n")[0]],
+            [{ kind: "failed" }, "jarvis: session-stop=timeout"], "the bound ends the run while a child holds the output");
         cases++;
     }
     stalled(quick);
@@ -469,7 +471,7 @@ function inside() {
     control("check-before-stop", C, 'if (probe.kind === "blocked") return { ...await answer(before), unapplied: probe.block };', "", changeRefused);
     control("stop-old-home", C, 'if (await run(from, ["stop"]) === null) return failed;', "", change);
     control("live-only", C, "if (!live) return", "if (false) return", changeRefused);
-    control("bound-ends-run", C, "                child.stdout.destroy();\n                outside(\"timeout\");", "", stalled, quick);
+    control("bound-ends-run", C, "                child.stdout.destroy();\n                outside(\"timeout\");", "", copy => stalled(copy, 5), quick);
     control("old-home-unread", C, 'const before = from.kind === "blocked" ? from : await run(from, ["status"]);',
         'const before = from.kind === "blocked" ? from : await read(from);', changeRefused);
     control("same-home", C, 'if (at.kind !== "blocked" && at.folder === from.folder) return answer(before);', "", changeRefused);

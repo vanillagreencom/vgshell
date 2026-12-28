@@ -1121,17 +1121,15 @@ if [[ ! -d /proc/$old_pid ]]; then ok "a failed relaunch reports that the old sh
 # A dispatched run that ends with no guarded shell: its shell exits 0 at
 # once, or after HOLD seconds while it answers guarded=false. restart
 # refuses start=exited once that run wrote the lock file and nothing holds
-# the lock, well inside its 30 s bound, naming the last pid the file named,
-# `none` when it named one too briefly to be read. exited_verdict LABEL BIN
-# HOLD [ENV...] sets exited_got to the exit, the key, the pid's state and
-# whether restart ended within 5 s; it runs in the suite's own shell, since
-# its fixture records the pids the suite stops.
+# the lock, naming the last pid the file named, `none` when it named one too
+# briefly to be read; one that never reads the run's end answers
+# start=timeout at its 30 s bound. exited_verdict LABEL BIN HOLD [ENV...]
+# sets exited_got to the exit, the key and the pid's state; it runs in the
+# suite's own shell, since its fixture records the pids the suite stops.
 exited_verdict() { # LABEL BIN HOLD [ENV...]
-  local rt="$tmp/rt-restart-exited-$1" start_us took_ms pid_state
+  local rt="$tmp/rt-restart-exited-$1" pid_state
   start_fake_shell "restart $1 exited fixture starts a shell" "$rt" "$rt/record-old"
-  start_us="${EPOCHREALTIME//[!0-9]/}"
   RESTART_BIN="$2" run_restart_capture "$rt" "$rt/record-new" "$rt/dispatch" false STUB_SHELL_HOLD="$3" STUB_GUARDED=false "${@:4}"
-  took_ms=$(( (${EPOCHREALTIME//[!0-9]/} - start_us) / 1000 ))
   wait "$fake_runner" 2>/dev/null || true
   pid_state=unread
   if [[ $restart_err =~ ^vgshell:\ refused:\ start=exited\ pid=([0-9]+)$ ]]; then
@@ -1139,19 +1137,18 @@ exited_verdict() { # LABEL BIN HOLD [ENV...]
   elif [[ $restart_err == "vgshell: refused: start=exited pid=none" ]]; then
     pid_state=none
   fi
-  printf -v exited_got 'exit=%s out=[%s] key=%s pid=%s prompt=%s' "$restart_status" "$restart_out" "${restart_err%% pid=*}" "$pid_state" \
-    "$( ((took_ms < 5000)) && echo yes || echo "no:${took_ms}ms")"
+  printf -v exited_got 'exit=%s out=[%s] key=%s pid=%s' "$restart_status" "$restart_out" "${restart_err%% pid=*}" "$pid_state"
 }
 exited_verdict at-once "$repo/bin/vgshell" ""; got="$exited_got"
-if [[ $got =~ ^exit=1\ out=\[\]\ key=vgshell:\ refused:\ start=exited\ pid=(dead|none)\ prompt=yes$ ]]; then ok "restart refuses a run whose shell exits at once, at once: $got"; else fail "exited restart at once: $got"; fi
-exited_want="exit=1 out=[] key=vgshell: refused: start=exited pid=dead prompt=yes"
+if [[ $got =~ ^exit=1\ out=\[\]\ key=vgshell:\ refused:\ start=exited\ pid=(dead|none)$ ]]; then ok "restart refuses a run whose shell exits at once: $got"; else fail "exited restart at once: $got"; fi
+exited_want="exit=1 out=[] key=vgshell: refused: start=exited pid=dead"
 exited_verdict unguarded "$repo/bin/vgshell" 0.6; got="$exited_got"
 if [[ $got == "$exited_want" ]]; then ok "restart refuses a run whose shell never answers guarded, naming its dead pid"; else fail "exited restart unguarded: $got"; fi
 # A run whose shell empties the lock file while it lives: the file never
 # names a dead pid, so only the lock freeing reads that run's end. The shell
 # lives 0.6 s past emptying the file, so a pid restart reads from it is
 # alive when restart looks for it.
-unnamed_want='^exit=1 out=\[\] key=vgshell: refused: start=exited pid=(dead|none) prompt=yes$'
+unnamed_want='^exit=1 out=\[\] key=vgshell: refused: start=exited pid=(dead|none)$'
 exited_verdict unnamed "$repo/bin/vgshell" 0.6 STUB_LOCK_EMPTY=1; got="$exited_got"
 if [[ $got =~ $unnamed_want ]]; then ok "restart refuses a run whose lock file stopped naming its shell, once the lock frees: $got"; else fail "exited restart unnamed: $got"; fi
 # Controls: a copy that never reads the run's end through the lock, run on

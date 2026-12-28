@@ -309,11 +309,11 @@ function checkRows(scripts, quick, tools, tmp, expect, failures) {
         [{ source: "mise", count: 3, packages: [{ name: "aqua:google-antigravity/antigravity-cli", old: "1.2.11", new: "1.2.12" },
             { name: "claude", old: "2.1.283", new: "2.1.284" }, { name: "npm:vercel", old: "60.1.1", new: "60.1.3" }], checkedAt: "<time>", error: null }]);
 
-    // KILL_GRACE_MS in bin/vgshell-pkg is 5 s, the wait between a group's
-    // SIGTERM and its SIGKILL. A stub below that ignores SIGTERM sleeps 15 s,
-    // so a run ends near 6 s with the SIGKILL and past 15 s without it; the
-    // bound between leaves room for the suite's concurrent controls.
-    const SLOW_BOUND_MS = 11000;
+    // A stub below that ignores SIGTERM sleeps 600 s in a child that keeps
+    // stdout open, so its check ends only once the whole group gets SIGKILL,
+    // a 5 s grace after SIGTERM (runOwnedQuery in bin/lib/pkg-review.js). A
+    // check without that SIGKILL still runs at HANG_MS and fails as a hang.
+    const HANG_MS = 60000;
     const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     const alive = group => {
         try {
@@ -325,17 +325,16 @@ function checkRows(scripts, quick, tools, tmp, expect, failures) {
         }
     };
 
-    // The query ignores SIGTERM and sleeps in a child that keeps stdout
-    // open, so the check ends soon after its one-second timeout only if the
-    // whole process group gets SIGKILL a grace later; the sleep outlasts
-    // both. It runs in the background beside the stop row below, so the two
-    // graces overlap, and a shell records its output and status in files.
+    // The query ignores SIGTERM and passes its one-second timeout. Its check
+    // runs in the background beside the stop row below, so the two graces
+    // overlap, and a shell records its output and status in files. The stub
+    // writes its group's id first.
     const slowDir = fresh();
     const slowOut = path.join(slowDir, "out");
     const slowStatus = path.join(slowDir, "status");
-    const started = Date.now();
+    const slowGroup = path.join(tmp, "timed-out-aur");
     childProcess.spawn("/bin/sh", ["-c", "\"$1\" \"$2\" check --json --source aur > \"$3\"; echo $? > \"$4\"", "sh", process.execPath, quick.pkg, slowOut, slowStatus], {
-        stdio: "ignore", env: { PATH: stubPath(tmp, "yay-slow", { yay: "trap '' TERM\nsleep 15" }, tools), LC_ALL: "POSIX", XDG_RUNTIME_DIR: slowDir, HOME: home } }).unref();
+        stdio: "ignore", env: { PATH: stubPath(tmp, "yay-slow", { yay: "trap '' TERM\necho $PPID > \"" + slowGroup + "\"\nsleep 600" }, tools), LC_ALL: "POSIX", XDG_RUNTIME_DIR: slowDir, HOME: home } }).unref();
 
     // A check stopped by SIGTERM ends every query before it exits. Two
     // sources are detected by PATH alone, as the stubs hold no primary's
@@ -351,34 +350,34 @@ function checkRows(scripts, quick, tools, tmp, expect, failures) {
     const stopScript = "\"$1\" \"$2\" check --json & p=$!\ni=0\n" +
         "while { [ ! -s \"$3\" ] || [ ! -s \"$4\" ]; } && [ $i -lt 250 ]; do sleep 0.02; i=$((i + 1)); done\n" +
         "kill -TERM \"$p\"\nsleep 1\nflock -n -E 75 \"$5\" /bin/sh -c :\nprobe=$?\ncase $probe in 0) echo lock=free ;; 75) echo lock=held ;; *) echo lock=probe-failed-$probe ;; esac\nwait \"$p\"\necho \"status=$?\"";
-    const stopStarted = Date.now();
     const stopped = childProcess.spawnSync("/bin/sh", ["-c", stopScript, "sh", process.execPath, scripts.pkg, flatpakGroup, miseGroup, path.join(stopRuntime, "vgshell", "pkg-check.lock")], {
-        encoding: "utf8", env: { PATH: stubPath(tmp, "stopped", { flatpak: "echo $PPID > \"" + flatpakGroup + "\"\nsleep 15", mise: "trap '' TERM\necho $PPID > \"" + miseGroup + "\"\nsleep 15" }, tools),
+        encoding: "utf8", timeout: HANG_MS, killSignal: "SIGKILL", env: { PATH: stubPath(tmp, "stopped", { flatpak: "echo $PPID > \"" + flatpakGroup + "\"\nsleep 600", mise: "trap '' TERM\necho $PPID > \"" + miseGroup + "\"\nsleep 600" }, tools),
             LC_ALL: "POSIX", XDG_RUNTIME_DIR: stopRuntime, HOME: home } });
-    const stopElapsed = Date.now() - stopStarted;
-    expect("a stopped check holds the lock until its last query ends, then exits 143", stopped, 0, "lock=held\nstatus=143\n", "");
+    if (stopped.error?.code === "ETIMEDOUT") failures.push("cli: hang: a stopped check whose query ignores SIGTERM still runs after " + HANG_MS + " ms");
+    else expect("a stopped check holds the lock until its last query ends, then exits 143", stopped, 0, "lock=held\nstatus=143\n", "");
     if (stopped.stderr !== "") failures.push("cli: the stopped check or its lock probe wrote stderr: " + JSON.stringify(stopped.stderr));
-    if (stopElapsed >= SLOW_BOUND_MS) failures.push("cli: a stopped check waited past the grace for a query ignoring SIGTERM: elapsed=" + stopElapsed + "ms");
     // The timed-out check started above; the real wait is its timeout and
-    // grace, polled every 20 ms up to the sleep it must cut short.
-    const slowDeadline = started + 18000;
+    // grace, polled every 20 ms.
+    const slowDeadline = Date.now() + HANG_MS;
     const slowDone = () => fs.existsSync(slowStatus) && /^\d+\n$/.test(fs.readFileSync(slowStatus, "utf8"));
     while (!slowDone() && Date.now() < slowDeadline) pause(20);
-    const elapsed = Date.now() - started;
-    const slow = slowDone() ? { status: Number(fs.readFileSync(slowStatus, "utf8")), stdout: fs.readFileSync(slowOut, "utf8"), stderr: "" } : { status: null, stdout: "", stderr: "" };
-    expectCheck(expect, "a query past its timeout is killed", slow, [{ source: "aur", count: null, packages: [], checkedAt: "<time>", error: "timeout=1" }]);
-    if (elapsed >= SLOW_BOUND_MS) failures.push("cli: the timed-out query's process group outlived its timeout and grace: elapsed=" + elapsed + "ms");
+    if (!slowDone()) failures.push("cli: hang: a check whose query ignores SIGTERM past its timeout still runs after " + HANG_MS + " ms");
+    else expectCheck(expect, "a query past its timeout is killed", { status: Number(fs.readFileSync(slowStatus, "utf8")), stdout: fs.readFileSync(slowOut, "utf8"), stderr: "" },
+        [{ source: "aur", count: null, packages: [], checkedAt: "<time>", error: "timeout=1" }]);
 
-    for (const file of [flatpakGroup, miseGroup]) {
+    for (const [ended, file] of [["stopped by SIGTERM", flatpakGroup], ["stopped by SIGTERM", miseGroup], ["whose query timed out", slowGroup]]) {
         const group = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
         if (group <= 0) {
+            // A loaded host can reach the one-second timeout before its
+            // query wrote the group; the stopped check waits for both ids.
+            if (file === slowGroup) continue;
             failures.push("cli: a stopped check's query never wrote its group to " + file);
             continue;
         }
         const until = Date.now() + 2000;
         while (alive(group) && Date.now() < until) pause(20);
         if (alive(group)) {
-            failures.push("cli: a check stopped by SIGTERM left its query's group " + group + " running");
+            failures.push("cli: a check " + ended + " left its query's group " + group + " running");
             process.kill(-group, "SIGKILL");
         }
     }

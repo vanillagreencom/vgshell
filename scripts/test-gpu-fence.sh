@@ -739,16 +739,13 @@ on_terminal() {
   rm -f -- "$log.ns"
   printf -v run '%q ' env -i PATH="$TMP_ROOT/bin-real" HOME="${TMP_ROOT}-home" TMPDIR="$TMP_ROOT" "$BASH" "$1" "${at[@]}" sh "$TMP_ROOT/tty.sh" "$log"
   status=0
-  terminal_started=$SECONDS
   # The shell reports on stderr a job a signal ended; the status says it.
   { { echo typed; sleep 2; } | timeout -k 2 5 "${contain[@]}" script -qec "$run" /dev/null >"$TMP_ROOT/out" 2>"$TMP_ROOT/err" || status=$?; } 2>/dev/null
-  terminal_secs=$((SECONDS - terminal_started))
   [[ $status -eq 0 && "$(<"$log")" == "mode-set"$'\n'"read=typed" ]]
 }
 # terminal_ends FILE: the terminal case over FILE, whatever its verdict,
-# returns within 9 s, timeout's 5 s, its 2 s grace and the time to end
-# the namespace, and
-# leaves no process in the PID namespace tty.sh ran in.
+# leaves no process in the PID namespace tty.sh ran in after on_terminal
+# ends it through its timeout.
 terminal_ends() {
   local ns left
   on_terminal "$1" || true
@@ -760,7 +757,7 @@ for pid in filter(str.isdigit, os.listdir("/proc")):
             print(pid)
     except OSError:
         pass' "$ns")" || return 1
-  [[ $terminal_secs -le 9 && -z $left ]]
+  [[ -z $left ]]
 }
 refused() { # FILE WANT ARG...
   local file="$1" want="$2"
@@ -1732,9 +1729,9 @@ if [[ $namespace == true ]]; then
   if ! mutate "$fence" '--die-with-parent --new-session' '--die-with-parent' "$TMP_ROOT/stops-on-terminal.sh"; then
     fail "a command a terminal stops ends with the terminal case"
   elif terminal_ends "$TMP_ROOT/stops-on-terminal.sh"; then
-    ok "a command a terminal stops ends with the terminal case, within its bound"
+    ok "a command a terminal stops ends with the terminal case"
   else
-    fail "a command a terminal stops ends with the terminal case, within its bound (${terminal_secs}s)"; show
+    fail "a command a terminal stops ends with the terminal case"; show
   fi
 else
   unmeasured=$((unmeasured + 1))

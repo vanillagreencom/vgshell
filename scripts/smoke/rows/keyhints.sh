@@ -35,8 +35,7 @@
 # Each open's time from the shortcut handler to the window's first native
 # frame (QQuickWindow.frameSwapped), read through the sandbox probe, is
 # printed with the world CPU pressure over it and the host's notes, and
-# judges nothing. The opens run under harness.sh's quiet-host hold,
-# smoke_hold.
+# judges nothing.
 # The first frame holds the rows that fill the window, laid out and
 # counted by FirstView (shell/Ui/layout/FirstView.qml), and each open polls
 # for the rows built behind it; a copy whose FirstView never steps is the
@@ -417,7 +416,7 @@ hypr_lua_save keyhints-timing
 printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })' >>"$home/.config/hypr/hyprland.lua"
 expect 'the timed shortcut reloads without configuration errors' '[]' hypr_reload_errors
 stop_shell
-if start_shell "$repo" "$sandbox/keyhints-timing.log" && smoke_hold keyhints opens kh_timing_opens 5; then
+if start_shell "$repo" "$sandbox/keyhints-timing.log" && kh_timing_opens 5; then
   # Every bind is still a row after the timed window was destroyed.
   expect 'the timed Key Hints window opens for its row count' ok ipc shell summon window vgs.keyhints '{}'
   expect_poll 'the all-plugin measurement holds at least the baseline bind count' True kh_timing_held

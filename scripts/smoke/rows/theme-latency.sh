@@ -16,8 +16,7 @@
 # (latency_hide_order). A held-answer reading after
 # the six holds the judge's exit while the browser must close on the
 # publish alone.
-# The warm opens, the six theme changes, the wallpaper change and the held
-# steps take harness.sh's quiet-host hold, smoke_hold.
+# The held-key steps take harness.sh's quiet-host hold, smoke_hold.
 # loads: scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: bin/lib/* -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonHost.qml shell/Hosts/SummonLayer.qml -- a startup file the row observes
@@ -366,7 +365,7 @@ latency_split_line() { # VALUE
 latency_read() { ipc theme-latency themeLatencyRead; }
 latency_done() { latency_read | py_reply 'import json,sys; print("drawn" if "drawn" in json.load(sys.stdin) else "pending")'; }
 # latency_window_end: the reading and the counters that close a timed
-# window, kept for latency_report, so a held window ends before its verdict.
+# window, kept for latency_report.
 latency_end_value="" latency_end_cpu="" latency_end_host="" latency_end_ms="" latency_end_resources=()
 latency_window_end() {
   local value
@@ -506,13 +505,7 @@ for temperature in cold warm warm warm warm warm warm; do
   fi
   type_keys -k Escape || fail "the theme browser close key failed"
   expect_poll "the browser closes between readings" 0 layer_count vgs:overlay
-  if [[ $temperature == cold ]]; then
-    # Reuse the quiet hold across warm samples so each reopen does not wait
-    # for every other world's current row to finish.
-    smoke_hold_begin theme-latency open_warm
-  fi
 done
-smoke_hold_end
 
 type_keys -M logo -M shift -k t -m shift -m logo || fail "the held theme browser open failed"
 expect_poll "the held theme browser takes keys" true latency_theme_value activeFocus
@@ -578,13 +571,11 @@ expect "a read-only queue change starts behind the held catalog" ok ipc theme-la
 expect "a read-only queue change leaves apply state unchanged" "$latency_read_last" latency_service_value themeLastText
 expect "a read-only queue change leaves the browser revision unchanged" "$latency_read_revision" latency_service_value dataRevision
 expect "a read-only queue change leaves precomputed cards unchanged" "$latency_read_cards" latency_service_value cards
-smoke_hold_begin theme-latency theme_apply
 latency_pressure_start
 expect "the theme change reader arms" ok ipc theme-latency themeLatencyBegin theme latency "file://$home/.config/vgshell/themes/latency/backgrounds/a.jpg"
 type_keys -k Return || fail "the apply key failed"
 expect_poll "the desktop presents the applied theme" drawn latency_done
 latency_window_end
-smoke_hold_end
 latency_report theme
 touch -- "$latency_gate"
 expect_poll "the apply browser closes" 0 layer_count vgs:overlay
@@ -592,7 +583,6 @@ expect "the queue settles after theme apply" idle theme_idle
 
 # Alternate installed packages so every sample writes a changed theme.
 latency_previous=latency
-smoke_hold_begin theme-latency theme_apply_repeated
 for latency_package in sample-peer latency sample-peer latency sample-peer; do
   type_keys -M logo -M shift -k t -m shift -m logo || fail "the repeated apply browser open failed"
   expect_poll "the repeated apply browser reads cards" true latency_theme_value loaded
@@ -610,7 +600,6 @@ for latency_package in sample-peer latency sample-peer latency sample-peer; do
   expect "the queue settles after the repeated theme apply" idle theme_idle
   latency_previous="$latency_package"
 done
-smoke_hold_end
 
 # The held-answer reading: the judge holds its exit, after applied.json and
 # the reload hooks, until the gate goes, so the browser must close on the
@@ -641,13 +630,11 @@ type_keys -M logo -M shift -k w -m shift -m logo || fail "the wallpaper browser 
 expect_poll "the wallpaper browser reads cards" true latency_wall_value loaded
 expect_poll "the wallpaper browser holds the keyboard" true latency_wall_value activeFocus
 type_keys -k Right || fail "the wallpaper selection key failed"
-smoke_hold_begin theme-latency wallpaper
 latency_pressure_start
 expect "the wallpaper change reader arms" ok ipc theme-latency themeLatencyBegin wallpaper "file://$home/.config/vgshell/themes/$latency_previous/backgrounds/b.jpg" ''
 type_keys -k Return || fail "the wallpaper apply key failed"
 expect_poll "the desktop presents the selected wallpaper" drawn latency_done
 latency_window_end
-smoke_hold_end
 latency_report wallpaper
 expect_poll "the wallpaper browser closes" 0 layer_count vgs:overlay
 

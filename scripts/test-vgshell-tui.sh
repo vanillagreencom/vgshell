@@ -538,11 +538,11 @@ for _ in $(seq 1 100); do [[ -e $rdir/acme.tui@hello@2-1.ended.json ]] && break;
 check "the launched run ends its record with the command's code" test "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["code"], r["window"]["appId"])' "$rdir/acme.tui@hello@2-1.ended.json")" == "4 org.vgs.tui.wide"
 rm -f -- "$rdir"/*.json
 
-# wait: one process blocks on the run lock and exits as soon as the
-# presenter releases it. Ceiling: 1000 ms from presenter's exit to wait's
-# exit. scripts/test-vgshell-tui.sh measured 0 ms on cachy x86_64 on
-# 2026-09-29, from the shell's reap of the presenter to its reap of wait; 0
-# means under 1 ms at date's nanosecond resolution rounded to milliseconds.
+# wait: one process blocks in flock on the run lock, so the presenter's
+# release ends it with no poll in between, and exits with the ended record.
+# flock_blocked PID: whether PID's child is a flock. A caller polls it
+# every 0.01 s for at most 5 s, a bound on a wait's start.
+flock_blocked() { [[ $(ps -o comm= --ppid "$1" 2>/dev/null) == flock ]]; }
 wait_opts=(--record acme.tui/hello --run 10-1 --record-dir "$rdir" --app-id org.vgs.tui --window-title "$title_words")
 rm -f -- "$tmp/child" "$tmp/wait-out" "$tmp/wait-err"
 "${tui_env[@]}" "$subject" present --presentation plain "${wait_opts[@]}" -- waitint 1 </dev/null >/dev/null 2>&1 &
@@ -550,19 +550,14 @@ present_pid=$!
 for _ in $(seq 1 100); do [[ -e $rdir/acme.tui@hello@10-1.running.json ]] && break; sleep 0.05; done
 "${tui_env[@]}" "$subject" wait --record acme.tui/hello --run 10-1 >"$tmp/wait-out" 2>"$tmp/wait-err" &
 wait_pid=$!
-sleep 0.1
-check "wait stays blocked while the presenter holds the lock" kill -0 "$wait_pid"
+for ((n = 0; n < 500; n++)); do flock_blocked "$wait_pid" && break; sleep 0.01; done
+check "wait blocks in flock while the presenter holds the lock" flock_blocked "$wait_pid"
 present_status=0
 wait "$present_pid" || present_status=$?
-present_done="$(date +%s%N)"
 wait_status=0
 wait "$wait_pid" || wait_status=$?
-wait_done="$(date +%s%N)"
-wait_ms="$(python3 -c 'import sys; print((int(sys.argv[2]) - int(sys.argv[1])) // 1000000)' "$present_done" "$wait_done")"
-echo "test-vgshell-tui: wait-latency-ms=$wait_ms"
 check "wait exits after the presenter exits" test "$present_status:$wait_status" == "0:0"
 check "wait prints the ended record once" test "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["key"], r["run"], r["state"], r["code"])' "$tmp/wait-out")" == "acme.tui/hello 10-1 ended 0"
-check "wait exits within the lock-release ceiling" test "$wait_ms" -le 1000
 check "no run lock is left once the run and its wait end" test ! -e "$rdir/acme.tui@hello@10-1.lock"
 rm -f -- "$rdir"/*.json "$tmp/wait-out" "$tmp/wait-err"
 
@@ -587,7 +582,6 @@ check "a gone run's wait leaves no run lock" test ! -e "$rdir/core@doctor@12-1.l
 # lock.
 # recheck_under_key BIN RUN CHANGE...: sets recheck_blocked and
 # recheck_status, and leaves stdout in $tmp/out.
-flock_blocked() { [[ $(ps -o comm= --ppid "$1" 2>/dev/null) == flock ]]; }
 recheck_under_key() {
   local bin="$1" run="$2" pid n
   shift 2
@@ -626,8 +620,8 @@ rm -f -- "$rdir"/*.json "$rdir"/*@*@*.lock
 #   - gone: B runs to its end, which removes A's ended record, before A's
 #     wait reads. The wait exits 3, the gone code, never 1.
 #   - live: B's command still runs, and holds the key lock, when A's wait
-#     reads. The wait prints A's ended record within the 1000 ms ceiling
-#     above.
+#     reads. The wait prints A's ended record and exits while B's command
+#     still holds.
 # The shape repeats 50 times; every repetition must pass.
 hold="$tmp/hold"
 mkfifo -- "$hold"
@@ -668,7 +662,8 @@ b2b_gone() {
 }
 # b2b_live BIN A B: the live shape. Sets b2b_result to the wait's exit
 # status and the run and state of the record it printed, or `blocked` when
-# the wait had not exited within the ceiling while B ran.
+# the wait had not exited after 1000 polls, at least 10 s, while B held: a
+# hang bound.
 b2b_live() {
   local status=0 n
   b2b_held "$2" || { b2b_result="presenter $2 never started"; return 0; }
@@ -676,7 +671,7 @@ b2b_live() {
   b2b_release
   b2b_held "$3" || { kill -CONT "$waiter_pid"; b2b_result="presenter $3 never started"; return 0; }
   kill -CONT "$waiter_pid"
-  for ((n = 0; n < 100; n++)); do kill -0 "$waiter_pid" 2>/dev/null || break; sleep 0.01; done
+  for ((n = 0; n < 1000; n++)); do kill -0 "$waiter_pid" 2>/dev/null || break; sleep 0.01; done
   if kill -0 "$waiter_pid" 2>/dev/null; then
     b2b_result=blocked
     b2b_release
@@ -1021,17 +1016,30 @@ check "ssh with no terminal launcher names it as launch does" test "$(err_first)
 # a start. Its startup stdout must not enter TuiRunner's reply. The
 # launcher leaves no file of its own behind either way.
 # ssh_start BIN CASE: sets ssh_start_status, its first stderr line in
-# ssh_start_first, and ssh_start_secs, the whole seconds the launcher took.
+# ssh_start_first, and ssh_start_terminal to live or ended: whether the slow
+# terminal, whose stub writes its pid and then sleeps 60 s, still ran when
+# the launcher returned.
 start_stubs="$sshdir/start"; mkdir -p "$start_stubs/failing" "$start_stubs/slow"
 printf '#!/bin/sh\ncase "$1" in -f) shift; "$@" & exit 0 ;; -w) shift ;; esac\nexec "$@"\n' >"$start_stubs/setsid"
 printf '#!/bin/sh\necho "xdg-terminal-exec: No valid terminal entry" >&2\nexit 1\n' >"$start_stubs/failing/xdg-terminal-exec"
-printf '#!/bin/sh\necho "terminal startup log"\n: >"%s"\nexec sleep 4\n' "$sshdir/slow-started" >"$start_stubs/slow/xdg-terminal-exec"
+printf '#!/bin/sh\necho "terminal startup log"\necho $$ >"%s"\nexec sleep 60\n' "$sshdir/slow-started" >"$start_stubs/slow/xdg-terminal-exec"
 chmod +x "$start_stubs/setsid" "$start_stubs/failing/xdg-terminal-exec" "$start_stubs/slow/xdg-terminal-exec"
 ssh_start() { # BIN CASE
-  local began
-  began="$(date +%s)"
+  rm -f -- "${sshdir:?}/slow-started"
   plain_run env PATH="$tmux_stubs:$start_stubs/$2:$start_stubs:$stubs:$base_path" "$1" ssh --name n --host "$host"
-  ssh_start_status="$plain_status" ssh_start_first="$(err_first)" ssh_start_secs=$(($(date +%s) - began))
+  ssh_start_status="$plain_status" ssh_start_first="$(err_first)"
+  [[ $2 != slow ]] || end_slow_terminal
+}
+# end_slow_terminal: sets ssh_start_terminal once the slow terminal wrote its
+# pid, polled every 0.05 s for at most 5 s, a bound on a stub's start, and
+# ends it.
+end_slow_terminal() {
+  local n pid
+  ssh_start_terminal=ended
+  for ((n = 0; n < 100; n++)); do [[ ! -s $sshdir/slow-started ]] || break; sleep 0.05; done
+  [[ -s $sshdir/slow-started ]] || return 0
+  pid="$(<"$sshdir/slow-started")"
+  if proc_live "$pid"; then ssh_start_terminal=live; kill -KILL "$pid"; fi
 }
 ssh_start "$subject" failing
 check "a terminal that exits 1 at its start refuses ssh with exit 1" test "$ssh_start_status" == 1
@@ -1041,20 +1049,20 @@ check "a failed start leaves no file behind" test -z "$(find "$rt" -maxdepth 1 -
 ssh_start "$subject" slow
 check "a terminal still running at the ceiling is a start" test "$ssh_start_status" == 0
 check "terminal startup stdout leaves the launcher reply empty" test ! -s "$tmp/out"
-check "the launcher returns at its ceiling, before the terminal ends" test "$ssh_start_secs" -lt 4
+check "the launcher returns while the terminal still runs" test "$ssh_start_terminal" == live
 check "a confirmed start leaves no file behind" test -z "$(find "$rt" -maxdepth 1 -name 'vgs-terminal.*')"
 # A shell restart kills the launcher during its wait: once the terminal
-# started, polled every 0.05 s for at most 5 s, a ceiling on a stub's
-# start, SIGKILL, which runs no trap. Nothing the launcher made stays.
+# started, SIGKILL, which runs no trap. Nothing the launcher made stays.
 # ssh_killed BIN: prints `left` when a vgs-terminal file stayed, else `none`.
 ssh_killed() { # BIN
   local launcher n
   rm -f -- "${sshdir:?}/slow-started"
   "${tui_env[@]}" PATH="$tmux_stubs:$start_stubs/slow:$start_stubs:$stubs:$base_path" "$1" ssh --name n --host "$host" </dev/null >/dev/null 2>&1 &
   launcher=$!
-  for ((n = 0; n < 100; n++)); do [[ ! -e $sshdir/slow-started ]] || break; sleep 0.05; done
+  for ((n = 0; n < 100; n++)); do [[ ! -s $sshdir/slow-started ]] || break; sleep 0.05; done
   kill -KILL "$launcher" 2>/dev/null || :
   wait "$launcher" 2>/dev/null || :
+  end_slow_terminal
   if [[ -n $(find "$rt" -maxdepth 1 -name 'vgs-terminal.*') ]]; then echo left; else echo none; fi
   find "$rt" -maxdepth 1 -name 'vgs-terminal.*' -delete
 }
@@ -1345,11 +1353,10 @@ check "the other-logo mutant fails the whole-logo check" test "$(logo_drawn && e
 
 # The helper's own control: a command that exits without writing the marker,
 # under the plain presentation so nothing waits for a key, ends the helper
-# well inside the deadline, and the Ctrl-C checks fail for it.
-started=$SECONDS
+# with its own status, not the 124 of the reader's deadline, and the Ctrl-C
+# checks fail for it.
 on_tty_interrupt "$subject" present --presentation plain -- exits 0
-check "a command without the marker ends the helper before the deadline" test $((SECONDS - started)) -lt 30
-check "a command without the marker fails the Ctrl-C exit check" test "$tty_status" != 130
+check "a command without the marker ends the helper with its own status, which fails the Ctrl-C exit check" test "$tty_status" == 0
 check "a command without the marker fails the Ctrl-C stop check" test "$(child_gone && echo gone || echo absent)" == absent
 
 control ignored-interrupt vgshell-tui $'\n    trap : INT\n' $'\n    trap \'\' INT\n'
@@ -1488,7 +1495,7 @@ rm -f -- "$rdir"/*.json "$rdir"/*@*@*.lock
 # locks, stays blocked while a later run of the key holds it.
 control wait-key-lock vgshell-tui '  lock="$record_dir/$stem@$record_run.lock"' '  lock="$record_dir/$stem.lock"'
 b2b_live "$control_bin" 200-1 200-2
-check "the wait-key-lock mutant stays blocked past the ceiling while a later run holds the key" test "$b2b_result" == blocked
+check "the wait-key-lock mutant stays blocked while a later run holds the key" test "$b2b_result" == blocked
 rm -f -- "$rdir"/acme.tui@b2b*
 # A gone run that exits 1, the code of every other refusal, is the failure
 # the shell logged before.

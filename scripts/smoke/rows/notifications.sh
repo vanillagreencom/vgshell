@@ -31,9 +31,8 @@
 # Control run on 2026-10-20, host cachy, through this row on the tree at
 # 6dda32697, the production files before VGS-1950: "not one 1 ms window of
 # Smoke Knock's 50 chimes is heard" failed, reading heard ms=1741.
-# The hundred-row panel's timed opens and switches and the emoji toast
-# reading run under harness.sh's quiet-host hold, smoke_hold. No reading
-# of them judges a time.
+# No reading of the hundred-row panel's timed opens and switches, or of
+# the emoji toast, judges a time.
 # A scoped retry names `scripts/qml-smoke.sh --rows notifications`. The
 # existing input reader adds the core and declared producer rows:
 # docs/architecture/validation.md § Selection.
@@ -2251,7 +2250,6 @@ latency_traceback_control() { (failures=0 behaviour_failures=0; latency_since "t
 expect "control: a latency reader that raises fails once and reads -1" "1 -1" latency_traceback_control
 expect "control: the failed latency reading names the reader's traceback" 1 grep -c -F -- "the planted latency reader: the reader raised a Python traceback" "$sandbox/latency-traceback-control.log"
 notify_now() { "${shell_env[@]}" gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify Slack 0 "" "$1" "$emoji_body" '[]' '{"desktop-entry": <"slack">}' 0 >/dev/null; }
-smoke_hold_begin notifications emoji_toast
 cpu_start="$(cpu_some_us)"
 host_start="$(host_cpu_some_us)"
 start="$(date +%s%3N)"
@@ -2259,7 +2257,6 @@ notify_now "[acme] in latency"
 latency_before=$failures
 latency_since "the emoji toast latency reader" "$start" "$monitors" toast_images
 path_pressure emoji_toast "$cpu_start" "$host_start" "$start"
-smoke_hold_end
 latency_hang "the emoji toast draws its images on every screen" "$latency_before"
 expect "dismissing the latency toast is allowed" ok notes dismiss-all
 expect "Silence turns on for the inbox latency" on notes silence on
@@ -6516,7 +6513,6 @@ panel_latency_ready() { panel_latency_record | py_reply 'import json,sys;v=json.
 panel_latency_sampled() { panel_latency_record | py_reply 'import json,sys,time;v=json.load(sys.stdin);print(v is not None and int(time.time()*1000)-v["started"]>=v["first"]+700)'; }
 panel_latency_dir="$sandbox/rows/notifications.panel-latency"
 mkdir -p -- "$panel_latency_dir"
-smoke_hold_begin notifications panel_opens
 for panel_latency_state in loaded refused; do
     for panel_latency_trial in 1 2 3; do
         expect "the $panel_latency_state hundred-row timing is prepared" ok ipc smoke runnerCall setup "$panel_latency_state"
@@ -6537,7 +6533,6 @@ for panel_latency_state in loaded refused; do
         expect_poll "the timing panel is destroyed" absent ipc smoke readInstance panel vgs.notifications opened
     done
 done
-smoke_hold_end
 # Each operation's first-frame times and each open's largest frame gap
 # print beside the world CPU pressure and judge nothing. The checks are
 # the frames' content: the scroll height, the retention, the cards built

@@ -11,10 +11,12 @@
 # It answers `-j monitors all`, the read a reload's check sends first, from
 # the case's listing: a lit output, FALLBACK alone or beside one, a reply
 # that does not parse, or a failed read; in the FALLBACK and failure modes
-# it says RELOAD-REACHED on stderr when a reload reaches it. Each case pins the child's exit status, the lines it prints and does not
-# print, and its elapsed time under the suite's own timeout. The controls
-# at the end plant one defect per rule in a copy of the file and require
-# the case that rule owns to go red.
+# it says RELOAD-REACHED on stderr when a reload reaches it. Each case pins
+# the child's exit status, the lines it prints and does not print, and the
+# most calls that may reach the stand-in. A child still running at hang_s
+# fails as a hang; no case judges how long its child took. The controls at
+# the end plant one defect per rule in a copy of the file and require the
+# case that rule owns to go red.
 #
 # The child gets an explicit environment and stdin from /dev/null. Nothing
 # here starts Hyprland; the suite signals only processes it started.
@@ -187,13 +189,19 @@ silent_line="$(stall_line 'reload config-only' 'no answer within 1s')"
 monitors_line="$(stall_line '-j monitors' 'no answer within 1s')"
 read_line="$(stall_line 'reload config-only' 'hyprctl read timed out after 5s')"
 
+# A child whose call has no bound never ends. This one stops it, well past
+# the 1 s bound and its 2 s kill-after, even for the eight bounds in a row
+# of the substitution control.
+hang_s=30
+
 # run_case FILE ROW: true when the child, sourcing the copy FILE of
-# hypr-call.sh, exits with the row's status within its limit, prints each
-# wanted line and no line holding a refused text. It prints why not.
+# hypr-call.sh, ends with the row's status and no more hyprctl calls than the
+# row allows, prints each wanted line and no line holding a refused text. It
+# prints why not.
 run_case() {
-  local file="$1" label mode row shape want_status limit_ms wants refuses
-  IFS='|' read -r label mode row shape want_status limit_ms wants refuses <<<"$2"
-  local dir out status=0 started elapsed_ms line reasons=() want=() refuse=()
+  local file="$1" label mode row shape want_status max_calls wants refuses
+  IFS='|' read -r label mode row shape want_status max_calls wants refuses <<<"$2"
+  local dir out status=0 calls line reasons=() want=() refuse=()
   dir="$(mktemp -d "$tmp/case.XXXXXX")"
   mkdir -p -- "$dir/bin" "$dir/sandbox"
   cp -- "$tmp/hyprctl" "$dir/bin/hyprctl"
@@ -206,12 +214,16 @@ run_case() {
   esac >"$dir/monitors"
   printf '%s\n' "$fault" >"$dir/sandbox/hyprland.log"
   printf 'ok\n\n\n[]\n\n' >"$dir/want"
-  started="$(date +%s%N)"
-  out="$(timeout -k 1 $((limit_ms / 1000 + 2)) env -i PATH="$tmp/node:$PATH" HOME="$tmp/home" LC_ALL=C \
+  : >"$dir/calls"
+  out="$(timeout -k 1 "$hang_s" env -i PATH="$tmp/node:$PATH" HOME="$tmp/home" LC_ALL=C \
     "$BASH" "$tmp/child.sh" "$dir" "$file" "$verdict" "$tmp/rows/$row.sh" "$shape" "$repo" </dev/null 2>&1)" || status=$?
-  elapsed_ms=$((($(date +%s%N) - started) / 1000000))
-  [[ $status -eq $want_status ]] || reasons+=("status=$status want=$want_status")
-  ((elapsed_ms <= limit_ms)) || reasons+=("elapsed_ms=$elapsed_ms limit_ms=$limit_ms")
+  if [[ $status -eq 124 || $status -eq 137 ]]; then
+    reasons+=("hang: the child still ran after ${hang_s}s")
+  elif [[ $status -ne $want_status ]]; then
+    reasons+=("status=$status want=$want_status")
+  fi
+  calls="$(wc -l <"$dir/calls")"
+  [[ $calls -le $max_calls ]] || reasons+=("calls=$calls max=$max_calls")
   IFS='~' read -r -a want <<<"$wants"
   IFS='~' read -r -a refuse <<<"$refuses"
   for line in "${want[@]}"; do
@@ -228,27 +240,28 @@ run_case() {
 }
 
 # Rows: label | stand-in mode | row | `plain` or `subshell` | status |
-# elapsed limit in ms | wanted lines, `~`-delimited | refused texts,
-# `~`-delimited. A stall's limit is the 1 s bound, the 2 s kill-after and
-# 3 s of slack.
+# the most hyprctl calls that may reach the stand-in | wanted lines,
+# `~`-delimited | refused texts, `~`-delimited. A reload is two calls, its
+# monitors read first. The count is a maximum, since on a loaded host the
+# 1 s bound can end a call before the stand-in logged it.
 cases=(
-  "a call that never returns ends the run|silent|expect|plain|1|6000|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
-  "a call that outlives the bound's TERM ends the run|deaf|expect|plain|1|7000|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
-  "hyprctl's own read timeout ends the run|read-timeout|expect|plain|1|3000|$read_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
-  "an answer is copied byte for byte and the row goes on|answer|answer|plain|0|3000|hypr-status=0~BYTE-EXACT~STDERR-PASSED~NO-STALL~NO-CAPTURE-LEFT~CALLED -i test -j monitors all~CALLED -i test --batch reload config-only ; j/configerrors~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
-  "exit 6 without the read-timeout line is no stall|refused|refused|plain|0|3000|hypr-status=6~NO-STALL~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
-  "a stall in a command substitution ends the run and later calls return at once|silent|substitution|plain|1|6000|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
-  "a stall in a pipeline ends the run|silent|pipeline|plain|1|6000|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
-  "a stall in a process substitution ends the run|silent|process|plain|1|6000|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
-  "a stall in a geometry row is a behaviour failure|silent|geometry|plain|1|6000|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
-  "a stall in a harness sourced inside a subshell ends the subshell only|silent|expect|subshell|0|6000|$silent_line~qml-smoke: failed=1~PARENT-CONTINUED status=1|ROW-KEPT-RUNNING"
-  "an unproved fixture release ends the run from a command substitution|answer|operation|plain|1|3000|qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
-  "a reload while FALLBACK is listed alone ends the run before it is sent|fallback-alone|reload|plain|1|3000|$fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
-  "a reload while FALLBACK stays beside a lit output ends the run before it is sent|fallback-beside|reload|plain|1|3000|$fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
-  "a batch that holds a reload while FALLBACK is listed ends the run before it is sent|fallback-alone|batch-reload|plain|1|3000|$batch_fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
-  "a failed monitors read refuses the reload|monitors-failed|reload|plain|1|3000|$read_failed_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
-  "a monitors reply that does not parse refuses the reload|monitors-unparsed|reload|plain|1|3000|qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
-  "a reload with a lit output and no FALLBACK is sent|answer|reload|plain|0|3000|hypr-status=0~RELOAD-SENT~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
+  "a call that never returns ends the run|silent|expect|plain|1|2|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
+  "a call that outlives the bound's TERM ends the run|deaf|expect|plain|1|2|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
+  "hyprctl's own read timeout ends the run|read-timeout|expect|plain|1|2|$read_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
+  "an answer is copied byte for byte and the row goes on|answer|answer|plain|0|2|hypr-status=0~BYTE-EXACT~STDERR-PASSED~NO-STALL~NO-CAPTURE-LEFT~CALLED -i test -j monitors all~CALLED -i test --batch reload config-only ; j/configerrors~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
+  "exit 6 without the read-timeout line is no stall|refused|refused|plain|0|1|hypr-status=6~NO-STALL~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
+  "a stall in a command substitution ends the run and later calls never reach hyprctl|silent|substitution|plain|1|1|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
+  "a stall in a pipeline ends the run|silent|pipeline|plain|1|1|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
+  "a stall in a process substitution ends the run|silent|process|plain|1|1|$monitors_line~qml-smoke: failed=1|ROW-KEPT-RUNNING"
+  "a stall in a geometry row is a behaviour failure|silent|geometry|plain|1|2|$silent_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
+  "a stall in a harness sourced inside a subshell ends the subshell only|silent|expect|subshell|0|2|$silent_line~qml-smoke: failed=1~PARENT-CONTINUED status=1|ROW-KEPT-RUNNING"
+  "an unproved fixture release ends the run from a command substitution|answer|operation|plain|1|0|qml-smoke: failed=1|ROW-KEPT-RUNNING~status=not-measured"
+  "a reload while FALLBACK is listed alone ends the run before it is sent|fallback-alone|reload|plain|1|1|$fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
+  "a reload while FALLBACK stays beside a lit output ends the run before it is sent|fallback-beside|reload|plain|1|1|$fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
+  "a batch that holds a reload while FALLBACK is listed ends the run before it is sent|fallback-alone|batch-reload|plain|1|1|$batch_fallback_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
+  "a failed monitors read refuses the reload|monitors-failed|reload|plain|1|1|$read_failed_line~qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
+  "a monitors reply that does not parse refuses the reload|monitors-unparsed|reload|plain|1|1|qml-smoke: failed=1|ROW-KEPT-RUNNING~RELOAD-REACHED~status=not-measured"
+  "a reload with a lit output and no FALLBACK is sent|answer|reload|plain|0|2|hypr-status=0~RELOAD-SENT~ROW-KEPT-RUNNING~qml-smoke: ok|FAIL"
 )
 for row in "${cases[@]}"; do
   if detail="$(run_case "$hypr_call" "$row")"; then ok "${row%%|*}"; else fail "${row%%|*}"; printf '        %s\n' "$detail"; fi
@@ -277,7 +290,7 @@ controls=(
   "a stall does not signal the harness shell@kill -USR1 -- \"\$harness_pid\"@:@a call that never returns ends the run"
   "a stall keeps the row's class@  row_class=behaviour@  :@a stall in a geometry row is a behaviour failure"
   "the harness shell is named by \$\$@harness_pid=\$BASHPID@harness_pid=\$\$@a stall in a harness sourced inside a subshell ends the subshell only"
-  "a call after a stall reaches hyprctl@[[ ! -e \$sandbox/smoke-aborted ]] || return 1@:@a stall in a command substitution ends the run and later calls return at once"
+  "a call after a stall reaches hyprctl@[[ ! -e \$sandbox/smoke-aborted ]] || return 1@:@a stall in a command substitution ends the run and later calls never reach hyprctl"
   "the bound's kill is no stall@\$status -eq 124 || \$status -eq 137@\$status -eq 124@a call that outlives the bound's TERM ends the run"
   "hyprctl's read timeout is no stall@grep -qF \"Hyprland IPC didn't respond in time\"@grep -qF \"no such line\"@hyprctl's own read timeout ends the run"
   "every exit 6 is a stall@\$status -eq 6 ]] && grep@\$status -eq 6 ]] || grep@exit 6 without the read-timeout line is no stall"

@@ -330,16 +330,13 @@ SH
   got="$(sink_case "$teardown" exited)" || got="exit=$?"
   if [[ $got == "$want_sink" ]]; then ok "the teardown prints a sink that exited with its status"; else fail "the teardown prints a sink that exited with its status: got [$got]"; fi
   sink_dir="$(mktemp -d "$tmp/sink-case.XXXXXX")"
-  started=$EPOCHREALTIME
   got="$(sink_case "$teardown" running)" || got="exit=$?"
-  elapsed_ms=$(( (${EPOCHREALTIME/./} - ${started/./}) / 1000 ))
   if [[ -z $got ]]; then ok "the teardown reports no failure for a sink that runs"; else fail "the teardown reports no failure for a sink that runs: got [$got]"; fi
-  # The stand-in took the teardown's TERM and the child's stdout closed
-  # with it, well inside the stand-in's own life.
-  if [[ -e $sink_dir/termed && $elapsed_ms -lt 10000 ]]; then
+  # The stand-in only exits when the teardown signals its process group.
+  if [[ -e $sink_dir/termed ]]; then
     ok "the teardown's group signal ends a running sink"
   else
-    fail "the teardown's group signal ends a running sink: termed=$([[ -e $sink_dir/termed ]] && echo yes || echo no) elapsed_ms=$elapsed_ms"
+    fail "the running sink did not mark the teardown's TERM"
   fi
   sink_line="$(grep -F 'qml-smoke: %s' -- "$teardown")" || sink_line=""
   if [[ -n $sink_line ]] && mutate "$sink_line" '    :' "$tmp/mutant-sink.sh"; then

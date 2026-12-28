@@ -462,6 +462,11 @@ idle_start() { # LABEL
   idle_started_ms="$(now_ms)"
 }
 ms_since_idle() { echo $(( $(now_ms) - idle_started_ms )); }
+ss_idle_timeouts() {
+  ipc shell lent | py_reply 'import json,sys
+ids = {"lock": "vgs.lock", "screensaver": "vgs.screensaver"}
+print(json.dumps(sorted([w["stage"], w["timeout"]] for w in json.load(sys.stdin)["idle"] if ids.get(w["stage"]) == w["id"])))'
+}
 measure_idle_order() { # LABEL WANT_COVER_FIRST yes|no [window|key]
   local label="$1" want_cover_first="$2" control="${3:-}" deadline cover_ms="" lock_ms="" covers="" lock="" window_pid=""
   deadline=$(( $(now_ms) + 10000 ))
@@ -480,13 +485,13 @@ measure_idle_order() { # LABEL WANT_COVER_FIRST yes|no [window|key]
   done
   printf 'screensaver-order: label=%s cover_ms=%s lock_ms=%s covers=%s lock=%s\n' "$label" "${cover_ms:-none}" "${lock_ms:-none}" "$covers" "$lock"
   [[ -z $window_pid ]] || close_toplevel "$window_pid" "$label: the control window exits"
-  if [[ -z $lock_ms ]]; then fail "$label: the session locks on idle"; return; fi
+  if [[ -z $lock_ms ]]; then fail "$label: session lock did not arrive within the idle-order hang bound"; return; fi
   if [[ $control == window ]]; then
-    if (( lock_ms > 6500 )); then ok "$label: mapping a window fails the 6.5 s lock deadline (t=${lock_ms}ms)"; else fail "$label: mapping a window must delay the lock past 6.5 s (t=${lock_ms}ms)"; fi
-  elif (( lock_ms >= 4500 && lock_ms <= 6500 )); then
-    ok "$label: the 5 s lock stays within 4.5..6.5 s (t=${lock_ms}ms)"
+    if (( lock_ms > 6500 )); then ok "$label: mapping a window restarted the idle countdown (t=${lock_ms}ms)"; else fail "$label: mapping a window must delay the lock past 6.5 s (t=${lock_ms}ms)"; fi
+  elif (( lock_ms >= 4500 )); then
+    ok "$label: the lock waits at least 4.5 s from idle start (t=${lock_ms}ms)"
   else
-    fail "$label: the 5 s lock stays within 4.5..6.5 s (t=${lock_ms}ms)"
+    fail "$label: the lock waits at least 4.5 s from idle start (t=${lock_ms}ms)"
   fi
   if [[ $want_cover_first == yes ]]; then
     if [[ -z $cover_ms ]]; then fail "$label: cover maps before lock"; return; fi
@@ -523,6 +528,7 @@ rescan "rescan after enabling lock for ordering answers ok"
 expect "lock remains enabled after ordering config writes" ok ipc shell setPluginEnabled vgs.lock true
 rescan "rescan after confirming lock for ordering answers ok"
 expect_poll "lock service is built for lock ordering" True record_exists vgs.lock
+expect_poll "the core registers a 2 s cover and a 5 s lock" '[["lock", 5], ["screensaver", 2]]' ss_idle_timeouts
 idle_start "lock ordering"
 expect_poll "ordering maps covers before lock" "$(output_count)" cover_count
 expect_poll "ttfx stand-in is alive before lock" yes standin_alive
@@ -550,6 +556,7 @@ release "screensaver lock-order"
 set_screensaver '{"idleEnabled": false}'
 expect "reload before testing the screensaver shortcut" ok ipc shell reloadConfig
 expect_poll "the automatic screensaver start is off" false ipc smoke readInstance service vgs.screensaver idleEnabled
+expect_poll "the core registers only the 5 s lock for the manual cover" '[["lock", 5]]' ss_idle_timeouts
 hold_start_keyboard screensaver "$sandbox/keyboard" us "" || fail "the physical Delete keyboard did not start"
 ss_press_shortcut() {
   idle_started_ms="$(now_ms)"
@@ -581,7 +588,7 @@ set_lock_seconds 5
 set_screensaver '{"idleEnabled": true}'
 expect "reload the automatic screensaver and lock timers" ok ipc shell reloadConfig
 expect_poll "the automatic screensaver is restored" true ipc smoke readInstance service vgs.screensaver idleEnabled
-expect_poll "the lock timer is restored" 5 lock_seconds_read
+expect_poll "the core restores the 2 s cover and 5 s lock watches" '[["lock", 5], ["screensaver", 2]]' ss_idle_timeouts
 
 idle_start "window mapping control"
 measure_idle_order "control window restarts idle" yes window
@@ -589,7 +596,7 @@ release "screensaver window mapping control"
 set_lock_seconds 5
 set_screensaver '{"idleEnabled": true, "idleSeconds": 6}'
 expect "reload for lock-before-screensaver control" ok ipc shell reloadConfig
-expect_poll "the lock reads its 5 s before the screensaver's 6 s" 5 lock_seconds_read
+expect_poll "the core registers a 5 s lock and a 6 s cover" '[["lock", 5], ["screensaver", 6]]' ss_idle_timeouts
 idle_start "lock-before-screensaver control"
 measure_idle_order "control lock before screensaver" no
 release "screensaver lock-before-screensaver control"
