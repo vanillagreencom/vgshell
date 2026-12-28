@@ -6,6 +6,7 @@
 // for the search, over the text ippAttributeString writes. bin/printers-change
 // runs against a bus this test serves. Each control below plants one defect
 // in a copy of the logic; the suite must turn red on every one.
+// loads: bin/lib/dbus_wire.py -- the served bus and bin/printers-change import it from a folder they are given
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -77,7 +78,11 @@ function suite(logic) {
         ["a command that never started", -1, "", { state: "failed", running: true, reason: "exit=-1" }],
         ["a table missing", 0, HEADS[0] + "\n" + HEADS[1] + "\n", { state: "failed", running: true, reason: "tables=2" }],
         ["a row cut short", 0, HEADS[0] + '\nHall,"Hall', { state: "failed", running: true, reason: "cut" }],
-        ["a row of another width", 0, list(["Hall,idle"], [], []), { state: "failed", running: true, reason: "row=1" }],
+        ["a row before any table", 0, "Hall\n" + list([], [], []), { state: "failed", running: true, reason: "cut" }],
+        ["a line break in a description, a message and a job's name, none of them quoted", 0, list([
+            "Lab,Lab\nprinter-name,stopped,none,No\npaper,true,ipp://localhost/printers/Lab,no-value,usb://Brother/HL", HALL], [], ["7,Two\nlines,ana,ipp://localhost/printers/Lab,pending,1"]),
+            { state: "read", printers: [{ name: "Lab", title: "Lab printer-name", state: "stopped", reasons: ["none"], message: "No paper", accepting: true,
+                target: "ipp://localhost/printers/Lab", shared: "no-value", uri: "usb://Brother/HL", isDefault: false, jobs: [{ id: 7, title: "Two lines", owner: "ana", held: false, kb: 1 }] }, hall] }],
         ["a state CUPS does not name", 0, list([HALL.replace(",idle,", ",7,")], [], []), { state: "failed", running: true, reason: "printer" }]
     ]) assert.deepEqual(plain(logic.listReading(code, text)), want, name);
     for (const [line, want] of [["scheduler is running\n", "running"], ["scheduler is not running\n", "down"], ["", "failed"], ["lpstat: other\n", "failed"]])
@@ -90,6 +95,8 @@ function suite(logic) {
     assert.deepEqual(plain(settings[2].choices), [{ value: "3", text: "Draft" }, { value: "4", text: "Normal" }, { value: "5", text: "High" }]);
     assert.deepEqual(plain((logic.settingsReading(1, own) || []).map(s => s.value)), ["na_letter_8.5x11in", "two-sided-long-edge", "5"], "the queue's own default comes before its driver's");
     assert.equal(logic.settingsReading(1, refusedSettings), null, "a refusal is no reading");
+    assert.equal(logic.statusLine(refusedSettings), "status-code = client-error-not-found (The printer or class does not exist.)");
+    assert.deepEqual(plain(logic.settingsReading(0, passed.replace("na_letter_8.5x11in", "<img src=x>"))[0].choices.map(c => c.text)), ["A4", "Small photo (100 × 150 mm)"], "a name with markup is no choice");
     assert.equal(logic.settingsReading(-1, ""), null, "no answer is no reading");
     for (const [value, want] of [["na_5x7_5x7in", "5 × 7 in"], ["jis_b5_182x257mm", "B5 (182 × 257 mm)"], ["iso_a4_210x297mm_borderless", "A4, borderless"], ["A4", "A4"]])
         assert.equal(logic.choiceText(logic.SETTINGS[0], value), want, value);
@@ -132,7 +139,7 @@ function suite(logic) {
 
     // The search: one entry per printer, plain ipp first, addable by format.
     const ipp = "ipp://hall.local:631/ipp/print", ipps = "ipps://hall.local:443/ipp/print", pdf = "application/postscript,application/pdf";
-    const entry = (name, uri, uris) => ({ key: name, title: name, uri, uris });
+    const entry = (name, uri, uris) => ({ name, uri, uris });
     for (const [name, code, services, state, want] of [
         ["nothing announced", 1, [], "found", []],
         ["a failed search", 2, [], "failed", []],
@@ -140,7 +147,7 @@ function suite(logic) {
         ["one printer, three announcements", 0, [["Hall", ipps, pdf], ["Hall", ipp, "IMAGE/URF"], ["Hall", "lpd://hall.local:515/", ""]], "found", [entry("Hall", ipp, [ipps, ipp, "lpd://hall.local:515/"])]],
         ["a printer that needs its maker's driver", 0, [["Old", "lpd://old.local:515/", pdf], ["Older", "ipp://older.local/", "application/postscript"]], "found",
             [entry("Old", "", ["lpd://old.local:515/"]), entry("Older", "", ["ipp://older.local/"])]],
-        ["a name with line breaks and quotes", 0, [["Lab\n\"x\"", ipp, pdf]], "found", [{ key: "Lab\n\"x\"", title: "Lab \"x\"", uri: ipp, uris: [ipp] }]]
+        ["a name with line breaks and quotes", 0, [["Lab\n\"x\"", ipp, pdf]], "found", [entry("Lab \"x\"", ipp, [ipp])]]
     ]) assert.deepEqual(plain(logic.foundReading(code, found(services))), { state, printers: want }, name);
     for (const [name, code, text] of [["a record cut short", 0, "Hall\0" + ipp], ["a refused argument", 3, ""], ["a failed start", -1, ""]])
         assert.equal(logic.foundReading(code, text).state, "failed", name);
@@ -183,7 +190,7 @@ function suite(logic) {
     ]) assert.deepEqual(plain(logic.addressDevice(text)), want, JSON.stringify(text));
 
     // The Setup step against Settings' own judge: every state of the core's
-    // step, with no pane open and nothing read.
+    // step, with no pane open and nothing read, then a reading against it.
     const unread = { state: "unread" }, down = { state: "down" }, read = n => ({ state: "read", printers: Array(n).fill({}) }), failed = { state: "failed", running: true, reason: "row" };
     const cupsMissing = pluginLogic.requirementRows(judged.manifest, logic.CUPS_COMMANDS, {});
     for (const [name, reading, missing, step, shown, button, needed] of [
@@ -196,6 +203,8 @@ function suite(logic) {
         ["no service", unread, false, "absent", "unavailable", null, false],
         ["a check that failed", unread, false, "unknown", "unavailable", null, false],
         ["a read that finds it off", down, false, "needed", "todo", "status", true],
+        ["a read that finds it off beats a step that says it runs", down, false, "ready", "unavailable", null, false],
+        ["a check with no clear answer says nothing about a step that says it runs", { state: "failed", running: false, reason: "scheduler-line" }, false, "ready", "unavailable", null, false],
         ["no printer is no fault", read(0), false, "ready", "done", null, false],
         ["an answer beats an older step", read(2), false, "needed", "done", null, false],
         ["a list VGS could not read is no setup step", failed, false, "ready", "done", null, false],
@@ -213,10 +222,41 @@ function suite(logic) {
 
     // The rows and the words.
     const printers = logic.listReading(0, busy).printers;
-    const rows = logic.printerRows(printers, ["ipp://[2001:db8::7]:631/ipp/print"]);
+    const service = { cups: "read", printers, unreached: ["ipp://[2001:db8::7]:631/ipp/print"], asking: false, watch: "ready", op: logic.opIdle(),
+        found: { state: "found", printers: [entry("Hall", ipp, [ipp]), entry("Old", "", ["lpd://old.local:515/"])] }, settings: { name: "Office", state: "read", list: settings }, helper: "present" };
+    const view = plain(logic.printersView(service));
+    assert.deepEqual([view.found.printers, view.jobs.map(job => job.id)], [[{ name: "Hall", addable: true }, { name: "Old", addable: false }], [100, 101]]);
+    assert.equal(/:\/\//.test(JSON.stringify(view)), false, "no address is published");
+    const rows = logic.printerRows(view.printers);
     assert.deepEqual(plain(rows.map(r => [r.key, r.secondary, r.secondaryTone, r.badge, r.opens])), [
         ["Hall", "Offline", "", "", true], ["Lab", "Stopped: Paper jam", "danger", "", true], ["Office", "Printing · 2 jobs", "", "Default", true]]);
     assert.deepEqual(plain(rows.map(row => logic.printerMenu(row).map(item => item.key))), [["default", "remove"], ["resume", "default", "remove"], ["remove"]]);
+    const twins = [["Lab", "Lab"], ["Lab_2", "Lab"], ["Hall", "Hall"]].map(([name, title]) => ({ name, title, state: "Ready", tone: "", resume: false, isDefault: false, waiting: 0 }));
+    assert.deepEqual(plain(logic.printerRows(twins).map(row => row.text)), ["Lab", "Lab (Lab_2)", "Hall"], "printers of one description read apart");
+
+    // The longest lists CUPS and the network can send, each value as long
+    // and as wide as it can be, against the core's own judge: the lists and
+    // the end of a change are published, and an ordinary list is whole.
+    const wide = "\u65e5".repeat(127), many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+    const queue = (i, title) => Object.assign({}, hall, { name: '"'.repeat(120) + i, title, state: "stopped", message: wide, target: "t" + i, uri: "ipp://p" + i + "/", jobs: [] });
+    const long = Object.assign({}, service, {
+        printers: [Object.assign(queue(0, wide), { jobs: many(500, i => ({ id: i, title: wide, owner: wide, held: false, kb: 1e9 })) }), ...many(400, i => queue(i + 1, wide))],
+        found: { state: "found", printers: many(400, i => entry(wide.slice(4) + i, "", ["lpd://x" + i + "/"])) },
+        settings: { name: '"'.repeat(120) + 0, state: "read", list: logic.settingsReading(0, logic.SETTINGS.map(s => {
+            const values = many(400, i => (i + "x").padEnd(255, "x"));
+            return "        " + s.option + "-default (keyword) = " + values[0] + "\n        " + s.option + "-supported (1setOf keyword) = " + values.join() + "\n";
+        }).join("")) },
+        op: logic.opBegin("remove", '"'.repeat(127))
+    });
+    const step = pluginLogic.statusWrite(judged.manifest, {}, "printing", plain(logic.printingView(unread, false, "denied")));
+    const first_ = pluginLogic.statusWrite(judged.manifest, step.values, "printers", plain(logic.printersView(long)));
+    assert.equal(first_.ok, true, "the longest lists fit the status: " + first_.error);
+    const last = pluginLogic.statusWrite(judged.manifest, first_.values, "printers", plain(logic.printersView(Object.assign({}, long, { op: logic.opEnd(long.op, "change=done\n") }))));
+    assert.deepEqual([last.ok, last.values.printers.op.phase, last.values.printers.printers[0].waiting], [true, "done", 500]);
+    assert.ok(last.values.printers.jobs.length > 0 && last.values.printers.found.printers.length > 0, "each list keeps its first entries");
+    const site = logic.printersView(Object.assign({}, service, { printers: many(150, i => Object.assign({}, hall, { name: "Room_" + i, title: "Room " + i + " Printer" })) }));
+    assert.equal(site.printers.length, 150, "a large site's printers are all listed");
+    assert.deepEqual([0, 1, 2].map(logic.moreJobs), ["", "1 more job waiting", "2 more jobs waiting"]);
     const state = change => { const s = logic.printerState(Object.assign({}, hall, change), []); return [s.text, s.resume]; };
     for (const [name, change, want] of [
         ["ready", {}, ["Ready", false]],
@@ -285,6 +325,8 @@ async function changes(scratch) {
         ["a refused prompt ends the change", ["add", "Lab", "ipp://lab.local/", "Lab é"], [helper], addCalls.slice(0, 1), /^change=failed problem=refused call=PrinterAdd /],
         ["a printer added and left paused", ["add", "Lab", "ipp://lab.local/", "Lab é"], ["", helper], addCalls.slice(0, 2), /^change=failed problem=added-stopped call=PrinterSetEnabled /],
         ["CUPS's refusal", ["default", "Lab"], ["The printer or class\ndoes not exist."], [["PrinterSetDefault", "s", aligned([text("Lab")])]], /^change=failed problem=cups call=PrinterSetDefault detail=The printer or class does not exist\.\n$/],
+        ["an address where nothing answers", ["add", "Lab", "ipp://lab.local/", "Lab é"], ["server-error-device-error"], addCalls.slice(0, 1), /^change=failed problem=no-printer call=PrinterAdd detail=server-error-device-error\n$/],
+        ["a printer started that still refuses jobs", ["resume", "Lab"], ["", helper], addCalls.slice(1), /^change=failed problem=resumed-refusing call=PrinterSetAcceptJobs /],
         ["no helper", ["remove", "Lab"], ["!org.freedesktop.DBus.Error.ServiceUnknown"], [["PrinterDelete", "s", aligned([text("Lab")])]], /^change=failed problem=helper-missing /],
         ["no answer from the helper", ["resume", "Lab"], ["!org.freedesktop.DBus.Error.NoReply"], addCalls.slice(1, 2), /^change=failed problem=timeout /],
         ["another failure", ["cancel", "7"], ["!org.freedesktop.DBus.Error.AccessDenied"], [["JobCancelPurge", "ib", aligned([word(7), word(0)])]], /^change=failed problem=failed /],
@@ -296,10 +338,13 @@ async function changes(scratch) {
         const bus = spawn("python3", ["-c", BUS, path.join(repo, "bin/lib"), socket, JSON.stringify(answers)], { cwd: scratch, stdio: ["pipe", "pipe", "inherit"] });
         let said = "";
         const closed = new Promise(resolve => bus.on("close", resolve));
-        await new Promise(resolve => bus.stdout.on("data", data => { said += data; resolve(); }));
+        await new Promise((resolve, reject) => {
+            bus.stdout.on("data", data => { said += data; if (said === "listening\n") resolve(); });
+            closed.then(code => reject(new Error(name + ": the bus ended before it listened, exit=" + code)));
+        });
         const run = spawnSync(program, ["--tree", repo, ...args], { env: { PATH: process.env.PATH, LC_ALL: "C", DBUS_SYSTEM_BUS_ADDRESS: "unix:path=" + socket }, cwd: scratch, encoding: "utf8", timeout: 30000 });
         bus.stdin.end();
-        await closed;
+        assert.equal(await closed, 0, name + ": the bus ended well");
         const seen = JSON.parse(said.split("\n")[1]);
         assert.match(run.stdout, printed, name + ": " + run.stderr);
         assert.deepEqual(seen.calls, calls, name + ": the calls");
@@ -309,20 +354,28 @@ async function changes(scratch) {
     assert.match(none.stdout, /^change=failed problem=failed call=connect /, "no bus");
 }
 
-// The plugin opens no printer program: it can start none, and names none.
-assert.equal(judged.manifest.capabilities.includes("run"), false, "the plugin holds no capability that starts a program");
-for (const name of fs.readdirSync(plugin, { recursive: true })) {
-    const at = path.join(plugin, name);
-    if (fs.statSync(at).isFile()) assert.equal(fs.readFileSync(at, "utf8").includes("system-config-printer"), false, name + " names a separate printer program");
+// The limit of the question to a printer, against an ipptool that ignores
+// TERM and would end by itself long after it.
+function online(logic, scratch) {
+    fs.writeFileSync(path.join(scratch, "ipptool"), "#!/bin/sh\ntrap '' TERM\necho asked\nexec sleep 20\n", { mode: 0o755 });
+    const [program, ...args] = logic.onlineArgv("ipp://lab.local/", "online.test");
+    const run = spawnSync(program, args, { env: { PATH: scratch + ":" + process.env.PATH, LC_ALL: "C" }, encoding: "utf8" });
+    assert.equal(run.stdout, "asked\n");
+    assert.ok(run.signal === "SIGKILL" || run.status === 137, "the limit kills the question: signal=" + run.signal + " status=" + run.status);
 }
+
+assert.equal(judged.manifest.capabilities.includes("run"), false, "the core refuses the plugin shell.run, which opened a separate printer program");
 
 suite(load(file));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "printers-logic-"));
+online(load(file), scratch);
 changes(scratch).then(() => {
     const source = fs.readFileSync(file, "utf8");
     for (const [name, needle, replacement] of [
         ["no printer reads as a failure", "    if (tables.length !== LIST_TABLES.length) return", "    if (tables.length !== LIST_TABLES.length || tables[0].length === 0) return"],
-        ["a comma in quotes parts a value", "else if (quoted || (c !== \",\" && c !== \"\\n\")) cell += c;", "else if (c !== \",\" && c !== \"\\n\") cell += c;"],
+        ["a comma in quotes parts a value", "else if (quoted || c !== (row", "else if (c !== (row"],
+        ["a line break in a value ends its row", "c !== (row.length === width - 1 ? \"\\n\" : \",\")", "(c !== \",\" && c !== \"\\n\")"],
+        ["a list is published whole", "if (bytes < 0) return", "if (false) return"],
         ["a repeated name keeps its last value", "if (m !== null && found[m[1]] === undefined)", "if (m !== null)"],
         ["an answer ipptool failed is dropped", "if (code !== 0 && !/^ +status-code = successful-ok\\b/m.test(stdout)) return null;", "if (code !== 0) return null;"],
         ["an ipps address wins over ipp", "(entry.uri === \"\" || /^ipp:/.test(uri))", "(entry.uri === \"\" || /^ipps:/.test(uri))"],

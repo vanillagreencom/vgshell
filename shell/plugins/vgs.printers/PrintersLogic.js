@@ -39,6 +39,13 @@ var DRIVERLESS_FORMATS = ["application/pdf", "image/pwg-raster", "image/urf"];
 // CUPS refuses a queue name longer than 127 bytes (lpadmin.c,
 // validate_name); a suffix for a taken name needs room under it.
 var NAME_ROOM = 100;
+// The core refuses a plugin's status values over 65536 bytes of JSON
+// together (PluginLogic.STATUS_MAX_BYTES) and keeps the old ones, which
+// stops the pane. So each list that CUPS or the network can make long
+// publishes only the first entries that fit its share, in bytes. A printer
+// has one `media` and three `setting` lists. The shares leave 5120 bytes
+// for the rest: names, the current choices and the `printing` step.
+var SHARE = { printers: 26624, jobs: 8192, found: 12288, media: 10240, setting: 1024 };
 // The path IPP Everywhere printers serve, for an address given without one.
 var DEFAULT_PATH = "/ipp/print";
 
@@ -49,11 +56,13 @@ var PROBLEM_TEXT = {
     "helper-missing": "Install the printer helper to add or change printers.",
     "timeout": "The printer helper did not answer in time. Try again.",
     "cups": "Printing could not make this change.",
+    "no-printer": "No printer answered at that address. Check the address and make sure the printer is on.",
     "failed": "VGS could not reach the printer helper.",
     "address": "Enter a printer address, such as printer.local.",
     "scheme": "Enter an IPP address, such as ipp://printer.local.",
     "installed": "This printer is already added.",
-    "added-stopped": "The printer was added, but it is paused. Open it and press Resume."
+    "added-stopped": "The printer was added, but it is paused. Open it and press Resume.",
+    "resumed-refusing": "The printer started again, but it does not take new jobs. Press Resume to try again."
 };
 
 // The settings a printer's page offers, by IPP attribute. `names` holds the
@@ -79,26 +88,38 @@ function ippArgv(mode, test, variables) {
     return argv.concat([CUPS_URI, test]);
 }
 
-// The rows of `ipptool -c` output, or null for a last row cut short.
-// Inside quotes a backslash escapes the next character (ipptool.c,
-// print_csv).
-function csvRows(text) {
-    var rows = [], row = [], cell = "", quoted = false;
-    for (var i = 0; i < text.length; i++) {
-        var c = text.charAt(i);
-        if (quoted && c === "\\") cell += text.charAt(++i);
-        else if (c === "\"") quoted = !quoted;
-        else if (quoted || (c !== "," && c !== "\n")) cell += c;
-        else {
-            row.push(cell);
-            cell = "";
-            if (c === "\n") {
-                rows.push(row);
-                row = [];
+// The rows of `ipptool -c` output as one list per header row of HEADS, in
+// their order, or null for a row cut short or one before the first header.
+// Inside quotes a backslash escapes the next character. ipptool quotes a
+// value for `,`, `"` or `\` and never for a line break alone (ipptool.c,
+// print_csv), and CUPS admits one in a description, a message and a job's
+// name. So a comma ends each column but the last, and a line break only the
+// last, which never holds one.
+function csvTables(text, heads) {
+    var tables = [], at = 0;
+    while (at < text.length) {
+        var head = tables.length === heads.length ? null : heads[tables.length].join() + "\n";
+        if (head !== null && text.substr(at, head.length) === head) {
+            tables.push([]);
+            at += head.length;
+            continue;
+        }
+        if (tables.length === 0) return null;
+        var row = [], cell = "", quoted = false, width = heads[tables.length - 1].length;
+        for (; row.length < width; at++) {
+            if (at >= text.length) return null;
+            var c = text.charAt(at);
+            if (quoted && c === "\\") cell += text.charAt(++at);
+            else if (c === "\"") quoted = !quoted;
+            else if (quoted || c !== (row.length === width - 1 ? "\n" : ",")) cell += c;
+            else {
+                row.push(cell);
+                cell = "";
             }
         }
+        tables[tables.length - 1].push(row);
     }
-    return quoted || cell !== "" || row.length > 0 ? null : rows;
+    return tables;
 }
 
 // An attribute's text as CUPS holds it: ippAttributeString escapes `\`,
@@ -136,23 +157,18 @@ function schedulerReading(stdout) {
 function listReading(code, stdout) {
     function failed(reason) { return { state: "failed", running: true, reason: reason }; }
     if (code !== 0) return failed("exit=" + code);
-    var rows = csvRows(String(stdout));
-    if (rows === null) return failed("cut");
-    var tables = [];
-    for (var i = 0; i < rows.length; i++) {
-        if (tables.length < LIST_TABLES.length && rows[i].join() === LIST_TABLES[tables.length].join()) tables.push([]);
-        else if (tables.length === 0 || rows[i].length !== LIST_TABLES[tables.length - 1].length) return failed("row=" + i);
-        else tables[tables.length - 1].push(rows[i].map(ippText));
-    }
+    var tables = csvTables(String(stdout), LIST_TABLES);
+    if (tables === null) return failed("cut");
+    tables = tables.map(function (rows) { return rows.map(function (row) { return row.map(ippText); }); });
     if (tables.length !== LIST_TABLES.length) return failed("tables=" + tables.length);
     if (tables[0].some(function (r) { return r[0] === "" || PRINTER_STATES[r[2]] === undefined; })) return failed("printer");
     var defaultName = tables[1].length === 0 ? "" : tables[1][0][0];
     return { state: "read", printers: tables[0].map(function (r) {
         return {
-            name: r[0], title: r[1] || r[0], state: PRINTER_STATES[r[2]], reasons: r[3].split(","), message: r[4].trim(), accepting: r[5] === "true",
+            name: r[0], title: printable(r[1]) || r[0], state: PRINTER_STATES[r[2]], reasons: r[3].split(","), message: printable(r[4]), accepting: r[5] === "true",
             target: r[6], shared: r[7], uri: r[8], isDefault: r[0] === defaultName,
             jobs: tables[2].filter(function (j) { return j[3] === r[6]; })
-                .map(function (j) { return { id: Number(j[0]), title: j[1], owner: j[2], held: j[4] === "pending-held", kb: Number(j[5]) }; })
+                .map(function (j) { return { id: Number(j[0]), title: printable(j[1]), owner: printable(j[2]), held: j[4] === "pending-held", kb: Number(j[5]) }; })
         };
     }) };
 }
@@ -162,7 +178,9 @@ function listReading(code, stdout) {
 // choices }, a choice { value, text }; one with no choice to make is left
 // out. CUPS sends a queue's own default before its driver's (ipp.c,
 // copy_printer_attrs), so the first line of a name counts. ipptool fails an
-// answer that repeats a name, yet prints it whole with its status.
+// answer that repeats a name, yet prints it whole with its status. CUPS
+// sends each value as a keyword or a name it made from the driver's; one of
+// another shape is dropped, since a Select's open list reads markup.
 function settingsReading(code, stdout) {
     if (code !== 0 && !/^ +status-code = successful-ok\b/m.test(stdout)) return null;
     var found = {};
@@ -172,14 +190,18 @@ function settingsReading(code, stdout) {
     });
     return SETTINGS.map(function (s) {
         function stored(value) { return s.numbers !== undefined && s.numbers[value] || value; }
+        function valid(value) { return /^[A-Za-z0-9._-]{1,255}$/.test(value); }
+        var chosen = found[s.option + "-default"] || "";
         return {
-            option: s.option, label: s.label, value: stored(found[s.option + "-default"] || ""),
-            choices: (found[s.option + "-supported"] || "").split(",")
-                .filter(function (value) { return value !== "" && !/^custom_(min|max)_/.test(value); })
-                .map(function (value) { return { value: stored(value), text: choiceText(s, stored(value)) }; })
+            option: s.option, label: s.label, value: valid(chosen) ? stored(chosen) : "",
+            choices: within((found[s.option + "-supported"] || "").split(",")
+                .filter(function (value) { return valid(value) && !/^custom_(min|max)_/.test(value); })
+                .map(function (value) { return { value: stored(value), text: choiceText(s, stored(value)) }; }), s.option === "media" ? SHARE.media : SHARE.setting)
         };
     }).filter(function (s) { return s.choices.length > 1; });
 }
+// The status ipptool's report STDOUT gives, for the log.
+function statusLine(stdout) { return (/^ +status-code = .*$/m.exec(stdout) || [""])[0].trim(); }
 
 // The words for VALUE of the setting S. A paper size VGS does not know by
 // name reads with its size.
@@ -197,10 +219,11 @@ function words(value) {
     return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-// The argv that asks the printer at URI whether it is there. ipptool's `-T`
-// starts only once it has connected, which it tries for 30 seconds
-// (ipptool.c, do_tests), so timeout bounds the whole request.
-function onlineArgv(uri, test) { return ["timeout", "--foreground", String(ONLINE_TIMEOUT_S), "ipptool", "-t", uri, test]; }
+// The argv that asks the printer at URI whether it is there. ipptool tries
+// to connect for 30 seconds and then waits for an answer with no limit
+// (ipptool.c, do_tests), and its TERM handler only sets a flag that neither
+// wait reads. So timeout ends it with KILL.
+function onlineArgv(uri, test) { return ["timeout", "--foreground", "-s", "KILL", String(ONLINE_TIMEOUT_S), "ipptool", "-t", uri, test]; }
 // Whether that printed an answer, a refusal included.
 function answered(stdout) { return /^ +(printer-state \([^)]*\) = |status-code = client-error-)/m.test(stdout); }
 // The addresses of PRINTERS that take the question, each once.
@@ -277,8 +300,8 @@ function alreadyAdded(printers, uris, name) {
 }
 
 // What FIND_ARGV printed, CODE its exit status: { state: "found"|"failed",
-// printers }, each { key, title, uri, uris }: `uri` the address VGS adds it
-// at, plain ipp before ipps, "" for one that needs its maker's driver. A
+// printers }, each { name, uri, uris }: `uri` the address VGS adds it at,
+// plain ipp before ipps, "" for one that needs its maker's driver. A
 // printer that announces itself more than once is one entry. Exit 0 and 1
 // are a finished search and 2 a failed one, which can still have found some.
 function foundReading(code, stdout) {
@@ -286,10 +309,10 @@ function foundReading(code, stdout) {
     if (code < 0 || code > 2 || fields.length % 3 !== 1) return { state: "failed", printers: [] };
     var printers = [];
     for (var i = 0; i + 3 < fields.length; i += 3) {
-        var name = fields[i], uri = fields[i + 1], formats = fields[i + 2].toLowerCase().split(",");
-        if (printable(name) === "" || endpoint(uri) === "") continue;
-        var entry = printers.find(function (p) { return p.key === name; });
-        if (entry === undefined) printers.push(entry = { key: name, title: printable(name), uri: "", uris: [] });
+        var name = printable(fields[i]), uri = fields[i + 1], formats = fields[i + 2].toLowerCase().split(",");
+        if (name === "" || endpoint(uri) === "") continue;
+        var entry = printers.find(function (p) { return p.name === name; });
+        if (entry === undefined) printers.push(entry = { name: name, uri: "", uris: [] });
         entry.uris.push(uri);
         var driverless = /^ipps?:/.test(uri) && DRIVERLESS_FORMATS.some(function (f) { return formats.indexOf(f) !== -1; });
         if (driverless && (entry.uri === "" || /^ipp:/.test(uri))) entry.uri = uri;
@@ -297,8 +320,9 @@ function foundReading(code, stdout) {
     return { state: code === 2 && printers.length === 0 ? "failed" : "found", printers: printers };
 }
 // The printers of FOUND that PRINTERS do not hold.
-function newPrinters(found, printers) { return found.filter(function (f) { return !alreadyAdded(printers, f.uris, f.key); }); }
+function newPrinters(found, printers) { return found.filter(function (f) { return !alreadyAdded(printers, f.uris, f.name); }); }
 
+// Outside text as one line, no longer than CUPS lets a description be.
 function printable(text) { return String(text).replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 127); }
 
 // A queue name for a printer called TEXT that no name of TAKEN holds:
@@ -337,15 +361,45 @@ function addressDevice(text) {
     return { ok: true, uri: scheme + "://" + authority + path, host: hm[1] };
 }
 
+// --- what the service publishes -----------------------------------------
+
+// The first entries of LIST whose JSON fits BYTES, each character beyond
+// ASCII counted at UTF-8's most, three bytes.
+function within(list, bytes) {
+    for (var at = 0; at < list.length; at++) {
+        var json = JSON.stringify(list[at]);
+        bytes -= json.length + 2 * json.replace(/[\x00-\x7f]/g, "").length + 1;
+        if (bytes < 0) return list.slice(0, at);
+    }
+    return list;
+}
+
+// The status `printers` from the service's own values M: what the pane
+// draws and nothing else, so no address. Only the printer whose settings
+// are open has a page, so `jobs` are its first waiting ones; `waiting`
+// counts all of each printer's.
+function printersView(m) {
+    var open = m.printers.find(function (p) { return p.name === m.settings.name; });
+    return {
+        cups: m.cups, helper: m.helper, watch: m.watch, op: m.op, asking: m.asking, settings: m.settings,
+        printers: within(m.printers.map(function (p) {
+            var state = printerState(p, m.unreached);
+            return { name: p.name, title: p.title, state: state.text, tone: state.tone, resume: state.resume, isDefault: p.isDefault, waiting: p.jobs.length };
+        }), SHARE.printers),
+        jobs: open === undefined ? [] : within(open.jobs, SHARE.jobs),
+        found: { state: m.found.state, printers: within(newPrinters(m.found.printers, m.printers).map(function (f) { return { name: f.name, addable: f.uri !== "" }; }), SHARE.found) }
+    };
+}
+
 // --- what the screens draw ----------------------------------------------
 
 // The status `printing`, the Setup step. CUPSMISSING says the scan found a
 // command of CUPS_COMMANDS missing, READING is the last read, and STEP the
 // service-cups system step's state, "" before the core's first probe ends.
-// A service that answered beats a step read earlier, and a list VGS could
-// not read says nothing about the service. Printing that is not installed
-// names the one install action (`action: "tools"`,
-// PluginLogic.STATUS_TOOLS_ACTION).
+// A service that answered beats a step read earlier, one that did not beats
+// a step that says it runs, and a list VGS could not read says nothing
+// about the service. Printing that is not installed names the one install
+// action (`action: "tools"`, PluginLogic.STATUS_TOOLS_ACTION).
 function printingView(reading, cupsMissing, step) {
     if (cupsMissing) return { tone: "warning", text: "Printing is not installed.", action: "tools", hint: "Install printing to use printers" };
     if (reading.state === "read") {
@@ -353,16 +407,16 @@ function printingView(reading, cupsMissing, step) {
         return { tone: "ok", text: count === 0 ? "No printers" : count === 1 ? "1 printer" : count + " printers" };
     }
     if (reading.running === true) return { tone: "ok", text: "Printing is on." };
+    if (step === "ready" && reading.state === "unread") return { tone: "ok", text: "Printing is on." };
     switch (step) {
     case "": return { tone: "info", text: "Checking printing", pending: true };
-    case "ready": return { tone: "ok", text: "Printing is on." };
     case "needed":
     case "nixos": return { tone: "warning", text: "Printing is off.", action: true };
     case "denied": return { tone: "warning", text: "Turned off", available: false,
         hint: "An administrator turned printing off on this computer. It stays off until they turn it back on." };
     case "absent": return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS found no printing service on this computer that it can turn on." };
-    default: return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS could not check printing. Turn Printers off and on to check again." };
     }
+    return { tone: "warning", text: reading.state === "down" ? "Printing is off." : "VGS could not check printing.", available: false, hint: "Turn Printers off and on to check again." };
 }
 
 // What the printer P does now: { text, tone, resume }, `tone` "" where all
@@ -376,16 +430,20 @@ function printerState(p, unreached) {
     return { text: p.state === "printing" ? "Printing" : p.reasons.indexOf("hold-new-jobs") !== -1 ? "Holding new jobs" : "Ready", tone: "", resume: false };
 }
 function jobCount(n) { return n === 1 ? "1 job" : n + " jobs"; }
+// The line after the listed jobs for N more, "" for none.
+function moreJobs(n) { return n < 1 ? "" : n + (n === 1 ? " more job waiting" : " more jobs waiting"); }
 
-// One DeviceList row per printer, which opens its page; `printer`, `state`
-// and `tone` are the page's.
-function printerRows(printers, unreached) {
+// One DeviceList row per published printer, which opens its page; `state`,
+// `tone` and `waiting` are the page's. A printer that shares its
+// description with another reads with its queue name too.
+function printerRows(printers) {
     return printers.map(function (p) {
-        var state = printerState(p, unreached);
+        var shared = p.title !== p.name && printers.some(function (other) { return other.name !== p.name && other.title === p.title; });
         return {
-            key: p.name, text: p.title, opens: true, printer: p, state: state.text, tone: state.tone, secondary: state.text + (p.jobs.length === 0 ? "" : " · " + jobCount(p.jobs.length)),
-            secondaryTone: state.tone === "danger" ? "danger" : "", iconName: state.tone === "" ? "printer" : "printer-x",
-            badge: p.isDefault ? "Default" : "", badgeTone: "accent", isDefault: p.isDefault, resume: state.resume
+            key: p.name, text: shared ? p.title + " (" + p.name + ")" : p.title, opens: true, state: p.state, tone: p.tone, waiting: p.waiting,
+            secondary: p.state + (p.waiting === 0 ? "" : " · " + jobCount(p.waiting)),
+            secondaryTone: p.tone === "danger" ? "danger" : "", iconName: p.tone === "" ? "printer" : "printer-x",
+            badge: p.isDefault ? "Default" : "", badgeTone: "accent", isDefault: p.isDefault, resume: p.resume
         };
     });
 }
@@ -405,12 +463,12 @@ function jobDetail(job) {
 // One DeviceList row per found printer.
 function foundRows(found) {
     return found.map(function (f) {
-        return { key: f.key, text: f.title, iconName: "printer", addable: f.uri !== "", secondary: f.uri === "" ? "Needs its maker's driver, so VGS cannot add it" : "" };
+        return { key: f.name, text: f.name, iconName: "printer", addable: f.addable, secondary: f.addable ? "" : "Needs its maker's driver, so VGS cannot add it" };
     });
 }
 // The line beside the search, STATE the search's and COUNT the rows shown.
 function searchLine(state, count) {
     if (state === "finding") return "Searching your network";
-    if (state === "failed") return "VGS could not search your network. Add the printer by its address.";
-    return state === "found" && count === 0 ? "No new printer answered in " + FIND_TIMEOUT_S + " seconds. Search again, or add the printer by its address." : "";
+    if (state === "failed") return "VGS could not search your network.";
+    return state === "found" && count === 0 ? "No new printers answered in " + FIND_TIMEOUT_S + " seconds." : "";
 }

@@ -41,11 +41,17 @@ printers_watch() { ipc smoke statusValues vgs.printers | py_reply 'import json,s
 # printers_rows: each printer's name and line in the list, in its order.
 printers_rows() { ipc smoke readInstance window vgs.printers rows | py_reply 'import json,sys; print("; ".join(r["text"] + ": " + r["secondary"] for r in json.load(sys.stdin)))'; }
 
-# printers_found: the titles of the found printers not added yet.
-printers_found() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else " ".join(f["title"] for f in v["found"]["printers"]))'; }
+# printers_found: the names of the found printers not added yet.
+printers_found() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else " ".join(f["name"] for f in v["found"]["printers"]))'; }
 
 # printers_value KEY FIELD: FIELD of the published printers status's KEY.
 printers_value() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else v[sys.argv[1]][sys.argv[2]])' "$1" "$2"; }
+
+# printers_paper: the paper size the open page shows.
+printers_paper() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else " ".join(s["value"] for s in v["settings"]["list"] if s["option"] == "media"))'; }
+
+# printers_jobs: the ids of the waiting jobs the open page lists.
+printers_jobs() { ipc smoke statusValues vgs.printers | py_reply 'import json,sys; v=json.load(sys.stdin).get("printers"); print("unpublished" if v is None else " ".join(str(j["id"]) for j in v["jobs"]))'; }
 
 # printers_call LABEL WANT METHOD ARG...: the pane's METHOD with ARGs
 # answers WANT.
@@ -83,6 +89,12 @@ scene_printers() { # MODE
   printers_call "a printer's page opens" "" openPrinter Office
   expect_poll "the page reads the printer's settings" read printers_value settings state
   take "printers-$1-page"
+  printers_call "Paper size asks for A4" ok change option '{"name": "Office", "option": "media", "value": "iso_a4_210x297mm"}'
+  expect_poll "the change of the paper size ends" done printers_value op phase
+  expect_poll "the page reads the queue's own paper size" iso_a4_210x297mm printers_paper
+  printers_call "Cancel job asks for the second job" ok change cancel 42
+  expect_poll "the cancel ends" done printers_value op phase
+  expect_poll "the canceled job leaves the page" 41 printers_jobs
   expect "the prompt is refused from here" world=set cups_world '{"refuse": true}'
   printers_call "Set as default asks for permission" ok change default Lab
   expect_poll "a refused change ends" refused printers_value op problem
@@ -93,6 +105,9 @@ scene_printers() { # MODE
   expect_poll "its page returns to the list" '""' ipc smoke readInstance window vgs.printers place
   printers_call "Add printer opens and searches" "" openAdd
   expect_poll "the search finds nothing" found printers_value found state
+  # Add printer opens with the keyboard on its address field, whose ring a
+  # shot refuses; no later step of the view moves the focus again.
+  expect "the System window's root takes the focus for Add printer" focused ipc smoke invokeInstance window vgs.system focusInstance ""
   take "printers-$1-add-none"
   expect "two printers announce themselves" world=set cups_world '{"found": [{"name": "Hall Printer", "uri": "ipp://hall.local:631/ipp/print", "pdl": "application/pdf,image/urf"}, {"name": "Hall Printer", "uri": "ipps://hall.local:443/ipp/print", "pdl": "application/pdf"}, {"name": "LaserJet 1020", "uri": "lpd://laser.local:515/", "pdl": ""}]}'
   printers_call "Search again answers ok" ok find

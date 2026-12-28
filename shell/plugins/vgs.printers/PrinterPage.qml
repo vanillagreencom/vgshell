@@ -6,19 +6,22 @@ import "PrintersLogic.js" as Logic
 
 // One printer's page: what it does now, the actions of its menu in the
 // list, its waiting jobs and its settings, which are the defaults of
-// everyone on this computer. The pane makes every change.
+// everyone on this computer, then Remove, the one action that ends it. The
+// pane makes every change.
 Column {
     id: root
 
     // The printer's row of the list, PrintersLogic.printerRows's, the
-    // `printers` status's `settings`, and whether the service asks the
-    // printers now whether they are there.
+    // `printers` status's `settings` and `jobs`, the first of the row's
+    // `waiting` ones, and whether the service asks the printers now whether
+    // they are there.
     required property var row
     property bool asking: false
     property var settings: ({ name: "", state: "idle", list: [] })
+    property var jobs: []
     property string busyReason: ""
-    readonly property var printer: row.printer
-    readonly property string settingsState: settings.name === printer.name ? settings.state : "idle"
+    readonly property string settingsState: settings.name === row.key ? settings.state : "idle"
+    readonly property var actions: Logic.printerMenu(row).filter(entry => entry.key !== "remove")
 
     signal backRequested()
     signal chose(string entry)
@@ -26,14 +29,14 @@ Column {
     signal cancelRequested(string job)
     signal optionRequested(string option, string value)
 
-    function takeFocus() { title.back.forceActiveFocus(Qt.TabFocusReason); }
+    function takeFocus() { KeyNavLogic.returnFocus(title.back); }
 
     spacing: Theme.stack.group
 
     ViewTitle {
         id: title
         width: parent.width
-        text: root.printer.title
+        text: root.row.text
         onBackRequested: root.backRequested()
     }
     Label {
@@ -57,10 +60,11 @@ Column {
     }
     RowActions {
         width: parent.width
+        visible: root.actions.length > 0
         gap: Theme.control.gap
 
         Repeater {
-            model: ScriptModel { values: Logic.printerMenu(root.row); objectProp: "key" }
+            model: ScriptModel { values: root.actions; objectProp: "key" }
             Button {
                 required property var modelData
                 text: modelData.text
@@ -76,21 +80,36 @@ Column {
 
         EmptyState {
             width: parent.width
-            visible: root.printer.jobs.length === 0
+            visible: root.row.waiting === 0
             placement: "top"
             text: "No waiting jobs"
         }
         Repeater {
-            model: ScriptModel { values: root.printer.jobs; objectProp: "id" }
+            model: ScriptModel { values: root.jobs; objectProp: "id" }
             ContentRow {
+                id: job
                 required property var modelData
                 width: parent.width
                 iconName: "file-text"
                 text: Logic.jobTitle(modelData)
                 secondary: Logic.jobDetail(modelData)
-                actions: [{ key: "cancel", text: "Cancel job", disabledReason: root.busyReason }]
-                onActionTriggered: root.cancelRequested(String(modelData.id))
+                trailing: [
+                    RowAction {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Cancel job"
+                        Accessible.name: "Cancel job " + job.text
+                        disabledReason: root.busyReason
+                        onClicked: root.cancelRequested(String(job.modelData.id))
+                    }
+                ]
             }
+        }
+        Label {
+            objectName: "printers-more-jobs"
+            width: parent.width
+            visible: text !== ""
+            role: "hint"
+            text: Logic.moreJobs(root.row.waiting - root.jobs.length)
         }
     }
     Section {
@@ -136,5 +155,13 @@ Column {
         role: "hint"
         text: "VGS could not read this printer's settings."
         wrapMode: Text.Wrap
+    }
+    Button {
+        objectName: "printers-page-remove"
+        text: "Remove"
+        iconName: "trash"
+        variant: "secondary"
+        disabledReason: root.busyReason
+        onClicked: root.chose("remove")
     }
 }

@@ -18,8 +18,11 @@ call that fails ends the change. It prints one line:
   change=failed problem=KIND call=METHOD detail=TEXT
 
 KIND is refused (polkit gave no permission), helper-missing, timeout, cups
-(CUPS refused; TEXT is its message), added-stopped (the printer was added
-and a later call failed) or failed. Exit 0 with either line, 1 for an
+(CUPS refused), no-printer (nothing answered CUPS at URI), added-stopped (the
+printer was added and a later call failed), resumed-refusing (the printer was
+started and still refuses jobs) or failed. TEXT is the error of
+the bus or the socket, or what the helper returned: the keyword of CUPS's
+status, or a sentence of its own. Exit 0 with either line, 1 for an
 argument it does not know.
 """
 import os
@@ -93,4 +96,8 @@ else:
     problem, failed_at, detail = failure
     if verb == "add" and failed_at not in ("connect", "PrinterAdd"):
         problem = "added-stopped"
+    elif verb == "add" and detail == "server-error-device-error":
+        problem = "no-printer"
+    elif verb == "resume" and failed_at == "PrinterSetAcceptJobs":
+        problem = "resumed-refusing"
     print("change=failed problem=" + problem + " call=" + failed_at + " detail=" + " ".join(detail.split()))

@@ -36,7 +36,7 @@ FocusScope {
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var view: values.printers === undefined ? null : values.printers
     readonly property string cups: view === null ? "unread" : view.cups
-    readonly property var rows: view === null ? [] : Logic.printerRows(view.printers, view.unreached)
+    readonly property var rows: view === null ? [] : Logic.printerRows(view.printers)
     readonly property var op: view === null ? Logic.opIdle() : view.op
     readonly property string busyReason: op.phase === "running" ? "Another printer change is still running." : ""
     readonly property bool helperMissing: view !== null && view.helper === "missing"
@@ -50,19 +50,19 @@ FocusScope {
     readonly property var removingRow: rows.find(row => row.key === removing) || null
     readonly property string problem: op.phase === "failed" ? Logic.problemText(op.problem) : ""
 
-    // The notice over the views, null for none: `action` its first link,
-    // the plugin's own offer of CUPS's commands or the `printing` entry's
-    // Turn on printing while the core offers it.
+    // The notice over the views, null for none: `action` its first link. For
+    // printing not installed or off it is the Setup step's own row, the
+    // `printing` entry: its text, its reason where it offers no action, and
+    // its action, the plugin's offer of CUPS's commands or the core's.
     readonly property var notice: {
-        if (cups === "missing") return { tone: "warning", text: "Printing is not installed.", action: "Install printing", retry: false };
-        if (cups === "down" && view.denied) return { tone: "warning", text: "An administrator turned printing off on this computer.", action: "", retry: false };
-        if (cups === "down") {
+        if (cups === "missing" || cups === "down") {
             const row = shell.status.rows.find(r => r.key === "printing");
-            const offered = row !== undefined && row.action !== null && row.action.offered;
-            return { tone: "warning", text: "Printing is off.", action: offered ? row.action.label : "", retry: true };
+            const reason = row.value.available === false ? row.hint : "";
+            return { tone: "warning", title: reason === "" ? "" : row.value.text, text: reason === "" ? row.value.text : reason,
+                action: cups === "missing" ? "Install printing" : row.action.offered ? row.action.label : "", retry: cups === "down" };
         }
-        if (cups === "failed") return { tone: "danger", text: "VGS could not read the printers.", action: "", retry: true };
-        if (cups === "read" && view.watch === "ended") return { tone: "info", text: "The list does not update by itself now.", action: "", retry: true };
+        if (cups === "failed") return { tone: "danger", title: "", text: "VGS could not read the printers.", action: "", retry: true };
+        if (cups === "read" && view.watch === "ended") return { tone: "info", title: "", text: "The list does not update by itself now.", action: "", retry: true };
         return null;
     }
     readonly property Item initialFocus: place === "" && rows.length > 0 ? printerList : root
@@ -140,8 +140,8 @@ FocusScope {
             if (root.place !== "" || !listView.visible) return;
             const index = root.rows.findIndex(row => row.key === name);
             if (index !== -1) printerList.current = index;
-            if (name !== "" && root.rows.length > 0) printerList.focusCurrent(Qt.TabFocusReason);
-            else (addButton.visible ? addButton : empty.nextItemInFocusChain(true)).forceActiveFocus(Qt.TabFocusReason);
+            const row = name === "" ? null : printerList.rowAt(printerList.current);
+            KeyNavLogic.returnFocus(row !== null ? row : addButton.visible ? addButton : empty.nextItemInFocusChain(true));
         });
     }
 
@@ -186,8 +186,16 @@ FocusScope {
     ModalDialog {
         objectName: "printers-remove"
         shown: root.opened && root.removingRow !== null
-        title: root.removingRow === null ? "" : "Remove " + root.removingRow.text + "?"
-        message: root.removingRow === null || root.removingRow.printer.jobs.length === 0 ? "" : "This also cancels " + Logic.jobCount(root.removingRow.printer.jobs.length) + " waiting to print."
+        // The dialog's title reads markup and its message page links, and a
+        // printer on the network chooses its name, so the body names it.
+        title: "Remove this printer?"
+        body: Label {
+            objectName: "printers-remove-body"
+            role: Theme.dialog.bodyRole
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: root.removingRow === null ? "" : root.removingRow.text + (root.removingRow.waiting === 0 ? "" : "\nThis also cancels " + Logic.jobCount(root.removingRow.waiting) + " waiting to print.")
+        }
         actions: [{ label: "Cancel", role: "cancel", focused: true }, { label: "Remove", role: "accept", variant: "danger" }]
         onAccepted: {
             const name = root.removing;
@@ -207,6 +215,7 @@ FocusScope {
             width: parent.width
             visible: root.notice !== null
             tone: root.notice === null ? "info" : root.notice.tone
+            title: root.notice === null ? "" : root.notice.title
             text: root.notice === null ? "" : root.notice.text
             links: root.notice === null ? [] : (root.notice.action === "" ? [] : [root.notice.action]).concat(root.notice.retry ? ["Try again"] : [])
             onActionActivated: index => root.runNotice(index)
@@ -290,9 +299,15 @@ FocusScope {
             sourceComponent: PrinterPage {
                 row: root.pageRow
                 settings: root.view.settings
+                jobs: root.view.jobs
                 asking: root.view.asking
                 busyReason: root.busyReason
-                onBackRequested: root.showList(root.pageRow.key)
+                // The service itself closes the page of a printer that went:
+                // a call while it publishes that would loop.
+                onBackRequested: {
+                    root.call("settings", "");
+                    root.showList(root.pageRow.key);
+                }
                 onChose: entry => root.choose(root.pageRow.key, entry)
                 onRetryRequested: root.call("retry", "")
                 onCancelRequested: job => root.change("cancel", job)

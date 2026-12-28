@@ -26,7 +26,7 @@ Column {
     signal addRequested(string key)
     signal addressRequested(string text)
 
-    function takeFocus() { address.forceActiveFocus(Qt.TabFocusReason); }
+    function takeFocus() { KeyNavLogic.returnFocus(address); }
     function submit() { if (address.text !== "" && busyReason === "") addressRequested(address.text); }
 
     spacing: Theme.stack.group

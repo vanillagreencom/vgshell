@@ -16,7 +16,8 @@ import "PrintersLogic.js" as Logic
 //   add KEY         add the found printer KEY
 //   address TEXT    add the printer at the address TEXT
 //   find            search the network for printers
-//   settings NAME   read printer NAME's settings
+//   settings NAME   printer NAME's page opened: publish its waiting jobs
+//                   and read its settings; "" once the page closed
 //   retry           read everything again, and start the watcher again
 //                   after it ended
 //   view begin      the pane opened; answers `lease=<id>`
@@ -43,6 +44,8 @@ import "PrintersLogic.js" as Logic
 // on `retry`; a read that comes while one runs reads once more after it.
 // While a view or the Settings page is shown and the printers are unread, a
 // requirement scan or a change of the core's step reads them again too.
+// Each reading of the list reads the open page's settings again, and closes
+// the page of a printer that went.
 //
 // CUPS learns that a printer is off only when it sends it a job, so the
 // first read of a view, and of a `retry`, is followed by one question to
@@ -82,9 +85,10 @@ Item {
     property var op: Logic.opIdle()
     // The last search: { state: idle|finding|found|failed, printers }.
     property var found: ({ state: "idle", printers: [] })
-    // The settings of the printer whose page asked last: { name, state:
-    // idle|reading|read|failed, list }.
-    property var settings: ({ name: "", state: "idle", list: [] })
+    // The settings of the printer whose page is open: { name, state:
+    // idle|reading|read|failed, list }, `name` "" with no page open.
+    readonly property var noSettings: ({ name: "", state: "idle", list: [] })
+    property var settings: noSettings
     // The addresses that did not answer their last question, those still to
     // ask, and whether the next read is followed by the questions.
     property var unreached: []
@@ -93,15 +97,14 @@ Item {
 
     readonly property var printers: reading.state === "read" ? reading.printers : []
     readonly property var printing: Logic.printingView(reading, cupsMissing, step)
-    readonly property var view: ({
+    readonly property var view: Logic.printersView({
         cups: cupsMissing ? "missing" : reading.state,
-        denied: step === "denied",
         printers: printers,
         unreached: unreached,
         asking: asker.running,
         watch: watch,
         op: op,
-        found: { state: found.state, printers: Logic.newPrinters(found.printers, printers) },
+        found: found,
         settings: settings,
         helper: helperMissing ? "missing" : "present"
     })
@@ -132,6 +135,7 @@ Item {
             read();
         } else {
             asking = [];
+            settings = noSettings;
             stopWatch();
         }
     }
@@ -173,6 +177,7 @@ Item {
         reading = next;
         if (next.state === "failed") console.warn("printers: read reason=" + next.reason);
         if (next.state === "down") checkStep();
+        if (next.state === "read") readSettings();
         if (shown && next.state === "read") {
             if (watch === "off" && !watchMissing) startWatch();
             if (askDue) {
@@ -249,6 +254,10 @@ Item {
     }
 
     function openSettings(name) {
+        if (name === "") {
+            settings = noSettings;
+            return "ok";
+        }
         if (printerNamed(name) === undefined) return unknown("printer", name);
         forgetProblem();
         settings = { name: name, state: "reading", list: [] };
@@ -256,9 +265,10 @@ Item {
         return "ok";
     }
     function readSettings() {
+        if (settings.name === "") return;
         const printer = printerNamed(settings.name);
-        if (printer === undefined) return;
-        if (settler.running) settler.again = true;
+        if (printer === undefined) settings = noSettings;
+        else if (settler.running) settler.again = true;
         else settler.begin(Logic.ippArgv("-t", file("ipp/settings.test"), { printer: printer.target }));
     }
 
@@ -269,11 +279,11 @@ Item {
     }
 
     function addFound(key) {
-        const printer = found.printers.find(f => f.key === key);
+        const printer = found.printers.find(f => f.name === key);
         if (printer === undefined) return unknown("found", key);
         if (printer.uri === "") return "refused: found=" + JSON.stringify(key) + " reason=driver";
         if (Logic.alreadyAdded(printers, printer.uris, key)) return "refused: found=" + JSON.stringify(key) + " reason=installed";
-        return add(printer.title, printer.uri);
+        return add(printer.name, printer.uri);
     }
 
     function addAddress(text) {
@@ -301,7 +311,8 @@ Item {
 
     // One command at a time: `begin` runs ARGV, and `ended` gives its exit
     // status, -1 for a command that never started, and what it printed. A
-    // failed start emits only runningChanged, so the end is read there.
+    // failed start emits only runningChanged, so the end is read there, and
+    // it leaves the last run's text in the collector.
     // Each child gets PATH, HOME, which holds the CUPS server certificates
     // ipptool trusts, and the system bus address, with the C locale, whose
     // lines PrintersLogic reads. Under clearEnvironment a null value passes
@@ -324,8 +335,8 @@ Item {
         onExited: (code, status) => { child.code = code; }
         onRunningChanged: {
             if (running || root.closing) return;
-            if (errors.text.trim() !== "") console.warn("printers: " + command[0].replace(/^.*\//, "") + " exit=" + child.code + " " + errors.text.trim().split("\n")[0]);
-            ended(child.code, output.text);
+            if (child.code !== -1 && errors.text.trim() !== "") console.warn("printers: " + command[0].replace(/^.*\//, "") + " exit=" + child.code + " " + errors.text.trim().split("\n")[0]);
+            ended(child.code, child.code === -1 ? "" : output.text);
         }
     }
 
@@ -349,7 +360,9 @@ Item {
                 root.readSettings();
                 return;
             }
+            if (root.settings.name === "") return;
             const list = Logic.settingsReading(code, output);
+            if (list === null) console.warn("printers: settings " + JSON.stringify(root.settings.name) + " exit=" + code + " " + Logic.statusLine(output));
             root.settings = { name: root.settings.name, state: list === null ? "failed" : "read", list: list === null ? [] : list };
         }
     }
@@ -364,14 +377,17 @@ Item {
     }
     Command {
         id: finder
-        onEnded: (code, output) => { root.found = Logic.foundReading(code, output); }
+        // Exit 0 and 1 are a finished search (PrintersLogic.foundReading).
+        onEnded: (code, output) => {
+            if (code !== 0 && code !== 1) console.warn("printers: search exit=" + code);
+            root.found = Logic.foundReading(code, output);
+        }
     }
     Command {
         id: changer
         onEnded: (code, output) => {
             root.op = Logic.opEnd(root.op, output);
             if (root.op.phase === "failed") console.warn("printers: " + root.op.kind + " " + JSON.stringify(root.op.target) + " " + output.trim());
-            if (root.op.target === root.settings.name) root.readSettings();
             root.read();
         }
     }
