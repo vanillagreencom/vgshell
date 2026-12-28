@@ -841,27 +841,45 @@ async function reviewOffers(tried) {
 }
 function accountsUnread(reason) { process.stderr.write("vgshell: review-diagnostic: account-verification=" + reason + "\n"); }
 function accountLabel(plan, account) { return plan.label + " account " + shownFolder(account.directory); }
-// Whether a folder's name can be shown and copied: a control character in
-// it would act on the terminal.
+// Whether a folder's name can be shown: a control character in it would act
+// on the terminal.
 function printable(text) { return !/[\u0000-\u001f\u007f-\u009f]/.test(text); }
-// The command that signs in to ACCOUNT's folder, as text to copy, or ""
-// for a saved command, whose sign-in VGS does not know. env names the
-// folder in every shell, and a default folder needs the variable unset, as
-// agentEnvironment starts it.
-function signInCommand(plan, account) {
-    if (plan.state !== "agent" || !account.directory || !printable(account.directory)) return "";
-    const { variable } = accountOwners().rule.harness(plan.agent);
-    const place = account.source !== "default" ? ["env", variable + "=" + account.directory] : process.env[variable] ? ["env", "-u", variable] : [];
-    return [...place, ...judge.reviewAgentRow(plan.agent).signIn].map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : files.shellWord(word)).join(" ");
+// Whether signing in to ACCOUNT can help its review run, given STATUS,
+// accountStatus' answer: never where VGS cannot tell the sign-in, as for a
+// saved command or a cloud provider, nor in a folder that is gone. Codex
+// makes its default folder as it signs in, and refuses any other missing one
+// (codex-rs/utils/home-dir/src/lib.rs, rust-v0.180.0).
+function signInHelps(account, status) {
+    return account.state === "account" && status.kind !== "unchecked" && (status.kind !== "missing" || account.source === "default");
 }
+// Run the agent's own sign-in on ACCOUNT in this terminal, as the review
+// starts the agent: { signedIn }, or { cancelled, status } when a signal
+// reached this process. pkg-review.sh gives the sign-in its own Ctrl-C, so
+// leaving it is only a sign-in that did not work. It worked when it ended
+// well and the harness then reports the account signed in.
+async function signIn(plan, account) {
+    dropReviewAuthorizations();
+    const ended = await interactive([commandFile("bash"), path.join(__dirname, "pkg-review.sh"), "sign-in", signInLabel(plan), ...judge.reviewAgentRow(plan.agent).signIn],
+        { env: agentEnvironment(plan.agent, account, process.env) });
+    if (ended.signal) return { cancelled: true, status: 128 + os.constants.signals[ended.signal] };
+    if (ended.error || ended.status !== 0) return { signedIn: false };
+    const status = await accountStatus(plan, account, performance.now() + ACCOUNT_SCAN_MS);
+    if (status.kind === "cancelled") return { cancelled: true, status: status.status };
+    if (status.kind === "unavailable") accountsUnread(status.reason);
+    return { signedIn: status.kind === "signed-in" };
+}
+function signInLabel(plan) { return "Sign in to " + plan.label; }
 // Offer to save ACCOUNT, which the owner chose and the review just ran on,
-// in the review settings read as SNAPSHOT. settingsWrite refuses when they
-// changed since; the review goes on either way.
+// in the review settings read as SNAPSHOT, unless they already choose it,
+// as after a sign-in to it. settingsWrite refuses when they changed since;
+// the review goes on either way.
 async function offerSave(snapshot, plan, account) {
+    let settings = snapshot.settings;
+    const ownAgent = judge.reviewPlan(settings, foundAgents(settings)).agent === plan.agent;
+    if (ownAgent && judge.reviewAccount(plan.agent, settings.account || "", discoveredFolders().folders).directory === account.directory) return {};
     const answer = await ui("save-account", accountLabel(plan, account));
     if (answer.cancelled || answer.value !== "Yes") return answer;
-    let settings = snapshot.settings;
-    if (judge.reviewPlan(settings, foundAgents(settings)).agent !== plan.agent) settings = judge.reviewChange(settings, "agent", plan.agent);
+    if (!ownAgent) settings = judge.reviewChange(settings, "agent", plan.agent);
     try { settingsWrite(snapshot, judge.reviewChange(settings, "account", account.directory)); }
     catch (error) {
         if (!(error instanceof files.Refusal)) throw error;
@@ -932,19 +950,19 @@ function dropReviewAuthorizations() {
             : "status=" + (failed.status ?? failed.signal) + (failed.stderr.trim() ? " " + failed.stderr.trim().replace(/\s+/g, " ") : "")) });
     }
 }
-// { cancelled, status }, { verdict } or { failure, signIn },
-// failureSentence's sentence and signInCommand's text, "" when the agent
-// ran. The agent starts with the one variable of its ACCOUNT's harness set
-// to that folder, beside the user's own environment. A shipped command asks
-// nothing, so its output is held and only agentMessages' lines are shown; a
-// saved one may be interactive and keeps the terminal. Shown messages say
-// why a run failed, so the log line stands in only without them. The exit status is
+// { cancelled, status }, { verdict } or { failure, unrun },
+// failureSentence's sentence and whether the agent could not run. The agent
+// starts with the one variable of its ACCOUNT's harness set to that folder,
+// beside the user's own environment. A shipped command asks nothing, so its
+// output is held and only agentMessages' lines are shown; a saved one may
+// be interactive and keeps the terminal. Shown messages say why a run
+// failed, so the log line stands in only without them. The exit status is
 // judged before the verdict, so a run that failed gives none.
 async function agentAttempt(run, pristine, plan, names, account) {
     const diagnostic = fields => process.stderr.write("vgshell: review-diagnostic: agent=" + (plan.agent || "command") + " " + fields + "\n");
     if (account.state === "missing") {
         diagnostic("account=missing");
-        return { failure: failureSentence(plan, account, "unrun"), signIn: signInCommand(plan, account) };
+        return { failure: failureSentence(plan, account, "unrun"), unrun: true };
     }
     const evidence = fs.mkdtempSync(path.join(workRoot(true), "evidence-"));
     const held = plan.state === "agent" ? ["stdout", "stderr"].map(name => path.join(run, path.basename(evidence) + "." + name)) : [];
@@ -959,7 +977,7 @@ async function agentAttempt(run, pristine, plan, names, account) {
         const ended = await interactive([...launch.argv, prompt + launch.promptEnd], { cwd: launch.cwd, env, streams: held.length ? streams : undefined });
         if (ended.signal) return { cancelled: true, status: 128 + (os.constants.signals[ended.signal] || 2) };
         if (STOP_STATUSES.has(ended.status)) return { cancelled: true, status: ended.status };
-        const unrun = ended.error || ended.status !== 0;
+        const unrun = Boolean(ended.error) || ended.status !== 0;
         const verdict = unrun ? null : readVerdict(path.join(evidence, "verdict"), names);
         const messages = held.length ? judge.agentMessages(plan.agent, ...held.map(file => fs.readFileSync(file, "utf8")), !verdict?.ok) : [];
         if (messages.length) {
@@ -968,7 +986,7 @@ async function agentAttempt(run, pristine, plan, names, account) {
         }
         if (verdict?.ok) return { verdict };
         if (!unrun || !messages.length) diagnostic(unrun ? "status=" + (ended.error ? "unstarted error=" + ended.error : ended.status) : "verdict=" + JSON.stringify(verdict.problem));
-        return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict"), signIn: unrun ? signInCommand(plan, account) : "" };
+        return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict"), unrun };
     } finally {
         fs.rmSync(evidence, { recursive: true, force: true });
         for (const stream of streams) fs.closeSync(stream);
@@ -1039,13 +1057,13 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
         let saved = settings.account || "";
         let verdict = null;
         // Each { agent, directory } this review already tried, never offered
-        // again, and what the owner chose after a failure: null, an "agent"
-        // or an "account". A choice never moves to another agent, nor an
-        // account to another account.
+        // again until a sign-in to it worked, and what the owner chose after
+        // a failure: null, an "agent" or an "account". A choice never moves
+        // to another agent, nor an account to another account.
         const tried = [];
         let picked = null;
         for (;;) {
-            let failure, account = null, signIn = "", noSignedIn = false;
+            let failure, account = null, signInTo = null, noSignedIn = false;
             if (["agent", "command"].includes(plan.state)) {
                 const discovery = discoveredFolders();
                 account = judge.reviewAccount(plan.agent, saved, discovery.folders);
@@ -1060,10 +1078,13 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                 if (fallback.kind === "cancelled") return cancelled(run, fallback.status);
                 const unavailable = [status, fallback].find(result => result.kind === "unavailable");
                 if (unavailable) accountsUnread(unavailable.reason);
-                if (fallback.kind === "accounts") {
+                const moved = fallback.kind === "accounts";
+                if (moved) {
                     tried.push(current);
                     ({ plan, account } = fallback.found[0]);
-                } else if (status.kind === "found" && fallback.kind === "unavailable") {
+                }
+                if (signInHelps(account, moved ? { kind: "signed-in" } : status)) signInTo = account;
+                if (status.kind === "found" && fallback.kind === "unavailable") {
                     noSignedIn = true;
                     const cause = {
                         "command-timeout": "a sign-in check timed out",
@@ -1076,15 +1097,13 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                         "status-identity": "a sign-in check returned unreadable account information"
                     }[fallback.reason];
                     failure = "Review account verification was unavailable: " + cause + ".";
-                } else if (status.kind === "found") {
+                } else if (status.kind === "found" && !moved) {
                     noSignedIn = true;
-                    failure = picked === null ? "No signed-in review account could be found; sign in to a review account and try again."
-                        : plan.label + " is not signed in on the account in " + shownFolder(account.directory) + ".";
-                } else if (status.kind === "missing") {
+                    failure = plan.label + " is not signed in on the account in " + shownFolder(account.directory) + ".";
+                } else if (status.kind === "missing" && !moved) {
                     account = { ...account, state: "missing" };
                 }
-                if (noSignedIn) signIn = signInCommand(plan, account);
-                else {
+                if (!noSignedIn) {
                     const attempt = await agentAttempt(run, pristine, plan, names, account);
                     if (attempt.cancelled) return cancelled(run, attempt.status);
                     if (attempt.verdict) {
@@ -1098,17 +1117,34 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                         verdict = attempt.verdict;
                         break;
                     }
-                    ({ failure, signIn } = attempt);
+                    failure = attempt.failure;
+                    if (!attempt.unrun) signInTo = null;
                 }
             } else failure = plan.state === "missing" ? plan.label + " is not installed." : "No review agent is installed.";
             if (plan.agent !== null) tried.push({ agent: plan.agent, directory: account?.directory ?? null });
             // The first scan covered every agent and found no sign-in.
             const { offers, ...stopped } = noSignedIn && picked === null ? { offers: [] } : await reviewOffers(tried);
             if (stopped.cancelled) return cancelled(run, stopped.status);
-            const none = offers.length === 0 && plan.state !== "none" ? NO_AGENT : "";
-            const exhausted = noSignedIn ? "" : none;
-            answer = await ui("agent-failed", failure, exhausted, signIn, ...offers.map(offer => offer.label));
-            if (answer.cancelled) return cancelled(run, answer.status);
+            let exhausted;
+            for (;;) {
+                const none = offers.length === 0 && plan.state !== "none" ? NO_AGENT : "";
+                exhausted = noSignedIn ? "" : none;
+                // The first row is the best next step: signing in when the
+                // account is signed out, else another account or agent.
+                const choices = offers.map(offer => offer.label);
+                if (signInTo !== null) choices.splice(noSignedIn ? 0 : choices.length, 0, signInLabel(plan));
+                answer = await ui("agent-failed", failure, exhausted, ...choices);
+                if (answer.cancelled) return cancelled(run, answer.status);
+                if (signInTo === null || answer.value !== signInLabel(plan)) break;
+                const ended = await signIn(plan, signInTo);
+                if (ended.cancelled) return cancelled(run, ended.status);
+                if (!ended.signedIn) continue;
+                // The agent stays tried, and its account does not.
+                for (const entry of tried) if (entry.agent === plan.agent && entry.directory === signInTo.directory) entry.directory = null;
+                offers.unshift({ label: "Use " + accountLabel(plan, signInTo), plan, directory: signInTo.directory });
+                failure = plan.label + " is signed in on the account in " + shownFolder(signInTo.directory) + ". The AUR packages are not reviewed yet.";
+                signInTo = null;
+            }
             const offer = offers.find(offer => offer.label.trim() === answer.value);
             if (offer !== undefined) {
                 plan = offer.plan;
