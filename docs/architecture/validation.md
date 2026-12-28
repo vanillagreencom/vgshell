@@ -239,6 +239,65 @@ The IPC bound prevents a stuck shell from hanging its row. It leaves headroom ab
 - Never write the caller's voxtype models folder or talk to the caller's voxtype daemon. `scripts/test-jarvis-selftest.sh` holds the models checksum, and review holds the daemon boundary.
 - Never mark a record passed unless the turn completed and Jarvis committed a user turn. `scripts/test-jarvis-selftest.sh` holds it.
 
+### Jarvis Voice repairs
+
+Run this from the checkout of the commit under test on home. Use a signed-in
+Claude Code account with room for one Opus turn and two Haiku turns, a
+prepared local voice and the CPU voxtype model. The nested harness also needs `grim`,
+`magick`, `pw-cli` and the DejaVu Sans Bold font. Use a new output directory each time.
+
+```bash
+JARVIS_LOCAL_MODELS="$HOME/.local/share/vgshell/jarvis/local/models" \
+JARVIS_LOCAL_PYTHON="$HOME/.local/share/vgshell/jarvis/local/venv/bin/python" \
+VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
+scripts/jarvis-selftest.sh --suite repairs --brain cli:e4134110cd83e1263fc5d6d99c1734ce \
+  --out tmp/voice-repairs
+```
+
+The suite selects `claude-opus-5-5` at low effort for Screen and
+`claude-haiku-4-5` for Card and Fault. Each case closes the sandbox
+welcome before speaking one question through the virtual microphone.
+The suite prints the question, what Jarvis heard and answered,
+the screen readings and the verdict. A pass needs three successful cases
+and one PNG and one JSON record for each. A failed or missing case gives
+a nonzero exit. The record's `passed` judges the turn. Its `repair.passed`
+judges the case, including the expected fault.
+
+- **Screen** presses Yes on Send screen content. The actual `vision.screen`
+  capture in the audit must read 2880 by 1800 at scale 2 and exceed
+  1,048,576 bytes. A complete Claude Code stdout line must also exceed
+  that limit. The shim counts bytes up to each newline as the program
+  writes them. It records the longest line and any unfinished tail.
+  `selftest=screen-line-too-short` means the turn never crossed the old
+  reader's limit. The last spoken word must match the word on the wallpaper.
+  The monitor must hear a reply after the final caption starts.
+- **Card** moves the pointer onto and off the orb, opens the three-dot
+  menu and moves into an entry. The card and its layer must stay in place.
+  The controls must stay visible at the same position while the menu is
+  open. The test closes the menu and presses No. The audit must show both
+  the decision to withhold the screen and the withheld transfer.
+- **Fault** removes the sandbox's voice source while Jarvis listens for a
+  reply to Claude Code's screen request. The audit must show a stopped
+  `device-lost` fault and the card must show Send to agent. The test opens the
+  dialog, chooses Claude Code and checks that Run becomes available.
+  Its press must hand the same fault to the harness terminal stand-in.
+
+For the old-reader control, copy `4dd2f9d18` and put the current
+`scripts/jarvis-selftest.sh` over its copy. From that tree, run the
+same screen case with a fresh output directory.
+
+```bash
+JARVIS_LOCAL_MODELS="$HOME/.local/share/vgshell/jarvis/local/models" \
+JARVIS_LOCAL_PYTHON="$HOME/.local/share/vgshell/jarvis/local/venv/bin/python" \
+VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
+scripts/jarvis-selftest.sh --suite repairs-screen --brain cli:e4134110cd83e1263fc5d6d99c1734ce \
+  --out tmp/voice-repairs-old
+```
+
+The control must fail with `brain=harness-line-limit` after Yes. The old
+reader can stop the program before the newline arrives. In that case the
+record must show more than 1,048,576 bytes in the unfinished line.
+
 ## The canonical example
 
 `scripts/smoke/rows/start.sh`: a structural check in place of a time, and a control for each rule. Copy it for a new row, with a `loads:` directive only for what the reading cannot see.

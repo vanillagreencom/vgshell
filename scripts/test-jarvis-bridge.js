@@ -415,13 +415,15 @@ world(async () => {
                 }
             }
         }],
-        // A released image is an MCP image block; a withheld one, its marker.
+        // Read the exact MCP blocks the program receives. A declined screen
+        // needs one explanation. A policy block keeps both existing markers.
         ["image", async folder => {
             const png = Buffer.from("89504e470d0a1a0a", "hex");
             const marker = { type: "text", text: "[withheld: screen content]" };
             const block = { type: "image", data: png.toString("base64"), mimeType: "image/png" };
             for (const [network, cloudVision, text, second, decision] of [[false, "ask", "Screen text", block, "send"],
-                [true, "allow", "Screen text", block, "send"], [true, "ask", marker.text, marker, "withhold"],
+                [true, "allow", "Screen text", block, "send"],
+                [true, "ask", "The user chose not to share the screen.", null, "withhold"],
                 [true, "never", marker.text, marker, "withhold"]]) {
                 const w = await make(folder, { network, cloudVision, vision: true });
                 const c = await w.ready();
@@ -431,8 +433,14 @@ world(async () => {
                 w.answers[0]({ outcome: "completed", content: "Screen text", image: { type: "image/png", bytes: png } });
                 const answer = await c.next();
                 assert.equal(answer.id, 70);
-                assert.deepEqual(result(answer, "CallToolResult"), { content: [{ type: "text", text }, second], isError: false },
-                    network + " " + cloudVision);
+                const content = [{ type: "text", text }];
+                if (second !== null) content.push(second);
+                const received = result(answer, "CallToolResult");
+                if (network && cloudVision === "ask")
+                    assert.ok(received.content.every(part => part.type === "text" && !part.text.includes(block.data)),
+                        "No leaves no picture bytes in any block");
+                assert.deepEqual(received, { content, isError: false }, network + " " + cloudVision);
+                assert.deepEqual(w.sent.map(event => event.labels), decision === "send" ? [["screen"]] : []);
                 assert.deepEqual([w.rows().at(-1).kind, w.rows().at(-1).decision], ["release", decision], cloudVision);
             }
         }],
@@ -669,8 +677,12 @@ world(async () => {
             ["release", "Policy.release(answer.item, entry.recipients, grants)", "({ kind: \"send\", ...answer.item })", "release"],
             ["retained-release", 'if (released.kind === "send") sent(value, released.labels);', 'sent(value, released.labels);', "release"],
             ["image-release", "Policy.release(answer.image.item, entry.recipients, grants)", "({ kind: released.kind, content: answer.image.item.content })", "image"],
-            ["image-delivered", "Mcp.content(entry.request, released.content.toString(), value.outcome !== \"completed\", image)",
-                "Mcp.content(entry.request, released.content.toString(), value.outcome !== \"completed\")", "image"],
+            ["decline-marker", 'const declinedScreen = released.kind === "ask" && released.needed.includes("screen");',
+                "const declinedScreen = false;", "image"],
+            ["policy-as-decline", 'const declinedScreen = released.kind === "ask" && released.needed.includes("screen");',
+                'const declinedScreen = released.kind !== "send" && released.labels.includes("screen");', "image"],
+            ["image-delivered", "Mcp.content(entry.request, text, value.outcome !== \"completed\", image)",
+                "Mcp.content(entry.request, text, value.outcome !== \"completed\")", "image"],
             ["release-audit", "const admitted = audit.before(",
                 "const admitted = ({ before: (event, start) => ({ kind: \"started\", value: start() }) }).before(", "release"],
             ["is-error", 'value.outcome !== "completed"', "false", "refuse"],

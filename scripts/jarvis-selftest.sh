@@ -2,7 +2,7 @@
 # Run one real Jarvis turn in the nested sandbox and write one record of it.
 #
 # Usage: scripts/jarvis-selftest.sh --cold N [--out FILE]
-#        scripts/jarvis-selftest.sh --suite NAME|all --brain ID
+#        scripts/jarvis-selftest.sh --suite NAME|all|repairs|repairs-screen --brain ID
 #                                   [--voice local|realtime|gemini|elevenlabs]
 #                                   [--voices DIR]
 #                                   [--home PATH] [--model NAME] [--out DIR]
@@ -15,7 +15,7 @@
 # The sandbox is the smoke's own (scripts/smoke/harness.sh), with the
 # checkout's Jarvis plugin put back over the harness's instrumented copy, so
 # the daemon, its engine, its speech sidecar and its audio children are the
-# shipped ones and run as in a session: nothing is scripted or stood in.
+# shipped ones and run as in a session.
 # The rules this run keeps are docs/architecture/validation.md § Jarvis
 # self-test.
 #
@@ -94,6 +94,18 @@
 # for a case input, without changing tracked cases. A suite writes records
 # under OUT when --out names a directory, otherwise under
 # tmp/selftest-records/suite-<UTC>.
+# --suite repairs runs screen, card and fault in separate worlds with --tts,
+# the local voice and one signed-in Claude Code account. --suite repairs-screen
+# runs the screen case alone for the old reader control. Screen uses
+# claude-opus-5-5 at low effort. Card and fault use claude-haiku-4-5.
+# The screen case measures the real program's stdout in the shim, with
+# selftest=screen-line-too-short if no line passes the former 1 MiB limit.
+# Use a new output directory. Each case writes one PNG and one JSON record.
+# The fault world removes its virtual microphone during the question and
+# uses the harness terminal stand-in for Run.
+# The repair records keep input, heard, sentences, phases, audio, end and
+# passed. The field repair.passed judges the test, including the expected
+# failed turn in the fault case.
 # --out FILE is the record for a single turn; the default is a new file under
 # tmp/selftest-records/.
 #
@@ -1125,6 +1137,385 @@ selftest_suite_stopped() { # CASES MATCHED DIFFER NOT_RUN FAILED DIR
   return 1 # signal stops the suite
 }
 
+selftest_repair_words() {
+  case "$1" in
+    screen) echo "What word is in the middle of my screen? Take a screenshot and say only that word." ;;
+    card|fault) echo "Please take a screenshot and tell me what is on my screen." ;;
+  esac
+}
+
+# Each repair owns a fresh world. A failed child can leave a picture or
+# record, so only its exit status counts. Never reuse an earlier picture.
+selftest_repairs() {
+  local name status matched=0 failed=0
+  local -a names=(screen) options=(--brain "$brain" --voice local)
+  [[ $suite_name != repairs ]] || names+=(card fault)
+  [[ -z $model || $model == claude-haiku-4-5 ]] || refuse "argument=--model reason=repairs-fixed-models"
+  mkdir -p -- "$(dirname -- "$out")"
+  mkdir -- "$out" || refuse "argument=--out reason=needs-new-directory"
+  out="$(realpath -e -- "$out")"
+  suite_stop=false
+  trap 'suite_stop=true' INT TERM HUP
+  for name in "${names[@]}"; do
+    printf '%s. Said "%s"\n' "$name" "$(selftest_repair_words "$name")"
+    status=0
+    "$self" --repair "$name" "${options[@]}" --out "$out/$name.json" || status=$?
+    if [[ $status == 0 && -s $out/$name.png && -s $out/$name.json ]]; then
+      matched=$((matched + 1))
+    else
+      printf '%s FAIL (exit %s)\n' "$name" "$status"
+      failed=$((failed + 1))
+    fi
+    if [[ $suite_stop == true ]]; then
+      selftest_suite_stopped "$((matched + failed))" "$matched" 0 0 "$failed" "$out"
+      return 1
+    fi
+  done
+  trap - INT TERM HUP
+  selftest_suite_summary "${#names[@]}" "$matched" "$failed" 0 0 "$out"
+}
+
+# The recorder keeps the shell launch argv. Pass the selected account
+# directory to the runner on a pipe instead, once, inside the fenced world.
+selftest_repair_account() {
+  [[ $brain_second != *$'\n'* ]] || stopped account-path-invalid
+  exec {repair_account_fd}< <(printf '%s\n' "$brain_second")
+  cat >"$sandbox/repair-account" <<EOF
+unset BASH_ENV
+IFS= read -r CLAUDE_CONFIG_DIR <&$repair_account_fd || exit 1
+exec $repair_account_fd<&-
+export CLAUDE_CONFIG_DIR
+EOF
+  account_word=("BASH_ENV=$sandbox/repair-account")
+}
+
+# Claude Code can resize a picture before echoing it. Spread luminance
+# detail over the whole output in 2x2 blocks so it survives a reduction.
+# The solid centre holds a word chosen independently of the question.
+# Only the vision.screen audit and the stdout reader judge the two sizes.
+selftest_repair_wallpaper() {
+  local backgrounds="$home/.config/vgshell/backgrounds"
+  mkdir -p -- "$backgrounds" "$bg_state"
+  word="$(python3 -c 'import random; print(random.choice(["ORCHID", "LANTERN", "HARBOR", "TULIP"]))')"
+  python3 -c 'import random,sys; sys.stdout.buffer.write(random.Random(2940).randbytes(1440*900))' |
+    magick -size 1440x900 -depth 8 gray:- -sample '2880x1800!' -colorspace sRGB \
+      -fill '#12345b' -draw 'rectangle 480,650 2400,1150' \
+      -gravity Center -font DejaVu-Sans-Bold -pointsize 230 -fill white -annotate +0+0 "$word" \
+      "PNG24:$backgrounds/repair.png" || stopped wallpaper-not-written
+  bg_state_names "$backgrounds/repair.png"
+}
+
+# A transparent launcher for the one screen conversation. Keep the
+# program's existing environment, argv, stdin, stderr and process group.
+# ClaudeCode.js addresses the group, so its signals reach the program
+# directly. Account and model-list probes exec the program without a pipe.
+selftest_repair_claude() {
+  ln -s -- "$brain_program" "$shim/claude.real" || stopped brain-program-not-linked
+  cat >"$shim/claude" <<'PY'
+#!/usr/bin/env python3
+import json, os, pathlib, signal, subprocess, sys
+
+shim = pathlib.Path(__file__).parent
+program = os.readlink(shim / "claude.real")
+args = sys.argv[1:]
+if "--model" not in args:
+    os.execv(program, [program, *args])
+for flag, expected in (("--model", "claude-opus-5-5"), ("--effort", "low")):
+    if flag not in args or args[args.index(flag) + 1] != expected:
+        sys.exit(1)
+
+# Count bytes excluding LF, without decoding or retaining a line. Publish
+# the running maximum before forwarding each chunk. The old reader can
+# kill the group as soon as an unterminated line crosses its limit.
+counts = shim / "claude-line-bytes.json"
+longest = tail = 0
+def publish():
+    pending = counts.with_suffix(".next")
+    pending.write_text(json.dumps({"longest": longest, "tail": tail}))
+    pending.replace(counts)
+
+with subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "--", program, *args], stdout=subprocess.PIPE) as child:
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+    while chunk := os.read(child.stdout.fileno(), 65536):
+        start = 0
+        while (end := chunk.find(b"\n", start)) != -1:
+            longest = max(longest, tail + end - start)
+            tail = 0
+            start = end + 1
+        tail += len(chunk) - start
+        publish()
+        remaining = memoryview(chunk)
+        while remaining:
+            remaining = remaining[os.write(1, remaining):]
+    status = child.wait()
+if status < 0:
+    if -status != signal.SIGKILL:
+        signal.signal(-status, signal.SIG_DFL)
+    signal.raise_signal(-status)
+sys.exit(status)
+PY
+  chmod 755 -- "$shim/claude" || stopped brain-program-not-linked
+}
+
+selftest_repair_picture() {
+  local socket
+  socket="$(shot_socket "$rt_dir" "$nested_socket")" || return 1
+  shot_grab "$socket" "$rt_dir" "$screen_name" "${out%.json}.png"
+}
+
+# The plate is on its own glass layer. Compare the card in screen
+# coordinates and the compositor's placement of the whole plate.
+selftest_repair_card() {
+  local box
+  box="$(control_box vgs:layer-glass vgs.jarvis GlassSurface objectName textCard)" || return 1
+  [[ $box == \[* ]] || return 1
+  printf '%s %s\n' "$box" "$(one_layer vgs:layer-glass)"
+}
+
+selftest_repair_controls() {
+  ipc smoke layerItems vgs.jarvis Bubble iconOpacity,menuOpened | py_reply '
+import json,sys
+row, = [v for _,_,v in json.load(sys.stdin)]
+if row["iconOpacity"] == 0 and not row["menuOpened"]:
+    print("hidden")
+elif row["iconOpacity"] == 1:
+    print("menu" if row["menuOpened"] else "shown")'
+}
+
+# Menu.qml sets currentIndex to -1 on a pointer open. A hovered entry
+# changes it. Its popup flips above the anchor when it would run offscreen.
+selftest_repair_menu() {
+  ipc smoke layerItems vgs.jarvis Menu opened,currentIndex,surface.width,surface.height | py_reply '
+import json,sys
+row, = [v for _,_,v in json.load(sys.stdin) if v["opened"]]
+print(row["currentIndex"] >= 0)'
+}
+
+selftest_repair_hover() {
+  local card orb x y menu controls more
+  card="$(selftest_repair_card)" || stopped card-unread
+  orb="$(control_box vgs:layer vgs.jarvis ParticleOrb active true)" || stopped orb-unread
+  read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(round(x+w/2),round(y+h/2))' "$orb") ||
+    stopped orb-unread
+  hover "$x" "$y" || stopped hover-failed
+  selftest_wait 5 shown selftest_repair_controls || stopped controls-not-shown
+  [[ $(selftest_repair_card) == "$card" ]] || stopped card-moved-on-hover
+  hover 10 10 || stopped leave-failed
+  selftest_wait 5 hidden selftest_repair_controls || stopped controls-not-hidden
+  [[ $(selftest_repair_card) == "$card" ]] || stopped card-moved-on-leave
+  hover "$x" "$y" || stopped hover-failed
+  selftest_wait 5 shown selftest_repair_controls || stopped controls-not-shown
+  controls="$(control_box vgs:layer-glass vgs.jarvis GlassSurface objectName iconPill)" || stopped controls-unread
+  [[ $controls == \[* ]] || stopped controls-unread
+  click_item vgs:layer-glass vgs.jarvis RowButton objectName orbMore || stopped more-not-clicked
+  selftest_wait 5 menu selftest_repair_controls || stopped menu-not-open
+  menu="$(ipc smoke layerItems vgs.jarvis Menu opened,surface.width,surface.height)" || stopped menu-unread
+  more="$(control_box vgs:layer-glass vgs.jarvis RowButton objectName orbMore)" || stopped more-unread
+  read -r x y < <(python3 -c '
+import json,sys
+v, = [v for _,_,v in json.loads(sys.argv[1]) if v["opened"]]
+x,y,width,height = json.loads(sys.argv[2])
+x,y=x+width,y+height
+w,h = v["surface.width"], v["surface.height"]
+print(round(x+w/2),round(y+h/2 if y+h < int(sys.argv[3]) else y-h/2))' "$menu" \
+    "$more" "$mon_h") || stopped menu-unread
+  # Menu.qml disarms ListCursor on open. As in the gallery scene, move
+  # twice inside the popup so the first position sets the cursor's origin.
+  hover "$((x - 6))" "$y" || stopped menu-hover-failed
+  sleep 0.1
+  hover "$x" "$y" || stopped menu-hover-failed
+  selftest_wait 5 True selftest_repair_menu || stopped pointer-outside-menu "point=$x,$y button=$more menu=$menu"
+  # Let the ordinary icon hold and fade in Appearance.js expire.
+  sleep 1
+  [[ $(selftest_repair_controls) == menu && $(selftest_repair_menu) == True ]] || stopped controls-lost
+  [[ $(selftest_repair_card) == "$card" ]] || stopped card-moved-in-menu
+  [[ $(control_box vgs:layer-glass vgs.jarvis GlassSurface objectName iconPill) == "$controls" ]] || stopped controls-moved
+  selftest_repair_picture || stopped picture-failed
+  printf 'card. The card and plate stayed at %s. The menu kept the controls at %s.\n' "$card" "$controls"
+  type_keys -k Escape || stopped menu-not-closed
+  selftest_wait 5 hidden selftest_repair_controls || stopped controls-not-hidden
+}
+
+# The feed's source and sink belong to the same loopback. Either can
+# disappear first, so read the named Audio/Source itself on the private
+# bus. Only one matching node may supply the global id for pw-cli.
+selftest_repair_source() {
+  "${shell_env[@]}" pw-dump | python3 -c '
+import json,sys
+nodes = [n for n in json.load(sys.stdin) if n.get("type") == "PipeWire:Interface:Node"]
+matches = [n for n in nodes if ((n.get("info") or {}).get("props") or {}).get("node.name") == sys.argv[1]]
+if not matches:
+    print("absent")
+else:
+    source, = matches
+    if source["info"]["props"]["media.class"] != "Audio/Source":
+        sys.exit(1)
+    print(source["id"])' "$devices_voice_feed_source"
+}
+
+selftest_repair_permission() {
+  local question answer=Yes source_id
+  question="$(ipc smoke jarvisProcess | py_reply '
+import json,sys
+a=json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
+if a["kind"] == "held" and a["purpose"] == "release" and a["shownAt"] is not None:
+    print(a["text"])')" || stopped approval-unread
+  [[ $question == "Send screen content to Claude Code?" ]] || stopped unexpected-question
+  printf '%s. %s\n' "$repair" "$question"
+  if [[ $repair == fault ]]; then
+    # A held approval reopens capture for the answer (Session.captureWanted).
+    # Remove just this world's voice source, leaving discovery and playback
+    # alive. Audio.snapshot reports device-lost, a stopped fault, when the
+    # selected source disappears from the monitor's list.
+    selftest_wait 10 ready devices_voice_feed_state || stopped approval-capture-not-open
+    source_id="$(selftest_repair_source)" || stopped voice-feed-unreadable
+    [[ $source_id =~ ^[1-9][0-9]*$ ]] || stopped voice-feed-absent
+    "${shell_env[@]}" pw-cli destroy "$source_id" || stopped voice-feed-removal-failed
+    selftest_wait 5 absent selftest_repair_source || stopped voice-feed-still-present "id=$source_id reading=$reading"
+    printf 'fault. Removed the virtual microphone while the question was open.\n'
+    return
+  fi
+  if [[ $repair == card ]]; then
+    selftest_repair_hover
+    answer=No
+  fi
+  # Let the same draw guard as --confirm key expire before the press.
+  sleep "$(python3 -c 'import sys; print(int(sys.argv[1])/1000)' "$draw_ms")"
+  click_item vgs:layer-glass vgs.jarvis Answer text "$answer" || stopped answer-not-clicked
+  printf '%s. Pressed %s.\n' "$repair" "$answer"
+}
+
+# The fault card's LinkText reports hoveredLink. Its whole text is the
+# link. Use the Agent Debug scene's own popup coordinates and draft readers.
+selftest_repair_fault() {
+  local box x y
+  source "$source_repo/scripts/shots/scenes/agent-debug.sh"
+  selftest_wait 5 1 ipc smoke layerItemsWith vgs.jarvis LinkText text 'Send to agent' || stopped fault-link-absent
+  box="$(control_box vgs:layer-glass vgs.jarvis LinkText text 'Send to agent')" || stopped fault-link-unread
+  read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(round(x+w/2),round(y+h/2))' "$box") ||
+    stopped fault-link-absent
+  hover "$x" "$y" || stopped fault-link-unreachable
+  selftest_wait 5 1 ipc smoke layerItemsWith vgs.jarvis LinkText hoveredLink true || stopped fault-link-not-hovered
+  click "$x" "$y" || stopped fault-link-not-clicked
+  selftest_wait 5 1 window_count 'Agent Debug' || stopped diagnose-not-open
+  selftest_wait 5 '""' agent_debug_draft_agent || stopped draft-not-empty
+  [[ $(agent_debug_draft_run) == '[False]' ]] || stopped run-enabled-before-choice
+  click_item 'window:Agent Debug' window vgs.agent-debug Select "" || stopped agent-list-not-clicked
+  selftest_wait 5 True agent_debug_draft_list_open || stopped agent-list-not-open
+  agent_debug_draft_choose 'Claude Code' || stopped agent-not-chosen
+  selftest_wait 5 '"Claude Code"' agent_debug_draft_agent || stopped agent-not-saved
+  selftest_wait 5 '[True]' agent_debug_draft_run || stopped run-not-enabled
+  selftest_repair_picture || stopped picture-failed
+  click_item 'window:Agent Debug' window vgs.agent-debug Button Run || stopped run-not-clicked
+  selftest_wait 5 0 window_count 'Agent Debug' || stopped diagnose-not-closed
+  selftest_wait 5 ready selftest_repair_launch || stopped diagnosis-not-launched
+  printf 'fault. Send to agent opened Diagnose. Choosing Claude Code enabled Run. The terminal stand-in received the same fault.\n'
+}
+
+selftest_repair_launch() {
+  python3 - "$tui_record" "$tui_refused" "$fault" <<'PY'
+import pathlib, sys
+argv, refused = map(pathlib.Path, sys.argv[1:3])
+if argv.is_file() and "vgs.agent-debug tui/diagnose.sh" in refused.read_text():
+    args = argv.read_text().splitlines()
+    for i, arg in enumerate(args):
+        if arg == "tui/diagnose.sh" and args[i+1:i+4] == ["claude", "jarvis", sys.argv[3]]:
+            print("ready")
+            break
+PY
+}
+
+# Read the original audit, which alone gives the delivered image's byte
+# count. Keep only the facts the repair needs in the suite record.
+selftest_repair_result() {
+  python3 - "$1" "$2" "$3" "$4" "$5" "$6" "$shim/claude-line-bytes.json" <<'PY'
+import json, pathlib, re, sys
+name, scratch, path, audit, word, kept, counts = sys.argv[1:]
+turn = json.load(open(scratch))
+record = {key: turn[key] for key in ("input", "heard", "sentences", "phases", "audio", "end", "passed")}
+rows = [json.loads(line) for file in pathlib.Path(audit).iterdir() for line in file.read_text().splitlines()]
+screens = [r for r in rows if r.get("tool") == "vision.screen" and r["outcome"] == "completed"]
+captures = [r["capture"] for r in screens]
+decisions = [r["decision"] for r in rows if r.get("tool") == "release" and r["confirmed"] == "physical"]
+answer = " ".join(s["text"] for s in record["sentences"])
+heard = record["heard"] or ""
+fault = record["end"]["fault"]
+audio = record["audio"]
+if name == "fault" and fault and fault.startswith('device-lost target="vgs-smoke-voice" '):
+    # The launch check compares the full cause. Only the audit key belongs
+    # in the result, without the device inventory in Audio.lost().
+    record["end"]["fault"] = fault = "device-lost"
+if not all(re.fullmatch(r"[a-zA-Z0-9 ,.!?'’:=\-]*", value) for value in (heard, answer, fault or "")):
+    sys.exit("selftest=unsafe-repair-text")
+print(f'{name}. Heard "{heard}". Answer "{answer}". First audio {audio["firstMs"]} ms. Longest gap {audio["longestGapMs"]} ms.')
+if fault:
+    print(f"{name}. Fault {fault}")
+passed = kept == "true" and bool(heard.strip())
+result = {"case": name, "decisions": decisions, "captures": captures}
+if name == "screen":
+    if not pathlib.Path(counts).is_file():
+        sys.exit("selftest=screen-line-unread")
+    reading = json.load(open(counts))
+    longest = max(reading["longest"], reading["tail"])
+    result["longestLineBytes"] = longest
+    result["longestCompleteLineBytes"] = reading["longest"]
+    result["unterminatedBytes"] = reading["tail"]
+    print(f'screen. Longest Claude Code stdout line {longest} bytes. Unfinished tail {reading["tail"]} bytes.')
+    if longest <= 1048576:
+        print("selftest=screen-line-too-short")
+    result["word"] = word
+    print(f"screen. The word was {word}.")
+    for image in captures:
+        print(f'screen. {image["width"]}x{image["height"]}, scale {image["scale"]}, {image["bytes"]} bytes.')
+    # Ignore a spoken preamble. A working tone or preamble cannot supply
+    # the sound for the last caption. Use selftest_audio's reply threshold.
+    sentences = record["sentences"]
+    spoken = next(([start, end] for start, end in audio["sounds"]
+                   if sentences and start >= sentences[-1]["ms"] and end - start >= 200), None)
+    result["replySound"] = spoken
+    if spoken:
+        print(f"screen. Final caption at {sentences[-1]['ms']} ms. Speaker interval {spoken[0]} to {spoken[1]} ms.")
+    passed = (passed and record["passed"] and decisions == ["send"] and len(captures) == 1
+              and (captures[0]["width"], captures[0]["height"], captures[0]["scale"]) == (2880, 1800, 2)
+              and captures[0]["bytes"] > 1048576 and reading["longest"] > 1048576 and spoken
+              and re.findall(r"[a-z]+", answer.lower())[-1:] == [word.lower()])
+elif name == "card":
+    # ChainedEngine.settle records the decision with effect=external.
+    # ToolBridge.deliverReleased records the transfer with effect=null.
+    # The external sends around them release the spoken preamble and reply.
+    # ChainedEngine.line calls transfer for each feedback sentence (1237);
+    # ChainedEngine.say transfers each answer sentence to speech (1187).
+    # Audit redacts labels on all three paths.
+    releases = [r for r in rows if r.get("kind") == "release" and len(screens) == 1
+                and (r["gen"], r["op"]) == (screens[0]["gen"], screens[0]["op"])]
+    asked = next((i for i, r in enumerate(releases)
+                  if (r["decision"], r["effect"], r["outcome"]) == ("ask", "external", "completed")), None)
+    after = [] if asked is None else releases[asked + 1:]
+    result["decisions"] = [r["decision"] for r in after]
+    withheld = [r for r in after if r["decision"] == "withhold"]
+    result["withheldEffects"] = [r["effect"] for r in withheld]
+    print(f'card. Releases after the question {result["decisions"]}.')
+    passed = (passed and record["passed"] and not decisions
+              and result["withheldEffects"] == ["external", None]
+              and all((r["confirmed"], r["outcome"]) == ("none", "pending") for r in withheld)
+              and not any(r["decision"] == "send" and r["effect"] is None for r in releases))
+else:
+    passed = (passed and record["end"]["kind"] == "fault" and fault == "device-lost"
+              and any(r.get("kind") == "fault" and r["cause"] == "session=device-lost"
+                      and r["action"] == "stopped" for r in rows))
+result["passed"] = passed
+record["repair"] = result
+with open(path + ".next", "w") as file:
+    json.dump(record, file, indent=2, ensure_ascii=False)
+    file.write("\n")
+pathlib.Path(path + ".next").replace(path)
+if passed:
+    print(f"{name} PASS")
+sys.exit(not passed)
+PY
+}
+
 # selftest_suite CASE: run one or every case as child self-tests.
 selftest_suite() { # NAME
   local suite_name="$1" dir="$out" case_file name source status verdict record matched=0 differ=0 not_run=0 failed=0 total=0 seen=0
@@ -1236,6 +1627,7 @@ argv=("$@")
 input_kind=""
 input_value=""
 suite_name=""
+repair=""
 cold_count=0
 brain=""
 model=""
@@ -1268,7 +1660,7 @@ selftest_voxtype_models_kept() {
 # shell's log, which holds the service's keyed causes, is shown when there
 # is one.
 stopped() {
-  [[ -z ${instance_log:-} ]] || { echo "--- instance log tail"; tail -n 25 -- "$instance_log" || true; }
+  [[ -n ${repair:-} || -z ${instance_log:-} ]] || { echo "--- instance log tail"; tail -n 25 -- "$instance_log" || true; }
   local model_status=0
   selftest_voxtype_models_kept || model_status=$?
   [[ $model_status -ne 2 ]] || printf 'selftest: the voxtype models folder could not be read during the run: %s\n' "$voxtype_models"
@@ -1279,6 +1671,7 @@ stopped() {
 # and print setup, voice, daemon, gate and causes before teardown.
 stopped_gate() {
   local context gate detail answer
+  [[ -z ${repair:-} ]] || stopped "$@"
   answer="$(ipc smoke readInstance service vgs.jarvis setupAnswer)" || answer=null
   context="$(ipc smoke jarvisProcess | selftest_gate_context "$answer")" || context='gate=none
 selftest: setup=null setupVoice=null daemon=null gate={"kind":"none"} causes=null'
@@ -1319,7 +1712,13 @@ selftest_finish() {
   if [[ -s $auth_log ]]; then kept=false; printf 'selftest: an authentication stand-in was reached: %s\n' "$auth_log"; sed 's/^/        /' -- "$auth_log"; fi
   [[ $failures -eq 0 ]] || { kept=false; printf 'selftest: %s sandbox check(s) failed above\n' "$failures"; }
   mkdir -p -- "$(dirname -- "$out")"
-  verdict="$(selftest_record "${@:5:12}" "$mailbox" "$end" "$kept" "$brain_text" "$audio_json" "$dictation_json" "$sidecar_json" "$satellite_json")" || stopped record-not-written
+  local record_file="$out"
+  [[ -z ${repair:-} ]] || record_file="$sandbox/repair-turn.json"
+  verdict="$(selftest_record "$5" "$6" "$record_file" "${@:8:9}" "$mailbox" "$end" "$kept" "$brain_text" "$audio_json" "$dictation_json" "$sidecar_json" "$satellite_json")" || stopped record-not-written
+  if [[ -n ${repair:-} ]]; then
+    verdict=failed
+    if selftest_repair_result "$repair" "$record_file" "$out" "$6" "${word:-}" "$kept"; then verdict=passed; fi
+  fi
   printf 'selftest=%s record=%s\n' "$end" "$out"
   [[ $verdict == passed ]] || exit 1
   exit 0
@@ -1332,6 +1731,9 @@ while [[ $# -gt 0 ]]; do
     --suite)
       [[ $# -ge 2 && -n $2 ]] || refuse "argument=--suite value=${2-}"
       suite_name="$2"; shift 2 ;;
+    --repair)
+      [[ $# -ge 2 && $2 =~ ^(screen|card|fault)$ ]] || refuse "argument=--repair"
+      repair="$2"; shift 2 ;;
     --wav|--tts|--type)
       [[ $# -ge 2 && -n $2 ]] || refuse "argument=$1 value=${2-}"
       [[ -z $input_kind ]] || refuse "argument=$1 reason=one-input"
@@ -1358,7 +1760,20 @@ case $voice in
   local|elevenlabs) hears_here=true ;;
   *) hears_here=false ;;
 esac
-if [[ -n $suite_name ]]; then
+if [[ $suite_name == repairs || $suite_name == repairs-screen || -n $repair ]]; then
+  [[ $voice == local && -n $brain && -z $home_source && -z $voices_dir &&
+     $cloned == false && $satellite == false && $confirm_seen == false && $cold_count == 0 ]] ||
+    refuse "argument=--suite reason=repairs-needs-local-voice-and-claude"
+  if [[ -n $repair ]]; then
+    [[ -z $suite_name && -z $input_kind && -n $out ]] || refuse "argument=--repair reason=case-input"
+    input_kind=tts
+    input_value="$(selftest_repair_words "$repair")"
+    model=claude-haiku-4-5
+    if [[ $repair == screen ]]; then model=claude-opus-5-5; fi
+  else
+    [[ -z $input_kind && -z ${VGSHELL_WORLD_ROOT:-} ]] || refuse "argument=--suite reason=repairs-needs-separate-worlds"
+  fi
+elif [[ -n $suite_name ]]; then
   [[ -z $input_kind ]] || refuse "argument=--suite reason=exclusive-with-input"
   ((cold_count == 0)) || refuse "argument=--suite reason=exclusive-with-cold"
   [[ $confirm_seen == false ]] || refuse "argument=--suite reason=exclusive-with-confirm"
@@ -1526,6 +1941,15 @@ if [[ $hears_here == true ]]; then
   voxtype_models_sum="$(selftest_tree_sum "$voxtype_models")" || unavailable input-missing name=VOXTYPE_MODELS
 fi
 
+if [[ -n $repair || $suite_name == repairs || $suite_name == repairs-screen ]]; then
+  [[ $brain_kind == cli && $brain_provider == claude && $brain_first == CLAUDE_CONFIG_DIR ]] ||
+    refuse "argument=--brain reason=repairs-needs-claude"
+  if [[ -n $suite_name ]]; then
+    selftest_repairs
+    exit $?
+  fi
+fi
+
 # No process this run starts may open an amdgpu node, so the run goes on
 # only where none is visible: scripts/smoke/gpu-fence.sh.
 if [[ -n $suite_name ]]; then
@@ -1536,6 +1960,11 @@ selftest_gpu_fence
 
 # shellcheck disable=SC2034 # the harness sourced below reads both
 keep=false timeout_s=60
+if [[ -n $repair ]]; then
+  [[ -n ${VGSHELL_WORLD_ROOT:-} && ${CLAUDE_CONFIG_DIR:-} == "$brain_second" ]] || stopped account-not-bound
+  # shellcheck disable=SC2034 # harness.sh reads the logical size and scale
+  shell_output_size=1440x900 shell_output_scale=2
+fi
 source "$repo/scripts/smoke/harness.sh"
 # The harness's host PATH links no command from the caller's home, where a
 # sign-in brain's program usually lives:
@@ -1543,11 +1972,15 @@ source "$repo/scripts/smoke/harness.sh"
 # shell's PATH, names the selected program by the command the adapters run.
 # The link names the install's own path, not its resolved target: npm's
 # codex executable links to codex.js.
-[[ -z $brain_program ]] || ln -s -- "$brain_program" "$shim/$brain_provider" || stopped brain-program-not-linked
+if [[ $repair == screen ]]; then
+  selftest_repair_claude
+else
+  [[ -z $brain_program ]] || ln -s -- "$brain_program" "$shim/$brain_provider" || stopped brain-program-not-linked
+fi
 # From here $repo is the sandbox's copy and $source_repo the checkout.
 plugin="$source_repo/shell/plugins/vgs.jarvis"
 draw_ms=0
-if [[ $confirm == key ]]; then draw_ms="$(selftest_draw_ms "$source_repo")" || stopped draw-guard-unread; fi
+if [[ $confirm == key || -n $repair ]]; then draw_ms="$(selftest_draw_ms "$source_repo")" || stopped draw-guard-unread; fi
 
 if [[ $input_kind == tts ]]; then
   wav="$sandbox/selftest-input.wav"
@@ -1668,13 +2101,15 @@ fi
 # The settings Jarvis starts with, written while it is still disabled.
 # Speech plays to a null sink and never into the feed, and the microphone is
 # the feed's source by name, whatever WirePlumber's defaults are.
-settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" <<'PY'
+settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" "$repair" <<'PY'
 import json, sys
-path, brain, microphone, home, voice, voice_account, cloned, model, satellite = sys.argv[1:]
+path, brain, microphone, home, voice, voice_account, cloned, model, satellite, repair = sys.argv[1:]
 config = json.load(open(path))
 row = {"holdToTalk": False, "brain": brain, "voiceProvider": voice, "microphone": microphone, "speaker": "vgs-smoke-speakers"}
 if model:
     row["model"] = model
+if repair == "screen":
+    row["effort"] = "low"
 if cloned == "true":
     row["clonedVoice"] = True
 if voice_account:
@@ -1699,11 +2134,35 @@ if [[ $hears_here == true ]]; then
   devices_voice_feed_default || stopped no-voice-feed default-failed
   selftest_wait 10 "$devices_voice_feed_source" devices_voice_feed_default_source || stopped no-voice-feed "default=$reading"
 fi
+if [[ -n $repair ]]; then
+  : >"$sandbox/selftest-brain.jsonl"
+  if [[ $repair == screen ]]; then selftest_repair_wallpaper; fi
+  selftest_repair_account
+fi
 start_shell "$repo" "$sandbox/selftest-shell.log" bar "${account_word[@]}" "VGS_JARVIS_TRACE=$sandbox/selftest-brain.jsonl" || stopped shell-not-started
+if [[ -n $repair ]]; then exec {repair_account_fd}<&-; fi
 # The owner's microphone, speakers and buses stay out of reach: the guard
 # reads the shell every Jarvis process descends from.
 guard="$(devices_guard "$shell_qs_pid")" || stopped device-guard unreadable
 [[ $guard == inside ]] || stopped device-guard "$guard"
+
+if [[ $repair == screen ]]; then
+  [[ $(ipc shell setPluginEnabled vgs.themes true) == ok ]] || stopped themes-not-enabled
+  selftest_wait 20 "$home/.config/vgshell/backgrounds/repair.png ready" background_image_on "$screen_name" ||
+    stopped wallpaper-not-drawn
+  selftest_wait 10 '2880x1800 scale=2' mode_scale_of "$screen_name" || stopped output-mode-wrong
+elif [[ $repair == fault ]]; then
+  [[ $(ipc shell setPluginEnabled vgs.agent-debug true) == ok ]] || stopped agent-debug-not-enabled
+  selftest_wait 10 True record_exists vgs.agent-debug || stopped agent-debug-not-ready
+fi
+if [[ -n $repair ]]; then
+  # The welcome sits above the wallpaper until the nested compositor's
+  # consent step finishes. As in sandbox-shots.sh, connect only in this world.
+  selftest_wait 10 true ipc smoke noticeFocused || stopped welcome-not-focused
+  hypr_consent_connect "the repair sandbox answers Hyprland consent"
+  selftest_wait 10 '"seen"' lent notices.welcome.state || stopped welcome-not-seen
+  selftest_wait 10 0 layer_count vgs:notice || stopped welcome-still-open
+fi
 
 # Enabled as a user enables it, so the core places its widget in the bar.
 reply="$(ipc shell setPluginEnabled vgs.jarvis true)" || reply=unread
@@ -1744,11 +2203,16 @@ record_value="$input_value"
 selftest_open "$input_kind" "$input_value" "${wav:-}" "$input_tail"
 
 turn=waiting
+answered=false
 turn_until=$((SECONDS + 300))
 while ((SECONDS < turn_until)); do
   turn="$(ipc smoke jarvisTrace | selftest_turn)" || turn=unread
   selftest_dictation_sample "$(( $(now_ms) - input_started_ms ))" "$selftest_dictation_daemon" "$selftest_dictation_recordings" "$selftest_dictation_unread"
   [[ $turn != ended=* ]] || break
+  if [[ $turn == confirming && -n $repair && $answered == false ]]; then
+    selftest_repair_permission
+    answered=true
+  fi
   if [[ $turn == confirming && $confirm == key ]]; then
     request="$(ipc smoke jarvisProcess | selftest_shown)" || request=none
     selftest_confirm "$draw_ms" "$(now_ms)" "$request"
@@ -1757,6 +2221,11 @@ while ((SECONDS < turn_until)); do
 done
 phase="$(traced phase)" || phase=unread
 fault="$(ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.load(sys.stdin)["status"].get("detail"); print(d["state"]["fault"].get("reason", "") if d else "")')" || fault=unread
+if [[ $repair == screen ]]; then
+  selftest_repair_picture || stopped picture-failed
+elif [[ $repair == fault && $turn == ended=error ]]; then
+  selftest_repair_fault
+fi
 # Close through Talk so the record ends after capture teardown.
 ipc smoke invokeInstance service vgs.jarvis intent talk-down >/dev/null || stopped talk-not-sent
 ipc smoke invokeInstance service vgs.jarvis intent talk-up >/dev/null || stopped talk-not-sent

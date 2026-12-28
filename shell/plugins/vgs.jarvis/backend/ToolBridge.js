@@ -258,18 +258,20 @@ function create({ router, state, audit, directory, release, answered = () => {},
         // The router labels an image as its text, so one decision covers both.
         const pictured = answer.image === undefined ? null : Policy.release(answer.image.item, entry.recipients, grants);
         if (pictured !== null && pictured.kind !== released.kind) throw new Error("jarvis: bridge=image-release");
-        const image = pictured === null ? null : pictured.kind === "send"
+        // prepare() already asked the conversation owner. A missing screen
+        // grant means No. A policy block returns withhold and keeps its marker.
+        const declinedScreen = released.kind === "ask" && released.needed.includes("screen");
+        const text = declinedScreen ? "The user chose not to share the screen." : released.content.toString();
+        const image = pictured === null || declinedScreen ? null : pictured.kind === "send"
             ? { kind: "image", data: pictured.content.toString("base64"), mimeType: answer.image.type }
             : { kind: "marker", text: pictured.content };
         const recipients = [entry.recipients.brain, ...entry.recipients.speech].map(recipient => recipient.provider);
-        // prepare() already asked the conversation owner. Missing grants now
-        // mean the user declined, so this transfer records withholding.
         const decision = released.kind === "ask" ? "withhold" : released.kind;
         const admitted = audit.before({ kind: "release", gen: value.gen, op: value.op, tool: "release",
             args: { labels: released.labels, recipients }, effect: null, decision,
             confirmed: "none", outcome: "pending" }, () => {
             if (released.kind === "send") sent(value, released.labels);
-            write(entry.connection, Mcp.content(entry.request, released.content.toString(), value.outcome !== "completed", image));
+            write(entry.connection, Mcp.content(entry.request, text, value.outcome !== "completed", image));
         });
         if (admitted.kind === "refuse")
             write(entry.connection, Mcp.content(entry.request, JSON.stringify({ kind: "refuse", reason: admitted.reason }), true));
