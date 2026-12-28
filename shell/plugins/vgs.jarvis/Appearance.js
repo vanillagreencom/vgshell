@@ -254,17 +254,31 @@ var TOKENS = {
         move: duration(280),
         moveEasing: easing("outCubic")
     },
-    // The state's name, on a deliberate hover over the orb's middle: the
-    // pointer rests `delay` milliseconds inside the `middle` square over
-    // the orb's centre, and the name fades in over `fade` on a small capsule
-    // below that square, inside the disc and clear of the pointer. The
-    // delay is a wait, not motion, so the motion scale leaves it.
-    name: {
-        middle: length(58),
-        paddingX: length(12),
-        paddingY: length(4),
-        delay: number(600, 0, 2000),
-        fade: duration(150)
+    // The card's lines: each fades in over `fade`; the plate itself shows
+    // and goes at once. A status that would last less than `settle`
+    // milliseconds never shows, so a turn's brief phases neither swap the
+    // words nor close and open the card. Jarvis's muted words stay `linger`
+    // after the answer ends, and Done stands `done` after a task that ends
+    // with no answer (the owner's table, VGS-2949). The three waits are
+    // time, not motion, so the motion scale leaves them.
+    lines: {
+        fade: duration(150),
+        settle: number(330, 0, 2000),
+        linger: number(3000, 0, 10000),
+        done: number(3000, 0, 10000)
+    },
+    // A held request's time left: a bar `bar` high at the card's edge
+    // nearest the orb, its remaining part in `fill` over `track`.
+    hold: {
+        bar: length(3),
+        track: color("alpha(#ffffff, 0.18)"),
+        fill: color("{palette.accent}")
+    },
+    // Skydive's mark after its task's name: an icon `icon` wide, `gap`
+    // from the name and from its word.
+    mark: {
+        icon: length(12),
+        gap: length(6)
     },
     state: states(),
     // The icon row's glyphs: at rest, under the pointer or pressed, and the
@@ -384,7 +398,8 @@ var TOKENS = {
     // moving up and the oldest of the three fading out.
     words: {
         lines: number(3, 1, 6),
-        step: duration(180),
+        // Three times the pace the owner first saw (VGS-2949).
+        step: duration(60),
         fade: duration(150),
         lift: duration(250),
         newest: share(1),
@@ -421,6 +436,9 @@ var LIGHT = {
             pressedFill: "alpha(#000000, 0.05)",
             ink: "#000000"
         }
+    },
+    hold: {
+        track: "alpha(#141518, 0.16)"
     },
     always: {
         border: "alpha(#141518, 0.55)",

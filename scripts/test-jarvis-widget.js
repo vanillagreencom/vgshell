@@ -270,12 +270,61 @@ function verify(view) {
     ]) assert.throws(() => view.view(values, null), error => pattern.test(error.message), label);
     verifyVoiceFaults(Session, view);
     verifyReplyCard(view);
+    verifyOverlayCard(view);
 }
 // The reply card under the J (VGS-2339): while Jarvis Voice is muted or the
 // orb is hidden, a fault in its plain words, or the newest row of the
 // current conversation when it is Jarvis's, as the words Jarvis speaks while
 // the voice speaks them; a new answer is a new key; the answer settles only
 // once the turn has finished, a running tool and a held request included.
+// The orb's card: one tagged choice per state, the bubble only drawing and
+// pacing it. Each row is one situation of the owner's table (VGS-2949).
+function verifyOverlayCard(view) {
+    const tool = { ...THINKING, action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+    const speaking = { playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } };
+    const hidden = { visibility: { kind: "hidden" } };
+    const fault = { title: "The AI model did not answer", action: "Talk to Jarvis again." };
+    const skydive = { name: "Filling the expense form", phase: "working", sharedWith: "OpenAI" };
+    const base = { held: false, fault: null, micMuted: false, inputLine: "", screenTask: null, heard: "", answer: "", done: false, consoleOpen: false };
+    const run = (regions, input = {}) => {
+        const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
+        return [card.kind, card.status, card.mark, card.body.kind, card.body.text];
+    };
+    const rows = [
+        ["idle: no card", {}, {}, ["none", "", "", "none", ""]],
+        ["listening", OPEN, {}, ["state", "Listening", "", "none", ""]],
+        ["his words while listening", OPEN, { heard: "what is on today" }, ["state", "Listening", "", "heard", "what is on today"]],
+        ["his words while thinking", { ...OPEN, ...THINKING }, { heard: "what is on today" }, ["state", "Thinking", "", "heard", "what is on today"]],
+        ["a task", { ...OPEN, ...tool }, {}, ["state", "Running a task", "", "none", ""]],
+        ["the permission question", OPEN, { held: true }, ["hold", "Permission needed", "", "question", ""]],
+        ["the permission question over the console", OPEN, { held: true, consoleOpen: true }, ["hold", "Permission needed", "", "question", ""]],
+        ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
+        ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
+        ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
+        ["a request while Skydive works keeps the mark", OPEN, { screenTask: skydive, held: true }, ["hold", "Permission needed", "OpenAI", "question", ""]],
+        ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Filling the expense form", "", "none", ""]],
+        ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Filling the expense form", "", "none", ""]],
+        ["the answer spoken", { ...OPEN, ...speaking }, {}, ["state", "Speaking", "", "none", ""]],
+        ["the answer muted", { ...OPEN, ...speaking }, { answer: "You have two meetings." }, ["state", "Speaking", "", "answer", "You have two meetings."]],
+        ["the answer replaces his words", { ...OPEN, ...speaking }, { answer: "Two.", heard: "how many" }, ["state", "Speaking", "", "answer", "Two."]],
+        ["done", OPEN, { done: true }, ["state", "Done", "", "none", ""]],
+        ["a fault", OPEN, { fault }, ["fault", fault.title, "", "action", fault.action]],
+        ["a fault with the orb hidden", { ...OPEN, ...hidden }, { fault }, ["fault", fault.title, "", "action", fault.action]],
+        ["the console shows a fault", OPEN, { fault, consoleOpen: true }, ["none", "", "", "none", ""]],
+        ["the console shows the conversation", OPEN, { consoleOpen: true, heard: "hello" }, ["none", "", "", "none", ""]],
+        ["a hidden orb shows no state", { ...OPEN, ...hidden }, { heard: "hello" }, ["none", "", "", "none", ""]],
+        ["the microphone muted", OPEN, { micMuted: true }, ["state", "Microphone muted", "", "none", ""]],
+        ["the microphone hears nothing", OPEN, { inputLine: "No sound from the microphone." }, ["state", "Listening", "", "input", "No sound from the microphone."]],
+        ["waiting for Jarvis main", { ...OPEN, forwardWait: { kind: "waiting" } }, {}, ["state", view.FORWARD_WAIT_TEXT, "", "none", ""]],
+    ];
+    for (const [label, regions, input, expected] of rows) assert.deepEqual(run(regions, input), expected, label);
+    assert.equal(view.overlayCard({ ...base, state: null }).kind, "none", "no state: no card");
+    const turn = copy(view.overlayCard({ ...base, state: detail(OPEN).state }));
+    const thinking = copy(view.overlayCard({ ...base, state: detail({ ...OPEN, ...THINKING }).state }));
+    assert.equal(turn.key, thinking.key, "one turn keeps one key across its states");
+    assert.deepEqual([turn.settled, thinking.settled], [true, false], "a thinking turn is not settled");
+}
+
 function verifyReplyCard(view) {
     const row = (role, at, session = "1:0") => ({ gen: 1, role, text: role + " " + at, stage: "final", at, session });
     const log = [row("user", 10), row("assistant", 20)];
@@ -290,17 +339,20 @@ function verifyReplyCard(view) {
     // The judge runs in its library's own context; compare plain copies.
     const card = (regions, rows = log, session = "1:0", caption = null) => copy(view.replyCard(rows, detail(regions).state, session, caption, null));
     const answer = (settled = true, mode = "answer") => ({ key: "1:20", answer: { gen: 1, at: 20 }, mode, fault: null, settled });
+    // The orb's own card shows Jarvis's words while the orb shows, so the
+    // card under the J shows only while the orb is hidden.
+    const quiet = { ...muted, ...hidden };
     assert.equal(card({}), null, "voice on and orb shown: no card");
-    assert.deepEqual(card(muted), answer(), "muted: the newest answer");
+    assert.equal(card(muted), null, "muted with the orb shown: the orb's card holds the words");
     assert.deepEqual(card(hidden), answer(), "orb hidden: the newest answer");
-    assert.deepEqual(card({ ...muted, ...hidden }), card(muted), "muted and hidden: the same card");
-    assert.equal(card(muted, [row("assistant", 5), row("user", 30)]), null, "the user's words after an answer show no card");
-    assert.equal(card(muted, log, "2:0"), null, "another conversation's rows show no card");
-    assert.equal(card(muted, null), null, "no conversation log shows no card");
-    assert.equal(card(muted, log.concat([row("assistant", 40)])).key, "1:40", "a newer answer replaces the card");
+    assert.deepEqual(card(quiet), card(hidden), "muted and hidden: the same card");
+    assert.equal(card(quiet, [row("assistant", 5), row("user", 30)]), null, "the user's words after an answer show no card");
+    assert.equal(card(quiet, log, "2:0"), null, "another conversation's rows show no card");
+    assert.equal(card(quiet, null), null, "no conversation log shows no card");
+    assert.equal(card(quiet, log.concat([row("assistant", 40)])).key, "1:40", "a newer answer replaces the card");
     assert.deepEqual(card({ ...hidden, ...speaking }, log, "1:0", spoken), answer(false, "follow"),
         "the orb hidden and the voice speaking: the words as Jarvis speaks them, not settled");
-    assert.deepEqual(card({ ...muted, ...hidden, ...speaking }, log, "1:0", spoken), answer(false),
+    assert.deepEqual(card({ ...quiet, ...speaking }, log, "1:0", spoken), answer(false),
         "a muted voice speaks no words to follow: the answer, not settled");
     assert.deepEqual(card({ ...hidden, ...speaking }, log, "1:0", { ...spoken, gen: 2 }), answer(false),
         "another generation's caption is not this answer's words");
@@ -308,11 +360,11 @@ function verifyReplyCard(view) {
     // hold, then the final words of the same row: the card is never settled
     // until the turn ends, so its hold never starts and the final words show.
     for (const [label, waiting] of [["a running tool", tool], ["a held request", held], ["thinking again", THINKING]]) {
-        assert.deepEqual(card({ ...muted, ...waiting }), answer(false), label + " keeps the partial answer unsettled");
-        assert.deepEqual(card(muted), answer(), label + " ended: the same row settles and shows");
+        assert.deepEqual(card({ ...quiet, ...waiting }), answer(false), label + " keeps the partial answer unsettled");
+        assert.deepEqual(card(quiet), answer(), label + " ended: the same row settles and shows");
     }
     const prompt = "Delete draft.txt?\n/home/fixture/draft.txt";
-    const pending = { ...muted, ...held, approval: { ...held.approval, text: prompt } };
+    const pending = { ...quiet, ...held, approval: { ...held.approval, text: prompt } };
     assert.equal(card(pending, [row("user", 10), { ...row("assistant", 20), text: prompt.replace("\n", " ") }]), null,
         "the caption of the exact held question is shown only on its actionable card");
     assert.deepEqual(card(pending), answer(false), "unrelated muted words remain visible during a hold");
@@ -738,7 +790,7 @@ const controls = [
     ["menu accepts missing source", 'micMuted === null ? "Connect a microphone or choose one in Sound" : ""', '""'],
     ["prompt loses file path", 'path: filePrompt && lines.length > 1 ? lines[1] : ""', 'path: ""'],
     ["report hint shape unchecked", 'if (value.hint !== undefined && typeof value.hint !== "string") refuse(name, value);', ''],
-    ["reply card while the voice is on and the orb shows", 'if (!muted && state.visibility.kind !== "hidden") return null;', ''],
+    ["reply card while the orb shows", 'if (state.visibility.kind !== "hidden") return null;', ''],
     ["reply card for another conversation", 'return row.session === session;', 'return true;'],
     ["reply card for the user's words", 'if (last === null || last.role !== "assistant") return null;', 'if (last === null) return null;'],
     ["reply card keeps the first answer", 'return { key: last.gen + ":" + last.at,', 'return { key: String(last.gen),'],
@@ -847,7 +899,9 @@ function approvalFrames(source, service = serviceSource) {
     root.overlay = { x: 16, y: 16, width: 400, height: 300 };
     const approvalText = { x: 0, y: 0, width: 360, height: 40, implicitHeight: 40 };
     Object.defineProperty(approvalText, "text", { get: () => root.hold?.text ?? "" });
-    const ctx = vm.createContext({ root, approvalText });
+    // The card draws whole while a request holds (Bubble's textCard).
+    const textCard = { opacity: 1 };
+    const ctx = vm.createContext({ root, approvalText, textCard });
     const evaluate = text => vm.runInContext("(function() { with(root) { return (" + text + "); } })", ctx);
     // The shipped bindings, evaluated like the callbacks, so a frame gates
     // on the column Bubble itself calls whole and the request's
