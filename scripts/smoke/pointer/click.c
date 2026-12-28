@@ -3,10 +3,13 @@
  * nested compositor's and never the live session's: the helper connects to
  * the socket it is given and to nothing else.
  *
- *   click X Y WIDTH HEIGHT [move | right | middle | drag X2 Y2 [X3 Y3 ...] [hold] | wheel STEPS | swipe LENGTH]
+ *   click X Y WIDTH HEIGHT [still | move | right | middle | drag X2 Y2 [X3 Y3 ...] [hold] | wheel STEPS | swipe LENGTH]
  *
  * Moves the pointer to (X, Y) on a layout WIDTH by HEIGHT, presses and
- * releases the left button, and prints `clicked X Y`. With `move` it only
+ * releases the left button, and prints `clicked X Y`. With `still` it
+ * sends only the two button events at the current pointer position. X Y
+ * name the position the caller checked, without sending a motion that
+ * could repair stale pointer focus. With `move` it only
  * moves the pointer and prints `moved X Y`, so a row can hover an item.
  * With `right` it clicks the right button, as a context menu wants, and
  * with `middle` the middle button, as a bar widget's mute wants; each
@@ -103,6 +106,7 @@ static double swipe_share(double t) { return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - 
 int main(int argc, char **argv) {
     uint32_t x, y, width, height, xs[DRAG_POINTS], ys[DRAG_POINTS];
     int steps = 0, points = 0;
+    int still = argc == 6 && strcmp(argv[5], "still") == 0;
     int move_only = argc == 6 && strcmp(argv[5], "move") == 0;
     int right = argc == 6 && strcmp(argv[5], "right") == 0;
     int middle = argc == 6 && strcmp(argv[5], "middle") == 0;
@@ -115,9 +119,9 @@ int main(int argc, char **argv) {
     for (int at = 0; drag && at < coords / 2; at++, points++)
         if (!number(argv[6 + 2 * at], &xs[at]) || !number(argv[7 + 2 * at], &ys[at])) drag = 0;
     hold_drag = hold_drag && drag;
-    if ((argc != 5 && !move_only && !right && !middle && !drag && !wheel && !swipe) || !number(argv[1], &x) || !number(argv[2], &y) || !number(argv[3], &width) || !number(argv[4], &height) || width == 0 || height == 0
+    if ((argc != 5 && !still && !move_only && !right && !middle && !drag && !wheel && !swipe) || !number(argv[1], &x) || !number(argv[2], &y) || !number(argv[3], &width) || !number(argv[4], &height) || width == 0 || height == 0
         || (wheel && !steps_of(argv[6], 100, &steps)) || (swipe && !steps_of(argv[6], 2000, &steps))) {
-        fprintf(stderr, "click: refused: usage=X Y WIDTH HEIGHT [move | right | middle | drag X2 Y2 [X3 Y3 ...] [hold] | wheel STEPS | swipe LENGTH]\n");
+        fprintf(stderr, "click: refused: usage=X Y WIDTH HEIGHT [still | move | right | middle | drag X2 Y2 [X3 Y3 ...] [hold] | wheel STEPS | swipe LENGTH]\n");
         return 2;
     }
     uint32_t x2 = drag ? xs[points - 1] : 0, y2 = drag ? ys[points - 1] : 0;
@@ -135,8 +139,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     struct zwlr_virtual_pointer_v1 *pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager, seat);
-    zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), x, y, width, height);
-    zwlr_virtual_pointer_v1_frame(pointer);
+    if (!still) {
+        zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), x, y, width, height);
+        zwlr_virtual_pointer_v1_frame(pointer);
+    }
     wl_display_roundtrip(display);
     if (wheel) {
         zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);

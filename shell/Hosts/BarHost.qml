@@ -68,7 +68,13 @@ Item {
             property var submittedFrames: new Map()
             readonly property var frameWindow: contentItem.Window.window
             readonly property bool feedbackAvailable: PresentationFeedback.available
-            readonly property var candidates: observeItems()
+            // Item.transform is a list without a notify signal (Qt 6.12.1
+            // qquickitem.h). Reading it in a binding warns on every geometry
+            // change. Track the bindable inputs here and check the list in
+            // the change handler, before the new candidates can be published.
+            readonly property var candidateInputs: observeItems(true)
+            property var candidates: []
+            onCandidateInputsChanged: candidates = observeItems(false)
             readonly property string candidateKey: JSON.stringify(candidates)
             readonly property bool framePending: feedbackAvailable && candidates.length > 0 && !framePublished
             PresentationFeedback.enabled: framePending
@@ -78,9 +84,9 @@ Item {
             onCandidateKeyChanged: invalidateFrame()
             readonly property var covers: observeCovers()
             onCoversChanged: Layers.setBarCovers(observationHost, covers)
-            onVisibleChanged: invalidateFrame()
-            onBackingWindowVisibleChanged: invalidateFrame()
-            onScreenChanged: invalidateFrame()
+            onVisibleChanged: widgetSetChanged()
+            onBackingWindowVisibleChanged: widgetSetChanged()
+            onScreenChanged: widgetSetChanged()
             onFeedbackAvailableChanged: invalidateFrame()
             onFramePendingChanged: if (framePending) Qt.callLater(requestFrame)
             onFrameWindowChanged: {
@@ -125,8 +131,11 @@ Item {
             }
 
             function widgetSetChanged() {
-                const current = widgetRows().map(row => row.instance);
-                if (current.length === observedWidgets.length && current.every((item, i) => item === observedWidgets[i])) return;
+                // Plugins.built also changes on every unrelated surface open
+                // and close. Only a change to this bar's widgets feeds the
+                // presentation binding.
+                const current = mappedWidgetRows();
+                if (current.length === observedWidgets.length && current.every((row, i) => row.instance === observedWidgets[i].instance)) return;
                 observedWidgets = current;
                 invalidateFrame();
             }
@@ -134,12 +143,13 @@ Item {
             // Refuse a partial, faded, clipped or transformed indicator.
             // Read every ancestor's geometry in this binding as mapToItem
             // alone records no dependency (QsWindow reference above).
-            function whole(item, owner) {
+            function whole(item, owner, watching) {
                 if (item === null || item.width <= 0 || item.height <= 0) return false;
                 let owned = false;
                 for (let at = item; at !== null; at = at.parent) {
                     if (at === owner) owned = true;
-                    if (!at.visible || at.opacity !== 1 || at.scale !== 1 || at.rotation !== 0 || at.transform.length !== 0) return false;
+                    if (!at.visible || at.opacity !== 1 || at.scale !== 1 || at.rotation !== 0) return false;
+                    if (!watching && at.transform.length !== 0) return false;
                     const geometry = [at.x, at.y, at.width, at.height];
                     if (at.clip || at === contentItem) {
                         const p = item.mapToItem(at, 0, 0);
@@ -156,16 +166,20 @@ Item {
                 return false;
             }
 
-            function observeItems() {
+            function observeItems(watching) {
                 const transform = windowTransform;
                 const out = [];
-                for (const row of mappedWidgetRows()) {
+                // The screen can disappear before onScreenChanged replaces
+                // the observed widget set.
+                if (!screen || screen !== host.screen) return out;
+                for (const row of observedWidgets) {
                     const widget = row.instance;
+                    if (!(widget instanceof BarWidget) || widget.presentationKey === "") continue;
                     const item = widget.presentationItem;
-                    if (!(item instanceof BarItem) || !whole(item, widget) || widget.presentationKey === "") continue;
+                    if (!(item instanceof BarItem) || !whole(item, widget, watching)) continue;
                     const dot = item.stateDotItem;
                     out.push({ plugin: row.id, revision: row.revision, output: screen.name,
-                        key: widget.presentationKey, dot: dot !== null && whole(dot, item) ? item.stateDot : "" });
+                        key: widget.presentationKey, dot: dot !== null && whole(dot, item, watching) ? item.stateDot : "" });
                 }
                 return out;
             }
@@ -219,6 +233,42 @@ Item {
             Connections {
                 target: Plugins
                 function onBuiltChanged() { barWindow.widgetSetChanged(); }
+            }
+
+            // The widget owns its whole box, including nested controls.
+            // Check the bar's scrollers before the section they cover.
+            function pluginAt(item, point) {
+                if (!item || !item.visible || item.opacity === 0) return null;
+                if (item.clip || item instanceof BarWidget || item instanceof BarItem) {
+                    if (!item.contains(item.mapFromItem(null, point.x, point.y))) return null;
+                    if (item instanceof BarWidget) return item.moduleName || "none";
+                    if (item instanceof BarItem) return "none";
+                }
+                const children = item.children;
+                for (let i = children.length - 1; i >= 0; --i) {
+                    const plugin = pluginAt(children[i], point);
+                    if (plugin !== null) return plugin;
+                }
+                return null;
+            }
+
+            // Qt 6.12.1 QQuickDeliveryAgentPrivate::eventTargetsAppend visits
+            // the high-z sibling first. QQuickPointHandler::handleEventPoint
+            // takes a passive grab and leaves the press for the controls.
+            Item {
+                anchors.fill: parent
+                z: Number.MAX_VALUE
+                PointHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    acceptedButtons: Qt.LeftButton
+                    onActiveChanged: {
+                        if (!active) return;
+                        // The owner can compare presses that reach the bar
+                        // with summon host toggles. A drag, a workspace switch
+                        // or a tray action can leave a press without a toggle.
+                        console.info("bar: press plugin=" + (barWindow.pluginAt(slot.instance, point.scenePosition) || "none"));
+                    }
+                }
             }
 
             PluginSlot {

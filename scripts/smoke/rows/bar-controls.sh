@@ -604,8 +604,8 @@ print(" ".join(ids))'
   }
   # shown when ID's box lies whole in the shown part of its section, else
   # where it lies.
-  bc_shown() { # ID
-    ipc smoke barParticipationGeometry "$(bar_key)" | py_reply 'import json,sys
+  bc_shown() { # ID [HOST]
+    ipc smoke barParticipationGeometry "${2:-$(bar_key)}" | py_reply 'import json,sys
 for s in json.load(sys.stdin)["sections"]:
     for e in s["entries"]:
         if e["id"] != sys.argv[1]: continue
@@ -629,12 +629,21 @@ print("open " + " ".join(hosts) if hosts else "closed")' "$1"
 ids=sorted({r["id"] for k, rows in json.load(sys.stdin).items() if k in ("panel", "menu", "window", "overlay") for r in rows if r["id"] != sys.argv[1]})
 print(" ".join(ids) or "none")' "$1"
   }
+  # The tray grows as its drawer opens. Its arrow, rather than the
+  # changing extent of the whole widget, is the target (tray.sh).
+  bc_box() {
+    if [[ $1 == vgs.tray ]]; then
+      ipc smoke labelledGeometry "$(bar_key)" "$1" BarItem "Tray icons"
+    else
+      ipc smoke instanceGeometry "$(bar_key)" "$1"
+    fi
+  }
   # The press and release of a D px motion across ID, centred on its
   # centre, as `X Y X_END Y`, or why there is none: a motion the widget's
   # box cannot hold.
   bc_point() { # ID D
     local box
-    box="$(ipc smoke instanceGeometry "$(bar_key)" "$1")" || return 1
+    box="$(bc_box "$1")" || return 1
     python3 - "$box" "$2" <<'PYPOINT'
 import json, sys
 try:
@@ -651,6 +660,17 @@ PYPOINT
   bc_gesture() { # ID GESTURE
     local at
     if [[ $2 == top || $2 == bottom ]]; then bc_edge_click "$1" "$2"; return; fi
+    # In the left section the tray grows rightward. Hover can move the
+    # arrow under a held press, so wait for the drawer and read its new
+    # position before starting the measured motion.
+    if [[ $1 == vgs.tray ]]; then
+      local start="$failures"
+      at="$(bc_point "$1" 0)" || return 1
+      [[ $at =~ ^([0-9]+)\ ([0-9]+)\ [0-9]+\ [0-9]+$ ]] || return 1
+      hover "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || return 1
+      expect_poll "the tray drawer opens before the $2 px motion" 1 ipc smoke readInstance "$(bar_key)" "$1" revealProgress
+      [[ $start == "$failures" ]] || return 1
+    fi
     at="$(bc_point "$1" "$2")" || return 1
     [[ $at =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || { echo "bc_gesture: $1 $at" >&2; return 1; }
     drag "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
@@ -659,7 +679,7 @@ PYPOINT
   # of the bar, in the band above or below its button's face.
   bc_edge_click() { # ID top|bottom
     local box bar at
-    box="$(ipc smoke instanceGeometry "$(bar_key)" "$1")" || return 1
+    box="$(bc_box "$1")" || return 1
     bar="$(ipc smoke instanceGeometry "$(bar_key)" vgs.bar)" || return 1
     at="$(python3 - "$box" "$bar" "$2" <<'PYEDGE'
 import json, sys
@@ -722,6 +742,18 @@ PYEDGE
       bc_step "$bc_id" closed "a second still click on $bc_id closes it" || continue
     bc_close "$bc_id" || fail "closing $bc_id after its clicks failed"
     expect_poll "$bc_id is closed after its clicks" closed bc_state "$bc_id"
+  done
+  # An edge press and a small motion each hold the drawer past hover,
+  # then release it on a second press of the same kind (VGS-2908).
+  for bc_tray_gesture in bottom 6 12; do
+    for bc_tray_progress in 1 0; do
+      bc_tray_held=false
+      if [[ $bc_tray_progress == 1 ]]; then bc_tray_held=true; fi
+      bc_gesture vgs.tray "$bc_tray_gesture" || fail "the tray arrow $bc_tray_gesture gesture failed"
+      expect_poll "the tray arrow $bc_tray_gesture gesture sets held to $bc_tray_held" "$bc_tray_held" ipc smoke readInstance "$(bar_key)" vgs.tray held
+      rest_pointer || fail "the pointer leaves the tray arrow"
+      expect_poll "the tray drawer follows held=$bc_tray_held after $bc_tray_gesture" "$bc_tray_progress" ipc smoke readInstance "$(bar_key)" vgs.tray revealProgress
+    done
   done
   rest_pointer || fail "resting the pointer after the widget clicks failed"
   # A click that became a drag can save the bar; the fresh profile's file returns.
@@ -973,6 +1005,204 @@ x,y,pid=(int(a) for a in sys.argv[1:])
 boxes=[c["at"]+c["size"] for c in json.load(sys.stdin) if c["pid"]==pid and c["mapped"]]
 print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=y<boxes[0][1]+boxes[0][3])' "$offbar_release_x" "$offbar_far" "$other_pid"
   }
+  # VGS-2941. Read the two named outputs, including the bar reservation,
+  # rather than assuming a successful reload placed or turned either one.
+  bc_owner_layout() {
+    hypr -j monitors | py_reply 'import json,sys
+outputs={m["name"]:m for m in json.load(sys.stdin)}
+if set(outputs)!=set(sys.argv[1:]): print("unexpected outputs"); sys.exit()
+print(" ".join("%dx%d@%d,%d:%d:%g:%d" % (m["width"],m["height"],m["x"],m["y"],m["transform"],m["scale"],m["reserved"][1])
+               for m in (outputs[name] for name in sys.argv[1:])))' "$bc_first" "$bc_second"
+  }
+  bc_owner_bars() {
+    hypr -j layers | py_reply 'import json,sys
+layers=json.load(sys.stdin)
+print(" ".join("%dx%d@%d,%d" % (b["w"],b["h"],b["x"],b["y"]) for name in sys.argv[1:]
+               for level in layers[name]["levels"].values() for b in level if b["namespace"]=="vgs:bar"))' "$bc_first" "$bc_second"
+  }
+  bc_owner_clients() {
+    hypr -j clients | py_reply 'import json,sys
+clients={c["pid"]:c for c in json.load(sys.stdin) if c["mapped"] and c["visible"] and c["acceptsInput"] and not c["floating"]}
+print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if (c:=clients.get(int(pid))) is not None))' "$bc_under" "$other_pid"
+  }
+  bc_owner_cursor() { hypr -j cursorpos | py_reply 'import json,sys; p=json.load(sys.stdin); print(p["x"],p["y"])'; }
+  bc_owner_point() {
+    ipc smoke instanceGeometry "bar:$bc_first" "$1" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2))'
+  }
+  # The window host can log a stacking read before its decision. Require
+  # one decision of the right kind and its effect for each stationary press.
+  bc_owner_click() { # ID HOST summon|hide TRIAL X Y
+    local id="$1" host="$2" action="$3" before pattern label="trial $4 $1 $3" start="$failures"
+    pattern="summon host: toggle ${id/./\\.} (summon|hide|raise|refused|ignored) "
+    read_count before "the $id decision count before the press" log_lines "$pattern" || return 1
+    expect "$label: the cursor is still over the button" "$5 $6" bc_owner_cursor
+    [[ $start == "$failures" ]] || return 1
+    pointer_dispatch "$5" "$6" still || return 1
+    expect_poll "$label: one press reaches the bar" "$((before + 1))" log_lines "bar: press plugin=${id/./\\.}$"
+    expect_poll "$label: the press reaches exactly one toggle decision" "$((before + 1))" log_lines "$pattern"
+    [[ $start == "$failures" ]] || return 1
+    if [[ $action == summon ]]; then
+      expect_poll "$label: the surface presents a frame" drawn ipc smoke windowDrawn "$host" "$id"
+      if [[ $host == window ]]; then
+        expect_poll "$label: the window has the keyboard" true window_keyboard "$id"
+      fi
+    else
+      expect_poll "$label: the surface closes" closed bc_state "$id"
+    fi
+    expect "$label: the pointer stayed put" "$5 $6" bc_owner_cursor
+    expect_poll "$label: no other surface remains" none bc_others "$id"
+    expect "$label: the single decision stands" "$((before + 1))" log_lines "$pattern"
+    expect "$label: the decision was $action" "$4" log_lines "summon host: toggle ${id/./\\.} $action "
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_grabs() { ipc smoke windowActivationState | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["grabs"]==0 and not d["activationWaiting"])'; }
+  bc_owner_trials() {
+    local id host n address x y start="$failures"
+    expect_poll "the two tiled clients lie under the bars" "1452,660:2984x1640 12,40:1416x2508" bc_owner_clients
+    address="$(other_address)" || return 1
+    [[ $address == 0x* && $start == "$failures" ]] || return 1
+    # Ten clicks per icon. Jarvis toggles twice at the same point. A popup
+    # grab can dismiss the panel before another press reaches its button,
+    # so count only opens and dismiss each on the other output.
+    for id in vgs.jarvis vgs.clock vgs.notifications; do
+      host=panel
+      if [[ $id == vgs.jarvis ]]; then host=window; fi
+      for n in {1..10}; do
+        expect "trial $n $id: the owner's layout still holds" "$bc_layout" bc_owner_layout
+        expect "trial $n $id: the target starts closed" closed bc_state "$id"
+        expect_poll "trial $n $id: no earlier grab remains" True bc_owner_grabs
+        expect_poll "trial $n $id: the widget lies in the visible section" shown bc_shown "$id" "bar:$bc_first"
+        read -r x y < <(bc_owner_point "$id") || return 1
+        [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $start == "$failures" ]] || return 1
+        if [[ $pointer_at != "$x $y" ]]; then hover "$x" "$y" || return 1; fi
+        expect "trial $n $id: focus the client on the turned output" ok hypr dispatch "hl.dsp.focus({ window = \"address:$address\" })"
+        expect_poll "trial $n $id: the other window has focus" '["smoke.other", "Other window"]' active_window
+        expect_poll "trial $n $id: the other client has the keyboard" enter awk '/^keyboard / {last=$2} END {print last}' "$other_log"
+        [[ $start == "$failures" ]] || return 1
+        bc_owner_click "$id" "$host" summon "$n" "$x" "$y" || return 1
+        if [[ $host == window ]]; then
+          bc_owner_click "$id" "$host" hide "$n" "$x" "$y" || return 1
+          if [[ $n == 5 ]]; then break; fi
+        else
+          click 720 1200 || return 1
+          expect_poll "trial $n $id: the outside click dismisses the panel" closed bc_state "$id"
+          expect_poll "trial $n $id: the grab is released" True bc_owner_grabs
+          [[ $start == "$failures" ]] || return 1
+        fi
+      done
+      expect "$id: ten decisions for ten clicks" 10 log_lines "summon host: toggle ${id/./\\.} (summon|hide|raise|refused|ignored) "
+      [[ $start == "$failures" ]] || return 1
+    done
+    expect "the owner's thirty clicks give thirty press lines" 30 log_lines 'bar: press '
+    [[ $start == "$failures" ]]
+  }
+  # Count the left press even when the button never clicks. Hold at the
+  # starting point after a drag out and back, or through widget withdrawal.
+  bc_owner_hold() { # drag|withdraw X Y
+    local key="bar:$bc_first" pid input start="$failures"
+    local -a path=()
+    if [[ $1 == drag ]]; then path=("$(( $2 + 24 ))" "$3"); fi
+    coproc bc_held { pointer_dispatch "$2" "$3" drag "${path[@]}" "$2" "$3" hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
+    if [[ $1 == drag ]]; then
+      expect_poll "the Jarvis drag takes the press" true ipc smoke readInstance "$key" vgs.jarvis frameDragging
+    else
+      expect_poll "the Jarvis button received the press" true ipc smoke readDescendant "$key" vgs.jarvis BarItem pressed
+      expect "the held press starts no drag" false ipc smoke readInstance "$key" vgs.jarvis frameDragging
+      if [[ $start == "$failures" ]]; then
+        expect "withdraw Jarvis while pressed" ok ipc shell setPluginPlaced vgs.jarvis false
+        expect_poll "Jarvis leaves the bar before release" absent bc_shown vgs.jarvis "$key"
+      fi
+    fi
+    exec {input}>&-
+    wait "$pid" || return 1
+    pointer_at="$2 $3"
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_press_checks() {
+    local key="bar:$bc_first" x y start="$failures"
+    read -r x y < <(bc_owner_point vgs.jarvis) || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+    right_click "$x" "$y" || return 1
+    expect_poll "the right click opens the Jarvis menu" true ipc smoke readInstance "$key" vgs.jarvis frameMenuOpen
+    type_keys -k Escape || return 1
+    expect_poll "the Jarvis menu closes" false ipc smoke readInstance "$key" vgs.jarvis frameMenuOpen
+    expect_poll "the menu releases its grab" True bc_owner_grabs
+    wheel "$x" "$y" 1 || return 1
+    expect "right click and wheel add no press line" 30 log_lines 'bar: press '
+    # Between the left and centre sections of this 3008 px bar.
+    click 2200 634 || return 1
+    expect_poll "the gap reports one press without a plugin" 1 log_lines 'bar: press plugin=none$'
+    [[ $start == "$failures" ]] || return 1
+    bc_owner_hold drag "$x" "$y" || return 1
+    expect_poll "the Jarvis drag ends" false ipc smoke readInstance "$key" vgs.jarvis frameDragging
+    expect "the drag adds one Jarvis press" 11 log_lines 'bar: press plugin=vgs\.jarvis$'
+    [[ $start == "$failures" ]] || return 1
+    bc_owner_hold withdraw "$x" "$y" || return 1
+    expect "withdrawal adds one Jarvis press" 12 log_lines 'bar: press plugin=vgs\.jarvis$'
+    expect "the gap, drag and withdrawal add three lines" 33 log_lines 'bar: press '
+    expect "neither interrupted press toggles Jarvis" 10 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_setup() {
+    local turned="hl.monitor({ output = \"$bc_second\", mode = \"5120x2880@60\", position = \"0x0\", scale = 2, transform = 1 })"
+    local first_rule start="$failures"
+    first_rule="$(monitor_rule "$bc_first" 6016x3384 2 "" 1440x620)" || return 1
+    printf '%s\n' "$first_rule" "$turned" >>"$home/.config/hypr/hyprland.lua" || return 1
+    cat >>"$home/.config/hypr/hyprland.lua" <<'LUA' || return 1
+hl.config({
+  input = { follow_mouse = 2, mouse_refocus = false, follow_mouse_threshold = 0, focus_on_close = 0, off_window_axis_events = 1, left_handed = false },
+  misc = { mouse_move_focuses_monitor = false, focus_on_activate = false },
+  binds = { pass_mouse_when_bound = false },
+  general = { resize_on_border = true, extend_border_grab_area = 20, hover_icon_on_border = true, border_size = 2, gaps_in = 5, gaps_out = 10 },
+  cursor = { no_hardware_cursors = 1, warp_on_change_workspace = 0, no_warps = true, warp_back_after_non_mouse_input = false }
+})
+LUA
+    create_output "$bc_second" 5120x2880 || return 1
+    bc_output_owned=true
+    expect "the owner configuration reloads" '[]' hypr_reload_errors
+    expect "the turned output takes its own rule" ok hypr eval "$turned"
+    user_config_write python3 - "$fresh_settled" <<'PY' || return 1
+import json,sys
+cfg=json.load(open(sys.argv[1]))
+sections={"left":"workspaces tray agent-warden google-drive local-sync ai-usage",
+          "center":"clock sudo power",
+          "right":"sysmon traffic keyboard jarvis voice displays vpn tailscale bluetooth sound updates remote-desktop notifications"}
+cfg["bar"]={"id":"vgs.bar","layout":{side:[{"id":"vgs."+name} for name in ids.split()] for side,ids in sections.items()}}
+cfg["appearance"]={"windowAnimations":True,"windowGlow":True,"interfaceFont":"Noto Sans","controlRadius":0}
+print(json.dumps(cfg))
+PY
+    start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-owner.log" || return 1
+    expect_poll "the owner has no startup notice" 0 layer_count vgs:notice
+    expect_poll "both owner bars map" 2 bar_count
+    expect_poll "the owner's two bars and their positions" "$bc_layout" bc_owner_layout
+    expect_poll "both bars span their scaled outputs" "3008x28@1440,620 1440x28@0,0" bc_owner_bars
+    expect "the pointer follows independently of keyboard focus" 2 bc_owner_option input:follow_mouse int
+    expect "the cursor stays where the pointer left it" True bc_owner_option cursor:no_warps bool
+    expect "the window border takes resize presses" True bc_owner_option general:resize_on_border bool
+    [[ $start == "$failures" ]] || return 1
+    hover 720 1200 || return 1
+    expect "focus the turned output" ok hypr dispatch "hl.dsp.focus({ monitor = \"$bc_second\" })"
+    open_other "$sandbox/bar-owner-other.log" || return 1
+    expect "focus the first output" ok hypr dispatch "hl.dsp.focus({ monitor = \"$bc_first\" })"
+    open_toplevel "$sandbox/bar-owner-under.log" smoke.under under || return 1
+    bc_under="$toplevel_pid"
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_option() { hypr -j getoption "$1" | py_reply 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],"absent"))' "$2"; }
+  bc_owner_restore() {
+    local status=0
+    if [[ -n $bc_under ]]; then close_toplevel "$bc_under" "the first client exits" || status=1; fi
+    if [[ -n $other_pid ]]; then close_other "the turned client exits" || status=1; fi
+    if [[ -n $shell_pid ]]; then stop_shell || status=1; fi
+    hypr_lua_restore bar-owner || status=1
+    if [[ $bc_output_owned == true ]]; then create_output_remove "$bc_second" || status=1; fi
+    resume_run_base "the owner's layout ends"
+    smoke_row_abandon=(fresh_abandon)
+    user_config_restore "$fresh_settled" || status=1
+    return "$status"
+  }
   if open_other "$sandbox/bar-offbar-other.log"; then
     # The click reaches the window, but the notice keeps the keyboard.
     click "$offbar_release_x" "$offbar_far" || fail "the click on the window below the bar failed"
@@ -1000,6 +1230,16 @@ print(len(boxes)==1 and boxes[0][0]<=x<boxes[0][0]+boxes[0][2] and boxes[0][1]<=
     expect "the notice-free repeated drags write nothing" unchanged offbar_unchanged
     close_other "the native client exits after the notice-free drags"
     stop_shell
+    bc_first="$(first_name)" || return 1
+    bc_second=VGS-BAR-TURNED
+    bc_layout='6016x3384@1440,620:0:2:28 5120x2880@0,0:1:2:28'
+    bc_under="" bc_output_owned=false
+    hypr_lua_save bar-owner || return 1
+    suspend_run_base "the owner's outputs"
+    smoke_row_abandon=(bc_owner_restore)
+    if ! bc_owner_setup || ! bc_owner_trials; then fail "the owner's ten clicks per icon did not complete"
+    elif ! bc_owner_press_checks; then fail "the owner's extra press checks did not complete"; fi
+    bc_owner_restore || fail "the owner's two-output fixture did not restore"
   else
     fail "the client-focused drag phase could not prepare its copy"
   fi
