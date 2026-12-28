@@ -98,8 +98,8 @@ power_charge_mock_mode() { # DEVICE apply|unchanged|refuse
   esac
   power_charge_call "$1" org.freedesktop.DBus.Mock.AddMethod org.freedesktop.UPower.Device EnableChargeThreshold b '' "$code"
 }
-power_charge_mock_add() { # DEVICE SUPPORTED ENABLED END
-  power_charge_call "$1" org.freedesktop.DBus.Mock.AddProperties org.freedesktop.UPower.Device "{'ChargeThresholdSupported': <$2>, 'ChargeThresholdEnabled': <$3>, 'ChargeEndThreshold': <uint32 $4>}" || return
+power_charge_mock_limit() { # DEVICE SUPPORTED ENABLED END
+  power_charge_mock_set "$1" "{'ChargeThresholdSupported': <$2>, 'ChargeThresholdEnabled': <$3>, 'ChargeEndThreshold': <uint32 $4>}" || return
   power_charge_mock_mode "$1" apply
 }
 power_charge_mock_set() { # DEVICE PROPERTY_DICTIONARY
@@ -108,12 +108,17 @@ power_charge_mock_set() { # DEVICE PROPERTY_DICTIONARY
 power_charge_add_hid() {
   power_upower org.freedesktop.DBus.Mock.AddDischargingBattery mock_HID "Smoke HID Battery" 73.0 3600 || return
   power_charge_mock_set "$power_charge_hid" "{'PowerSupply': <false>}" || return
-  power_charge_mock_add "$power_charge_hid" true true 65
+  power_charge_mock_limit "$power_charge_hid" true true 65
 }
 power_charge_setup() {
+  local display=/org/freedesktop/UPower/devices/DisplayDevice
+  # python-dbusmock 0.39.0's upower template gives a battery all three charge
+  # limit properties and DisplayDevice only ChargeThresholdEnabled, and
+  # UpdateProperties refuses an absent name.
+  power_charge_call "$display" org.freedesktop.DBus.Mock.AddProperties org.freedesktop.UPower.Device "{'ChargeThresholdSupported': <false>, 'ChargeEndThreshold': <uint32 0>}" || return
   # Both traps advertise limits that differ from the actual system battery.
-  power_charge_mock_add "$power_charge_battery" true false 80 || return
-  power_charge_mock_add /org/freedesktop/UPower/devices/DisplayDevice true true 60
+  power_charge_mock_limit "$power_charge_battery" true false 80 || return
+  power_charge_mock_limit "$display" true true 60
 }
 power_charge_state() { ipc smoke statusValues vgs.power | py_reply 'import json,sys
 limit = json.load(sys.stdin).get("power", {}).get("chargeLimit", {})
