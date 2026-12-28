@@ -250,7 +250,9 @@ var TOKENS = {
         release: duration(250),
         // The open and the close, one move each: the overlay rises `rise`
         // into its place as it opens and sinks back as it closes, drawn
-        // whole on every frame, and hides at the end.
+        // whole on every frame, and hides at the end. The overlay caps the
+        // move at `layout.bottom`, the edge's gap, so it stays inside its
+        // layer (Bubble.qml `rise`).
         rise: length(28),
         move: duration(280),
         moveEasing: easing("outCubic")

@@ -61,11 +61,15 @@ Item {
     function drawnRadius(size) { return size / 2 - Math.round((1 - look.orb.reach) * size / 2); }
     // The orb's fixed centre in this layer: the normal orb's drawn radius
     // and the look's `layout.bottom` from the edge its place holds, moved
-    // the look's `orb.rise` toward that edge while it opens or closes. It
+    // `rise` toward that edge while it opens or closes. It
     // reads nothing else: no Minimize, card, capsule, request or console.
     readonly property real orbRadius: drawnRadius(look.orb.size)
     readonly property real restCentre: atTop ? look.layout.bottom + orbRadius : height - look.layout.bottom - orbRadius
-    readonly property real centreY: restCentre + (atTop ? -1 : 1) * (1 - rest) * look.orb.rise
+    readonly property real centreY: restCentre + (atTop ? -1 : 1) * (1 - rest) * rise
+    // The open's and the close's move toward the place's edge: the look's
+    // `orb.rise`, at most the edge's own gap (`layout.bottom`), so the
+    // overlay never leaves the layer and `overlayFits` holds on every frame.
+    readonly property real rise: Math.min(look.orb.rise, look.layout.bottom)
     // The console shows on this output: it shows the conversation then, so
     // the card keeps only a held request and a shared screen's line.
     readonly property var consoleBox: service === null ? null : service.consoleBox
@@ -106,7 +110,7 @@ Item {
     // Menu closes when the item it opened from hides.
     readonly property bool wanted: service !== null && screen !== null
         && service.bubbleWanted && service.callPlaced && (menuOpened || screen.name === service.focusedOutput)
-    // The open and the close: 1 at rest, 0 the look's `orb.rise` toward the
+    // The open and the close: 1 at rest, 0 `rise` toward the
     // place's edge. It follows `restTarget` over the look's `orb.move` and
     // `moveEasing`, from where it stood when the target changed, by the
     // frames drawn since that change. While it falls after a close the

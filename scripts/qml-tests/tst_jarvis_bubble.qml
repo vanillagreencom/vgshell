@@ -470,12 +470,13 @@ Item {
                     verify(bubble.visible, "the overlay draws through its move");
                     verify(opening ? lowered() <= last : lowered() >= last, "one move, one way: " + last + " to " + lowered());
                     compare(drawnOpacity(orbOf()), 1, (opening ? "the open" : "the close") + " draws the orb whole");
+                    verify(bubble.overlayFits, "the overlay stays inside its layer through the move: " + lowered());
                     last = lowered();
                     frames++;
                     verify(renderedFrame(bubble));
                 } while (opening ? bubble.rest < 1 : bubble.rest > 0);
                 verify(frames > 2, "the move takes frames: " + frames);
-                fuzzyCompare(lowered(), opening ? 0 : bubble.look.orb.rise, 0.001);
+                fuzzyCompare(lowered(), opening ? 0 : bubble.rise, 0.001);
                 compare(bubble.visible, opening, opening ? "the open overlay rests" : "the closed overlay hides");
                 compare(bubble.shown, opening, "the layer maps only a wanted or closing overlay");
             }
