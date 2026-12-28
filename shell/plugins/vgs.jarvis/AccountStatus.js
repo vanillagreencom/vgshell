@@ -57,6 +57,9 @@ var CHECK_REASONS = [
     [/^http-(401|403)$/, "the provider refused the key"],
     [/^http-429$/, "the provider limits requests now"],
     [/^http-5[0-9][0-9]$/, "the provider had a problem"],
+    // A Check's 404 answers its test request; the model list's own is list-.
+    [/^(http-404|model-unavailable)$/, "the test model is not available"],
+    [/^list-/, "the provider did not list its models"],
     [/^http-/, "the provider refused the request"],
     [/^network-/, "Jarvis could not reach the provider"],
     [/^key-/, "Jarvis could not read the key"],
@@ -145,7 +148,7 @@ function keyRows(keys, checking, settings, voice) {
         var confirm = {};
         if (key.presence === "present" && key.checkable && idle) {
             actions.push("check");
-            confirm.check = "Jarvis sends one short request to " + company + " with " + key.model + ". It can cost a small amount.";
+            confirm.check = "Jarvis asks " + company + " for its model list, then sends one short request. It can cost a small amount.";
         }
         var after = features.length === 0 ? "" : " " + featureList(features) + " then need" + (features.length === 1 ? "s" : "") + " another key.";
         if (key.own && idle) {

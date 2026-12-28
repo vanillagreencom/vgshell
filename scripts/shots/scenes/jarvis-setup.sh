@@ -80,12 +80,12 @@ const providers = require(path.join(plugin, "AccountProviders.js"));
 const at = Date.UTC(2026, 10, 20, 12);
 const key = (id, name, provider, over) => Object.assign({ id, label: name, name, provider,
     providerLabel: providers.PROVIDERS.find(row => row.id === provider).label, own: true, presence: "present",
-    model: "", checkable: true, check: { kind: "none" } }, over);
+    checkable: true, check: { kind: "none" } }, over);
 const keys = [
-    key("keyring:stand-in-openai", "OpenAI", "openai", { model: "gpt-4.1-nano", check: { kind: "working", at } }),
-    key("keyring:stand-in-work", "Work", "anthropic", { model: "claude-haiku-4-5", check: { kind: "failed", reason: "http-401", at } }),
+    key("keyring:stand-in-openai", "OpenAI", "openai", { check: { kind: "working", at } }),
+    key("keyring:stand-in-work", "Work", "anthropic", { check: { kind: "failed", reason: "http-401", at } }),
     key("keyring:stand-in-eleven", "ElevenLabs", "elevenlabs", { checkable: false }),
-    key("keyring:stand-in-shared", "Shared", "openrouter", { own: false, model: "openai/gpt-4.1-nano" })
+    key("keyring:stand-in-shared", "Shared", "openrouter", { own: false })
 ];
 const settings = { brain: "keyring:stand-in-openai", fallbacks: [{ brain: "keyring:stand-in-work", model: "" }],
     voiceAccount: "keyring:stand-in-eleven", voiceProvider: "elevenlabs" };
