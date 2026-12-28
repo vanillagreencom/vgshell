@@ -35,7 +35,7 @@ function sameRoute(a, b) {
 function sentence(call, scope, grant) {
     const template = Tools.TABLE[call.id].sentence;
     let verb = template.split(" ", 1)[0];
-    let text = template.replace(/\{(\w+)\}/g, (_, field) => {
+    const filled = field => {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
@@ -43,7 +43,8 @@ function sentence(call, scope, grant) {
         if (field === "window" && value === "active") return "in focus";
         if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);
         return typeof value === "string" ? value : canonical(value);
-    });
+    };
+    let text = template.replace(/\{(\w+)\}/g, (_, field) => filled(field));
     const args = call.args;
     let details = "";
     const name = file => path.basename(file) || file;
@@ -55,6 +56,12 @@ function sentence(call, scope, grant) {
     case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nText:\n" + args.text; break;
     case "files.move": text = "Move " + name(args.from) + " to " + name(args.to) + "?\n" + args.from + " → " + args.to; break;
     case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path; break;
+    // A command's or a task's card asks the act; the command or the task,
+    // whole, and where it runs stand on the lines under it.
+    case "shell.argv": text = "Run this command?\n" + filled("argv") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
+    case "shell.line": text = "Run this shell text?\n" + filled("line") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
+    case "task.start": text = "Start this task?\n" + filled("goal") + "\nin " + filled("cwd") + ", agent " + filled("agent")
+        + ", account " + filled("account"); break;
     // Tools.refine admits only the catalog's actions and browser commands.
     case "windows.fullscreen":
     case "windows.float": verb = args.action; break;

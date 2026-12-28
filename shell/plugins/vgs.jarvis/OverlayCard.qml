@@ -470,11 +470,13 @@ Item {
         readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
         readonly property bool payloadShown: payload.text !== ""
         readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
-        // What the yes covers where the question and its line do not
-        // say it, as a release's recipients: the key's line (D139).
-        // The question runs past its first line, as a screen task's does.
+        // The question runs past its first line, as a screen task's or a
+        // command's does.
         readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
-        readonly property string scope: box.hold === null || prompt === null || prompt.filePrompt || approvalText.hasMore
+        // What Always allow saves where the question does not say it, as
+        // any command in a folder or a release's recipients: the key's
+        // line (D139). A file's title and path name it.
+        readonly property string scope: box.hold === null || prompt === null || prompt.filePrompt
             || typeof box.hold.label !== "string" || box.hold.label === ""
             || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
         // A screen task's whole text, which More opens under the
