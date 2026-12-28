@@ -486,8 +486,9 @@ Item {
     // held request and a fault come and go at once.
     property var cardHeld: View.overlayCard({ state: null })
     readonly property var card: shapeOf(cardLive) === shapeOf(cardHeld) ? cardLive : cardHeld
+    // Done comes at once too: it lasts the look's `lines.done` alone.
     readonly property bool cardUrgent: cardLive.kind === "hold" || cardLive.kind === "fault"
-        || cardHeld.kind === "hold" || cardHeld.kind === "fault"
+        || cardHeld.kind === "hold" || cardHeld.kind === "fault" || doneShown
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
         if (cardShape === shapeOf(cardHeld)) {
@@ -510,12 +511,16 @@ Item {
     // The card's lines fade in over the look's `lines.fade` each time the
     // card opens or its status changes.
     property real lineFade: 0
-    readonly property string statusKey: cardShown ? card.status + "\n" + card.mark : ""
-    onStatusKeyChanged: {
+    readonly property string lineKey: cardShown ? card.status + "\n" + card.mark : ""
+    onLineKeyChanged: {
         lineFadeIn.stop();
         lineFade = 0;
-        if (statusKey !== "") lineFadeIn.start();
+        if (lineKey !== "") lineFadeIn.start();
     }
+    // The status line the card draws now, its words then its mark, "" while
+    // none draws: the plate shows and the line stands on it.
+    // scripts/shots/scenes/jarvis-states.sh reads it.
+    readonly property string statusKey: cardShown && textCard.visible && statusRow.visible ? card.status + "\n" + card.mark : ""
     NumberAnimation { id: lineFadeIn; target: root; property: "lineFade"; from: 0; to: 1; duration: root.look.lines.fade }
     // The tallest the card has been since it opened: the plate window keeps
     // that room, so a new line never moves the window's origin.
@@ -1276,15 +1281,20 @@ Item {
                         wrapMode: Text.Wrap
                     }
                 }
-                // Always allow: checked with a Yes, the daemon saves the
-                // request's key, and that kind of request asks no more in any
-                // turn: a physical step, a tainted turn's request, an external
-                // one and a release alike (D139). The question and path above
-                // say what it covers. A hold without a savable key shows no box.
+                // Always allow, with what it covers: checked with a Yes, the
+                // daemon saves the request's key, and that kind of request asks
+                // no more in any turn: a physical step, a tainted turn's
+                // request, an external one and a release alike (D139). A file's
+                // question and path above already say what it covers, so its
+                // box says Always allow alone; any other names the key's line.
+                // A hold without a savable key shows no box.
                 Item {
                     id: alwaysRow
                     objectName: "alwaysAllow"
                     readonly property bool checked: root.hold !== null && root.hold.always === true
+                    readonly property bool forwarding: root.hold !== null && root.hold.tool === "fleet.forward"
+                    readonly property bool named: approvalText.prompt !== null && !approvalText.prompt.filePrompt
+                        && root.hold.label !== undefined && root.hold.label !== ""
                     width: parent.width
                     height: alwaysContent.height
                     visible: approvalText.alwaysShown
@@ -1313,9 +1323,11 @@ Item {
                             width: Math.min(implicitWidth, alwaysRow.width - root.look.always.box - alwaysContent.spacing)
                             role: "hint"
                             color: root.look.always.ink
-                            text: "Always allow"
+                            text: alwaysRow.named ? "Always allow: " + root.hold.label : "Always allow"
                             textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            // Text.Wrap can break a long destination at the label's width.
+                            wrapMode: alwaysRow.forwarding ? Text.Wrap : Text.NoWrap
+                            elide: alwaysRow.forwarding ? Text.ElideNone : Text.ElideRight
                         }
                     }
                     PointerCursor {}

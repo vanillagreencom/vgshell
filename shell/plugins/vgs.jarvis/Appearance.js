@@ -174,9 +174,12 @@ var TOKENS = {
         // The gap between the overlay and the layer's edges at its sides
         // and its top.
         margin: length(12),
-        // The gap between the overlay and the layer's bottom edge, which
-        // keeps the orb clear of the monitor's edge (owner).
-        bottom: length(62),
+        // The gap between what the orb draws at its widest and the layer's
+        // edge its place holds, the bottom or the top, which the bar's
+        // reserved zone already leaves out: small, so the orb stands near
+        // the monitor's edge or the bar (owner), and as wide as the orb's
+        // empty outer rim, so its canvas ends at the edge.
+        bottom: length(16),
         // The overlay's width, which holds the orb, its icon row and the
         // widest line under it.
         width: length(480),
