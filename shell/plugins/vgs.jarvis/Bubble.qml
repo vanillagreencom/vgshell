@@ -243,11 +243,11 @@ Item {
     // in its scrolled region, which the pointer reaches. The card draws
     // whole and at once while a request holds, so no faded frame
     // acknowledges it.
-    readonly property bool approvalWhole: hold !== null && approvalText.text === hold.text
+    readonly property bool approvalWhole: hold !== null && textCard.consentText === hold.text
         && approvalText.height >= approvalText.implicitHeight
         && textCard.opacity === 1
-        && overlay.x + approvalText.x >= 0 && overlay.x + approvalText.x + approvalText.width <= width
-        && overlay.y + approvalText.y >= 0 && overlay.y + approvalText.y + approvalText.height <= height
+        && overlay.x + textCard.x + approvalText.x >= 0 && overlay.x + textCard.x + approvalText.x + approvalText.width <= width
+        && overlay.y + textCard.y + approvalText.y >= 0 && overlay.y + textCard.y + approvalText.y + approvalText.height <= height
         // A cropped plate window can still have its previous size at
         // polish. A clipped frame cannot acknowledge the held request.
         && (plateHost === null || plateHost.viewportReady !== false)
@@ -404,7 +404,7 @@ Item {
     readonly property string answerText: state === null || hidden || !voiceMuted || hold !== null ? ""
         : caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""
     // The words stay the look's `lines.linger` after the answer ends.
-    readonly property bool answerOver: answerText !== "" && state !== null && View.turnSettled(state) && words.settled
+    readonly property bool answerOver: answerText !== "" && state !== null && View.turnSettled(state) && textCard.wordsSettled
     onAnswerOverChanged: if (answerOver) answerHold.restart(); else answerHold.stop()
     property string answerGone: ""
     readonly property string answerShown: answerText !== answerGone ? answerText : ""
@@ -465,45 +465,13 @@ Item {
     }
     // The plate shows and goes at once with the card's content.
     readonly property bool cardShown: card.kind !== "none"
-    onCardShownChanged: {
-        if (!cardShown) {
-            cardReach = 0;
-            contentHeld = 0;
-        } else contentHeld = contentNatural;
-    }
-    // The card's lines fade in over the look's `lines.fade` each time the
-    // card opens or its status changes.
-    property real lineFade: 0
-    readonly property string lineKey: cardShown ? card.status + "\n" + card.mark : ""
-    onLineKeyChanged: {
-        lineFadeIn.stop();
-        lineFade = 0;
-        if (lineKey !== "") lineFadeIn.start();
-    }
+    onCardShownChanged: if (!cardShown) cardReach = 0
     // The status line the card draws now, its words then its mark, "" while
     // none draws: the plate shows and the line stands on it.
     // scripts/shots/scenes/jarvis-states.sh reads it.
-    readonly property string statusKey: cardShown && textCard.visible && statusRow.visible ? card.status + "\n" + card.mark : ""
-    NumberAnimation { id: lineFadeIn; target: root; property: "lineFade"; from: 0; to: 1; duration: root.look.lines.fade }
-    // The card's text width: its widest line, a streaming answer's as its
-    // words come, at most the look's prompt width, where lines wrap. It
-    // grows and never narrows while the card shows, so no word moves its
-    // sides; it starts again when the card closes. A held request's card
-    // takes its own column's (approvalText).
-    readonly property real contentNatural: Math.min(overlay.promptWidth, Math.ceil(Math.max(
-        card.status !== "" ? statusRow.implicitWidth : 0,
-        card.body.kind === "heard" ? heardLine.implicitWidth : 0,
-        card.body.kind === "answer" ? answerMetrics.advanceWidth : 0,
-        card.body.kind === "input" ? silenceLine.implicitWidth : 0,
-        card.body.kind === "action" ? faultAction.implicitWidth : 0)))
-    property real contentHeld: 0
-    readonly property real contentWidth: Math.max(contentHeld, contentNatural)
-    onContentNaturalChanged: if (cardShown && contentNatural > contentHeld) contentHeld = contentNatural
-    TextMetrics {
-        id: answerMetrics
-        font: heardLine.font
-        text: root.card.body.kind === "answer" ? root.answerText : ""
-    }
+    readonly property string statusKey: cardShown && textCard.visible && card.status !== "" ? card.status + "\n" + card.mark : ""
+    // The drawn request's column inside the box (approvalWhole).
+    readonly property Item approvalText: textCard.approvalColumn
     // The tallest the card has been since it opened: the plate window keeps
     // that room, so a new line never moves the window's origin.
     property real cardReach: 0
@@ -545,7 +513,7 @@ Item {
     // The open menu's entries, which scripts/smoke/rows/jarvis-bubble.sh
     // reads, [] while it is closed.
     readonly property var menuTexts: menuUi.item === null ? [] : menuUi.item.texts
-    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, question, questionMore, fullPath, scopeLine, payloadArea]
+    readonly property var textItems: textCard.textItems
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
@@ -555,10 +523,9 @@ Item {
     readonly property var plateInputItems: !wanted || !visible || skydiving && hold === null ? []
         : (active && pillShown ? [iconPill] : [])
         .concat(active && !skydiving ? textItems.filter(item => root.drawn(item)) : [])
-        .concat(hold === null || !approvalText.visible ? [] : [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : [],
-            detailsToggle.visible ? [detailsToggle] : []))
+        .concat(hold === null ? [] : textCard.answerItems)
         // A fault behind the muted microphone's look keeps its link.
-        .concat(!active && faultAction.visible && faultAction.linked ? [faultAction] : [])
+        .concat(!active ? textCard.textItems.filter(item => item instanceof LinkText && root.drawn(item) && item.linked) : [])
     // The host uses these bounds to map the plates in their own layer.
     // Derive them from the same local conditions as the plates, since
     // Item.visible reads effective visibility (QQuickItem::isVisible) and
@@ -638,6 +605,19 @@ Item {
             return;
         }
         service.intent(entry.intent);
+    }
+
+    // A link on the card: Sound opens in System Settings, which owns the
+    // device controls; openPage opens plugin settings.
+    function openPage(page, tab) {
+        if (service === null || service.shell === null) return;
+        const shell = service.shell;
+        if (page !== "vgs.sound") {
+            shell.surfaces.openPage(page, tab);
+            return;
+        }
+        const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.system", '{"pane":"vgs.sound"}']);
+        if (reply !== "ok") console.warn("jarvis: open Sound " + reply);
     }
 
     // A Menu must open against the window that received the tap. The
@@ -888,461 +868,33 @@ Item {
             width: overlay.width
             height: overlay.height
 
-            // The one card, one fixed width: the status line nearest the orb
-            // and the body beyond it, from the edge that clears the orb and
-            // its capsule. Its accessible name reads the status line and the
-            // whole body.
-            GlassSurface {
+            // The one box: the line nearest the orb and the body beyond it,
+            // from the edge that clears the orb and its capsule.
+            OverlayCard {
                 id: textCard
-                objectName: "textCard"
-                readonly property real padY: overlay.card.paddingY
-                readonly property real statusHeight: statusRow.visible ? statusRow.height : 0
-                readonly property real bodyHeight: {
-                    switch (root.card.body.kind) {
-                    case "question": return approvalText.measuredHeight;
-                    case "action": return faultAction.height;
-                    case "input": return silenceLine.height;
-                    default: return Math.max(heardLine.opacity > 0 && heardLine.text !== "" ? heardLine.height : 0, root.wordsExtent(words));
-                    }
-                }
-                readonly property real between: statusHeight > 0 && bodyHeight > 0 ? root.look.layout.gap : 0
-                readonly property real statusTop: root.atTop ? y + padY : y + height - padY - statusHeight
-                readonly property real bodyTop: root.atTop ? y + padY + statusHeight + between : y + padY
-                // The room the layer leaves the card on the orb's free side:
-                // from its near edge to the layer's far margin.
-                readonly property real room: root.atTop ? root.height - root.look.layout.margin - (overlay.y + overlay.cardEdge)
+                objectName: "overlayCard"
+                look: root.look
+                content: root.card
+                open: root.cardShown
+                atTop: root.atTop
+                maxWidth: overlay.promptWidth
+                // From the box's near edge to the layer's far margin.
+                room: root.atTop ? root.height - root.look.layout.margin - (overlay.y + overlay.cardEdge)
                     : overlay.y + overlay.cardEdge - root.look.layout.margin
+                hold: root.hold
+                holdLeft: root.holdLeft
+                cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
+                confirmKey: root.spelledKeys.confirm || ""
+                unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
+                answerText: root.answerText
+                stopKey: root.spelledKeys.stop || ""
                 visible: root.cardShown
                 x: Math.round(overlay.centre - width / 2)
                 y: root.atTop ? overlay.cardEdge : overlay.cardEdge - height
-                // The full width while a body shows, else the status line's
-                // own; it moves only with the card's state, over the look's
-                // `lines.fade`, and never with a word.
-                width: (root.hold !== null ? approvalText.width : root.contentWidth) + 2 * overlay.card.paddingX
-                Behavior on width {
-                    enabled: root.cardShown && root.hold === null
-                    NumberAnimation { duration: root.look.lines.fade }
-                }
-                height: 2 * padY + statusHeight + between + bodyHeight
-                surface: "jarvis"
-                paced: true
-                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: overlay.card.radius })
-                Accessible.role: Accessible.StaticText
-                Accessible.name: [root.card.status, root.card.mark === "" ? "" : skydiveMark.Accessible.name, stopHint.visible ? stopHint.text : "",
-                    root.card.body.kind === "question" ? approvalText.text : root.card.body.text].filter(part => part !== "").join(". ")
-            }
-
-            // The held request's last ten seconds: a small count in the
-            // card's top corner, inside its padding, so nothing moves.
-            Label {
-                id: timeLeft
-                objectName: "timeLeft"
-                visible: root.hold !== null && textCard.visible && root.holdLeft > 0 && root.holdLeft <= root.holdWarning
-                x: textCard.x + textCard.width - textCard.padY / 2 - width
-                y: textCard.y + (textCard.padY - height) / 2
-                role: "hint"
-                color: root.look.ink.path
-                text: root.holdLeft + " s"
-                textFormat: Text.PlainText
-                Accessible.name: root.holdLeft + " seconds left to answer"
-            }
-
-            // The status line, centred, in the card's one ink at the value
-            // role's size, in sentence case: the label role draws capitals
-            // (Tokens.js TEXT.label). A shared screen's line never wraps: its
-            // task's name gives way, cut short at its end, before the
-            // screen's receiver and the Stop key that follow it.
-            Row {
-                id: statusRow
-                objectName: "statusRow"
-                readonly property bool screen: root.card.kind === "screen"
-                visible: root.cardShown && root.card.status !== ""
-                opacity: root.lineFade
-                x: Math.round(overlay.centre - width / 2)
-                y: textCard.statusTop
-                spacing: root.look.mark.lead
-                Label {
-                    id: statusLine
-                    objectName: "statusLine"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, overlay.promptWidth - (markRow.visible ? markRow.width + statusRow.spacing : 0))
-                    role: "value"
-                    color: root.look.ink.state
-                    text: root.card.status
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: statusRow.screen ? Text.NoWrap : Text.Wrap
-                    elide: statusRow.screen ? Text.ElideRight : Text.ElideNone
-                }
-                Row {
-                    id: markRow
-                    objectName: "markRow"
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: skydiveMark.visible || stopHint.visible
-                    spacing: root.look.mark.lead
-                    Row {
-                        id: skydiveMark
-                        objectName: "skydiveMark"
-                        visible: root.card.mark !== ""
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: root.look.mark.gap
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: "Your screen is shared with " + root.card.mark
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "screen-share"
-                            size: root.look.mark.icon
-                            color: root.look.ink.state
-                        }
-                        Label {
-                            anchors.verticalCenter: parent.verticalCenter
-                            role: "value"
-                            color: root.look.ink.state
-                            text: root.card.mark
-                            textFormat: Text.PlainText
-                        }
-                        HoverHandler {}
-                        Tooltip { text: skydiveMark.Accessible.name }
-                    }
-                    // Skydive's Stop: the Stop key, since the overlay takes no
-                    // pointer while Skydive works.
-                    Label {
-                        id: stopHint
-                        objectName: "stopHint"
-                        visible: statusRow.screen && root.spelledKeys.stop !== null
-                        anchors.verticalCenter: parent.verticalCenter
-                        role: "value"
-                        color: root.look.ink.state
-                        text: "Stop " + root.spelledKeys.stop
-                        textFormat: Text.PlainText
-                    }
-                }
-            }
-
-            // The user's words until the answer starts; the answer's words
-            // take their place in one cross-fade.
-            Label {
-                id: heardLine
-                objectName: "heardLine"
-                x: overlay.centre - width / 2
-                y: root.atTop ? textCard.bodyTop : textCard.bodyTop + textCard.bodyHeight - height
-                width: root.contentWidth
-                role: "body"
-                color: root.look.ink.words
-                text: root.card.body.kind === "heard" ? root.card.body.text : heldText
-                // The words that fade out, kept while they go.
-                property string heldText: ""
-                onTextChanged: if (root.card.body.kind === "heard") heldText = text
-                textFormat: Text.PlainText
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                maximumLineCount: root.look.words.lines
-                elide: Text.ElideLeft
-                visible: root.cardShown && opacity > 0 && text !== ""
-                opacity: root.card.body.kind === "heard" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: root.look.lines.fade } }
-            }
-
-            // Jarvis's words while its voice is muted, the newest line
-            // nearest the orb's side of the body.
-            Words {
-                id: words
-                objectName: "answerWords"
-                window: root.look.words.lines
-                stepDuration: root.look.words.step
-                fadeDuration: root.look.words.fade
-                liftDuration: root.atTop ? 0 : root.look.words.lift
-                newestInk: root.look.ink.words
-                olderInk: root.look.ink.words
-                newestOpacity: root.look.words.newest
-                middleOpacity: root.look.words.middle
-                oldestOpacity: root.look.words.oldest
-                x: overlay.centre - width / 2
-                y: root.atTop ? textCard.bodyTop + root.wordsExtent(words) - height : textCard.bodyTop + textCard.bodyHeight - height
-                width: root.contentWidth
-                height: implicitHeight
-                text: root.answerText
-                opacity: root.cardShown && root.card.body.kind === "answer" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: root.look.lines.fade } }
-            }
-
-            // What keeps the microphone from hearing, with its link to Sound.
-            LinkText {
-                id: silenceLine
-                x: overlay.centre - width / 2
-                y: textCard.bodyTop
-                width: root.contentWidth
-                visible: root.cardShown && root.card.body.kind === "input"
-                opacity: root.lineFade
-                role: "body"
-                color: root.look.ink.action
-                linkColor: root.look.ink.link
-                text: root.card.body.kind === "input" ? root.card.body.text : ""
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                onPageActivated: (page, tab) => {
-                    if (root.service === null || root.service.shell === null) return;
-                    const shell = root.service.shell;
-                    if (page === "vgs.sound") {
-                        // System Settings owns the device controls. openPage opens plugin settings.
-                        const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.system",
-                            '{"pane":"vgs.sound"}']);
-                        if (reply !== "ok") console.warn("jarvis: open Sound " + reply);
-                    } else shell.surfaces.openPage(page, tab);
-                }
-            }
-
-            // A fault's step, its page reference drawn as a link that opens
-            // the page (design-system.md § Copy): the card's one action.
-            LinkText {
-                id: faultAction
-                x: overlay.centre - width / 2
-                y: textCard.bodyTop
-                width: root.contentWidth
-                visible: root.cardShown && root.card.body.kind === "action"
-                opacity: root.lineFade
-                role: "body"
-                color: root.look.ink.action
-                linkColor: root.look.ink.link
-                text: root.card.body.kind === "action" ? root.card.body.text : ""
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                onPageActivated: (page, tab) => {
-                    if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab);
-                }
-            }
-
-            Column {
-                id: approvalText
-                readonly property bool pathShown: fullPath.text !== ""
-                readonly property bool payloadShown: payload.text !== ""
-                readonly property bool alwaysShown: root.hold !== null && root.hold.grantable === true
-                // What the yes covers where the question and its line do not
-                // say it, as a release's recipients: the key's line (D139).
-                readonly property string scope: root.hold === null || prompt === null || prompt.filePrompt || questionMore.visible
-                    || typeof root.hold.label !== "string" || root.hold.label === ""
-                    || prompt.question.indexOf(root.hold.label) !== -1 ? "" : root.hold.label
-                // A screen task's whole text, which More opens under the
-                // question; the question alone is the consent text, so the
-                // details neither count toward nor gate the acknowledgement.
-                readonly property string details: root.hold === null || typeof root.hold.details !== "string" ? "" : root.hold.details
-                property var detailsOpenFor: null
-                readonly property bool detailsOpen: details !== "" && root.hold !== null && detailsOpenFor === root.hold.id
-                readonly property var leading: [question, questionMore.visible ? questionMore : null, pathShown ? fullPath : null,
-                    scope !== "" ? scopeLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
-                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
-                // The column's own width: its widest line, at least both
-                // answers side by side, at most the look's prompt width.
-                readonly property real natural: Math.min(overlay.promptWidth, Math.max(
-                    2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
-                    question.implicitWidth, questionMore.visible ? questionMore.implicitWidth : 0,
-                    pathShown ? fullPath.implicitWidth : 0, scope !== "" ? scopeLine.implicitWidth : 0,
-                    payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
-                    detailsOpen ? detailsText.implicitWidth : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
-                readonly property real measuredHeight: Math.max(0, root.columnExtent(leading.concat(
-                    [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
-                x: overlay.centre - width / 2
-                y: textCard.bodyTop
-                width: Math.ceil(natural)
-                visible: root.hold !== null
-                spacing: root.look.layout.gap
-                readonly property var prompt: View.approvalPrompt(root.hold)
-                // Recombine the actual drawn labels for the existing frame
-                // identity check; a missing path or detail cannot acknowledge.
-                readonly property string text: height < measuredHeight ? "" : question.text
-                    + (questionMore.visible ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
-                    + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
-                // The question's first line is the card's title; at most one
-                // muted line follows: its further lines, as a screen task's
-                // sentence, a file's path, or what the yes covers.
-                Label {
-                    id: question
-                    width: parent.width
-                    role: "bodyStrong"
-                    color: root.look.ink.question
-                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                Label {
-                    id: questionMore
-                    width: parent.width
-                    visible: approvalText.prompt !== null && approvalText.prompt.question.indexOf("\n") !== -1
-                    role: "hint"
-                    color: root.look.ink.question
-                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                // More opens the screen task's whole text in the card, which
-                // grows away from the orb; Less folds it again.
-                LinkText {
-                    id: detailsToggle
-                    objectName: "requestMore"
-                    x: (parent.width - width) / 2
-                    width: Math.min(implicitWidth, parent.width)
-                    visible: approvalText.details !== ""
-                    role: "body"
-                    color: root.look.ink.action
-                    linkColor: root.look.ink.link
-                    text: approvalText.detailsOpen ? "Less" : "More"
-                    link: text
-                    onActivated: approvalText.detailsOpenFor = approvalText.detailsOpen || root.hold === null ? null : root.hold.id
-                }
-                Label {
-                    id: detailsText
-                    objectName: "requestDetails"
-                    width: parent.width
-                    visible: approvalText.detailsOpen
-                    role: "body"
-                    color: root.look.ink.payload
-                    text: approvalText.details
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                Label {
-                    id: fullPath
-                    width: parent.width
-                    visible: approvalText.pathShown
-                    role: "hint"
-                    color: root.look.ink.path
-                    text: approvalText.prompt === null ? "" : approvalText.prompt.path
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                Label {
-                    id: scopeLine
-                    objectName: "requestScope"
-                    width: parent.width
-                    visible: approvalText.scope !== ""
-                    role: "hint"
-                    color: root.look.ink.path
-                    text: approvalText.scope
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                // The payload, whole while it fits the room the layer leaves it
-                // on the orb's free side, beside the column's other lines and
-                // the answers, so a keyboard user, whom this passive layer gives
-                // no keys (D026), reads every line Confirm confirms. A payload
-                // past that room scrolls in the larger of the room and the look's
-                // `layout.payload`, keeping the answers on the screen; it takes
-                // the wheel and a touchpad swipe while the overlay takes the
-                // pointer. On a layer shorter than that floor the column leaves
-                // the layer, and `approvalWhole` holds the request unanswered.
-                ScrollArea {
-                    id: payloadArea
-                    // The card's other lines and gaps: Column lays out only an
-                    // item that is visible and whose width and height are not 0, with
-                    // one spacing between each two it lays out
-                    // (https://doc.qt.io/qt-6/qml-qtquick-column.html).
-                    readonly property real room: textCard.room - 2 * textCard.padY - textCard.statusHeight - root.look.layout.gap
-                        - root.columnExtent(approvalText.leading.concat(approvalText.trailing), approvalText.spacing)
-                    width: parent.width
-                    height: Math.min(payload.implicitHeight, Math.max(root.look.layout.payload, Math.floor(room)))
-                    // The payload's own text, not its visible, which reads false
-                    // while this area hides it
-                    // (https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop).
-                    visible: approvalText.payloadShown
-                    Label {
-                        id: payload
-                        width: parent.width
-                        // The area keeps its bar's inset on the right; the same
-                        // inset on the left centres the lines on the column.
-                        leftPadding: payloadArea.rightInset
-                        visible: text !== ""
-                        role: "body"
-                        color: root.look.ink.payload
-                        text: approvalText.prompt === null ? "" : approvalText.prompt.payload
-                        textFormat: Text.PlainText
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
-                    }
-                }
-                // Always allow: checked with a Yes, the daemon saves the
-                // request's key, and that kind of request asks no more in any
-                // turn: a physical step, a tainted turn's request, an external
-                // one and a release alike (D139). The title and its line above
-                // say what it covers (approvalText.scope), so the box says
-                // Always allow alone. A hold without a savable key shows no box.
-                Item {
-                    id: alwaysRow
-                    objectName: "alwaysAllow"
-                    readonly property bool checked: root.hold !== null && root.hold.always === true
-                    width: parent.width
-                    height: alwaysContent.height
-                    visible: approvalText.alwaysShown
-                    Row {
-                        id: alwaysContent
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: root.look.always.gap
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: root.look.always.box
-                            height: width
-                            radius: root.look.always.radius
-                            color: alwaysRow.checked ? root.look.always.fill : root.look.answer.clear
-                            border.width: alwaysRow.checked ? 0 : root.look.always.line
-                            border.color: root.look.always.border
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "check"
-                                size: root.look.always.check
-                                color: root.look.always.mark
-                                visible: alwaysRow.checked
-                            }
-                        }
-                        Label {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(implicitWidth, alwaysRow.width - root.look.always.box - alwaysContent.spacing)
-                            role: "hint"
-                            color: root.look.always.ink
-                            text: "Always allow"
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                        }
-                    }
-                    PointerCursor {}
-                    // keyboard-path: the Always allow Jarvis shortcut answers Yes with the box checked
-                    TapHandler {
-                        acceptedButtons: Qt.LeftButton
-                        onTapped: if (root.service !== null) root.service.alwaysApproval(root.displayedHold, !alwaysRow.checked)
-                    }
-                }
-                Row {
-                    id: answerButtons
-                    width: parent.width
-                    topPadding: root.look.answer.gap
-                    spacing: root.look.answer.gap
-                    // keyboard-path: the effective Confirm and Stop shortcuts.
-                    Answer {
-                        id: cancel
-                        look: root.look
-                        shortcut: root.spelledKeys.deny || root.spelledKeys.stop || ""
-                        variant: "ghost"
-                        quiet: true
-                        width: (answerButtons.width - answerButtons.spacing) / 2
-                        text: root.hold !== null && root.hold.purpose === "release" ? "No" : "Cancel"
-                        onClicked: if (root.service !== null) root.service.cancelApproval(root.displayedHold)
-                    }
-                    Answer {
-                        id: confirm
-                        look: root.look
-                        shortcut: root.spelledKeys.confirm || ""
-                        note: root.hold !== null && root.hold.pressNeeded === true ? "Use the button or shortcut to approve." : ""
-                        variant: root.hold !== null && root.hold.destructive ? "danger" : "secondary"
-                        iconName: variant === "danger" ? "circle-alert" : ""
-                        width: (answerButtons.width - answerButtons.spacing) / 2
-                        text: root.hold === null ? "" : root.hold.purpose === "release" ? "Yes" : root.hold.verb
-                        disabledReason: root.approvalUnavailable ? root.unavailableReason : ""
-                        onClicked: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
-                    }
-                }
+                onCancelled: if (root.service !== null) root.service.cancelApproval(root.displayedHold)
+                onConfirmed: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
+                onAlwaysToggled: checked => { if (root.service !== null) root.service.alwaysApproval(root.displayedHold, checked); }
+                onPageActivated: (page, tab) => root.openPage(page, tab)
             }
 
             // The capsule beside the orb on its right, at the orb's middle
@@ -1409,12 +961,5 @@ Item {
                 onTapped: eventPoint => root.openMenu(plateBox, eventPoint.position)
             }
         }
-    }
-    // The height Jarvis's words take in the card: the lines they show, less
-    // the lift still to come at the bottom place, so the card's far edge
-    // follows a new line up as it lifts the others.
-    function wordsExtent(item) {
-        if (item.count === 0 || item.opacity === 0) return 0;
-        return item.shownHeight - (item.lineCount <= item.window ? item.lift : 0);
     }
 }

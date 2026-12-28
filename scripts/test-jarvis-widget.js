@@ -912,8 +912,10 @@ function approvalFrames(source, service = serviceSource) {
     root.overlay = { x: 16, y: 16, width: 400, height: 300 };
     const approvalText = { x: 0, y: 0, width: 360, height: 40, implicitHeight: 40 };
     Object.defineProperty(approvalText, "text", { get: () => root.hold?.text ?? "" });
-    // The card draws whole while a request holds (Bubble's textCard).
-    const textCard = { opacity: 1 };
+    // The box draws whole while a request holds (Bubble's OverlayCard), at
+    // the overlay's origin, its drawn request the column's.
+    const textCard = { opacity: 1, x: 0, y: 0 };
+    Object.defineProperty(textCard, "consentText", { get: () => approvalText.text });
     const ctx = vm.createContext({ root, approvalText, textCard });
     const evaluate = text => vm.runInContext("(function() { with(root) { return (" + text + "); } })", ctx);
     // The shipped bindings, evaluated like the callbacks, so a frame gates
