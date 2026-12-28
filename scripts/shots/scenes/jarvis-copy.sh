@@ -41,28 +41,28 @@ scene_jarvis-copy() { # MODE
   cp -- "$theme_file" "$saved/theme"
   theme_name="$(ipc smoke themeName)" || fail "the mode's theme name is unreadable"
 
-  # The cases, one list a page. A question's text is the router's
-  # (ToolRouter.sentence): a file's question, then its path; a screen task's
+  # The cases, one list a page. A tool's question is the product's own: the
+  # node step below asks ToolRouter.sentence for its text, its answer's verb
+  # and its details (a screen task's way and words under More), as
+  # scripted.js does, after Tools.refine accepts the call. A screen task's
   # name is a request ("Fill in the expense form") in Tools.js's
-  # screenTaskName form (two to six words, 60 characters at most), then the
-  # card's sentence, with the task's words as its details. A fault draws its one step only where the step links a
-  # page (WidgetView.faultStep). A state's name shows at motion scale 0.
+  # screenTaskName form. A release question has no callable owner
+  # (ChainedEngine's releaseLabel is inside the engine), so its text is
+  # written in that owner's form: "Send <sources> to <recipients>?". A
+  # fault draws its one step only where the step links a page
+  # (WidgetView.faultStep). A state's name shows at motion scale 0
+  # (WidgetView.overlayCard's `still`).
   python3 - "$cases" "$long_path" "$long_answer" <<'PYCASES' || fail "the copy cases are not written"
-import json, os, sys
+import json, sys
 out, long_path, long_answer = sys.argv[1:]
-SKYDIVE = "OpenAI sees this screen. Skydive clicks and types until it is done or you press Stop."
-def ask(label, tool, verb, title, line=""):
-    return {"label": label, "kind": "question", "tool": tool, "verb": verb, "text": title + ("\n" + line if line else "")}
-def delete(label, path):
-    return ask(label, "files.delete", "Delete", "Delete " + os.path.basename(path) + "?", path)
+def tool(label, id, **args): return {"label": label, "kind": "question", "call": {"id": id, "args": args}}
+def delete(label, path): return tool(label, "files.delete", path=path)
 def screen_question(label, name, task):
-    assert 2 <= len(name.split(" ")) <= 6 and len(name) <= 60 and len(task) <= 300, name
-    return {"label": label, "kind": "screen-question", "tool": "screen.task", "verb": "Start", "text": name + "\n" + SKYDIVE, "details": task}
+    return {"label": label, "kind": "screen-question", "call": {"id": "screen.task", "args": {"task": task, "name": name}}}
+def release(label, text): return {"label": label, "kind": "question", "tool": "release", "text": text}
 def answer(label, text): return {"label": label, "kind": "answer", "text": text}
 def heard(label, text): return {"label": label, "kind": "heard", "text": text}
-def screen(label, name):
-    assert 2 <= len(name.split(" ")) <= 6 and len(name) <= 60, name
-    return {"label": label, "kind": "screen", "name": name}
+def screen(label, name): return {"label": label, "kind": "screen", "name": name}
 def fault(label, step):
     assert "](page:" in step, step
     return {"label": label, "kind": "fault", "text": step}
@@ -75,12 +75,12 @@ settings = "[Settings > Jarvis](page:vgs.jarvis/Settings)"
 pages = [
     ("first", [
         state("one word: state name", "Working"),
-        ask("one word: question", "fixture", "Yes", "Send?"),
-        delete("one line: question", "/home/sam/notes.txt"),
-        screen_question("one line: screen task", "Reply to Dana and send it", "Reply to Dana's mail about the invoice and send it."),
+        release("one line: question", "Send clipboard text to OpenAI?"),
+        delete("short: file question", "/home/sam/notes.txt"),
+        screen_question("short: screen task", "Reply to Dana and send it", "Reply to Dana's mail about the invoice and send it."),
         answer("one word: answer", "Yes."),
         heard("one word: his words", "Hello."),
-        screen("short: screen task line", "Reply to Dana"),
+        screen("short: screen task line", "Reply to Dana and send it"),
         fault("one step: fault", "Check " + settings + "."),
     ]),
     ("normal", [
@@ -93,7 +93,7 @@ pages = [
         fault("normal: fault", "Choose another microphone in [Settings > Sound](page:vgs.sound/Settings)."),
     ]),
     ("very-long", [
-        ask("very long: question", "fixture", "Yes", "Send the folder of old meeting notes, drafts, exported slides and every backup copy that the sync tool made while the laptop was offline last month to Claude Code so it can sort them?"),
+        release("very long: question", "Send clipboard text and file text and screen content and web page text and command output and agent output to OpenAI and ElevenLabs?"),
         screen_question("very long: screen task", "Reconcile every expense report since January",
                         "Open the finance portal, match each receipt in the shared folder to its line in every expense report since January, mark the ones with no receipt, and leave them as drafts for me."),
         answer("very long: answer", long_answer),
@@ -110,7 +110,6 @@ pages = [
         fault("long path: fault", "Jarvis could not read " + long_path + ". Choose another file in " + settings + "."),
     ]),
     ("long-app", [
-        ask("long app name: question", "apps.open", "Open", "Open " + app + "?"),
         screen_question("long app name: screen task", "Reply in Microsoft Visual Studio Code", "Reply to the review comment in " + app + "."),
         answer("long app name: answer", "I opened " + app + " on your second display."),
         heard("long app name: his words", "Open " + app),
@@ -122,11 +121,11 @@ pages = [
         answer("three lines: answer", three),
         heard("two lines: his words", two),
         heard("three lines: his words", three),
-        ask("two lines: question", "fixture", "Yes", two),
-        ask("three lines: question", "fixture", "Yes", three),
+        delete("two lines: question", "/home/sam/Documents/old-notes.txt"),
+        delete("three lines: question", "/home/sam/Documents/Meetings/Archive/2025/Quarterly-Planning/Notes-from-the-offsite.txt"),
     ]),
     ("german", [
-        ask("German words: question", "files.delete", "Delete", german + ".pdf löschen?", "/home/sam/Dokumente/" + german + ".pdf"),
+        delete("German words: question", "/home/sam/Dokumente/" + german + ".pdf"),
         screen_question("German words: screen task", "Kraftfahrzeughaftpflichtversicherung kündigen", "Die Kraftfahrzeughaftpflichtversicherung im geöffneten Browserfenster zum Monatsende kündigen."),
         answer("German words: answer", "Die " + german + " für die Rechtsschutzversicherungsgesellschaften ist abgeschlossen, und der Donaudampfschifffahrtsgesellschaftskapitän hat zugestimmt."),
         heard("German words: his words", "Wann ist die " + german + " fällig?"),
@@ -136,6 +135,26 @@ pages = [
 ]
 json.dump([{"page": name, "cases": rows} for name, rows in pages], open(out, "w"), ensure_ascii=False)
 PYCASES
+  # Each tool question's text, verb, details and destructive flag from the
+  # product's router and catalog, so the card reads what Jarvis would ask.
+  "$node_bin" - "$cases" "$plugin/backend" <<'JSROUTER' || fail "the router does not word the copy questions"
+const fs = require("node:fs"), path = require("node:path");
+const [file, backend] = process.argv.slice(2);
+const router = path.join(backend, "ToolRouter.js");
+const owner = require("node:vm").runInNewContext(fs.readFileSync(router, "utf8") + "\n({sentence})",
+    { require: require("node:module").createRequire(router), module: { exports: {} }, Buffer });
+const Tools = require(path.join(backend, "Tools.js"));
+const pages = JSON.parse(fs.readFileSync(file, "utf8"));
+for (const page of pages) for (const c of page.cases) {
+    if (c.call === undefined) continue;
+    const refined = Tools.refine(c.call);
+    if (refined.kind !== "call") throw new Error("jarvis-copy: " + c.label + " refused=" + refined.reason);
+    const { text, verb, details } = owner.sentence(refined.call, undefined);
+    Object.assign(c, { tool: c.call.id, text, verb, details, destructive: Tools.TABLE[c.call.id].effect === "destructive" });
+    delete c.call;
+}
+fs.writeFileSync(file, JSON.stringify(pages));
+JSROUTER
   pages="$(python3 -c 'import json,sys; print(" ".join(p["page"] for p in json.load(open(sys.argv[1]))))' "$cases")" ||
     { fail "the copy pages are unreadable"; return 1; }
 
@@ -199,9 +218,13 @@ PanelWindow {
     }
     function holdOf(c) {
         if (c.kind !== "question" && c.kind !== "screen-question") return null;
-        return { kind: "held", purpose: "action", gen: 1, op: 1, digest: "", id: "copy-" + c.label, tool: c.tool, text: c.text, verb: c.verb, details: c.details || "",
-            destructive: c.tool === "files.delete", grantable: c.tool === "files.delete",
-            label: c.tool === "files.delete" ? c.text.split("\n")[0].replace(/\?$/, "") : "", always: false, pressNeeded: false };
+        // Session's held record: a release answers Confirm, an action its
+        // tool's verb; a file's Always allow names the file.
+        const release = c.tool === "release";
+        return { kind: "held", purpose: release ? "release" : "action", gen: 1, op: 1, digest: "", id: "copy-" + c.label, tool: c.tool,
+            text: c.text, verb: release ? "Confirm" : c.verb, details: c.details || "", destructive: c.destructive === true,
+            grantable: c.tool === "files.delete", label: c.tool === "files.delete" ? c.text.split("\n")[0].replace(/\?$/, "") : "",
+            always: false, pressNeeded: false };
     }
     Label {
         id: heading
