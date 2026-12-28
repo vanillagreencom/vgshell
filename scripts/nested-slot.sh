@@ -3,9 +3,9 @@
 # Usage: nested-slot.sh [--item ID] [--tests KEY] [--run-kind capture|validation] [--exclusive] [--owner-fault] -- COMMAND [ARG ...]
 #        nested-slot.sh --check-slice   Check agents.slice without joining the queue.
 # An ordinary caller can also pass COMMAND directly. The Home run-unit route
-# supplies the item, a stable key for the selected tests (when known), and
-# NESTED_SLOTS for the shared width. It marks bounded single-scene captures
-# and scoped validations because their worlds and outputs can coexist.
+# supplies the item and a stable key for the selected tests (when known). It
+# marks bounded single-scene captures and scoped validations because their
+# worlds and outputs can coexist. NESTED_SLOTS overrides the shared width.
 # Only a fault the owner currently meets
 # gets --owner-fault. Queue time and failed or interrupted runs do not train
 # the duration estimate. The gate forwards TERM, INT and HUP as TERM and
@@ -56,7 +56,9 @@ dir=/home/method/dev/vgshell/tmp/nested-slots
 q="$dir/queue"
 durations="$dir/durations"
 mkdir -p "$q" "$durations" || exit 2
-n=${NESTED_SLOTS:-4}
+# Four full runs and the place kept for a short one, which an owner-fault run
+# of any length may take.
+n=${NESTED_SLOTS:-5}
 if [[ ! $n =~ ^[1-9][0-9]{0,8}$ ]]; then
   printf 'nested-slot: invalid NESTED_SLOTS=%s\n' "$n" >&2
   exit 2
@@ -80,8 +82,9 @@ case $run_kind in
   capture) ticket_key=capture:$digest ;;
   validation) ticket_key=validation: ;;
   '')
-    # A single named row can try the reserve on its first run.
-    if [[ $tests =~ ^rows:[abcdefghijklmnopqrstuvwxyz0123456789-]+$ ]]; then
+    # A single named row or a trace of any row set can try the reserve on its
+    # first run. Without it a first trace waits hours for a full run's place.
+    if [[ $tests =~ ^(rows:[abcdefghijklmnopqrstuvwxyz0123456789-]+|trace:.+)$ ]]; then
       ticket_key=rows:$digest
     fi
     ;;
@@ -140,18 +143,71 @@ if [[ $expected =~ ^[1-9][0-9]*$ ]]; then
   warn=$!
 fi
 
-load_ready() {
-  local load rest
-  if ! read -r load rest < /proc/loadavg || [[ ! $load =~ ^[0-9]+[.][0-9]+$ ]]; then
-    printf 'nested-slot: held cause=load-unread\n' >&2
-    return 1
-  fi
-  if (( ${load%%.*} >= 8 )); then
-    printf 'nested-slot: held cause=host-load load=%s limit=8\n' "$load" >&2
-    return 1
-  fi
-  return 0
+# The first hold of this ticket per cause also goes to the queue log, so a
+# long wait does not fill it.
+declare -A logged=()
+report_hold() { # CAUSE [FIELD=VALUE ...]
+  delay=15
+  local line
+  line="nested-slot: held cause=$* at=$(date -u +%FT%TZ) pid=$$ cwd=$PWD"
+  printf '%s\n' "$line" >&2
+  [[ -z ${logged["$1"]:-} ]] || return 0
+  logged["$1"]=1
+  printf '%s\n' "$line" >> "$dir/log"
 }
+
+# Ask the installed shell once per try. Only a clean `true` is locked, so a
+# failed, slow or odd answer can only hold a run. The reply goes to a file and
+# the child holds no lock: a process it leaves behind cannot stall the queue.
+desk_locked() {
+  if [[ -z $locked ]]; then
+    locked=no
+    if (
+      exec {gate}>&- {lease}>&- {fd}>&-
+      if [[ -n ${ffd:-} ]]; then exec {ffd}>&-; fi
+      WAYLAND_DISPLAY=wayland-1 exec timeout -k 1 5 /usr/bin/vgshell ipc call shell locked
+    ) </dev/null >"$dir/desk-reply" 2>/dev/null && [[ $(<"$dir/desk-reply") == true ]]; then
+      locked=yes
+    fi
+  fi
+  [[ $locked == yes ]]
+}
+
+# The share of the last minute in which some task waited for a processor, the
+# kernel's `some` avg60, says whether a new run would wait too. A run starts
+# under the limit, 5 with the desk in use and 20 with it locked.
+# Not avg10, which jumps with each row that starts: in one burst on 2026-12-28
+# it went 0.08 to 24.0 in 10 s while avg60 peaked at 7.1. That burst kept avg60
+# at 5 or more for 40 s, 12 s longer than avg10. From a steady 23, avg60 falls
+# under 5 in about 90 s with no new pressure.
+# 5: of the 45 rows of a minute or more in the VGS-2894, VGS-2944 and VGS-2906
+# logs of that day, 43 had a mean host pressure of 3.3 or less (median 0.4);
+# the other two had 8.7 and 23.1. Live avg60 was 0.03 to 0.10 at a load of 7
+# to 9.
+# 20: stands on one row only. The displays row had a mean of 23.1 over 98 s at
+# load 16.75, in a run that ended ok.
+pressure_ready() {
+  local line rest
+  limit=5
+  if ! read -r line _ pressure rest < /proc/pressure/cpu ||
+      [[ $line != some || ! $pressure =~ ^avg60=[0-9]{1,3}[.][0-9]{2}$ ]]; then
+    report_hold pressure-unread
+    return 1
+  fi
+  pressure=${pressure#avg60=}
+  if (( 10#${pressure%.*} < limit )); then return 0; fi
+  if desk_locked; then limit=20; fi
+  if (( 10#${pressure%.*} >= limit )); then
+    report_hold cpu-pressure "pressure=$pressure" "limit=$limit"
+    return 1
+  fi
+}
+
+# A key that names no tests can select every row, so its run can keep many
+# cores busy for hours. The desk in use has room for two of these, an
+# owner-fault run included: a third is one more at the owner's desk. With it
+# locked the free slots bound them, and an owner-fault run may be a fifth.
+is_full_run() { [[ -z $1 || $1 == validation: ]]; } # KEY
 
 duration_for() {
   duration=0 short=0
@@ -191,7 +247,7 @@ live_ticket() { # TICKET, under admission
 select_ticket() {
   short_before=0
   local candidate status record_item record_kind record_full record_key cwd end first_exclusive=
-  local active=0 active_full=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
+  local active=0 active_full=0 full_runs=0 longest_end=0 held=0 path allowed reserved item_state needs_short needs_forecast
   local -a record paths=() faults=() waiting=()
   local -A busy=()
   clock
@@ -224,6 +280,7 @@ select_ticket() {
         fi
       fi
       if (( record_full )); then active_full=1; fi
+      if is_full_run "$record_key"; then (( full_runs += 1 )); fi
       (( active += 1 ))
       end=${record[5]}
       if (( end < 0 )); then
@@ -292,23 +349,36 @@ select_ticket() {
         short_before=$longest_end
       fi
     fi
+    if (( full_runs >= 2 )) && is_full_run "$record_key"; then
+      if [[ $ticket != "$candidate" ]]; then
+        # Its own process asks. A short run passes it, a full run waits behind it.
+        if is_full_run "$ticket_key"; then return 1; fi
+        continue
+      fi
+      if ! desk_locked; then
+        report_hold full-runs "active=$full_runs" limit=2
+        return 1
+      fi
+    fi
     [[ $ticket == "$candidate" ]]
     return
   done
   return 1
 }
 
+# The admission lock grants one start at a time and the free slots bound the
+# rest, so two runs that start on one low reading need no extra delay.
 while :; do
   flock "$gate" || exit 2
-  delay=5
+  delay=5 locked=
   if select_ticket; then
     exec {ffd}>"$full_lock" || exit 2
     if (( ! full )) || flock -n "$ffd"; then
-      if load_ready; then
+      if pressure_ready; then
         clock
         got=$now
         duration_for "$digest"
-        # The load check and lock acquisition can move a run across its deadline.
+        # The pressure check and lock acquisition can move a run across its deadline.
         if (( ! short_before || got + duration < short_before )); then
           if [[ -z $digest && $run_kind == validation ]]; then duration_for validation; fi
           end=0
@@ -317,8 +387,6 @@ while :; do
           printf '%s\0' "$end" >&"$lease" || exit 2
           break
         fi
-      else
-        delay=15
       fi
     fi
     exec {ffd}>&-
@@ -330,8 +398,8 @@ while :; do
 done
 flock -u "$gate" || exit 2
 
-printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss load=%s at=%s pid=%s cwd=%s\n' \
-  "$i" "$full" "$(( got - start ))" "$(( got - start ))" "$(cut -d' ' -f1 /proc/loadavg)" "$(date -u +%FT%TZ)" "$$" "$PWD" |
+printf 'nested-slot: slot=%s full=%s waited=%ss slot_wait=%ss pressure=%s limit=%s at=%s pid=%s cwd=%s\n' \
+  "$i" "$full" "$(( got - start ))" "$(( got - start ))" "$pressure" "$limit" "$(date -u +%FT%TZ)" "$$" "$PWD" |
   tee -a "$dir/log" >&2
 
 is_child() { # PID PARENT

@@ -42,17 +42,26 @@ class SlotFixture:
             "VGS_TEST_RUN": "1",
         }
         (root / "bin").mkdir()
-        self.load("7.99")
+        self.pressure("0.00")
+        self.desk("echo false")
         self.clock(100)
+        # No gate reads the load average. A high one stands in every case so
+        # that a load check fails them all.
+        (root / "load").write_text("64.00 64.00 64.00 1/1 1\n")
         (root / "cgroup").write_text("0::/user@1000.service/agents.slice/test.service\n")
         self.wrapper = root / "nested-slot.sh"
-        self.wrapper.write_text(
-            replace_once(source, "dir=/home/method/dev/vgshell/tmp/nested-slots",
-                         "dir=" + shlex.quote(str(root / "slots")))
-            .replace("/proc/loadavg", str(root / "load"))
-            .replace("/proc/self/cgroup", str(root / "cgroup"))
-            .replace("/proc/uptime", str(root / "uptime"))
-        )
+        # An unmatched path would reach the live queue, host or shell.
+        source = replace_once(source, "dir=/home/method/dev/vgshell/tmp/nested-slots",
+                              "dir=" + shlex.quote(str(root / "slots")))
+        source = replace_once(source, "/proc/pressure/cpu", str(root / "pressure"))
+        source = replace_once(source, "/usr/bin/vgshell", str(root / "bin/vgshell"))
+        source = replace_once(source, "/proc/uptime", str(root / "uptime"))
+        assert "/proc/self/cgroup" in source
+        self.wrapper.write_text(source.replace("/proc/self/cgroup", str(root / "cgroup"))
+                                .replace("/proc/loadavg", str(root / "load")))
+        shell = root / "bin/vgshell"
+        shell.write_text('#!/bin/bash\nprintf "%s\\n" "$WAYLAND_DISPLAY $*" >>desk-calls\n. ./desk\n')
+        shell.chmod(0o755)
         self.barrier = root / "barrier.py"
         self.barrier.write_text(
             "#!/usr/bin/python3\nimport os, sys\n"
@@ -71,7 +80,7 @@ class SlotFixture:
                 '  */full.lock) lock=full ;;\n'
                 '  *) exit 0 ;;\n'
                 'esac\n'
-                'for reading in load uptime; do\n'
+                'for reading in pressure uptime; do\n'
                 '  if [[ -f $reading.at-$lock ]]; then\n'
                 '    mv -f "$reading.at-$lock" "$reading" || exit "$?"\n'
                 '  fi\n'
@@ -79,8 +88,27 @@ class SlotFixture:
             )
             flock.chmod(0o755)
 
-    def load(self, value, *, at_lock=None):
-        self._replace_reading("load", value + " 0 0 1/1 1\n" if value else "", at_lock)
+    def pressure(self, avg60, *, avg10="0.00", at_lock=None):
+        self._replace_reading("pressure", f"some avg10={avg10} avg60={avg60} avg300=0.00 total=1\n"
+                              "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n", at_lock)
+
+    def desk(self, answer):
+        """Set the shell commands that the stand-in answers the lock call with."""
+        self._replace_reading("desk", answer + "\n", None)
+
+    def desk_calls(self):
+        calls = self.root / "desk-calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        assert set(lines) <= {"wayland-1 ipc call shell locked"}, lines
+        return len(lines)
+
+    def holds(self, name):
+        """The queue log's holds of one run, without the fields each line carries."""
+        log = self.root / "slots/log"
+        lines = [line.split() for line in log.read_text().splitlines()] if log.exists() else []
+        mine = f"pid={self.processes[name].pid}"
+        return [" ".join(f for f in line[2:] if not f.startswith(("at=", "pid=", "cwd=")))
+                for line in lines if line[1] == "held" and mine in line]
 
     def clock(self, seconds, *, at_lock=None):
         self._replace_reading("uptime", f"{seconds}.00 0.00\n", at_lock)
@@ -160,18 +188,136 @@ def fixture(source=SOURCE, width=1, track_slot=False):
             world.close()
 
 
-def admission(source, reading, held, rise_at_slot=False):
+IN_USE, LOCKED = "echo false", "echo true"
+UNREAD = "cause=pressure-unread"
+
+
+def over(pressure, limit):
+    return f"cause=cpu-pressure pressure={pressure} limit={limit}"
+
+
+# NAME: (avg60, desk answer, logged hold or None, lock calls per try)
+PRESSURE_CASES = {
+    "no pressure": ("0.00", IN_USE, None, 0),
+    "under the limit in use": ("4.99", IN_USE, None, 0),
+    "at the limit in use": ("5.00", IN_USE, over("5.00", 5), 1),
+    "locked at the limit in use": ("5.00", LOCKED, None, 1),
+    "under the locked limit": ("19.99", LOCKED, None, 1),
+    "at the locked limit": ("20.00", LOCKED, over("20.00", 20), 1),
+    "failed lock answer": ("5.00", "echo true; exit 69", over("5.00", 5), 1),
+    "odd lock answer": ("5.00", "echo true; echo true", over("5.00", 5), 1),
+    "empty lock answer": ("5.00", ":", over("5.00", 5), 1),
+    "slow lock answer": ("5.00", "trap '' TERM; echo true; while :; do /usr/bin/sleep 0.05; done",
+                         over("5.00", 5), 1),
+    "malformed pressure": ("unknown", LOCKED, UNREAD, 0),
+    "empty pressure": (None, LOCKED, UNREAD, 0),
+}
+
+
+def admission(source, reading, answer, hold, calls, *, rise_at_slot=False):
     with fixture(source, track_slot=rise_at_slot) as world:
-        world.load(reading)
+        world.desk(answer)
         if rise_at_slot:
-            world.load("8.00", at_lock="slot")
+            world.pressure(reading, at_lock="slot")
+        elif reading is None:
+            (world.root / "pressure").write_text("")
+        else:
+            world.pressure(reading)
         world.start("run")
-        if held:
+        if hold:
             world.expect("run", "waiting")
-            world.load("7.99")
+            world.release("run")
+            world.expect("run", "waiting")
+            assert world.desk_calls() == 2 * calls, world.desk_calls()
+            world.pressure("4.99")
             world.release("run")
         world.expect("run", "started")
+        if not hold:
+            assert world.desk_calls() == calls, world.desk_calls()
         world.finish("run")
+        # Two holds for one cause leave one line in the queue log.
+        assert world.holds("run") == ([hold] if hold else []), world.holds("run")
+        world.finish_cleanly()
+
+
+def short_burst():
+    with fixture() as world:
+        world.pressure("4.99", avg10="90.00")
+        world.start("run")
+        world.expect("run", "started")
+        world.finish("run")
+        world.finish_cleanly()
+
+
+def desk_leftover():
+    """A process that the lock call leaves behind holds no lock of the queue."""
+    with fixture() as world:
+        os.mkfifo(world.root / "leftover")
+        # The leftover ends when the test closes this end.
+        with open(world.root / "leftover", "r+b", buffering=0):
+            world.pressure("5.00")
+            world.desk("exec 3<leftover; setsid /usr/bin/cat <&3 & echo true")
+            world.start("killed", full=True)
+            world.expect("killed", "started")
+            # A killed gate releases its locks only by closing them.
+            world.processes["killed"].kill()
+            world.processes["killed"].wait(timeout=5)
+            world.release("killed")
+            world.pressure("0.00")
+            world.start("next", full=True)
+            world.expect("next", "started")
+            world.finish("next")
+            world.finish_cleanly()
+
+
+def full_run_cap():
+    with fixture(width=5) as world:
+        world.start("first")
+        world.expect("first", "started")
+        world.start("second", "--run-kind", "validation")
+        world.expect("second", "started")
+        assert world.desk_calls() == 0, "a lock call under the cap"
+        world.start("third", "--run-kind", "validation")
+        world.expect("third", "waiting")
+        world.release("third")
+        world.expect("third", "waiting")
+        assert world.desk_calls() == 2, world.desk_calls()
+        assert world.holds("third") == ["cause=full-runs active=2 limit=2"], world.holds("third")
+        world.start("short", "--tests", "rows:settings")
+        world.expect("short", "started")
+        world.finish("short")
+
+        # The later full run tries first with the desk locked. It keeps its
+        # place and leaves the call to the run ahead of it.
+        world.desk(LOCKED)
+        world.start("fourth")
+        world.expect("fourth", "waiting")
+        assert world.desk_calls() == 2, world.desk_calls()
+        # One answer serves the cap and the pressure limit of one try.
+        world.pressure("19.99")
+        world.release("third")
+        world.expect("third", "started")
+        assert world.desk_calls() == 3, world.desk_calls()
+        world.release("fourth")
+        world.expect("fourth", "started")
+        world.start("fifth", "--owner-fault")
+        world.expect("fifth", "started")
+        world.finish("fifth")
+
+        # Four finish after an unlock. The next starts when fewer than two run.
+        world.pressure("0.00")
+        world.desk(IN_USE)
+        world.start("fault", "--owner-fault")
+        world.expect("fault", "waiting")
+        for name in ("first", "second"):
+            world.finish(name)
+            world.release("fault")
+            world.expect("fault", "waiting")
+        world.finish("third")
+        world.release("fault")
+        world.expect("fault", "started")
+        world.finish("fault")
+        world.finish("fourth")
         world.finish_cleanly()
 
 
@@ -359,7 +505,7 @@ def short_run_reserve():
         world.expect("running", "started")
         world.start("long", "--tests", "long-selection")
         world.expect("long", "waiting")
-        world.start("unrecorded", "--tests", "trace:theme")
+        world.start("unrecorded", "--tests", "selftest:local")
         world.expect("unrecorded", "waiting")
         world.start("short", "--tests", "trace:settings")
         world.expect("short", "started")
@@ -413,6 +559,7 @@ def cold_rows_reserve(source=SOURCE):
     with fixture(source, width=2) as world:
         item = ("--item", "VGS-1")
         world.record_duration("rows:slow", 100, 701)
+        world.record_duration("trace:slow", 701, 1302)
         world.start("running", *item, "--run-kind", "validation")
         world.expect("running", "started")
         world.start("earlier-validation", "--run-kind", "validation")
@@ -420,21 +567,25 @@ def cold_rows_reserve(source=SOURCE):
         for name, options in (
             ("batch", ("--tests", "rows:settings,bar")),
             ("slow", ("--tests", "rows:slow")),
+            ("slow-trace", ("--tests", "trace:slow")),
             ("same-item", (*item, "--tests", "rows:other")),
         ):
             world.start(name, *options)
             world.expect(name, "waiting")
         world.start("first-row", "--tests", "rows:settings")
         world.expect("first-row", "started")
+        world.finish("first-row")
+        world.start("first-trace", "--tests", "trace:settings,bar")
+        world.expect("first-trace", "started")
 
         world.finish("running")
         world.release("batch")
         world.expect("batch", "waiting")
         world.release("earlier-validation")
         world.expect("earlier-validation", "started")
-        world.finish("first-row")
+        world.finish("first-trace")
         world.finish("earlier-validation")
-        for name in ("batch", "slow", "same-item"):
+        for name in ("batch", "slow", "slow-trace", "same-item"):
             world.release(name)
             world.expect(name, "started")
             world.finish(name)
@@ -598,16 +749,13 @@ def slice_check():
         assert not (world.root / "slots").exists(), "slice check touched the queue"
 
 
-for name, reading, held, rise_at_slot in [
-    ("below limit", "7.99", False, False),
-    ("at limit", "8.00", True, False),
-    ("incident load", "11409.27", True, False),
-    ("unreadable load", "", True, False),
-    ("malformed load", "unknown", True, False),
-    ("load rises while taking a slot", "7.99", True, True),
-]:
-    admission(SOURCE, reading, held, rise_at_slot)
+for name, case in PRESSURE_CASES.items():
+    # Only the slow answer meets the bound, so a busy host cannot cut the others.
+    slow = name == "slow lock answer"
+    admission(replace_once(SOURCE, "timeout -k 1 5 ", "timeout -k 0.2 1 ") if slow else SOURCE, *case)
     print("  ok    admission " + name)
+admission(SOURCE, "5.00", IN_USE, over("5.00", 5), 1, rise_at_slot=True)
+print("  ok    admission pressure rises while taking a slot")
 
 capture_during_overrun()
 print("  ok    admission recorded 240-second capture fits beside an overrunning validation")
@@ -615,21 +763,21 @@ capture_during_overrun(queue_unrecorded=True)
 print("  ok    admission unrecorded capture waits while a recorded capture fits")
 
 for case in (
-    exclusive_order, *STOP_CASES.values(),
+    short_burst, desk_leftover, full_run_cap, exclusive_order, *STOP_CASES.values(),
     owner_fault, owner_fault_at_next_slot, short_run_reserve,
     cold_capture_reserve, cold_rows_reserve, capture_beside_validation, predict, width_and_item, slice_check,
 ):
     case()
     print("  ok    admission " + case.__name__)
 
-mutant = replace_once(SOURCE, "load_ready() {", "load_ready() { return 0; ")
+mutant = replace_once(SOURCE, "(( 10#${pressure%.*} >= limit ))", "(( 0 ))")
 try:
-    admission(mutant, "11409.27", True)
+    admission(mutant, *PRESSURE_CASES["at the limit in use"])
 except AssertionError as error:
     assert str(error) == "run: expected waiting, observed started", error
-    print("  ok    control: a missing load gate fails admission")
+    print("  ok    control: a missing pressure gate fails admission")
 else:
-    raise AssertionError("missing load gate passed admission")
+    raise AssertionError("missing pressure gate passed admission")
 
 # Restore the old gate's ability to fill a spare slot, while keeping the
 # exclusive request queued so the observation checks only the drain rule.
@@ -748,9 +896,11 @@ class Fixture:
         options = argv[:command_start]
         assert {
             "--user", "--slice=agents.slice", "--collect", "--expand-environment=no",
-            "--setenv=NESTED_SLOTS=4", "--setenv=NESTED_SLOT_HELD=0",
+            "--setenv=NESTED_SLOT_HELD=0",
             f"--working-directory={self.tree}",
         }.issubset(options), options
+        # The gate's own default is the one width.
+        assert not any("NESTED_SLOTS" in option for option in options), options
         unit = options[options.index("--unit") + 1]
         assert unit.startswith(f"{ITEM}-"), unit
         assert result.stdout.strip() == f"unit={unit}", result.stdout
@@ -843,6 +993,25 @@ def check_validate(world):
                          "--run-id", "fixture:1")
 
 
+def check_named_work(world):
+    """Work bounded by its arguments names itself, or the gate counts it as a full run."""
+    test = world.tree / "scripts/qml-tests/tst_example.qml"
+    test.parent.mkdir()
+    test.touch()
+    smoke, measure = (str(world.tree / "scripts" / name) for name in ("qml-smoke.sh", "measure-shader.sh"))
+    out = str(world.tmp / "calibration.json")
+    for kind, args, key, command in (
+        ("qmlunit", ("example",), "qmlunit:example", (str(world.tree / "scripts/qml-unit.sh"), str(test))),
+        ("firstbar", ("3",), "firstbar:3", (smoke, "--first-bar-runs", "3")),
+        ("measure", ("glass",), "measure:glass", (measure, "--shader", "glass")),
+        ("calibrate", ("glass", out, "2"), "calibrate:glass:2",
+         (measure, "--shader", "glass", "--calibrate", out, "--runs", "2")),
+    ):
+        result, events = world.run(kind, world.tree, *args)
+        assert events, result.stderr
+        world.assert_service(result, events[-1], "--tests", key, "--", *command)
+
+
 def check_shots(world):
     runner = str(world.tree / "scripts/sandbox-shots.sh")
     cases = (
@@ -923,7 +1092,7 @@ def check_batch_refuses_wrapper(world):
 
 with tempfile.TemporaryDirectory(prefix="home-run-unit-") as directory:
     world = Fixture(Path(directory).resolve())
-    for case in (check_rows, check_trace, check_tree_and_output, check_validate, check_shots, check_laneshots, check_selftest):
+    for case in (check_rows, check_trace, check_tree_and_output, check_validate, check_named_work, check_shots, check_laneshots, check_selftest):
         case(world)
         print(f"  ok    Home starter {case.__name__}")
     check_batch_refuses_wrapper(world)

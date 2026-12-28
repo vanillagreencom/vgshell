@@ -464,7 +464,7 @@ verdict=green
     begin=$SECONDS
     command=(scripts/validate --full "$area")
     if needs_slot "$area"; then
-      command=(NESTED_SLOTS=4 NESTED_SLOT_HELD=0 "$checkout/scripts/nested-slot.sh" -- "${command[@]}")
+      command=(NESTED_SLOT_HELD=0 "$checkout/scripts/nested-slot.sh" -- "${command[@]}")
     fi
     rc=0
     # A background command starts with INT and QUIT ignored; env puts them
