@@ -3,6 +3,7 @@ import QtTest
 import qs.Unit
 import qs.Commons
 import qs.Ui
+import "../../shell/Ui/overlay" as Overlay
 import "../../shell/plugins/vgs.vpn" as Vpn
 import "../../shell/plugins/vgs.vpn/VpnLogic.js" as Logic
 
@@ -17,7 +18,9 @@ import "../../shell/plugins/vgs.vpn/VpnLogic.js" as Logic
 // switch's row in each state, in the section and the flyout; and the
 // blocked-traffic notice while the kill switch holds the block, whose
 // Turn VPN off, pressed by key before the flyout's rows past its first
-// view build, still hands the focus to the held profile's switch.
+// view build, still hands the focus to the held profile's switch. The
+// sections past the first view load over several turns, and the lists of
+// their Selects stay silent when such a load stops part way.
 Item {
     id: root
     width: 900
@@ -92,6 +95,33 @@ Item {
         }
     }
 
+    // A MenuList whose load stops while its `view` is still unbound: Qt
+    // evaluates `holds` after the frame's `rows` and before its `view`, and
+    // the call outlasts the slice the window's incubation controller gives a
+    // load, so the queued stop runs before the next slice.
+    property var stopped: null
+    function stopAfterThisSlice(frame) {
+        Qt.callLater(() => {
+            root.stopped = { loading: partial.status === Loader.Loading, rows: frame.rows };
+            partial.active = false;
+        });
+        for (const end = Date.now() + 50; Date.now() < end; ) continue;
+        return true;
+    }
+    Loader {
+        id: partial
+        active: false
+        asynchronous: true
+        sourceComponent: Overlay.MenuList {
+            id: frame
+            view: list
+            Flickable {
+                id: list
+                readonly property bool holds: root.stopAfterThisSlice(frame)
+            }
+        }
+    }
+
     UnitCase {
         name: "vpn_views"
         when: windowShown
@@ -111,7 +141,14 @@ Item {
             publish(value);
             return view;
         }
-        function cleanup() { view = null; }
+        // Hidden before QtTest destroys it, as the core hides an instance
+        // before it destroys it: a FirstView finishes a load in flight at
+        // the hide. Destroyed mid-load, a control inside is left with a part
+        // Qt began and never completes, which the engine reports at its end.
+        function cleanup() {
+            if (view !== null) view.visible = false;
+            view = null;
+        }
 
         function find(item, wanted) {
             for (const child of item.children) {
@@ -537,6 +574,16 @@ Item {
             keyClick(Qt.Key_Return);
             compare(lastIpc(), { kind: "profile-down", id: held });
             verify(named("vpn-profile-toggle:" + held).activeFocus, "the focus waits on the held profile's switch");
+        }
+
+        function test_a_load_stopped_before_the_list_has_its_view_logs_nothing() {
+            failOnWarning(/TypeError/);
+            root.stopped = null;
+            partial.active = true;
+            tryVerify(() => root.stopped !== null);
+            verify(root.stopped.loading, "the load was in flight at the stop");
+            verify(root.stopped.rows === null, "the list had no view at the stop");
+            compare(partial.status, Loader.Null);
         }
 
         function test_flyout_keyboard_can_scroll_below_the_fold() {

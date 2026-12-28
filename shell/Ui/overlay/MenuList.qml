@@ -33,7 +33,12 @@ Item {
     readonly property real rowInset: inset - Theme.border.thin
     readonly property real chrome: 2 * inset
     readonly property alias plate: plate
-    property Item rows: view.contentItem
+    // Qt evaluates this before the caller's `view` binding, so `view` is null
+    // on the first read. Qt drops a read that failed once a later one
+    // succeeds, but reports it when an asynchronous load stops between the
+    // two (Qt 6.12.1 qqmlincubator.cpp QQmlIncubator::clear;
+    // tst_vpn_views.qml stops one there).
+    property Item rows: view === null ? null : view.contentItem
     // Whether the interior draws through its corner mask.
     readonly property bool cuts: listMask.cuts
 
