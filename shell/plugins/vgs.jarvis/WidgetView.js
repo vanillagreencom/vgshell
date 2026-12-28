@@ -279,9 +279,11 @@ function faultText(fault, engine, voice) {
 // either order when a hold clears; this record is null or complete strings.
 function approvalPrompt(hold) {
     if (hold === null) return null;
-    var filePrompt = hold.purpose === "action"
-        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files");
     var lines = hold.text.split("\n");
+    // A file request of one line, as an application's launcher, names no
+    // path: its question is the whole request.
+    var filePrompt = hold.purpose === "action" && lines.length > 1
+        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files");
     return { filePrompt: filePrompt, question: filePrompt ? lines[0] : hold.text,
         path: filePrompt && lines.length > 1 ? lines[1] : "",
         payload: filePrompt ? lines.slice(2).join("\n") : "", detail: filePrompt && lines.length > 2 };

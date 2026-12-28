@@ -386,6 +386,51 @@ Item {
             }
         }
 
+        // A file's title stays one line with its name shortened in the
+        // middle, its start and end kept, while the whole path stands under
+        // it; the request is still acknowledged, its text drawn whole.
+        function test_a_file_title_shortens_its_name_in_the_middle() {
+            const name = "Datenschutzgrundverordnungskonformitaetspruefung.pdf";
+            const text = "Delete " + name + "?\n/home/fixture/Dokumente/" + name;
+            const layer = presentedOn(360, root.height, root.session({ approval: { kind: "held", id: "m", gen: 1, digest: "d", purpose: "action",
+                tool: "files.delete", physical: true, verb: "Delete", destructive: true, text: text } }));
+            tryVerify(() => acknowledgedOn(layer, "m"), 2000, "the request is acknowledged");
+            const title = linesOf(layer, text.split("\n")[0]);
+            compare(title.length, 1, "one title");
+            compare(title[0].lineCount, 1, "the title keeps one line");
+            compare(title[0].elide, Text.ElideMiddle, "the name gives way in its middle");
+            verify(title[0].truncated, "the long name is shortened");
+            const path = linesOf(layer, text.split("\n")[1]);
+            compare(path.length, 1, "one path");
+            verify(!path[0].truncated && path[0].height >= path[0].implicitHeight, "the path draws whole");
+        }
+
+        // A file request of one line, as an application's launcher opens,
+        // is its question alone: no path line, and its frame acknowledges it.
+        function test_a_one_line_file_request_is_its_question() {
+            const text = "Open org.example.Editor.desktop?";
+            const layer = presentedOn(root.width, root.height, root.session({ approval: { kind: "held", id: "o", gen: 1, digest: "d", purpose: "action",
+                tool: "apps.open", physical: false, verb: "Open", destructive: false, text: text } }));
+            tryVerify(() => acknowledgedOn(layer, "o"), 2000, "the one-line request is acknowledged");
+            compare(linesOf(layer, text).length, 1, "the question draws once");
+        }
+
+        // A question that wraps ends no line on one word alone: each longer
+        // prefix of a sentence starts a new line with one word at some
+        // length, which the card's width balances.
+        function test_no_question_line_ends_with_one_word_alone() {
+            const words = "Send the summary of the design review, the lunch plans with Sam and the reminder about the dentist to Dana before four today".split(" ");
+            for (let count = 8; count <= words.length; count++) {
+                const text = words.slice(0, count).join(" ") + "?";
+                put(root.session({ approval: { kind: "held", id: "b" + count, gen: 1, digest: "d", purpose: "release", tool: "release",
+                    physical: false, verb: "Confirm", destructive: false, text: text } }));
+                const title = labelOf(text);
+                if (title.lineCount < 2) continue;
+                tryVerify(() => title.lastLineText() !== null, 2000, "the last line reads: " + text);
+                verify(title.lastLineText().trim().indexOf(" ") !== -1, "the last line holds more than one word: " + text);
+            }
+        }
+
         // A payload that fits the room the layer leaves draws whole, so a
         // keyboard user, who cannot scroll the passive layer, reads every
         // line Confirm confirms: a 20-line write on a 1040 px layer, past

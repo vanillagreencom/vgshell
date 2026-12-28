@@ -9,8 +9,8 @@ import "WidgetView.js" as View
 // corner are the look's (Appearance.js `plate.card`, `layout.gap`). Its
 // (0, 0) is its top-left corner and its size its own: the owner places it.
 // It takes its text's width, from both answers side by side for a held
-// request to `maxWidth`, where lines wrap, and a wrapped text no wider
-// than ends none of its lines with one word alone (Fit); a streaming answer
+// request to `maxWidth`, where lines wrap, a wrapped text at the width
+// where none of its lines ends with one word alone (Fit); a streaming answer
 // widens it as its words come and it never narrows while `open` holds. The plate shows
 // and goes with `open`, at once; only its lines fade, over the look's
 // `lines.fade`, at once at motion scale 0. It draws only: its answers and
@@ -430,7 +430,7 @@ Item {
     // The held request's wrapped lines (Fit).
     Fit {
         id: questionFit
-        text: question.text
+        text: approvalText.nameShort ? "" : question.text
         font: question.font
         wide: box.maxWidth
         narrow: approvalText.width
@@ -459,6 +459,9 @@ Item {
     Column {
         id: approvalText
         readonly property bool pathShown: fullPath.text !== ""
+        // A file's title stays one line, its name shortened in its middle,
+        // since the whole path stands under it.
+        readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
         readonly property bool payloadShown: payload.text !== ""
         readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
         // What the yes covers where the question and its line do not
@@ -510,7 +513,10 @@ Item {
             text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
+            // The elide keeps `text` whole, which the consent check reads
+            // (https://doc.qt.io/qt-6/qml-qtquick-text.html#truncated-prop).
+            wrapMode: approvalText.nameShort ? Text.NoWrap : Text.Wrap
+            elide: approvalText.nameShort ? Text.ElideMiddle : Text.ElideNone
         }
         Label {
             id: questionMore

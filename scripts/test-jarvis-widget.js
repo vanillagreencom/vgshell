@@ -262,6 +262,9 @@ function verify(view) {
         assert.deepEqual([prompt.filePrompt, prompt.detail, prompt.question, prompt.path, prompt.payload], file
             ? [true, true, "question", "path", "payload"] : [false, false, "question\npath\npayload", "", ""]);
     }
+    const launcher = view.approvalPrompt({ tool: "apps.open", purpose: "action", text: "Open org.example.Editor.desktop?" });
+    assert.deepEqual([launcher.filePrompt, launcher.question, launcher.path], [false, "Open org.example.Editor.desktop?", ""],
+        "a one-line file request is its question");
     for (const [label, values, pattern] of [
         ["daemon", { daemon: { tone: "ok", text: "Ready" } }, /daemon=/],
         ["hint", { daemon: { tone: "info", text: "Starting", hint: [] } }, /daemon=/],
