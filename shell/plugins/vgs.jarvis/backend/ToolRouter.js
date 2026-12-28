@@ -20,6 +20,7 @@ function canonical(value) {
 // The setting the package reads a standing forward grant from (forward.py
 // STANDING_SETTING): the plugin's alwaysAllow (D148).
 const FORWARD_SETTING = "vgs.jarvis.alwaysAllow";
+const SCREEN_TASK_WAY = "Skydive clicks and types until it is done or you stop it.";
 
 // A forward route is its destination and consent mode (Satellite.js): two
 // reads naming the same three are the same route. Its standing scope
@@ -67,7 +68,9 @@ function sentence(call, scope, grant) {
         text = "Let the brain's program " + (actions || "change files") + "?\n" + targets + "\nChanges:\n" + args.diff;
         break;
     }
-    case "screen.task": verb = "Start"; details = args.task; break;
+    // A screen task's card says what OpenAI sees; how Skydive works and the
+    // task's own words stand under More, its details.
+    case "screen.task": verb = "Start"; details = SCREEN_TASK_WAY + "\n" + args.task; break;
     case "fleet.forward":
         // A session grant names both ends and what it leaves to main (D134).
         if (grant !== undefined) text = "Forward requests from Jarvis Voice session " + grant.id + " to " + grant.main

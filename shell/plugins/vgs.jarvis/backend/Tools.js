@@ -145,7 +145,7 @@ const TABLE = {
     // OpenAI's Skydive model does the task on the focused display through
     // the freefall client (ScreenTask.js). Its answer is labelled screen only
     // where it carries Skydive's own words.
-    "screen.task": { sentence: "{name}?\nOpenAI sees this screen. Skydive clicks and types until it is done or you stop it.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
+    "screen.task": { sentence: "{name}?\nOpenAI sees this screen while Skydive works.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
     "task.start": { sentence: "Start task {goal} in {cwd}, agent {agent}, account {account}", effect: "exec", executor: "task", command: null, schema: { goal: text, cwd: absolute, agent: text, account: text }, optional: ["agent", "account"], paths: [["cwd", "workspace"]], source: "agent" },
     "browser": { sentence: "Browser {command} with {args}", executor: "browser", command: "agent-browser", schema: { command: text, args: objectValue } },
     // Proposed by a harness brain's own program through its approval
