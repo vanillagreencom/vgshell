@@ -10,6 +10,15 @@
 # loads: shell/Core/HyprlandLayer.qml -- a startup file the row observes
 set -euo pipefail
 
+kcs_fit_ready() {
+  ipc smoke windowFitState window vgs.settings | py_reply 'import json,sys
+fit=json.load(sys.stdin)
+if (fit["phase"] == "ready" and fit["confirmed"] is True
+        and fit["handledContent"] == fit["contentHeight"]):
+    print("fitted")
+else:
+    print(json.dumps(fit))'
+}
 kcs_overflow() {
   ipc smoke viewHolding window vgs.settings Unbind | py_reply 'import json,sys
 d=json.load(sys.stdin)
@@ -52,6 +61,9 @@ type_keys SUPER+SHIFT+T || fail "Saved expiry: typing the key failed"
 type_keys -k Return || fail "Saved expiry: accepting the typed key failed"
 expect_poll "Saved expiry: the typed key is stored" '"SUPER+SHIFT+T"' settings_key
 expect_poll "Saved expiry: the key field has the keyboard again" true settings_key_field focus
+# The accepted key changes the content height. A pending placement can
+# overwrite the fixture resize even after the compositor reports its size.
+geometry expect_poll "Saved expiry: Plugins has fitted the saved key" fitted kcs_fit_ready
 # The existing floating-window resize dispatcher is exercised by
 # rows/settings.sh; read its actual size before the coordinate sequence.
 expect "Saved expiry: Plugins takes the overflowing fixture size" ok hypr dispatch 'hl.dsp.window.resize({ x = 600, y = 329, relative = false, window = "title:^Plugins$" })'
