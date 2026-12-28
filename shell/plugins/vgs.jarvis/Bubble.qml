@@ -85,12 +85,15 @@ Item {
     readonly property var screenTask: service === null ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
     // How far the small orb over the console, with the plates' gap, reaches
-    // into the console's box from the edge it covers: the strip the console
-    // keeps free (Service's `orbStrip`), so the orb never touches its
-    // message box.
-    readonly property real consoleStrip: !wanted || !covered || hidden ? 0 : Math.max(0, Math.ceil(atTop
-        ? restCentre + drawnRadius(look.orb.smallSize) + look.plate.gap - consoleBox.y
-        : consoleBox.y + consoleBox.height - (restCentre - drawnRadius(look.orb.smallSize) - look.plate.gap)))
+    // into the console's box from the edge it covers, or the held request's
+    // card while it stands over the console: the strip the console keeps
+    // free (Service's `orbStrip`), so neither touches its message box nor
+    // covers a row the question needs.
+    readonly property real stripReach: hold !== null && cardShown ? overlay.cardGap + textCard.height + look.plate.gap
+        : drawnRadius(look.orb.smallSize) + look.plate.gap
+    readonly property real consoleStrip: !wanted || !covered ? 0 : Math.max(0, Math.ceil(atTop
+        ? restCentre + stripReach - consoleBox.y
+        : consoleBox.y + consoleBox.height - (restCentre - stripReach)))
     // The orb's diameter: Minimize's, the console covering its place, or
     // Skydive at work draw the small orb around the same centre.
     readonly property real orbSize: covered || skydiving || state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
