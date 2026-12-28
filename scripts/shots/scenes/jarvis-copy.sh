@@ -68,7 +68,6 @@ def fault(label, step):
     return {"label": label, "kind": "fault", "text": step}
 def state(label, name): return {"label": label, "kind": "state", "name": name}
 app = "Microsoft Visual Studio Code - Insiders Edition"
-app_file = "/var/lib/flatpak/exports/share/applications/com.visualstudio.code.insiders.desktop"
 german = "Datenschutzgrundverordnungskonformitätsprüfung"
 two = "The design review moved to ten in the large room, and Priya asked you to bring the printed mock-ups."
 three = two + " Lunch with Sam is still at noon at the Italian place, and he wants to talk about the hiring plan."
@@ -111,7 +110,7 @@ pages = [
         fault("long path: fault", "Jarvis could not read " + long_path + ". Choose another file in " + settings + "."),
     ]),
     ("long-app", [
-        ask("long app name: question", "apps.open", "Open", "Open " + app + "?", app_file),
+        ask("long app name: question", "apps.open", "Open", "Open " + app + "?"),
         screen_question("long app name: screen task", "Reply in Microsoft Visual Studio Code", "Reply to the review comment in " + app + "."),
         answer("long app name: answer", "I opened " + app + " on your second display."),
         heard("long app name: his words", "Open " + app),
@@ -413,7 +412,7 @@ PYALT
     expect_poll "the cards draw square" '"square"' ipc smoke themeValue cardShape
     expect_poll "motion is off" 0 ipc smoke themeValue motion.scale
     if [[ $1 == off ]]; then
-      expect_poll "glass is off" false ipc smoke themeValue glassEnabled
+      expect_poll "glass is off" false ipc smoke themeValue appearanceState.values.glassEnabled
     fi
   }
 
@@ -434,14 +433,18 @@ PYHOLD
   "$node_bin" "$checkout/scripts/fixtures/jarvis/scripted.js" "$plugin/backend/jarvisd.js" "$gates" --mapped-indicator
   "$node_bin" "$checkout/scripts/fixtures/jarvis/scripted.js" --held-approvals "$plugin/backend/jarvisd.js"
   # The sandbox's copy of the held request names the long path, the
-  # largest question the fixture can ask.
+  # largest question the fixture can ask. Its Always allow line names the
+  # file alone: Session.validate refuses a held label over 60 characters,
+  # and the daemon then ends on its own state.
   python3 - "$plugin/backend/scripted-fixture.js" "$long_path" <<'PYPATH' || fail "the long path is not written"
 import json,sys
 path, long_path = sys.argv[1:]
 text = open(path).read()
-old = '"/home/fixture/draft.txt"'
-assert text.count(old) == 1, old
-open(path, "w").write(text.replace(old, json.dumps(long_path)))
+for old, new in (('"/home/fixture/draft.txt"', json.dumps(long_path)),
+                 ('label: "Delete " + call.args.path', 'label: "Delete " + path.basename(call.args.path)')):
+    assert text.count(old) == 1, old
+    text = text.replace(old, new)
+open(path, "w").write(text)
 PYPATH
   tree_rescan "the Jarvis copy fixtures and sheet are scanned"
   expect "Jarvis enables for copy images" ok ipc shell setPluginEnabled vgs.jarvis true
