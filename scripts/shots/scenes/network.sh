@@ -321,10 +321,14 @@ GENERAL.CON-UUID:"
     expect_poll "the pane starts on the Wi-Fi switch" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-radio activeFocus
     network_shot_tab_to_list || { fail "Tab did not reach the Wi-Fi list"; return 1; }
   fi
+  rest_pointer || { fail "the pointer did not leave the $2"; return 1; }
   type_keys -k Menu
   expect_poll "the $2's Wi-Fi menu reaches its end" '["Share QR code"]' network_shot_menu_end "$3"
   type_keys -k Up
   expect_poll "the $2's Wi-Fi menu selects Details" '["Details"]' network_shot_menu "$3"
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'readonly property bool hasKeyboard:'; then
+    expect_poll "the $2's open menu has the keyboard" false ipc smoke readDescendant "$3" vgs.network NetworkBody hasKeyboard
+  fi
   type_keys -k Return
   if tree_has shell/plugins/vgs.network/NetworkBody.qml 'objectName: "network-addresses-failed"'; then
     expect_poll "the $2 shows the failed address notice" True network_shot_failed_addresses "$3" Callout objectName network-addresses-failed
@@ -332,7 +336,14 @@ GENERAL.CON-UUID:"
     expect_poll "the $2 shows the failed address label" True network_shot_failed_addresses "$3" Label text 'The network addresses could not be read.'
   fi
   park_pointer
-  take "network-$1-$2-addresses-failed"
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'text: "Back to networks"'; then
+    # take clears visual focus. Keep Back's keyboard ring through the retry
+    # and give the scroll bar the same five seconds as clean_shot_chrome.
+    smoke_poll_bound_ms=5000 expect_poll "only the $2's Back focus ring remains" focus-ring shot_chrome_read
+    SHOT_CHROME_READER=shot_chrome_read SHOT_CHROME_REQUIRE=focus-ring take_raw "network-$1-$2-addresses-failed"
+  else
+    take "network-$1-$2-addresses-failed"
+  fi
   device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:VGS Smoke Wi-Fi\nIP4.ADDRESS[1]:192.0.2.2/24\nIP4.GATEWAY:192.0.2.1\nIP4.DNS[1]:192.0.2.1\nIP4.DNS[2]:192.0.2.53\nIP6.ADDRESS[1]:fe80\\:\\:738c\\:84bc\\:7730\\:97e1/64' -t device show wlan0
   expect "the $2 retries the address read" ok ipc vgs.network invoke details wlan0
   expect_poll "the $2's network details show their fake address" True network_shot_address "$3"
