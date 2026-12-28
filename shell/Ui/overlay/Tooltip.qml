@@ -102,9 +102,13 @@ Item {
     // A press on the item since the pointer last entered it.
     property bool pressedHere: false
     readonly property Component hoverComponent: Component { HoverHandler { onHoveredChanged: if (!hovered) root.pressedHere = false } }
+    // The default gesture policy grabs passively, so a finger's press goes on
+    // to the anchor; any other one takes the touch from it. The handler lets
+    // go past the drag threshold, and `pressedHere` holds the press after it.
+    // https://doc.qt.io/qt-6/qml-qtquick-taphandler.html#gesturePolicy-prop
     // pointer-cursor-exempt: it watches a press on the anchor to close the tooltip; the anchor's own control owns the cursor
     // keyboard-path: the anchor's focus opens the tooltip and focus leaving closes it
-    readonly property Component pressComponent: Component { TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onPressedChanged: if (pressed) root.pressedHere = true } }
+    readonly property Component pressComponent: Component { TapHandler { onPressedChanged: if (pressed) root.pressedHere = true } }
     readonly property bool focusResting: anchorItem !== null && ("visualFocus" in anchorItem) && anchorItem.visualFocus === true
     readonly property bool live: anchorItem !== null && anchorItem.visible && anchorItem.enabled && text !== ""
     readonly property bool unpressed: !(press !== null && press.pressed) && !pressedHere

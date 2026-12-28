@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A finger tap now works on bar icons, icon buttons and other controls that show a tooltip. Before, the tooltip took the tap and the control did nothing.
+
 - The second of two quick clicks on a row in a device list, such as Bluetooth devices, printers and Tailscale devices, now counts. Before, a click right after another one did nothing, for example when you disconnected a device and clicked it again at once.
 
 - Tray icons in the bar take one colour, so they match your other bar icons. Plugins > Tray > Icon tint is Theme by default, the colour of the other bar icons, and follows theme changes. Custom uses a colour you pick, and Off keeps each app's own colours. A full-colour icon keeps its shape and inner detail in the tint. Settings has a colour picker for colour settings: a hue and shade area, a hue strip, a hex code field and a preview of the old and new colour, and the colour changes only when you press Done.

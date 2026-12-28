@@ -60,6 +60,8 @@ Item {
     // A passive handler hears the release before its button does.
     Component { id: late; PointHandler { onActiveChanged: { const act = root.pending; if (!active && act !== null) { root.pending = null; act(); } } } }
 
+    Component { id: stateList; DeviceList { width: 420; rows: [{ key: "AA", text: "Headset", iconName: "headphones", iconState: "on", stateText: "Connected" }] } }
+
     UnitCase {
         name: "quickClicks"
         when: windowShown
@@ -212,6 +214,55 @@ Item {
                 finger.release(1, item, 20, 15).commit();
             };
             compare(during(item, () => { tap(); tap(); }).clicked, 2);
+        }
+
+        // The controls with a tooltip of their own. The tooltip watches the
+        // press on its control and leaves it to the control.
+        function openTooltips(node) {
+            let out = [];
+            for (const child of node.children) out = out.concat(child instanceof Tooltip && child.opened ? [child] : [], openTooltips(child));
+            return out;
+        }
+        function restOn(item, x) { mouseMove(item, x, item.height / 2); wait(4 * Theme.tooltip.delay); }
+        function test_a_finger_tap_under_a_tooltip_data() {
+            return [{ tag: "BarItem", made: barItem, pick: 0 }, { tag: "IconButton", made: iconButton, pick: 0 }, { tag: "DeviceList row with a state", made: stateList, pick: 0 }, { tag: "MessageRow icon", made: messageRow, pick: 2 }];
+        }
+        function test_a_finger_tap_under_a_tooltip(data) {
+            compare(UnitTheme.override({ tooltip: { delay: 50 } }), "ok");
+            const holder = createTemporaryObject(data.made, root);
+            verify(waitForPolish(root.Window.window));
+            const item = buttons(holder)[data.pick];
+            const seen = during(item, () => {
+                const finger = touchEvent(item);
+                finger.press(1, item, at(item), item.height / 2).commit();
+                finger.release(1, item, at(item), item.height / 2).commit();
+            });
+            compare(seen.clicked, 1);
+            wait(4 * Theme.tooltip.delay);
+            compare(openTooltips(holder).length, 0, "no tooltip stays after the tap");
+        }
+
+        // 12 px is past the drag threshold, where the watcher lets go.
+        function test_a_press_that_slips_closes_the_tooltip_data() { return [{ tag: "3 px", slip: 3 }, { tag: "12 px", slip: 12 }]; }
+        function test_a_press_that_slips_closes_the_tooltip(data) {
+            compare(UnitTheme.override({ tooltip: { delay: 50 } }), "ok");
+            const item = createTemporaryObject(barItem, root), y = item.height / 2, shown = () => openTooltips(item).length;
+            mouseMove(root, root.width - 1, root.height - 1);
+            restOn(item, 8);
+            compare(shown(), 1, "it opens on a rest");
+            const seen = during(item, () => {
+                mousePress(item, 8, y);
+                mouseMove(item, 8 + data.slip, y, -1, Qt.LeftButton);
+                compare(shown(), 0, "the press closes it");
+                mouseRelease(item, 8 + data.slip, y);
+            });
+            compare(seen.clicked, 1);
+            restOn(item, 10);
+            compare(shown(), 0, "it stays closed while the pointer is on the item");
+            mouseMove(root, root.width - 1, root.height - 1);
+            restOn(item, 8);
+            compare(shown(), 1, "it opens on the next rest");
+            mouseMove(root, root.width - 1, root.height - 1);
         }
     }
 }
