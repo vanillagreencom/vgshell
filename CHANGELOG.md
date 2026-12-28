@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A Bluetooth device's icon shows its state: bright on a round ground while the device is connected, and grey otherwise. Its battery level stands at the right of its row, and the lines Connected, Not connected and Not paired are gone; pointing at a device shows its state in words. A click on a device still connects or disconnects it, and its row draws no word for that. A trusted device that never paired offers Pair. Connecting… and Disconnecting… show beside the device while they last. A right click opens a device's menu, there and in the other device lists, such as Wi-Fi networks, printers and Tailscale devices.
+
 - A finger tap now works on bar icons, icon buttons and other controls that show a tooltip. Before, the tooltip took the tap and the control did nothing.
 
 - The second of two quick clicks on a row in a device list, such as Bluetooth devices, printers and Tailscale devices, now counts. Before, a click right after another one did nothing, for example when you disconnected a device and clicked it again at once.

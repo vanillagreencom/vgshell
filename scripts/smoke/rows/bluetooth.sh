@@ -25,12 +25,12 @@
 # from the keyboard, a code to type dismissed once paired, and a PIN typed
 # into the dialog that survives a later line of bluetoothctl's output,
 # whose follow-up connect fails as a row's Connect does, with the row's
-# one failure sentence that Retry clears, and whose result line clears on
+# one failure sentence that a click on the row clears, and whose result line clears on
 # the section's clock (BluetoothLogic.js, PAIR_DONE_SHOWN_MS) without
 # moving the row controls below it;
-# Disconnect and Connect clicks move the headphones; a failed Connect shows
-# Connecting… with the busy spinner and then one failure sentence, and
-# Retry connects it again; and a keyboard path from SUPER+COMMA turns
+# clicks on the headphones' row disconnect and connect them; a failed
+# connect shows Connecting… with the busy spinner and then one failure
+# sentence, and a click on the row connects them again; and a keyboard path from SUPER+COMMA turns
 # Bluetooth off and on, turns Discoverable on, whose lease BlueZ's own end
 # of Discoverable releases, writes Hide when off, disconnects a device with
 # Return and forgets it with Delete, which removes it from the mock, and
@@ -42,7 +42,7 @@
 # leaves the late-confirmed start running for 5 s, past the 1 s tick's
 # three attempts and as long as a positive poll waits; the copy's pairing
 # reaches done with the mock's Pair count at 0, and its line's clear moves
-# the first Disconnect. A second copy, whose
+# the first row of My Devices. A second copy, whose
 # service lists no adapter, is the fixture of the stopped service: with the
 # systemctl stand-in answering that bluetooth.service is loaded and not
 # running, its section reads the service off, a click on Turn on the
@@ -144,7 +144,7 @@ dbus.Interface(bus.get_object(world.BLUEZ, path), world.MOCK).AddMethod(world.DE
 print("installed")
 PY
 }
-bt_secondary() {
+bt_state_text() {
   ipc smoke readDescendant window vgs.bluetooth DeviceSections lists | py_reply 'import json,sys
 target=sys.argv[1]
 try:
@@ -153,7 +153,7 @@ except Exception:
     print("absent"); raise SystemExit
 for row in doc.get("mine", []):
     if row.get("key") == target:
-        print(json.dumps(row.get("secondary", ""), ensure_ascii=False))
+        print(json.dumps(row.get("stateText", ""), ensure_ascii=False))
         break
 else:
     print("absent")
@@ -401,9 +401,11 @@ bt_focused_keys() { ipc smoke bluetoothObservation | py_reply 'import json,sys; 
 bt_closed_rule() { ipc smoke bluetoothTimerState | py_reply 'import json,sys; print("kept" if json.load(sys.stdin)==[False] else "rejected")'; }
 bt_phase() { ipc smoke readDescendant window "${1:-vgs.bluetooth}" Pairing current | py_reply 'import json,sys; print(json.load(sys.stdin)["phase"])'; }
 bt_line() { ipc smoke readDescendant window "${1:-vgs.bluetooth}" Pairing text; }
-# The window box of the section's first Disconnect, the first row of My
-# Devices, below the pairing's line.
-bt_rect() { ipc smoke windowGeometry window "${1:-vgs.bluetooth}" RowAction Disconnect; }
+# The window box of the first row of My Devices, below the pairing's line.
+bt_rect() { ipc smoke windowGeometry window "${1:-vgs.bluetooth}" DeviceRow "Smoke Headphones"; }
+# bt_row_click NAME: a click on NAME's row in the section, which connects or
+# disconnects that device.
+bt_row_click() { click_in "window:System Settings" window vgs.bluetooth DeviceRow "$1"; }
 # `moved` when that box differs from BOX, else `still`.
 bt_moved() { local now; now="$(bt_rect "${2:-vgs.bluetooth}")" || return; [[ $now != "$1" ]] && echo moved || echo still; }
 bt_prompt() { ipc smoke readDescendant window "${2:-vgs.bluetooth}" Prompt "$1"; }
@@ -966,36 +968,36 @@ bt_main() {
   expect_poll "Return sends the PIN, and the pairing releases the agent's lease" "[$bt_default, \"0000\", $bt_off, \"EOF\"]" bt_agent_stdin "$agent_before"
   expect_poll "the third pairing ends done" done bt_phase
   local bt_held
-  bt_held="$(bt_rect)" || fail "the first Disconnect's box is unreadable"
-  expect "the third pairing's line shows while the first Disconnect is read" '"Paired with Smoke Speaker"' bt_line
+  bt_held="$(bt_rect)" || fail "the first row's box is unreadable"
+  expect "the third pairing's line shows while the first row is read" '"Paired with Smoke Speaker"' bt_line
   expect_poll "the pairing's failed connect shows the row's one failure sentence" '["Smoke Speaker did not answer. Check that it is on, nearby and not connected to another device."]' bt_failures
   expect "the speaker's Connect accepts again" installed bt_connect_answer "$bt_speaker" accept
-  click_in "window:System Settings" window vgs.bluetooth RowAction Retry || fail "the click on the speaker's Retry failed"
-  expect_poll "Retry connects the paired speaker" "True" bt_device "$bt_speaker" Connected
-  expect_poll "Retry clears the speaker's failure sentence" '[]' bt_failures
+  bt_row_click "Smoke Speaker" || fail "the click on the speaker's row failed"
+  expect_poll "a click after the failure connects the paired speaker" "True" bt_device "$bt_speaker" Connected
+  expect_poll "the connect clears the speaker's failure sentence" '[]' bt_failures
   expect_poll "the third pairing's result line clears once its time passed" '""' bt_line
   expect "the line's timed clear moves no row control" "$bt_held" bt_rect
   device_transcript -
 
   # Connect and disconnect by pointer.
   expect_poll "My Devices lists the four devices" '[["Smoke Headphones", true], ["Smoke Keyboard", true], ["Smoke Mouse", true], ["Smoke Speaker", true]]' bt_mine
-  click_in "window:System Settings" window vgs.bluetooth RowAction Disconnect || fail "the click on Disconnect failed"
-  expect_poll "Disconnect disconnects the first device" "False" bt_device "$bt_headphones" Connected
-  click_in "window:System Settings" window vgs.bluetooth RowAction Connect || fail "the click on Connect failed"
-  expect_poll "Connect connects it again" "True" bt_device "$bt_headphones" Connected
-  click_in "window:System Settings" window vgs.bluetooth RowAction Disconnect || fail "the click on Disconnect before a failed connect failed"
-  expect_poll "Disconnect leaves the headphones not connected before the failed connect" "False" bt_device "$bt_headphones" Connected
+  bt_row_click "Smoke Headphones" || fail "the click on the connected headphones failed"
+  expect_poll "a click disconnects the first device" "False" bt_device "$bt_headphones" Connected
+  bt_row_click "Smoke Headphones" || fail "the click on the disconnected headphones failed"
+  expect_poll "a click connects it again" "True" bt_device "$bt_headphones" Connected
+  bt_row_click "Smoke Headphones" || fail "the click before a failed connect failed"
+  expect_poll "the click leaves the headphones not connected before the failed connect" "False" bt_device "$bt_headphones" Connected
   expect "the headphones' Connect fails as an unanswering speaker's does" installed bt_connect_answer "$bt_headphones" fail
-  click_in "window:System Settings" window vgs.bluetooth RowAction Connect || fail "the click on the failing Connect failed"
-  expect_poll "Connect shows the working state at once" '"Connecting…"' bt_secondary "$bt_headphones"
-  expect_poll "Connect shows the busy spinner at once" True bt_busy_spinner "Smoke Headphones"
-  expect_poll "a connect BlueZ fails reads Not connected" '"Not connected"' bt_secondary "$bt_headphones"
+  bt_row_click "Smoke Headphones" || fail "the click that starts the failing connect failed"
+  expect_poll "the click shows the working state at once" '"Connecting…"' bt_state_text "$bt_headphones"
+  expect_poll "the click shows the busy spinner at once" True bt_busy_spinner "Smoke Headphones"
+  expect_poll "a connect BlueZ fails reads Did not connect" '"Did not connect"' bt_state_text "$bt_headphones"
   expect_poll "and one plain sentence names the device" '["Smoke Headphones did not answer. Check that it is on, nearby and not connected to another device."]' bt_failures
   expect "the headphones' Connect accepts again" installed bt_connect_answer "$bt_headphones" accept
-  click_in "window:System Settings" window vgs.bluetooth RowAction Retry || fail "the click on Retry failed"
-  expect_poll "Retry connects the headphones again" "True" bt_device "$bt_headphones" Connected
-  expect_poll "Retry reads Connected in the row" '"Connected"' bt_secondary "$bt_headphones"
-  expect_poll "Retry clears the failure sentence" '[]' bt_failures
+  bt_row_click "Smoke Headphones" || fail "the click after the failed connect failed"
+  expect_poll "a click after the failure connects the headphones again" "True" bt_device "$bt_headphones" Connected
+  expect_poll "the row's state reads Connected" '"Connected"' bt_state_text "$bt_headphones"
+  expect_poll "the connect clears the failure sentence" '[]' bt_failures
   expect "hiding the System window after pairing is allowed" ok ipc shell hide window vgs.system
   expect_poll "the System window is closed after pairing" closed bt_window_closed
 
@@ -1029,8 +1031,8 @@ bt_main() {
   expect_poll "control: the copy's Dialog holds the keyboard" Pair bt_focus acme.bluetooth-mutant
   type_keys -k Return || fail "typing Return on the copy's confirm prompt failed"
   expect_poll "control: the copy's pairing ends done" done bt_phase acme.bluetooth-mutant
-  bt_held="$(bt_rect acme.bluetooth-mutant)" || fail "control: the copy's first Disconnect's box is unreadable"
-  expect "control: the copy's line shows while its first Disconnect is read" '"Paired with Smoke Pad"' bt_line acme.bluetooth-mutant
+  bt_held="$(bt_rect acme.bluetooth-mutant)" || fail "control: the copy's first row's box is unreadable"
+  expect "control: the copy's line shows while its first row is read" '"Paired with Smoke Pad"' bt_line acme.bluetooth-mutant
   expect_poll "control: the copy's line clears" '""' bt_line acme.bluetooth-mutant
   expect "control: a line that gives back its room moves the row controls" moved bt_moved "$bt_held" acme.bluetooth-mutant
   expect "control: a section that never calls Pair leaves the mock's Pair count at 0" 0 bt_calls Pair "$(bt_path "$bt_pad")"

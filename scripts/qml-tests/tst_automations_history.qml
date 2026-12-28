@@ -20,7 +20,11 @@ Item {
 
     readonly property int cap: 720
     readonly property real step: 5 * 60000
-    property real newest: 0
+    // Midday of a fixed local day: counted from the real clock, today's runs
+    // put the end of the burst of Down keys on a day's border for ten minutes
+    // a night, about 1 am.
+    readonly property real now: new Date(2026, 0, 15, 12).getTime()
+    readonly property real newest: now - step
     property int serial: 0
 
     function runRow(at, run) {
@@ -35,7 +39,7 @@ Item {
         property var historyRows: []
         function filteredHistoryGroups(id) {
             const rows = id === "" ? historyRows : historyRows.filter(row => row.automation === id);
-            return View.historyGroups(rows, Date.now() - Engine.HISTORY_DAYS_MAX * Engine.DAY_MS);
+            return View.historyGroups(rows, root.now - Engine.HISTORY_DAYS_MAX * Engine.DAY_MS);
         }
     }
 
@@ -48,7 +52,6 @@ Item {
 
         function init() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
-            root.newest = Date.now() - root.step;
             const rows = [];
             for (let i = 0; i < root.cap; i++) rows.push(root.runRow(root.newest - i * root.step, "r" + i));
             // A fresh parse, as each history read hands the window.

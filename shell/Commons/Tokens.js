@@ -996,16 +996,26 @@ var TOKENS = {
         gap: length("{control.gap}"),
         iconGap: length("{space.lg}"),
         radius: rounded("{row.height}"),
+        // The round ground under the icon of a row whose icon shows its
+        // state (ListItem `iconState`), `size` across. The off ground is
+        // the border's step from the background, since a surface step is
+        // too faint to read as a disc.
+        iconGround: {
+            size: length(28),
+            on: { background: color("{color.accent}"), foreground: color("{color.onAccent}") },
+            off: { background: color("{color.border}"), foreground: color("{color.textMuted}") }
+        },
         selected: color("{color.accentSubtle}"),
         selectedPressed: color("alpha({palette.accent}, 0.24)"),
         selectedForeground: color("contrastMix(contrast(mix(mix(alpha({color.surfaceRaised}, 1), #ffffff, 0.05), alpha({listItem.selected}, 1), 0.14)), {badge.tone.accent.foreground}, mix(mix(alpha({color.surfaceRaised}, 1), #ffffff, 0.05), alpha({listItem.selected}, 1), 0.14), 4.75)")
     },
 
-    // A device's row: its battery badge turns `warning` at or below
+    // A device's row: its battery turns `warning` at or below
     // `battery.warning` of a full charge and `danger` at or below
-    // `battery.danger`.
+    // `battery.danger`, and its icon reads full from `battery.full`.
     deviceRow: {
         battery: {
+            full: share(0.8),
             warning: share(0.2),
             danger: share(0.1)
         }

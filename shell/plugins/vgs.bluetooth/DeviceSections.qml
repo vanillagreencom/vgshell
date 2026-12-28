@@ -6,13 +6,16 @@ import qs.Ui as Ui
 import "BluetoothLogic.js" as Logic
 
 // The two device lists the flyout and the pane share, each a qs.Ui
-// DeviceList over BluetoothLogic.deviceRows: My Devices, whose action
-// connects, disconnects or retries a device while its row shows Connecting…,
-// Disconnecting… and one failure sentence; Nearby, whose Pair asks the
-// owner through `pairRequested`, hidden while `pairBusy` holds. With
-// `manage`, My Devices offers Rename, which asks the owner through
-// `renameRequested`, Trust or Don't trust, and Forget, which Delete runs
-// too. A page pairing's follow-up connect (`connectPaired`) is pressed and
+// DeviceList over BluetoothLogic.deviceRows. A row's icon stands on a bright
+// ground while its device is connected and on a grey one otherwise, and a
+// click connects or disconnects it (BluetoothLogic.clickAction), so the row
+// draws no word for either. A device that is not paired draws Pair, which
+// asks the owner through `pairRequested`, hidden while `pairBusy` holds.
+// The words Connecting…, Disconnecting… and Pairing… show while they last,
+// and a failed connect shows one sentence under My Devices. The row's menu
+// names the same actions, and with `manage` My Devices adds Rename, which
+// asks the owner through `renameRequested`, Trust or Don't trust, and
+// Forget, which Delete runs too. A page pairing's follow-up connect (`connectPaired`) is pressed and
 // recorded as a row's Connect is. Both lists show only while Bluetooth is on.
 Column {
     id: root
@@ -104,9 +107,11 @@ Column {
         onTriggered: root.refresh(false)
     }
 
-    function toggle(address) {
-        const device = deviceFor(address);
-        if (device !== null) press(device, address, Logic.pressAction(stateOf(device)));
+    // The click of the row of ROWS whose key is ADDRESS.
+    function act(rows, address) {
+        const row = rows.find(row => row.key === address);
+        const action = row === undefined ? null : Logic.clickAction(row, root.pairBusy);
+        if (action !== null) choose(address, action);
     }
 
     // A page pairing's follow-up once its device reads paired.
@@ -123,11 +128,20 @@ Column {
         root.attempts = Logic.attemptPressed(root.attempts, address, action);
     }
 
-    // A menu entry of one of your devices.
+    // A menu entry of a device, or its row's click. The device can connect
+    // or drop by itself after the row or the menu drew, so a connect or a
+    // disconnect runs only while its state still asks for it.
     function choose(address, key) {
         const device = deviceFor(address);
         if (device === null) return;
         switch (key) {
+        case "connect":
+        case "disconnect":
+            if (Logic.pressAction(stateOf(device)) === key) press(device, address, key);
+            break;
+        case "pair":
+            root.pairRequested(address);
+            break;
         case "rename":
             root.renameRequested(address);
             break;
@@ -141,7 +155,7 @@ Column {
             device.forget();
             break;
         default:
-            throw new Error("bluetooth: device menu key " + JSON.stringify(key) + " is not one of rename, trust, untrust, forget");
+            throw new Error("bluetooth: device menu key " + JSON.stringify(key) + " is not one of connect, disconnect, pair, rename, trust, untrust, forget");
         }
     }
 
@@ -154,9 +168,9 @@ Column {
             width: parent.width
             rows: root.lists.mine
             removable: root.manage
-            actionOf: row => Logic.mineAction(row)
-            menuOf: row => root.manage ? Logic.mineMenu(row) : []
-            onActed: key => root.toggle(key)
+            actionOf: row => Logic.drawnAction(row, root.pairBusy)
+            menuOf: row => root.manage ? Logic.manageMenu(row, root.pairBusy) : Logic.deviceMenu(row, root.pairBusy)
+            onActed: key => root.act(rows, key)
             onChose: (key, entry) => root.choose(key, entry)
             onRemoved: key => root.choose(key, "forget")
         }
@@ -186,8 +200,10 @@ Column {
             id: nearbyList
             width: parent.width
             rows: root.lists.nearby
-            actionOf: row => Logic.nearbyAction(row, root.pairBusy)
-            onActed: key => { if (!root.pairBusy) root.pairRequested(key); }
+            actionOf: row => Logic.drawnAction(row, root.pairBusy)
+            menuOf: row => Logic.deviceMenu(row, root.pairBusy)
+            onActed: key => root.act(rows, key)
+            onChose: (key, entry) => root.choose(key, entry)
         }
         Row {
             visible: root.lists.nearby.length === 0

@@ -7,8 +7,10 @@ import qs.Unit
 // DeviceList: a DeviceRow per entry with the action and the menu its
 // owner names; one Tab stop, the selected row; arrows, Home and End move
 // the selection and the keyboard; Enter and the action button emit
-// `acted`, a menu entry `chose`; a busy row shows a Spinner and emits no
-// action; Delete emits `removed` only when `removable`, and the row that
+// `acted`, a menu entry `chose`; a busy row shows its state's words and a
+// Spinner on its one line and emits no action; a menu whose entries all
+// repeat the row's click draws no overflow button; a locked row opens no
+// menu on a right click; Delete emits `removed` only when `removable`, and the row that
 // takes a removed row's place takes the keyboard; the selection shows only
 // while the list holds the keyboard; a change to the rows keeps the item
 // of each row whose key stays and the keyboard on its row, wherever the
@@ -140,13 +142,15 @@ Item {
         name: "devicelist"
         when: windowShown
 
-        // The row's accessories: its badge, its actions and its overflow button.
+        // The row's accessories: its badge, its actions, its overflow button
+        // and its battery.
         function trailing(row) { return row.contentItem.children[2].children[0].children; }
-        function spinnerOf(row) { return trailing(row)[1].children[0]; }
-        function actionOf(row) { return trailing(row)[1].children[1]; }
+        function spinnerOf(row) { return trailing(row)[1].children.find(child => child instanceof Spinner); }
+        function wordsOf(row) { return trailing(row)[1].children[0]; }
+        function actionOf(row) { return trailing(row)[1].children.find(child => child instanceof RowAction); }
         // The menu hangs from the overflow button, or from the actions
-        // while the button is hidden.
-        function menuOf(row) { return trailing(row)[1].children.concat(trailing(row)[2].children).find(child => child.triggerCurrent !== undefined); }
+        // while the button is hidden, or from the row when it draws none.
+        function menuOf(row) { return trailing(row)[1].children.concat(trailing(row)[2].children, Array.from(row.children)).find(child => child.triggerCurrent !== undefined); }
         function iconsOf(row) { return trailing(row)[1].children.filter(child => child.label !== undefined && child.objectName.indexOf("/") !== -1); }
         function leftOf(item) { return item.mapToItem(list, 0, 0).x; }
         function args(spy, index) { return Array.from(spy.signalArguments[index]); }
@@ -336,14 +340,18 @@ Item {
 
         function test_a_busy_row_shows_a_spinner_and_takes_no_action() {
             list.rows = [
-                { key: "busy", text: "Earbuds", secondary: "Connecting…", iconName: "headphones", busy: true },
-                { key: "ready", text: "Speaker", secondary: "Not connected", iconName: "speaker" }
+                { key: "busy", text: "Earbuds", iconState: "off", stateText: "Connecting…", iconName: "headphones", busy: true },
+                { key: "ready", text: "Speaker", iconState: "off", stateText: "Not connected", iconName: "speaker" }
             ];
             list.actionOf = row => ({ text: row.key === "busy" ? "Connect" : "Open" });
             // Rows the new list builds are placed on the next polish.
             tryVerify(() => list.rowAt(1).y >= list.rowAt(0).y + list.rowAt(0).height, 1000, "the rows are laid out");
             verify(spinnerOf(list.rowAt(0)).visible, "a busy row shows its spinner");
             verify(!actionOf(list.rowAt(0)).visible, "a busy row hides its action");
+            compare([wordsOf(list.rowAt(0)).visible, wordsOf(list.rowAt(0)).text], [true, "Connecting…"]);
+            compare(list.rowAt(0).height, list.rowAt(1).height, "the words of a busy row move the rows under it");
+            verify(!wordsOf(list.rowAt(1)).visible, "a ready row draws its state in words");
+            compare(list.rowAt(1).Accessible.name, "Speaker, Not connected");
             mouseClick(list.rowAt(0));
             compare(acted.count, 0, "a click on a busy row does not act");
             focusList();
@@ -368,6 +376,31 @@ Item {
             compare(chose.count, 1);
             compare(chose.signalArguments[0][0], "a");
             compare(chose.signalArguments[0][1], "forget");
+        }
+
+        // A popup takes the window focus on a later turn of the event loop,
+        // so one closed before it draws would leave the test window without
+        // the keys for every later case.
+        function closeMenu(menu) {
+            verify(renderedFrame(menu.surface.scope));
+            menu.close();
+            tryCompare(menu, "opened", false);
+            root.Window.window.requestActivate();
+            tryCompare(root.Window.window, "active", true);
+        }
+
+        function test_only_an_entry_past_the_rows_own_click_draws_the_overflow_button() {
+            list.menuOf = row => row.key === "a" ? [{ key: "connect", text: "Connect", repeats: true }]
+                : row.key === "b" ? [{ key: "pair", text: "Pair", repeats: true }, { key: "connect", text: "Connect" }] : [];
+            verify(!trailing(list.rowAt(0))[2].visible, "a menu that repeats the click draws a button");
+            verify(trailing(list.rowAt(1))[2].visible, "a menu with one more entry draws no button");
+            const menu = menuOf(list.rowAt(0));
+            mouseClick(list.rowAt(0), 20, list.rowAt(0).height / 2, Qt.RightButton);
+            compare(menu.opened, true);
+            compare(acted.count, 0, "a right click runs the row's action");
+            closeMenu(menu);
+            menu.items()[0].triggered();
+            compare(args(chose, 0), ["a", "connect"]);
         }
 
         function test_icon_actions_draw_after_the_action_and_choose() {
@@ -629,6 +662,9 @@ Item {
             }
             mouseClick(row, 20, row.height / 2);
             unchanged("click on a row");
+            mouseClick(row, 20, row.height / 2, Qt.RightButton);
+            unchanged("right click on a row");
+            compare(menuOf(row).opened, false, "a right click on a locked row opens its menu");
             mouseClick(made.rowAt(1), 20, row.height / 2);
             unchanged("click on another row");
             mouseClick(actionOf(row));
@@ -762,6 +798,10 @@ Item {
             compare(spy.signalArguments[0][0], "sweden");
             mouseClick(zurich, 20, zurich.height / 2);
             compare(spy.count, 1, "a click on a locked row acts");
+            made.menuOf = row => [{ key: "details", text: "Details" }];
+            mouseClick(zurich, 20, zurich.height / 2, Qt.RightButton);
+            compare(menuOf(zurich).opened, false, "a right click on a locked row opens its menu");
+            made.menuOf = row => [];
             compare(made.currentKey, "sweden", "a click on a locked row moves the selection");
             // The click left the row focused by the mouse, which draws no
             // ring and opens no reason; the keyboard takes it again by Tab.

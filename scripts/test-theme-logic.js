@@ -261,8 +261,12 @@ const DEFAULTS = [
     // shows for 1.2 s.
     ["osd.margin", 64],
     ["osd.duration", 1200],
-    // A device's battery warns at a fifth of a charge and is in danger at
-    // a tenth.
+    // A 28 px round ground makes a 44 px row, `listItem.paddingY` 8 clear
+    // of its edges.
+    ["listItem.iconGround.size", 28],
+    // A device's battery reads full from four fifths of a charge, warns at
+    // a fifth and is in danger at a tenth.
+    ["deviceRow.battery.full", 0.8],
     ["deviceRow.battery.warning", 0.2],
     ["deviceRow.battery.danger", 0.1],
     ["voiceOrb.size", 96],

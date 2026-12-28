@@ -13,6 +13,13 @@ import qs.Ui
 // `listItem.height`. The template owns the click and `highlighted`; a
 // plain row takes no keyboard focus. A composite list owns the keyboard and
 // writes its one selection.
+// `iconState`, "on" or "off", stands the icon on a round ground that shows
+// the item's state, bright or grey (`listItem.iconGround`), and widens the
+// icon's room to it. The row is as tall as the ground and the row's padding,
+// so a trailing link or button, which is shorter, changes no row's height.
+// The icon then keeps the ground's own ink on the plate too. "" draws no
+// ground. The caller names the state in words, since a colour alone does
+// not.
 // `secondaryActions` puts links under the secondary line at the text
 // edge. The icon and trailing controls stay beside the summary above them.
 //
@@ -68,6 +75,7 @@ T.ItemDelegate {
     id: root
 
     property string iconName: ""
+    property string iconState: ""
     property string info: ""
     property string secondary: ""
     property string secondaryTone: ""
@@ -90,7 +98,9 @@ T.ItemDelegate {
     readonly property bool metadataLit: lit && !preserveMetadataInk
     readonly property real titleCentre: lines.y + title.y + title.height / 2
     readonly property real sidePadding: Theme.controlPadding(Theme.listItem.paddingX, Theme.listItem.radius, Math.max(secondary !== "" ? Theme.listItem.twoLineHeight : Theme.listItem.height, height), implicitContentHeight)
-    readonly property real textStart: leftPadding + (iconName !== "" ? Theme.icon.size.md + Theme.listItem.iconGap : 0)
+    readonly property var iconGround: iconState === "" ? null : Theme.listItem.iconGround[iconState]
+    readonly property real iconRoom: iconGround === null ? Theme.icon.size.md : Theme.listItem.iconGround.size
+    readonly property real textStart: leftPadding + (iconName !== "" ? iconRoom + Theme.listItem.iconGap : 0)
 
     signal pointed()
 
@@ -135,21 +145,33 @@ T.ItemDelegate {
 
     contentItem: Item {
         readonly property real summaryOffset: actions.height > 0 ? -(actions.height + lines.spacing) / 2 : 0
-        implicitWidth: (root.iconName !== "" ? icon.width + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth, actions.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
-        implicitHeight: Math.max(icon.implicitHeight, lines.implicitHeight, trailingRow.implicitHeight)
+        implicitWidth: (root.iconName !== "" ? root.iconRoom + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth, actions.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
+        implicitHeight: Math.max(root.iconGround === null ? icon.implicitHeight : Theme.listItem.iconGround.size, lines.implicitHeight, trailingRow.implicitHeight)
 
         Icon {
             id: icon
             visible: root.iconName !== ""
             name: root.iconName
             size: Theme.icon.size.md
-            color: root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
+            x: (root.iconRoom - width) / 2
+            color: root.iconGround !== null ? root.iconGround.foreground : root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + title.topForLeadingIcon(height, lines.y) - (parent.height - height) / 2 : parent.summaryOffset
+            // Under the glyph: a child with a negative z draws before its
+            // siblings (https://doc.qt.io/qt-6/qml-qtquick-item.html#z-prop).
+            Rectangle {
+                z: -1
+                visible: root.iconGround !== null
+                anchors.centerIn: parent
+                width: Theme.listItem.iconGround.size
+                height: width
+                radius: Theme.radius.full
+                color: root.iconGround !== null ? root.iconGround.background : "transparent"
+            }
         }
         Column {
             id: lines
-            x: icon.visible ? icon.width + Theme.listItem.iconGap : 0
+            x: icon.visible ? root.iconRoom + Theme.listItem.iconGap : 0
             width: Math.max(0, parent.width - x - (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0))
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.row.lineGap

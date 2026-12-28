@@ -15,6 +15,11 @@ scene_bluetooth_setup() {
         # A second nearby device, so a row the selection is not on takes
         # the pointer.
         expect "a nearby mouse joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_05" bluez add-device 00:1B:66:AA:BB:05 "Travel Mouse"
+        # A paired device that is not connected, and the connected
+        # headphones' battery, so a shot holds every resting state.
+        expect "a speaker joins the mock" "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" bluez add-device 00:1B:66:AA:BB:07 "Desk Speaker"
+        expect "the speaker is paired and not connected" updated bluez update "$bluez_adapter_path/dev_00_1B_66_AA_BB_07" org.bluez.Device1 '{"Paired": true, "Icon": "audio-card"}'
+        expect "the headphones report their battery" battery=72 bluetooth_shot_battery "$bluez_adapter_path/dev_00_1B_66_AA_BB_01" 72
       else
         fail "the Bluetooth shot is skipped: its fakes, the device guard or the fakes' system tree failed: ${bluetooth_tree:-unread}"
       fi
@@ -40,6 +45,11 @@ scene_bluetooth() { # MODE
   [[ $bluetooth_shot_ready == true ]] || return 0
   expect "enabling vgs.bluetooth for its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth true
   expect "enabling vgs.system for the Bluetooth shot is allowed" ok ipc shell setPluginEnabled vgs.system true
+  # The notice for BlueZ, missed by a scan from before the fakes, shows only
+  # once the package managers are detected, and would cover every picture. A
+  # scan an earlier scene ran since then finds BlueZ and raises none.
+  for _ in $(seq 1 50); do [[ $(notice_plugin) == '"vgs.bluetooth"' ]] && break; sleep 0.2; done
+  close_notices
   expect "the Bluetooth section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.bluetooth"}'
   expect_poll "the Bluetooth section lists the nearby keyboard" 1 bluetooth_nearby
   park_pointer
@@ -78,6 +88,30 @@ scene_bluetooth() { # MODE
   expect_poll "the Bluetooth widget menu is closed" false ipc smoke readInstance "$(bar_key)" vgs.bluetooth frameMenuOpen
   park_pointer
   expect "disabling vgs.bluetooth after its shot is allowed" ok ipc shell setPluginEnabled vgs.bluetooth false
+}
+
+# bluetooth_shot_battery PATH PERCENT: the mock's device at PATH takes the
+# Battery1 interface BlueZ gives a device that reports its level.
+# Quickshell 0.3.1 reads it from the device's interfaces as it lists them
+# and, for a device it already holds, from InterfacesAdded
+# (src/bluetooth/bluez.cpp onInterfacesAdded); python-dbusmock emits none
+# for a property added later (mockobject.py AddProperty), so this does.
+bluetooth_shot_battery() { # PATH PERCENT
+  "${shell_env[@]}" python3 - "unix:path=$rt_dir/system-bus" "$1" "$2" <<'PY'
+import sys
+
+import dbus
+
+bus_address, path, percent = sys.argv[1:]
+bus = dbus.bus.BusConnection(bus_address)
+mock = "org.freedesktop.DBus.Mock"
+level = dbus.Dictionary({"Percentage": dbus.Byte(int(percent))}, signature="sv")
+dbus.Interface(bus.get_object("org.bluez", path), mock).AddProperty("org.bluez.Battery1", "Percentage", level["Percentage"])
+dbus.Interface(bus.get_object("org.bluez", "/"), mock).EmitSignal(
+    "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", "oa{sa{sv}}",
+    [dbus.ObjectPath(path), {"org.bluez.Battery1": level}])
+print("battery=" + percent)
+PY
 }
 
 bluetooth_shot_panel() {

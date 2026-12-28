@@ -1288,8 +1288,9 @@ Item {
                                         width: parent.width
                                         cursor: focusRowsCursor
                                         text: "Focused device"
-                                        secondary: "Connected"
                                         iconName: "bluetooth"
+                                        iconState: "on"
+                                        stateText: "Connected"
                                         battery: 0.5
                                         menuEntries: [ MenuItem { text: "Forget" } ]
                                     }
@@ -1663,20 +1664,22 @@ Item {
                     property string focusExample: "Device list"
                     width: parent.width
                     rows: [
-                        { key: "Headphones", text: "Headphones", secondary: "Connected", iconName: "headphones", battery: 0.72 },
-                        { key: "Mouse", text: "Mouse", secondary: "Connected", iconName: "mouse", battery: 0.08 },
+                        { key: "Headphones", text: "Headphones", iconState: "on", stateText: "Connected", iconName: "headphones", battery: 0.72 },
+                        { key: "Mouse", text: "Mouse", iconState: "on", stateText: "Connected", iconName: "mouse", battery: 0.08 },
+                        { key: "Trackpad", text: "Trackpad", iconState: "off", stateText: "Not connected", iconName: "touchpad" },
                         { key: "Printer", text: "Printer", secondary: "Stopped: Paper jam", secondaryTone: "danger", iconName: "printer-x" },
                         { key: "Displays", text: "Displays", secondary: "2 screens", iconName: "monitor", opens: true },
                         { key: "Speaker", text: "Speaker", secondary: "Not connected", iconName: "speaker", badge: "Nearby", badgeTone: "info" }
                     ]
-                    actionOf: row => row.key === "Headphones" ? { text: "Disconnect" } : row.key === "Speaker" ? { text: "Connect" } : null
+                    actionOf: row => row.key === "Speaker" ? { text: "Connect" } : null
                     menuOf: row => row.key === "Headphones"
-                        ? [{ key: "rename", text: "Rename" }, { key: "trust", text: "Trust" }, { key: "forget", text: "Forget" }]
+                        ? [{ key: "disconnect", text: "Disconnect", repeats: true }, { key: "rename", text: "Rename" }, { key: "forget", text: "Forget" }]
+                        : row.key === "Trackpad" ? [{ key: "connect", text: "Connect", repeats: true }]
                         : row.key === "Mouse" ? [{ key: "rename", text: "Rename" }, { key: "forget", text: "Forget" }] : []
                 }
                 DeviceList {
                     width: parent.width
-                    rows: [{ key: "Earbuds", text: "Earbuds", secondary: "Connecting…", iconName: "headphones", busy: true }]
+                    rows: [{ key: "Earbuds", text: "Earbuds", iconState: "off", stateText: "Connecting…", iconName: "headphones", busy: true }]
                     actionOf: row => ({ text: "Connect" })
                 }
                 // Locked: the row that opens keeps working, the other draws

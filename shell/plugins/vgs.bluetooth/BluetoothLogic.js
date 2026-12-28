@@ -651,8 +651,8 @@ function deviceAt(devices, address) {
 
 // Plain rows of DEVICES, Quickshell BluetoothDevice objects, for the lists:
 // { mine, nearby }, My Devices sorted by name, in the shape a qs.Ui DeviceList
-// takes ({ key, text, secondary, iconName, battery }) plus `connected`,
-// `trusted`, `pairing`, `state`, `failed` and `busy`. A row holds plain
+// takes ({ key, text, iconName, iconState, stateText, battery, busy }) plus
+// `connected`, `paired`, `trusted`, `state` and `failed`. A row holds plain
 // values, including a pending name and its start time, so no delegate
 // keeps a device object BlueZ may remove
 // while it is built; actions find the device by address, the key. `mine`
@@ -693,18 +693,21 @@ function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
         if (!known && leTwin(d, names)) continue;
         var address = String(d.address);
         var state = String(stateOf(d));
+        var paired = d.paired === true || d.bonded === true;
+        var failed = attempts !== null && attempts !== undefined && attempts[address] === "failed";
         var row = {
             key: address,
             text: deviceName(d),
-            secondary: stateText(d, state),
             iconName: DEVICE_ICONS[d.icon] || "bluetooth",
+            iconState: state === "Connected" ? "on" : "off",
+            stateText: stateText(state, d.pairing === true, paired, failed),
             battery: d.batteryAvailable ? d.battery : NaN,
             connected: d.connected === true,
+            paired: paired,
             trusted: d.trusted === true,
-            pairing: d.pairing === true,
             state: state,
-            failed: attempts !== null && attempts !== undefined && attempts[address] === "failed",
-            busy: state === "Connecting" || state === "Disconnecting"
+            failed: failed,
+            busy: state === "Connecting" || state === "Disconnecting" || d.pairing === true
         };
         (known ? mine : nearby).push(row);
     }
@@ -748,22 +751,32 @@ function deviceRows(devices, stateOf, attempts, previous, now, mineOnly) {
     return { mine: mine, nearby: held };
 }
 
-// The secondary line of a device row.
-function stateText(d, state) {
-    if (d.pairing) return "Pairing";
+// A device's state in words, which its icon's ground shows by colour. The
+// row draws the words only while it is busy.
+function stateText(state, pairing, paired, failed) {
+    if (pairing) return "Pairing…";
     if (state === "Connecting") return "Connecting…";
     if (state === "Disconnecting") return "Disconnecting…";
     if (state === "Connected") return "Connected";
-    if (d.paired || d.bonded) return "Not connected";
-    return "Not paired";
+    if (failed) return "Did not connect";
+    return paired ? "Not connected" : "Not paired";
 }
 
-// The action of one of your devices.
-function mineAction(row) {
-    if (row.state === "Connecting" || row.state === "Disconnecting") return null;
-    if (row.state === "Connected" || row.connected) return { text: "Disconnect" };
-    if (row.failed) return { text: "Retry" };
-    return { text: "Connect" };
+// What a click on a device's row asks for, a menu key of deviceMenu:
+// "disconnect" for a connected device, "pair" for one that is not paired,
+// else "connect"; null while the row is busy, and for a pair while PAIRING,
+// a pairing this section runs.
+function clickAction(row, pairing) {
+    if (row.busy) return null;
+    if (row.state === "Connected") return "disconnect";
+    if (!row.paired) return pairing ? null : "pair";
+    return "connect";
+}
+
+// The one action a device's row draws in words: Pair. Connect and
+// Disconnect are a toggle, which the icon's ground shows.
+function drawnAction(row, pairing) {
+    return clickAction(row, pairing) === "pair" ? { text: "Pair" } : null;
 }
 
 // The operation a press on one of your devices asks for.
@@ -844,20 +857,29 @@ function failureText(name) {
     return name + " did not answer. Check that it is on, nearby and not connected to another device.";
 }
 
-// The action of a nearby device: Pair, or none while it or another device
-// pairs.
-function nearbyAction(row, pairing) {
-    return pairing || row.pairing ? null : { text: "Pair" };
+// The entries a device's menu names its connection and its pairing by, the
+// one its click runs first and marked `repeats`. Connect needs a device
+// that is paired or trusted: BlueZ connects a trusted one that never
+// paired, whose click pairs it. A busy row has none.
+function deviceMenu(row, pairing) {
+    if (row.busy) return [];
+    var click = clickAction(row, pairing);
+    var entries = [];
+    if (row.state === "Connected") entries.push({ key: "disconnect", text: "Disconnect", iconName: "unplug" });
+    else if (row.paired || row.trusted) entries.push({ key: "connect", text: "Connect", iconName: "plug" });
+    if (!row.paired && !pairing) entries.push({ key: "pair", text: "Pair", iconName: "link" });
+    entries.forEach(function (entry) { entry.repeats = entry.key === click; });
+    return entries.sort(function (a, b) { return Number(b.repeats) - Number(a.repeats); });
 }
 
-// The overflow menu of one of your devices: Rename, Trust or Don't trust,
-// and Forget.
-function mineMenu(row) {
-    return [
+// The menu of one of your devices where the view manages them: its
+// deviceMenu, then Rename, Trust or Don't trust, and Forget.
+function manageMenu(row, pairing) {
+    return deviceMenu(row, pairing).concat([
         { key: "rename", text: "Rename", iconName: "pencil" },
         row.trusted ? { key: "untrust", text: "Don't trust", iconName: "shield-off" } : { key: "trust", text: "Trust", iconName: "shield-check" },
         { key: "forget", text: "Forget", iconName: "trash" }
-    ];
+    ]);
 }
 
 // --- the bar --------------------------------------------------------------

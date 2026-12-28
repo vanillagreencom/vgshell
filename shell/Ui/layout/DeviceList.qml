@@ -10,8 +10,11 @@ import qs.Ui
 // Down, Home, End
 // and the pages move the selection and the keyboard with it, through
 // KeyNav; Enter, Return, Space and a click run the row's action, and so
-// does its RowAction. A busy row shows a Spinner in the action slot and
-// emits no action. Shift+F10 and the Menu key open a row's overflow menu.
+// does its RowAction. A busy row shows a Spinner in the action slot, after
+// its `stateText` where it has one, and emits no action: the words stand
+// on the row's own line, so a click that starts work moves no other row
+// under the pointer. Shift+F10, the Menu key and a right click open a
+// row's overflow menu.
 // With `removable`, Delete asks to remove the selected row.
 // The selection shows while the list holds the keyboard or the pointer is
 // over it, so two lists of one page never both show one. The selected row
@@ -29,11 +32,14 @@ import qs.Ui
 //
 // Each entry of `rows` is a plain object: `key`, unique in the list by
 // its producer's identity policy, and the DeviceRow's `text`, `secondary`,
-// `secondaryTone`, `iconName`,
+// `secondaryTone`, `iconName`, `iconState`, `stateText`,
 // `battery`, `badge`, `badgeTone`, `badgeIcon` and `busy` where it has
 // them. `actionOf(row)` answers the row's action as `{ text }`, or null
 // for none; a busy row ignores that action and shows a Spinner instead.
-// `menuOf(row)` its overflow menu as a list of `{ key, text, iconName }`.
+// `menuOf(row)` its overflow menu as a list of `{ key, text, iconName,
+// repeats }`: `repeats` true marks an entry that only names what the row's
+// click or drawn action does, so a menu of such entries alone draws no
+// overflow button.
 // `iconActionsOf(row)` answers the row's icon actions as a list of `{ key,
 // iconName, label, checked }`, drawn in that order as ghost IconButtons
 // after the action, with the label as the tooltip and `checked`, where
@@ -188,7 +194,7 @@ FocusScope {
                 readonly property var entry: live ? list.rows[list.placeOf[key]] : ({ key: "", text: "" })
                 readonly property var rowAction: live ? list.actionOf(entry) : null
                 readonly property var iconActions: live ? list.iconActionsOf(entry) : []
-                // The row's menu, each entry { key, text, iconName }: its
+                // The row's menu, each entry as menuOf answers it: its
                 // icon actions while the row takes clicks, the one rule its
                 // icons' presses read, so a row that opens in a locked list
                 // keeps them; then the owner's entries while the list is
@@ -220,11 +226,13 @@ FocusScope {
                 secondary: entry.secondary === undefined ? "" : entry.secondary
                 secondaryTone: entry.secondaryTone === undefined ? "" : entry.secondaryTone
                 iconName: entry.iconName === undefined ? "" : entry.iconName
+                iconState: entry.iconState === undefined ? "" : entry.iconState
+                stateText: entry.stateText === undefined ? "" : entry.stateText
                 battery: entry.battery === undefined ? NaN : entry.battery
                 badge: entry.badge === undefined ? "" : entry.badge
                 badgeTone: entry.badgeTone === undefined ? "neutral" : entry.badgeTone
                 badgeIcon: entry.badgeIcon === undefined ? "" : entry.badgeIcon
-                drawnEntries: busy ? 0 : iconActions.length
+                drawnEntries: (busy ? 0 : iconActions.length) + menuRows.filter(entry => entry.repeats === true).length
                 chevronName: opens ? "chevron-right" : ""
                 function act() {
                     if (busy || locked) return;
@@ -235,6 +243,13 @@ FocusScope {
                 // focus ring keeps its full strength.
                 Binding { target: row.contentItem; property: "opacity"; value: row.locked ? lockState.fade : 1 }
                 actions: [
+                    Label {
+                        visible: row.busy && row.stateText !== ""
+                        role: "itemHint"
+                        text: row.stateText
+                        color: row.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
+                        anchors.verticalCenter: parent.verticalCenter
+                    },
                     Spinner {
                         visible: row.busy
                         anchors.verticalCenter: parent.verticalCenter

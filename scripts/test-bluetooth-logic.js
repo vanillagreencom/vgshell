@@ -549,15 +549,16 @@ function verifyDevices(logic) {
         device("00:00:00:00:00:08", "Watch", { bonded: true }),
         device("00:00:00:00:00:09", "Pen", { pairing: true }),
     ], stateOf, {}, { mine: [], nearby: [] }, 0, false);
-    same(lists.mine.map(r => [r.key, r.text, r.iconName, r.secondary]), [
-        ["00:00:00:00:00:06", "00:00:00:00:00:06", "bluetooth", "Not paired"],
-        ["00:00:00:00:00:01", "Headphones", "headphones", "Connected"],
-        ["00:00:00:00:00:08", "Watch", "bluetooth", "Not connected"],
-        ["00:00:00:00:00:03", "Zed Speaker", "speaker", "Not connected"],
+    same(lists.mine.map(r => [r.key, r.text, r.iconName, r.iconState, r.stateText]), [
+        ["00:00:00:00:00:06", "00:00:00:00:00:06", "bluetooth", "off", "Not paired"],
+        ["00:00:00:00:00:01", "Headphones", "headphones", "on", "Connected"],
+        ["00:00:00:00:00:08", "Watch", "bluetooth", "off", "Not connected"],
+        ["00:00:00:00:00:03", "Zed Speaker", "speaker", "off", "Not connected"],
     ], "your devices: paired, bonded or trusted, sorted by name, a nameless one by address");
-    same(lists.nearby.map(r => [r.key, r.text, r.iconName, r.secondary]), [
-        ["00:00:00:00:00:02", "Keyboard", "keyboard", "Not paired"],
-        ["00:00:00:00:00:09", "Pen", "bluetooth", "Pairing"],
+    assert.ok(lists.mine.concat(lists.nearby).every(r => r.secondary === undefined), "no row carries its state as a second line");
+    same(lists.nearby.map(r => [r.key, r.text, r.iconName, r.iconState, r.stateText, r.busy]), [
+        ["00:00:00:00:00:02", "Keyboard", "keyboard", "off", "Not paired", false],
+        ["00:00:00:00:00:09", "Pen", "bluetooth", "off", "Pairing…", true],
     ], "nearby: only devices that name themselves, neither an address nor a UUID");
     const htAx7 = extra => device("00:00:00:00:00:A1", "HT-AX7", extra);
     const twin = extra => device("00:00:00:00:00:A2", "LE_HT-AX7", extra);
@@ -565,7 +566,7 @@ function verifyDevices(logic) {
         ["le twin: an unknown twin beside its device is hidden", [htAx7({}), twin({})],
             [], [["HT-AX7", "Not paired"]]],
         ["le twin: an unknown twin beside its pairing device is hidden", [htAx7({ pairing: true }), twin({})],
-            [], [["HT-AX7", "Pairing"]]],
+            [], [["HT-AX7", "Pairing…"]]],
         ["le twin: a known twin stays in your devices", [htAx7({}), twin({ paired: true })],
             [["LE_HT-AX7", "Not connected"]], [["HT-AX7", "Not paired"]]],
         ["le twin: a lone LE_ device stays nearby", [device("00:00:00:00:00:A3", "LE_Thing", {})],
@@ -573,22 +574,37 @@ function verifyDevices(logic) {
     ];
     for (const [label, devices, mine, nearby] of twinRows) {
         const rows = logic.deviceRows(devices, stateOf, {}, { mine: [], nearby: [] }, 0, false);
-        same([rows.mine.map(r => [r.text, r.secondary]), rows.nearby.map(r => [r.text, r.secondary])], [mine, nearby], label);
+        same([rows.mine.map(r => [r.text, r.stateText]), rows.nearby.map(r => [r.text, r.stateText])], [mine, nearby], label);
     }
     same(lists.mine[1].battery, 0.5, "a battery level is carried");
     assert.ok(Number.isNaN(lists.mine[3].battery), "no battery reads as none");
     same(logic.deviceAt([device("A", "x"), device("B", "y")], "B").name, "y", "deviceAt finds by address");
     same(logic.deviceAt([device("A", "x")], "C"), null, "deviceAt answers null for none");
-    same([logic.mineAction({ state: "Connected", connected: true, failed: false }),
-        logic.mineAction({ state: "Disconnected", connected: false, failed: true }),
-        logic.mineAction({ state: "Disconnected", connected: false, failed: false }),
-        logic.mineAction({ state: "Connecting", connected: false, failed: false }),
-        logic.mineAction({ state: "Disconnecting", connected: true, failed: false })],
-        [{ text: "Disconnect" }, { text: "Retry" }, { text: "Connect" }, null, null], "your device's action");
-    same([logic.nearbyAction({ pairing: false }, false), logic.nearbyAction({ pairing: true }, false), logic.nearbyAction({ pairing: false }, true)],
-        [{ text: "Pair" }, null, null], "Pair hides while any pairing runs");
-    same(logic.mineMenu({ trusted: true }).map(e => e.key), ["rename", "untrust", "forget"], "a trusted device's menu");
-    same(logic.mineMenu({ trusted: false }).map(e => e.key), ["rename", "trust", "forget"], "an untrusted device's menu");
+    // Each device: whether another pairing runs, then its click, the word
+    // its row draws and its menu, the entries that repeat the click marked.
+    const actions = [
+        ["a paired device that is connected", { paired: true, connected: true, state: "Connected" }, false, "disconnect", null, ["disconnect*"]],
+        ["a paired device that is not", { paired: true }, false, "connect", null, ["connect*"]],
+        ["a paired device while another pairs", { paired: true }, true, "connect", null, ["connect*"]],
+        ["a trusted device that never paired", { trusted: true }, false, "pair", "Pair", ["pair*", "connect"]],
+        ["a trusted device that never paired, while another pairs", { trusted: true }, true, null, null, ["connect"]],
+        ["a connected device that never paired", { trusted: true, connected: true, state: "Connected" }, false, "disconnect", null, ["disconnect*", "pair"]],
+        ["a nearby device", {}, false, "pair", "Pair", ["pair*"]],
+        ["a nearby device while another pairs", {}, true, null, null, []],
+        ["a pairing device", { pairing: true }, false, null, null, []],
+        ["a connecting device", { paired: true, state: "Connecting" }, false, null, null, []],
+        ["a disconnecting device", { paired: true, connected: true, state: "Disconnecting" }, false, null, null, []],
+    ];
+    for (const [label, extra, pairing, click, drawn, menu] of actions) {
+        const built = logic.deviceRows([device("00:00:00:00:00:B1", "Subject", extra)], stateOf, {}, { mine: [], nearby: [] }, 0, false);
+        const subject = built.mine.concat(built.nearby)[0];
+        const word = logic.drawnAction(subject, pairing);
+        same([logic.clickAction(subject, pairing), word === null ? null : word.text, logic.deviceMenu(subject, pairing).map(e => e.key + (e.repeats ? "*" : ""))],
+            [click, drawn, menu], "actions: " + label);
+    }
+    const managed = trusted => logic.manageMenu(logic.deviceRows([device("00:00:00:00:00:B2", "Subject", { paired: true, trusted })], stateOf, {}, { mine: [], nearby: [] }, 0, false).mine[0], false).map(e => e.key);
+    same(managed(true), ["connect", "rename", "untrust", "forget"], "a trusted device's menu");
+    same(managed(false), ["connect", "rename", "trust", "forget"], "an untrusted device's menu");
 
     const address = "00:1B:66:AA:BB:01";
     const name = "Smoke Headphones";
@@ -600,14 +616,14 @@ function verifyDevices(logic) {
     attempts = logic.attemptPressed(attempts, address, action);
     d.state = "Connecting";
     let row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
-    same([row.secondary, row.busy, logic.mineAction(row)], ["Connecting…", true, null], "Connect shows the working state at once");
+    same([row.stateText, row.busy, logic.clickAction(row, false)], ["Connecting…", true, null], "Connect shows the working state at once");
 
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
     row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
-    same([row.secondary, row.busy, row.failed, logic.mineAction(row), logic.failureText(row.text)],
-        ["Not connected", false, true, { text: "Retry" }, name + " did not answer. Check that it is on, nearby and not connected to another device."],
-        "a failed connect shows Retry and one failure sentence");
+    same([row.stateText, row.busy, row.failed, logic.clickAction(row, false), logic.failureText(row.text)],
+        ["Did not connect", false, true, "connect", name + " did not answer. Check that it is on, nearby and not connected to another device."],
+        "a failed connect shows one failure sentence and connects again on a click");
 
     const retry = logic.attemptPressed(attempts, address, logic.pressAction(d.state));
     assert.equal(retry[address], "pending", "a retry clears a failure to pending");
@@ -627,14 +643,14 @@ function verifyDevices(logic) {
     d.state = "Connected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
     row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
-    same([attempts, row.secondary, row.busy, logic.mineAction(row), row.failed],
-        [{}, "Connected", false, { text: "Disconnect" }, false], "a successful connect clears the attempt");
+    same([attempts, row.stateText, row.busy, logic.clickAction(row, false), row.failed],
+        [{}, "Connected", false, "disconnect", false], "a successful connect clears the attempt");
     d.connected = false;
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
     row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
-    same([attempts, row.secondary, row.busy, row.failed, logic.mineAction(row)],
-        [{}, "Not connected", false, false, { text: "Connect" }], "a later drop by itself is not a failed connect");
+    same([attempts, row.stateText, row.busy, row.failed, logic.clickAction(row, false)],
+        [{}, "Not connected", false, false, "connect"], "a later drop by itself is not a failed connect");
 
     // A page pairing's follow-up connect, pressed and settled as Pane.qml
     // runs it through DeviceSections.press.
@@ -646,8 +662,8 @@ function verifyDevices(logic) {
     d.state = "Disconnected";
     attempts = logic.settleAttempts(attempts, logic.stateMap([d], stateOf));
     row = logic.deviceRows([d], stateOf, attempts, { mine: [], nearby: [] }, 0, false).mine[0];
-    same([row.secondary, row.failed, logic.mineAction(row), logic.failureText(row.text)],
-        ["Not connected", true, { text: "Retry" }, name + " did not answer. Check that it is on, nearby and not connected to another device."],
+    same([row.stateText, row.failed, logic.clickAction(row, false), logic.failureText(row.text)],
+        ["Did not connect", true, "connect", name + " did not answer. Check that it is on, nearby and not connected to another device."],
         "a page pairing's connect that fails shows the row's failure sentence");
     same(["Disconnected", "Connecting", "Connected", "Disconnecting"].map(logic.pairFollowUp), ["connect", null, null, null],
         "a pairing's follow-up connects only a device that reads Disconnected");
@@ -891,12 +907,14 @@ const controls = [
     ["a known LE twin stays yours", "if (!known && leTwin(d, names))", "if (leTwin(d, names))", "le twin: a known twin stays in your devices"],
     ["an LE_ name needs its twin", "own(names, name.slice(3))", "true", "le twin: a lone LE_ device stays nearby"],
     ["a bonded device is yours", "var known = d.paired || d.bonded || d.trusted;", "var known = d.paired || d.trusted;", "your devices: paired, bonded or trusted"],
-    ["a pairing device reads Pairing", 'if (d.pairing) return "Pairing";', "", "nearby: only devices that name themselves"],
+    ["a pairing device reads Pairing", 'if (pairing) return "Pairing…";', "", "nearby: only devices that name themselves"],
     ["today's toggle with no state read", 'case "Connecting":\n    case "Disconnecting": return null;', 'case "Connecting": return "connect";\n    case "Disconnecting": return null;', "a press while Connecting changes nothing"],
     ["the working state", 'if (state === "Connecting") return "Connecting…";', 'if (false) return "Connecting…";', "Connect shows the working state at once"],
-    ["the failure from a timed-out connect", 'if (keep && old === "pending" && state === "Disconnected") next = "failed";', 'if (false) next = "failed";', "a failed connect shows Retry and one failure sentence"],
+    ["the failure from a timed-out connect", 'if (keep && old === "pending" && state === "Disconnected") next = "failed";', 'if (false) next = "failed";', "a failed connect shows one failure sentence and connects again on a click"],
     ["today's pairing records no connect", 'function pairFollowUp(state) { return pressAction(state) === "connect" ? "connect" : null; }', "function pairFollowUp(state) { return null; }", "a page pairing's connect that fails shows the row's failure sentence"],
-    ["Pair hides while another device pairs", "return pairing || row.pairing ? null", "return row.pairing ? null", "Pair hides while any pairing runs"],
+    ["Pair hides while another device pairs", 'return pairing ? null : "pair";', 'return "pair";', "actions: a trusted device that never paired, while another pairs"],
+    ["a connected device disconnects, paired or not", 'if (row.state === "Connected") return "disconnect";', 'if (row.state === "Connected" && row.paired) return "disconnect";', "actions: a connected device that never paired"],
+    ["a trusted device keeps Connect in its menu", "else if (row.paired || row.trusted) entries.push", "else if (row.paired) entries.push", "actions: a trusted device that never paired"],
     ["the bar hides with Hide when off while off", "!(hideWhenOff && !power.on)", "true", "bar: off with Hide when off"],
     ["the bar shows connected only while on", "var linked = power.on && connected > 0;", "var linked = connected > 0;", "bar: off with devices still listed connected"],
 ];

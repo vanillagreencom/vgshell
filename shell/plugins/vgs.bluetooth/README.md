@@ -8,8 +8,10 @@ Bluetooth turns Bluetooth on and off, and pairs, connects, renames and forgets y
 
 - A bar icon that shows off, on, or connected. It hides when the computer has no Bluetooth adapter.
 - A flyout with the power switch, your devices and the devices nearby. A click on your device connects or disconnects it, and a click on a nearby device opens the Bluetooth section to pair it.
+- A connected device has a bright icon, and every other device has a grey one. A device that reports its battery shows the level at the right of its row. Point at a device to read its state in words.
 - A Bluetooth section in System Settings, on `SUPER+COMMA`, with the power switch, Discoverable, My Devices and Nearby.
-- My Devices connects or disconnects a device, and its menu renames, trusts or forgets it. Delete forgets the selected device.
+- A right click on a device opens its menu, which connects, disconnects or pairs it.
+- In System Settings, the menu of a device in My Devices also renames, trusts or forgets it. Delete forgets the selected device.
 - Pair shows each request from the device in a dialog: confirm a code, enter a PIN or passkey, or allow a service. A paired device is trusted and connected.
 - Discoverable lets other devices find this computer and pair with it while the section is open.
 - Bluetooth stays off after a restart when you turn it off.
