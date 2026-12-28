@@ -43,7 +43,7 @@ function create(root,{choices=["Install without review"],settings={agent:"claude
  fs.mkdirSync(path.join(protectedRoot,"cache"),{mode:0o700});fs.symlinkSync(path.join(protectedRoot,"cache"),path.join(root,"cache"));
  fs.symlinkSync(path.join(protectedRoot,"runtime"),path.join(root,"run"));
  fs.symlinkSync(protectedRoot,path.join(root,"protected"));
- for(const tool of ["bash","python3","readlink","dirname","cat","head","stat","awk","grep","sort","df","uname","findmnt","flock","sleep","mktemp","mkdir","mv","ln","cp","basename","rm","chmod","diff","env","id","date","sed","tail","wc","tr","script","timeout","setpriv","stty","mkfifo",...(gitStandIn?[]:["git"])]){
+ for(const tool of ["bash","python3","readlink","dirname","cat","head","stat","awk","grep","sort","df","uname","findmnt","flock","sleep","mktemp","mkdir","mv","ln","cp","basename","rm","chmod","diff","env","id","date","sed","tail","wc","tr","script","timeout","setpriv","stty","dd","mkfifo",...(gitStandIn?[]:["git"])]){
   const found="/usr/bin/"+tool;fs.accessSync(found,fs.constants.X_OK);fs.symlinkSync(found,path.join(root,"tools",tool));
  }
  fs.symlinkSync(node,path.join(root,"tools/node"));

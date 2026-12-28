@@ -998,7 +998,7 @@ signed_in() { # MODE
   echo "RECORDED BY ${VGS_TUI_RECORDER%% *}."
   vgs_tui_unrecorded "$BASH" "$SIGN_IN" sign-in 'Sign in' "$BASH" -c '
     trap "echo stopping; read -r _ <>\"\$RELEASE\"; exit 130" INT
-    printf "Paste the code: "; IFS= read -r code; echo "used $code"; read -r _ <>"$RELEASE"; exit "$ENDS"' || status=$?
+    printf "Paste the code: "; IFS= read -r code; exec 3<>"$RELEASE"; echo "used $code"; until read -r -t 0.1 _ <&3; do :; done; exit "$ENDS"' || status=$?
   echo "ENDED=$status"
   IFS= read -r typed
   echo "TYPED=$typed"
