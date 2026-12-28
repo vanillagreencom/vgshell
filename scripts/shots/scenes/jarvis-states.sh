@@ -105,6 +105,13 @@ print("heard" if t is not None and t["role"]=="user" and t["text"]==sys.argv[1] 
 rows=[r[2] for r in json.load(sys.stdin) if r[2]["visible"]]
 print("none" if not rows else "settled" if all(r["settled"] for r in rows) else "progressing")'
   }
+  # The status line the card draws, after its delay: the first line of the
+  # one Bubble's statusKey, `none` with no card.
+  jarvis_capture_status() {
+    ipc smoke layerItems vgs.jarvis Bubble statusKey | py_reply 'import json,sys
+keys=[r[2]["statusKey"] for r in json.load(sys.stdin) if r[2]["statusKey"]]
+print("none" if not keys else keys[0].split("\n")[0] if len(keys)==1 else "cards=%d" % len(keys))'
+  }
   # `top` or `bottom`: the screen half that holds the orb's centre.
   jarvis_capture_half() {
     local reading
@@ -313,7 +320,7 @@ PYPLACE
   jarvis_capture_restart() {
     expect "Jarvis stops before the next place" ok ipc shell setPluginEnabled vgs.jarvis false
     expect_poll "the last place's daemon is gone" absent ipc smoke jarvisProcess
-    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action}
+    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer}
     expect "Jarvis starts for the next place" ok ipc shell setPluginEnabled vgs.jarvis true
     expect_poll "the next place's daemon answers" ready jarvis_started
     close_notices
@@ -460,6 +467,21 @@ PYPLACE
     # not a replacement orb, beside the branch's persistent idle orb.
     expect_poll "the conversation reaches idle" idle jarvis_capture_state phase
     jarvis_capture_take idle
+    # A task whose turn ends with nothing to say; Done stands for 3 s.
+    jarvis_capture_say "$question"
+    : >"$gates/hold-tool"
+    jarvis_capture_hold
+    jarvis_capture_confirm
+    jarvis_capture_release
+    : >"$gates/no-answer"
+    : >"$gates/brain"
+    expect_poll "the task's turn ends with no answer" idle jarvis_capture_state phase
+    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property string statusKey"; then
+      expect_poll "the card's status line reads Done" Done jarvis_capture_status
+    else
+      jarvis_capture_settle
+    fi
+    jarvis_capture_take "done"
     jarvis_capture_listen
     expect "the real console opens while Jarvis listens" ok ipc shell summon window vgs.jarvis '{}'
     expect_poll "the real console maps over the orb's place" 1 window_count Jarvis
@@ -535,11 +557,12 @@ PYPLACE
       jarvis_capture_mark "$name" skydive
       jarvis_capture_skydive on
       sleep 2.5
-      jarvis_capture_skydive off
-      sleep 1
     fi
-    jarvis_capture_mark "$name" answer
     jarvis_capture_release
+    # Skydive's task ends as the answer starts, so the film shows the small
+    # orb return to its size as Jarvis speaks.
+    jarvis_capture_mark "$name" answer
+    if [[ $skydive == true ]]; then jarvis_capture_skydive off; fi
     jarvis_capture_answer
     sleep 3
     jarvis_capture_mark "$name" ended

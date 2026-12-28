@@ -9,6 +9,9 @@
 // the sentences the engine released and captioned.
 // An input-unbroken or input-sound gate, 2026-11-20, dispatches that sound
 // reading for the open capture, as Audio reports it.
+// A no-answer file, 2026-12-28, ends the basic brain's next reply at the
+// brain gate with brain-done alone, no words and no play, as a turn that
+// finishes a task with nothing to say does; the reply consumes the file.
 // loads: scripts/smoke/mutate.py scripts/smoke/mutation_core.py scripts/qml_controls.py scripts/qml_source.py -- the fixture editors run the shared source reader
 "use strict";
 const fs = require("node:fs");
@@ -145,11 +148,14 @@ function ports(root, engine, state, input = () => {}) {
                         text, verb, destructive, tool: call === null ? "fixture" : call.id, timeoutMs: 30000, cancellable: false, ...grant });
                 });
                 if (chained) { engine.brain.send(e, done); return; }
-                // A reply-text file names the reply's words, and a fail-brain
-                // file fails the turn as a wire brain's stream error does.
+                // A reply-text file names the reply's words, a fail-brain
+                // file fails the turn as a wire brain's stream error does,
+                // and a no-answer file ends it with no words.
                 wait("brain", () => {
                     record("brain-callback", e);
                     if (fs.existsSync(path.join(root, "fail-brain"))) { done("brain-failed", { reason: "brain=stream-error", restart: { kind: "none", category: "other" } }); return; }
+                    const silent = path.join(root, "no-answer");
+                    if (fs.existsSync(silent)) { fs.unlinkSync(silent); done("brain-done"); return; }
                     const words = path.join(root, "reply-text");
                     done("transcript", { role: "assistant", text: fs.existsSync(words) ? fs.readFileSync(words, "utf8").trim() : "scripted utterance", stage: "partial", rev: 1 });
                     done("play", { interruptible: true }); done("brain-done");
