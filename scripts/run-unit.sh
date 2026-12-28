@@ -364,6 +364,6 @@ unit="$item-$kind-$stamp-$RANDOM"
 # The user service manager can supply environment variables. A fresh service
 # must take its own slot before the gate marks the child as holding one.
 systemd-run --user --slice=agents.slice --unit "$unit" --collect --expand-environment=no "${envs[@]}" \
-  --setenv=NESTED_SLOTS=4 --setenv=NESTED_SLOT_HELD=0 --property=TasksMax=4096 --working-directory="$wt" \
+  --setenv=NESTED_SLOT_HELD=0 --property=TasksMax=4096 --working-directory="$wt" \
   /usr/bin/bash "$slot" "${gate[@]}" -- "${cmd[@]}"
 printf 'unit=%s\n' "$unit"

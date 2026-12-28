@@ -158,7 +158,7 @@ if [[ $# == 1 && $1 == --check-slice ]]; then
   [[ ${MAIN_RUN_TEST_OUTSIDE_SLICE:-0} == 0 ]]
   exit $?
 fi
-[[ ${NESTED_SLOTS:-} == 4 && ${NESTED_SLOT_HELD:-} == 0 && $1 == -- ]] || exit 93
+[[ -z ${NESTED_SLOTS+set} && ${NESTED_SLOT_HELD:-} == 0 && $1 == -- ]] || exit 93
 shift
 MAIN_RUN_TEST_SLOT=1 exec "$@"
 EOF
@@ -805,16 +805,19 @@ gate_path='dir=/home/method/dev/vgshell/tmp/nested-slots'
 gate_after_path="${gate_source#*"$gate_path"}"
 if [[ $gate_after_path == "$gate_source" || $gate_after_path == *"$gate_path"* ]]; then
   fail "killed qml: expected one gate path to redirect into scratch"
+elif [[ $gate_source != *"/proc/pressure/cpu"* || $gate_source != *"/usr/bin/vgshell"* ]]; then
+  fail "killed qml: expected a pressure file and a lock call to stand in for"
 else
   cp -- "$gate" "$TMP_ROOT/slot-stand-in"
   printf '0::/user@1000.service/agents.slice/test.service\n' >"$TMP_ROOT/gate-cgroup"
-  printf '0.00 0.00 0.00 0/1 0\n' >"$TMP_ROOT/gate-load"
+  printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' >"$TMP_ROOT/gate-pressure"
   printf -v gate_override 'dir=%q' "$gate_dir"
   printf -v gate_cgroup '%q' "$TMP_ROOT/gate-cgroup"
-  printf -v gate_load '%q' "$TMP_ROOT/gate-load"
+  printf -v gate_pressure '%q' "$TMP_ROOT/gate-pressure"
   gate_source="${gate_source/"$gate_path"/$gate_override}"
   gate_source="${gate_source//"/proc/self/cgroup"/$gate_cgroup}"
-  gate_source="${gate_source//"/proc/loadavg"/$gate_load}"
+  gate_source="${gate_source//"/proc/pressure/cpu"/$gate_pressure}"
+  gate_source="${gate_source//"/usr/bin/vgshell"//usr/bin/false}"
   printf '%s\n' "$gate_source" >"$gate"
   if case_killed r-killed-qml qml "$gate_dir"; then
     ok "a gated QML run holds its slot and live ticket through TERM until validation exits"
