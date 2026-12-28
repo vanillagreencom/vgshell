@@ -27,7 +27,7 @@ const root = path.join(__dirname, "..");
 const SHOTS = path.join(root, "scripts", "shots", "scenes", "googledrive.sh");
 const L = load(path.join(root, "shell", "plugins", "vgs.google-drive", "GoogleDriveLogic.js"),
     { "qs.Commons 1.0": { TextList: load(path.join(root, "shell", "Commons", "TextList.js")) } });
-const ISSUE_STATES = ["first-run", "no-keys", "no-pair", "empty-review", "paused", "syncing", "error", "review", "pairs-invalid", "migrated", "renamed"];
+const ISSUE_STATES = ["shortcut-copy", "shortcut-setup", "first-run", "no-keys", "no-pair", "empty-review", "paused", "syncing", "error", "review", "pairs-invalid", "migrated", "renamed"];
 
 // Every cause headline returns over each runner state, unit state, pair
 // state, count of files that need the user and data age.

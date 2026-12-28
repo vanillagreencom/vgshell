@@ -19,7 +19,7 @@ var OPERATIONS = ["copy", "two-way", "initialize", "exports"];
 var OUTCOMES = ["completed", "partial"];
 var RECOVERIES = ["local-recovery", "drive-trash", "drive-revisions", "active-conflicts"];
 var UNITS = ["installed", "absent", "stale"];
-var CONFLICT_KINDS = ["both-changed", "removed-locally", "removed-on-drive", "renamed", "unreadable-on-drive", "local-recovery", "conflict-unresolved", "duplicate-identical", "duplicate-different"];
+var CONFLICT_KINDS = ["shortcut-copy", "both-changed", "removed-locally", "removed-on-drive", "renamed", "unreadable-on-drive", "local-recovery", "conflict-unresolved", "duplicate-identical", "duplicate-different"];
 var DUPLICATE_KINDS = ["duplicate-identical", "duplicate-different"];
 // Whether a review record needs the user or only says what the sync did
 // (bin/google-drive needsOf decides it; this file only reads it).
@@ -91,6 +91,7 @@ var INITIALIZATION_REASONS = {
     "baseline-missing": "Two-way sync is not set up",
     "roots-changed": "The paired folders changed",
     "policy-changed": "The sync policy changed",
+    "shortcut-copy": "Set up two-way sync to keep Google Drive shortcut copies here",
     "filters-changed": "The file filters changed",
     "history-missing": "The saved two-way sync records are missing",
     "history-unreadable": "The saved two-way sync records cannot be read",
@@ -110,6 +111,8 @@ var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Dri
 // (bin/google-drive KEEP_MS); Drive keeps an earlier revision of an upload
 // under its own retention (developer.md).
 var CONFLICT_TEXT = {
+    "shortcut-copy": "This Google Drive shortcut copy stays here outside sync. Move it out of the synced folder to keep it separately.",
+    "two-way-shortcut-copy": "This Google Drive shortcut copy stays here outside sync. If the shortcut is gone, set up two-way sync again to include this path.",
     "both-changed-kept": "Changed here and on Google Drive. The Google Drive version is here now. Compare it with the copy that was here, which VGS keeps for 30 days.",
     "both-changed": "Changed here and on Google Drive. The copy here was newer, so VGS copied it to Google Drive. If you need the other version, open the file's version history in Google Drive.",
     "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and on Google Drive.",
@@ -310,7 +313,8 @@ function conflictOk(c) {
     if (hasOwn(c, "outcome") && OUTCOMES.indexOf(c.outcome) === -1) return false;
     if (hasOwn(c, "recovery") && RECOVERIES.indexOf(c.recovery) === -1) return false;
     if (hasOwn(c, "storedPath") && !absolutePath(c.storedPath)) return false;
-    if (twoWay && c.outcome !== "completed" && c.kind !== "local-recovery") return false;
+    if (c.kind === "shortcut-copy" && (c.needs !== "you" || c.outcome !== undefined)) return false;
+    if (twoWay && c.outcome !== "completed" && c.kind !== "local-recovery" && c.kind !== "shortcut-copy") return false;
     if (twoWay && c.kind === "removed-locally" && c.recovery !== "drive-trash") return false;
     if (twoWay && c.kind === "removed-on-drive" && c.recovery !== "local-recovery") return false;
     if (twoWay && c.kind === "both-changed" && ["local-recovery", "drive-trash", "drive-revisions"].indexOf(c.recovery) === -1) return false;
@@ -1024,6 +1028,7 @@ function conflictVariant(conflict) {
         if (conflict.copyFolder === undefined) return "local-recovery-expired";
         return (conflict.operation === "exports" ? "exports-recovery-" : conflict.operation === "initialize" ? "initialize-recovery-" : "local-recovery-") + conflict.outcome;
     }
+    if (conflict.kind === "shortcut-copy" && conflict.operation === "two-way") return "two-way-shortcut-copy";
     if (conflict.operation === "two-way") {
         if (conflict.kind === "removed-on-drive" && conflict.copyFolder === undefined) return "two-way-removed-on-drive-expired";
         if (conflict.kind === "both-changed") return "two-way-both-changed-" + conflict.recovery;
@@ -1065,7 +1070,7 @@ function conflictRow(conflict) {
         : conflict.localAction ? folderAction : null;
     // Completed removals have no active file, and a rename opens its
     // destination, never the retired source. Copy history keeps its path.
-    var file = conflict.localPath !== undefined ? conflict.localPath : null;
+    var file = conflict.localPath !== undefined && conflict.kind !== "shortcut-copy" ? conflict.localPath : null;
     if (conflict.operation === "two-way") {
         if (conflict.kind === "removed-locally") file = null;
         if (conflict.kind === "removed-on-drive") file = conflict.storedPath === undefined ? null : conflict.storedPath;

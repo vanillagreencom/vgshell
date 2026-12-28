@@ -188,6 +188,11 @@ function verifyTwoWay(L) {
     const tw = over => well(Object.assign({ twoWaySync: true, pairs: [ready] }, over || {}));
     const signedIn = L.parseProbe(JSON.stringify(probe())).presence;
     const required = Object.assign({}, ready, { state: "initialization-required", operation: null, initialization: { state: "required", reason: "baseline-missing" } });
+    const copy = Object.assign({}, CONFLICTS[0], { kind: "shortcut-copy", operation: "two-way", storedPath: undefined });
+    const judgedCopy = L.parseStatus(JSON.stringify(tw({ conflicts: [copy] })));
+    assert.equal(judgedCopy.ok, true);
+    const row = L.conflictRow(L.cloudValue(judgedCopy.record, "").conflicts[0]);
+    same([row.needs, row.variant, row.file], ["you", "two-way-shortcut-copy", null]);
     const invalidFields = [
         ["missing mode", { twoWaySync: undefined }, "status=twoWaySync"],
         ["text mode", { twoWaySync: "true" }, "status=twoWaySync"],
@@ -1070,8 +1075,8 @@ const controls = [
     ["the fold line counts the record's notes", "var noteCount = cloud.conflictCount - cloud.needsYou;", "var noteCount = notes.length;"],
     ["the notes the list leaves out are counted", "notesRest = noteCount - notes.length;", "notesRest = 0;"],
     ["Needs you holds only the rows that need the user", "var needs = rows.filter(function (r) { return r.needs === \"you\"; });", "var needs = rows;"],
-    ["a row's name opens its file here", "var file = conflict.localPath !== undefined ? conflict.localPath : null;", "var file = null;"],
-    ["a row with no file here opens none", "conflict.localPath !== undefined ? conflict.localPath : null", "conflict.localPath !== undefined ? conflict.localPath : conflict.path"],
+    ["a row's name opens its file here", "var file = conflict.localPath !== undefined && conflict.kind !== \"shortcut-copy\" ? conflict.localPath : null;", "var file = null;"],
+    ["a row with no file here opens none", "conflict.kind !== \"shortcut-copy\" ? conflict.localPath : null", "conflict.kind !== \"shortcut-copy\" ? conflict.localPath : conflict.path"],
     ["the file here is published", "if (c.localPath !== undefined) out.localPath = c.localPath;", ""],
     ["Show older copy only on a row that needs the user", "var action = !needs ? { kind: \"dismiss\"", "var action = !needs && conflict.copyFolder === undefined ? { kind: \"dismiss\""],
     ["a row names its pair and folders", "return [conflict.pairLabel].concat(at <= 0 ? [] : conflict.path.slice(0, at).split(\"/\")).join(PLACE_MARK);", "return conflict.pairLabel;"],
@@ -1140,7 +1145,7 @@ const controls = [
     ["the account key list is published", "values.keys = keyItems(presence);", "values.keys = [];"],
     ["in-sync content lists pairs instead of text", 'return { kind: "pairs", pairs: cloud.pairs };', 'return { kind: "text", text: "" };'],
     ["mode input fails closed", 'if (typeof doc.twoWaySync !== "boolean") return', 'if (false) return'],
-    ["partial recovery cannot report a completed removal", 'if (twoWay && c.outcome !== "completed" && c.kind !== "local-recovery") return false;', ""],
+    ["partial recovery cannot report a completed removal", 'if (twoWay && c.outcome !== "completed" && c.kind !== "local-recovery" && c.kind !== "shortcut-copy") return false;', ""],
     ["historical copy removal is not reattributed", 'if (conflict.operation === "two-way") {\n        if (conflict.kind === "removed-on-drive"', 'if (conflict.operation === "two-way" || conflict.kind === "removed-locally") {\n        if (conflict.kind === "removed-on-drive"'],
     ["operation outcome and recovery reach their consumer", 'if (hasOwn(c, key)) out[key] = c[key];', ""],
     ["Setup offers the declared initialization step", 'text: "Sync stopped", action: true, hint:', 'text: "Sync stopped", hint:'],

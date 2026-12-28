@@ -550,7 +550,9 @@ function readPairState(id) {
     const read = readJson(path.join(pairDir(id), "state.json"));
     const empty = { state: "idle", startedAt: null, lastAttempt: null, lastSuccess: null, lastError: null, changes: null, records: [], baseline: null };
     if (read.kind === "absent") return empty;
-    if (read.kind === "ok" && plain(read.value) && validRecords(read.value.records)) return Object.assign(empty, read.value);
+    if (read.kind === "ok" && plain(read.value) && validRecords(read.value.records)
+        && (read.value.shortcuts === undefined || Array.isArray(read.value.shortcuts) && read.value.shortcuts.every(relativePath)))
+        return Object.assign(empty, read.value);
     return Object.assign(empty, { state: "error", lastError: { kind: "baseline-evidence-unreadable", at: null, mayHaveChanged: false } });
 }
 
@@ -874,7 +876,9 @@ function failureKind(status, stderr) {
 // { ok, stdout, stderr } or { ok: false, kind, exit, stderr }. Its stderr
 // reaches this runner's stderr, the journal, with every secret value
 // replaced.
-function rclone(args, env, secrets, lock) {
+// rclone v1.76.1 man rclone, drive shortcuts, line 66266.
+function rclone(args, env, secrets, lock, discover = false) {
+    if (!discover) args = args.concat("--drive-skip-shortcuts");
     const bin = which("rclone");
     if (bin === null) return { ok: false, kind: "rclone-missing", exit: null, stderr: "" };
     const out = run(bin, ["--config", "/dev/null"].concat(args), { env: env, maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe", lock] });
@@ -936,6 +940,7 @@ const DRIVE_KINDS = ["unreadable-on-drive", "duplicate-identical", "duplicate-di
 // owner can remove a copy.
 function needsOf(record) {
     switch (record.kind) {
+    case "shortcut-copy":
     case "both-changed": return "you";
     case "conflict-unresolved": return "you";
     case "local-recovery": return "nothing";
@@ -1090,6 +1095,7 @@ function pruneConflictStorage(id, records, local) {
     // A download decides its own kinds afresh (withDriveRecords), so their
     // age removes none: a file that stays unreadable keeps its first time.
     return records.filter(r => {
+        if (r.kind === "shortcut-copy") return true;
         if (r.kind === "conflict-unresolved") return fs.existsSync(path.join(local, r.path));
         if (DRIVE_KINDS.indexOf(r.kind) === -1 && Date.parse(r.since) < cutoff && typeof r.stored !== "string") return false;
         return typeof r.stored !== "string" || fs.existsSync(path.join(root, r.stored));
@@ -1277,6 +1283,50 @@ function rcloneFilterLiteral(rel) {
     return "/" + rel.replace(/[\\*?\[\]{}]/g, "\\$&");
 }
 
+// rclone v1.76.1 backend/drive/drive.go resolveShortcut and baseObject.ID
+// expose target ID, tab, shortcut ID on both files and directories. A
+// missing target has its own MIME type. Only this read may follow links.
+function shortcutPlan(pair, state, inventory, env, secrets, lock) {
+    const listed = rclone(["lsjson", "-R", "--disable", "ListR", "--hash", "--hash-type", "md5",
+        remotePath(pair), "--drive-export-formats", EXPORT_FORMATS].concat(filterArgs()), env, secrets, lock, true);
+    if (!listed.ok) return listed;
+    let items;
+    try { items = JSON.parse(listed.stdout); } catch (_) { return { ok: false, kind: "listing-unreadable" }; }
+    if (!Array.isArray(items) || items.some(i => !plain(i) || !relativePath(i.Path) || !i.ID || typeof i.ID !== "string"
+        || typeof i.IsDir !== "boolean" || typeof i.MimeType !== "string"))
+        return { ok: false, kind: "listing-unreadable" };
+    const isLink = i => i.ID.includes("\t") || i.MimeType === "application/vnd.google-apps.shortcut.dangling";
+    const links = new Set(items.filter(isLink).map(i => i.Path));
+    // drive.go itemToDirEntry logs the relative path and returns nil, nil
+    // for an ancestor loop. Errorf does not count an error, so lsjson
+    // finishes with exit 0 (cmd/cmd.go Run and resolveExitCode).
+    for (const line of listed.stderr.split("\n")) {
+        if (!line.includes("Ignoring folder shortcut")) continue;
+        const loop = /^\S+ \S+ ERROR : (.+): Ignoring folder shortcut as it points to an ancestor directory creating a loop$/.exec(line);
+        if (!loop || !relativePath(loop[1])) return { ok: false, kind: "listing-unreadable" };
+        links.add(loop[1]);
+    }
+    const real = new Set(items.filter(i => !isLink(i)).map(i => i.Path));
+    if ([...links].some(rel => real.has(rel))) return { ok: false, kind: "listing-ambiguous" };
+    const previous = (state.shortcuts || []).concat(Object.keys(inventory).filter(rel => (inventory[rel].id || "").includes("\t")));
+    const paths = Array.from(new Set([...links, ...previous])).sort()
+        .filter(rel => !real.has(rel) && exists(path.join(pair.local, rel)));
+    if (links.has("RCLONE_TEST")) return { ok: false, kind: "access-path-occupied" };
+    const roots = [...links, ...paths];
+    const included = rel => !roots.some(root => rel === root || rel.startsWith(root + "/"));
+    return { ok: true, paths, included, items: items.filter(i => !i.IsDir && included(i.Path)) };
+}
+
+function shortcutRules(paths) {
+    return paths.flatMap(rel => [rcloneFilterLiteral(rel), rcloneFilterLiteral(rel) + "/**"]);
+}
+
+function keepShortcuts(state, paths) {
+    state.shortcuts = paths;
+    state.records = state.records.filter(r => r.kind !== "shortcut-copy" || paths.includes(r.path));
+    for (const rel of paths) addRecord(state.records, { kind: "shortcut-copy", path: rel, operation: state.route });
+}
+
 function writeExportExcludeFile(pair, paths) {
     const file = path.join(pairDir(pair.id), "export-excludes.txt");
     if (paths.length === 0) return null;
@@ -1303,21 +1353,21 @@ function rcloneFailed(state, result, mayHaveChanged = true) {
 
 // ADDRESS is the signed-in account's address, or null (duplicateRecord).
 function runPairCopy(pair, state, env, secrets, lock, address) {
-    const inventory = readInventory(pair.id);
+    let inventory = readInventory(pair.id);
     state.records = pruneConflictStorage(pair.id, state.records || [], pair.local);
     const stamp = now().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z") + "-" + process.pid;
     const backup = path.join(pairDir(pair.id), "conflicts", stamp);
-    const common = filterArgs().concat(["--drive-export-formats", EXPORT_FORMATS]);
-    const listed = rclone(["lsjson", "-R", "--files-only", "--fast-list", "--hash", "--hash-type", "md5", remotePath(pair)].concat(common), env, secrets, lock);
-    const hasBaseline = Object.keys(inventory).length > 0;
-    if (!listed.ok && (listed.kind !== "source-missing" || hasBaseline)) return rcloneFailed(state, listed);
+    const listed = shortcutPlan(pair, state, inventory, env, secrets, lock);
+    const hasBaseline = Object.keys(inventory).length > 0 || (state.shortcuts || []).length > 0;
+    if (!listed.ok && (listed.kind !== "source-missing" || hasBaseline)) return rcloneFailed(state, listed, false);
     const emptyRemote = !listed.ok && listed.kind === "source-missing";
-    let listing;
-    try {
-        listing = emptyRemote ? [] : JSON.parse(listed.stdout);
-    } catch (_e) {
-        return failed(state, "listing-unreadable");
+    if (!emptyRemote) {
+        keepShortcuts(state, listed.paths);
+        inventory = Object.fromEntries(Object.entries(inventory).filter(([rel]) => listed.included(rel)));
     }
+    const listing = emptyRemote ? [] : listed.items;
+    const filters = filterArgs().concat(shortcutRules(state.shortcuts || []).flatMap(rule => ["--exclude", rule]));
+    const common = filters.concat(["--drive-export-formats", EXPORT_FORMATS]);
     state.records = classifyBeforeCopy(pair, listing, inventory, state.records);
     if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     // Even a failed or killed first copy can change the interpretation of
@@ -1354,7 +1404,7 @@ function runPairCopy(pair, state, env, secrets, lock, address) {
         state.records = withDriveRecords(state.records, review.unreadable.concat(doubled.records));
     }
     const excludes = writeExportExcludeFile(pair, exportPaths(listing, inventory));
-    const uploadArgs = ["copy", "--update", pair.local, remotePath(pair)].concat(filterArgs());
+    const uploadArgs = ["copy", "--update", pair.local, remotePath(pair)].concat(filters);
     if (excludes !== null) uploadArgs.push("--exclude-from", excludes);
     if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     const uploaded = rclone(uploadArgs, env, secrets, lock);
@@ -1379,6 +1429,10 @@ function bisyncFilters(pair) {
     return path.join(pairDir(pair.id), "bisync-filters.txt");
 }
 
+function syncFilters(paths) {
+    return BISYNC_FILTERS + shortcutRules(paths).map(rule => "- " + rule + "\n").join("");
+}
+
 function ordinaryArgs(pair) {
     return ["--filter-from", bisyncFilters(pair), "--drive-skip-gdocs", "--disable", "ListR"];
 }
@@ -1399,11 +1453,11 @@ function initializationRequired(state, reason) {
 
 function bindingReason(pair, state) {
     const b = state.baseline;
-    if (!plain(b)) return "baseline-missing";
+    if (!plain(b)) return (state.shortcuts || []).length ? "shortcut-copy" : "baseline-missing";
     if (b.local !== pair.local || b.remote !== pair.remote) return "roots-changed";
     if (b.policy !== BISYNC_POLICY) return "policy-changed";
     try {
-        if (fs.readFileSync(bisyncFilters(pair), "utf8") !== BISYNC_FILTERS) return "filters-changed";
+        if (fs.readFileSync(bisyncFilters(pair), "utf8") !== syncFilters(b.shortcuts || [])) return "filters-changed";
         if (!fs.statSync(path.join(pairDir(pair.id), "bisync")).isDirectory()) return "history-missing";
     } catch (e) {
         return e.code === "ENOENT" ? "history-missing" : "history-unreadable";
@@ -1474,8 +1528,9 @@ function readListing(root, args, env, secrets, lock) {
     return { ok: true, items: items };
 }
 
-function nativeListing(pair, env, secrets, lock) {
-    return readListing(remotePath(pair), filterArgs().concat(["--drive-export-formats", EXPORT_FORMATS, "--disable", "ListR"]), env, secrets, lock);
+function nativeListing(pair, env, secrets, lock, paths) {
+    const filters = shortcutRules(paths).flatMap(rule => ["--exclude", rule]);
+    return readListing(remotePath(pair), filterArgs().concat(filters, ["--drive-export-formats", EXPORT_FORMATS, "--disable", "ListR"]), env, secrets, lock);
 }
 
 function nativeCollision(pair, listing, oldExports) {
@@ -1507,10 +1562,11 @@ function baselineEvidence(pair) {
 function equalSet(pair, env, secrets, lock, address, evidence, prepare = false) {
     const identity = pairIdentity(pair, env, secrets, lock, address);
     if (!identity.ok) return identity;
-    const native = nativeListing(pair, env, secrets, lock);
+    const native = nativeListing(pair, env, secrets, lock, evidence.shortcuts);
     if (!native.ok) return native;
     const moves = [];
     for (const rel of new Set(native.items.filter(i => !i.IsDir && i.Size === -1).map(i => i.Path).concat(evidence.exports))) {
+        if (evidence.shortcuts.some(root => rel === root || rel.startsWith(root + "/"))) continue;
         const source = path.join(pair.local, rel);
         if (!fs.existsSync(source)) continue;
         const base = evidence.entries[rel];
@@ -1653,7 +1709,14 @@ function runPairTwoWay(pair, state, env, secrets, lock, address) {
     const identity = pairIdentity(pair, env, secrets, lock, address);
     if (!identity.ok) return failed(state, identity.kind, { mayHaveChanged: false });
     if (!sameBinding(state.baseline, identity.binding)) return initializationRequired(state, "identity-changed");
-    const listing = nativeListing(pair, env, secrets, lock);
+    if (!state.baseline.shortcuts) {
+        const plan = shortcutPlan(pair, state, readInventory(pair.id), env, secrets, lock);
+        if (!plan.ok) return rcloneFailed(state, plan, false);
+        keepShortcuts(state, plan.paths);
+        if (plan.paths.length) return initializationRequired(state, "shortcut-copy");
+        state.baseline.shortcuts = [];
+    }
+    const listing = nativeListing(pair, env, secrets, lock, state.baseline.shortcuts);
     if (!listing.ok) return rcloneFailed(state, listing, false);
     const collision = nativeCollision(pair, listing.items);
     if (collision !== null) return initializationRequired(state, "native-export-in-sync-root");
@@ -1730,14 +1793,19 @@ function initializeVerb(words) {
         if (!reviewedEvidence.ok) initializeRefusal(reviewedEvidence, pair);
         process.stdout.write("Local folder: " + pair.local + "\nGoogle Drive folder: " + pair.remote
             + "\nEarlier sync records for review only:\n" + JSON.stringify(reviewedEvidence.records, null, 2) + "\n");
-        writeAtomic(bisyncFilters(pair), BISYNC_FILTERS);
+        const plan = shortcutPlan(pair, readPairState(id), reviewedEvidence.entries, env, secrets, fd);
+        if (!plan.ok) initializeRefusal(plan, pair);
+        const filters = syncFilters(plan.paths);
+        reviewedEvidence.shortcuts = plan.paths;
+        for (const rel of plan.paths) process.stdout.write("Keep outside sync " + path.join(pair.local, rel) + "\n");
+        writeAtomic(bisyncFilters(pair), filters);
         const before = equalSet(pair, env, secrets, fd, credential.address, reviewedEvidence, true);
         if (!before.ok) initializeRefusal(before, pair);
         for (const move of before.moves) process.stdout.write("Move download copy: " + move.source + " -> " + move.destination + "\n");
         if (before.access) process.stdout.write("Create access file: " + pair.local + "/RCLONE_TEST and " + remotePath(pair) + "/RCLONE_TEST\n");
         const backup = recoveryDirectory(pair);
         const previewFilters = path.join(pairDir(pair.id), "initialize-preview-filters.txt");
-        writeAtomic(previewFilters, BISYNC_FILTERS + before.moves.map(move => "- " + rcloneFilterLiteral(move.path) + "\n").join("")
+        writeAtomic(previewFilters, filters + before.moves.map(move => "- " + rcloneFilterLiteral(move.path) + "\n").join("")
             + (before.access && before.access.source !== "new" ? "- /RCLONE_TEST\n" : ""));
         let preview;
         // v1.75.2 cmd/bisync/resync.go checks access even during dry-run.
@@ -1759,7 +1827,7 @@ function initializeVerb(words) {
         const currentControl = readControl();
         if (currentControl.error || !currentControl.twoWaySync || isPaused(currentControl, id) !== isPaused(control, id))
             initializeRefusal({ kind: "control-changed" }, pair);
-        if (readText(bisyncFilters(pair)) !== BISYNC_FILTERS) initializeRefusal({ kind: "filters-changed" }, pair);
+        if (readText(bisyncFilters(pair)) !== filters) initializeRefusal({ kind: "filters-changed" }, pair);
         const currentPair = readPairs().pairs.find(p => p.id === id);
         if (JSON.stringify(currentPair) !== JSON.stringify(pair)) initializeRefusal({ kind: "roots-changed" }, pair);
         const currentCredential = readCredential();
@@ -1768,6 +1836,9 @@ function initializeVerb(words) {
             initializeRefusal({ kind: "account-changed" }, pair);
         const afterEvidence = baselineEvidence(pair);
         if (!afterEvidence.ok) initializeRefusal(afterEvidence, pair);
+        const current = shortcutPlan(pair, readPairState(id), afterEvidence.entries, env, secrets, fd);
+        if (!current.ok || syncFilters(current.paths) !== filters) initializeRefusal({ kind: "comparison-changed" }, pair);
+        afterEvidence.shortcuts = current.paths;
         const rechecked = equalSet(pair, env, secrets, fd, credential.address, afterEvidence, true);
         if (!rechecked.ok) initializeRefusal(rechecked, pair);
         if (before.fingerprint !== rechecked.fingerprint || JSON.stringify(before.moves) !== JSON.stringify(rechecked.moves)
@@ -1812,8 +1883,9 @@ function initializeVerb(words) {
         if (!after.ok) initializeRefusal(after, pair);
         if (after.fingerprint !== before.fingerprintFor(expected)) initializeRefusal({ kind: "comparison-changed" }, pair);
         let state = readPairState(id);
-        state.baseline = null;
         state.route = "two-way";
+        keepShortcuts(state, plan.paths);
+        state.baseline = null;
         state.operation = "initialize";
         state.state = "running";
         state.startedAt = now();
@@ -1829,7 +1901,7 @@ function initializeVerb(words) {
                 result = { ok: false, kind: final.ok ? "identity-changed" : final.kind, exit: null };
         }
         if (result.ok) {
-            state = Object.assign(state, { baseline: Object.assign(after.binding, { initializedAt: now() }),
+            state = Object.assign(state, { baseline: Object.assign(after.binding, { initializedAt: now(), shortcuts: plan.paths }),
                 state: "idle", lastSuccess: now(), lastError: null, changes: null });
             // Settled restoration notes are retired, never converted into
             // deletion instructions. Kept bytes and unrelated review remain.

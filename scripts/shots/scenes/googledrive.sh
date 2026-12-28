@@ -77,7 +77,11 @@ printf '%s' "\$listing" | "$host_node" -e '
 const fs = require("fs"), path = require("path"), dir = process.argv[1];
 const items = JSON.parse(fs.readFileSync(0, "utf8"));
 for (const item of items) item.ID = String(fs.statSync(path.join(dir, item.Path)).ino);
-process.stdout.write(JSON.stringify(items));' "$drive/\$remote"
+if (fs.existsSync(process.argv[2]) && !process.argv.includes("--drive-skip-shortcuts")) {
+  const item = items.find(i => i.Path === "Contracts.pdf");
+  if (item) item.ID += "\\tlink";
+  }
+process.stdout.write(JSON.stringify(items));' "$drive/\$remote" "$cs/link" "\$@"
 SH
   chmod 755 "$shim/rclone"
   sentinel_stand_over "$shim/secret-tool" <<SH
@@ -164,6 +168,13 @@ SH
   if [[ $cs_two_way == true ]]; then cs_setting true; fi
   csr status || fail "googledrive scene: first status"
 
+  local shortcuts_only=false
+  if [[ ${page_ids[*]} == "shortcut-copy shortcut-setup" ]]; then
+    shortcuts_only=true
+    cs_keys
+    cs_pairs
+    cs_setting false
+  else
   # Nothing installed, no folder pair, no key. A tree whose first folder
   # pair installs the hourly sync reads no folder pair; an earlier one
   # reads the hourly sync as not set up.
@@ -193,6 +204,25 @@ SH
   fi
   csr run || fail "googledrive scene: first run"
   cs_shots "$m" 4-empty-review idle none
+  fi
+  if [[ $cs_two_way == true ]]; then
+    : >"$cs/link"
+    printf 'Contract\n' >"$drive/Documents/Contracts.pdf"
+    cp -p "$drive/Documents/Contracts.pdf" "$home/googledrive-$m/Drive/Documents/"
+    csr run || fail "googledrive scene: shortcut copy"
+    if tree_has shell/plugins/vgs.google-drive/GoogleDriveLogic.js '"shortcut-copy"'; then
+      cs_shots "$m" 15-shortcut-copy needs-you
+    else
+      cs_shots "$m" 15-shortcut-copy idle
+    fi
+    cs_setting true
+    csr run && fail "googledrive scene: setup required"
+    cs_shots "$m" 16-shortcut-setup initialization-required
+    if [[ $shortcuts_only == true ]]; then return; fi
+    cs_setting false
+    rm -f -- "$cs/link" "$drive/Documents/Contracts.pdf" "$home/googledrive-$m/Drive/Documents/Contracts.pdf"
+    csr run || fail "googledrive scene: shortcut cleared"
+  fi
   csr pause || fail "googledrive scene: pause"
   cs_shots "$m" 5-paused paused
   csr resume || fail "googledrive scene: resume"

@@ -144,7 +144,7 @@ function world(options) {
         run: path.join(root, "run"),
         stub: path.join(root, "stub"),
         bin: path.join(root, "bin"),
-        drive: path.join(root, "drive"),
+        drive: opts.drive || path.join(root, "drive"),
         second: path.join(root, "second-folder")
     };
     for (const dir of [w.home, w.stub, w.bin, w.drive, w.second, path.join(w.stub, "secrets"), path.join(w.stub, "old-secrets")]) fs.mkdirSync(dir, { recursive: true });
@@ -369,7 +369,21 @@ const exportsFile = path.join(stub, "exports");
 const exported = fs.existsSync(exportsFile) ? fs.readFileSync(exportsFile, "utf8").split("\\n").filter(Boolean) : [];
 for (const item of items) {
     if (fs.existsSync(path.join(stub, "ids"))) item.ID = String(fs.statSync(path.join(root, item.Path)).ino);
+    else if (!args.includes("--drive-skip-shortcuts")) item.ID = item.Path;
     if (exported.includes(item.Path)) item.Size = -1;
+}
+// Drive shortcut IDs and dangling MIME type from drive.go resolveShortcut.
+if (remote === "vgsdrive:Docs" && !args.includes("--drive-skip-shortcuts") && fs.existsSync(stub + "/links")) {
+    for (const Path of JSON.parse(fs.readFileSync(stub + "/links"))) {
+        if (Path === "Parent") {
+            console.error("2026/12/28 03:08:14 ERROR : Parent: Ignoring folder shortcut as it points to an ancestor directory creating a loop");
+            continue;
+        }
+        const IsDir = Path.endsWith("Folder");
+        const broken = Path === "broken";
+        items.push({ Path, IsDir, ID: broken ? "missing" : "target\\tlink",
+            MimeType: broken ? "application/vnd.google-apps.shortcut.dangling" : "application/octet-stream" });
+    }
 }
 // Drive permits duplicate names; the local backend cannot represent that
 // documented lsjson answer, so each fixture duplicates a real item.
@@ -501,10 +515,11 @@ fi
 if [[ $3 == lsjson && " $* " == *" --metadata "* && -f $stub/folder-listings ]]; then
   exec ${JSON.stringify(process.execPath)} "$stub/folder-listing.js" "$stub" "$@"
 fi
-if [[ $3 == lsjson && ( -f $stub/ids || -f $stub/exports ) ]]; then
+if [[ $3 == lsjson && ( -f $stub/ids || -f $stub/exports || " $* " != *" --drive-skip-shortcuts "* ) ]]; then
   set -o pipefail
   ${JSON.stringify(HOST.rclone)} "$@" "\${native_excludes[@]}" | ${JSON.stringify(process.execPath)} "$stub/listing.js" "$stub" ${JSON.stringify(w.drive)} "$@"
-  exit
+  results=("\${PIPESTATUS[@]}")
+  exit "$(( results[0] ? results[0] : results[1] ))"
 fi
 ${JSON.stringify(HOST.rclone)} "$@" "\${native_excludes[@]}"
 status=$?
@@ -3153,6 +3168,88 @@ function caseTwoWayConvergence(runner, only) {
     }
 }
 
+// A second pair holds the actual target. The old shortcut copy must
+// never become a second folder on Drive, even after the shortcut is gone.
+function caseShortcutCopies(runner) {
+    const w = world({ ids: true });
+    addPair(w, runner);
+    const other = path.join(w.home, "other");
+    addPair(w, runner, { id: "other", label: "Other", remote: "Other", local: other });
+    fs.mkdirSync(path.join(w.drive, "Docs"));
+    write(path.join(w.drive, "Other", "report"), "target");
+    write(path.join(w.mirror, "OldFolder", "report"), "kept");
+    write(path.join(w.mirror, "file"), "kept file");
+    write(path.join(w.mirror, "Parent", "local"), "kept loop");
+    const links = path.join(w.stub, "links");
+
+    for (const names of [["OldFolder", "file", "broken", "Parent"], ["RenamedFolder"], []]) {
+        write(links, JSON.stringify(names));
+        const result = cli(w, ["run"], runner);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(mirrorFiles(w), ["OldFolder/report", "Parent/local", "file"]);
+        assert.ok(!fs.existsSync(path.join(w.drive, "Docs", "Parent")));
+        assert.equal(read(path.join(w.mirror, "OldFolder", "report")), "kept");
+        assert.equal(read(path.join(other, "report")), "target");
+        assert.ok(!fs.existsSync(path.join(w.drive, "Docs", "OldFolder")));
+        assert.ok(!fs.existsSync(path.join(w.drive, "Docs", "file")));
+    }
+    assert.equal(status(w, runner).needsYou, 3);
+    fs.rmSync(path.join(w.mirror, "Parent"), { recursive: true });
+    drive(w, "OldFolder/new", "real");
+    fs.unlinkSync(path.join(w.mirror, "file"));
+    assert.equal(cli(w, ["run"], runner).status, 0);
+    assert.equal(read(path.join(w.mirror, "OldFolder", "new")), "real");
+    assert.equal(status(w, runner).needsYou, 0);
+}
+
+function caseShortcutSetup(runner) {
+    const w = twoWayWorld(runner);
+    equalFile(w, "RealFolder/report", "original");
+    initialize(w, runner);
+    const file = path.join(w.state, "pairs", "docs", "state.json");
+    const old = JSON.parse(read(file));
+    delete old.baseline.shortcuts;
+    write(file, JSON.stringify(old));
+    const links = path.join(w.stub, "links");
+    write(links, JSON.stringify(["OldFolder"]));
+    write(path.join(w.mirror, "OldFolder/report"), "kept");
+    runOk(w, runner, "initialization-required");
+    assert.equal(status(w, runner).pairs[0].initialization.reason, "shortcut-copy");
+    initialize(w, runner);
+    fs.rmSync(path.join(w.drive, "Docs", "RealFolder"), { recursive: true });
+    write(links, JSON.stringify(["RealFolder", "NewFolder", "broken"]));
+    runOk(w, runner);
+    assert.equal(read(path.join(w.mirror, "OldFolder/report")), "kept");
+    assert.ok(!fs.existsSync(path.join(w.drive, "Docs", "OldFolder")));
+    assert.ok(!fs.existsSync(path.join(w.mirror, "RealFolder/report")));
+    assert.ok(!fs.existsSync(path.join(w.mirror, "NewFolder")));
+    assert.ok(status(w, runner).conflicts.some(c => c.kind === "shortcut-copy" && c.needs === "you"));
+    for (const { argv } of rcloneCalls(w))
+        assert.ok(argv.includes("--drive-skip-shortcuts") || argv[2] === "lsjson" && argv.includes("-R"));
+}
+
+function caseFolderConvergence(runner) {
+    const w = twoWayWorld(runner);
+    equalFile(w, "before/report", "folder bytes");
+    const peer = world({ ids: true, user: ACCOUNT, twoWaySync: true, drive: w.drive });
+    const second = peer.mirror;
+    fs.cpSync(w.mirror, second, { recursive: true, preserveTimestamps: true });
+    addPair(peer, runner);
+    initialize(w, runner);
+    initialize(peer, runner);
+    fs.renameSync(path.join(w.mirror, "before"), path.join(w.mirror, "after"));
+    runOk(w, runner);
+    runOk(peer, runner);
+    for (const root of [second, path.join(w.drive, "Docs")]) {
+        assert.ok(!fs.existsSync(path.join(root, "before/report")));
+        assert.equal(read(path.join(root, "after/report")), "folder bytes");
+    }
+    fs.rmSync(path.join(w.mirror, "after"), { recursive: true });
+    runOk(w, runner);
+    runOk(peer, runner);
+    for (const root of [second, path.join(w.drive, "Docs")]) assert.ok(!fs.existsSync(path.join(root, "after/report")));
+}
+
 function caseCrossPairConvergence(runner) {
     const w = twoWayWorld(runner);
     const second = path.join(w.home, "mirror", "identity");
@@ -3486,7 +3583,8 @@ async function controls() {
     await mustFail("rename resumes a held keyring", mutant("rename resumes a held keyring", "writeJson(RENAME_PENDING, { held: keyring.held });", "fs.rmSync(RENAME_PENDING, { force: true });"), r => caseRenameMigration(r, "keyring locked"));
     await mustFail("stale units refresh", mutant("stale units refresh", "if (verb !== \"install\" && verb !== \"service-mode\" && verb !== \"initialize\") refreshStaleInstallIfNeeded();", ""), caseStaleUnitsRefresh);
     await mustFail("stale refresh never refuses", mutant("stale refresh never refuses", "if (done.failure !== null) log(\"units=stale refresh=failed \" + done.failure);", "if (done.failure !== null) refuse(done.failure);"), caseStaleUnitsRefresh);
-    await mustFail("forbidden argv", mutant("forbidden argv", "const uploadArgs = [\"copy\", \"--update\", pair.local, remotePath(pair)].concat(filterArgs());", "const uploadArgs = [\"copy\", \"--update\", pair.local, remotePath(pair), \"--delete-after\"].concat(filterArgs());"), caseForbiddenRcloneArgv);
+    await mustFail("shortcut upload", mutant("shortcut upload", "shortcutRules(state.shortcuts || [])", "shortcutRules([])"), caseShortcutCopies);
+    await mustFail("forbidden argv", mutant("forbidden argv", "const uploadArgs = [\"copy\", \"--update\", pair.local, remotePath(pair)].concat(filters);", "const uploadArgs = [\"copy\", \"--update\", pair.local, remotePath(pair), \"--delete-after\"].concat(filters);"), caseForbiddenRcloneArgv);
     await mustFail("attention key", mutant("attention key", "needing.map(c => [c.kind, c.pair, c.path, c.since]), cause])", "needing.map(c => [c.kind, c.pair, c.path, c.since]), lastError])"), caseFailures);
     await mustFail("orphaned copy lock", mutant("orphaned copy lock", "stdio: [\"ignore\", \"pipe\", \"pipe\", lock] });", "stdio: [\"ignore\", \"pipe\", \"pipe\"] });"), caseInterrupted);
     await mustFail("TERM stop-post settles the run", mutant("TERM stop-post settles the run", 'process.env.EXIT_STATUS === "TERM"', 'process.env.EXIT_STATUS === "INT"'), r => caseInterrupted(r, "SIGTERM"));
@@ -3583,6 +3681,9 @@ async function main() {
     caseInitializationPreparation();
     caseInitializationAdmission();
     caseTwoWayConvergence();
+    caseShortcutCopies();
+    caseShortcutSetup();
+    caseFolderConvergence();
     caseCrossPairConvergence();
     caseTwoWayModeAndSafety();
     caseTwoWayBinding();

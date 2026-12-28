@@ -16,9 +16,13 @@ The service's private `service-mode` command mirrors Settings into that control 
 
 Declining consent changes nothing. After consent the runner checks the plan and its evidence again before making the planned changes. It never overwrites an export destination or discards a copy. Earlier records do not decide removal or rename intent; the owner reviews those choices and keeps other writers paused.
 
-The successful binding in pair state names the signed-in account, both roots and their identities, and the fixed policy. Identity refuses an ambiguous folder; no new per-file baseline is stored. Rclone owns the persistent `bisync/` workdir. `bisync-filters.txt` comes from `EXCLUDES` alone; native-document refresh cannot change it.
+The successful binding in pair state names the signed-in account, both roots and their identities, and the fixed policy. Identity refuses an ambiguous folder; no new per-file baseline is stored. Rclone owns the persistent `bisync/` workdir. `bisync-filters.txt` comes from `EXCLUDES` and the shortcut paths admitted at setup. Native-document refresh cannot change it.
 
 On runs bisync with the fixed flags `bisyncArgs` in [bin/google-drive](bin/google-drive) sets, which keep the deletion stop and lock and never resync, force or use a second backup directory. Drive Trash remains at its default. Supported recovery belongs to rclone; an unsupported history failure preserves evidence and holds for fresh explicit initialization.
+
+All transfers and sync listings use `--drive-skip-shortcuts`. The discovery listing alone reads composite Drive IDs and the dangling shortcut MIME type. Copy-only uses its ordinary files as the first inventory and saves local shortcut paths before transfer. A real Drive entry or an absent local copy ends the exclusion. A missing shortcut with a local copy keeps the exclusion and a review row.
+
+Two-way checks at setup and once for an existing binding. A new shortcut alone needs no setup. A real folder replaced by a shortcut follows ordinary removal rules. The filters stay fixed until explicit setup because bisync compares their MD5 with the previous run. A new setup rechecks the exclusions after consent. A shortcut gone before the first scan without saved evidence looks like a new local file. Keep shortcut changes outside the run.
 
 Off keeps the two `copy --update` legs and its inventory/export protection. Before its first actual copy call it persists `baseline: null`, even when that call later fails or is killed. An unused off/on toggle leaves the binding usable. A replaced local file in Off retains the earlier unchanged-download disposal rule; On never applies that rule to recovered bytes.
 
