@@ -328,7 +328,7 @@ function verifyOverlayCard(view) {
     const hidden = { visibility: { kind: "hidden" } };
     const stepped = { title: "Jarvis cannot reach the AI model", action: "Check [AI model](page:vgs.jarvis/Settings/brain)." };
     const retried = { title: "The AI model did not answer", action: "Say your request again." };
-    const skydive = { name: "Filling the expense form", phase: "working", sharedWith: "OpenAI" };
+    const skydive = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
     const base = { held: false, fault: null, inputLine: "", screenTask: null, heard: "", answer: "", still: false, consoleOpen: false };
     const run = (regions, input = {}) => {
         const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
@@ -348,11 +348,11 @@ function verifyOverlayCard(view) {
         ["the permission question", OPEN, { held: true }, ["hold", "", "", "question", ""]],
         ["the permission question over the console", OPEN, { held: true, consoleOpen: true }, ["hold", "", "", "question", ""]],
         ["a request while Skydive works says its task in its own text", OPEN, { screenTask: skydive, held: true }, ["hold", "", "", "question", ""]],
-        ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
-        ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
-        ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
-        ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Filling the expense form", "", "none", ""]],
-        ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Filling the expense form", "", "none", ""]],
+        ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Fill in the expense form", "", "none", ""]],
+        ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Fill in the expense form", "", "none", ""]],
         ["a fault with a step", OPEN, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
         ["a fault with a step and the orb hidden", { ...OPEN, ...hidden }, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
         ["a fault a retry repairs: the orb alone", OPEN, { fault: retried }, NONE],

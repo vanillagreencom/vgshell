@@ -154,7 +154,7 @@ Item {
                     physical: false, verb: "Delete", destructive: true, text: text, tool: "files.delete", timeoutMs: 1000,
                     cancellable: false, brain: 4, grantable: true, always: false, pressNeeded: false, label: "Deleting files", details: "" } }, over || {}));
         }
-        readonly property var skydive: ({ name: "Filling the expense form", phase: "working", sharedWith: "OpenAI" })
+        readonly property var skydive: ({ name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" })
 
         // Every state of a talk, as the owner's table lists them, posed on
         // the stand-in service.
