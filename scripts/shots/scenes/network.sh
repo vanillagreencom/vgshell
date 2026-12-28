@@ -326,7 +326,8 @@ GENERAL.CON-UUID:"
   expect_poll "the $2's Wi-Fi menu reaches its end" '["Share QR code"]' network_shot_menu_end "$3"
   type_keys -k Up
   expect_poll "the $2's Wi-Fi menu selects Details" '["Details"]' network_shot_menu "$3"
-  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'readonly property bool hasKeyboard:'; then
+  # As in net_pick_details, only the window hands its keyboard to the menu.
+  if [[ $3 == window ]] && tree_has shell/plugins/vgs.network/NetworkBody.qml 'readonly property bool hasKeyboard:'; then
     expect_poll "the $2's open menu has the keyboard" false ipc smoke readDescendant "$3" vgs.network NetworkBody hasKeyboard
   fi
   type_keys -k Return
