@@ -11,10 +11,16 @@ import Quickshell.Hyprland
 // press anywhere else ends the grab, which closes the chain.
 //
 // A popup shares it when its anchor lies in a bar or in a popup that shares
-// it; any other popup keeps the xdg_popup grab. A sharing popup sets
+// it; any other popup keeps the xdg_popup grab. A sharing PopupWindow sets
 // `sharesGrab` true and `grabFocus` false, calls join() once its backing
-// window shows and leave() before it hides, and has `anchorItem`,
-// `pluginId`, requestDismiss(), its own close, and unmap(), an immediate one.
+// window shows and leave() as its `visible` falls, which Qt tells before it
+// unmaps the popup (qtbase v6.12.1 QWindowPrivate::setVisible). DismissScope
+// does both for the popups it is the root of. A member whose close moves has
+// requestDismiss(); any other closes by its `visible`.
+//
+// An xdg_popup grab still ends this one when its popup is destroyed after
+// this grab began (XDGShell.cpp onPopupDestroy): the chain then closes, as
+// on any grab that ends.
 //
 // Each change logs a `popup grab:` line, so the shell's log tells a chain the
 // compositor closed (`cleared`, then `ended`) from one the shell closed
@@ -30,13 +36,33 @@ Singleton {
     property var members: []
     property HyprlandFocusGrab grab: null
     // The bar a button is held on. A grab that ends during the hold makes
-    // Hyprland release the button when no window can take the keyboard, as on
-    // an empty workspace (v0.57.2 SeatManager.cpp setGrab, then
+    // Hyprland release the button on an empty workspace, and on any other
+    // unless input:follow_mouse is 1 (v0.57.2 SeatManager.cpp setGrab, then
     // InputManager.cpp refocusLastWindow, releaseAllMouseButtons), and it
     // sends that release with no pointer frame, so the click waits for the
     // next motion. A chain that closes during the hold therefore leaves the
-    // bars alone in the grab until the release.
+    // bars alone in the grab until the release, or for as long as the timer below runs.
     property var pressedBar: null
+    // The chain whose own icon that press is on, null for none.
+    property var pressedRoot: null
+
+    // The bars hold the keyboard while they are alone in the grab, so the
+    // grab must also end when no release comes. A lock ends it (Hyprland
+    // v0.57.2 SessionLockManager.cpp), and so does the last bar's going. A
+    // removed mouse does not: Hyprland releases its buttons, again with no
+    // pointer frame (InputManager.cpp destroyPointer), and Qt keeps that
+    // release for the next pointer event, or drops it with the seat's last
+    // pointer (qtbase v6.12.1 qwaylandinputdevice.cpp setFrameEvent,
+    // seat_capabilities). So the grab waits no longer than the platform
+    // takes a press for a click.
+    Timer {
+        interval: Application.styleHints.mousePressAndHoldInterval
+        running: root.grab !== null && root.members.length === 0
+        onTriggered: {
+            root.pressedBar = null;
+            root.end();
+        }
+    }
 
     onShownBarsChanged: {
         // A bar that goes reports no release.
@@ -58,11 +84,17 @@ Singleton {
     // so its late unmap changes nothing here.
     function join(popup) {
         if (members.indexOf(popup) !== -1) return;
-        const kept = members.indexOf(popup.anchorItem.QsWindow.window) + 1;
+        const kept = members.indexOf(popup.anchor.item.QsWindow.window) + 1;
         const replaced = members.slice(kept).reverse();
         members = members.slice(0, kept).concat([popup]);
         list(true);
-        for (const old of replaced) old.requestDismiss();
+        for (const old of replaced) dismiss(old);
+    }
+
+    // The close a member makes of itself.
+    function dismiss(popup) {
+        if (popup.requestDismiss !== undefined) popup.requestDismiss();
+        else popup.visible = false;
     }
 
     function leave(popup) {
@@ -95,7 +127,7 @@ Singleton {
         } else if (newTop) grab.windows = [popups[0]];
         grab.windows = popups.concat(shownBars);
         console.info("popup grab: popups=" + popups.length + " bars=" + shownBars.length
-            + " top=" + (popups.length > 0 ? popups[0].pluginId : "none"));
+            + " top=" + (popups.length === 0 ? "none" : popups[0].pluginId || "list"));
     }
 
     function end() {
@@ -107,30 +139,42 @@ Singleton {
         console.info("popup grab: ended");
     }
 
-    // A press at `point` of bar `window`, on `pluginId`'s widget. One on the
-    // chain's own anchor is left to the click, which toggles the panel; any
-    // other closes the chain.
+    // A press at `point` of bar `window`, on `pluginId`'s widget, closes the
+    // chain. On the chain's own anchor it closes the lists over the root and
+    // leaves the root to the click, which toggles a panel.
     function barPressed(window, point, pluginId) {
         pressedBar = window;
         if (members.length === 0) return;
         const first = members[0];
-        const anchor = first.anchorItem;
-        if (anchor !== null && anchor.QsWindow.window === window
-                && anchor.contains(anchor.mapFromItem(null, point.x, point.y))) return;
+        const anchor = first.anchor.item;
+        const own = anchor !== null && anchor.QsWindow.window === window
+            && anchor.contains(anchor.mapFromItem(null, point.x, point.y));
+        // A click on a closing panel opens it again.
+        pressedRoot = own && first.closing !== true ? first : null;
         // The same plugin's widget elsewhere, as on another output: its click
         // would find the panel closing and reopen it at the old anchor, so
         // the panel goes before the click.
         const again = first.pluginId === pluginId;
-        for (const popup of members.slice().reverse()) {
-            if (again) popup.unmap();
-            else popup.requestDismiss();
+        for (const popup of members.slice(own ? 1 : 0).reverse()) {
+            if (again) popup.visible = false;
+            else dismiss(popup);
         }
     }
 
+    // A root its own icon's click left open closes here, so an icon whose
+    // click opens and never toggles, such as a menu's, closes it too. It
+    // waits for the turn's end, since a TapHandler taps after this handler's
+    // release: Qt delivers one to the passive grabbers in their press order
+    // (qtdeclarative v6.12.1 deliverToPassiveGrabbers).
     function barReleased(window) {
         if (pressedBar !== window) return;
         pressedBar = null;
         if (members.length === 0) end();
+        else if (pressedRoot !== null) Qt.callLater(closeUntouched, pressedRoot);
+        pressedRoot = null;
+    }
+    function closeUntouched(popup) {
+        if (members[0] === popup) dismiss(popup);
     }
 
     Component {
@@ -143,8 +187,10 @@ Singleton {
                 const closed = root.members.slice().reverse();
                 console.info("popup grab: cleared popups=" + closed.length);
                 root.members = [];
+                // Nothing is left to hold for the release.
+                root.pressedBar = null;
                 root.end();
-                for (const popup of closed) popup.unmap();
+                for (const popup of closed) popup.visible = false;
             }
         }
     }
