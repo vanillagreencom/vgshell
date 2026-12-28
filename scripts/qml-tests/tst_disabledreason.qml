@@ -282,17 +282,23 @@ Item {
             compare(control.nextItemInFocusChain(true), mark, "the mark is the Tab stop after the toggle");
             mouseClick(mark);
             compare(root.runs, 1);
-            // The click focused the mark with the mouse reason, which a
-            // second focus call on it would keep.
-            root.forceActiveFocus();
-            mark.forceActiveFocus(Qt.TabFocusReason);
+            const tip = ownTip(mark);
+            function tabToMark() {
+                control.forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Tab);
+                compare(mark.activeFocus, true, "Tab reaches the mark");
+                compare(tip.text, root.reason, "the mark shows the reason with the keyboard on it");
+                tryCompare(tip, "opened", true);
+            }
+            tabToMark();
             keyClick(Qt.Key_Space);
             compare(root.runs, 2);
+            tryCompare(tip, "opened", false);
             keyClick(Qt.Key_Return);
             compare(root.runs, 3);
-            const tip = ownTip(mark);
-            compare(tip.text, root.reason, "the mark shows the reason with the keyboard on it");
-            tryCompare(tip, "opened", true);
+            compare(mark.activeFocus, true);
+            compare(tip.opened, false, "Return leaves the tooltip closed while focus stays on the mark");
+            tabToMark();
             root.forceActiveFocus();
             compare(tip.text, "", "under the pointer the toggle's own tooltip shows the reason");
         }

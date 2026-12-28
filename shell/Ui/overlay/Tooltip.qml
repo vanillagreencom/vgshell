@@ -25,9 +25,9 @@ import qs.Ui
 // rest on the item again, or, while it waits for the pointer's tooltip
 // to close, once that one closes; closed by Escape or a link it opens
 // again only after the pointer and the focus have both left the item.
-// After a press it stays closed
-// until the pointer leaves the item, so it never covers what the press
-// opened. It opens beside `box`, a rectangle in the item's coordinates,
+// After a press it stays closed until the pointer or keyboard focus
+// comes to fresh rest, so it never covers what the press opened.
+// It opens beside `box`, a rectangle in the item's coordinates,
 // the item's own box unless set, and wraps its text past `maxWidth`,
 // `tooltip.maxWidth` unless set. A title or a plain detail line that holds a
 // page or file reference (PageReference.js) draws the reference's words
@@ -108,8 +108,12 @@ Item {
     // https://doc.qt.io/qt-6/qml-qtquick-taphandler.html#gesturePolicy-prop
     // pointer-cursor-exempt: it watches a press on the anchor to close the tooltip; the anchor's own control owns the cursor
     // keyboard-path: the anchor's focus opens the tooltip and focus leaving closes it
-    readonly property Component pressComponent: Component { TapHandler { onPressedChanged: if (pressed) root.pressedHere = true } }
-    readonly property bool focusResting: anchorItem !== null && ("visualFocus" in anchorItem) && anchorItem.visualFocus === true
+    readonly property Component pressComponent: Component { TapHandler { onPressedChanged: if (pressed) root.pressAnchor(true) } }
+    // A press also ends a keyboard rest even if the control keeps focus.
+    readonly property bool anchorPressed: anchorItem instanceof T.AbstractButton && anchorItem.pressed
+    property bool pressedWithFocus: false
+    readonly property bool keyboardFocus: anchorItem !== null && ("visualFocus" in anchorItem) && anchorItem.visualFocus === true
+    readonly property bool focusResting: keyboardFocus && !pressedWithFocus
     readonly property bool live: anchorItem !== null && anchorItem.visible && anchorItem.enabled && text !== ""
     readonly property bool unpressed: !(press !== null && press.pressed) && !pressedHere
     readonly property bool pointerResting: hover !== null && hover.hovered && unpressed
@@ -200,6 +204,12 @@ Item {
         else if (pointerWasOn && shown) grace.restart();
         pointerWasOn = pointerOn;
         if (!resting && !reached && !grace.running) shown = false;
+    }
+
+    function pressAnchor(pointer) {
+        if (pointer) pressedHere = true;
+        if (keyboardFocus) pressedWithFocus = true;
+        shown = false;
     }
 
     function activate(page, tab) {
@@ -460,6 +470,8 @@ Item {
         settle();
     }
     onFocusRestingChanged: if (focusResting) arm()
+    onKeyboardFocusChanged: if (!keyboardFocus) pressedWithFocus = false
+    onAnchorPressedChanged: if (anchorPressed) pressAnchor(hover !== null && hover.hovered)
     onReachableChanged: settle()
     onReachedChanged: settle()
     onShownChanged: {
