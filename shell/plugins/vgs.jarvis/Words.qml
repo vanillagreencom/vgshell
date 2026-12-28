@@ -21,6 +21,12 @@ import qs.Ui
 // spaces, when a word is added or the caption, width or font changes, and
 // only from `start`, the first word of the oldest line still drawn, so a
 // long reply lays out its tail alone.
+//
+// A word wider than the view breaks between its characters onto lines of
+// its own, as Text.WrapAnywhere breaks it, so no line runs past the clip.
+// Where words stand above the window, its top line opens with an ellipsis,
+// its first words giving way to it, so a cut never reads as the start; the
+// console holds the whole reply.
 Item {
     id: root
 
@@ -47,14 +53,18 @@ Item {
     property real newest: 1
     property real lift: 0
     readonly property real lineBox: probe.lineBox
-    // The laid-out tail, oldest first, each { from, head, last }: a line's
-    // first word in `list`, its words but the last, and its last word. It
-    // holds one line above the window, the line a lift fades out.
+    // The laid-out tail, oldest first, each { from, head, last, cutHead,
+    // cutLast }: a line's first word in `list`, its words but the last, its
+    // last word, and the same line led by an ellipsis where words stand
+    // above it. A piece of a broken word is a line's `last` alone. It holds
+    // one line above the window, the line a lift fades out.
     property var lines: []
     // Lines dropped from the front of the tail; with `lines`, how many
     // lines the shown words take.
     property int dropped: 0
     property int start: 0
+    // The pieces of the word at `start` that lines already dropped.
+    property int startPiece: 0
     readonly property int lineCount: count === 0 ? 0 : dropped + lines.length
     // The lines the window shows and their height, at the bottom of this
     // item: the box an owner's ground hugs.
@@ -63,6 +73,7 @@ Item {
     readonly property bool settled: count === list.length && !reveal.running && !fade.running && !rise.running
     // The previous caption's words, which the next must extend.
     property var held: []
+    readonly property string ellipsis: "\u2026"
 
     implicitHeight: window * lineBox
     visible: count > 0
@@ -85,21 +96,70 @@ Item {
             lines = [];
             return;
         }
-        let rows = LineBreak.rows(list.slice(start, count), width, metrics)
-            .map(row => ({ from: start + row.from, to: start + row.to }));
+        let rows = [];
+        for (const row of LineBreak.rows(list.slice(start, count), width, metrics)) {
+            const from = start + row.from;
+            const words = list.slice(from, start + row.to);
+            // LineBreak.rows gives a word wider than the view a row alone.
+            const broken = words.length === 1 ? pieces(words[0]) : [words[0]];
+            if (broken.length === 1) {
+                rows.push({ from: from, piece: 0, words: words });
+                continue;
+            }
+            for (let piece = from === start ? startPiece : 0; piece < broken.length; piece++)
+                rows.push({ from: from, piece: piece, words: [broken[piece]] });
+        }
         const keep = window + 1;
         if (rows.length > keep) {
             dropped += rows.length - keep;
             rows = rows.slice(rows.length - keep);
             start = rows[0].from;
+            startPiece = rows[0].piece;
         }
-        lines = rows.map(row => ({ from: row.from, head: list.slice(row.from, row.to - 1).join(" "), last: list[row.to - 1] }));
+        lines = rows.map(row => {
+            const cut = ledByEllipsis(row.words);
+            return { from: row.from, head: row.words.slice(0, -1).join(" "), last: row.words[row.words.length - 1],
+                cutHead: cut.slice(0, -1).join(" "), cutLast: cut[cut.length - 1] };
+        });
         // A new line lifts the lines above it; a caption that starts over
         // lifts nothing.
         if (before > 0 && lineCount > before) {
             lift = lineBox;
             rise.restart();
         }
+    }
+
+    // WORD broken between characters into pieces no wider than the view;
+    // a word that fits is one piece.
+    function pieces(word) {
+        metrics.text = word;
+        if (metrics.advanceWidth <= width) return [word];
+        const out = [];
+        let piece = "";
+        for (const glyph of word) {
+            metrics.text = piece + glyph;
+            if (piece !== "" && metrics.advanceWidth > width) {
+                out.push(piece);
+                piece = glyph;
+            } else {
+                piece += glyph;
+            }
+        }
+        if (piece !== "") out.push(piece);
+        return out;
+    }
+
+    // WORDS, a line's, led by an ellipsis: its first words give way until
+    // the line fits the view, then a lone word's first characters.
+    function ledByEllipsis(words) {
+        const kept = words.slice();
+        const fits = line => {
+            metrics.text = line;
+            return metrics.advanceWidth <= width;
+        };
+        while (kept.length > 1 && !fits(root.ellipsis + " " + kept.join(" "))) kept.shift();
+        while (kept[0].length > 1 && !fits(root.ellipsis + " " + kept[0])) kept[0] = kept[0].slice(1);
+        return [root.ellipsis].concat(kept);
     }
 
     onListChanged: {
@@ -112,6 +172,7 @@ Item {
             lines = [];
             dropped = 0;
             start = 0;
+            startPiece = 0;
             progress = 0;
         }
         relayout();
@@ -125,7 +186,11 @@ Item {
         newest = 0;
         fade.restart();
     }
-    onWidthChanged: relayout()
+    // The pieces of a broken word change with the width.
+    onWidthChanged: {
+        startPiece = 0;
+        relayout();
+    }
 
     NumberAnimation { id: reveal; target: root; property: "progress" }
     NumberAnimation { id: fade; target: root; property: "newest"; from: 0; to: 1; duration: root.fadeDuration }
@@ -156,6 +221,10 @@ Item {
             id: slot
             required property int index
             readonly property var line: root.lines.length > index ? root.lines[root.lines.length - 1 - index] : null
+            // The window's top line, and the one a lift moves out above it,
+            // open with the ellipsis where words stand above them.
+            readonly property bool cut: line !== null && index >= root.window - 1
+                && root.dropped + root.lines.length - 1 - index > 0
             width: root.width
             height: root.lineBox
             y: (root.window - 1 - index) * root.lineBox + root.lift
@@ -172,7 +241,7 @@ Item {
                     role: "body"
                     color: slot.ink
                     textFormat: Text.PlainText
-                    text: slot.line === null ? "" : slot.line.head
+                    text: slot.line === null ? "" : slot.cut ? slot.line.cutHead : slot.line.head
                 }
                 // A line's last word, the newest word on the bottom line,
                 // which fades in on its own.
@@ -181,7 +250,7 @@ Item {
                     color: slot.ink
                     textFormat: Text.PlainText
                     opacity: slot.index === 0 ? root.newest : 1
-                    text: slot.line === null ? "" : slot.line.last
+                    text: slot.line === null ? "" : slot.cut ? slot.line.cutLast : slot.line.last
                 }
             }
         }
