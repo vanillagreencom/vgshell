@@ -1179,7 +1179,9 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     bc_owner_free "before the next case"
   }
   # One click on ID's icon opens it, closes whatever was open and gives it
-  # the keyboard.
+  # the focus. That last reading is Qt's own: a popup's item reads focused
+  # while the bar under it holds the keyboard. So each panel here also
+  # answers a key below, by bc_owner_types or bc_owner_escapes.
   bc_owner_to() { # ID LABEL [BAR [HOST]]
     local id="$1" label="$2: one click on $1" host="${4:-panel}" presses x y start="$failures"
     read_count presses "$label: the presses before it" log_lines "bar: press plugin=${id/./\\.}$" || return 1
@@ -1189,7 +1191,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     [[ $start == "$failures" ]] || return 1
     expect_poll "$label opens it" drawn ipc smoke windowDrawn "$host" "$id"
     expect_poll "$label closes every other surface" none bc_others "$id"
-    expect_poll "$label gives it the keyboard" true ipc smoke windowFocused "$host" "$id"
+    expect_poll "$label gives it the focus" true ipc smoke windowFocused "$host" "$id"
     [[ $start == "$failures" ]]
   }
   bc_owner_moved() { # ID FOCUSED
@@ -1201,6 +1203,10 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     local was
     was="$(ipc smoke focused panel "$1")" && type_keys -k Tab || return 1
     expect_poll "$2: Tab moves the focus in $1" moved bc_owner_moved "$1" "$was"
+  }
+  bc_owner_escapes() { # ID LABEL
+    type_keys -k Escape || return 1
+    expect_poll "$2: Escape reaches $1 and closes it" closed bc_state "$1"
   }
   bc_owner_menu() { ipc smoke readInstance "bar:$bc_first" "$1" frameMenuOpen; }
   bc_owner_tray() { ipc smoke popupItemGeometry "bar:$bc_first" vgs.tray "" "" MenuItem Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
@@ -1232,23 +1238,39 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
       for n in {1..5}; do
         bc_owner_to "$b" "$a to $b, click $((2 * n - 1)) of 10" || return 1
         bc_owner_to "$a" "$b to $a, click $((2 * n)) of 10" || return 1
+        bc_owner_types "$a" "after click $((2 * n)) of 10" || return 1
       done
-      bc_owner_types "$a" "after ten clicks" || return 1
+      bc_owner_to "$b" "$a to $b for a key" && bc_owner_escapes "$b" "after $a" && bc_owner_to "$a" "$a after $b's Escape" || return 1
     done
     expect "an icon shows no tooltip over its open panel" '""' ipc smoke readDescendant "bar:$bc_first" vgs.sound Tooltip text
   }
   bc_owner_menus() {
     local x y
-    bc_owner_rest && read -r x y < <(bc_owner_point vgs.clock) && right_click "$x" "$y" || return 1
+    # A menu that takes no key still opens and closes by clicks, so each of
+    # the two menus first answers Escape: from nothing and over a panel.
+    bc_owner_rest && read -r x y < <(bc_owner_point vgs.clock) || return 1
+    right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu from nothing" true bc_owner_menu vgs.clock
+    type_keys -k Escape || return 1
+    expect_poll "Escape reaches Clock's menu and closes it" false bc_owner_menu vgs.clock
+    bc_owner_to vgs.tailscale "for Clock's menu" && right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu over a panel" true bc_owner_menu vgs.clock
+    expect_poll "Clock's menu closed the panel" none bc_others ""
+    type_keys -k Escape || return 1
+    expect_poll "Escape reaches the menu that replaced a panel" false bc_owner_menu vgs.clock
+    bc_owner_rest && right_click "$x" "$y" || return 1
     expect_poll "a right click opens Clock's menu" true bc_owner_menu vgs.clock
     bc_owner_to vgs.tailscale "from Clock's menu" || return 1
     expect_poll "Clock's menu is closed" false bc_owner_menu vgs.clock
+    bc_owner_escapes vgs.tailscale "from Clock's menu" || return 1
     bc_owner_rest && right_click "$x" "$y" || return 1
     expect_poll "a right click opens Clock's menu again" true bc_owner_menu vgs.clock
     right_click "$x" "$y" || return 1
     expect_poll "a second right click on Clock closes its menu" false bc_owner_menu vgs.clock
     bc_owner_free "after Clock's menu" || return 1
-    bc_owner_tray_menu "tray to panel" && bc_owner_to vgs.tailscale "from a tray menu" || return 1
+    bc_owner_tray_menu "tray by key" && type_keys -k Escape || return 1
+    expect_poll "Escape reaches the tray menu and closes it" absent bc_owner_tray
+    bc_owner_rest && bc_owner_tray_menu "tray to panel" && bc_owner_to vgs.tailscale "from a tray menu" || return 1
     expect_poll "the tray menu is closed" absent bc_owner_tray
     bc_owner_rest && bc_owner_tray_menu "tray twice" && read -r x y <<<"$bc_tray_at" && right_click "$x" "$y" || return 1
     expect_poll "a second right click on the tray icon closes its menu" absent bc_owner_tray
@@ -1296,8 +1318,13 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   }
   # A panel in a layer, a window and the other output's bar.
   bc_owner_surfaces() {
-    bc_owner_rest && bc_owner_to vgs.clock "Clock for the inbox" && bc_owner_to vgs.notifications "from Clock" &&
-      bc_owner_to vgs.clock "from the inbox" && bc_owner_to vgs.tailscale "from Clock on the first bar" &&
+    bc_owner_rest && bc_owner_to vgs.clock "Clock for the inbox by key" && bc_owner_to vgs.notifications "from Clock by key" &&
+      bc_owner_escapes vgs.notifications "from Clock" &&
+      bc_owner_to vgs.clock "Clock for the inbox" && bc_owner_to vgs.notifications "from Clock" &&
+      bc_owner_to vgs.clock "from the inbox" && bc_owner_escapes vgs.clock "from the inbox" &&
+      bc_owner_to vgs.tailscale "Tailscale for the other bar by key" &&
+      bc_owner_to vgs.clock "from the first bar to the other by key" "bar:$bc_second" && bc_owner_escapes vgs.clock "on the other bar" &&
+      bc_owner_to vgs.tailscale "Tailscale for the other bar" &&
       bc_owner_to vgs.clock "from the first bar to the other" "bar:$bc_second" &&
       bc_owner_to vgs.tailscale "from the other bar to the first" || return 1
     expect "Jarvis returns to the bar" ok ipc shell setPluginPlaced vgs.jarvis true
@@ -1899,8 +1926,13 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   fi
   wheel "$zone_wx" "$zone_wy" 20 || fail "the wheel over the right zone failed"
   geometry expect_poll "the zone returns to its end" "$zone_rest" zone_shown right
+  # The popups of the bars are one chain, so a second menu closes the first
+  # at once, and only the log keeps both (PopupGrab.qml).
+  zone_menu_joins() { log_lines 'popup grab: popups=1 .* top=list$'; }
+  read_count zone_joins "the menus opened before the right click on the clock" zone_menu_joins || zone_joins=0
   if zone_clock_click "a right click on the clock over clipped widgets"; then
     expect_poll "a right click on the clock over clipped widgets opens the clock's menu alone" '[true, false]' zone_menus
+    expect "that right click opens one menu" "$((zone_joins + 1))" zone_menu_joins
     type_keys -k Escape || fail "Escape to the clock's menu failed"
     expect_poll "Escape closes the clock's menu" '[false, false]' zone_menus
   fi
@@ -1979,8 +2011,9 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   if zone_mutation_control clip; then
     zone_under_clock clip
     geometry expect_poll "control: a zone that does not clip draws over the centre" True zone_pick "bool(d['right']['over'])"
+    read_count zone_joins "control clip: the menus opened before the right click" zone_menu_joins || zone_joins=0
     if zone_clock_click "control: a right click on the clock over unclipped widgets"; then
-      geometry expect "control: without the clip the hidden widget under the clock opens its menu too" True zone_ever_true 1 ipc smoke readInstance "$(bar_key)" "$zone_under" frameMenuOpen
+      geometry expect_poll "control: without the clip the hidden widget under the clock opens its menu too" "$((zone_joins + 2))" zone_menu_joins
     fi
   fi
   if zone_mutation_control empty; then
