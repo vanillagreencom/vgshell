@@ -82,10 +82,9 @@ Item {
     // (WidgetView.replyCard) until `replyCard.duration` after its answer
     // settles, held while the pointer is on it (`reply-hover`). The service
     // owns it, so the card's click and the console shortcut open the
-    // console at the same answer (summonConsole). It shows only while the
-    // orb is hidden: the orb's own card shows Jarvis's words otherwise, and
-    // each text shows once.
-    readonly property var replyWanted: shell === null || sessionState === null || sessionState.visibility.kind !== "hidden" ? null
+    // console at the same answer (summonConsole). WidgetView.replyCard
+    // shows it only while the orb is hidden.
+    readonly property var replyWanted: shell === null || sessionState === null ? null
         : View.replyCard(conversationLog, sessionState, childSerial + ":" + sessionState.history.epoch,
             replyCaption, Providers.cloudVoice(shell.settings.voiceProvider))
     // The caption the transcript status holds, kept here so the card's
