@@ -361,6 +361,12 @@ jarvis_console_many_sheets() { # MODE
   expect_poll "the three tasks are counted again" '[3, 0]' jarvis_asks_read counts
 }
 
+# The scripted reply's playback and fault regions, as the console row reads them.
+jarvis_console_region() {
+  ipc smoke jarvisProcess | py_reply 'import json,sys
+print(json.load(sys.stdin)["status"]["detail"]["state"][sys.argv[1]]["kind"])' "$1"
+}
+
 # The pages at the owner's console size.
 jarvis_console_sized_sheets() { # MODE
   local address page width=600 height=1015 top=46
@@ -369,6 +375,18 @@ jarvis_console_sized_sheets() { # MODE
       "$1" "$mon_w" "$mon_h" "$width" "$height" "$top"
     return 0
   fi
+  # Muting keeps playback running. The reply card over the page buttons
+  # starts its hold only once the scripted reply settles.
+  local before=$failures
+  shots_baseline_safety expect "the scripted reply has no fault before release" none jarvis_console_region fault
+  [[ $failures == "$before" ]] || return 0
+  : >"$gates/played" || { fail "releasing the scripted playback failed"; return 0; }
+  shots_baseline_safety expect_poll "the scripted reply finishes playing" idle jarvis_console_region playback
+  shots_baseline_safety expect "the scripted reply finishes without a fault" none jarvis_console_region fault
+  [[ $failures == "$before" ]] || return 0
+  [[ ! -e $gates/played ]] || { fail "the scripted playback did not consume its gate"; return 0; }
+  shots_baseline_safety expect_poll "the reply card clears the console's page buttons" null ipc smoke readInstance service vgs.jarvis replyShown
+  [[ $failures == "$before" ]] || return 0
   local left=$(((mon_w - width) / 2))
   address="$(window_address Jarvis)" || return 1
   expect "the console takes the owner's size" ok hypr dispatch "hl.dsp.window.resize({ x = $width, y = $height, relative = false, window = \"address:$address\" })"
