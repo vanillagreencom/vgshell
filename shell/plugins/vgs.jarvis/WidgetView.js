@@ -554,9 +554,33 @@ function replyCard(log, state, session, caption, voice) {
         fault: null, settled: turnSettled(state) };
 }
 
+// The orb's state in words: the name a pointer resting on the orb and a
+// screen reader read, and the card's line at motion scale 0, when the orb
+// stands still. FAULT is a fault's or a restart's { title, action }, or
+// null; MICMUTED whether the system microphone is muted.
+var STATE_NAMES = { idle: "Ready", listening: "Listening", thinking: "Thinking", acting: "Working",
+    speaking: "Speaking", confirming: "Waiting for you", down: "Stopping" };
+function orbName(state, fault, micMuted) {
+    if (state === null) return "";
+    if (fault !== null) return fault.title;
+    if (state.forwardWait.kind === "waiting") return FORWARD_WAIT_TEXT;
+    if (micMuted) return "Microphone muted";
+    var phase = Session.phaseOf(state);
+    return hasOwn(STATE_NAMES, phase) ? STATE_NAMES[phase] : "";
+}
+
+// A fault's step for the user: its action where it names a page to act
+// on, else "", since a fault a retry or a restart repairs is the orb's red
+// look alone, its words in the orb's name and in the console.
+function faultStep(fault) {
+    return fault !== null && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
+}
+
 // The orb's card (Bubble.qml): one tagged value, the card's whole choice
-// of content, which the bubble only draws and paces. `kind` is "none",
-// "hold", "fault", "screen" or "state"; `status` the line nearest the orb;
+// of content, which the bubble only draws and paces. The orb shows the
+// state, so the card shows only what the orb cannot. `kind` is "none",
+// "hold", "fault", "screen" or "state"; `status` its one line nearest the
+// orb, a screen task's name or, at motion scale 0, the state's name;
 // `mark` the receiver of a shared screen ("OpenAI"), "" for none; `body`
 // what stands farther from the orb, { kind, text }, its kind "none",
 // "question", "action", "input", "answer" or "heard"; `key` the turn the
@@ -565,20 +589,17 @@ function replyCard(log, state, session, caption, voice) {
 //   state       Session's state, or null
 //   held        whether a held request is drawn (the bubble's hold)
 //   fault       { title, action } of a fault or a restart, or null
-//   micMuted    whether the system microphone is muted
 //   inputLine   inputLine()'s words, "" for none
 //   screenTask  Service.screenTask: null or { name, phase, sharedWith }
-//   taskName    the running task's name where a request named it, else ""
 //   heard       the user's words of this turn, until the answer starts
 //   answer      Jarvis's muted words while they show
-//   done        whether Done stands after a task with no answer
+//   still       whether the orb stands still (motion scale 0)
 //   consoleOpen whether the console shows on the orb's output
 // The console shows the conversation, so while it is open only a held
 // request and a shared screen's line keep the card; a hidden orb keeps
-// a held request, a fault and a shared screen's line. While a screen is
-// shared every card carries its mark, and the card holds no more than the
-// task's line unless a request or a fault comes first.
+// a held request, a fault's step and a shared screen's line.
 var SCREEN_PHASES = ["starting", "working", "ending"];
+var STILL_NAMES = ["listening", "thinking", "acting", "speaking"];
 function screenMark(task) {
     return task !== null && SCREEN_PHASES.indexOf(task.phase) !== -1 ? task.sharedWith : "";
 }
@@ -589,29 +610,21 @@ function overlayCard(input) {
     var phase = Session.phaseOf(state);
     var hidden = state.visibility.kind === "hidden";
     var task = input.screenTask;
-    var mark = screenMark(task);
-    var card = function (kind, status, body, text) {
+    var card = function (kind, status, mark, body, text) {
         return { kind: kind, status: status, mark: mark, body: { kind: body, text: text },
             key: String(state.gen), settled: turnSettled(state) };
     };
-    // A request's card is its question and answers alone: a status line
-    // would say what the card says, and a screen task's request names the
-    // task, its receiver and Stop in its own text (VGS-2948).
-    if (input.held) return Object.assign(card("hold", "", "question", ""), { mark: "" });
-    if (input.fault !== null && !input.consoleOpen) return card("fault", input.fault.title, "action", input.fault.action);
-    // While Skydive works the card holds its task's line alone.
-    if (task !== null) return card("screen", task.name, "none", "");
+    // A screen task's request names the task, its receiver and Stop in its
+    // own text (VGS-2948).
+    if (input.held) return card("hold", "", "", "question", "");
+    var step = faultStep(input.fault);
+    if (step !== "" && !input.consoleOpen) return card("fault", "", "", "action", step);
+    if (task !== null) return card("screen", task.name, screenMark(task), "none", "");
     if (hidden || input.consoleOpen) return none;
-    var status = state.forwardWait.kind === "waiting" ? FORWARD_WAIT_TEXT
-        : input.micMuted ? "Microphone muted"
-        : phase === "acting" ? (input.taskName || WORK_TEXT.acting)
-        : phase === "thinking" ? "Thinking"
-        : phase === "speaking" ? "Speaking"
-        : input.done && (phase === "listening" || phase === "idle") ? "Done"
-        : phase === "listening" ? "Listening" : "";
+    var status = input.still && STILL_NAMES.indexOf(phase) !== -1 ? STATE_NAMES[phase] : "";
     var body = input.inputLine !== "" ? ["input", input.inputLine]
         : input.answer !== "" ? ["answer", input.answer]
         : input.heard !== "" ? ["heard", input.heard] : ["none", ""];
     if (status === "" && body[0] === "none") return none;
-    return card("state", status, body[0], body[1]);
+    return card("state", status, "", body[0], body[1]);
 }

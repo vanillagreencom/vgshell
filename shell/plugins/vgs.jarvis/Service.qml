@@ -838,25 +838,6 @@ Item {
         send({ type: "intent", intent: "confirm", gen: hold.gen, id: hold.id, digest: hold.digest, source: source });
     }
 
-    // Agent Debug's Diagnose receiver, the Send to agent of an error card
-    // (vgs.local-sync hands a failed job to it the same way); undefined
-    // while Agent Debug is off.
-    readonly property var agentTarget: shell === null ? undefined
-        : shell.handoff.targets.find(row => row.key === "handoff:vgs.agent-debug/diagnose")
-    // Why the card's Send to agent is unavailable, "" while it is.
-    readonly property string agentReason: agentTarget === undefined ? "Turn on Agent Debug to use this."
-        : agentTarget.available ? "" : agentTarget.reason
-
-    // An error card's Send to agent: FAULT's keyed cause and its card TITLE
-    // go to Agent Debug as a draft the user runs. Why it could not is said
-    // on a notice.
-    function sendFault(fault, title) {
-        const result = agentReason !== "" ? { ok: false, reason: agentReason }
-            : agentTarget.open(JSON.stringify({ kind: "jarvis", cause: fault.reason, title: title, at: Date.now() }));
-        if (result.ok) return;
-        notice({ title: "Jarvis error not sent", message: result.reason, tone: "warning", icon: "vgs-letter-j" });
-    }
-
     // The card's Always allow box for HOLD, sent as the user sets it.
     function alwaysApproval(hold, checked) {
         if (hold === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;

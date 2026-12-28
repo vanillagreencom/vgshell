@@ -258,16 +258,7 @@ Item {
         if (hold === null || displayedHold === null || hold.id !== displayedHold.id
                 || hold.gen !== displayedHold.gen || hold.op !== displayedHold.op || hold.digest !== displayedHold.digest) displayedHold = null;
         timeHold();
-        // A screen task's request names the task on its first line
-        // (VGS-2948): the action its Yes starts keeps that name, so no
-        // generic line shows before Skydive publishes its own.
-        if (hold !== null) heldTask = typeof hold.details === "string" && hold.details !== ""
-            ? { tool: hold.tool, name: hold.text.split("\n")[0] } : null;
     }
-    // { tool, name } of the last screen task's request, or null; it names
-    // the action of that tool its Yes starts.
-    property var heldTask: null
-    readonly property string heldTaskName: heldTask !== null && acting && state.action.tool === heldTask.tool ? heldTask.name : ""
     // A request is shown only when the compositor presents a frame that
     // drew it. Qt's frameSwapped means only that a frame was queued for
     // presenting (https://doc.qt.io/qt-6/qquickwindow.html#frameSwapped),
@@ -428,55 +419,23 @@ Item {
     readonly property string heardKey: state !== null && caption !== null && caption.role === "user" && caption.gen === state.gen
         ? caption.gen + ":" + caption.text : ""
     property bool heardClosed: false
-    onHeardKeyChanged: if (heardKey !== "") {
-        heardClosed = false;
-        doneShown = false;
-    }
+    onHeardKeyChanged: if (heardKey !== "") heardClosed = false
     readonly property string heardText: heardKey === "" || heardClosed || hidden || hold !== null
         || phase !== "listening" && phase !== "thinking" ? "" : caption.text
     property string lastPhase: "down"
     onPhaseChanged: {
         if (phase === "acting" || phase === "speaking" || phase === "confirming"
                 || phase === "listening" && lastPhase === "thinking") heardClosed = true;
-        // An answer the voice speaks closes the task: no Done follows it.
-        if (phase === "speaking" && !voiceMuted) doneTask = null;
         lastPhase = phase;
     }
 
-    // Done: a task that completed, then a turn that settled with no answer
-    // spoken; a muted answer, whose words the card shows, still ends in
-    // Done. A Stop counts as no completion (Session's `stops`). `doneTask`
-    // is null, or the stops when the task started, then `ended` once it
-    // completed.
-    property var doneTask: null
-    property bool doneShown: false
-    readonly property bool acting: state !== null && state.action.kind === "running"
-    onActingChanged: {
-        if (acting) {
-            doneTask = { stops: state.stops, ended: false };
-            doneShown = false;
-            doneHold.stop();
-        } else if (doneTask !== null) {
-            doneTask = state !== null && state.stops === doneTask.stops ? { stops: doneTask.stops, ended: true } : null;
-        }
-    }
-    readonly property bool turnOver: state !== null && !acting && View.turnSettled(state) && phase !== "confirming"
-    onTurnOverChanged: {
-        if (!turnOver || doneTask === null || !doneTask.ended) return;
-        doneShown = true;
-        doneHold.restart();
-        doneTask = null;
-    }
-    Timer {
-        id: doneHold
-        interval: root.look.lines.done
-        onTriggered: root.doneShown = false
-    }
-
     // The card's content now, WidgetView's one tagged choice.
-    readonly property var cardLive: View.overlayCard({ state: state, held: hold !== null, fault: fault, micMuted: micMuted,
-        inputLine: inputText, screenTask: screenTask, taskName: heldTaskName, heard: heardText, answer: answerShown, done: doneShown,
-        consoleOpen: consoleOpen })
+    // The orb stands still at motion scale 0, so the card names its state.
+    readonly property var cardLive: View.overlayCard({ state: state, held: hold !== null, fault: fault, inputLine: inputText,
+        screenTask: screenTask, heard: heardText, answer: answerShown, still: look.motion.scale === 0, consoleOpen: consoleOpen })
+    // The orb's state in words, which a pointer resting on the orb and a
+    // screen reader read (orbHit).
+    readonly property string orbName: View.orbName(state, fault, micMuted)
     // A card's shape: what it is, its status, its mark and its body's kind.
     // The body's words follow at once within one shape.
     function shapeOf(card) { return [card.kind, card.status, card.mark, card.body.kind].join("\n"); }
@@ -486,9 +445,8 @@ Item {
     // held request and a fault come and go at once.
     property var cardHeld: View.overlayCard({ state: null })
     readonly property var card: shapeOf(cardLive) === shapeOf(cardHeld) ? cardLive : cardHeld
-    // Done comes at once too: it lasts the look's `lines.done` alone.
     readonly property bool cardUrgent: cardLive.kind === "hold" || cardLive.kind === "fault"
-        || cardHeld.kind === "hold" || cardHeld.kind === "fault" || doneShown
+        || cardHeld.kind === "hold" || cardHeld.kind === "fault"
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
         if (cardShape === shapeOf(cardHeld)) {
@@ -507,7 +465,12 @@ Item {
     }
     // The plate shows and goes at once with the card's content.
     readonly property bool cardShown: card.kind !== "none"
-    onCardShownChanged: if (!cardShown) cardReach = 0
+    onCardShownChanged: {
+        if (!cardShown) {
+            cardReach = 0;
+            contentHeld = 0;
+        } else contentHeld = contentNatural;
+    }
     // The card's lines fade in over the look's `lines.fade` each time the
     // card opens or its status changes.
     property real lineFade: 0
@@ -522,6 +485,25 @@ Item {
     // scripts/shots/scenes/jarvis-states.sh reads it.
     readonly property string statusKey: cardShown && textCard.visible && statusRow.visible ? card.status + "\n" + card.mark : ""
     NumberAnimation { id: lineFadeIn; target: root; property: "lineFade"; from: 0; to: 1; duration: root.look.lines.fade }
+    // The card's text width: its widest line, a streaming answer's as its
+    // words come, at most the look's prompt width, where lines wrap. It
+    // grows and never narrows while the card shows, so no word moves its
+    // sides; it starts again when the card closes. A held request's card
+    // takes its own column's (approvalText).
+    readonly property real contentNatural: Math.min(overlay.promptWidth, Math.ceil(Math.max(
+        card.status !== "" ? statusRow.implicitWidth : 0,
+        card.body.kind === "heard" ? heardLine.implicitWidth : 0,
+        card.body.kind === "answer" ? answerMetrics.advanceWidth : 0,
+        card.body.kind === "input" ? silenceLine.implicitWidth : 0,
+        card.body.kind === "action" ? faultAction.implicitWidth : 0)))
+    property real contentHeld: 0
+    readonly property real contentWidth: Math.max(contentHeld, contentNatural)
+    onContentNaturalChanged: if (cardShown && contentNatural > contentHeld) contentHeld = contentNatural
+    TextMetrics {
+        id: answerMetrics
+        font: heardLine.font
+        text: root.card.body.kind === "answer" ? root.answerText : ""
+    }
     // The tallest the card has been since it opened: the plate window keeps
     // that room, so a new line never moves the window's origin.
     property real cardReach: 0
@@ -563,7 +545,7 @@ Item {
     // The open menu's entries, which scripts/smoke/rows/jarvis-bubble.sh
     // reads, [] while it is closed.
     readonly property var menuTexts: menuUi.item === null ? [] : menuUi.item.texts
-    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, sendFault, question, questionMore, fullPath, payloadArea]
+    readonly property var textItems: [statusLine, skydiveMark, heardLine, words, silenceLine, faultAction, question, questionMore, fullPath, scopeLine, payloadArea]
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
@@ -796,6 +778,11 @@ Item {
             y: overlay.orbCentre - height / 2
             HoverHandler { id: orbHover }
             PointerCursor {}
+            // The orb's state in words, on a pointer that rests on it and for
+            // a screen reader; it takes no room on the overlay.
+            Accessible.role: Accessible.Button
+            Accessible.name: root.orbName
+            Tooltip { text: root.orbName }
             // keyboard-path: More's menu holds the bar menu's entries, which the bar widget's menu and the Jarvis shortcuts reach
             TapHandler {
                 acceptedButtons: Qt.LeftButton
@@ -913,7 +900,7 @@ Item {
                 readonly property real bodyHeight: {
                     switch (root.card.body.kind) {
                     case "question": return approvalText.measuredHeight;
-                    case "action": return faultBox.measuredHeight;
+                    case "action": return faultAction.height;
                     case "input": return silenceLine.height;
                     default: return Math.max(heardLine.opacity > 0 && heardLine.text !== "" ? heardLine.height : 0, root.wordsExtent(words));
                     }
@@ -931,8 +918,7 @@ Item {
                 // The full width while a body shows, else the status line's
                 // own; it moves only with the card's state, over the look's
                 // `lines.fade`, and never with a word.
-                width: (root.hold !== null ? approvalText.width : root.card.body.kind !== "none" ? overlay.promptWidth
-                    : Math.min(overlay.promptWidth, statusRow.implicitWidth)) + 2 * overlay.card.paddingX
+                width: (root.hold !== null ? approvalText.width : root.contentWidth) + 2 * overlay.card.paddingX
                 Behavior on width {
                     enabled: root.cardShown && root.hold === null
                     NumberAnimation { duration: root.look.lines.fade }
@@ -1040,7 +1026,7 @@ Item {
                 objectName: "heardLine"
                 x: overlay.centre - width / 2
                 y: root.atTop ? textCard.bodyTop : textCard.bodyTop + textCard.bodyHeight - height
-                width: overlay.promptWidth
+                width: root.contentWidth
                 role: "body"
                 color: root.look.ink.words
                 text: root.card.body.kind === "heard" ? root.card.body.text : heldText
@@ -1073,7 +1059,7 @@ Item {
                 oldestOpacity: root.look.words.oldest
                 x: overlay.centre - width / 2
                 y: root.atTop ? textCard.bodyTop + root.wordsExtent(words) - height : textCard.bodyTop + textCard.bodyHeight - height
-                width: overlay.promptWidth
+                width: root.contentWidth
                 height: implicitHeight
                 text: root.answerText
                 opacity: root.cardShown && root.card.body.kind === "answer" ? 1 : 0
@@ -1085,7 +1071,7 @@ Item {
                 id: silenceLine
                 x: overlay.centre - width / 2
                 y: textCard.bodyTop
-                width: overlay.promptWidth
+                width: root.contentWidth
                 visible: root.cardShown && root.card.body.kind === "input"
                 opacity: root.lineFade
                 role: "body"
@@ -1106,46 +1092,23 @@ Item {
                 }
             }
 
-            // A fault's action, its page reference drawn as a link that opens
-            // the page (design-system.md § Copy), and an error's one more
-            // route: Send to agent, which hands the error to Agent Debug's
-            // chosen agent as a draft to diagnose.
-            Column {
-                id: faultBox
-                readonly property bool sendShown: root.phase === "error" && root.fault !== null
-                readonly property real measuredHeight: Math.max(0, root.columnExtent([faultAction, sendShown ? sendFault : null], spacing) - spacing)
+            // A fault's step, its page reference drawn as a link that opens
+            // the page (design-system.md § Copy): the card's one action.
+            LinkText {
+                id: faultAction
                 x: overlay.centre - width / 2
                 y: textCard.bodyTop
-                width: overlay.promptWidth
+                width: root.contentWidth
                 visible: root.cardShown && root.card.body.kind === "action"
                 opacity: root.lineFade
-                spacing: root.look.layout.gap
-                LinkText {
-                    id: faultAction
-                    width: parent.width
-                    role: "body"
-                    color: root.look.ink.action
-                    linkColor: root.look.ink.link
-                    text: root.card.body.kind === "action" ? root.card.body.text : ""
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    onPageActivated: (page, tab) => {
-                        if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab);
-                    }
-                }
-                LinkText {
-                    id: sendFault
-                    x: (parent.width - width) / 2
-                    width: Math.min(implicitWidth, parent.width)
-                    visible: faultBox.sendShown
-                    wrapMode: Text.Wrap
-                    horizontalAlignment: Text.AlignHCenter
-                    role: "body"
-                    color: root.look.ink.action
-                    linkColor: root.look.ink.link
-                    text: "Send to agent"
-                    link: text
-                    onActivated: if (root.service !== null) root.service.sendFault(root.state.fault, root.fault.title)
+                role: "body"
+                color: root.look.ink.action
+                linkColor: root.look.ink.link
+                text: root.card.body.kind === "action" ? root.card.body.text : ""
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                onPageActivated: (page, tab) => {
+                    if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab);
                 }
             }
 

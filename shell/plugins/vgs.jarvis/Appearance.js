@@ -258,17 +258,15 @@ var TOKENS = {
         moveEasing: easing("outCubic")
     },
     // The card's lines: each fades in over `fade`; the plate itself shows
-    // and goes at once. A status that would last less than `settle`
+    // and goes at once. A card that would last less than `settle`
     // milliseconds never shows, so a turn's brief phases neither swap the
     // words nor close and open the card. Jarvis's muted words stay `linger`
-    // after the answer ends, and Done stands `done` after a task that ends
-    // with no answer (the owner's table, VGS-2949). The three waits are
-    // time, not motion, so the motion scale leaves them.
+    // after the answer ends (the owner's table, VGS-2949). The two waits
+    // are time, not motion, so the motion scale leaves them.
     lines: {
         fade: duration(150),
         settle: number(330, 0, 2000),
-        linger: number(3000, 0, 10000),
-        done: number(3000, 0, 10000)
+        linger: number(3000, 0, 10000)
     },
     // Skydive's mark after its task's name: `lead` from the name, so the
     // two read apart, then an icon `icon` wide, `gap` from its word.

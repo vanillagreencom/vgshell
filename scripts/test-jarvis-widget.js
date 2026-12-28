@@ -283,47 +283,59 @@ function verifyOverlayCard(view) {
     const tool = { ...THINKING, action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
     const speaking = { playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } };
     const hidden = { visibility: { kind: "hidden" } };
-    const fault = { title: "The AI model did not answer", action: "Talk to Jarvis again." };
+    const stepped = { title: "Jarvis cannot reach the AI model", action: "Check [AI model](page:vgs.jarvis/Settings/brain)." };
+    const retried = { title: "The AI model did not answer", action: "Say your request again." };
     const skydive = { name: "Filling the expense form", phase: "working", sharedWith: "OpenAI" };
-    const base = { held: false, fault: null, micMuted: false, inputLine: "", screenTask: null, taskName: "", heard: "", answer: "", done: false, consoleOpen: false };
+    const base = { held: false, fault: null, inputLine: "", screenTask: null, heard: "", answer: "", still: false, consoleOpen: false };
     const run = (regions, input = {}) => {
         const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
         return [card.kind, card.status, card.mark, card.body.kind, card.body.text];
     };
+    const NONE = ["none", "", "", "none", ""];
     const rows = [
-        ["idle: no card", {}, {}, ["none", "", "", "none", ""]],
-        ["listening", OPEN, {}, ["state", "Listening", "", "none", ""]],
-        ["his words while listening", OPEN, { heard: "what is on today" }, ["state", "Listening", "", "heard", "what is on today"]],
-        ["his words while thinking", { ...OPEN, ...THINKING }, { heard: "what is on today" }, ["state", "Thinking", "", "heard", "what is on today"]],
-        ["a task", { ...OPEN, ...tool }, {}, ["state", "Running a task", "", "none", ""]],
-        ["a task its request named", { ...OPEN, ...tool }, { taskName: "Filling the expense form" }, ["state", "Filling the expense form", "", "none", ""]],
+        ["idle: the orb alone", {}, {}, NONE],
+        ["listening: the orb alone", OPEN, {}, NONE],
+        ["thinking: the orb alone", { ...OPEN, ...THINKING }, {}, NONE],
+        ["a task: the orb alone", { ...OPEN, ...tool }, {}, NONE],
+        ["the answer spoken: the orb alone", { ...OPEN, ...speaking }, {}, NONE],
+        ["his words while listening", OPEN, { heard: "what is on today" }, ["state", "", "", "heard", "what is on today"]],
+        ["his words while thinking", { ...OPEN, ...THINKING }, { heard: "what is on today" }, ["state", "", "", "heard", "what is on today"]],
+        ["the answer muted", { ...OPEN, ...speaking }, { answer: "You have two meetings." }, ["state", "", "", "answer", "You have two meetings."]],
+        ["the answer replaces his words", { ...OPEN, ...speaking }, { answer: "Two.", heard: "how many" }, ["state", "", "", "answer", "Two."]],
         ["the permission question", OPEN, { held: true }, ["hold", "", "", "question", ""]],
         ["the permission question over the console", OPEN, { held: true, consoleOpen: true }, ["hold", "", "", "question", ""]],
+        ["a request while Skydive works says its task in its own text", OPEN, { screenTask: skydive, held: true }, ["hold", "", "", "question", ""]],
         ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
         ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
         ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Filling the expense form", "OpenAI", "none", ""]],
-        ["a request while Skydive works says its task and receiver in its own text", OPEN, { screenTask: skydive, held: true }, ["hold", "", "", "question", ""]],
         ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Filling the expense form", "", "none", ""]],
         ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Filling the expense form", "", "none", ""]],
-        ["the answer spoken", { ...OPEN, ...speaking }, {}, ["state", "Speaking", "", "none", ""]],
-        ["the answer muted", { ...OPEN, ...speaking }, { answer: "You have two meetings." }, ["state", "Speaking", "", "answer", "You have two meetings."]],
-        ["the answer replaces his words", { ...OPEN, ...speaking }, { answer: "Two.", heard: "how many" }, ["state", "Speaking", "", "answer", "Two."]],
-        ["done", OPEN, { done: true }, ["state", "Done", "", "none", ""]],
-        ["a fault", OPEN, { fault }, ["fault", fault.title, "", "action", fault.action]],
-        ["a fault with the orb hidden", { ...OPEN, ...hidden }, { fault }, ["fault", fault.title, "", "action", fault.action]],
-        ["the console shows a fault", OPEN, { fault, consoleOpen: true }, ["none", "", "", "none", ""]],
-        ["the console shows the conversation", OPEN, { consoleOpen: true, heard: "hello" }, ["none", "", "", "none", ""]],
-        ["a hidden orb shows no state", { ...OPEN, ...hidden }, { heard: "hello" }, ["none", "", "", "none", ""]],
-        ["the microphone muted", OPEN, { micMuted: true }, ["state", "Microphone muted", "", "none", ""]],
-        ["the microphone hears nothing", OPEN, { inputLine: "No sound from the microphone." }, ["state", "Listening", "", "input", "No sound from the microphone."]],
-        ["waiting for Jarvis main", { ...OPEN, forwardWait: { kind: "waiting" } }, {}, ["state", view.FORWARD_WAIT_TEXT, "", "none", ""]],
+        ["a fault with a step", OPEN, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a fault with a step and the orb hidden", { ...OPEN, ...hidden }, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a fault a retry repairs: the orb alone", OPEN, { fault: retried }, NONE],
+        ["the console shows a fault", OPEN, { fault: stepped, consoleOpen: true }, NONE],
+        ["the console shows the conversation", OPEN, { consoleOpen: true, heard: "hello" }, NONE],
+        ["a hidden orb shows no words", { ...OPEN, ...hidden }, { heard: "hello" }, NONE],
+        ["the microphone hears nothing", OPEN, { inputLine: "No sound from the microphone." }, ["state", "", "", "input", "No sound from the microphone."]],
+        ["a still orb names listening", OPEN, { still: true }, ["state", "Listening", "", "none", ""]],
+        ["a still orb names thinking over his words", { ...OPEN, ...THINKING }, { still: true, heard: "hi" }, ["state", "Thinking", "", "heard", "hi"]],
+        ["a still orb names a task", { ...OPEN, ...tool }, { still: true }, ["state", "Working", "", "none", ""]],
+        ["a still orb names speaking", { ...OPEN, ...speaking }, { still: true }, ["state", "Speaking", "", "none", ""]],
+        ["a still idle orb names nothing", {}, { still: true }, NONE],
     ];
     for (const [label, regions, input, expected] of rows) assert.deepEqual(run(regions, input), expected, label);
     assert.equal(view.overlayCard({ ...base, state: null }).kind, "none", "no state: no card");
-    const turn = copy(view.overlayCard({ ...base, state: detail(OPEN).state }));
-    const thinking = copy(view.overlayCard({ ...base, state: detail({ ...OPEN, ...THINKING }).state }));
+    const turn = copy(view.overlayCard({ ...base, state: detail(OPEN).state, heard: "a" }));
+    const thinking = copy(view.overlayCard({ ...base, state: detail({ ...OPEN, ...THINKING }).state, heard: "a" }));
     assert.equal(turn.key, thinking.key, "one turn keeps one key across its states");
     assert.deepEqual([turn.settled, thinking.settled], [true, false], "a thinking turn is not settled");
+    // The orb's name: each state's, a fault's title, the wait and the mute.
+    const name = (regions, fault = null, muted = false) => view.orbName(detail(regions).state, fault, muted);
+    assert.equal(name({ ...OPEN, ...THINKING }), "Thinking");
+    assert.equal(name({ ...OPEN, ...tool }), "Working");
+    assert.equal(name(OPEN, retried), retried.title, "a fault's title names the red orb");
+    assert.equal(name(OPEN, null, true), "Microphone muted");
+    assert.equal(name({ ...OPEN, forwardWait: { kind: "waiting" } }), view.FORWARD_WAIT_TEXT);
 }
 
 function verifyReplyCard(view) {
